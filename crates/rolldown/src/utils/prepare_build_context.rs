@@ -222,10 +222,6 @@ fn verify_inline_common_chunks_options(
     "`output.format` to be `'es'`",
   );
   require(
-    raw_options.strict_execution_order != Some(false),
-    "`output.strictExecutionOrder` not to be `false` (when omitted, it is turned on)",
-  );
-  require(
     matches!(
       raw_options.preserve_entry_signatures,
       Some(PreserveEntrySignatures::False | PreserveEntrySignatures::ExportsOnly)
@@ -262,7 +258,8 @@ pub fn prepare_build_context(
       .filter(|options| options.max_size.unwrap_or(0.0) > 0.0),
     _ => None,
   };
-  // Inline common chunks require strict order and enable it when the option is omitted.
+  // Without strict execution order only chunks whose members are wrapped or free of side effects
+  // are inlined, so the option turns it on when the user left it out.
   let strict_execution_order =
     raw_options.strict_execution_order.unwrap_or(inline_common_chunks.is_some());
   let mut warnings = verify_raw_options(&raw_options, strict_execution_order)?;

@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Errors
+
+## SOURCE_PHASE_FORMAT_UNSUPPORTED
+
+```text
+[SOURCE_PHASE_FORMAT_UNSUPPORTED] The source phase import of the external module "./add.wasm" needs the `esm` output format. The `cjs` format cannot express `import source`.
+   ╭─[ main.js:1:25 ]
+   │
+ 1 │ import source wasm from './add.wasm';
+   │                         ──────┬─────  
+   │                               ╰─────── 
+───╯
+
+```

@@ -2516,6 +2516,7 @@ dependencies = [
  "rolldown_plugin_hmr",
  "rolldown_plugin_lazy_compilation",
  "rolldown_plugin_oxc_runtime",
+ "rolldown_plugin_source_phase_wasm",
  "rolldown_resolver",
  "rolldown_sourcemap",
  "rolldown_std_utils",
@@ -3014,6 +3015,18 @@ dependencies = [
  "rustc-hash",
  "string_wizard",
  "tokio",
+]
+
+[[package]]
+name = "rolldown_plugin_source_phase_wasm"
+version = "1.3.3"
+dependencies = [
+ "anyhow",
+ "arcstr",
+ "rolldown_common",
+ "rolldown_plugin",
+ "rolldown_plugin_utils",
+ "rolldown_utils",
 ]
 
 [[package]]

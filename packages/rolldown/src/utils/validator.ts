@@ -728,6 +728,14 @@ const InputOptionsSchema = v.strictObject({
       ),
       lazyBarrel: v.optional(v.boolean()),
       importAttributes: v.optional(v.boolean()),
+      wasmSourcePhase: v.optional(
+        v.union([
+          v.literal('preserve'),
+          v.literal('default-import'),
+          v.literal('fetch'),
+          v.literal('fs'),
+        ]),
+      ),
     }),
   ),
   transform: v.optional(TransformOptionsSchema),

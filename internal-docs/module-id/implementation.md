@@ -53,6 +53,13 @@ Equality, ordering, and hashing are still raw string comparison over `as_str()` 
 
 The resolver (`oxc_resolver`) returns a `PathBuf`. Rolldown converts it to a string via `full_path().to_str()` and stores it as-is — no separator normalization. On Windows, module IDs contain native `\` separators, and such ids classify as `Path`.
 
+### Derived ids
+
+Some modules get an id that Rolldown derives from a resolved id:
+
+- `ModuleId::new_empty(id)` → `\0rolldown/empty.js?<id>`: a module ignored by `browser: false`. It is a virtual id.
+- `ModuleId::new_source_phase(id, attributes)` → `<raw id>?rolldown-source` (or `<raw id>&rolldown-source` when the raw id has a query): the module that holds the source of a `.wasm` file for a source phase import. The marker is a query, so the id keeps the kind of `<id>` (usually `Path`) and its stable id stays relative. The marker is part of the raw id, and the import attributes come after it (`<raw id>?rolldown-source&attributes=...`), so `raw_id()` strips them as for any other module. `strip_source_phase_marker` gives the original raw id back. See [source-phase-imports](../source-phase-imports/implementation.md).
+
 ### Comparison with Rollup
 
 |                      | Rollup                           | Rolldown                         |

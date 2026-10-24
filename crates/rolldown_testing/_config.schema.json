@@ -1073,6 +1073,16 @@
             "boolean",
             "null"
           ]
+        },
+        "wasmSourcePhase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WasmSourcePhase"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -1169,6 +1179,31 @@
         }
       },
       "additionalProperties": false
+    },
+    "WasmSourcePhase": {
+      "description": "How the output gets the `WebAssembly.Module` of a bundled `.wasm` file that the input imports\nin the source phase (`import source x from './a.wasm'`).\nSee internal-docs/source-phase-imports/design.md.",
+      "oneOf": [
+        {
+          "description": "`import source x from './assets/a-[hash].wasm'`. The runtime must support source phase\nimports of WebAssembly. Needs the `esm` format.",
+          "type": "string",
+          "const": "preserve"
+        },
+        {
+          "description": "`import x from './assets/a-[hash].wasm'`. For runtimes whose default import of a `.wasm`\nfile is its `WebAssembly.Module`, such as Cloudflare Workers.",
+          "type": "string",
+          "const": "default-import"
+        },
+        {
+          "description": "`await WebAssembly.compileStreaming(fetch(url))`. Uses top-level await, so it needs the\n`esm` format.",
+          "type": "string",
+          "const": "fetch"
+        },
+        {
+          "description": "`new WebAssembly.Module(readFileSync(url))` with `node:fs`. Needs `import.meta.url`, so it\nneeds the `esm` format, or the `cjs` format with the `node` platform.",
+          "type": "string",
+          "const": "fs"
+        }
+      ]
     },
     "SimpleMinifyOptions": {
       "description": "A simple minify option that can be either a boolean or a string, used for rolldown rust testing.",

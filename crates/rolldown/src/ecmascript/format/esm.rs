@@ -1,7 +1,7 @@
 use itertools::Itertools;
 use rolldown_common::{
-  AddonRenderContext, ChunkIdx, ExportsKind, ExternalModule, ModuleIdx, RUNTIME_MODULE_KEY,
-  Specifier, StaticImport, SymbolRef,
+  AddonRenderContext, ChunkIdx, ExportsKind, ExternalModule, ImportKind, ImportRecordMeta,
+  ModuleIdx, NamedImport, RUNTIME_MODULE_KEY, Specifier, StaticImport, SymbolRef,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -195,6 +195,7 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             named_imports.iter(),
             &mut has_importee_imported,
             &mut rendered_external_import_namespace_modules,
+            has_evaluation_phase_import(ctx, importee_id, named_imports),
           );
         }
         if let Some((_, name)) = factory {
@@ -268,6 +269,47 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
   (!s.is_empty()).then_some(s)
 }
 
+fn is_source_phase_import(
+  ctx: &GenerateContext<'_>,
+  importer: ModuleIdx,
+  named_import: &NamedImport,
+) -> bool {
+  ctx.link_output.module_table[importer]
+    .as_normal()
+    .is_some_and(|module| module.import_records[named_import.record_idx].is_source_phase())
+}
+
+/// Whether this chunk imports the external in the evaluation phase. A source phase import never
+/// evaluates the external, so an external that this chunk only imports in the source phase must
+/// not get a bare `import 'ext'` for its side effects.
+/// See internal-docs/source-phase-imports/implementation.md.
+fn has_evaluation_phase_import(
+  ctx: &GenerateContext<'_>,
+  external_idx: ModuleIdx,
+  named_imports: &[(ModuleIdx, NamedImport)],
+) -> bool {
+  if named_imports
+    .iter()
+    .any(|(importer, named_import)| !is_source_phase_import(ctx, *importer, named_import))
+  {
+    return true;
+  }
+  if named_imports.is_empty() {
+    // Only an evaluation phase record adds an external without named imports.
+    return true;
+  }
+  ctx.chunk.modules.iter().any(|module_idx| {
+    ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
+      module.import_records.iter().any(|rec| {
+        rec.kind == ImportKind::Import
+          && rec.resolved_module == Some(external_idx)
+          && !rec.is_source_phase()
+          && !rec.meta.contains(ImportRecordMeta::IsExportStar)
+      })
+    })
+  })
+}
+
 fn create_import_declaration(
   mut specifiers: Vec<String>,
   default_alias: &[String],
@@ -312,12 +354,30 @@ fn create_import_declaration(
   ret
 }
 
+/// `import source x from 'path'`, with the `with` clause of the external when it has one.
+fn create_source_import_declaration(
+  alias: &str,
+  path: &str,
+  with_clause: Option<String>,
+  ascii_only: bool,
+) -> String {
+  concat_string!(
+    "import source ",
+    alias,
+    " from ",
+    to_ecma_string_literal(path, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    ";\n"
+  )
+}
+
 fn render_named_imports<'a, I>(
   ctx: &GenerateContext<'_>,
   importee: &ExternalModule,
   named_imports: I,
   is_importee_rendered: &mut bool,
   rendered_external_import_namespace_modules: &mut FxHashSet<ModuleIdx>,
+  has_evaluation_phase_import: bool,
 ) -> String
 where
   I: Iterator<Item = &'a (ModuleIdx, rolldown_common::NamedImport)>,
@@ -325,8 +385,9 @@ where
   let mut s = String::new();
   let ascii_only = ctx.options.charset.is_ascii();
   let mut default_alias = vec![];
+  let mut rendered_source_aliases = FxHashSet::default();
   let specifiers = named_imports
-    .filter_map(|(_importer, named_import)| {
+    .filter_map(|(importer, named_import)| {
       let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(named_import.imported_as);
       // A named import that is itself re-exported skips the external binding merger
       // (`bind_imports_and_exports`), so its canonical ref stays importer-local; its usage
@@ -346,6 +407,19 @@ where
         .symbol_db
         .canonical_name_for_or_original(canonical_ref, &ctx.chunk.canonical_names);
       let rendered_alias = escape_non_ascii(alias, ascii_only);
+      if is_source_phase_import(ctx, *importer, named_import) {
+        // `import source x from 'ext'` has exactly one binding, so it is a separate declaration.
+        // It does not count as an import of the external: it does not evaluate it.
+        if rendered_source_aliases.insert(rendered_alias.to_string()) {
+          s.push_str(&create_source_import_declaration(
+            &rendered_alias,
+            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+            importee.attributes.to_with_clause(ascii_only),
+            ascii_only,
+          ));
+        }
+        return None;
+      }
       match &named_import.imported {
         Specifier::Star => {
           if rendered_external_import_namespace_modules.contains(&importee.idx) {
@@ -389,7 +463,9 @@ where
 
   if !specifiers.is_empty()
     || !default_alias.is_empty()
-    || (importee.side_effects.has_side_effects() && !*is_importee_rendered)
+    || (importee.side_effects.has_side_effects()
+      && !*is_importee_rendered
+      && has_evaluation_phase_import)
   {
     *is_importee_rendered = true;
     s.push_str(&create_import_declaration(

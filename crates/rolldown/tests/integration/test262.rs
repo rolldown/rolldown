@@ -33,6 +33,7 @@ struct Test262Frontmatter {
   negative: Option<Test262Negative>,
   flags: FxHashSet<String>,
   includes: FxHashSet<String>,
+  features: FxHashSet<String>,
 }
 
 impl Test262Frontmatter {
@@ -66,6 +67,7 @@ impl FromStr for Test262Frontmatter {
       negative,
       flags: yaml_str_set(yaml, "flags")?,
       includes: yaml_str_set(yaml, "includes")?,
+      features: yaml_str_set(yaml, "features")?,
     })
   }
 }
@@ -108,9 +110,9 @@ static KNOWN_FAILURES: LazyLock<FxHashMap<String, Test262FailureMetadata>> = Laz
   serde_json::from_str(&json_content).expect("Failed to parse test262_failures.json")
 });
 
-/// Discovers all test files in the test262 module-code directory
-fn discover_test_files(module_code_dir: &PathBuf) -> Vec<PathBuf> {
-  let mut test_files = WalkDir::new(module_code_dir)
+/// Discovers all test files in a test262 directory
+fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
+  let mut test_files = WalkDir::new(dir)
     .into_iter()
     .filter_map(Result::ok)
     .filter(|e| {
@@ -122,6 +124,24 @@ fn discover_test_files(module_code_dir: &PathBuf) -> Vec<PathBuf> {
   test_files.sort();
   test_files
 }
+
+/// The test262 directories outside `module-code` that have source phase import tests. Only the
+/// tests with the `source-phase-imports` feature run. The `built-ins/AbstractModuleSource` tests
+/// are not here: they test the `%AbstractModuleSource%` intrinsic of the engine, not the bundler.
+const SOURCE_PHASE_IMPORTS_DIRS: [&str; 3] =
+  ["language/expressions/dynamic-import", "language/expressions/assignmenttargettype", "staging"];
+
+/// The host resolves the `<module source>` specifier to a module that has a source. Test262 uses
+/// it in the tests with the `source-phase-imports-module-source` feature. Rolldown resolves it to
+/// an empty WebAssembly module. See `test262/INTERPRETING.md`.
+static MODULE_SOURCE_WASM: LazyLock<PathBuf> = LazyLock::new(|| {
+  let dir = std::env::temp_dir().join("rolldown_test262");
+  std::fs::create_dir_all(&dir).expect("Failed to create the test262 temp dir");
+  let path = dir.join("module-source.wasm");
+  // The magic number and the version of an empty WebAssembly module.
+  std::fs::write(&path, b"\0asm\x01\0\0\0").expect("Failed to write module-source.wasm");
+  path
+});
 
 #[derive(Debug)]
 struct TestResult {
@@ -239,6 +259,13 @@ fn create_bundler_options(test_file: &Path, test_folder: &Path) -> BundlerOption
     platform: Some(rolldown::Platform::Node),
     keep_names: Some(true),
     generated_code: Some(rolldown::GeneratedCodeOptions { symbols: true }),
+    resolve: Some(rolldown::ResolveOptions {
+      alias: Some(vec![(
+        "<module source>".to_string(),
+        vec![Some(MODULE_SOURCE_WASM.to_string_lossy().into_owned())],
+      )]),
+      ..Default::default()
+    }),
     ..Default::default()
   }
 }
@@ -279,6 +306,13 @@ globalThis.assert = assert;
 globalThis.Test262Error = Test262Error;
 ",
     );
+
+    if self.frontmatter.features.contains("source-phase-imports") {
+      // `%AbstractModuleSource%` is not a global. It is the parent class of `WebAssembly.Module`.
+      code.push_str(
+        "globalThis.$262 = { AbstractModuleSource: Object.getPrototypeOf(WebAssembly.Module) };\n",
+      );
+    }
 
     if self.is_async() {
       Self::add_async_setup(&mut code, &harness_dir);
@@ -393,16 +427,35 @@ globalThis.$DONE = function(error) {
     if let Err(e) = std::fs::write(temp_dir.join("package.json"), r#"{"type":"module"}"#) {
       return TestOutcome::RuntimeError(format!("Failed to write package.json: {e}"));
     }
+    // A computed specifier, such as `import.source(obj)`, stays in the output and is resolved at
+    // runtime. Copy the fixtures of the test, so that the runtime finds them next to the output.
+    // Copy them first: an output chunk can have the same file name as a fixture.
+    if let Err(e) = Self::copy_fixtures(test_file, &temp_dir) {
+      return TestOutcome::RuntimeError(format!("Failed to copy fixtures: {e}"));
+    }
 
     let mut main_chunk_filename: Option<String> = None;
     for asset in &output.assets {
-      if let rolldown_common::Output::Chunk(chunk) = asset {
-        let chunk_path = temp_dir.join(chunk.filename.as_str());
-        if let Err(e) = std::fs::write(&chunk_path, &chunk.code) {
-          return TestOutcome::RuntimeError(format!("Failed to write chunk: {e}"));
+      match asset {
+        rolldown_common::Output::Chunk(chunk) => {
+          let chunk_path = temp_dir.join(chunk.filename.as_str());
+          if let Err(e) = std::fs::write(&chunk_path, &chunk.code) {
+            return TestOutcome::RuntimeError(format!("Failed to write chunk: {e}"));
+          }
+          if chunk.is_entry {
+            main_chunk_filename = Some(chunk.filename.to_string());
+          }
         }
-        if chunk.is_entry {
-          main_chunk_filename = Some(chunk.filename.to_string());
+        // For example, the `.wasm` file of `<module source>`.
+        rolldown_common::Output::Asset(asset) => {
+          let asset_path = temp_dir.join(asset.filename.as_str());
+          let written = asset_path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&asset_path, asset.source.as_bytes()));
+          if let Err(e) = written {
+            return TestOutcome::RuntimeError(format!("Failed to write asset: {e}"));
+          }
         }
       }
     }
@@ -424,6 +477,22 @@ globalThis.$DONE = function(error) {
       }
       Err(e) => TestOutcome::RuntimeError(format!("Failed to execute Node.js: {e}")),
     }
+  }
+
+  fn copy_fixtures(test_file: &Path, temp_dir: &Path) -> std::io::Result<()> {
+    let Some(test_dir) = test_file.parent() else {
+      return Ok(());
+    };
+    for entry in std::fs::read_dir(test_dir)? {
+      let path = entry?.path();
+      let Some(file_name) = path.file_name() else {
+        continue;
+      };
+      if path.is_file() && file_name.to_string_lossy().contains("_FIXTURE") {
+        std::fs::copy(&path, temp_dir.join(file_name))?;
+      }
+    }
+    Ok(())
   }
 
   fn process_node_output(
@@ -575,12 +644,15 @@ fn validate_no_stale_pass_metadata(results: &[TestResult]) {
   );
 }
 
-/// Validates that all KNOWN_FAILURES entries correspond to actual test files
-fn validate_known_failures(results: &[TestResult]) {
+/// Validates that all KNOWN_FAILURES entries of a suite correspond to actual test files
+fn validate_known_failures(results: &[TestResult], is_in_suite: impl Fn(&str) -> bool) {
   let all_test_paths: FxHashSet<String> = results.iter().map(TestResult::get_clean_path).collect();
 
-  let unknown_failures: Vec<String> =
-    KNOWN_FAILURES.keys().filter(|key| !all_test_paths.contains(key.as_str())).cloned().collect();
+  let unknown_failures: Vec<String> = KNOWN_FAILURES
+    .keys()
+    .filter(|key| is_in_suite(key) && !all_test_paths.contains(key.as_str()))
+    .cloned()
+    .collect();
 
   assert!(
     unknown_failures.is_empty(),
@@ -589,19 +661,18 @@ fn validate_known_failures(results: &[TestResult]) {
   );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn test262_module_code() {
+/// Runs the test262 tests in `test_files` and checks the snapshot `snapshot_name`.
+/// `is_in_suite` tells which entries of `test262_failures.json` belong to this suite.
+async fn run_test262_suite(
+  test_files: Vec<PathBuf>,
+  is_in_suite: impl Fn(&str) -> bool,
+  snapshot_name: &str,
+) {
   let cwd = std::env::current_dir().unwrap();
   let test262_root = cwd.join("../../test262");
-  let module_code_dir = test262_root.join("test/language/module-code");
-  assert!(
-    module_code_dir.exists(),
-    "test262 module-code directory not found at {module_code_dir:?}. \
-    Please ensure test262 is cloned as a submodule."
-  );
 
   let filter = std::env::var("TEST262_FILTER").ok();
-  let test_files: Vec<_> = discover_test_files(&module_code_dir)
+  let test_files: Vec<_> = test_files
     .into_iter()
     .filter(|test_file| {
       // Example: TEST262_FILTER="export-default" cargo test --test integration -- --no-capture
@@ -685,8 +756,51 @@ async fn test262_module_code() {
   }
 
   validate_no_stale_pass_metadata(&results);
-  validate_known_failures(&results);
+  validate_known_failures(&results, is_in_suite);
 
   let snapshot = generate_snapshot(&results);
-  insta::assert_snapshot!(snapshot);
+  insta::assert_snapshot!(snapshot_name, snapshot);
+}
+
+fn test262_test_dir() -> PathBuf {
+  let test_dir = std::env::current_dir().unwrap().join("../../test262/test");
+  assert!(
+    test_dir.exists(),
+    "test262 test directory not found at {}. \
+    Please ensure test262 is cloned as a submodule.",
+    test_dir.display()
+  );
+  test_dir
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test262_module_code() {
+  let test_files = discover_test_files(&test262_test_dir().join("language/module-code"));
+  run_test262_suite(
+    test_files,
+    |path| path.starts_with("language/module-code/"),
+    "test262_module_code",
+  )
+  .await;
+}
+
+/// The source phase import tests outside `module-code`. See internal-docs/source-phase-imports/implementation.md.
+#[tokio::test(flavor = "multi_thread")]
+async fn test262_source_phase_imports() {
+  let test_dir = test262_test_dir();
+  let test_files = SOURCE_PHASE_IMPORTS_DIRS
+    .iter()
+    .flat_map(|dir| discover_test_files(&test_dir.join(dir)))
+    .filter(|test_file| {
+      let content = std::fs::read_to_string(test_file).unwrap();
+      Test262Frontmatter::from_str(&content)
+        .is_ok_and(|frontmatter| frontmatter.features.contains("source-phase-imports"))
+    })
+    .collect();
+  run_test262_suite(
+    test_files,
+    |path| SOURCE_PHASE_IMPORTS_DIRS.iter().any(|dir| path.starts_with(&format!("{dir}/"))),
+    "test262_source_phase_imports",
+  )
+  .await;
 }

@@ -750,6 +750,32 @@ export interface InputOptions {
      * @default false
      */
     importAttributes?: boolean;
+    /**
+     * Control how the output gets the `WebAssembly.Module` of a bundled `.wasm` file that is
+     * imported in the source phase (`import source mod from './mod.wasm'` or
+     * `import.source('./mod.wasm')`).
+     *
+     * Rolldown emits the `.wasm` file as an asset. Available options:
+     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`.
+     *   The runtime must support source phase imports of WebAssembly. Needs the `esm` format.
+     * - `default-import`: Imports the asset with a default import: `import mod from './assets/mod-[hash].wasm'`.
+     *   For runtimes whose default import of a `.wasm` file is its `WebAssembly.Module`, such as
+     *   Cloudflare Workers. Needs the `esm` format.
+     * - `fetch`: `await WebAssembly.compileStreaming(fetch(url))`. The server must send the file
+     *   with the `application/wasm` MIME type. Uses top-level await, so it needs the `esm` format.
+     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Needs `import.meta.url`, so
+     *   it needs the `esm` format, or the `cjs` format with the `node` platform.
+     *
+     * Source phase imports of external modules always stay as they are.
+     *
+     * The `platform` is `browser` by default for every format except `cjs`, so an `esm` build gets
+     * `fetch`. Node.js cannot `fetch` a `file:` URL, so set `platform: 'node'` for an `esm` build
+     * that runs on Node.js.
+     *
+     * @see {@link https://rolldown.rs/in-depth/source-phase-imports | Source Phase Imports Documentation}
+     * @default `'fetch'` for the `browser` platform, `'fs'` for the `node` platform, and `'preserve'` for the `neutral` platform
+     */
+    wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs';
   };
   /**
    * Configure how the code is transformed. This process happens after the `transform` hook.

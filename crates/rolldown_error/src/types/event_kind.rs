@@ -150,6 +150,8 @@ pub enum EventKind {
   /// See [Import attributes in Non-ESM Output Formats page](https://rolldown.rs/in-depth/non-esm-output-formats#import-attributes) for more details.
   DroppedImportAttribute = 57,
   LazyBarrelUnloadedBindingError = 56,
+  NonExternalSourcePhaseImportError = 58,
+  SourcePhaseFormatUnsupportedError = 59,
 }
 
 impl Display for EventKind {
@@ -188,6 +190,8 @@ impl Display for EventKind {
       EventKind::ExternalModulesCannotBeTransformedToModulesError => {
         write!(f, "EXTERNAL_MODULES_CANNOT_BE_TRANSFORMED_TO_MODULES")
       }
+      EventKind::NonExternalSourcePhaseImportError => write!(f, "NON_EXTERNAL_SOURCE_PHASE_IMPORT"),
+      EventKind::SourcePhaseFormatUnsupportedError => write!(f, "SOURCE_PHASE_FORMAT_UNSUPPORTED"),
 
       // --- Derived from esbuild
       EventKind::AssignToImportError => write!(f, "ASSIGN_TO_IMPORT"),

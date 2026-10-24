@@ -16,7 +16,7 @@ use rolldown_common::{
   AstScopes, Chunk, ChunkIdx, ChunkKind, ExportsKind, ImportAttributes, ImportRecordIdx,
   ImportRecordMeta, InlineConstMode, MemberExprProp, MemberExprRefResolution, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule, OutputExports,
-  OutputFormat, Platform, Specifier, SymbolRef, SymbolRefFlags, WrapKind, is_lazy_proxy,
+  OutputFormat, Specifier, SymbolRef, SymbolRefFlags, WrapKind, is_lazy_proxy,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_ecmascript_utils::{
@@ -57,6 +57,7 @@ use crate::utils::external_import_interop::import_record_needs_interop;
 
 mod hmr;
 mod rename;
+mod source_phase;
 
 /// Helper enum for `try_rewrite_cjs_member_expr_assignment_target` to handle both static and computed member properties.
 enum CjsMemberProperty<'a, 'ast> {
@@ -1455,10 +1456,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   }
 
   fn can_polyfill_import_meta_url(&self) -> bool {
-    matches!(
-      (self.ctx.options.platform, &self.ctx.options.format),
-      (Platform::Node, OutputFormat::Cjs)
-    )
+    self.ctx.options.format.can_polyfill_import_meta_url(self.ctx.options.platform)
   }
 
   /// Remember an `import.meta` that no rewrite could get rid of, so it is left to be replaced with

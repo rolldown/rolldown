@@ -7,6 +7,8 @@ use super::attach_debug_info::AttachDebugInfo;
 use super::chunk_import_map::ChunkImportMap;
 use super::chunk_modules_order::ChunkModulesOrderBy;
 use super::dev_mode_options::DevModeOptions;
+use super::platform::Platform;
+use super::wasm_source_phase::WasmSourcePhase;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(
@@ -81,6 +83,7 @@ pub struct ExperimentalOptions {
   pub chunk_optimization: Option<ChunkOptimizationOption>,
   pub lazy_barrel: Option<bool>,
   pub import_attributes: Option<bool>,
+  pub wasm_source_phase: Option<WasmSourcePhase>,
 }
 
 impl ExperimentalOptions {
@@ -125,5 +128,9 @@ impl ExperimentalOptions {
 
   pub fn is_import_attributes_enabled(&self) -> bool {
     self.import_attributes.unwrap_or(false)
+  }
+
+  pub fn wasm_source_phase(&self, platform: Platform) -> WasmSourcePhase {
+    self.wasm_source_phase.unwrap_or_else(|| WasmSourcePhase::default_for_platform(platform))
   }
 }

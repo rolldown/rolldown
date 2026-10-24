@@ -12,6 +12,13 @@ use sugar_path::SugarPath as _;
 use super::{import_attributes::ImportAttributes, stable_module_id::StableModuleId};
 
 const EMPTY_MODULE_PREFIX: &str = "\0rolldown/empty.js?";
+const SOURCE_PHASE_MARKER: &str = "rolldown-source";
+
+/// For a raw id created via [`ModuleId::new_source_phase`], returns the original raw id.
+pub fn strip_source_phase_marker(raw_id: &str) -> Option<&str> {
+  let rest = raw_id.strip_suffix(SOURCE_PHASE_MARKER)?;
+  rest.strip_suffix('?').or_else(|| rest.strip_suffix('&'))
+}
 
 /// Classification of a [`ModuleId`]'s string identity.
 ///
@@ -119,6 +126,30 @@ impl ModuleId {
   /// For an id created via `new_empty`, returns the original id portion.
   pub fn strip_empty_prefix(&self) -> Option<&str> {
     self.raw_id().strip_prefix(EMPTY_MODULE_PREFIX)
+  }
+
+  /// Construct the id of the module that holds the source of `original` for a source phase
+  /// import (`import source x from 'mod'`). It is a separate module from `original`, so the same
+  /// file can also be imported in the evaluation phase. The marker is a query, so the id keeps
+  /// the kind of `original` and its stable id stays relative.
+  ///
+  /// The marker goes into the raw id, and the import attributes come after it:
+  /// `<raw id>?rolldown-source&attributes=...`. So [`raw_id`](Self::raw_id) strips the
+  /// attributes, as for any other module.
+  /// See internal-docs/source-phase-imports/implementation.md.
+  pub fn new_source_phase(original: &Self, attributes: &ImportAttributes) -> Self {
+    let raw_id = original.raw_id();
+    let separator = if raw_id.contains('?') { '&' } else { '?' };
+    Self::with_attributes(&format!("{raw_id}{separator}{SOURCE_PHASE_MARKER}"), attributes)
+  }
+
+  pub fn is_source_phase_module(&self) -> bool {
+    self.strip_source_phase_marker().is_some()
+  }
+
+  /// For an id created via `new_source_phase`, returns the original raw id.
+  pub fn strip_source_phase_marker(&self) -> Option<&str> {
+    strip_source_phase_marker(self.raw_id())
   }
 
   pub fn as_str(&self) -> &str {
@@ -250,5 +281,34 @@ impl From<ArcStr> for ModuleId {
 impl Borrow<str> for ModuleId {
   fn borrow(&self) -> &str {
     self.as_str()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn source_phase_id_keeps_attributes_after_the_marker() {
+    let attributes = ImportAttributes::from_entries([("type", "x")]);
+    for (original, raw_id) in [
+      (ModuleId::new("/src/a.wasm"), "/src/a.wasm?rolldown-source"),
+      (ModuleId::new("/src/a.wasm?v=1"), "/src/a.wasm?v=1&rolldown-source"),
+      (ModuleId::with_attributes("/src/a.wasm", &attributes), "/src/a.wasm?rolldown-source"),
+    ] {
+      let id = ModuleId::new_source_phase(&original, &attributes);
+      assert_eq!(id.raw_id(), raw_id);
+      assert_eq!(id.strip_source_phase_marker(), Some(original.raw_id()));
+      // JS gives the id back as a string. Parsing it must find the same raw id and attributes.
+      assert_eq!(
+        ImportAttributes::parse_module_id(id.as_str()),
+        Some((raw_id, attributes.clone()))
+      );
+    }
+
+    let id =
+      ModuleId::new_source_phase(&ModuleId::new("/src/a.wasm"), &ImportAttributes::default());
+    assert_eq!(id.as_str(), "/src/a.wasm?rolldown-source");
+    assert_eq!(id.attributes_suffix(), "");
   }
 }

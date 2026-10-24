@@ -2348,6 +2348,7 @@ export interface BindingExperimentalOptions {
   chunkOptimization?: boolean | BindingChunkOptimizationOptions
   lazyBarrel?: boolean
   importAttributes?: boolean
+  wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs'
 }
 
 export interface BindingFilterToken {

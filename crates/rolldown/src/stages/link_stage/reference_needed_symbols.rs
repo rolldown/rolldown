@@ -9,7 +9,7 @@ use rolldown_utils::{
   rayon::{IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator},
 };
 
-use super::LinkStage;
+use super::{LinkStage, tree_shaking::dynamic_entries::is_dropped_source_phase_call};
 use crate::utils::external_import_interop::import_record_needs_interop;
 
 struct DeferUpdateInfo {
@@ -26,6 +26,10 @@ impl LinkStage<'_> {
     let mut symbols_inner = old_symbol_db.into_inner();
     let keep_names = self.options.keep_names;
     let commonjs_treeshake = self.options.treeshake.commonjs();
+    // With tree shaking, a source phase import does not run its importee, also when a plugin
+    // loads the source with side effects (Principle 6 of
+    // internal-docs/source-phase-imports/design.md). Only a read of the source runs it.
+    let source_phase_is_pure = self.options.treeshake.is_some();
 
     let defer_update_info_list = self
       .module_table
@@ -152,7 +156,9 @@ impl LinkStage<'_> {
                             stmt_info.referenced_symbols.push(importer.namespace_object_ref.into());
                           }
                         } else {
-                          stmt_info.eval_flags = importee.side_effects.has_side_effects().into();
+                          stmt_info.eval_flags = (importee.side_effects.has_side_effects()
+                            && !(source_phase_is_pure && rec.is_source_phase()))
+                          .into();
 
                           // Turn `import * as bar from 'bar_cjs'` into `var import_bar_cjs = __toESM(require_bar_cjs())`
                           // Turn `import foo from 'bar_cjs'; foo;` into `var import_bar_cjs = __toESM(require_bar_cjs()); import_bar_cjs.default;`
@@ -180,8 +186,10 @@ impl LinkStage<'_> {
                       }
                       WrapKind::Esm => {
                         // Turn `import ... from 'bar_esm'` into `init_bar_esm()`
-                        stmt_info.eval_flags =
-                          (is_reexport_all || importee.side_effects.has_side_effects()).into();
+                        stmt_info.eval_flags = (is_reexport_all
+                          || (importee.side_effects.has_side_effects()
+                            && !(source_phase_is_pure && rec.is_source_phase())))
+                        .into();
                         // Reference to `init_foo`
                         stmt_info
                           .referenced_symbols
@@ -220,6 +228,12 @@ impl LinkStage<'_> {
                       }
                     }
                   },
+                  // A call that drops the result of `import.source()` is dead, and the finalizer
+                  // renders an empty namespace for it. So it references nothing: through the
+                  // wrapper and the namespace, an inlined `preserve` loader would stay and compile
+                  // the `.wasm` file before the importer runs.
+                  ImportKind::DynamicImport
+                    if is_dropped_source_phase_call(source_phase_is_pure, rec) => {}
                   ImportKind::DynamicImport => {
                     if self.options.code_splitting.is_disabled() {
                       match importee_linking_info.wrap_kind() {

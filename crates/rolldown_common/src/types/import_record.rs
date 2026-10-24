@@ -80,6 +80,9 @@ bitflags::bitflags! {
     const IsReExportOnly = 1 << 10;
     /// A direct CommonJS star export lowered to named re-exports for a dynamic entry.
     const CjsStarNamedExports = 1 << 11;
+    /// The record is a source phase import: `import source x from 'mod'` or `import.source('mod')`.
+    /// See internal-docs/source-phase-imports/implementation.md.
+    const SourcePhase = 1 << 12;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }
@@ -108,6 +111,10 @@ pub struct ImportRecord<State: Debug + Clone> {
 impl<State: Debug + Clone> ImportRecord<State> {
   pub fn is_unspanned(&self) -> bool {
     self.meta.contains(ImportRecordMeta::IsUnspannedImport)
+  }
+
+  pub fn is_source_phase(&self) -> bool {
+    self.meta.contains(ImportRecordMeta::SourcePhase)
   }
 }
 

@@ -19,6 +19,8 @@ pub struct BindingExperimentalOptions {
   pub chunk_optimization: Option<Either<bool, BindingChunkOptimizationOptions>>,
   pub lazy_barrel: Option<bool>,
   pub import_attributes: Option<bool>,
+  #[napi(ts_type = "'preserve' | 'default-import' | 'fetch' | 'fs'")]
+  pub wasm_source_phase: Option<String>,
 }
 
 impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOptions {
@@ -44,6 +46,12 @@ impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOption
       }),
       lazy_barrel: value.lazy_barrel,
       import_attributes: value.import_attributes,
+      wasm_source_phase: value
+        .wasm_source_phase
+        .as_deref()
+        .map(rolldown_common::WasmSourcePhase::try_from)
+        .transpose()
+        .map_err(napi::Error::from_reason)?,
     })
   }
 }

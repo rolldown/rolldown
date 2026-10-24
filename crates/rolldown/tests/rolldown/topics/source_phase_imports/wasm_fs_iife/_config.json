@@ -1,0 +1,8 @@
+{
+  "_comment": "The `fs` strategy needs `import.meta.url`. Outside `esm`, only `cjs` for Node.js can polyfill it.",
+  "config": {
+    "platform": "node",
+    "format": "iife"
+  },
+  "expectError": true
+}

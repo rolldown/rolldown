@@ -1290,6 +1290,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           tagged.tag = new_tag;
         }
       }
+      // `import.source()`, see internal-docs/source-phase-imports/implementation.md
+      ast::Expression::ImportExpression(import_expr)
+        if matches!(import_expr.phase, Some(ast::ImportPhase::Source)) =>
+      {
+        if self.try_rewrite_source_phase_import_expression(expr) {
+          return;
+        }
+      }
       // inline dynamic import
       ast::Expression::ImportExpression(import_expr) => {
         // The rewrites of `import.defer()` read the phase from the import record. A path that

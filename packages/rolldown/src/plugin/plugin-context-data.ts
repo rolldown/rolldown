@@ -121,18 +121,25 @@ export class PluginContextData {
 
   /**
    * The module id of `rawId` imported with `attributes`, as JS keys it. Without
-   * `experimental.importAttributes`, it is always `rawId`.
+   * `experimental.importAttributes`, it has no attributes.
    */
-  toModuleId(rawId: string, attributes: Record<string, string> | undefined): string {
-    return this.importAttributes ? stringifyModuleId(rawId, attributes) : rawId;
+  toModuleId(
+    rawId: string,
+    attributes: Record<string, string> | undefined,
+    sourcePhase = false,
+  ): string {
+    return stringifyModuleId(rawId, this.importAttributes ? attributes : undefined, sourcePhase);
   }
 
   /**
    * Without `experimental.importAttributes`, plugins see no attributes, so the module options of
-   * an external are keyed by its raw id, even though its module id has the attributes.
+   * an external are keyed by its id without attributes, even though its module id has the
+   * attributes. The source phase marker stays: a source module is a different module.
    */
   private moduleOptionKey(id: string): string {
-    return this.importAttributes ? id : parseModuleId(id).rawId;
+    if (this.importAttributes) return id;
+    const { rawId, sourcePhase } = parseModuleId(id);
+    return stringifyModuleId(rawId, undefined, sourcePhase);
   }
 
   /** Merges the `meta` of a `load` or `transform` result into the `meta` of the module. */

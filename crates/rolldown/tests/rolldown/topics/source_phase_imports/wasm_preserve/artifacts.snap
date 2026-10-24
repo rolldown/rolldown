@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] add.wasm?rolldown-source is dynamically imported by main.js but also statically imported by main.js, reexport.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## assets/add-DkMAU0Nf.wasm
+
+## assets/unused-BYieBQW-.wasm
+
+## main.js
+
+```js
+import source wasm from "./assets/add-DkMAU0Nf.wasm";
+// HIDDEN [\0rolldown/runtime.js]
+// add.wasm?rolldown-source
+var add_exports = /* @__PURE__ */ __exportAll({ default: () => wasm });
+// main.js
+const loadWasm = () => Promise.resolve().then(() => add_exports).then((m) => m.default);
+export { loadWasm, wasm, wasm as wasmFromDep };
+
+```

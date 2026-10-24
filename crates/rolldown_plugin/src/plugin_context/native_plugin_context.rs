@@ -9,10 +9,11 @@ use arcstr::ArcStr;
 use derive_more::Debug;
 use rolldown_common::{
   FilenameTemplate, ImportAttributes, JsModuleMetaEntry, LogLevel, LogWithoutPlugin,
-  ModuleDefFormat, ModuleLoaderMsg, PackageJson, PluginIdx, ResolvedId, SharedFileEmitter,
-  SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides, SharedNormalizedBundlerOptions,
-  WatchPath, log_module_side_effects_write_after_build_end,
+  ModuleDefFormat, ModuleId, ModuleLoaderMsg, PackageJson, PluginIdx, ResolvedId,
+  SharedFileEmitter, SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides,
+  SharedNormalizedBundlerOptions, WatchPath, log_module_side_effects_write_after_build_end,
   side_effects::{DeterminedSideEffects, HookSideEffects},
+  split_module_id,
 };
 use rolldown_resolver::{ResolveError, Resolver};
 use rolldown_utils::dashmap::FxDashSet;
@@ -64,10 +65,12 @@ pub struct NativePluginContextImpl {
 }
 
 impl NativePluginContextImpl {
+  #[expect(clippy::too_many_arguments)]
   pub async fn load(
     &self,
     raw_id: &str,
     attributes: ImportAttributes,
+    source_phase: bool,
     side_effects: Option<HookSideEffects>,
     module_def_format: ModuleDefFormat,
     resolve_dependencies: bool,
@@ -80,7 +83,7 @@ impl NativePluginContextImpl {
       let guard = self.tx.lock().ok().context("Failed to acquire PluginDriver tx lock")?.clone();
       guard.context("The `PluginContext.load` only work at `resolveId/load/transform/moduleParsed` hooks. If you using it at resolveId hook, please make sure it could not load the entry module.")?
     };
-    let resolved_id = ResolvedId {
+    let mut resolved_id = ResolvedId {
       id: raw_id.into(),
       side_effects,
       module_def_format,
@@ -89,6 +92,10 @@ impl NativePluginContextImpl {
       ..Default::default()
     }
     .finalize_attributes(self.options.experimental.is_import_attributes_enabled());
+    // The phase comes only from the caller, as from a source phase import.
+    if source_phase {
+      resolved_id.id = ModuleId::new_source_phase(&resolved_id.id, &resolved_id.attributes);
+    }
     let id = resolved_id.id.as_arc_str().clone();
     sender
       .unbounded_send(ModuleLoaderMsg::FetchModule(Box::new(resolved_id)))
@@ -143,12 +150,8 @@ impl NativePluginContextImpl {
       None
     };
 
-    // A forwarded `importer` carries the importer's attributes in its id.
-    let (importer_raw_id, importer_attributes) =
-      match importer.and_then(ImportAttributes::parse_module_id) {
-        Some((raw_id, attributes)) => (Some(raw_id), attributes),
-        None => (importer, ImportAttributes::default()),
-      };
+    // A forwarded `importer` carries the importer's phase and attributes in its id.
+    let importer_parts = importer.map(split_module_id);
 
     // Use the pre-created manual resolve span.
     // When PluginContext.resolve() is called from JavaScript via NAPI, the tracing span
@@ -169,8 +172,9 @@ impl NativePluginContextImpl {
         false,
         &self.options,
         &normalized_extra_options.attributes,
-        importer_raw_id,
-        &importer_attributes,
+        importer_parts.as_ref().map(|parts| parts.raw_id),
+        importer_parts.as_ref().map_or(&ImportAttributes::default(), |parts| &parts.attributes),
+        importer_parts.as_ref().is_some_and(|parts| parts.source_phase),
         self.cache_recorder.as_ref(),
       )
       .await

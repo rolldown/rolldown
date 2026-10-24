@@ -1,0 +1,11 @@
+{
+  "_comment": "With tree shaking, an unused `import.source()` leaves no loader, also when a removed export reads the same source. `bad.wasm` is not valid, so a kept loader makes the output fail with `CompileError`. The variant covers the path without code splitting.",
+  "config": {
+    "platform": "neutral"
+  },
+  "configVariants": [
+    {
+      "codeSplitting": false
+    }
+  ]
+}

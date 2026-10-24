@@ -765,6 +765,14 @@ function createSchemas() {
         importAttributes: v.optional(v.boolean()),
         importDefer: v.optional(v.boolean()),
         cache: v.optional(ExperimentalCacheSchema),
+        wasmSourcePhase: v.optional(
+          v.union([
+            v.literal('preserve'),
+            v.literal('default-import'),
+            v.literal('fetch'),
+            v.literal('fs'),
+          ]),
+        ),
       }),
     ),
     transform: v.optional(TransformOptionsSchema),

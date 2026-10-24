@@ -1199,10 +1199,12 @@ impl GenerateStage<'_> {
     {
       dynamic_imports_from_external_modules.insert(external_module_idx);
     }
-    // Ensure the external module is imported in case it has side effects.
+    // Ensure the external module is imported in case it has side effects. A source phase import
+    // never evaluates the external, so its side effects do not count.
     if matches!(import_record.kind, ImportKind::Import)
       && !import_record.meta.contains(ImportRecordMeta::IsExportStar)
       && !self.is_lazy_external_import(importer_idx, import_record)
+      && !import_record.is_source_phase()
     {
       imports_from_external_modules.entry(external_module_idx).or_default();
     }

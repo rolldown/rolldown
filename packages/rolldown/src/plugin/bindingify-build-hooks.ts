@@ -103,6 +103,7 @@ export function bindingifyResolveId(
       options.attributes ??= {};
       options.importerRawId ??= importer ?? undefined;
       options.importerAttributes ??= {};
+      options.importerSourcePhase ??= false;
       const ret = handler.call(
         createPluginContext(args, ctx),
         specifier,
@@ -162,6 +163,7 @@ export function bindingifyResolveDynamicImport(
         attributes,
         importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
         importerAttributes: extraOptions.importerAttributes ?? {},
+        importerSourcePhase: extraOptions.importerSourcePhase ?? false,
       });
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
@@ -230,6 +232,7 @@ function createTransformHookMeta(
     moduleType: bindingMeta.moduleType,
     rawId: bindingMeta.rawId ?? id,
     attributes: bindingMeta.attributes ?? {},
+    sourcePhase: bindingMeta.sourcePhase ?? false,
   } satisfies Record<keyof BindingTransformHookExtraArgs, unknown> as TransformExtraOptions;
   let magicString: RolldownMagicString | undefined;
   let ast: Program | undefined;
@@ -327,7 +330,7 @@ export function bindingifyLoad(
 ): PluginHookWithBindingExt<BindingPluginOptions['load'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.load, ({ handler, options }) => ({
     plugin: (ctx, id, bindingExtraOptions) => {
-      const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {} };
+      const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {}, sourcePhase: false };
       const loadCtx = new LoadPluginContextImpl(args, ctx, id);
       const ret = handler.call(loadCtx, id, extraOptions);
 

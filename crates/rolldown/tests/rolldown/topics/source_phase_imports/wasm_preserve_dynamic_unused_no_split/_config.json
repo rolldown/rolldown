@@ -1,0 +1,7 @@
+{
+  "_comment": "With tree shaking and `codeSplitting: false`, an unused `import.source()` leaves no loader in the chunk. `bad.wasm` is not valid, so a kept `preserve` loader would make the output fail with `CompileError` before `main` prints.",
+  "config": {
+    "platform": "neutral",
+    "codeSplitting": false
+  }
+}

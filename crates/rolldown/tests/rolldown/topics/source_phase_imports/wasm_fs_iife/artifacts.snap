@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Errors
+
+## SOURCE_PHASE_FORMAT_UNSUPPORTED
+
+```text
+[SOURCE_PHASE_FORMAT_UNSUPPORTED] The `fs` strategy of `experimental.wasmSourcePhase` needs the `esm` output format, or the `cjs` format with `platform: 'node'`. The format is `iife` and the platform is `node`.
+   ╭─[ main.js:1:25 ]
+   │
+ 1 │ import source wasm from './add.wasm';
+   │                         ──────┬─────  
+   │                               ╰─────── 
+───╯
+
+```

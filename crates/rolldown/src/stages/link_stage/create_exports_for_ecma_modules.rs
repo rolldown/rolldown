@@ -103,9 +103,11 @@ impl LinkStage<'_> {
         }
         let Some(importee) = record.resolved_module else { continue };
         // An unused top-level import of a module declared side-effect free is removed even when the
-        // module exports `then`.
+        // module exports `then`. With tree shaking, so is an unused `import.source()` (Principle 6
+        // of internal-docs/source-phase-imports/design.md).
         if record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
-          && declared_side_effect_free.contains(&importee)
+          && (declared_side_effect_free.contains(&importee)
+            || (self.options.treeshake.is_some() && record.is_source_phase()))
         {
           continue;
         }

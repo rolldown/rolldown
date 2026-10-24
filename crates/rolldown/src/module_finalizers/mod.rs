@@ -17,8 +17,8 @@ use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportAttributes, ImportKind, ImportRecordIdx, ImportRecordMeta,
   InlineConstMode, MemberExprProp, MemberExprRefResolution, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule, OutputExports,
-  OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, SymbolRef, SymbolRefFlags,
-  WrapKind, is_lazy_proxy,
+  OutputFormat, RenderedConcatenatedModuleParts, Specifier, SymbolRef, SymbolRefFlags, WrapKind,
+  is_lazy_proxy,
 };
 use rolldown_ecmascript::{EcmaAst, ToSourceString};
 use rolldown_ecmascript_utils::{
@@ -59,6 +59,7 @@ use crate::utils::external_import_interop::import_record_needs_interop;
 
 mod hmr;
 mod rename;
+mod source_phase;
 
 #[derive(Clone, Copy)]
 enum DeferredRequest {
@@ -2525,10 +2526,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   }
 
   fn can_polyfill_import_meta_url(&self) -> bool {
-    matches!(
-      (self.ctx.options.platform, &self.ctx.options.format),
-      (Platform::Node, OutputFormat::Cjs)
-    )
+    self.ctx.options.format.can_polyfill_import_meta_url(self.ctx.options.platform)
   }
 
   /// Remember an `import.meta` that no rewrite could get rid of, so it is left to be replaced with

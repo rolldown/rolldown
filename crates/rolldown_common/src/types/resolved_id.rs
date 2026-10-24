@@ -93,7 +93,8 @@ impl ResolvedId {
   /// 2. relative to the cwd, so it could show stable path across different machines
   /// 3. has its line terminators escaped, so it can go in a `//` comment
   pub fn debug_id(&self, cwd: impl AsRef<Path>) -> String {
-    let raw_id = self.id.raw_id();
+    // Keep the source phase marker, so the two modules of one file stay apart.
+    let raw_id = self.id.without_attributes();
     let debug_id = if is_data_url(raw_id) {
       concat_string!("<", raw_id, ">")
     } else if let Some(original) = self.id.strip_empty_prefix() {

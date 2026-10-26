@@ -1,0 +1,47 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const addGetter = (target, name) => {
+	Object.defineProperty(target, "value", {
+		enumerable: true,
+		get() {
+			log(name);
+			return 1;
+		}
+	});
+};
+({ ...{
+	get value() {
+		log("LIVE_getter");
+		return this.other;
+	},
+	other: 1
+} });
+const explicit = { install() {
+	addGetter(this, "LIVE_explicit_call");
+} };
+explicit.install();
+({ ...explicit });
+const viaCall = { install() {
+	addGetter(this, "LIVE_call");
+} };
+viaCall.install.call(viaCall);
+({ ...viaCall });
+const viaString = { toString() {
+	addGetter(this, "LIVE_to_string");
+	return "text";
+} };
+log(`LIVE_template: ${viaString}`);
+({ ...viaString });
+const done = true;
+export { done };
+
+```

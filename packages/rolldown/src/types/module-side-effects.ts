@@ -180,13 +180,15 @@ export type TreeshakingOptions = {
   /**
    * Controls whether reading properties from objects is considered to have side effects.
    *
-   * Set to `false` for more aggressive tree-shaking behavior.
+   * - `true`: a property read can have side effects. With `experimental.advancedTreeshaking`, Rolldown checks the object, and removes an unused read of a known object that has no getter. Without that option, `true` is the same as `'always'`.
+   * - `'always'`: every property read can have side effects, also with `experimental.advancedTreeshaking`.
+   * - `false`: property reads have no side effects. Use this for more aggressive tree-shaking behavior.
    *
    * See [related Oxc documentation](https://oxc.rs/docs/guide/usage/minifier/dead-code-elimination#ignoring-property-read-side-effects) for more details.
    *
-   * @default 'always'
+   * @default true
    */
-  propertyReadSideEffects?: false | 'always';
+  propertyReadSideEffects?: boolean | 'always';
   /**
    * Controls whether writing properties to objects is considered to have side effects.
    *
@@ -195,4 +197,14 @@ export type TreeshakingOptions = {
    * @default 'always'
    */
   propertyWriteSideEffects?: false | 'always';
+  /**
+   * Whether to keep the code in a `try` block whose `catch` or `finally` discards a thrown error, and the code of a function argument that such a block can call.
+   *
+   * Feature detection often relies on a builtin that throws in an older runtime, so by default such code stays even when it looks pure. Set to `false` to tree-shake the code in such blocks like other code.
+   *
+   * Only `experimental.advancedTreeshaking` reads this option. Without it, `try` blocks get no special treatment.
+   *
+   * @default true
+   */
+  tryCatchDeoptimization?: boolean;
 };

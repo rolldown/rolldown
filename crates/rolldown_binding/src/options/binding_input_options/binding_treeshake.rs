@@ -17,6 +17,7 @@ use crate::types::js_callback::{JsCallback, JsCallbackExt, JsCallbackResultExt};
 #[derive(Debug)]
 pub enum BindingPropertyReadSideEffects {
   Always,
+  True,
   False,
 }
 
@@ -50,6 +51,7 @@ pub struct BindingTreeshake {
   pub commonjs: Option<Either<bool, BindingTreeshakeCommonjs>>,
   pub property_read_side_effects: Option<BindingPropertyReadSideEffects>,
   pub property_write_side_effects: Option<BindingPropertyWriteSideEffects>,
+  pub try_catch_deoptimization: Option<bool>,
 }
 
 #[napi_derive::napi(object, object_to_js = false)]
@@ -104,6 +106,7 @@ impl TryFrom<BindingTreeshake> for rolldown::TreeshakeOptions {
 
     let property_read_side_effects = value.property_read_side_effects.map(|v| match v {
       BindingPropertyReadSideEffects::Always => rolldown::PropertyReadSideEffects::Always,
+      BindingPropertyReadSideEffects::True => rolldown::PropertyReadSideEffects::True,
       BindingPropertyReadSideEffects::False => rolldown::PropertyReadSideEffects::False,
     });
 
@@ -126,6 +129,7 @@ impl TryFrom<BindingTreeshake> for rolldown::TreeshakeOptions {
       }),
       property_read_side_effects,
       property_write_side_effects,
+      try_catch_deoptimization: value.try_catch_deoptimization,
     }))
   }
 

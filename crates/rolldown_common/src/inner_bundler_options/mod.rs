@@ -359,6 +359,7 @@ where
         property_read_side_effects: None,
         property_write_side_effects: None,
         invalid_import_side_effects: None,
+        try_catch_deoptimization: None,
       }))
     }
     Some(Value::Object(obj)) => {
@@ -404,6 +405,15 @@ where
           )),
         },
       )?;
+      let try_catch_deoptimization = obj.get("tryCatchDeoptimization").map_or_else(
+        || Ok(None),
+        |v| match v {
+          Value::Bool(b) => Ok(Some(*b)),
+          _ => {
+            Err(serde::de::Error::custom("tryCatchDeoptimization should be a `true` or `false`"))
+          }
+        },
+      )?;
       let manual_pure_functions = obj.get("manualPureFunctions").map_or_else(
         || Ok(FxHashSet::default()),
         |v| match v {
@@ -424,12 +434,17 @@ where
           Value::String(s) if s == "always" => {
             Ok(Some(types::treeshake::PropertyReadSideEffects::Always))
           }
+          Value::Bool(true) => Ok(Some(types::treeshake::PropertyReadSideEffects::True)),
+          Value::String(s) if s == "true" => {
+            Ok(Some(types::treeshake::PropertyReadSideEffects::True))
+          }
+          Value::Bool(false) => Ok(Some(types::treeshake::PropertyReadSideEffects::False)),
           Value::String(s) if s == "false" => {
             Ok(Some(types::treeshake::PropertyReadSideEffects::False))
           }
-          _ => {
-            Err(serde::de::Error::custom("propertyReadSideEffects should be 'false' or 'always'"))
-          }
+          _ => Err(serde::de::Error::custom(
+            "propertyReadSideEffects should be 'always', 'true' or 'false'",
+          )),
         },
       )?;
       let property_write_side_effects = obj.get("propertyWriteSideEffects").map_or_else(
@@ -455,6 +470,7 @@ where
         property_read_side_effects,
         property_write_side_effects,
         invalid_import_side_effects,
+        try_catch_deoptimization,
       }))
     }
     _ => Err(serde::de::Error::custom("treeshake should be a boolean or an object")),

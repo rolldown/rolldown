@@ -2302,6 +2302,7 @@ export interface BindingExperimentalOptions {
   nativeMagicString?: boolean
   chunkOptimization?: boolean | BindingChunkOptimizationOptions
   lazyBarrel?: boolean
+  advancedTreeshaking?: boolean
 }
 
 export interface BindingFilterToken {
@@ -2846,7 +2847,8 @@ export type BindingPreserveEntrySignatures =
 
 export declare enum BindingPropertyReadSideEffects {
   Always = 0,
-  False = 1,
+  True = 1,
+  False = 2,
 }
 
 export declare enum BindingPropertyWriteSideEffects {
@@ -2915,6 +2917,7 @@ export interface BindingTreeshake {
   commonjs?: boolean | BindingTreeshakeCommonjs
   propertyReadSideEffects?: BindingPropertyReadSideEffects
   propertyWriteSideEffects?: BindingPropertyWriteSideEffects
+  tryCatchDeoptimization?: boolean
 }
 
 export interface BindingTreeshakeCommonjs {

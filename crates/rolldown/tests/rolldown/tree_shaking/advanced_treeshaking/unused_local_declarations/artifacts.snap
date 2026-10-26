@@ -1,0 +1,28 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+function main() {
+	return 1;
+}
+function patterns() {
+	return 1;
+}
+function nested(flag) {
+	if (flag) {
+		return 1;
+	}
+	switch (flag) {
+		case 0: return 2;
+	}
+	return 3;
+}
+
+export { main, nested, patterns };
+```

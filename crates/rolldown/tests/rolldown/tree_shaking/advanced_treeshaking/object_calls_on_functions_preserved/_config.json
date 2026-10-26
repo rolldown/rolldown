@@ -1,0 +1,8 @@
+{
+  "_comment": "`Object` calls on functions and regular expressions: the analysis keeps a freeze of a function that code reads or writes later, and own getters that `Object.values` and `Object.entries` run.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

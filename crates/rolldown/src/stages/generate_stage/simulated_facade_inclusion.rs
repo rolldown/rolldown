@@ -110,6 +110,7 @@ impl GenerateStage<'_> {
       deferred_forwarding_refs: FxHashMap::default(),
       narrowly_included_namespaces: FxHashSet::default(),
       pending: Vec::new(),
+      advanced: None,
     };
 
     if f(context) {

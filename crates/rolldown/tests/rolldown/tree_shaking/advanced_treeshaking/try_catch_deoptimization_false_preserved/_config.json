@@ -1,0 +1,11 @@
+{
+  "_comment": "With `treeshake.tryCatchDeoptimization: false`, the analysis keeps code in a catching `try` block that has an effect or throws, and a callback with an effect.",
+  "config": {
+    "treeshake": {
+      "tryCatchDeoptimization": false
+    },
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

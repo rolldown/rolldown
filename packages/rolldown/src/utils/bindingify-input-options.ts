@@ -205,6 +205,7 @@ function bindingifyExperimental(
     nativeMagicString: experimental?.nativeMagicString,
     chunkOptimization: experimental?.chunkOptimization,
     lazyBarrel: experimental?.lazyBarrel,
+    advancedTreeshaking: experimental?.advancedTreeshaking,
   };
 }
 
@@ -354,10 +355,14 @@ function bindingifyTreeshakeOptions(
     unknownGlobalSideEffects: config.unknownGlobalSideEffects,
     invalidImportSideEffects: config.invalidImportSideEffects,
     commonjs: config.commonjs,
+    tryCatchDeoptimization: config.tryCatchDeoptimization,
   };
   switch (config.propertyReadSideEffects) {
     case 'always':
       normalizedConfig.propertyReadSideEffects = BindingPropertyReadSideEffects.Always;
+      break;
+    case true:
+      normalizedConfig.propertyReadSideEffects = BindingPropertyReadSideEffects.True;
       break;
     case false:
       normalizedConfig.propertyReadSideEffects = BindingPropertyReadSideEffects.False;

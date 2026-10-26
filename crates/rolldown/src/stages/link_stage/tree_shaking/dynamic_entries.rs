@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::stages::link_stage::LinkStage;
 
+use super::advanced::AdvancedTreeShaking;
 use super::include_statements::{
   IncludeContext, StmtInclusionVec, SymbolIncludeReason, include_declaring_statements,
   include_module, include_symbol_and_check_cjs_bailout,
@@ -30,13 +31,20 @@ impl LinkStage<'_> {
     unused_record_idxs: &mut Vec<(ModuleIdx, ImportRecordIdx)>,
     unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
   ) -> bool {
-    if !cycled_idx.contains(&entry.idx) {
+    // The loop checks a dead entry again in each iteration, so with advanced tree shaking an
+    // entry in a cycle gets the check too. A later pass can make an entry alive, so then
+    // `collect_dead_dynamic_records` collects the dead records when the inclusion ends.
+    let advanced = context.advanced.as_deref();
+    if advanced.is_some() || !cycled_idx.contains(&entry.idx) {
       if let Some(item) = self.is_dynamic_entry_alive(
         entry,
         context.is_included_vec,
         unreachable_import_expression_node_ids,
+        advanced,
       ) {
-        unused_record_idxs.extend(item);
+        if advanced.is_none() {
+          unused_record_idxs.extend(item);
+        }
         return false;
       }
     }
@@ -60,6 +68,32 @@ impl LinkStage<'_> {
     });
     include_module(context, module);
     true
+  }
+
+  /// With advanced tree shaking, collect the dead import records of each dynamic entry that the
+  /// inclusion did not keep.
+  pub(super) fn collect_dead_dynamic_records(
+    &self,
+    dynamic_entries: &[EntryPoint],
+    included_dynamic_entry: &FxHashSet<ModuleIdx>,
+    context: &IncludeContext,
+    unused_record_idxs: &mut Vec<(ModuleIdx, ImportRecordIdx)>,
+    unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
+  ) {
+    let Some(advanced) = context.advanced.as_deref() else {
+      return;
+    };
+    for entry in dynamic_entries.iter().filter(|entry| !included_dynamic_entry.contains(&entry.idx))
+    {
+      if let Some(item) = self.is_dynamic_entry_alive(
+        entry,
+        context.is_included_vec,
+        unreachable_import_expression_node_ids,
+        Some(advanced),
+      ) {
+        unused_record_idxs.extend(item);
+      }
+    }
   }
 
   /// # Description
@@ -172,6 +206,7 @@ impl LinkStage<'_> {
     entry_point: &EntryPoint,
     is_stmt_included_vec: &StmtInclusionVec,
     unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
+    advanced: Option<&AdvancedTreeShaking>,
   ) -> Option<Vec<(ModuleIdx, ImportRecordIdx)>> {
     let mut ret = vec![];
     let is_lived = match entry_point.kind {
@@ -186,6 +221,12 @@ impl LinkStage<'_> {
         entry_point.related_stmt_infos.iter().any(
           |(module_idx, stmt_idx, node_id, import_record_idx)| {
             if unreachable_import_expression_node_ids.contains(&(*module_idx, *node_id)) {
+              return false;
+            }
+            // Advanced tree shaking removes this `import()`, and it marks the record dead itself.
+            if advanced.is_some_and(|advanced| {
+              advanced.is_import_node_excluded(*module_idx, *stmt_idx, *node_id)
+            }) {
               return false;
             }
             let module =

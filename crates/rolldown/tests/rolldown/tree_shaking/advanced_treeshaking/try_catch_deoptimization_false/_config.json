@@ -1,0 +1,11 @@
+{
+  "_comment": "With `treeshake.tryCatchDeoptimization: false`, the analysis treats the code of a catching `try` block like other code: a pure read, a pure builtin call, and a pure callback that such a block calls through a parameter go.",
+  "config": {
+    "treeshake": {
+      "tryCatchDeoptimization": false
+    },
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

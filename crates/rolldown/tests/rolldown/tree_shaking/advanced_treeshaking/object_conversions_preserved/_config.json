@@ -1,0 +1,8 @@
+{
+  "_comment": "Object conversions in array methods: the analysis keeps a conversion with an effect, and a conversion that throws because no method gives a primitive.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

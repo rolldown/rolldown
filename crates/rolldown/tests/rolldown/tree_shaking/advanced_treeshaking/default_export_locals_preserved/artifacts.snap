@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// object.js
+const obj = { flag: false };
+// let.js
+let value = false;
+var let_default = value;
+function set() {
+	value = true;
+}
+// run.js
+const run = () => globalThis.log.push("LIVE_call");
+// writer.js
+obj.flag = true;
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+if (obj.flag) log("LIVE_written");
+set();
+if (!let_default) log("LIVE_snapshot");
+run();
+const done = true;
+export { done };
+
+```

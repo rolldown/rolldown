@@ -1,0 +1,8 @@
+{
+  "_comment": "A recursive function that passes a member of its parameter to itself stays fast. A write through the parameter makes the objects below the member escape, and the demand on the parameter keeps at most 4096 nodes on each level. The objects at the top keep their known properties, so their unused properties go.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

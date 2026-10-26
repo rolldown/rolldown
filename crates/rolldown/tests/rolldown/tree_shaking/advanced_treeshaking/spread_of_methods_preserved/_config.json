@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a spread that runs a getter: a getter of the literal, and a getter that a method adds to `this` in an explicit call, in a call through `Function.prototype.call`, or in a call of `toString` for a template literal.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "_comment": "Closures created before an initialization: the analysis keeps each call that can run before the initialization. The cases cover an alias, a spread, static code of a class, a class that another class extends, a `var` read early, a `var` in a loop, a redeclared `var`, a closure that another closure calls early, and top-level closures that a statement reaches early.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

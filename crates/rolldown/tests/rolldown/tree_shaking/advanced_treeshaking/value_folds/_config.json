@@ -1,0 +1,8 @@
+{
+  "_comment": "A comparison or a `!` with a known value and no effects folds to `true` or `false` also in a value position, like the unary fold of rollup. Then the statement no longer reads the operands, so an argument that only the comparison reads goes, and so does a binding that only the comparison reads.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

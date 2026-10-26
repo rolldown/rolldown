@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a `for...of` loop whose key names a read-only property of a function, a loop variable that the body changes, a key that converts with `toString`, a user iterator, and an array whose iterator unknown code can change.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "_comment": "More `Object` calls on functions and regular expressions: `Object.freeze` ignores its extra arguments and is pure on a function that nothing reads, and `Object.values` and `Object.entries` of a function or a regular expression are pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "_comment": "Reducer callbacks: a reducer that more than one `reduce` call uses, and a reducer with a default on the accumulator, are pure when each accumulator is a primitive.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

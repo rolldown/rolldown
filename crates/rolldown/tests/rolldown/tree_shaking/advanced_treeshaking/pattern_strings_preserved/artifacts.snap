@@ -1,0 +1,26 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+attempt("LIVE_class", () => "x".match("["));
+attempt("LIVE_group", () => "x".search("("));
+attempt("LIVE_quantifier", () => "x".matchAll("a{2,1}"));
+const done = true;
+export { done };
+
+```

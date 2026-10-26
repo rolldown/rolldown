@@ -1,0 +1,8 @@
+{
+  "_comment": "Array elements after a spread or a primitive write: the elements of a spread of a known array, and the values of a `push` or an index write, join the known elements. A callback that converts them is pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

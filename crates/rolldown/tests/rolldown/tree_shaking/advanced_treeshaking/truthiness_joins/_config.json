@@ -1,0 +1,8 @@
+{
+  "_comment": "Truthiness across different possible values: `&&`, `||`, and `?:` give values that always have the same truthiness, also through a return value. A call with an effect keeps the effect.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

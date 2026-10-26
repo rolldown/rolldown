@@ -1,0 +1,8 @@
+{
+  "_comment": "Primitive conversions in method arguments: the analysis keeps an object argument that converts with code, and arguments that convert to a value out of range.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

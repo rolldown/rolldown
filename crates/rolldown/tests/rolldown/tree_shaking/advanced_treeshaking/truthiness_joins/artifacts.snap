@@ -1,0 +1,28 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const unknown = globalThis.unknownValue;
+function effect() {
+	log("LIVE_effect");
+	return unknown && false;
+}
+function effectConditional() {
+	log("LIVE_effect_conditional");
+	return unknown ? false : 0;
+}
+function main() {
+	if (effect());
+	if (effectConditional());
+	return 1;
+}
+export { main };
+
+```

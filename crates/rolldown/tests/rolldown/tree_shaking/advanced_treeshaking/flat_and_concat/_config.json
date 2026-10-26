@@ -1,0 +1,8 @@
+{
+  "_comment": "Deeper `flat` and `concat` of plain objects: `flat` with depth 2, `Infinity`, or a numeric string, and `concat` of a plain object or an object with a null prototype, are pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

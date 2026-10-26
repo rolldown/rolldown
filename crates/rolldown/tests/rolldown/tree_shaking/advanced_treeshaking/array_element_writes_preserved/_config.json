@@ -1,0 +1,8 @@
+{
+  "_comment": "Array elements after a spread or a write: the analysis keeps a conversion of an object that an index write or a `push` stores, a spread of an iterable object, a write past the end, and a write of the length.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

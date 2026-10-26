@@ -570,8 +570,9 @@ const TreeshakingOptionsSchema = v.strictObject({
   commonjs: v.optional(
     v.union([v.boolean(), v.strictObject({ requireUsage: v.optional(v.boolean()) })]),
   ),
-  propertyReadSideEffects: v.optional(v.union([v.literal(false), v.literal('always')])),
+  propertyReadSideEffects: v.optional(v.union([v.boolean(), v.literal('always')])),
   propertyWriteSideEffects: v.optional(v.union([v.literal(false), v.literal('always')])),
+  tryCatchDeoptimization: v.optional(v.boolean()),
 });
 isTypeTrue<IsSchemaSubType<typeof TreeshakingOptionsSchema, TreeshakingOptions>>();
 
@@ -716,6 +717,7 @@ const InputOptionsSchema = v.strictObject({
         ]),
       ),
       lazyBarrel: v.optional(v.boolean()),
+      advancedTreeshaking: v.optional(v.boolean()),
     }),
   ),
   transform: v.optional(TransformOptionsSchema),

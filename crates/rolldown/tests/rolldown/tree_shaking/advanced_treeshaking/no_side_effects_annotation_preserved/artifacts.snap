@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lib.js
+/* #__NO_SIDE_EFFECTS__ */
+function make() {
+	return [1, 2];
+}
+const Arrow = /* #__NO_SIDE_EFFECTS__ */ () => {};
+
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+make(log("LIVE_argument"));
+log(`LIVE_result: ${make().length}`);
+attempt("LIVE_new_arrow", () => {
+	new Arrow();
+});
+const done = true;
+
+export { done };
+```

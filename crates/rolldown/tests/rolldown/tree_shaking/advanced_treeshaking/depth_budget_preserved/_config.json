@@ -1,0 +1,8 @@
+{
+  "_comment": "Depth retry budget: the analysis keeps a chain of 800 calls whose last call has an effect, and a chain whose result it does not know.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

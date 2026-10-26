@@ -1,0 +1,8 @@
+{
+  "_comment": "Valid pattern strings with metacharacters: `match`, `matchAll`, and `search` with a string that compiles to a valid regular expression are pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

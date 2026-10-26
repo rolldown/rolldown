@@ -1,0 +1,24 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+({ [Symbol.for("method")]() {
+	log("LIVE_registered_method");
+} })[Symbol.for("method")]();
+if (Symbol.for("same") === Symbol.for("same")) log("LIVE_same_symbol");
+if (typeof Symbol.for("type") === "symbol") log("LIVE_typeof");
+({ for(key) {
+	log(`LIVE_shadowed_${key}`);
+	return key;
+} }).for("symbol");
+const done = true;
+export { done };
+
+```

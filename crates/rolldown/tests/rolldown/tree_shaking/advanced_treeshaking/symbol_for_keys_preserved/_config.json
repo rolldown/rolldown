@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a call of a method whose key comes from `Symbol.for`, through a second call of `Symbol.for` with the same key, code that two such symbols make reachable, and a call of a local binding named `Symbol`. The base tree shaking removes a call of `Symbol.for` whose key converts with `toString`, like rollup, so the fixture does not check that call.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

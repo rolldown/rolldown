@@ -1,0 +1,8 @@
+{
+  "_comment": "Pure object conversions in array methods: `sort` with a comparator that returns an object with a pure `valueOf`, and `sort` and `join` of objects with a pure `toString`, are pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

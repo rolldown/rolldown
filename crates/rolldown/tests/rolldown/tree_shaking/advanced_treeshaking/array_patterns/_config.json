@@ -1,0 +1,8 @@
+{
+  "_comment": "Array patterns: destructuring a string or an array literal that unknown code cannot see runs the builtin iterator, which runs no user code. A nested pattern gets the element at its index. An included array pattern demands only the length and the elements at its indexes, so the array literal does not escape and its other parts can go.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

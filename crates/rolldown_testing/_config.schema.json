@@ -931,9 +931,13 @@
           ]
         },
         "commonjs": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommonjsTreeshakeOption"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "propertyReadSideEffects": {
@@ -957,6 +961,30 @@
           ]
         },
         "invalidImportSideEffects": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CommonjsTreeshakeOption": {
+      "description": "`treeshake.commonjs`: `true`/`false`, or an object that turns CommonJS tree shaking on and\nconfigures it.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/CommonjsTreeshakeConfig"
+        }
+      ]
+    },
+    "CommonjsTreeshakeConfig": {
+      "type": "object",
+      "properties": {
+        "requireUsage": {
+          "description": "Name the exports that a `require()` result reads, so tree shaking keeps only those exports\nof the required module. See internal-docs/commonjs-require-tracking/design.md.",
           "type": [
             "boolean",
             "null"

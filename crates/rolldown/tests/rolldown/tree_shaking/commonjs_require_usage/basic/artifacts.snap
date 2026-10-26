@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+const lib = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.bar = () => "LIVE";
+})))();
+assert.strictEqual(lib.bar(), "LIVE");
+
+```

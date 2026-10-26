@@ -102,16 +102,13 @@ exports.Stack = Stack;
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
-const require_cn = require("./barrel/cn.js");
-const require_clone_deep = require("./barrel/clone-deep.js");
 let node_assert = require("node:assert");
-require("./barrel/index.js");
+const require_cn = require("./barrel/cn.js");
 node_assert = require_runtime.__toESM(node_assert);
 // main.js
 var ready;
 function init_main() {
 	return (init_main = require_runtime.__esmMin((() => {
-		require_clone_deep.init_barrel_cjs_0();
 		ready = Promise.resolve().then(() => require("./route.js")).then((route) => {
 			node_assert.default.strictEqual(require_cn.cn("a", "b"), "a b");
 			node_assert.default.deepStrictEqual(route.value, { value: 1 });

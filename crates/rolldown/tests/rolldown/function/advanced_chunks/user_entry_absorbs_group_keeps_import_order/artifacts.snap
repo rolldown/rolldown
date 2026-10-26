@@ -31,6 +31,7 @@ require_h();
 // h.cjs
 var require_h = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1;
+	console.log("h");
 }));
 export { require_h as t };
 

@@ -58,7 +58,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && self.visit_path[member_idx]
         .as_member_expression_kind()
         .is_some_and(|member| member.object().get_inner_expression().node_id() == ident.node_id())
-      && self.dynamic_import_member_is_called(member_idx)
+      && self.member_is_called(member_idx)
     {
       self
         .dynamic_import_usage_info
@@ -68,7 +68,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
     let usage = match partial_name {
       Some(name) => {
-        if self.dynamic_import_member_is_called(self.visit_path.len() - 1) {
+        if self.member_is_called(self.visit_path.len() - 1) {
           self.record_dynamic_import_called_name(rec_idx, name);
         }
         DynamicImportExportsUsage::Single(name.into())
@@ -147,21 +147,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     self.result.dynamic_import_called_names.entry(rec_idx).or_default().insert(name.into());
   }
 
-  fn dynamic_import_member_is_called(&self, member_idx: usize) -> bool {
-    let mut callee_id = self.visit_path[member_idx].node_id();
-    for ancestor in self.visit_path[..member_idx].iter().rev() {
-      match ancestor {
-        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
-          callee_id = ancestor.node_id();
-        }
-        AstKind::CallExpression(call) => return call.callee.node_id() == callee_id,
-        AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.node_id() == callee_id,
-        _ => return false,
-      }
-    }
-    false
-  }
-
   /// `import.source('mod')` resolves to the source of `mod`, which is the `default` export of the
   /// module that holds it, not to a namespace. So only `default` is used, unless the result is
   /// dropped. Without tree shaking, a dropped result still counts as used, so the source module
@@ -234,7 +219,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       kind if kind.is_member_expression_kind() => {
         let name: CompactStr =
           kind.as_member_expression_kind().unwrap().static_property_name()?.as_str()?.into();
-        if self.dynamic_import_member_is_called(parent_idx) {
+        if self.member_is_called(parent_idx) {
           self.record_dynamic_import_called_name(import_record_idx, &name);
         }
         Some(FxHashSet::from_iter([name]))

@@ -13,7 +13,6 @@ var init_commonjs = __esmMin((() => {
 	init_a();
 	init_b();
 }));
-var init_c = __esmMin((() => {}));
 var Foo;
 var init_d = __esmMin((() => {
 	Foo = class {};
@@ -29,7 +28,6 @@ var init_h = __esmMin((() => {
 }));
 // entry.js
 init_commonjs();
-init_c();
 init_d();
 init_f();
 init_h();

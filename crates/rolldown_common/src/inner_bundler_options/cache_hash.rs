@@ -32,20 +32,21 @@ use crate::{
   AddonOutputOption, AssetFilenamesOutputOption, AssumeCacheableHooks, AttachDebugInfo,
   BundlerTransformOptions, CacheOptions, ChunkFilenamesOutputOption, ChunkImportMap,
   ChunkModulesOrderBy, ChunkOptimizationOption, ChunkOptimizationOptions, CodeSplittingMode,
-  CommentsOptions, CompilerAssumptions, DecoratorOptions, DevModeOptions, EnabledMinifyOptions,
-  EsModuleFlag, ExperimentalOptions, GeneratedCodeOptions, GlobalsOutputOption, HashCharacters,
-  InjectImport, InlineCommonChunksOptions, InlineConstMode, InnerOptions, InputItem,
-  InvalidateJsSideCache, IsExternal, IsolatedDeclarationsOptions, JsxOptions, JsxPreset,
-  LegalComments, LogLevel, MakeAbsoluteExternalsRelative, ManglePropertiesPattern,
-  ManglePropertiesPatterns, ManualCodeSplittingOptions, MatchGroup, MatchGroupName, MatchGroupTest,
-  MinifyOptions, ModuleSideEffects, ModuleSideEffectsRule, ModuleTag, ModuleType,
-  NormalizedBundlerOptions, NormalizedInlineCommonChunksOptions, OnDemandWrappingOption,
-  OnDemandWrappingOptions, OnInvalidate, OnLog, OutputCharset, OutputExports, OutputFormat,
-  PathsOutputOption, Platform, PluginTimingsOption, PluginsOptions, PreserveEntrySignatures,
-  PropertyReadSideEffects, PropertyWriteSideEffects, ReactRefreshOptions, ResolveOptions,
-  SourceMapIgnoreList, SourceMapPathTransform, SourceMapType, StrictMode, StyledComponentsOptions,
-  TransformOptions, TransformOptionsInner, TsConfig, TypeScriptOptions, WasmSourcePhase,
-  WatchOption, WatcherFileWatcherOptions, bundler_options::Either,
+  CommentsOptions, CommonjsTreeshakeConfig, CommonjsTreeshakeOption, CompilerAssumptions,
+  DecoratorOptions, DevModeOptions, EnabledMinifyOptions, EsModuleFlag, ExperimentalOptions,
+  GeneratedCodeOptions, GlobalsOutputOption, HashCharacters, InjectImport,
+  InlineCommonChunksOptions, InlineConstMode, InnerOptions, InputItem, InvalidateJsSideCache,
+  IsExternal, IsolatedDeclarationsOptions, JsxOptions, JsxPreset, LegalComments, LogLevel,
+  MakeAbsoluteExternalsRelative, ManglePropertiesPattern, ManglePropertiesPatterns,
+  ManualCodeSplittingOptions, MatchGroup, MatchGroupName, MatchGroupTest, MinifyOptions,
+  ModuleSideEffects, ModuleSideEffectsRule, ModuleTag, ModuleType, NormalizedBundlerOptions,
+  NormalizedInlineCommonChunksOptions, OnDemandWrappingOption, OnDemandWrappingOptions,
+  OnInvalidate, OnLog, OutputCharset, OutputExports, OutputFormat, PathsOutputOption, Platform,
+  PluginTimingsOption, PluginsOptions, PreserveEntrySignatures, PropertyReadSideEffects,
+  PropertyWriteSideEffects, ReactRefreshOptions, ResolveOptions, SourceMapIgnoreList,
+  SourceMapPathTransform, SourceMapType, StrictMode, StyledComponentsOptions, TransformOptions,
+  TransformOptionsInner, TsConfig, TypeScriptOptions, WasmSourcePhase, WatchOption,
+  WatcherFileWatcherOptions, bundler_options::Either,
 };
 
 /// Hashes the options that decide scan results, for the module key of the persistent scan cache.
@@ -556,6 +557,21 @@ impl CacheHash for IsExternal {
       IsExternal::StringOrRegex(patterns) => {
         tag(h, "StringOrRegex");
         patterns.cache_hash(h);
+      }
+    }
+  }
+}
+
+impl CacheHash for CommonjsTreeshakeOption {
+  fn cache_hash(&self, h: &mut Xxh3) {
+    match self {
+      Self::Bool(value) => {
+        tag(h, "Bool");
+        value.cache_hash(h);
+      }
+      Self::Config(CommonjsTreeshakeConfig { require_usage }) => {
+        tag(h, "Config");
+        require_usage.cache_hash(h);
       }
     }
   }

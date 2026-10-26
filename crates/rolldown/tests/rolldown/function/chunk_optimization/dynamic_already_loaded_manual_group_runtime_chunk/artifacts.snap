@@ -26,7 +26,6 @@ export { a, flag_default as flag, loadCjs, loadFlag, loadLazy, loadNode };
 ## lazy.js
 
 ```js
-import "./node.js";
 import "./vendor.js";
 // lazy.js
 const lazy = "a";

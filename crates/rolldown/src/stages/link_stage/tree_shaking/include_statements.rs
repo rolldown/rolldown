@@ -5,9 +5,9 @@ use rolldown_common::{
   ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
   ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
   ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID,
-  RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
-  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
-  WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
+  RequireNamedRead, RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags, UsedExternalSymbols,
+  UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -18,6 +18,7 @@ use rolldown_utils::rayon::{
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::{
   stages::link_stage::LinkStage, type_alias::IndexStmtInfos,
@@ -58,6 +59,10 @@ bitflags::bitflags! {
         /// Currently only used to track namespace symbol inclusion.
         /// https://github.com/rolldown/rolldown/blob/d6d65f9080e427cd9feef56eb7a110fbcf6c1414/crates/rolldown/src/stages/generate_stage/chunk_optimizer.rs#L422
         const SimulatedFacadeChunk = 1 << 4;
+        /// The namespace object is the result of a tracked `require()` call, which reads only
+        /// some exports. The namespace statement joins without the exports it references.
+        /// See internal-docs/commonjs-require-tracking/implementation.md.
+        const RequireNamedReads = 1 << 5;
     }
 }
 
@@ -77,7 +82,11 @@ fn effective_reason_mask(reason: SymbolIncludeReason) -> u8 {
   if !reason.contains(SymbolIncludeReason::JsonDefaultExportSelfReference) {
     mask |= 1 << 1;
   }
-  if reason.intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport) {
+  // A tracked `require()` includes the namespace without its unread exports. A later full
+  // namespace read still has to enqueue the declaration and its export references.
+  if reason.intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport)
+    && !reason.contains(SymbolIncludeReason::RequireNamedReads)
+  {
     mask |= 1 << 2;
   }
   if reason.contains(SymbolIncludeReason::EntryExport) {
@@ -181,6 +190,10 @@ pub struct IncludeContext<'a> {
   /// included yet, keyed by that owner; [`handle_include_module`] drains them when it includes
   /// the module.
   pub deferred_forwarding_refs: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
+  /// Modules whose namespace statement joined without its exports (see
+  /// [`SymbolIncludeReason::RequireNamedReads`]). A later full include of the statement removes
+  /// the module from the set and includes every export.
+  pub narrowly_included_namespaces: FxHashSet<ModuleIdx>,
   /// Work queue of the inclusion engine (see [`drain_work_items`]). Edge producers push typed
   /// work items here instead of recursing; the public `include_*` entry points drain it to
   /// empty before returning. Invariant (debug-asserted at every public entry point): empty
@@ -239,6 +252,7 @@ impl<'a> IncludeContext<'a> {
       body_demand_keys,
       body_demand_swept: FxHashSet::default(),
       deferred_forwarding_refs: FxHashMap::default(),
+      narrowly_included_namespaces: FxHashSet::default(),
       pending: Vec::new(),
       symbol_cache,
     }
@@ -936,9 +950,17 @@ fn handle_include_symbol(
     note_external_interop_use(ctx, symbol_ref, alias_holder_ref, canonical_ref);
   }
   if let Module::Normal(module) = &ctx.modules[canonical_ref.owner] {
-    demand_esm_initialization(ctx, symbol_ref, canonical_ref);
+    // The namespace statement declares the namespace object and forwards it. Here it joins
+    // without the unread exports.
+    let is_narrow_namespace = include_reason.contains(SymbolIncludeReason::RequireNamedReads)
+      && module.namespace_object_ref == canonical_ref;
+    demand_esm_initialization(ctx, symbol_ref, canonical_ref, !is_narrow_namespace);
     note_json_self_reference(ctx, module, canonical_ref, include_reason);
-    enqueue_declaring_statements(ctx, &canonical_ref);
+    if is_narrow_namespace {
+      include_namespace_stmt_without_exports(ctx, module.idx);
+    } else {
+      enqueue_declaring_statements(ctx, &canonical_ref);
+    }
     if !is_simulated_facade_chunk && !ctx.is_module_included_vec.has_bit(module.idx) {
       ctx.pending.push(WorkItem::Module(module.idx));
     }
@@ -1026,7 +1048,7 @@ fn retain_inlined_constant_owner(
   // body, not only the side-effect statements that read no binding, and a wrapped module runs
   // when the reader calls its `init_*`.
   drain_body_demand_stmts(ctx, constant_ref);
-  demand_esm_initialization(ctx, reader_symbol, constant_ref);
+  demand_esm_initialization(ctx, reader_symbol, constant_ref, true);
   if !ctx.is_module_included_vec.has_bit(owner) {
     ctx.pending.push(WorkItem::Module(owner));
   }
@@ -1286,6 +1308,7 @@ fn demand_esm_initialization(
   ctx: &mut IncludeContext,
   symbol_ref: SymbolRef,
   canonical_ref: SymbolRef,
+  retain_forwarding: bool,
 ) {
   let wrapper_ref = {
     let meta = &ctx.metas[canonical_ref.owner];
@@ -1296,7 +1319,9 @@ fn demand_esm_initialization(
   };
   if let Some(wrapper_ref) = wrapper_ref {
     push_symbol_work_item(ctx, wrapper_ref, SymbolIncludeReason::Normal);
-    retain_forwarding_declarations(ctx, symbol_ref);
+    if retain_forwarding {
+      retain_forwarding_declarations(ctx, symbol_ref);
+    }
   }
 }
 
@@ -1355,8 +1380,12 @@ fn handle_include_statement(
   let Module::Normal(module) = &ctx.modules[module_idx] else {
     return;
   };
-  // include the statement itself
-  if !ctx.is_included_vec[module.idx].set_bit(stmt_info_idx) {
+  // include the statement itself. A namespace statement that joined without its exports needs
+  // them now.
+  if !(ctx.is_included_vec[module.idx].set_bit(stmt_info_idx)
+    || (stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+      && ctx.narrowly_included_namespaces.remove(&module.idx)))
+  {
     return;
   }
 
@@ -1371,7 +1400,7 @@ fn handle_include_statement(
     }
   }
 
-  scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
+  let narrow_namespace_refs = scan_import_records_for_export_usage(ctx, module, stmt_info);
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
   } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
@@ -1441,68 +1470,205 @@ fn handle_include_statement(
         return;
       }
       let original_ref = *reference_ref.symbol_ref();
-      retain_forwarding_declarations(ctx, original_ref);
-      push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
+      if matches!(reference_ref, SymbolOrMemberExprRef::Symbol(_))
+        && narrow_namespace_refs.contains(&original_ref)
+      {
+        // The namespace statement declares the namespace object, and `handle_include_symbol`
+        // includes it without the unread exports.
+        push_symbol_and_check_cjs_bailout(
+          ctx,
+          original_ref,
+          include_kind | SymbolIncludeReason::RequireNamedReads,
+        );
+      } else {
+        retain_forwarding_declarations(ctx, original_ref);
+        push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
+      }
     }
   });
 }
 
-/// FIXME: bailout for require() import for now
-/// it is fine for now, since webpack did not support it either
-/// ```js
-/// const cjs = require('./cjs.js')
-/// ```
-fn scan_import_records_for_cjs_bailout(
+/// A `require()` or `import()` of a CommonJS module keeps every export of the module, and a
+/// `require()` of an ES module keeps its whole namespace object, unless require tracking names
+/// the exports that the `require()` call reads. Returns the namespace refs of the ES modules whose
+/// namespace this statement includes without the unread exports.
+/// See internal-docs/commonjs-require-tracking/implementation.md.
+fn scan_import_records_for_export_usage(
   ctx: &mut IncludeContext,
   module: &NormalModule,
   stmt_info: &StmtInfo,
-) {
+) -> SmallVec<[SymbolRef; 1]> {
   let importer_is_lazy_proxy = ctx.options.is_dev_mode_enabled() && is_lazy_proxy(&module.id);
-  stmt_info
-    .import_records
-    .iter()
-    .filter_map(|import_record_idx| {
-      let rec = &module.import_records[*import_record_idx];
-      rec.resolved_module.map(|module_idx| (import_record_idx, rec, module_idx))
-    })
-    .for_each(|(import_record_idx, import_record, module_idx)| {
-      let Some(m) = ctx.modules[module_idx].as_normal() else {
-        // If the import record is not a normal module, we don't need to include it.
-        return;
-      };
-      if !matches!(m.exports_kind, ExportsKind::CommonJs)
-        || import_record.kind == ImportKind::Import
-      {
-        return;
+  let mut narrow_namespace_refs = SmallVec::<[SymbolRef; 1]>::new();
+  // Another record to the same module can need the whole namespace object.
+  let mut whole_namespace_modules = SmallVec::<[ModuleIdx; 1]>::new();
+  for &rec_idx in &stmt_info.import_records {
+    let import_record = &module.import_records[rec_idx];
+    let Some(module_idx) = import_record.resolved_module else {
+      continue;
+    };
+    let Some(m) = ctx.modules[module_idx].as_normal() else {
+      // If the import record is not a normal module, we don't need to include it.
+      continue;
+    };
+    match m.exports_kind {
+      ExportsKind::CommonJs => {}
+      ExportsKind::Esm => {
+        if import_record.kind == ImportKind::Require
+          && let Some(reads) = module.ecma_view.require_named_reads.get(&rec_idx)
+          && include_esm_require_named_reads(ctx, m, reads)
+        {
+          if !narrow_namespace_refs.contains(&m.namespace_object_ref) {
+            narrow_namespace_refs.push(m.namespace_object_ref);
+          }
+        } else {
+          whole_namespace_modules.push(module_idx);
+        }
+        continue;
       }
-      // Skip CJS bailout for dynamic imports that will be determined dead:
-      // top-level pure (unused exports) importing a side-effect-free module.
-      // The dynamic entry mechanism handles CJS bailout for live entries via
-      // `process_and_retain_dynamic_entry`. Without this check, a dead dynamic
-      // import's CJS bailout would mark the module as included while the entry
-      // is later removed, causing an empty-bits assertion in code splitting.
-      // With tree shaking, an unused `import.source()` is dead even when its importee has side
-      // effects (Principle 6 of internal-docs/source-phase-imports/design.md).
-      if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
-        && (!m.side_effects.has_side_effects()
-          || (ctx.tree_shaking && import_record.is_source_phase()))
-      {
-        return;
-      }
-      // A lazy proxy's `import()` never runs: pages load the route through `requestLazy`. The
-      // route's entry may be dropped (`drop_fetched_lazy_routes`), and a bailout here would still
-      // include the route, with no entry left to give it a chunk.
-      if importer_is_lazy_proxy && import_record.kind == ImportKind::DynamicImport {
-        return;
-      }
-      // A `require()` result is read opaquely, so its module keeps all exports. Only the target of
-      // a single `module.exports = require(...)` has its used exports linked. Several targets are
-      // conditional re-exports, and each one keeps all exports.
-      let reexports = &module.ecma_view.cjs_reexport_import_record_ids;
-      if !reexports.contains(import_record_idx) || reexports.len() > 1 {
+      ExportsKind::None => continue,
+    }
+    if import_record.kind == ImportKind::Import {
+      continue;
+    }
+    // An unused source-phase import does not evaluate its target, even when it has side effects.
+    if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
+      && (!m.side_effects.has_side_effects()
+        || (ctx.tree_shaking && import_record.is_source_phase()))
+    {
+      continue;
+    }
+    // A lazy proxy loads the route through `requestLazy`. Its `import()` never runs.
+    if importer_is_lazy_proxy && import_record.kind == ImportKind::DynamicImport {
+      continue;
+    }
+    // Only a single `module.exports = require(...)` forwards the used exports of its target.
+    let reexports = &module.ecma_view.cjs_reexport_import_record_ids;
+    if reexports.contains(&rec_idx) {
+      if reexports.len() > 1 {
         ctx.bailout_cjs_tree_shaking_modules.insert(module_idx);
       }
-    });
+      continue;
+    }
+    if import_record.kind == ImportKind::Require
+      && let Some(reads) = module.ecma_view.require_named_reads.get(&rec_idx)
+      && include_cjs_require_named_reads(ctx, m, reads)
+    {
+      continue;
+    }
+    ctx.bailout_cjs_tree_shaking_modules.insert(module_idx);
+  }
+  narrow_namespace_refs
+    .retain(|namespace_ref| !whole_namespace_modules.contains(&namespace_ref.owner));
+  narrow_namespace_refs
+}
+
+/// Includes the exports of the CommonJS module `target` that a tracked `require()` call reads.
+/// Returns `false` when the call can read every export, and the caller keeps them all.
+fn include_cjs_require_named_reads(
+  ctx: &mut IncludeContext,
+  target: &NormalModule,
+  reads: &[RequireNamedRead],
+) -> bool {
+  // Only such a module has one symbol per export, from one static `exports.foo = ...` write.
+  if !target.meta.contains(EcmaViewMeta::SafelyTreeshakeCommonjs) {
+    return false;
+  }
+  let resolved_exports = &ctx.metas[target.idx].resolved_exports;
+  let needs_all_exports = reads.iter().any(|read| match resolved_exports.get(&read.name) {
+    Some(export) => {
+      // `lib.foo()` passes the exports object as `this`, so `foo` can read any export.
+      !export.came_from_commonjs
+        || (read.called
+          && !export
+            .symbol_ref
+            .flags(ctx.symbols)
+            .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis)))
+    }
+    // The call can be `lib.hasOwnProperty('foo')`, or a call of a name that the module writes
+    // more than one time.
+    None => read.called,
+  });
+  if needs_all_exports {
+    return false;
+  }
+  for read in reads {
+    // A name with no entry needs nothing: the module never removes a write that is not a single
+    // static `exports.foo = ...` write. The name cannot get an inherited value either, because a
+    // write of `exports.__proto__` stops CommonJS tree shaking for the module.
+    if let Some(export) = resolved_exports.get(&read.name) {
+      push_symbol_work_item(ctx, export.symbol_ref, SymbolIncludeReason::Normal);
+    }
+  }
+  true
+}
+
+/// Includes the exports of the ES module `target` that a tracked `require()` call reads. Returns
+/// `false` when the call can read every export, and the caller keeps the whole namespace object.
+fn include_esm_require_named_reads(
+  ctx: &mut IncludeContext,
+  target: &NormalModule,
+  reads: &[RequireNamedRead],
+) -> bool {
+  let meta = &ctx.metas[target.idx];
+  // A JSON or asset module has a synthesized namespace, and an `export * from` a CommonJS or
+  // external module adds names that the module does not list. `__toCommonJS` returns the
+  // `module.exports` export instead of the namespace object.
+  if !matches!(
+    target.module_type,
+    ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
+  ) || meta.has_dynamic_exports
+    || !meta.star_exports_from_external_modules.is_empty()
+    || meta.resolved_exports.contains_key("module.exports")
+  {
+    return false;
+  }
+  // `lib.foo()` passes the `require()` result as `this`, so `foo` can read any export.
+  let may_read_this = reads.iter().filter(|read| read.called).any(|read| {
+    !meta.resolved_exports.get(&read.name).is_some_and(|export| {
+      ctx
+        .symbols
+        .canonical_ref_for(export.symbol_ref)
+        .flags(ctx.symbols)
+        .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
+    })
+  });
+  if may_read_this {
+    return false;
+  }
+  for read in reads {
+    // The namespace object has only the names of `canonical_exports(false)`. Any other name, e.g.
+    // `__esModule` or a name of `Object.prototype`, reads no export.
+    if meta.sorted_and_non_ambiguous_resolved_exports.get(&read.name) != Some(&false) {
+      continue;
+    }
+    // The same steps as for a reference of the namespace statement in `handle_include_statement`.
+    // For example, `export { default } from './cjs.js'` gives the whole `module.exports`.
+    let symbol_ref = meta.resolved_exports[&read.name].symbol_ref;
+    retain_forwarding_declarations(ctx, symbol_ref);
+    push_symbol_and_check_cjs_bailout(ctx, symbol_ref, SymbolIncludeReason::Normal);
+  }
+  true
+}
+
+/// Includes the namespace statement of `module_idx` and `__exportAll`, but not the exports that
+/// the statement references. The finalizer emits a getter only for an included export.
+fn include_namespace_stmt_without_exports(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
+  if !ctx.is_included_vec[module_idx].set_bit(StmtInfos::NAMESPACE_STMT_IDX) {
+    return;
+  }
+  ctx.narrowly_included_namespaces.insert(module_idx);
+  let exports = ctx.metas[module_idx]
+    .canonical_exports(false)
+    .map(|(_, export)| export.symbol_ref)
+    .collect::<FxHashSet<_>>();
+  for reference in &ctx.stmt_infos[module_idx].get(StmtInfos::NAMESPACE_STMT_IDX).referenced_symbols
+  {
+    let symbol_ref = *reference.symbol_ref();
+    if !exports.contains(&symbol_ref) {
+      push_symbol_work_item(ctx, symbol_ref, SymbolIncludeReason::Normal);
+    }
+  }
 }
 
 /// Whether a member access will be inlined as an enum member literal by the finalizer, in which

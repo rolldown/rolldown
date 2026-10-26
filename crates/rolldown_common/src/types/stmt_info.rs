@@ -146,6 +146,10 @@ bitflags! {
         const ImportMeta = 1 << 4;
         /// Statement contains a top-level await, for await, or await using.
         const TopLevelAwait = 1 << 5;
+        /// The only `UnknownSideEffect` of the statement comes from `require()` calls that have an
+        /// import record. `reference_needed_symbols` removes it when no required module has side
+        /// effects. See internal-docs/commonjs-require-tracking/implementation.md.
+        const RequireOnlySideEffect = 1 << 6;
     }
 }
 
@@ -173,6 +177,15 @@ const _: () = {
 };
 
 impl StmtInfo {
+  /// Whether the statement gives its module side effects. A `require()` call does not count:
+  /// `determine_side_effects` adds the side effects of the required module instead.
+  /// See internal-docs/commonjs-require-tracking/implementation.md.
+  #[inline]
+  pub fn has_side_effect_for_module_verdict(&self) -> bool {
+    self.eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
+      && !self.meta.contains(StmtInfoMeta::RequireOnlySideEffect)
+  }
+
   #[must_use]
   pub fn with_declared_symbols(mut self, declared_symbols: DeclaredSymbols) -> Self {
     self.declared_symbols = declared_symbols;

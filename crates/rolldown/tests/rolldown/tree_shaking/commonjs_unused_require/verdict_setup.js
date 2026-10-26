@@ -1,0 +1,1 @@
+globalThis.verdictGlobal = 1;

@@ -11,8 +11,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_a = /* @__PURE__ */ __commonJSMin((() => {}));
 // b.js
 var require_b = /* @__PURE__ */ __commonJSMin((() => {}));
-// d.js
-var require_d = /* @__PURE__ */ __commonJSMin((() => {}));
 // entry.js
 try {
 	foo();
@@ -21,6 +19,5 @@ try {
 } finally {
 	require_b();
 }
-require_d();
 
 ```

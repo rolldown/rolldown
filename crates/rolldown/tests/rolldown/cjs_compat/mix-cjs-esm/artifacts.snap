@@ -32,16 +32,10 @@ module.exports = 1;
 var require_foo = /* @__PURE__ */ __commonJSMin((() => {}));
 // esm-export-cjs-require.js
 require_foo();
-// esm-import-cjs-export.js
-var require_esm_import_cjs_export = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+// esm-import-cjs-require.js
+var import_cjs = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1;
-}));
-// cjs.js
-var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports = 1;
-}));
-require_esm_import_cjs_export();
-var import_cjs = require_cjs();
+})))();
 require_foo();
 assert.equal(import_cjs.a, void 0);
 
@@ -55,20 +49,16 @@ assert.equal(import_cjs.a, void 0);
 (0:0) "module." --> (5:0) "module."
 (0:7) "exports = " --> (5:7) "exports = "
 (0:17) "1;\n" --> (5:17) "1;\n"
-- ../esm-import-cjs-export.js
-(1:0) "module." --> (12:1) "module."
-(1:7) "exports = " --> (12:8) "exports = "
-(1:17) "1;\n" --> (12:18) "1;\n"
 - ../cjs.js
-(0:0) "module." --> (16:1) "module."
-(0:7) "exports = " --> (16:8) "exports = "
-(0:17) "1;\n" --> (16:18) "1;\n"
+(0:0) "module." --> (12:1) "module."
+(0:7) "exports = " --> (12:8) "exports = "
+(0:17) "1;\n" --> (12:18) "1;\n"
 - ../esm-import-cjs-require.js
-(3:0) "assert." --> (21:0) "assert."
-(3:7) "equal(" --> (21:7) "equal("
-(3:13) "a, " --> (21:13) "import_cjs."
-(3:13) "a, " --> (21:24) "a, "
-(3:16) "undefined" --> (21:27) "void "
-(3:16) "undefined" --> (21:32) "0"
-(3:25) ");\n" --> (21:33) ");\n"
+(3:0) "assert." --> (15:0) "assert."
+(3:7) "equal(" --> (15:7) "equal("
+(3:13) "a, " --> (15:13) "import_cjs."
+(3:13) "a, " --> (15:24) "a, "
+(3:16) "undefined" --> (15:27) "void "
+(3:16) "undefined" --> (15:32) "0"
+(3:25) ");\n" --> (15:33) ");\n"
 ```

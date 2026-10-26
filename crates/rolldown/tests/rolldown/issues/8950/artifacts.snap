@@ -18,6 +18,7 @@ function createIcon(name) {
 var SvgIcon;
 var init_createIcon = __esmMin((() => {
 	SvgIcon = { muiName: "SvgIcon" };
+	console.log("createIcon");
 }));
 
 export { createIcon_exports as n, init_createIcon as r, createIcon as t };
@@ -28,8 +29,10 @@ export { createIcon_exports as n, init_createIcon as r, createIcon as t };
 ```js
 import { r as init_createIcon, t as createIcon } from "./createIcon.js";
 
-// entry1.js
+// reexport.js
 init_createIcon();
+
+// entry1.js
 console.log(createIcon("Arrow"));
 
 ```

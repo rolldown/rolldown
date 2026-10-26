@@ -1,0 +1,432 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## COMMONJS_VARIABLE_IN_ESM
+
+```text
+[COMMONJS_VARIABLE_IN_ESM] The CommonJS `exports` variable is treated as a global variable in an ECMAScript module and may not work as expected
+   ╭─[ esm_global_write.js:2:1 ]
+   │
+ 2 │ exports.esmWrite = 1;
+   │ ───┬───  
+   │    ╰───── 
+ 3 │ export {};
+   │ ───┬──  
+   │    ╰──── This file is considered to be an ECMAScript module because of the `export` keyword here:
+───╯
+
+```
+
+## COMMONJS_VARIABLE_IN_ESM
+
+```text
+[COMMONJS_VARIABLE_IN_ESM] The CommonJS `exports` variable is treated as a global variable in an ECMAScript module and may not work as expected
+   ╭─[ esm_global_write_cross.js:3:1 ]
+   │
+ 3 │ exports.esmWriteCross = pure();
+   │ ───┬───  
+   │    ╰───── 
+ 4 │ export {};
+   │ ───┬──  
+   │    ╰──── This file is considered to be an ECMAScript module because of the `export` keyword here:
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+let node_assert = require("node:assert");
+node_assert = __toESM(node_assert);
+// sts.cjs
+var require_sts = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = "sts";
+}));
+// ec2.cjs
+var require_ec2 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.EC2 = "ec2";
+}));
+// aws.cjs
+var require_aws = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.STS = require_sts();
+	exports.EC2 = require_ec2().EC2;
+}));
+// effect.cjs
+var require_effect = /* @__PURE__ */ __commonJSMin((() => {
+	(globalThis.log ||= []).push("effect");
+}));
+// empty.cjs
+var require_empty = /* @__PURE__ */ __commonJSMin((() => {}));
+// effect_in_list.cjs
+var require_effect_in_list = /* @__PURE__ */ __commonJSMin((() => {
+	(globalThis.log ||= []).push("effect_in_list");
+}));
+// try_catch.cjs
+var require_try_catch = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	try {
+		module.exports = require_empty();
+		(globalThis.log ||= []).push("try");
+	} catch {}
+}));
+// early_return.cjs
+var require_early_return = /* @__PURE__ */ __commonJSMin((() => {
+	if (typeof window === "undefined") return require_empty();
+	(globalThis.log ||= []).push("early_return");
+}));
+// early_return_plain.cjs
+var require_early_return_plain = /* @__PURE__ */ __commonJSMin((() => {
+	if (typeof window === "undefined") return;
+	(globalThis.log ||= []).push("early_return_plain");
+}));
+// block.cjs
+var require_block = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (typeof window === "undefined") {
+		exports.a = 1;
+		(globalThis.log ||= []).push("block");
+	}
+}));
+// iterator.cjs
+var require_iterator = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { *[Symbol.iterator]() {
+		(globalThis.log ||= []).push("iterator");
+		yield 1;
+	} };
+}));
+// convert.cjs
+var require_convert = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { toString() {
+		(globalThis.log ||= []).push("convert");
+		return "";
+	} };
+}));
+// compound.cjs
+var require_compound = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { valueOf() {
+		(globalThis.log ||= []).push("compound");
+		return 0;
+	} };
+	module.exports += 1;
+}));
+// proto.cjs
+var require_proto = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.__proto__ = { set foo(value) {
+		(globalThis.log ||= []).push("proto");
+	} };
+	exports.foo = 1;
+}));
+// late.cjs
+var require_late = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.isSet = typeof lateGlobal !== "undefined";
+}));
+// shared.cjs
+var require_shared = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.isSet = typeof sharedGlobal !== "undefined";
+}));
+// owner.cjs
+var require_owner = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.shared = require_shared();
+}));
+// cycle_b.cjs
+var require_cycle_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_cycle_a();
+}));
+// cycle_a.cjs
+var require_cycle_a = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	require_cycle_b();
+	module.exports = { a: 1 };
+}));
+// consumer.cjs
+var require_consumer = /* @__PURE__ */ __commonJSMin((() => {
+	require_effect();
+	require("ext");
+	require_empty(), require_effect_in_list();
+	require_try_catch();
+	require_early_return();
+	require_early_return_plain();
+	require_block();
+	const [unusedItem] = require_iterator();
+	String(require_convert());
+	require_compound();
+	require_proto();
+	require_late();
+	globalThis.lateGlobal = 1;
+	(globalThis.log ||= []).push("late=" + require_late().isSet);
+	require_owner();
+	globalThis.sharedGlobal = 1;
+	(globalThis.log ||= []).push("shared=" + require_shared().isSet);
+	require_cycle_a();
+	(globalThis.log ||= []).push("cycle=" + JSON.stringify(require_cycle_b()));
+}));
+// esm_global_write.js
+var import_aws = require_aws();
+require_consumer();
+exports.esmWrite = 1;
+// pure.js
+/* @__NO_SIDE_EFFECTS__ */
+function pure() {
+	return 1;
+}
+// esm_global_write_cross.js
+exports.esmWriteCross = /* @__PURE__ */ pure();
+// verdict_dep.cjs
+var require_verdict_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.isSet = typeof verdictGlobal !== "undefined";
+}));
+(/* @__PURE__ */ __commonJSMin((() => {
+	require_verdict_dep();
+})))();
+globalThis.verdictGlobal = 1;
+(/* @__PURE__ */ __commonJSMin((() => {
+	(globalThis.log ||= []).push("verdict=" + require_verdict_dep().isSet);
+})))();
+node_assert.default.strictEqual(import_aws.STS, "sts");
+node_assert.default.deepStrictEqual(globalThis.log, [
+	"effect",
+	"ext",
+	"effect_in_list",
+	"try",
+	"block",
+	"iterator",
+	"convert",
+	"compound",
+	"proto",
+	"late=false",
+	"shared=false",
+	"cycle={}",
+	"verdict=false"
+]);
+
+```
+
+# Variant: commonjs-off: [treeshake: Option(InnerOptions { module_side_effects: Boolean(true), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: Some(Bool(false)), property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None })]
+
+## warnings
+
+### COMMONJS_VARIABLE_IN_ESM
+
+```text
+[COMMONJS_VARIABLE_IN_ESM] The CommonJS `exports` variable is treated as a global variable in an ECMAScript module and may not work as expected
+   ╭─[ esm_global_write.js:2:1 ]
+   │
+ 2 │ exports.esmWrite = 1;
+   │ ───┬───  
+   │    ╰───── 
+ 3 │ export {};
+   │ ───┬──  
+   │    ╰──── This file is considered to be an ECMAScript module because of the `export` keyword here:
+───╯
+
+```
+
+### COMMONJS_VARIABLE_IN_ESM
+
+```text
+[COMMONJS_VARIABLE_IN_ESM] The CommonJS `exports` variable is treated as a global variable in an ECMAScript module and may not work as expected
+   ╭─[ esm_global_write_cross.js:3:1 ]
+   │
+ 3 │ exports.esmWriteCross = pure();
+   │ ───┬───  
+   │    ╰───── 
+ 4 │ export {};
+   │ ───┬──  
+   │    ╰──── This file is considered to be an ECMAScript module because of the `export` keyword here:
+───╯
+
+```
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+let node_assert = require("node:assert");
+node_assert = __toESM(node_assert);
+// s3.cjs
+var require_s3 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = 1;
+}));
+// sts.cjs
+var require_sts = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = "sts";
+}));
+// ec2.cjs
+var require_ec2 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.EC2 = "ec2";
+}));
+// aws.cjs
+var require_aws = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.S3 = require_s3();
+	exports.STS = require_sts();
+	exports.EC2 = require_ec2().EC2;
+}));
+// b/index.js
+var require_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = 1;
+}));
+// node_modules/pure-pkg/index.js
+var require_pure_pkg = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = globalThis.pkgValue;
+}));
+// tree_leaf.cjs
+var require_tree_leaf = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = "leaf";
+}));
+// tree.cjs
+var require_tree = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.leaf = require_tree_leaf();
+}));
+// effect.cjs
+var require_effect = /* @__PURE__ */ __commonJSMin((() => {
+	(globalThis.log ||= []).push("effect");
+}));
+// empty.cjs
+var require_empty = /* @__PURE__ */ __commonJSMin((() => {}));
+// effect_in_list.cjs
+var require_effect_in_list = /* @__PURE__ */ __commonJSMin((() => {
+	(globalThis.log ||= []).push("effect_in_list");
+}));
+// try_catch.cjs
+var require_try_catch = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	try {
+		module.exports = require_empty();
+		(globalThis.log ||= []).push("try");
+	} catch {}
+}));
+// early_return.cjs
+var require_early_return = /* @__PURE__ */ __commonJSMin((() => {
+	if (typeof window === "undefined") return require_empty();
+	(globalThis.log ||= []).push("early_return");
+}));
+// early_return_plain.cjs
+var require_early_return_plain = /* @__PURE__ */ __commonJSMin((() => {
+	if (typeof window === "undefined") return;
+	(globalThis.log ||= []).push("early_return_plain");
+}));
+// block.cjs
+var require_block = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (typeof window === "undefined") {
+		exports.a = 1;
+		(globalThis.log ||= []).push("block");
+	}
+}));
+// iterator.cjs
+var require_iterator = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { *[Symbol.iterator]() {
+		(globalThis.log ||= []).push("iterator");
+		yield 1;
+	} };
+}));
+// convert.cjs
+var require_convert = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { toString() {
+		(globalThis.log ||= []).push("convert");
+		return "";
+	} };
+}));
+// compound.cjs
+var require_compound = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { valueOf() {
+		(globalThis.log ||= []).push("compound");
+		return 0;
+	} };
+	module.exports += 1;
+}));
+// proto.cjs
+var require_proto = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.__proto__ = { set foo(value) {
+		(globalThis.log ||= []).push("proto");
+	} };
+	exports.foo = 1;
+}));
+// late.cjs
+var require_late = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.isSet = typeof lateGlobal !== "undefined";
+}));
+// shared.cjs
+var require_shared = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.isSet = typeof sharedGlobal !== "undefined";
+}));
+// owner.cjs
+var require_owner = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.shared = require_shared();
+}));
+// cycle_b.cjs
+var require_cycle_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_cycle_a();
+}));
+// cycle_a.cjs
+var require_cycle_a = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	require_cycle_b();
+	module.exports = { a: 1 };
+}));
+// consumer.cjs
+var require_consumer = /* @__PURE__ */ __commonJSMin((() => {
+	require_b();
+	require_pure_pkg();
+	require_tree();
+	require_effect();
+	require("ext");
+	require_empty(), require_effect_in_list();
+	require_try_catch();
+	require_early_return();
+	require_early_return_plain();
+	require_block();
+	const [unusedItem] = require_iterator();
+	String(require_convert());
+	require_compound();
+	require_proto();
+	require_late();
+	globalThis.lateGlobal = 1;
+	(globalThis.log ||= []).push("late=" + require_late().isSet);
+	require_owner();
+	globalThis.sharedGlobal = 1;
+	(globalThis.log ||= []).push("shared=" + require_shared().isSet);
+	require_cycle_a();
+	(globalThis.log ||= []).push("cycle=" + JSON.stringify(require_cycle_b()));
+}));
+// esm_global_write.js
+var import_aws = require_aws();
+require_consumer();
+exports.esmWrite = 1;
+// pure.js
+/* @__NO_SIDE_EFFECTS__ */
+function pure() {
+	return 1;
+}
+// esm_global_write_cross.js
+exports.esmWriteCross = /* @__PURE__ */ pure();
+// verdict_dep.cjs
+var require_verdict_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.isSet = typeof verdictGlobal !== "undefined";
+}));
+(/* @__PURE__ */ __commonJSMin((() => {
+	require_verdict_dep();
+})))();
+globalThis.verdictGlobal = 1;
+(/* @__PURE__ */ __commonJSMin((() => {
+	(globalThis.log ||= []).push("verdict=" + require_verdict_dep().isSet);
+})))();
+node_assert.default.strictEqual(import_aws.STS, "sts");
+node_assert.default.deepStrictEqual(globalThis.log, [
+	"effect",
+	"ext",
+	"effect_in_list",
+	"try",
+	"block",
+	"iterator",
+	"convert",
+	"compound",
+	"proto",
+	"late=false",
+	"shared=false",
+	"cycle={}",
+	"verdict=false"
+]);
+
+```

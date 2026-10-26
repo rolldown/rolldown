@@ -346,6 +346,7 @@ impl<'a> LinkStage<'a> {
     self.generate_lazy_export();
     self.create_deferred_namespaces(&deferred_esm_targets);
     self.normalize_dynamic_cjs_star_reexports();
+    self.unmark_require_calls_of_shared_modules();
     self.determine_side_effects();
     self.bind_imports_and_exports();
     self.create_exports_for_ecma_modules();

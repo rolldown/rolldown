@@ -1,0 +1,13 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "entry_target", "import": "./entry_target.js" }
+    ],
+    "treeshake": {
+      "commonjs": {
+        "requireUsage": true
+      }
+    }
+  }
+}

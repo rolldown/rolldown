@@ -1,1 +1,1 @@
-require('path');
+console.log(require('path'));

@@ -222,6 +222,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         import_defer_scan: None,
         deferred_computed_member_writes: None,
         commonjs_hoist_info: None,
+        require_named_reads: FxHashMap::default(),
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
       originative_resolved_id: resolved_id,

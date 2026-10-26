@@ -5,7 +5,7 @@ use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, EcmaRelated, EcmaView, EcmaViewMeta, FlatOptions, ImportRecordIdx, ModuleId,
   ModuleIdList, ModuleSideEffectsOverrides, ModuleType, RawImportRecord, ResolvedId,
-  SharedNormalizedBundlerOptions, SideEffectsWithoutHook, StmtEvalFlags,
+  SharedNormalizedBundlerOptions, SideEffectsWithoutHook, StmtInfo,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 use rolldown_error::BuildResult;
@@ -107,6 +107,7 @@ pub async fn create_ecma_view(
     import_defer_scan,
     deferred_computed_member_writes,
     commonjs_hoist_info,
+    require_named_reads,
   } = scan_result;
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
@@ -187,6 +188,7 @@ pub async fn create_ecma_view(
     import_defer_scan,
     deferred_computed_member_writes,
     commonjs_hoist_info,
+    require_named_reads,
   };
 
   let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
@@ -310,8 +312,6 @@ pub fn lazy_check_side_effects(
   let stmt_infos = stmt_infos.expect("Normal module should have stmt_infos");
   // when determining cjs module side effects:
   // we don't considered `exports.a` has side effects
-  let analyzed_side_effects = stmt_infos
-    .iter()
-    .any(|stmt_info| stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect));
+  let analyzed_side_effects = stmt_infos.iter().any(StmtInfo::has_side_effect_for_module_verdict);
   DeterminedSideEffects::Analyzed(analyzed_side_effects)
 }

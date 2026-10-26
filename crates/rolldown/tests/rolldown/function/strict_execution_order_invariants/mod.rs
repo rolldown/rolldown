@@ -84,7 +84,7 @@ async fn bundle_fixture_with_options(
   if strict_execution_order {
     // These invariants pin the on-demand mode unless a test opts into wrap-all explicitly.
     let mut experimental = options.experimental.take().unwrap_or_default();
-    experimental.on_demand_wrapping.get_or_insert(true);
+    experimental.on_demand_wrapping.get_or_insert(true.into());
     options.experimental = Some(experimental);
   }
   let mut bundler = Bundler::new(BundlerOptions {
@@ -143,7 +143,7 @@ async fn bundle_emitted_target(
       dir: Some(output_dir.to_string_lossy().into_owned()),
       strict_execution_order: Some(true),
       experimental: Some(rolldown_common::ExperimentalOptions {
-        on_demand_wrapping: Some(true),
+        on_demand_wrapping: Some(true.into()),
         ..Default::default()
       }),
       code_splitting: Some(CodeSplittingMode::Advanced(ManualCodeSplittingOptions {
@@ -262,7 +262,7 @@ async fn wrap_all_mode_wraps_even_hazard_free_output() {
     true,
     BundlerOptions {
       experimental: Some(rolldown_common::ExperimentalOptions {
-        on_demand_wrapping: Some(false),
+        on_demand_wrapping: Some(false.into()),
         ..Default::default()
       }),
       ..Default::default()
@@ -306,7 +306,7 @@ async fn mixed_reexports_keep_lazy_consumers_out_of_static_imports() {
           entry_filenames: Some("[name].js".to_string().into()),
           strict_execution_order: Some(true),
           experimental: Some(rolldown_common::ExperimentalOptions {
-            on_demand_wrapping: Some(on_demand_wrapping),
+            on_demand_wrapping: Some(on_demand_wrapping.into()),
             chunk_optimization: Some(rolldown_common::ChunkOptimizationOption::Bool(
               chunk_optimization,
             )),
@@ -398,7 +398,7 @@ async fn order_runtime_helpers_include_dependency_closure() {
     BundlerOptions {
       profiler_names: Some(true),
       experimental: Some(rolldown_common::ExperimentalOptions {
-        on_demand_wrapping: Some(false),
+        on_demand_wrapping: Some(false.into()),
         ..Default::default()
       }),
       ..Default::default()
@@ -672,7 +672,7 @@ async fn disabled_splitting_emitted_entry_routes_consumer_local_barrel() {
         strict_execution_order: Some(true),
         code_splitting: Some(CodeSplittingMode::Bool(false)),
         experimental: Some(rolldown_common::ExperimentalOptions {
-          on_demand_wrapping: Some(on_demand),
+          on_demand_wrapping: Some(on_demand.into()),
           ..Default::default()
         }),
         ..Default::default()
@@ -764,7 +764,7 @@ async fn run_interop_lazy_cjs_cases(cases: &[InteropLazyCjsCase]) {
         }),
         experimental: Some(rolldown_common::ExperimentalOptions {
           import_defer: Some(false),
-          on_demand_wrapping: Some(on_demand),
+          on_demand_wrapping: Some(on_demand.into()),
           ..Default::default()
         }),
         code_splitting: inline.then(|| {

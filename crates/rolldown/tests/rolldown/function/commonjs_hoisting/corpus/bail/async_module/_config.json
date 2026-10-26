@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/async-module`: a dependency using top-level await. async modules are excluded before the CommonJS rules are even consulted. Target: `tla.mjs` is n/a. not a CommonJS case — included because it is a gate-1 condition and CommonJS cannot express TLA",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/module-id`: `module.id`. a concatenated module has no id, and a wrapper cannot invent a stable one. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

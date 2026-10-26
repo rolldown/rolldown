@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/this-exports`: `this.a = ...` at top level. base is `this`, not `exports`/`module.exports`. Target: `mod.cjs` is wrapped. rolldown tracks this as this_expr_replace_map / ThisExprReplaceKind::Exports",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

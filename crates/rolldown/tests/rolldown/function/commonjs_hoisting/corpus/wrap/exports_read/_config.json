@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/exports-read`: reading the exports object to compute another export. any read of `exports` as a value poisons the static export list. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

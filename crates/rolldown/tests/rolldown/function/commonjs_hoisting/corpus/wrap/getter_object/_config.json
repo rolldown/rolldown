@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/getter-object`: `module.exports = { get a() { ... } }`. the value is a live getter, so the export cannot become a binding. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

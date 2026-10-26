@@ -1,0 +1,16 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_exports_alias = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = exports = { a: 1 };
+})))(), 1);
+console.log(JSON.stringify(import_exports_alias.default.a));
+
+```

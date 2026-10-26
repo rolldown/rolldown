@@ -1,0 +1,19 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// target.cjs
+var require_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+}));
+(/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_target();
+})))();
+console.log(JSON.stringify(7));
+
+```

@@ -1,0 +1,20 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// barrel.mjs
+var import_reexported_method = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	function read() {
+		return typeof this;
+	}
+	exports.read = read;
+})))();
+// entry.mjs
+console.log(JSON.stringify(import_reexported_method.read()));
+
+```

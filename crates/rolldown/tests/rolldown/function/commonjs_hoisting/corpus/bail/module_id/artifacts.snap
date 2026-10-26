@@ -1,0 +1,16 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_module_id = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.a = typeof module.id;
+})))();
+console.log(JSON.stringify(import_module_id.a));
+
+```

@@ -1,0 +1,27 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+(/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { a: () => import("./target.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1)).then((m) => m.v) };
+})))(), 1)).default.a().then((v) => console.log(JSON.stringify(v)));
+export { __commonJSMin as t };
+
+```
+
+## target.js
+
+```js
+import { t as __commonJSMin } from "./main.js";
+// target.cjs
+var require_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+}));
+export default require_target();
+
+```

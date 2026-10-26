@@ -685,11 +685,11 @@ export interface InputOptions {
 
     /**
      * Selects which eligible ESM modules to wrap based on the predicted evaluation order of chunks.
-     * This option takes effect only when [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder)
+     * ESM wrapping takes effect only when [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder)
      * is enabled. Setting `onDemandWrapping: true` with strict execution order disabled emits an
      * `INVALID_OPTION` warning.
      *
-     * Combining `onDemandWrapping: true` with a positive
+     * Combining on-demand wrapping with a positive
      * `output.codeSplitting.experimentalInlineCommonChunks.maxSize`, including `Infinity`, is an
      * error. A `maxSize` of `0` disables inline common chunks.
      *
@@ -698,10 +698,19 @@ export interface InputOptions {
      * create a cycle, Rolldown also wraps eligible modules in the cyclic chunks and repeats the
      * check until the wrap plan stops growing.
      *
+     * The object form means the same as `true`, and also accepts:
+     *
+     * - `commonjs`: Lower each CommonJS module that is safe to hoist into plain top-level
+     *   bindings, with no `__commonJSMin` wrapper and no exports object. A module is safe to hoist
+     *   when it writes its exports only as `exports.name = value` or `module.exports.name = value`,
+     *   never uses the exports object as a value, and is reached only through static `import`
+     *   (no `require()`, and it is not an entry). Unlike the rest of this option, `commonjs` works
+     *   without `output.strictExecutionOrder`.
+     *
      * @default false
      * @since 1.0.0-beta.28
      */
-    onDemandWrapping?: boolean;
+    onDemandWrapping?: boolean | { commonjs?: boolean };
     /**
      * Enable incremental build support. Required to be used with `watch` mode.
      * @default false

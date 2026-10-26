@@ -1,0 +1,16 @@
+{
+  "_comment": "`mod.cjs` keeps its wrapper. An importer of the re-exporter can use the exports object as a value, and the link stage does not follow the re-export.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

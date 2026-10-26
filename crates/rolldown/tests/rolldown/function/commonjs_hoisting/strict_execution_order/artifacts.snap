@@ -1,0 +1,66 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry-a.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_side, t as init_strict_execution_order } from "./strict_execution_order.js";
+// entry-a.js
+function init_entry_a() {
+	return (init_entry_a = __esmMin((() => {
+		init_side();
+		init_strict_execution_order();
+		globalThis.order.push(`a:x`);
+	})))();
+}
+init_entry_a();
+
+```
+
+## entry-b.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_side, t as init_strict_execution_order } from "./strict_execution_order.js";
+// entry-b.js
+function init_entry_b() {
+	return (init_entry_b = __esmMin((() => {
+		init_strict_execution_order();
+		init_side();
+		globalThis.order.push(`b:x`);
+	})))();
+}
+init_entry_b();
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+## strict_execution_order.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// side.js
+function init_side() {
+	return (init_side = __esmMin((() => {
+		globalThis.order.push("side");
+	})))();
+}
+// mod.cjs
+function init_strict_execution_order() {
+	return (init_strict_execution_order = __esmMin((() => {
+		globalThis.order.push("mod");
+	})))();
+}
+export { init_side as n, init_strict_execution_order as t };
+
+```

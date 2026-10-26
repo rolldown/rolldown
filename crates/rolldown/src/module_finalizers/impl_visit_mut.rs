@@ -407,8 +407,11 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     // 2. shimmed_exports
     // 3. hoisted_names
     // 4. wrapped module declaration
+    // A hoisted CommonJS module declares its bindings first.
     let mut declaration_of_module_namespace_object =
-      self.generate_declaration_of_module_namespace_object();
+      self.generate_hoisted_commonjs_declarations(program);
+    declaration_of_module_namespace_object
+      .extend(self.generate_declaration_of_module_namespace_object());
 
     let mut shimmed_exports =
       self.ctx.linking_info.shimmed_missing_exports.iter().collect::<Vec<_>>();
@@ -923,7 +926,9 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
       }
       return;
     }
-    self.rewrite_simple_assignment_target(target);
+    if !self.try_rewrite_hoisted_commonjs_export_write(target) {
+      self.rewrite_simple_assignment_target(target);
+    }
 
     walk_js_mut::walk_simple_assignment_target(self, target);
   }
@@ -1585,6 +1590,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         }
       }
       _ => {
+        if let Some(new_expr) = self.try_rewrite_hoisted_commonjs_export_read(expr) {
+          *expr = new_expr;
+          return;
+        }
         // Try to inline enum member accesses (e.g., `Direction.Up` → `0`, `ns.c.x` → `"c"`)
         if self.ctx.has_enum_inlining {
           if let Some(new_expr) = self.try_inline_enum_access(expr) {
@@ -1594,23 +1603,27 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
             return;
           }
         }
-        if let Some(new_expr) =
-          expr.as_member_expression().and_then(|expr| self.try_rewrite_member_expr(expr))
-        {
-          *expr = new_expr;
-          // After namespace rewriting (e.g., `ns.c` → `c`), the result may be
-          // an enum member access that can be inlined.
-          if self.ctx.has_enum_inlining {
-            if let Some(inlined) = self.try_inline_enum_access(expr) {
-              *expr = inlined;
-            }
-          }
-        }
+        self.rewrite_member_and_inline_enum(expr);
       }
     }
     self.rewrite_import_meta_hot(expr);
 
     walk_js_mut::walk_expression(self, expr);
+  }
+
+  fn rewrite_member_and_inline_enum(&mut self, expr: &mut ast::Expression<'ast>) {
+    if let Some(new_expr) =
+      expr.as_member_expression().and_then(|expr| self.try_rewrite_member_expr(expr))
+    {
+      *expr = new_expr;
+      // After namespace rewriting (e.g., `ns.c` → `c`), the result may be
+      // an enum member access that can be inlined.
+      if self.ctx.has_enum_inlining {
+        if let Some(inlined) = self.try_inline_enum_access(expr) {
+          *expr = inlined;
+        }
+      }
+    }
   }
 
   /// The access evaluates the deferred module `x` first. When source member accesses survive

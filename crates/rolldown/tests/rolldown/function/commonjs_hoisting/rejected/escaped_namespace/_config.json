@@ -1,0 +1,16 @@
+{
+  "_comment": "`mod.cjs` keeps its wrapper. The entry passes the namespace to a function, so the namespace object must exist.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

@@ -1525,7 +1525,7 @@ fn strict_defer_options(
       })
     }),
     experimental: Some(ExperimentalOptions {
-      on_demand_wrapping: Some(on_demand_wrapping),
+      on_demand_wrapping: Some(on_demand_wrapping.into()),
       ..Default::default()
     }),
     code_splitting: inline.then(|| {

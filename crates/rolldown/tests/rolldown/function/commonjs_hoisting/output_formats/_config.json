@@ -1,0 +1,29 @@
+{
+  "_comment": "Hoisted modules with each output shape: hoisted bindings and a named re-export leave the entry, and the entry calls a binding through the default import and the namespace.",
+  "config": {
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs"
+    },
+    {
+      "_configName": "preserve-modules",
+      "preserveModules": true
+    },
+    {
+      "_configName": "cjs-preserve-modules",
+      "format": "cjs",
+      "preserveModules": true
+    },
+    {
+      "_configName": "minify",
+      "minify": true
+    }
+  ]
+}

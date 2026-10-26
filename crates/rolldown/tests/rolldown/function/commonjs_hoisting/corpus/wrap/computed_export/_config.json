@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/computed-export`: `exports[key()] = 1`. the export name isn't known until runtime. Target: `mod.cjs` is wrapped. rolldown clears AllStaticExportPropertyAccess for this (ExportsPropWrite('*'))",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "_comment": "`mod.cjs` keeps its wrapper. `export *` copies the keys of the exports object at run time.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

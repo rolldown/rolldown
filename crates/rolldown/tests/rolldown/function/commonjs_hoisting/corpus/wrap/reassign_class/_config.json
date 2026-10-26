@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/reassign-class`: `module.exports = class ...`. same. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

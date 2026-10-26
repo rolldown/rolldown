@@ -56,6 +56,7 @@ use crate::types::linking_metadata::LinkingMetadata;
 use crate::utils;
 use crate::utils::external_import_interop::import_record_needs_interop;
 
+mod commonjs_hoisting;
 mod hmr;
 mod rename;
 mod source_phase;
@@ -2348,6 +2349,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if !self.module_namespace_included {
       return vec![];
     }
+    // The link stage rejects each import that needs the namespace of a hoisted CommonJS module.
+    // See internal-docs/commonjs-hoisting/design.md.
+    debug_assert!(
+      self.ctx.linking_info.hoisted_commonjs.is_none(),
+      "a hoisted CommonJS module has no namespace object"
+    );
 
     let binding_name_for_namespace_object_ref =
       self.canonical_name_for(self.ctx.module.namespace_object_ref);

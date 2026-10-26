@@ -39,13 +39,13 @@ use crate::{
   LegalComments, LogLevel, MakeAbsoluteExternalsRelative, ManglePropertiesPattern,
   ManglePropertiesPatterns, ManualCodeSplittingOptions, MatchGroup, MatchGroupName, MatchGroupTest,
   MinifyOptions, ModuleSideEffects, ModuleSideEffectsRule, ModuleTag, ModuleType,
-  NormalizedBundlerOptions, NormalizedInlineCommonChunksOptions, OnInvalidate, OnLog,
-  OutputCharset, OutputExports, OutputFormat, PathsOutputOption, Platform, PluginTimingsOption,
-  PluginsOptions, PreserveEntrySignatures, PropertyReadSideEffects, PropertyWriteSideEffects,
-  ReactRefreshOptions, ResolveOptions, SourceMapIgnoreList, SourceMapPathTransform, SourceMapType,
-  StrictMode, StyledComponentsOptions, TransformOptions, TransformOptionsInner, TsConfig,
-  TypeScriptOptions, WasmSourcePhase, WatchOption, WatcherFileWatcherOptions,
-  bundler_options::Either,
+  NormalizedBundlerOptions, NormalizedInlineCommonChunksOptions, OnDemandWrappingOption,
+  OnDemandWrappingOptions, OnInvalidate, OnLog, OutputCharset, OutputExports, OutputFormat,
+  PathsOutputOption, Platform, PluginTimingsOption, PluginsOptions, PreserveEntrySignatures,
+  PropertyReadSideEffects, PropertyWriteSideEffects, ReactRefreshOptions, ResolveOptions,
+  SourceMapIgnoreList, SourceMapPathTransform, SourceMapType, StrictMode, StyledComponentsOptions,
+  TransformOptions, TransformOptionsInner, TsConfig, TypeScriptOptions, WasmSourcePhase,
+  WatchOption, WatcherFileWatcherOptions, bundler_options::Either,
 };
 
 /// Hashes the options that decide scan results, for the module key of the persistent scan cache.
@@ -1037,6 +1037,21 @@ impl CacheHash for ChunkImportMap {
     base_url.cache_hash(h);
     file_name.cache_hash(h);
     include.cache_hash(h);
+  }
+}
+
+impl CacheHash for OnDemandWrappingOption {
+  fn cache_hash(&self, h: &mut Xxh3) {
+    match self {
+      Self::Bool(value) => {
+        tag(h, "Bool");
+        value.cache_hash(h);
+      }
+      Self::Options(OnDemandWrappingOptions { commonjs }) => {
+        tag(h, "Options");
+        commonjs.cache_hash(h);
+      }
+    }
   }
 }
 

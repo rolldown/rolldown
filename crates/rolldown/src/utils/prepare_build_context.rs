@@ -277,10 +277,9 @@ pub fn prepare_build_context(
     });
 
   if !strict_execution_order
-    && raw_options
-      .experimental
-      .as_ref()
-      .is_some_and(rolldown_common::ExperimentalOptions::is_on_demand_wrapping_enabled)
+    && raw_options.experimental.as_ref().is_some_and(|experimental| {
+      experimental.is_on_demand_wrapping_enabled() && !experimental.is_commonjs_hoisting_enabled()
+    })
   {
     warnings.push(
       BuildDiagnostic::invalid_option(

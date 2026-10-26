@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/require-cache`: `require.cache`. reaching the module cache needs the registry to exist. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/wrapped-plus-require-resolve`: a wrapped module calling require.resolve(). same restriction as require(). Target: `mod.cjs` is n/a.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

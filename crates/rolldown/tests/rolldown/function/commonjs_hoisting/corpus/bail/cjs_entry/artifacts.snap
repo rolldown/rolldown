@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// mod.cjs
+var require_cjs_entry = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+	console.log(JSON.stringify(exports.a));
+}));
+export default require_cjs_entry();
+
+```

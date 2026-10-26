@@ -165,6 +165,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
 
       self.visit_statement(stmt);
+      if let Some(hoist) = self.commonjs_hoist.as_mut() {
+        hoist.on_stmt_end();
+      }
       if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
         self.mark_functions_never_reading_this(stmt);
       }
@@ -438,6 +441,23 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               {
                 self.result.cjs_literal_export_names.insert(name);
               }
+              // A hoisted module binds `module.exports.test` like `exports.test`. Only the
+              // hoisting analysis reads this facade, so a wrapped module keeps its exports.
+              if self.commonjs_hoist.is_some()
+                && let Some((span, export_name)) = member_expr
+                  .static_property_info()
+                  .and_then(|(span, name)| Some((span, name.as_str()?)))
+              {
+                let exported_symbol =
+                  self.result.symbol_ref_db.create_facade_root_symbol_ref(export_name);
+                self.declare_link_only_symbol_ref(exported_symbol.symbol);
+                if let Some(hoist) = self.commonjs_hoist.as_mut() {
+                  hoist.add_module_exports_facade(
+                    export_name.into(),
+                    LocalExport { referenced: exported_symbol, span, came_from_commonjs: true },
+                  );
+                }
+              }
             }
           }
         }
@@ -486,6 +506,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   fn visit_this_expression(&mut self, it: &ast::ThisExpression) {
     if self.is_this_nested() {
       self.last_nested_this_stmt_idx = Some(self.current_stmt_idx);
+      if !self.is_nested_this_inside_class
+        && let Some(hoist) = self.commonjs_hoist.as_mut()
+      {
+        hoist.on_function_this();
+      }
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
     }
@@ -506,6 +531,20 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
     walk_js::walk_property_key(self, it);
     self.is_nested_this_inside_class = pre_is_nested_this_inside_class;
+  }
+
+  fn visit_decorator(&mut self, it: &ast::Decorator<'ast>) {
+    // A decorator of a class element runs in the scope around the class, like a computed key.
+    let pre_is_nested_this_inside_class = self.is_nested_this_inside_class;
+    if let Some(AstKind::ClassBody(_)) = self.visit_path.iter().rev().nth(1) {
+      self.is_nested_this_inside_class = false;
+    }
+    walk_js::walk_decorator(self, it);
+    self.is_nested_this_inside_class = pre_is_nested_this_inside_class;
+  }
+
+  fn visit_function(&mut self, it: &ast::Function<'ast>, flags: ScopeFlags) {
+    self.walk_function_with_own_this(it, flags);
   }
 
   fn visit_variable_declaration(&mut self, decl: &ast::VariableDeclaration<'ast>) {
@@ -699,6 +738,41 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  fn process_global_exports_ref(&mut self, ident_ref: &IdentifierReference) {
+    self.result.ast_usage.insert(EcmaModuleAstUsage::ExportsRef);
+    // A write to the binding can detach it from `module.exports`, including
+    // destructuring and loop targets. Property writes only read the binding.
+    if self.result.symbol_ref_db.scoping().get_reference(ident_ref.reference_id()).is_write() {
+      self.has_cjs_exports_reassignment = true;
+    }
+    if self.commonjs_hoist.is_some() {
+      self.analyze_hoist_exports_ref(ident_ref);
+    }
+    let v = self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
+    self.update_ast_usage_for_commonjs_export(v.as_ref());
+    match v {
+      Some(CommonJsAstType::ExportsPropWrite(prop)) => {
+        self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
+      }
+      Some(CommonJsAstType::EsModuleFlag) => {}
+      Some(CommonJsAstType::Reexport(_)) => {
+        // Only the `module` reference can produce a re-export in `module.exports = require('mod')`.
+        unreachable!()
+      }
+      Some(CommonJsAstType::ExportsRead) => {
+        self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+      }
+      None => match self.try_extract_parent_static_member_expr_chain(1) {
+        Some((_node_id, _span, prop)) => {
+          self.cjs_named_exports_usage.entry(prop[0].name.clone()).or_default().read += 1;
+        }
+        _ => {
+          self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+        }
+      },
+    }
+  }
+
   fn process_identifier_ref_by_scope(&mut self, ident_ref: &IdentifierReference) {
     match self.resolve_identifier_reference(ident_ref) {
       super::IdentifierReferenceKind::Global => {
@@ -714,48 +788,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
               self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
             }
-          }
-          "exports" => {
-            self.result.ast_usage.insert(EcmaModuleAstUsage::ExportsRef);
-            // A write to the binding can detach it from `module.exports`, including
-            // destructuring and loop targets. Property writes only read the binding.
-            if self
-              .result
-              .symbol_ref_db
-              .scoping()
-              .get_reference(ident_ref.reference_id())
-              .is_write()
-            {
-              self.has_cjs_exports_reassignment = true;
-            }
-            let v =
-              self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
-            self.update_ast_usage_for_commonjs_export(v.as_ref());
-            match v {
-              // Do nothing since we need to tree shake `exports.<prop>` access
-              Some(CommonJsAstType::ExportsPropWrite(prop)) => {
-                self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
-              }
-              Some(CommonJsAstType::EsModuleFlag) => {}
-              Some(CommonJsAstType::Reexport(_)) => {
-                // This is only usd for `module.exports = require('mod')`
-                // should only reached when `ident_ref` is `module`
-                unreachable!()
-              }
-              Some(CommonJsAstType::ExportsRead) => {
-                self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
-              }
-              None => match self.try_extract_parent_static_member_expr_chain(1) {
-                Some((_node_id, _span, prop)) => {
-                  self.cjs_named_exports_usage.entry(prop[0].name.clone()).or_default().read += 1;
-                }
-                _ => {
-                  self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
-                }
-              },
+            if self.commonjs_hoist.is_some() {
+              self.analyze_hoist_module_ref(ident_ref);
             }
           }
+          "exports" => self.process_global_exports_ref(ident_ref),
           "require" => {
+            if self.commonjs_hoist.is_some() {
+              self.analyze_hoist_require_ref(ident_ref);
+            }
             let is_dummy_record = match self.visit_path.last() {
               Some(AstKind::CallExpression(call_expr))
                 if call_expr.callee.node_id() == ident_ref.node_id() =>
@@ -815,6 +856,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              is_callee: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -849,6 +891,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                   .on_member_chain
                   .insert(node_id, computed_write);
               }
+              let is_callee = self.is_callee_at(chain_idx, node_id);
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -859,6 +902,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
+                is_callee,
               });
             }
           } else {

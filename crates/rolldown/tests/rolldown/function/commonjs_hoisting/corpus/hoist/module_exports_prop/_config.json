@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `hoist/module-exports-prop`: `module.exports.x = ...` is an equal base to `exports.x = ...`. isCommonJsHoistable accepts both bases. Target: `mod.cjs` is hoisted. rolldown's scanner records `module.exports.x` as a CJS keyword but never adds it to `commonjs_exports` (impl_visit.rs:267) — no symbol is minted, so this needs a scanner fix before it can hoist",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

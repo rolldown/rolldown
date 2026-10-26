@@ -1,0 +1,93 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## decorator.js
+
+```js
+import { n as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
+// decorator_entry.mjs
+var import_decorator = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	const keep = (method) => method;
+	exports.read = function() {
+		let seen;
+		class Probe {
+			@(seen = this, keep) method() {}
+		}
+		return [typeof seen, typeof Probe];
+	};
+})))(), 1);
+console.log(JSON.stringify(import_decorator.read()));
+
+```
+
+## main.js
+
+```js
+import { n as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
+// call.cjs
+var require_call = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function read() {
+		return typeof this;
+	}
+	exports.read = read;
+}));
+// optional_call.cjs
+var require_optional_call = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function read() {
+		return typeof this;
+	}
+	exports.read = read;
+}));
+// optional_tag.cjs
+var require_optional_tag = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function read() {
+		return typeof this;
+	}
+	exports.read = read;
+}));
+// static_block.cjs
+var require_static_block = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var Setup = class {
+		static {
+			exports.read = function() {
+				return typeof this;
+			};
+		}
+	};
+}));
+// class_method.cjs
+var require_class_method = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var Setup = class {
+		run() {
+			exports.read = function() {
+				return typeof this;
+			};
+		}
+	};
+	new Setup().run();
+}));
+// entry.mjs
+var import_call = /* @__PURE__ */ __toESM(require_call(), 1);
+var import_optional_call = /* @__PURE__ */ __toESM(require_optional_call(), 1);
+var import_optional_tag = /* @__PURE__ */ __toESM(require_optional_tag(), 1);
+var import_static_block = /* @__PURE__ */ __toESM(require_static_block(), 1);
+var import_class_method = /* @__PURE__ */ __toESM(require_class_method(), 1);
+console.log(JSON.stringify([
+	import_call.read(),
+	(import_optional_call?.read)(),
+	(import_optional_tag?.read)`x`,
+	import_static_block.read(),
+	import_class_method.read()
+]));
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __toESM as n, __commonJSMin as t };
+
+```

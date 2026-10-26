@@ -1,0 +1,10 @@
+{
+  "_comment": "A static read or call of an export through the default import uses the binding, so the output has no exports object. The called functions never read `this`. A class method and an arrow function in a static block read the `this` of the class, which a call through the default import cannot change, so they do not stop hoisting.",
+  "config": {
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

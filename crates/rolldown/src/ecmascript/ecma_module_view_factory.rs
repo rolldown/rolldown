@@ -106,6 +106,7 @@ pub async fn create_ecma_view(
     cjs_reexport_import_record_ids,
     import_defer_scan,
     deferred_computed_member_writes,
+    commonjs_hoist_info,
   } = scan_result;
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
@@ -185,6 +186,7 @@ pub async fn create_ecma_view(
     dynamic_import_rec_exports_usage,
     import_defer_scan,
     deferred_computed_member_writes,
+    commonjs_hoist_info,
   };
 
   let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };

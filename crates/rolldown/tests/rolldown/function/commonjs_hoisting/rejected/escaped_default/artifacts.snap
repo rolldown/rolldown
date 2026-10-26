@@ -1,0 +1,25 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_escaped_default = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	function init() {
+		exports.b = 2;
+	}
+	exports.a = globalThis.START ?? 1;
+	if (globalThis.NEVER) exports.c = 3;
+	init();
+})))(), 1);
+function mutate(object) {
+	object.a = 10;
+}
+mutate(import_escaped_default.default);
+console.log(JSON.stringify([Object.keys(import_escaped_default.default), import_escaped_default.a]));
+
+```

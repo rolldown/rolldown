@@ -1,0 +1,39 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## code_splitting.js
+
+```js
+// mod.cjs
+var count = 0;
+var shared = () => "shared";
+var bump = () => ++count;
+export { count as n, shared as r, bump as t };
+
+```
+
+## entry-a.js
+
+```js
+import { r as shared, t as bump } from "./code_splitting.js";
+// entry-a.js
+const a = [shared(), bump()];
+export { a };
+
+```
+
+## entry-b.js
+
+```js
+import { n as count, r as shared, t as bump } from "./code_splitting.js";
+// entry-b.js
+const b = [
+	shared(),
+	bump(),
+	count
+];
+export { b };
+
+```

@@ -1,0 +1,10 @@
+{
+  "_comment": "A hoisted module reads and writes its own exports, through `exports` and through `module.exports`, at the top level and in functions.",
+  "config": {
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_require_cache = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = typeof __require.cache;
+})))();
+console.log(JSON.stringify(import_require_cache.a));
+
+```

@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_escaped_namespace = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+})))(), 1);
+const read = (object, key) => object[key];
+console.log(JSON.stringify(read(import_escaped_namespace, "a")));
+
+```

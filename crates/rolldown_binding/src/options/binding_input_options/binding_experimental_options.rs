@@ -13,7 +13,7 @@ pub struct BindingExperimentalOptions {
   pub attach_debug_info: Option<BindingAttachDebugInfo>,
   pub chunk_modules_order: Option<BindingChunkModuleOrderBy>,
   pub chunk_import_map: Option<Either<bool, BindingChunkImportMap>>,
-  pub on_demand_wrapping: Option<bool>,
+  pub on_demand_wrapping: Option<Either<bool, BindingOnDemandWrappingOptions>>,
   pub incremental_build: Option<bool>,
   pub chunk_optimization: Option<Either<bool, BindingChunkOptimizationOptions>>,
   pub lazy_barrel: Option<bool>,
@@ -85,7 +85,10 @@ impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOption
         Either::A(v) => v.then_some(rolldown_common::ChunkImportMap::default()),
         Either::B(v) => Some(v.into()),
       }),
-      on_demand_wrapping: value.on_demand_wrapping,
+      on_demand_wrapping: value.on_demand_wrapping.map(|v| match v {
+        Either::A(v) => rolldown_common::OnDemandWrappingOption::Bool(v),
+        Either::B(v) => rolldown_common::OnDemandWrappingOption::Options(v.into()),
+      }),
       chunk_optimization: value.chunk_optimization.map(|v| match v {
         Either::A(v) => rolldown_common::ChunkOptimizationOption::Bool(v),
         Either::B(v) => rolldown_common::ChunkOptimizationOption::Options(v.into()),
@@ -101,6 +104,18 @@ impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOption
         .transpose()
         .map_err(napi::Error::from_reason)?,
     })
+  }
+}
+
+#[napi_derive::napi(object, object_to_js = false)]
+#[derive(Debug, Default)]
+pub struct BindingOnDemandWrappingOptions {
+  pub commonjs: Option<bool>,
+}
+
+impl From<BindingOnDemandWrappingOptions> for rolldown_common::OnDemandWrappingOptions {
+  fn from(value: BindingOnDemandWrappingOptions) -> Self {
+    Self { commonjs: value.commonjs.unwrap_or(false) }
   }
 }
 

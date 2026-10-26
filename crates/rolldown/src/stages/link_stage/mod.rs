@@ -34,6 +34,7 @@ use crate::{
 use super::scan_stage::NormalizedScanStageOutput;
 
 mod bind_imports_and_exports;
+mod commonjs_hoisting;
 mod compute_tla;
 mod create_exports_for_ecma_modules;
 mod cross_module_optimization;
@@ -167,6 +168,9 @@ pub struct LinkStage<'a> {
   pub relaxed_side_effect_modules: FxHashSet<ModuleIdx>,
   /// Lazily computed static-import components for entry-independent constant lookups.
   import_cycles: refine_stmt_side_effects::ImportCycles,
+  /// The CommonJS modules that the default wrapper rules skip. `hoist_commonjs_modules` consumes
+  /// it. See internal-docs/commonjs-hoisting/implementation.md.
+  commonjs_hoisting_candidates: FxIndexSet<ModuleIdx>,
 }
 
 impl<'a> LinkStage<'a> {
@@ -278,6 +282,7 @@ impl<'a> LinkStage<'a> {
       scan_time_side_effects,
       relaxed_side_effect_modules: FxHashSet::default(),
       import_cycles: refine_stmt_side_effects::ImportCycles::default(),
+      commonjs_hoisting_candidates: FxIndexSet::default(),
       global_constant_symbol_map: constant_symbol_map,
       depended_runtime_helper: index_vec![
         DependedRuntimeHelperMap::default();
@@ -333,9 +338,11 @@ impl<'a> LinkStage<'a> {
     if self.options.experimental.is_import_defer_enabled() {
       self.mark_tla_before_tree_shaking();
     }
+    self.compute_commonjs_hoisting_candidates();
     self.determine_module_exports_kind();
     self.determine_safely_merge_cjs_ns();
     let (deferred_esm_targets, dominated_modules) = self.wrap_modules();
+    self.hoist_commonjs_modules();
     self.generate_lazy_export();
     self.create_deferred_namespaces(&deferred_esm_targets);
     self.normalize_dynamic_cjs_star_reexports();

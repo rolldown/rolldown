@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `bail/require-target`: a hoistable module reached only through require(). require() connections are not concatenatable, so the target keeps its wrapper. Target: `target.cjs` is wrapped. the load-bearing rule: hoisting must never apply to a module with an incoming require() edge, or lazy evaluation becomes eager",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

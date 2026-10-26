@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/eval`: `eval()` anywhere in the module. eval can observe any binding, so renaming into a shared scope is unsafe. Target: `mod.cjs` is wrapped. rolldown has the same signal — EcmaViewMeta has_eval, used in include_statements.rs",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

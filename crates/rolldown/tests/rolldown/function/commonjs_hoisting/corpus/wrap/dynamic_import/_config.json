@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/dynamic-import`: a wrapped module holding a dynamic import(). ImportDependency is the one dependency allowed on the wrapping path too. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

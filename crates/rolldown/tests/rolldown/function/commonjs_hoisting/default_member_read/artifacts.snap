@@ -1,0 +1,40 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// mod.cjs
+var next;
+var f = () => "f";
+var obj = { x: 3 };
+function g() {
+	return "g";
+}
+var g$1 = g;
+var Box = class {
+	constructor(value) {
+		this.value = value;
+	}
+	get() {
+		return this.value;
+	}
+};
+var Counter = class {
+	static count = 0;
+	static {
+		next = () => ++this.count;
+	}
+};
+// main.js
+assert.strictEqual(1, 1);
+assert.strictEqual(f(), "f");
+assert.strictEqual(g$1(), "g");
+assert.strictEqual(obj.x, 3);
+assert.strictEqual(new Box(4).get(), 4);
+assert.strictEqual(next(), 1);
+
+```

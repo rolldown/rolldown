@@ -1,0 +1,18 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+function main() {
+	return 1;
+}
+const items = ["LIVE_grow"];
+for (const item of items) if (items.length < 3) items.push(item);
+export { main };
+
+```

@@ -1,0 +1,8 @@
+{
+  "_comment": "Pattern strings: the analysis keeps a pattern string that does not compile, because the regular expression constructor throws.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

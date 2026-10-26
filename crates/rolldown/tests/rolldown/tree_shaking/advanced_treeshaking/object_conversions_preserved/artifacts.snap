@@ -1,0 +1,36 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+[1, 2].sort(() => ({ valueOf() {
+	log("LIVE_sort");
+	return 1;
+} }));
+[{ toString() {
+	log("LIVE_join");
+	return "x";
+} }].join();
+attempt("LIVE_no_primitive", () => {
+	[{ toString() {
+		return {};
+	} }].join();
+});
+const done = true;
+export { done };
+
+```

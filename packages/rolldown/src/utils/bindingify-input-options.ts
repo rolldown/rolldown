@@ -194,6 +194,7 @@ function bindingifyExperimental(
     incrementalBuild: experimental?.incrementalBuild,
     chunkOptimization: experimental?.chunkOptimization,
     lazyBarrel: experimental?.lazyBarrel,
+    advancedTreeshaking: experimental?.advancedTreeshaking,
     importAttributes: experimental?.importAttributes,
     importDefer: experimental?.importDefer,
     cache: bindingifyExperimentalCache(experimental?.cache, watchMode),
@@ -323,10 +324,14 @@ function bindingifyTreeshakeOptions(
     unknownGlobalSideEffects: config.unknownGlobalSideEffects,
     invalidImportSideEffects: config.invalidImportSideEffects,
     commonjs: config.commonjs,
+    tryCatchDeoptimization: config.tryCatchDeoptimization,
   };
   switch (config.propertyReadSideEffects) {
     case 'always':
       normalizedConfig.propertyReadSideEffects = BindingPropertyReadSideEffects.Always;
+      break;
+    case true:
+      normalizedConfig.propertyReadSideEffects = BindingPropertyReadSideEffects.True;
       break;
     case false:
       normalizedConfig.propertyReadSideEffects = BindingPropertyReadSideEffects.False;

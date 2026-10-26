@@ -58,7 +58,7 @@ exports.read = read;
 
 ```
 
-# Variant: [treeshake: Option(InnerOptions { module_side_effects: Boolean(false), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: None, property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None })]
+# Variant: [treeshake: Option(InnerOptions { module_side_effects: Boolean(false), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: None, property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None, try_catch_deoptimization: None })]
 
 ## Assets
 

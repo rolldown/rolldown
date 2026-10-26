@@ -1,0 +1,9 @@
+{
+  "_comment": "A nested `let` or `const` declaration goes when included code never reads or writes its bindings and its initializers do nothing, also after a folded read of the binding. The fixture turns off the output DCE of oxc, which removes such a declaration only when it sees that the initializer does nothing.",
+  "config": {
+    "minify": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

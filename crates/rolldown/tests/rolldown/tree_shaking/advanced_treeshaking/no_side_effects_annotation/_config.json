@@ -1,0 +1,8 @@
+{
+  "_comment": "Like rollup, a call or `new` of a `/*#__NO_SIDE_EFFECTS__*/` function has no effects, also when an export list exports the function under its name or an alias. An array pattern of the array literal that the call returns has no effects.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

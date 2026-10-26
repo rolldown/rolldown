@@ -1,0 +1,11 @@
+{
+  "_comment": "With `treeshake.annotations: false`, the analysis ignores a `/*#__NO_SIDE_EFFECTS__*/` comment, so a call of the function keeps its effect.",
+  "config": {
+    "treeshake": {
+      "annotations": false
+    },
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

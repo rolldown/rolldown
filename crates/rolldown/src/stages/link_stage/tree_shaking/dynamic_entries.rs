@@ -15,10 +15,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::stages::link_stage::LinkStage;
 
 use super::include_statements::{
-  IncludeContext, StmtInclusionVec, SymbolIncludeReason, include_declaring_statements,
-  include_module, include_symbol_and_check_cjs_bailout,
+  IncludeContext, SymbolIncludeReason, include_declaring_statements, include_module,
+  include_symbol_and_check_cjs_bailout, run_advanced_passes,
 };
-use super::passes::include_cjs_bailout_exports;
+use super::passes::{include_cjs_bailout_exports, preserve_reexported_interfaces};
 
 impl LinkStage<'_> {
   pub(super) fn include_dynamic_entries(
@@ -33,31 +33,48 @@ impl LinkStage<'_> {
     context.pending_dynamic_entries = dynamic_entries.iter().map(|entry| entry.idx).collect();
     let mut included_dynamic_entry = FxHashSet::default();
     let mut processed_bailout_modules = FxHashSet::default();
-    while !context.pending_dynamic_entries.is_empty()
-      || !context.bailout_cjs_tree_shaking_modules.is_empty()
-    {
-      let bailout_modules = std::mem::take(&mut context.bailout_cjs_tree_shaking_modules);
-      include_cjs_bailout_exports(
-        context,
-        &self.metas,
-        bailout_modules.into_iter().filter(|idx| processed_bailout_modules.insert(*idx)),
-      );
-
-      for idx in std::mem::take(&mut context.pending_dynamic_entries) {
-        if included_dynamic_entry.contains(&idx) {
-          continue;
-        }
-        let Some(entry) = dynamic_entries_by_idx.get(&idx) else {
-          continue;
-        };
-        if self.process_and_retain_dynamic_entry(
-          entry,
-          cycled_idx.contains(&idx),
+    loop {
+      while !context.pending_dynamic_entries.is_empty()
+        || !context.bailout_cjs_tree_shaking_modules.is_empty()
+      {
+        let bailout_modules = std::mem::take(&mut context.bailout_cjs_tree_shaking_modules);
+        include_cjs_bailout_exports(
           context,
-          unreachable_import_expression_node_ids,
-        ) {
-          included_dynamic_entry.insert(idx);
+          &self.metas,
+          bailout_modules.into_iter().filter(|idx| processed_bailout_modules.insert(*idx)),
+        );
+
+        for idx in std::mem::take(&mut context.pending_dynamic_entries) {
+          if included_dynamic_entry.contains(&idx) {
+            continue;
+          }
+          let Some(entry) = dynamic_entries_by_idx.get(&idx) else {
+            continue;
+          };
+          if self.process_and_retain_dynamic_entry(
+            entry,
+            cycled_idx.contains(&idx),
+            context,
+            unreachable_import_expression_node_ids,
+          ) {
+            included_dynamic_entry.insert(idx);
+          }
         }
+      }
+
+      // A later pass can retain a new import in an already included statement. The scan
+      // requeues its dynamic entry. Only collect dead records once inclusion has settled.
+      // See internal-docs/advanced-tree-shaking/implementation.md.
+      if run_advanced_passes(context) {
+        continue;
+      }
+
+      // Under `preserveModules`, keep each module's re-exports whose canonical value survived
+      // tree-shaking, so every emitted file mirrors its source's export interface (#9122).
+      let generation = context.advanced.as_ref().map(|advanced| advanced.generation());
+      preserve_reexported_interfaces(context);
+      if generation == context.advanced.as_ref().map(|advanced| advanced.generation()) {
+        break;
       }
     }
 
@@ -67,7 +84,7 @@ impl LinkStage<'_> {
         && let Some(unused) = self.is_dynamic_entry_alive(
           entry,
           cycled_idx.contains(&entry.idx),
-          context.is_included_vec,
+          context,
           unreachable_import_expression_node_ids,
         )
       {
@@ -87,12 +104,7 @@ impl LinkStage<'_> {
     unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
   ) -> bool {
     if self
-      .is_dynamic_entry_alive(
-        entry,
-        in_cycle,
-        context.is_included_vec,
-        unreachable_import_expression_node_ids,
-      )
+      .is_dynamic_entry_alive(entry, in_cycle, context, unreachable_import_expression_node_ids)
       .is_some()
     {
       return false;
@@ -223,7 +235,7 @@ impl LinkStage<'_> {
     &self,
     entry_point: &EntryPoint,
     in_cycle: bool,
-    is_stmt_included_vec: &StmtInclusionVec,
+    context: &IncludeContext,
     unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
   ) -> Option<Vec<(ModuleIdx, ImportRecordIdx)>> {
     let mut ret = vec![];
@@ -248,6 +260,11 @@ impl LinkStage<'_> {
             if unreachable_import_expression_node_ids.contains(&(*module_idx, *node_id)) {
               return false;
             }
+            if context.advanced.as_deref().is_some_and(|advanced| {
+              advanced.is_import_node_excluded(*module_idx, *stmt_idx, *node_id)
+            }) {
+              return false;
+            }
             let all_dead_pure_dynamic_import = {
               let importee_side_effects = self.module_table[import_record.into_resolved_module()]
                 .side_effects()
@@ -259,7 +276,7 @@ impl LinkStage<'_> {
                 && !importee_side_effects
                 && import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
             };
-            let is_stmt_included = is_stmt_included_vec[*module_idx].has_bit(*stmt_idx);
+            let is_stmt_included = context.is_included_vec[*module_idx].has_bit(*stmt_idx);
             let lived = is_stmt_included
               && (!is_dynamic_imported_module_exports_unused || !all_dead_pure_dynamic_import);
 

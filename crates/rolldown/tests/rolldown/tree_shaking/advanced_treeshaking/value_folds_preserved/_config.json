@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a comparison whose operand has an effect, a comparison of a parameter of a function that unknown code can call, a comparison of a binding that code writes later, and a comparison that reads a binding in its temporal dead zone.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

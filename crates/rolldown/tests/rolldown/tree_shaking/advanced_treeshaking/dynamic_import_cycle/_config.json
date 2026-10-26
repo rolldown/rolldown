@@ -1,0 +1,8 @@
+{
+  "_comment": "Dead dynamic imports in a cycle: the analysis checks each dynamic entry of a cycle again after it removed the import that reaches the cycle, so no chunk of the cycle stays.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

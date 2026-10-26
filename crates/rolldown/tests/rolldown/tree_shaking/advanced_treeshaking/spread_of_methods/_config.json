@@ -1,0 +1,8 @@
+{
+  "_comment": "A spread of an object literal runs only its getters, so a method that reads `this` does not make the spread an effect, like in rollup. Unused copies go, and then the object goes.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

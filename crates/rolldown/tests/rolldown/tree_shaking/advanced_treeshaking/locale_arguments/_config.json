@@ -1,0 +1,8 @@
+{
+  "_comment": "Locale lists, extensions, and options: a valid language tag with a Unicode extension, a list of valid tags, an empty list, and valid `Intl.Collator` options make the locale methods pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

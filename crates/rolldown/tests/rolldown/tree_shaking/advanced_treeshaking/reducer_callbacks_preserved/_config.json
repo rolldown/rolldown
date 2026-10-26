@@ -1,0 +1,8 @@
+{
+  "_comment": "Reducer callbacks: the analysis keeps a reducer with an effect, and a shared reducer that converts an object element or an object initial value.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

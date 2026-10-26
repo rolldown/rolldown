@@ -1,0 +1,8 @@
+{
+  "_comment": "A write through a parameter of a recursive function, or through the value that it returns, changes the objects at each depth: also through mutual recursion, a `for...of` loop, a namespace object, and a getter. A deep getter that a recursive read reaches still runs. A deopt that came back to a binding with a different path used to stop, a reorder of the elements of a parameter used to hide a later write of `length` through the same parameter, and a call that an index write records first used to get the known deopts of its function with the value of that write.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

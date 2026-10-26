@@ -1,0 +1,8 @@
+{
+  "_comment": "A `for...of` loop over a string or an array literal that unknown code cannot see runs no user code. A `let` or `const` loop variable takes each element, so a write with it as key writes one of the element keys. A loop whose body does nothing goes. Rollup keeps each `for...of` loop. A loop whose body changes the array stays, because it can run forever.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

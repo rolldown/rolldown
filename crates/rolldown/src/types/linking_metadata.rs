@@ -1,4 +1,5 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
+use crate::types::tree_shaking_rewrites::TreeShakingRewrites;
 use oxc::semantic::{NodeId, ReferenceId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
@@ -254,6 +255,8 @@ pub struct LinkingMetadata {
   pub smart_inlined_reads: Option<Box<SmartInlinedReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
+  /// Sub-statement edits from advanced tree shaking, applied by the module finalizer.
+  pub tree_shaking_rewrites: Option<Box<TreeShakingRewrites>>,
 }
 
 impl LinkingMetadata {

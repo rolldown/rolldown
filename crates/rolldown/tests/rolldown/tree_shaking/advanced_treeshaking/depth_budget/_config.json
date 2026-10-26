@@ -1,0 +1,8 @@
+{
+  "_comment": "Depth retry budget: a chain of 800 calls folds. The retry that continues a deep evaluation has budget for it.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

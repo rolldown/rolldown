@@ -1,0 +1,8 @@
+{
+  "_comment": "Safe primitive conversions in method arguments: a string, `null`, or `true` converts to a valid radix, digit count, precision, or repeat count, so the number and string methods are pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

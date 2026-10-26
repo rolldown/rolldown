@@ -1,0 +1,24 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const hasProperty = (self, property) => false;
+const isDateTime = (u) => hasProperty();
+const negate = (value) => false;
+function main() {
+	return [
+		isDateTime(),
+		negate(),
+		false,
+		true
+	];
+}
+export { main };
+
+```

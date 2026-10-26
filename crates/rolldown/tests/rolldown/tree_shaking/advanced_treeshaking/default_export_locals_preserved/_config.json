@@ -1,0 +1,8 @@
+{
+  "_comment": "Default exports through a local binding: the analysis keeps reads of a default export that another module writes, a default export of a `let` that a function writes later (the export keeps the first value), and calls with effects.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

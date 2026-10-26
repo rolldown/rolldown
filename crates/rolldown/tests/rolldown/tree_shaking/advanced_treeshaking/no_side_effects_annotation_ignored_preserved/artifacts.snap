@@ -1,0 +1,22 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lib.js
+/* #__NO_SIDE_EFFECTS__ */
+function listed() {
+	globalThis.log.push("LIVE_listed");
+	return [];
+}
+// main.js
+globalThis.log = [];
+/* @__PURE__ */ listed();
+const [first] = /* @__PURE__ */ listed();
+const done = true;
+export { done };
+
+```

@@ -1,0 +1,54 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+var ProxyParent = class {
+	constructor() {
+		return new Proxy({}, { defineProperty(target, key, descriptor) {
+			log("LIVE_proxy");
+			return Reflect.defineProperty(target, key, descriptor);
+		} });
+	}
+};
+var ProxyChild = class extends ProxyParent {
+	x = 1;
+};
+new ProxyChild();
+var FrozenParent = class {
+	constructor() {
+		return Object.freeze({});
+	}
+};
+var FrozenChild = class extends FrozenParent {
+	x = 1;
+};
+attempt("LIVE_frozen", () => new FrozenChild());
+var EffectParent = class {
+	constructor() {
+		log("LIVE_parent");
+		return {};
+	}
+};
+var EffectChild = class extends EffectParent {
+	x = 1;
+};
+new EffectChild();
+const done = true;
+export { done };
+
+```

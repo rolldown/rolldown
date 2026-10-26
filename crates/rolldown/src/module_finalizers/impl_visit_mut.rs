@@ -640,6 +640,9 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_statement(&mut self, it: &mut ast::Statement<'ast>) {
+    if let Some(rewrites) = self.ctx.linking_info.tree_shaking_rewrites.as_deref() {
+      self.fold_if_statement(it, rewrites);
+    }
     if self.try_finalize_constant_if(it) {
       return;
     }
@@ -696,6 +699,9 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_statements(&mut self, it: &mut allocator::Vec<'ast, ast::Statement<'ast>>) {
+    if let Some(rewrites) = self.ctx.linking_info.tree_shaking_rewrites.as_deref() {
+      self.remove_tree_shaken_statements(it, rewrites);
+    }
     let previous_stmt_index = self.cur_stmt_index;
     let previous_keep_name_statement = std::mem::take(&mut self.keep_name_statement_to_insert);
     for (i, stmt) in it.iter_mut().enumerate() {
@@ -1388,6 +1394,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   #[expect(clippy::inline_always, reason = "the finalizer calls this for each expression")]
   #[inline(always)]
   fn visit_expression_body(&mut self, expr: &mut ast::Expression<'ast>) {
+    if let Some(rewrites) = self.ctx.linking_info.tree_shaking_rewrites.as_deref() {
+      self.apply_tree_shaking_expr_rewrites(expr, rewrites);
+    }
     if self.try_finalize_constant_expression(expr) {
       return;
     }

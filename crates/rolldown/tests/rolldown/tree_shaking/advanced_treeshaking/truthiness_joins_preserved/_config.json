@@ -1,0 +1,8 @@
+{
+  "_comment": "Truthiness across different possible values: the analysis keeps each branch whose condition can be truthy or falsy, and a nullish check of values whose truthiness is known.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

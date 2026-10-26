@@ -1,0 +1,18 @@
+{
+  "_comment": "Default exports through a local binding: `export default <binding>` of a local object, array, function, class, getter, primitive, or alias gives the value of the binding. Reads, calls, and `new` of the value fold, also through a re-export and from a shared chunk.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "another",
+        "import": "./another.js"
+      }
+    ],
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

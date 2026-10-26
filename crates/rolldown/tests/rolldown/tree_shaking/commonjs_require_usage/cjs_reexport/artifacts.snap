@@ -27,7 +27,7 @@ assert.strictEqual(globalThis.otherKeep, "other-keep");
 
 ```
 
-# Variant: require-usage-off: [treeshake: Option(InnerOptions { module_side_effects: Boolean(true), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: Some(Bool(true)), property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None })]
+# Variant: require-usage-off: [treeshake: Option(InnerOptions { module_side_effects: Boolean(true), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: Some(Bool(true)), property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None, try_catch_deoptimization: None })]
 
 ## Assets
 

@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+function call(cb) {
+	try {
+		cb();
+	} catch {}
+}
+try {
+	null.x;
+} catch (error) {
+	log(`LIVE_null: ${error.name}`);
+}
+try {
+	log("LIVE_effect");
+} catch {}
+call(() => log("LIVE_callback"));
+const done = true;
+export { done };
+
+```

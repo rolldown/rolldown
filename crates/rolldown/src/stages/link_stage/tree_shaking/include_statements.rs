@@ -28,13 +28,12 @@ use crate::{
 };
 
 use super::{
+  advanced::{AdvancedOutput, AdvancedTreeShaking, Env},
   dynamic_entries::is_dropped_source_phase_call,
   on_demand::{
     compute_body_demand_keys, is_gated_side_effect_stmt, side_effects_included_on_demand,
   },
-  passes::{
-    collect_depended_runtime_helpers, include_runtime_symbol, preserve_reexported_interfaces,
-  },
+  passes::{collect_depended_runtime_helpers, include_runtime_symbol},
 };
 
 pub type StmtInclusionVec = IndexVec<ModuleIdx, IndexBitSet<StmtInfoIdx>>;
@@ -64,6 +63,10 @@ bitflags::bitflags! {
         /// some exports. The namespace statement joins without the exports it references.
         /// See internal-docs/commonjs-require-tracking/implementation.md.
         const RequireNamedReads = 1 << 5;
+        /// A reference in a statement that advanced tree shaking walked. The walk already
+        /// recorded how the statement uses the symbol, so the symbol does not escape.
+        /// See internal-docs/advanced-tree-shaking/implementation.md.
+        const AnalyzedReference = 1 << 6;
     }
 }
 
@@ -204,6 +207,9 @@ pub struct IncludeContext<'a> {
   /// whenever control is outside the engine.
   pub(in crate::stages) pending: Vec<WorkItem>,
   pub(in crate::stages) symbol_cache: Option<SymbolInclusionCache>,
+  /// `experimental.advancedTreeshaking`. Walks each included statement and decides which of its
+  /// parts the output keeps. See internal-docs/advanced-tree-shaking/implementation.md.
+  pub advanced: Option<Box<AdvancedTreeShaking<'a>>>,
 }
 
 impl<'a> IncludeContext<'a> {
@@ -260,6 +266,7 @@ impl<'a> IncludeContext<'a> {
       narrowly_included_namespaces: FxHashSet::default(),
       pending: Vec::new(),
       symbol_cache,
+      advanced: None,
     }
   }
 }
@@ -422,6 +429,12 @@ impl LinkStage<'_> {
       self.options.treeshake.is_some(),
       &entry_module_idxs,
     );
+    // Accessing a program requires exclusive access to its AST. Keep the table separate while
+    // the inclusion engine borrows the rest of the link stage.
+    let mut advanced_asts = (self.options.treeshake.is_some()
+      && self.options.experimental.is_advanced_treeshaking_enabled()
+      && !self.options.is_dev_mode_enabled())
+    .then(|| std::mem::take(&mut self.ast_table));
     let context = &mut IncludeContext::new(
       &self.module_table.modules,
       &self.stmt_infos,
@@ -439,8 +452,22 @@ impl LinkStage<'_> {
       &entry_module_idxs,
       &body_demand_keys,
       self.has_enum_inlining,
-      true,
+      // The symbol cache does not track whether a reference was analyzed or escaped.
+      advanced_asts.is_none(),
     );
+    if let Some(asts) = &mut advanced_asts {
+      context.advanced = Some(Box::new(AdvancedTreeShaking::new(Env::new(
+        &self.module_table.modules,
+        asts,
+        &self.symbols,
+        &self.stmt_infos,
+        &self.metas,
+        self.options,
+        self.flat_options,
+        &self.import_cycles,
+        self.runtime.id(),
+      ))));
+    }
 
     let (user_defined_entries, mut dynamic_entries): (Vec<_>, Vec<_>) =
       std::mem::take(&mut self.entries)
@@ -478,9 +505,7 @@ impl LinkStage<'_> {
       unreachable_import_expression_node_ids,
     );
 
-    // Under `preserveModules`, preserve each module's re-exports whose canonical value survived
-    // tree-shaking, so every emitted file mirrors its source's export interface (issue #9122).
-    preserve_reexported_interfaces(context);
+    let advanced_output = context.advanced.take().map(|advanced| advanced.finish());
 
     dynamic_entries.retain(|entry| included_dynamic_entry.contains(&entry.idx));
 
@@ -511,6 +536,12 @@ impl LinkStage<'_> {
       _ = module.ecma_view.json_module_none_self_reference_included_symbol.insert(Box::new(set));
     }
 
+    if let Some(asts) = advanced_asts {
+      self.ast_table = asts;
+    }
+    if let Some(output) = advanced_output {
+      self.apply_advanced_tree_shaking(output);
+    }
     self.prune_required_json(required_json_keys);
 
     let dropped_source_phase_calls = if self.options.treeshake.is_some() {
@@ -643,6 +674,72 @@ impl LinkStage<'_> {
         self.metas.iter().map(|meta| meta.stmt_info_included.bit_count()).sum::<u32>(),
       "tree shaking inclusion ready"
     );
+  }
+
+  /// Remove the references and import records of the excluded parts from their statements, so
+  /// the generate stage sees only what the output contains. The finalizer applies the rewrites.
+  fn apply_advanced_tree_shaking(&mut self, output: AdvancedOutput) {
+    for (module_idx, stmt_idx, kept, excluded_records) in output.stmts {
+      let stmt_info = self.stmt_infos[module_idx].get_mut(stmt_idx);
+      let mut kept = kept.into_iter();
+      stmt_info.referenced_symbols.retain(|_| kept.next().unwrap_or(true));
+      stmt_info.import_records.retain(|record_idx| !excluded_records.contains(record_idx));
+    }
+    for (module_idx, rewrites) in output.rewrites {
+      self.metas[module_idx].tree_shaking_rewrites = Some(Box::new(rewrites));
+    }
+    for (module_idx, record_idx) in output.dead_dynamic_imports {
+      let module =
+        self.module_table[module_idx].as_normal_mut().expect("should be a normal module");
+      module.import_records[record_idx].meta.insert(ImportRecordMeta::DeadDynamicImport);
+    }
+  }
+}
+
+/// Run passes of advanced tree shaking until a pass finds nothing new. Returns whether the passes
+/// included more code.
+pub(super) fn run_advanced_passes(ctx: &mut IncludeContext) -> bool {
+  let mut progress = false;
+  loop {
+    let Some(advanced) = ctx.advanced.as_deref_mut() else {
+      return progress;
+    };
+    let pass = advanced.run_pass(ctx.is_included_vec);
+    if pass.new_stmts.is_empty() && pass.grown.is_empty() {
+      if pass.facts_changed {
+        continue;
+      }
+      return progress;
+    }
+    progress = true;
+    for (module_idx, stmt_info_idx) in pass.new_stmts {
+      ctx.pending.push(WorkItem::Statement(module_idx, stmt_info_idx));
+    }
+    for (module_idx, stmt_info_idx, newly_kept) in pass.grown {
+      let Module::Normal(module) = &ctx.modules[module_idx] else {
+        continue;
+      };
+      let stmt_info = ctx.stmt_infos[module_idx].get(stmt_info_idx);
+      let excluded_records = ctx
+        .advanced
+        .as_deref()
+        .map(|advanced| advanced.excluded_records(module_idx, stmt_info_idx).to_vec())
+        .unwrap_or_default();
+      let narrow_namespace_refs =
+        scan_import_records_for_export_usage(ctx, module, stmt_info, &excluded_records);
+      let include_kind = stmt_include_kind(ctx, module, stmt_info_idx, stmt_info);
+      for idx in newly_kept {
+        let reference_ref = &stmt_info.referenced_symbols[idx];
+        include_reference(
+          ctx,
+          module,
+          reference_ref,
+          analyzed_reason(module, reference_ref, include_kind),
+          &narrow_namespace_refs,
+        );
+      }
+    }
+    drain_work_items(ctx);
   }
 }
 
@@ -828,8 +925,14 @@ fn sweep_side_effect_statements(ctx: &mut IncludeContext, module: &NormalModule)
       } else {
         stmt_info.eval_flags.has_side_effect_for_tree_shaking()
       };
-      if (has_side_effects && !(on_demand_side_effects && is_gated_side_effect_stmt(stmt_info)))
-        || bail_eval
+      let include = (has_side_effects
+        && !(on_demand_side_effects && is_gated_side_effect_stmt(stmt_info)))
+        || bail_eval;
+      if include
+        && ctx
+          .advanced
+          .as_deref_mut()
+          .is_none_or(|advanced| advanced.sweep_has_effects(module.idx, stmt_info_id))
       {
         ctx.pending.push(WorkItem::Statement(module.idx, stmt_info_id));
       }
@@ -925,6 +1028,13 @@ fn handle_include_symbol(
     // here too. See internal-docs/inline-const/design.md.
     retain_inlined_constant_side_effects(ctx, symbol_ref, canonical_ref);
     return;
+  }
+
+  if let Some(advanced) = ctx.advanced.as_deref_mut() {
+    advanced.on_symbol_included(
+      canonical_ref,
+      include_reason.contains(SymbolIncludeReason::AnalyzedReference),
+    );
   }
 
   // A simulated-facade include only materializes the eliminated facade's namespace object
@@ -1124,7 +1234,12 @@ fn drain_body_demand_stmts(ctx: &mut IncludeContext, canonical_ref: SymbolRef) {
   if let Module::Normal(_) = &ctx.modules[module_idx] {
     ctx.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt().for_each(
       |(stmt_info_idx, stmt_info)| {
-        if is_gated_side_effect_stmt(stmt_info) {
+        if is_gated_side_effect_stmt(stmt_info)
+          && ctx
+            .advanced
+            .as_deref_mut()
+            .is_none_or(|advanced| advanced.sweep_has_effects(module_idx, stmt_info_idx))
+        {
           ctx.pending.push(WorkItem::Statement(module_idx, stmt_info_idx));
         }
       },
@@ -1400,16 +1515,44 @@ fn handle_include_statement(
 
   let stmt_info = ctx.stmt_infos[module.idx].get(stmt_info_idx);
 
-  for &record_idx in &stmt_info.import_records {
-    let record = &module.import_records[record_idx];
-    if record.kind == ImportKind::DynamicImport
-      && let Some(module_idx) = record.resolved_module
-    {
-      ctx.pending_dynamic_entries.insert(module_idx);
+  // Advanced tree shaking decides which parts of the statement the output keeps. The references
+  // and import records in the other parts are not followed.
+  let (kept, excluded_records) = match ctx.advanced.as_deref_mut() {
+    Some(advanced) if advanced.is_walked_stmt(module_idx, stmt_info_idx) => {
+      let (kept, excluded_records) = advanced.walk_new_stmt(module_idx, stmt_info_idx);
+      (Some(kept), excluded_records)
     }
-  }
+    _ => (None, Vec::new()),
+  };
 
-  let narrow_namespace_refs = scan_import_records_for_export_usage(ctx, module, stmt_info);
+  let narrow_namespace_refs =
+    scan_import_records_for_export_usage(ctx, module, stmt_info, &excluded_records);
+  let include_kind = stmt_include_kind(ctx, module, stmt_info_idx, stmt_info);
+  let referenced_symbols = if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.module_namespace_included_reason[module_idx]
+      == ModuleNamespaceIncludedReason::InlinedDynamicImport
+    && let Some(namespace) = &ctx.metas[module_idx].inlined_dynamic_namespace
+  {
+    &namespace.referenced_symbols
+  } else {
+    &stmt_info.referenced_symbols
+  };
+  referenced_symbols.iter().enumerate().for_each(|(idx, reference_ref)| {
+    let reason = match &kept {
+      Some(kept) if !kept[idx] => return,
+      Some(_) => analyzed_reason(module, reference_ref, include_kind),
+      None => include_kind,
+    };
+    include_reference(ctx, module, reference_ref, reason, &narrow_namespace_refs);
+  });
+}
+
+fn stmt_include_kind(
+  ctx: &IncludeContext,
+  module: &NormalModule,
+  stmt_info_idx: StmtInfoIdx,
+  stmt_info: &StmtInfo,
+) -> SymbolIncludeReason {
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
   } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
@@ -1425,97 +1568,117 @@ fn handle_include_statement(
     SymbolIncludeReason::Normal
   };
 
-  let is_json_module = module.module_type == ModuleType::Json;
-
   // For a transformed json module
-  if is_json_module
+  if module.module_type == ModuleType::Json
     && stmt_info_idx != StmtInfos::NAMESPACE_STMT_IDX
     && !stmt_info.referenced_symbols.is_empty()
   {
     include_kind |= SymbolIncludeReason::JsonDefaultExportSelfReference;
   }
+  include_kind
+}
 
-  let referenced_symbols = if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
-    && ctx.module_namespace_included_reason[module_idx]
-      == ModuleNamespaceIncludedReason::InlinedDynamicImport
-    && let Some(namespace) = &ctx.metas[module_idx].inlined_dynamic_namespace
-  {
-    &namespace.referenced_symbols
+/// The reason for a reference in a walked statement. Only the scanner's references are
+/// occurrences in the AST that the walk saw. The link stage adds references with other owners.
+fn analyzed_reason(
+  module: &NormalModule,
+  reference_ref: &SymbolOrMemberExprRef,
+  include_kind: SymbolIncludeReason,
+) -> SymbolIncludeReason {
+  if reference_ref.symbol_ref().owner == module.idx {
+    include_kind | SymbolIncludeReason::AnalyzedReference
   } else {
-    &stmt_info.referenced_symbols
-  };
-  referenced_symbols.iter().for_each(|reference_ref| {
-    if let Some(member_expr_resolution) = match reference_ref {
-      SymbolOrMemberExprRef::Symbol(_) => None,
-      SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
-        member_expr_ref.resolution(&ctx.metas[module.idx].resolved_member_expr_refs)
-      }
-    } {
-      // Caveat: If we can get the `MemberExprRefResolution` from the `resolved_member_expr_refs`,
-      // it means this member expr definitely contains module namespace ref.
-      if let Some(resolved_ref) = member_expr_resolution.resolved {
-        member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
-          retain_forwarding_declaration(ctx, *sym_ref);
-        });
-        push_symbol_work_item(ctx, resolved_ref, include_kind);
-        // When the member expression resolves to a specific CJS export property
-        // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
-        // and CJS tree-shaking can work. Otherwise, the full namespace may be used
-        // opaquely, so we check for bailout.
-        if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
-          check_cjs_bailout(ctx, resolved_ref);
-        }
-      } else {
-        // If it points to nothing, the expression will be rewritten as `void 0` and there's nothing we need to include
+    include_kind
+  }
+}
+
+/// Follow one entry of a statement's `referenced_symbols`.
+fn include_reference(
+  ctx: &mut IncludeContext,
+  module: &NormalModule,
+  reference_ref: &SymbolOrMemberExprRef,
+  include_kind: SymbolIncludeReason,
+  narrow_namespace_refs: &[SymbolRef],
+) {
+  if let Some(member_expr_resolution) = match reference_ref {
+    SymbolOrMemberExprRef::Symbol(_) => None,
+    SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
+      member_expr_ref.resolution(&ctx.metas[module.idx].resolved_member_expr_refs)
+    }
+  } {
+    // Caveat: If we can get the `MemberExprRefResolution` from the `resolved_member_expr_refs`,
+    // it means this member expr definitely contains module namespace ref.
+    if let Some(resolved_ref) = member_expr_resolution.resolved {
+      member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
+        retain_forwarding_declaration(ctx, *sym_ref);
+      });
+      push_symbol_work_item(ctx, resolved_ref, include_kind);
+      // When the member expression resolves to a specific CJS export property
+      // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
+      // and CJS tree-shaking can work. Otherwise, the full namespace may be used
+      // opaquely, so we check for bailout.
+      if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
+        check_cjs_bailout(ctx, resolved_ref);
       }
     } else {
-      // For enum member accesses (e.g., `B.member`), check if the member will be inlined
-      // by the finalizer. If so, skip including the enum's declaration — it's dead code
-      // after inlining. This mirrors the `constant_symbol_map` bypass in `include_symbol`.
-      if ctx.has_enum_inlining
-        && let SymbolOrMemberExprRef::MemberExpr(member_expr_ref) = reference_ref
-        && is_inlined_enum_member_access(ctx.modules, ctx.symbols, member_expr_ref)
-      {
+      // If it points to nothing, the expression will be rewritten as `void 0` and there's nothing we need to include
+    }
+  } else {
+    // For enum member accesses (e.g., `B.member`), check if the member will be inlined
+    // by the finalizer. If so, skip including the enum's declaration — it's dead code
+    // after inlining. This mirrors the `constant_symbol_map` bypass in `include_symbol`.
+    if ctx.has_enum_inlining
+      && let SymbolOrMemberExprRef::MemberExpr(member_expr_ref) = reference_ref
+    {
+      if is_inlined_enum_member_access(ctx.modules, ctx.symbols, member_expr_ref) {
         return;
       }
-      let original_ref = *reference_ref.symbol_ref();
-      if matches!(reference_ref, SymbolOrMemberExprRef::Symbol(_))
-        && narrow_namespace_refs.contains(&original_ref)
-      {
-        // The namespace statement declares the namespace object, and `handle_include_symbol`
-        // includes it without the unread exports.
-        push_symbol_and_check_cjs_bailout(
-          ctx,
-          original_ref,
-          include_kind | SymbolIncludeReason::RequireNamedReads,
-        );
-      } else {
-        retain_forwarding_declarations(ctx, original_ref);
-        push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
-      }
     }
-  });
+    let original_ref = *reference_ref.symbol_ref();
+    if matches!(reference_ref, SymbolOrMemberExprRef::Symbol(_))
+      && narrow_namespace_refs.contains(&original_ref)
+    {
+      // The namespace statement declares the namespace object, and `handle_include_symbol`
+      // includes it without the unread exports.
+      push_symbol_and_check_cjs_bailout(
+        ctx,
+        original_ref,
+        include_kind | SymbolIncludeReason::RequireNamedReads,
+      );
+    } else {
+      retain_forwarding_declarations(ctx, original_ref);
+      push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
+    }
+  }
 }
 
 /// A `require()` or `import()` of a CommonJS module keeps every export of the module, and a
 /// `require()` of an ES module keeps its whole namespace object, unless require tracking names
 /// the exports that the `require()` call reads. Returns the namespace refs of the ES modules whose
-/// namespace this statement includes without the unread exports.
+/// namespace this statement includes without the unread exports. The records in
+/// `excluded_records` are in parts that advanced tree shaking removes, so they are skipped.
 /// See internal-docs/commonjs-require-tracking/implementation.md.
 fn scan_import_records_for_export_usage(
   ctx: &mut IncludeContext,
   module: &NormalModule,
   stmt_info: &StmtInfo,
+  excluded_records: &[ImportRecordIdx],
 ) -> SmallVec<[SymbolRef; 1]> {
   let importer_is_lazy_proxy = ctx.options.is_dev_mode_enabled() && is_lazy_proxy(&module.id);
   let mut narrow_namespace_refs = SmallVec::<[SymbolRef; 1]>::new();
   // Another record to the same module can need the whole namespace object.
   let mut whole_namespace_modules = SmallVec::<[ModuleIdx; 1]>::new();
   for &rec_idx in &stmt_info.import_records {
+    if excluded_records.contains(&rec_idx) {
+      continue;
+    }
     let import_record = &module.import_records[rec_idx];
     let Some(module_idx) = import_record.resolved_module else {
       continue;
     };
+    if import_record.kind == ImportKind::DynamicImport {
+      ctx.pending_dynamic_entries.insert(module_idx);
+    }
     let Some(m) = ctx.modules[module_idx].as_normal() else {
       // If the import record is not a normal module, we don't need to include it.
       continue;

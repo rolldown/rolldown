@@ -1,0 +1,94 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+attempt("LIVE_alias", () => {
+	const get = () => flag;
+	if (get()) log("never");
+	const flag = false;
+});
+attempt("LIVE_spread", () => {
+	if ({ ...{ get flag() {
+		return flag;
+	} } }.flag) log("never");
+	const flag = false;
+});
+attempt("LIVE_static_block", () => {
+	class C {
+		static get() {
+			return flag;
+		}
+		static {
+			if (C.get()) log("never");
+		}
+	}
+	const flag = false;
+});
+attempt("LIVE_extends", () => {
+	class C {
+		static get() {
+			return flag;
+		}
+	}
+	class D extends C {}
+	if (D.get()) log("never");
+	const flag = false;
+});
+attempt("LIVE_mutual", () => {
+	const a = () => b();
+	const b = () => flag;
+	if (a()) log("never");
+	const flag = false;
+});
+function varEarly() {
+	function get() {
+		return flag;
+	}
+	log(`LIVE_var_early: ${get()}`);
+	var flag = false;
+}
+varEarly();
+function varLoop() {
+	for (let i = 0; i < 2; i++) {
+		if (i && flag) log("LIVE_var_loop");
+		var flag = i === 0;
+	}
+}
+varLoop();
+function varRedeclared() {
+	log("LIVE_var_redeclared");
+}
+varRedeclared();
+const getTop = () => topFlag;
+attempt("LIVE_top_closure", () => {
+	if (getTop()) log("never");
+});
+const topFlag = false;
+var Top = class {
+	static get() {
+		return topClassFlag;
+	}
+};
+attempt("LIVE_top_class", () => {
+	if (Top.get()) log("never");
+});
+const topClassFlag = false;
+const done = true;
+export { done };
+
+```

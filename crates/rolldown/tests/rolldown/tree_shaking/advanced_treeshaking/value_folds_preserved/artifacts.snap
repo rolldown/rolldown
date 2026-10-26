@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+log(`LIVE_effect: ${(log("LIVE_operand"), 1) === 1}`);
+const isString = (x) => typeof x === "string";
+globalThis.isString = isString;
+log(`LIVE_escaped: ${globalThis.isString("a")}`);
+let state = "a";
+const isA = () => state === "a";
+log(`LIVE_before: ${isA()}`);
+state = "b";
+log(`LIVE_after: ${isA()}`);
+const readLate = () => !late;
+attempt("LIVE_tdz", () => readLate());
+const late = 1;
+const done = true;
+export { done };
+
+```

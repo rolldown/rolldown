@@ -1,0 +1,8 @@
+{
+  "_comment": "Dynamic imports in a cycle: a live dynamic import keeps both modules of the cycle.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

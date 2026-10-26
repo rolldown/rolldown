@@ -1,0 +1,8 @@
+{
+  "_comment": "Array patterns: the analysis keeps destructuring that runs a user iterator, an array literal whose iterator unknown code can change, a default value with an effect, a nested pattern of `null` or `undefined`, and a value that is not iterable. The values come from calls, because the base tree shaking keeps an array pattern of a call result, but it removes an array pattern of a binding, like rollup does.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

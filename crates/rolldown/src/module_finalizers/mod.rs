@@ -60,6 +60,7 @@ mod commonjs_hoisting;
 mod hmr;
 mod rename;
 mod source_phase;
+mod tree_shaking_rewrites;
 
 #[derive(Clone, Copy)]
 enum DeferredRequest {

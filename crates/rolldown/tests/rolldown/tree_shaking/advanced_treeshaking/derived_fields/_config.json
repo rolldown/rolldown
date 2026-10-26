@@ -1,0 +1,8 @@
+{
+  "_comment": "Derived fields after a parent returns a plain object: when the parent constructor returns a fresh object literal, the fields of the derived class define new own properties on it, so `new` of the derived class is pure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

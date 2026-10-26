@@ -1,0 +1,8 @@
+{
+  "_comment": "Closures created before an initialization: a function that a `const`, a `let`, an object literal, or a class holds runs only through a read of that binding. A read of the binding after the initialization lets the function read the value. A `var` directly in a function body, and a closure in a module with top-level `await`, get the same rule.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

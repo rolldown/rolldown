@@ -1,0 +1,8 @@
+{
+  "_comment": "Derived fields after a parent returns an object: the analysis keeps fields that a proxy sees, fields on a frozen object, which throw, and a parent constructor with an effect.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

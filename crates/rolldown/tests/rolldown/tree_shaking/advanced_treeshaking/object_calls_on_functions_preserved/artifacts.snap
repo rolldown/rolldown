@@ -1,0 +1,49 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+function frozen() {}
+Object.freeze(frozen);
+attempt("LIVE_frozen_write", () => {
+	frozen.x = 1;
+});
+function read() {}
+Object.freeze(read);
+log(`LIVE_is_frozen: ${Object.isFrozen(read)}`);
+function withGetter() {}
+Object.defineProperty(withGetter, "x", {
+	get() {
+		log("LIVE_values_getter");
+		return 1;
+	},
+	enumerable: true
+});
+Object.values(withGetter);
+const re = /x/;
+Object.defineProperty(re, "y", {
+	get() {
+		log("LIVE_entries_getter");
+		return 1;
+	},
+	enumerable: true
+});
+Object.entries(re);
+const done = true;
+export { done };
+
+```

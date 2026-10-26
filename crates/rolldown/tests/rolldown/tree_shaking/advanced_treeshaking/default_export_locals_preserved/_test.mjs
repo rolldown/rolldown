@@ -1,0 +1,5 @@
+import assert from 'node:assert';
+
+import { done } from './dist/main.js';
+assert.strictEqual(done, true);
+assert.deepStrictEqual(globalThis.log, ['LIVE_written', 'LIVE_snapshot', 'LIVE_call']);

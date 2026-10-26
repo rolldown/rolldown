@@ -25,6 +25,8 @@ use super::LinkStage;
 #[derive(Debug, Default)]
 pub(super) struct ImportCycles {
   components: OnceLock<Components>,
+  /// Whether a module shares its component with another module.
+  in_cycle: OnceLock<IndexVec<ModuleIdx, bool>>,
 }
 
 #[derive(Debug)]
@@ -36,6 +38,18 @@ struct Components {
 }
 
 impl ImportCycles {
+  /// Whether `module` shares a static-import cycle with another module.
+  pub(super) fn is_in_cycle(&self, modules: &IndexModules, module: ModuleIdx) -> bool {
+    self.in_cycle.get_or_init(|| {
+      let components = &self.components(modules).representatives;
+      let mut sizes = FxHashMap::<ModuleIdx, u32>::default();
+      for representative in components {
+        *sizes.entry(*representative).or_default() += 1;
+      }
+      components.iter().map(|representative| sizes[representative] > 1).collect()
+    })[module]
+  }
+
   fn components(&self, modules: &IndexModules) -> &Components {
     self.components.get_or_init(|| {
       let mut graph = DiGraph::<(), ()>::with_capacity(modules.len(), 0);

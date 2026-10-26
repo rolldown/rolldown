@@ -1,0 +1,33 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+// a.js
+globalThis.log.push("LIVE_cycle_a");
+await import("./b.js");
+
+```
+
+## b.js
+
+```js
+// b.js
+globalThis.log.push("LIVE_cycle_b");
+import("./a.js");
+
+```
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+await import("./a.js");
+const done = true;
+export { done };
+
+```

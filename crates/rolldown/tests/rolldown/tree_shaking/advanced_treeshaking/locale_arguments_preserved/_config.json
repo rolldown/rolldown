@@ -1,0 +1,8 @@
+{
+  "_comment": "Locale lists, extensions, and options: the analysis keeps an invalid tag, a duplicate variant, a list with a number, an option value that is not valid, and an option getter.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

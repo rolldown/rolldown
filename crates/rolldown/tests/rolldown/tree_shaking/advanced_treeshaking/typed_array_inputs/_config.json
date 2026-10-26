@@ -1,0 +1,8 @@
+{
+  "_comment": "More safe typed array inputs: a length that converts to a valid index, a large length, a buffer with a valid offset and length, an array-like with primitive values, a typed array of the same content type, and a spread of primitives. The constructor ignores the other arguments.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

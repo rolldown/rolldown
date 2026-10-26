@@ -325,7 +325,7 @@ impl_cache_hash_for_unit_enum!(PreserveEntrySignatures {
   ExportsOnly,
   False
 });
-impl_cache_hash_for_unit_enum!(PropertyReadSideEffects { Always, False });
+impl_cache_hash_for_unit_enum!(PropertyReadSideEffects { Always, True, False });
 impl_cache_hash_for_unit_enum!(PropertyWriteSideEffects { Always, False });
 impl_cache_hash_for_unit_enum!(SourceMapType { File, Inline, Hidden });
 impl_cache_hash_for_unit_enum!(StrictMode { Auto, Always, Never });
@@ -588,6 +588,7 @@ impl CacheHash for InnerOptions {
       property_read_side_effects,
       property_write_side_effects,
       invalid_import_side_effects,
+      try_catch_deoptimization,
     } = self;
     module_side_effects.cache_hash(h);
     annotations.cache_hash(h);
@@ -603,6 +604,7 @@ impl CacheHash for InnerOptions {
     property_read_side_effects.cache_hash(h);
     property_write_side_effects.cache_hash(h);
     invalid_import_side_effects.cache_hash(h);
+    try_catch_deoptimization.cache_hash(h);
   }
 }
 
@@ -989,6 +991,7 @@ impl CacheHash for ExperimentalOptions {
       on_demand_wrapping,
       chunk_optimization,
       lazy_barrel,
+      advanced_treeshaking,
       import_attributes,
       import_defer,
       cache,
@@ -1004,6 +1007,7 @@ impl CacheHash for ExperimentalOptions {
     on_demand_wrapping.cache_hash(h);
     chunk_optimization.cache_hash(h);
     lazy_barrel.cache_hash(h);
+    advanced_treeshaking.cache_hash(h);
     import_attributes.cache_hash(h);
     import_defer.cache_hash(h);
     cache.cache_hash(h);

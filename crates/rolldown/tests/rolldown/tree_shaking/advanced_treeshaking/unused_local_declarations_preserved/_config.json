@@ -1,0 +1,9 @@
+{
+  "_comment": "The analysis keeps a nested declaration whose initializer has an effect or throws, a declaration whose binding included code reads, also through a closure or a direct `eval`, a declaration whose binding included code writes, and a declaration whose pattern runs a getter. The fixture turns off the output DCE of oxc, so that the analysis alone decides.",
+  "config": {
+    "minify": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

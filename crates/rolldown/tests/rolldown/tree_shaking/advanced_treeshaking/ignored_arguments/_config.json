@@ -1,0 +1,8 @@
+{
+  "_comment": "Ignored extra arguments: string, array, and regular expression methods ignore the arguments after the ones that they read, so an object there does not make the call impure.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

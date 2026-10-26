@@ -1,0 +1,8 @@
+{
+  "_comment": "Typed array inputs: the analysis keeps a negative length, a buffer range that does not fit, a misaligned offset or byte length, a mix of content types, a length or an element that converts with code, and an extra argument with an effect.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

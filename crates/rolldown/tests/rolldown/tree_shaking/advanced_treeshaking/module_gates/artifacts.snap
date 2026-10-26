@@ -1,0 +1,25 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// tla.js
+await 1;
+const value = { used: 1 }.used;
+// eval.js
+const o$1 = { used: 1 };
+function readEval() {
+	return o$1.used;
+}
+// main.js
+await 1;
+const o = { used: 1 };
+function main() {
+	return o.used + value + readEval();
+}
+export { main };
+
+```

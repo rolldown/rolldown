@@ -1,0 +1,8 @@
+{
+  "_comment": "Ignored extra arguments: the analysis keeps an extra argument with an effect, and the conversion of an argument that the method reads.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

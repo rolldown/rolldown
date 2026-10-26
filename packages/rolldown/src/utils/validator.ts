@@ -598,7 +598,8 @@ function createSchemas() {
     commonjs: v.optional(
       v.union([v.boolean(), v.strictObject({ requireUsage: v.optional(v.boolean()) })]),
     ),
-    propertyReadSideEffects: v.optional(v.union([v.literal(false), v.literal('always')])),
+    propertyReadSideEffects: v.optional(v.union([v.boolean(), v.literal('always')])),
+    tryCatchDeoptimization: v.optional(v.boolean()),
     propertyWriteSideEffects: v.optional(v.union([v.literal(false), v.literal('always')])),
   });
   isTypeTrue<IsSchemaSubType<typeof TreeshakingOptionsSchema, TreeshakingOptions>>();
@@ -769,6 +770,7 @@ function createSchemas() {
           ]),
         ),
         lazyBarrel: v.optional(v.boolean()),
+        advancedTreeshaking: v.optional(v.boolean()),
         importAttributes: v.optional(v.boolean()),
         importDefer: v.optional(v.boolean()),
         cache: v.optional(ExperimentalCacheSchema),

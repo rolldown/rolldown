@@ -1,0 +1,9 @@
+{
+  "_comment": "The analysis keeps a call of a `/*#__NO_SIDE_EFFECTS__*/` function whose argument has an effect, a call whose result code reads, and `new` of an annotated arrow function, which throws because an arrow function is not a constructor. The fixture turns off the output DCE of oxc, which removes `new` of an annotated arrow function, like rollup does.",
+  "config": {
+    "minify": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

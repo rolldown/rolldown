@@ -1,0 +1,38 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch (error) {
+		log(`${name}: ${error.name}`);
+	}
+};
+attempt("LIVE_negative", () => new Uint8Array(-1));
+attempt("LIVE_buffer_range", () => new Uint8Array(/* @__PURE__ */ new ArrayBuffer(4), 1, 4));
+attempt("LIVE_buffer_size", () => new Uint16Array(/* @__PURE__ */ new ArrayBuffer(3)));
+attempt("LIVE_buffer_offset", () => new Uint16Array(/* @__PURE__ */ new ArrayBuffer(4), 1));
+attempt("LIVE_bigint_from_number", () => new BigInt64Array([1]));
+attempt("LIVE_content_type", () => new Uint8Array(/* @__PURE__ */ new BigInt64Array(1)));
+new Uint8Array({ length: { valueOf() {
+	log("LIVE_length");
+	return 1;
+} } });
+new Uint8Array([{ valueOf() {
+	log("LIVE_element");
+	return 1;
+} }]);
+new Uint8Array(2, log("LIVE_extra_argument"));
+const done = true;
+export { done };
+
+```

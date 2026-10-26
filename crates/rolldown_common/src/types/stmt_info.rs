@@ -102,6 +102,10 @@ impl StmtInfos {
     self.infos.iter_enumerated().skip(1)
   }
 
+  pub fn referenced_stmts(&self) -> impl Iterator<Item = StmtInfoIdx> + '_ {
+    self.symbol_ref_to_referenced_stmt_idx.iter().flat_map(|refs| refs.values().flatten().copied())
+  }
+
   pub fn referenced_stmts_by_symbol(&self, symbol_ref: &SymbolRef) -> &[StmtInfoIdx] {
     self
       .symbol_ref_to_referenced_stmt_idx

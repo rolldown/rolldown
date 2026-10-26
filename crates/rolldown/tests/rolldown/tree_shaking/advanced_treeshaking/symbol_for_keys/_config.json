@@ -1,0 +1,8 @@
+{
+  "_comment": "A call of `Symbol.for` with a primitive key gives a symbol and has no effects, like a call of `Symbol`. So a `Symbol.for` key that an object literal reads through a namespace import is a primitive key, and an unused object with such a key goes. Then the spreads of the object go, also when a method reads `this`.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

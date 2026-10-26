@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/exports-alias`: `module.exports = exports = { ... }`. both bases are read as values, not assigned through. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

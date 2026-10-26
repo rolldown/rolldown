@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/wrapped-plus-require`: a module that both reassigns module.exports and calls require(). a wrapper renders with module ids intact, so an inlined require target would break. Target: `mod.cjs` is wrapped. DIVERGENCE — rolldown has no such restriction and already handles this today. Nothing to implement; the case exists so the difference is on the record.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

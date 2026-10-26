@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/cjs-entry`: the CommonJS module is the entry. a CommonJS module can never be a concatenation *root*, only an inner module. Target: `mod.cjs` is wrapped. rolldown leaves a never-imported CommonJS entry unwrapped on purpose (wrapping.rs:143-166) — hoisting must not touch it",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./mod.cjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

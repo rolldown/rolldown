@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/esmodule-dynamic`: `exports.__esModule` set to something other than a truthy literal. that flips exportsType to `dynamic`, which is not admitted. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

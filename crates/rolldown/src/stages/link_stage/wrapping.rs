@@ -125,7 +125,11 @@ impl LinkStage<'_> {
             self.metas[importee.idx].required_by_other_module = true;
           }
           // Commonjs as a dependency must be wrapped. The wrapper is like a commonjs runtime to help initialize the commonjs module correctly.
-          if matches!(importee.exports_kind, ExportsKind::CommonJs) {
+          // A hoisting candidate needs no runtime, so only a wrapped importer wraps it (the
+          // branch above). See internal-docs/commonjs-hoisting/implementation.md.
+          if matches!(importee.exports_kind, ExportsKind::CommonJs)
+            && !self.commonjs_hoisting_candidates.contains(&importee.idx)
+          {
             wrap_module_recursively(
               &mut Context {
                 visited_modules: &mut visited_modules_for_wrapping,

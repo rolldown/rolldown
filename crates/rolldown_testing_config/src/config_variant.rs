@@ -92,7 +92,7 @@ impl ConfigVariant {
     }
     if let Some(on_demand_wrapping) = &self.on_demand_wrapping {
       config.experimental = Some(ExperimentalOptions {
-        on_demand_wrapping: Some(*on_demand_wrapping),
+        on_demand_wrapping: Some((*on_demand_wrapping).into()),
         ..config.experimental.unwrap_or_default()
       });
     }

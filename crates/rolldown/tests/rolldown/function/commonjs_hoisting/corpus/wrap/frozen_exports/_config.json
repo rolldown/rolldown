@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/frozen-exports`: `Object.freeze(exports)` after assigning. freezing reads the exports object as a value. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

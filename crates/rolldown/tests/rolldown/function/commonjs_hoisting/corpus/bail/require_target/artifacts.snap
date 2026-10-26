@@ -1,0 +1,39 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// mod.cjs
+const t = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+})))();
+var a$1 = () => t.v;
+// entry.mjs
+console.log(JSON.stringify(a$1()));
+
+```
+
+# Variant: default: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// target.cjs
+var require_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+}));
+// entry.mjs
+var import_require_target = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	const t = require_target();
+	exports.a = () => t.v;
+})))();
+console.log(JSON.stringify((0, import_require_target.a)()));
+
+```

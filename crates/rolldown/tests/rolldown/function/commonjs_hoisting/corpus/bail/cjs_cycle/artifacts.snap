@@ -1,0 +1,24 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// b.cjs
+var require_b = /* @__PURE__ */ __commonJSMin(((exports) => {
+	require_a();
+	exports.b = () => 1;
+}));
+// a.cjs
+var require_a = /* @__PURE__ */ __commonJSMin(((exports) => {
+	const b = require_b();
+	exports.a = () => b.b();
+}));
+// entry.mjs
+var import_a = require_a();
+console.log(JSON.stringify((0, import_a.a)()));
+
+```

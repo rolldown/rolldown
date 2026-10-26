@@ -1,0 +1,28 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// entry.mjs
+console.log(JSON.stringify(1));
+
+```
+
+# Variant: default: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_sloppy_mode = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+})))();
+console.log(JSON.stringify(import_sloppy_mode.a));
+
+```

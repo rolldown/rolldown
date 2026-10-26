@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `hoist/repeated-write`: the same export assigned twice. still one static name; the second write is a plain assignment. Target: `mod.cjs` is hoisted. CommonjsExportSymbolUsage.write already counts this — first write declares, rest assign",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// mod.cjs
+var b = () => 2;
+// entry.mjs
+console.log(JSON.stringify([1, b()]));
+
+```
+
+# Variant: default: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_plain_exports = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+	exports.b = () => 2;
+})))();
+console.log(JSON.stringify([import_plain_exports.a, (0, import_plain_exports.b)()]));
+
+```

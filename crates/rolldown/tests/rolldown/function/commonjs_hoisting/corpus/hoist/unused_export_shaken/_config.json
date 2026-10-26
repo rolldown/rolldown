@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `hoist/unused-export-shaken`: an export nobody imports, next to one that is imported. hoisting makes the dead one a plain binding, so tree shaking can drop it. Target: `mod.cjs` is hoisted. rolldown already drops `dead` today via EcmaViewMeta::SafelyTreeshakeCommonjs — it just drops it inside the wrapper",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

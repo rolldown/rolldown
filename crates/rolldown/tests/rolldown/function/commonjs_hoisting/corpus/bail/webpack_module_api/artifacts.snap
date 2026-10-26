@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// mod.cjs
+var a = typeof __webpack_module__.id;
+// entry.mjs
+console.log(JSON.stringify(a));
+
+```
+
+# Variant: default: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_webpack_module_api = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = typeof __webpack_module__.id;
+})))();
+console.log(JSON.stringify(import_webpack_module_api.a));
+
+```

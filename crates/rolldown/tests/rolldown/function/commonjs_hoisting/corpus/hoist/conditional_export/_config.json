@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `hoist/conditional-export`: the same export assigned from two branches. branching is irrelevant; the *name* is what has to be static. Target: `mod.cjs` is hoisted.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

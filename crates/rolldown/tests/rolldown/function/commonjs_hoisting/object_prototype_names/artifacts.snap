@@ -1,0 +1,38 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// read.cjs
+var require_read = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.before = typeof exports.toString;
+	exports.toString = () => "custom";
+}));
+// module_read.cjs
+var require_module_read = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports.before = module.exports.valueOf;
+	module.exports.valueOf = () => 1;
+}));
+// or_assign.cjs
+var require_or_assign = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.constructor ||= function Custom() {};
+}));
+// nested_write.cjs
+var require_nested_write = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (globalThis.NEVER) exports.hasOwnProperty = () => true;
+}));
+// own_write.cjs
+var import_read = /* @__PURE__ */ __toESM(require_read());
+var import_module_read = /* @__PURE__ */ __toESM(require_module_read());
+var import_or_assign = /* @__PURE__ */ __toESM(require_or_assign());
+var import_nested_write = /* @__PURE__ */ __toESM(require_nested_write());
+var toString = () => "custom";
+var valueOf = () => 2;
+// main.js
+console.log(import_read.before, typeof import_module_read.default.before, import_or_assign.constructor.name, typeof import_nested_write.hasOwnProperty, toString(), valueOf());
+
+```

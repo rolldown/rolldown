@@ -1,0 +1,20 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// target.cjs
+var require_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+}));
+// entry.mjs
+var import_reexport_property = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = require_target().v;
+})))();
+console.log(JSON.stringify(import_reexport_property.v));
+
+```

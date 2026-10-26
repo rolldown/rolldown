@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/reassign-object`: `module.exports = { ... }`. the export dep has zero names, so there is nothing to hoist. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

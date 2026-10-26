@@ -1,0 +1,18 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// mid.mjs
+var import_reexport_default = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+})))(), 1);
+// entry.mjs
+import_reexport_default.default.a = 2;
+console.log(JSON.stringify(import_reexport_default.default.a));
+
+```

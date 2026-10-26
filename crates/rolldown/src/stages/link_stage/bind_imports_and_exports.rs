@@ -934,8 +934,25 @@ impl LinkStage<'_> {
                     .prop_and_span_list
                     .first()
                     .is_none_or(|prop| prop.name.as_str() != "default");
-                let mut is_namespace_ref =
-                  canonical_ref_owner.namespace_object_ref == canonical_ref || is_json_import_ns;
+                // A hoisted CommonJS module has no exports object, so a static read of an export
+                // through the default import (`m.a`) reads the binding, like a namespace member.
+                // The link stage keeps the wrapper for each other use of the default import. See
+                // internal-docs/commonjs-hoisting/implementation.md.
+                let is_hoisted_commonjs_default = canonical_ref_owner.default_export_ref
+                  == canonical_ref
+                  && !member_expr_ref.is_write
+                  && self.metas[canonical_ref_owner.idx].hoisted_commonjs.as_ref().is_some_and(
+                    |hoisted| {
+                      member_expr_ref
+                        .prop_and_span_list
+                        .first()
+                        .is_some_and(|prop| hoisted.exports.contains_key(prop.name.as_str()))
+                    },
+                  );
+                let mut is_namespace_ref = canonical_ref_owner.namespace_object_ref
+                  == canonical_ref
+                  || is_json_import_ns
+                  || is_hoisted_commonjs_default;
                 if strict_execution_order
                   && is_namespace_ref
                   && let Some(import) = module.named_imports.get(&member_expr_ref.object_ref)

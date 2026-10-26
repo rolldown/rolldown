@@ -1,0 +1,37 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// mod.cjs
+var ready, never, late;
+var count$1 = 0;
+var increment = function(count) {
+	count$1 += count;
+	return count$1;
+};
+var label = "n";
+var describe = () => label + count$1;
+if (count$1 === 0) ready = true;
+if (globalThis.NEVER) never = 1;
+var init = () => {
+	late = "late";
+};
+// main.js
+assert.strictEqual(count$1, 0);
+assert.strictEqual(ready, true);
+assert.strictEqual(never, void 0);
+assert.strictEqual(never, void 0);
+assert.strictEqual(late, void 0);
+init();
+assert.strictEqual(late, "late");
+assert.strictEqual(late, "late");
+assert.strictEqual(increment(2), 2);
+assert.strictEqual(count$1, 2);
+assert.strictEqual(describe(), "n2");
+
+```

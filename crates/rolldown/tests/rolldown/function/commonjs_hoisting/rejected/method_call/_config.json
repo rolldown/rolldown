@@ -1,0 +1,20 @@
+{
+  "_comment": "Each module keeps its wrapper, because an entry calls `read` as a method and `read` reads `this`. `m.read()`, `(m?.read)()` and ``(ns?.read)`x` `` pass the object as `this`. In `static_block.cjs`, `class_method.cjs` and `decorator.cjs`, the exported function reads its own `this` in a class element: in a normal function, or in a decorator, which runs in the scope around the class. A binding has no object to pass. Each form has its own module, so each form is checked alone. The test runs only `main.js`, because node cannot parse the decorator in `decorator.js`.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      },
+      {
+        "name": "decorator",
+        "import": "./decorator_entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

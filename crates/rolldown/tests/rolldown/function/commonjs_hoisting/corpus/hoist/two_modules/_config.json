@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `hoist/two-modules`: two hoistable modules into the same group. nothing about a second module changes the decision. Target: `a.cjs` is hoisted.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

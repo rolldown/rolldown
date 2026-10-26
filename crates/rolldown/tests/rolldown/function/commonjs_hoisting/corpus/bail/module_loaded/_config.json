@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/module-loaded`: `module.loaded`. same — loaded state only exists for registry modules. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

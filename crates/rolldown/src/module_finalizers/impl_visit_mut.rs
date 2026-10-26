@@ -235,8 +235,11 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     // 2. shimmed_exports
     // 3. hoisted_names
     // 4. wrapped module declaration
-    let declaration_of_module_namespace_object =
-      self.generate_declaration_of_module_namespace_object();
+    // A hoisted CommonJS module declares its bindings first.
+    let mut declaration_of_module_namespace_object =
+      self.generate_hoisted_commonjs_declarations(program);
+    declaration_of_module_namespace_object
+      .extend(self.generate_declaration_of_module_namespace_object());
 
     let mut shimmed_exports =
       self.ctx.linking_info.shimmed_missing_exports.iter().collect::<Vec<_>>();
@@ -671,6 +674,10 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         }
       }
       _ => {
+        if let Some(new_expr) = self.try_rewrite_hoisted_commonjs_export_read(expr) {
+          *expr = new_expr;
+          return;
+        }
         // Try to inline enum member accesses (e.g., `Direction.Up` → `0`, `ns.c.x` → `"c"`)
         if self.ctx.has_enum_inlining {
           if let Some(new_expr) = self.try_inline_enum_access(expr) {
@@ -847,7 +854,9 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_simple_assignment_target(&mut self, target: &mut SimpleAssignmentTarget<'ast>) {
-    self.rewrite_simple_assignment_target(target);
+    if !self.try_rewrite_hoisted_commonjs_export_write(target) {
+      self.rewrite_simple_assignment_target(target);
+    }
 
     walk_js_mut::walk_simple_assignment_target(self, target);
   }

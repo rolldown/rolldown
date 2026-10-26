@@ -37,6 +37,10 @@ pub struct MemberExprRef {
   /// How the recorded expression (`object_ref` plus `prop_and_span_list`) is itself written, if it
   /// is. `ns.a[k] = 1` records only `ns.a`, so `is_write` is true but this is `None`.
   pub write_target: Option<MemberExprWriteKind>,
+  /// Whether the recorded expression is itself the callee of a call or the tag of a tagged
+  /// template (`ns.a()`, ``ns.a`x` ``). Such a call passes the object of the last property as
+  /// `this`. `ns.a[k]()` records only `ns.a`, so this is `false`.
+  pub is_callee: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

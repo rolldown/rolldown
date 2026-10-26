@@ -2,14 +2,15 @@
 
 ## Summary
 
-`determine_module_exports_kind` runs early in `LinkStage` and decides two things that gate everything downstream: each module's final `ExportsKind` (with one carefully-noted exception, see §"Invariants") and which modules need a `WrapKind::Esm` / `WrapKind::Cjs` wrapper at finalization. It is the place where the bundler stops _observing_ what the source said and starts _deciding_ how each module will be emitted. Wrap decisions depend only on the _syntax_ of the `(importer, importee, ImportKind)` triple, not on usage, so they're settled before symbol-binding and tree-shaking — both of which need to know whether an importee is wrapped CJS or raw ESM to compute re-export visibility correctly.
+`determine_module_exports_kind` runs early in `LinkStage` and decides two things that gate everything downstream: each module's final `ExportsKind` (with two carefully-noted exceptions, see §"Invariants") and which modules need a `WrapKind::Esm` / `WrapKind::Cjs` wrapper at finalization. It is the place where the bundler stops _observing_ what the source said and starts _deciding_ how each module will be emitted. Wrap decisions depend only on the _syntax_ of the `(importer, importee, ImportKind)` triple, not on usage, so they're settled before symbol-binding and tree-shaking — both of which need to know whether an importee is wrapped CJS or raw ESM to compute re-export visibility correctly.
 
 Source: `crates/rolldown/src/stages/link_stage/determine_module_exports_kind.rs`.
 
 Related code:
 
-- `crates/rolldown/src/stages/link_stage/generate_lazy_export.rs` — the one stage allowed to revise `exports_kind` after this pass (see §"Invariants").
+- `crates/rolldown/src/stages/link_stage/generate_lazy_export.rs` — one of the two stages allowed to revise `exports_kind` after this pass (see §"Invariants").
 - `crates/rolldown/src/stages/link_stage/wrapping.rs` — consumes the `WrapKind` decisions made here.
+- `crates/rolldown/src/stages/link_stage/commonjs_hoisting.rs` — computes the CommonJS hoisting candidates before this pass, and changes the `exports_kind` of each unwrapped candidate after `wrap_modules` (see §"Invariants" and [commonjs-hoisting/implementation.md](../../commonjs-hoisting/implementation.md)).
 - `LinkingMetadata::set_wrap_kind` — the writer used for wrap state.
 
 ## Pipeline placement
@@ -19,9 +20,11 @@ The relevant prefix of `LinkStage::link()` (in `mod.rs`) runs roughly:
 ```
 sort_modules
 compute_tla
+compute_commonjs_hoisting_candidates
 determine_module_exports_kind   <- this file
 determine_safely_merge_cjs_ns
 wrap_modules
+hoist_commonjs_modules
 generate_lazy_export
 determine_side_effects
 bind_imports_and_exports
@@ -66,6 +69,8 @@ After processing all import records, the importer is itself wrapped as CJS when:
 
 The "is entry + Esm output" branch is what allows `module.exports = ...` to keep working in a CJS-emit-as-ESM scenario; the `Iife`/`Umd` branch prevents leaking `module`/`exports` into the IIFE wrapper's outer scope.
 
+This rule skips a CommonJS hoisting candidate (`commonjs_hoisting_candidates`), and so does the rule in `wrap_modules` that wraps a CommonJS importee of an unwrapped module. These are the only two rules that read the candidates. The `Require` and `DynamicImport` arms above, and `wrap_module_recursively`, still wrap a candidate. See [commonjs-hoisting/design.md](../../commonjs-hoisting/design.md), principle 1.
+
 The top-level `this` of a CommonJS module creates an implicit reference to `exports`. The same rule applies to `this` in arrow functions and blocks. The scanner first decides the kind of the module. Then it sets `ExportsRef` when it records the `this`.
 
 `ModuleOrExports` includes this reference. The linker uses `ModuleOrExports` to add a CommonJS wrapper to IIFE and UMD entries. The finalizer prints the `this` as the third parameter of the wrapper. The renamer gives this parameter its name (`EcmaView::cjs_this_ref`), and the runtime passes the initial exports object of the module to it. See [renaming/design.md](../../renaming/design.md), principles 6 and 7.
@@ -78,10 +83,11 @@ The top-level `this` of a CommonJS module creates an implicit reference to `expo
 After this pass completes:
 
 1. **Non-lazy modules have their final `exports_kind`.** Every `Module::Normal` whose meta does **not** have `has_lazy_export()` has been classified — a residual `ExportsKind::None` means "no `import` or `require` touched it": a side-effect-only script, or a module that only `import()` reads while code splitting is on. The second kind still gets a namespace statement, because the `import()` reads its namespace.
-2. **Lazy-export modules are intentionally not finalized here.** `generate_lazy_export` runs later and may flip a lazy module's `exports_kind` to `Esm` (`generate_lazy_export.rs:88`, `:287`) and even revise its `wrap_kind` to `WrapKind::None` for the JSON-lazy path (`:296`). Don't widen invariant (1) without auditing that pass.
-3. **For every non-lazy `(importer, importee)` pair where wrapping is required, `metas[importee.idx].wrap_kind` is set.** `wrap_modules` may transitively propagate wrappers from there, but it will never _introduce_ a wrap that this pass missed.
+2. **A hoisted CommonJS module is an exception to (1).** `hoist_commonjs_modules` runs after `wrap_modules` and changes the `exports_kind` of each hoisted module from `CommonJs` to `Esm`. Between this pass and `hoist_commonjs_modules`, `CommonJs` does not mean that the module keeps its wrapper. `determine_safely_merge_cjs_ns` runs in that interval, so `hoist_commonjs_modules` removes each hoisted module from `safely_merge_cjs_ns_map`.
+3. **Lazy-export modules are intentionally not finalized here.** `generate_lazy_export` runs later and may flip a lazy module's `exports_kind` to `Esm` (`generate_lazy_export.rs:88`, `:287`) and even revise its `wrap_kind` to `WrapKind::None` for the JSON-lazy path (`:296`). Don't widen invariant (1) without auditing that pass.
+4. **For every non-lazy `(importer, importee)` pair where wrapping is required, `metas[importee.idx].wrap_kind` is set.** `wrap_modules` may transitively propagate wrappers from there, but it will never _introduce_ a wrap that this pass missed.
 
-Anything that breaks (1) or (3) is a bug _here_, not in the consumer.
+Anything that breaks (1) or (4) is a bug _here_, not in the consumer.
 
 ## The `addr_of!(*importee).cast_mut()` trick
 

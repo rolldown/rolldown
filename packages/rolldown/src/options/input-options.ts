@@ -660,10 +660,20 @@ export interface InputOptions {
     /**
      * Under `output.strictExecutionOrder`, derive a conservative wrapping plan from predicted
      * chunk execution hazards instead of wrapping every eligible module.
+     *
+     * The object form means the same as `true`, and also accepts:
+     *
+     * - `commonjs`: Lower each CommonJS module that is safe to hoist into plain top-level
+     *   bindings, with no `__commonJSMin` wrapper and no exports object. A module is safe to hoist
+     *   when it writes its exports only as `exports.name = value` or `module.exports.name = value`,
+     *   never uses the exports object as a value, and is reached only through static `import`
+     *   (no `require()`, and it is not an entry). Unlike the rest of this option, `commonjs` works
+     *   without `output.strictExecutionOrder`.
+     *
      * @default false
      * @hidden not ready for public usage yet
      */
-    onDemandWrapping?: boolean;
+    onDemandWrapping?: boolean | { commonjs?: boolean };
     /**
      * Enable incremental build support. Required to be used with `watch` mode.
      * @default false

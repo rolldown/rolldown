@@ -1,0 +1,19 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_exports_call_context = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = function() {
+		return 1;
+	};
+	exports.b = () => exports.a();
+})))();
+console.log(JSON.stringify((0, import_exports_call_context.b)()));
+
+```

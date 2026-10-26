@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/define-property`: `Object.defineProperty(exports, 'a', ...)`. base is the defineProperty form, not a plain member assignment. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

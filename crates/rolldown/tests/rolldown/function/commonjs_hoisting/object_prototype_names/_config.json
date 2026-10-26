@@ -1,0 +1,10 @@
+{
+  "_comment": "An exports object inherits `toString`, `valueOf`, `constructor` and the other properties of `Object.prototype`. Before the first own write, `exports.toString` reads the inherited function, but a binding is `undefined`. So a module keeps its wrapper when it reads such a name (`read.cjs`, `module_read.cjs`), when it writes such a name with an operator that reads it (`or_assign.cjs`), or when it writes such a name only in a branch or a function (`nested_write.cjs`). In the last case, an importer can read the export before an own write. `own_write.cjs` hoists: it writes such names only in module-level `exports.<name> = <value>;` statements, which run before an importer can read them.",
+  "config": {
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

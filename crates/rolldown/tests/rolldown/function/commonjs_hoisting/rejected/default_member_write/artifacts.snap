@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_default_member_write = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+})))(), 1);
+import_default_member_write.default.a = 2;
+console.log(JSON.stringify(import_default_member_write.a));
+
+```

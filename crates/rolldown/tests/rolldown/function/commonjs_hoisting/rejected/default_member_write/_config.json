@@ -1,0 +1,16 @@
+{
+  "_comment": "`mod.cjs` keeps its wrapper. A write through the default import writes the exports object, and a hoisted module has no exports object.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

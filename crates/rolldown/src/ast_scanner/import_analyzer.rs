@@ -3,7 +3,7 @@ use oxc::{
     AstKind, MemberExpressionKind,
     ast::{Expression, IdentifierReference, UnaryOperator},
   },
-  semantic::{SymbolFlags, SymbolId},
+  semantic::{NodeId, SymbolFlags, SymbolId},
   span::Span,
   str::JSStr,
 };
@@ -96,6 +96,25 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       // delete namespace?.module
       || matches!(parent_kind, AstKind::ChainExpression(_) if ancestor(2).is_some_and(is_unary_expression_with_delete_operator));
     is_deleted.then_some(MemberExprWriteKind::Delete)
+  }
+
+  /// Whether the member expression at `visit_path[member_idx]`, whose node ID is `node_id`, is the
+  /// callee of a call or the tag of a tagged template. Such a call passes the object of the last
+  /// property as `this`. Parentheses and an optional chain around the callee keep that object, as
+  /// in `(ns?.a)()`.
+  pub fn is_callee_at(&self, member_idx: usize, node_id: NodeId) -> bool {
+    let mut callee = node_id;
+    for kind in self.visit_path[..member_idx].iter().rev() {
+      match kind {
+        AstKind::ChainExpression(_) | AstKind::ParenthesizedExpression(_) => {
+          callee = kind.node_id();
+        }
+        AstKind::CallExpression(call_expr) => return call_expr.callee.node_id() == callee,
+        AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.node_id() == callee,
+        _ => return false,
+      }
+    }
+    false
   }
 
   pub fn get_span_if_namespace_specifier_updated(&self) -> Option<(Span, JSStr<'ast>)> {

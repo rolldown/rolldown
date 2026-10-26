@@ -1,0 +1,21 @@
+{
+  "_comment": "Two entries import a hoisted module with side effects in a different order. Under strict execution order, each entry must run the shared modules in its own order.",
+  "config": {
+    "input": [
+      {
+        "name": "entry-a",
+        "import": "./entry-a.js"
+      },
+      {
+        "name": "entry-b",
+        "import": "./entry-b.js"
+      }
+    ],
+    "strictExecutionOrder": true,
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

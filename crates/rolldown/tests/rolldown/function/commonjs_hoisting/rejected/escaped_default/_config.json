@@ -1,0 +1,16 @@
+{
+  "_comment": "`mod.cjs` keeps its wrapper. The entry passes the default import to a function, so the exports object must exist: the function writes it, and `Object.keys` lists only the keys of the writes that ran, in the order that they ran.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// mod.cjs
+var a$1 = () => import("./target.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1)).then((m) => m.v);
+// entry.mjs
+a$1().then((v) => console.log(JSON.stringify(v)));
+export { __commonJSMin as t };
+
+```
+
+## target.js
+
+```js
+import { t as __commonJSMin } from "./main.js";
+// target.cjs
+var require_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+}));
+export default require_target();
+
+```
+
+# Variant: default: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+(0, (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = () => import("./target.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1)).then((m) => m.v);
+})))().a)().then((v) => console.log(JSON.stringify(v)));
+export { __commonJSMin as t };
+
+```
+
+### target.js
+
+```js
+import { t as __commonJSMin } from "./main.js";
+// target.cjs
+var require_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 7;
+}));
+export default require_target();
+
+```

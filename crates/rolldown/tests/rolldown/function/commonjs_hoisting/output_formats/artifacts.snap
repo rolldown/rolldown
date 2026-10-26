@@ -1,0 +1,212 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// mod.cjs
+var a = 1;
+var f = () => "f";
+var obj = { x: 3 };
+// other.cjs
+var value = "other";
+// main.js
+assert.strictEqual(1, 1);
+assert.strictEqual(f(), "f");
+assert.strictEqual(f(), "f");
+assert.strictEqual(f(), "f");
+assert.strictEqual(obj.x, 3);
+assert.strictEqual(obj.x, 3);
+export { a, f, value };
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+let node_assert = require("node:assert");
+node_assert = __toESM(node_assert);
+// mod.cjs
+var a$1 = 1;
+var f = () => "f";
+var obj = { x: 3 };
+// other.cjs
+var value$1 = "other";
+// main.js
+node_assert.default.strictEqual(1, 1);
+node_assert.default.strictEqual(f(), "f");
+node_assert.default.strictEqual(f(), "f");
+node_assert.default.strictEqual(f(), "f");
+node_assert.default.strictEqual(obj.x, 3);
+node_assert.default.strictEqual(obj.x, 3);
+Object.defineProperty(exports, "a", {
+	enumerable: true,
+	get: function() {
+		return a$1;
+	}
+});
+Object.defineProperty(exports, "f", {
+	enumerable: true,
+	get: function() {
+		return f;
+	}
+});
+Object.defineProperty(exports, "value", {
+	enumerable: true,
+	get: function() {
+		return value$1;
+	}
+});
+
+```
+
+# Variant: preserve-modules: [preserve_modules: true]
+
+## Assets
+
+### main.js
+
+```js
+import { a, f, obj } from "./mod.js";
+import { value } from "./other.js";
+import assert from "node:assert";
+// main.js
+assert.strictEqual(1, 1);
+assert.strictEqual(f(), "f");
+assert.strictEqual(f(), "f");
+assert.strictEqual(f(), "f");
+assert.strictEqual(obj.x, 3);
+assert.strictEqual(obj.x, 3);
+export { a, f, value };
+
+```
+
+### mod.js
+
+```js
+// mod.cjs
+var a = 1;
+var f = () => "f";
+var obj = { x: 3 };
+export { a, f, obj };
+
+```
+
+### other.js
+
+```js
+// other.cjs
+var value = "other";
+export { value };
+
+```
+
+# Variant: cjs-preserve-modules: [format: Cjs] [preserve_modules: true]
+
+## Assets
+
+### _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+exports.__toESM = __toESM;
+
+```
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_runtime = require("./_virtual/_rolldown/runtime.js");
+const require_mod = require("./mod.js");
+const require_other = require("./other.js");
+let node_assert = require("node:assert");
+node_assert = require_runtime.__toESM(node_assert);
+// main.js
+node_assert.default.strictEqual(1, 1);
+node_assert.default.strictEqual(require_mod.f(), "f");
+node_assert.default.strictEqual(require_mod.f(), "f");
+node_assert.default.strictEqual(require_mod.f(), "f");
+node_assert.default.strictEqual(require_mod.obj.x, 3);
+node_assert.default.strictEqual(require_mod.obj.x, 3);
+Object.defineProperty(exports, "a", {
+	enumerable: true,
+	get: function() {
+		return require_mod.a;
+	}
+});
+Object.defineProperty(exports, "f", {
+	enumerable: true,
+	get: function() {
+		return require_mod.f;
+	}
+});
+Object.defineProperty(exports, "value", {
+	enumerable: true,
+	get: function() {
+		return require_other.value;
+	}
+});
+
+```
+
+### mod.js
+
+```js
+// mod.cjs
+var a = 1;
+var f = () => "f";
+var obj = { x: 3 };
+Object.defineProperty(exports, "a", {
+	enumerable: true,
+	get: function() {
+		return a;
+	}
+});
+Object.defineProperty(exports, "f", {
+	enumerable: true,
+	get: function() {
+		return f;
+	}
+});
+Object.defineProperty(exports, "obj", {
+	enumerable: true,
+	get: function() {
+		return obj;
+	}
+});
+
+```
+
+### other.js
+
+```js
+// other.cjs
+var value = "other";
+Object.defineProperty(exports, "value", {
+	enumerable: true,
+	get: function() {
+		return value;
+	}
+});
+
+```
+
+# Variant: minify: [minify: true]
+
+## Assets
+
+### main.js
+
+```js
+import e from"node:assert";var t=1,n=()=>`f`,r={x:3},i=`other`;e.strictEqual(1,1),e.strictEqual(n(),`f`),e.strictEqual(n(),`f`),e.strictEqual(n(),`f`),e.strictEqual(r.x,3),e.strictEqual(r.x,3);export{t as a,n as f,i as value};
+```

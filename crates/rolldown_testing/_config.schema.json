@@ -1041,9 +1041,13 @@
           ]
         },
         "onDemandWrapping": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnDemandWrappingOption"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "nativeMagicString": {
@@ -1154,6 +1158,28 @@
         "execOrder",
         "moduleId"
       ]
+    },
+    "OnDemandWrappingOption": {
+      "description": "`true` keeps the original meaning: on-demand wrapping for ESM under `strictExecutionOrder`.\nThe object form means the same, and its fields turn on more on-demand lowerings.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/OnDemandWrappingOptions"
+        }
+      ]
+    },
+    "OnDemandWrappingOptions": {
+      "type": "object",
+      "properties": {
+        "commonjs": {
+          "description": "Lower each CommonJS module that passes the hoisting predicate into plain top-level bindings,\nwith no wrapper and no exports object. Unlike the rest of on-demand wrapping, this works\nwithout `strictExecutionOrder`. See internal-docs/commonjs-hoisting/design.md.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     },
     "ChunkOptimizationOption": {
       "anyOf": [

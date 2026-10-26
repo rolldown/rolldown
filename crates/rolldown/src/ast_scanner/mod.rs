@@ -1,4 +1,5 @@
 mod cjs_export_analyzer;
+mod commonjs_hoist;
 pub mod const_eval;
 pub mod dynamic_import;
 mod hmr;
@@ -31,8 +32,8 @@ use oxc_index::IndexVec;
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::dynamic_import_usage::{DynamicImportExportsUsage, DynamicImportUsageInfo};
 use rolldown_common::{
-  ConstExportMeta, ConstantValue, DynamicImportExprInfo, EcmaModuleAstUsage, EcmaViewMeta,
-  ExportsKind, FlatOptions, HmrInfo, ImportAttribute, ImportKind, ImportRecordIdx,
+  CommonjsHoistInfo, ConstExportMeta, ConstantValue, DynamicImportExprInfo, EcmaModuleAstUsage,
+  EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo, ImportAttribute, ImportKind, ImportRecordIdx,
   ImportRecordMeta, LocalExport, MemberExprProp, MemberExprRef, ModuleDefFormat, ModuleId,
   ModuleIdx, NamedImport, RawImportRecord, RolldownFileUrlReference, Specifier, StmtEvalFlags,
   StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule, SymbolRefFlags,
@@ -52,6 +53,7 @@ use bitflags::bitflags;
 
 use crate::SharedOptions;
 use crate::ast_scanner::cjs_export_analyzer::CommonjsExportSymbolUsage;
+use crate::ast_scanner::commonjs_hoist::CommonjsHoistAnalyzer;
 
 bitflags! {
   #[derive(Debug, Clone, Copy, Default)]
@@ -131,6 +133,8 @@ pub struct ScanResult {
   pub cjs_reexport_require_node_ids: Vec<NodeId>,
   /// Import record indices for `module.exports = require(...)` patterns.
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
+  /// See `EcmaView::commonjs_hoist_info`.
+  pub commonjs_hoist_info: Option<Box<CommonjsHoistInfo>>,
 }
 
 pub struct AstScannerImmutableCtx<'me, 'ast> {
@@ -163,7 +167,9 @@ pub struct AstScanner<'me, 'ast> {
   dynamic_import_usage_info: DynamicImportUsageInfo,
   /// Node IDs of top-level `this` expressions.
   top_level_this_expr_set: FxHashSet<NodeId>,
-  /// A flag to resolve `this` appear with propertyKey in class
+  /// Whether a `this` here is the `this` of a class: the instance, or the class itself in a static
+  /// member. It is true in a class element, except in a computed key, in a decorator and in a
+  /// function that is not a class method, which have the `this` of their own scope.
   is_nested_this_inside_class: bool,
   /// The last top-level statement that read `this` inside a function or class.
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
@@ -180,6 +186,9 @@ pub struct AstScanner<'me, 'ast> {
   /// Symbol IDs of namespace imports (`import * as ns from '...'`).
   /// Used to treat property reads on namespace objects as side-effect-free.
   namespace_object_symbol_ids: FxHashSet<SymbolId>,
+  /// The CommonJS hoisting analysis. It is `None` when `onDemandWrapping.commonjs` is off, so
+  /// that the option costs nothing when it is off.
+  commonjs_hoist: Option<Box<CommonjsHoistAnalyzer>>,
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
@@ -243,7 +252,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       import_attribute_map: FxHashMap::default(),
       cjs_reexport_require_node_ids: Vec::new(),
       cjs_reexport_import_record_ids: Vec::new(),
+      commonjs_hoist_info: None,
     };
+
+    // HMR keeps every module behind its own registration code, so dev mode never hoists.
+    let commonjs_hoist = (options.experimental.is_commonjs_hoisting_enabled()
+      && !options.is_dev_mode_enabled())
+    .then(Box::default);
 
     Self {
       immutable_ctx: AstScannerImmutableCtx {
@@ -280,6 +295,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       current_comment_idx: 0,
       untranspiled_syntax: UntranspiledSyntax::empty(),
       namespace_object_symbol_ids: FxHashSet::default(),
+      commonjs_hoist,
     }
   }
 
@@ -431,6 +447,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
       }
     }
+
+    if let Some(hoist) = &self.commonjs_hoist {
+      // The usage counter above sees only `exports.<name>` writes, and it does not know if a
+      // write can be skipped. The hoisting analysis knows both, so it finds more constants that
+      // must not be inlined.
+      for name in hoist.names_with_unsafe_constants() {
+        let facades = self.result.commonjs_exports.get(name).into_iter().flatten();
+        for local_export in
+          facades.chain(hoist.module_exports_facades().get(name).into_iter().flatten())
+        {
+          bailout_inlined_cjs_exports_symbol_ids.insert(local_export.referenced.symbol);
+        }
+      }
+    }
+    self.result.commonjs_hoist_info =
+      self.finish_commonjs_hoist_analysis(exports_kind.is_commonjs());
 
     self.result.constant_export_map.retain(|symbol_id, constant_meta| {
       (constant_meta.commonjs_export && !bailout_inlined_cjs_exports_symbol_ids.contains(symbol_id))
@@ -796,7 +828,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
   fn visit_function_decl(&mut self, it: &ast::Function<'ast>, flags: oxc::semantic::ScopeFlags) {
     self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
+    self.walk_function_with_own_this(it, flags);
+  }
+
+  /// A function has its own `this`, also in a class element. Only a class method gets the `this`
+  /// of the class.
+  pub fn walk_function_with_own_this(&mut self, it: &ast::Function<'ast>, flags: ScopeFlags) {
+    let pre_is_nested_this_inside_class = self.is_nested_this_inside_class;
+    if !matches!(self.visit_path.last(), Some(AstKind::MethodDefinition(_))) {
+      self.is_nested_this_inside_class = false;
+    }
     walk_js::walk_function(self, it, flags);
+    self.is_nested_this_inside_class = pre_is_nested_this_inside_class;
   }
 
   fn visit_class_decl(&mut self, it: &ast::Class<'ast>) {

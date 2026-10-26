@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/reexport-whole`: `module.exports = require('./target.cjs')`. a whole-module re-export also lands on exportsType `dynamic`. Target: `mod.cjs` is wrapped. rolldown tracks the same shape as EcmaModuleAstUsage::IsCjsReexport",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

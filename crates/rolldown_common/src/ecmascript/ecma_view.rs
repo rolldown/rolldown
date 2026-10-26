@@ -117,6 +117,24 @@ impl EcmaView {
   }
 }
 
+/// The module-local facts that CommonJS hoisting needs. The scanner makes this only when
+/// `experimental.onDemandWrapping.commonjs` is on, and only for a CommonJS module whose own code
+/// passes the module-local part of the hoisting predicate. The link stage decides with the module
+/// graph whether the module really hoists. See internal-docs/commonjs-hoisting/implementation.md.
+#[derive(Debug, Clone, Default)]
+pub struct CommonjsHoistInfo {
+  /// Each export name with the facades of its writes (`exports.<name> = ...` and
+  /// `module.exports.<name> = ...`), in the source order of the first write of each name. Each
+  /// list of facades is in source order too.
+  pub exports: Vec<(CompactStr, Vec<LocalExport>)>,
+  /// The top-level statements that read `exports.<name>` or `module.exports.<name>`, with the
+  /// names they read.
+  pub reads: Vec<(StmtInfoIdx, CompactStr)>,
+  /// The export names with a value that can read `this`. The importer of a wrapped module passes
+  /// an object as `this` in `m.f()` and `ns.f()`, but a binding has no object to pass.
+  pub may_read_this: FxHashSet<CompactStr>,
+}
+
 #[derive(Debug, Clone)]
 pub struct EcmaView {
   pub dummy_record_set: FxHashSet<NodeId>,
@@ -185,6 +203,8 @@ pub struct EcmaView {
   /// Members called on a dynamic import's namespace, e.g. `foo` in
   /// `import('mod').then(ns => ns.foo())`.
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
+  /// See [`CommonjsHoistInfo`]. `Box` keeps `EcmaView` small, because most modules have none.
+  pub commonjs_hoist_info: Option<Box<CommonjsHoistInfo>>,
 }
 
 impl EcmaView {

@@ -694,7 +694,14 @@ const InputOptionsSchema = v.strictObject({
           }),
         ]),
       ),
-      onDemandWrapping: v.optional(v.boolean()),
+      onDemandWrapping: v.optional(
+        v.union([
+          v.boolean(),
+          v.strictObject({
+            commonjs: v.optional(v.boolean()),
+          }),
+        ]),
+      ),
       incrementalBuild: v.optional(v.boolean()),
       nativeMagicString: v.optional(v.boolean()),
       chunkOptimization: v.optional(

@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/this-in-exported-fn`: an exported function that reads its own `this`. called as a method it can reach any sibling export, so all of them are kept. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

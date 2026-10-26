@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `bail/sloppy-mode`: a module with no \"use strict\". webpack merges bodies into one shared strict scope, so a sloppy body cannot join. Target: `mod.cjs` is hoisted. DIVERGENCE — rolldown should hoist this. Hoisting moves the body from an arrow inside scope X to the top level of scope X, so the enclosing strictness is unchanged. webpack's largest bailout class simply does not apply.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

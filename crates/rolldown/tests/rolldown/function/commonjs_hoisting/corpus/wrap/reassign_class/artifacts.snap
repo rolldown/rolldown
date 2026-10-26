@@ -1,0 +1,20 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_reassign_class = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = class A {
+		constructor() {
+			this.a = 1;
+		}
+	};
+})))(), 1);
+console.log(JSON.stringify(new import_reassign_class.default().a));
+
+```

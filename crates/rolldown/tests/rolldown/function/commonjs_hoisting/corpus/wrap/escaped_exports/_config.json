@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/escaped-exports`: `const e = exports; e.a = 1;`. the exports object escapes into a local, so writes are invisible. Target: `mod.cjs` is wrapped. rolldown calls this EcmaModuleAstUsage::UnknownExportsRead",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

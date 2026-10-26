@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/esmodule-flag`: the `__esModule` marker set via defineProperty, plus a normal export. the marker itself goes through defineProperty, which is not a hoistable base. Target: `mod.cjs` is wrapped. rolldown tracks the flag as EcmaModuleAstUsage::EsModuleFlag",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

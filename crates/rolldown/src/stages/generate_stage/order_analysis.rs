@@ -1227,6 +1227,11 @@ impl GenerateStage<'_> {
 
   /// A retained static import of an interop module runs its wrapper inside the importer.
   /// Mark the importer sensitive so code splitting can delay that trigger.
+  ///
+  /// A hoisted CommonJS module has `WrapKind::None`, so an import of it is not a trigger: its body
+  /// runs in module order, like the body of an ESM importee. This stops one CommonJS leaf from
+  /// pulling its importer subtree into wrappers. See
+  /// internal-docs/commonjs-hoisting/implementation.md.
   fn eagerly_triggers_interop_module(&self, module_idx: ModuleIdx) -> bool {
     let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
       return false;
@@ -1263,6 +1268,9 @@ impl GenerateStage<'_> {
     let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
       return false;
     };
+    // A CommonJS module keeps its own wrapper. A hoisted CommonJS module is `ExportsKind::Esm`
+    // with `WrapKind::None` after the link stage, so it is eligible like any eager module. See
+    // internal-docs/commonjs-hoisting/implementation.md.
     matches!(module.exports_kind, ExportsKind::Esm | ExportsKind::None)
       && matches!(self.link_output.metas[module_idx].wrap_kind(), WrapKind::None)
   }

@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_hot_module_replacement = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.a = 1;
+	if (module.hot) module.hot.accept();
+})))();
+console.log(JSON.stringify(import_hot_module_replacement.a));
+
+```

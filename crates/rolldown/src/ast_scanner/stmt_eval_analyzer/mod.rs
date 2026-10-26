@@ -1402,7 +1402,7 @@ mod test {
     Arc::new(NormalizedBundlerOptions {
       treeshake: treeshake.into(),
       experimental: ExperimentalOptions {
-        on_demand_wrapping: Some(true),
+        on_demand_wrapping: Some(true.into()),
         ..ExperimentalOptions::default()
       },
       strict_execution_order: true,

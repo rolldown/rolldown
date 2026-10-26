@@ -62,6 +62,54 @@ impl ChunkOptimizationOption {
   }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+#[cfg_attr(
+  feature = "deserialize_bundler_options",
+  derive(Deserialize, JsonSchema),
+  serde(rename_all = "camelCase", deny_unknown_fields, default)
+)]
+pub struct OnDemandWrappingOptions {
+  /// Lower each CommonJS module that passes the hoisting predicate into plain top-level bindings,
+  /// with no wrapper and no exports object. Unlike the rest of on-demand wrapping, this works
+  /// without `strictExecutionOrder`. See internal-docs/commonjs-hoisting/design.md.
+  pub commonjs: bool,
+}
+
+/// `true` keeps the original meaning: on-demand wrapping for ESM under `strictExecutionOrder`.
+/// The object form means the same, and its fields turn on more on-demand lowerings.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(
+  feature = "deserialize_bundler_options",
+  derive(Deserialize, JsonSchema),
+  serde(untagged)
+)]
+pub enum OnDemandWrappingOption {
+  Bool(bool),
+  Options(OnDemandWrappingOptions),
+}
+
+impl From<bool> for OnDemandWrappingOption {
+  fn from(value: bool) -> Self {
+    Self::Bool(value)
+  }
+}
+
+impl OnDemandWrappingOption {
+  pub fn is_enabled(&self) -> bool {
+    match self {
+      Self::Bool(enabled) => *enabled,
+      Self::Options(_) => true,
+    }
+  }
+
+  pub fn is_commonjs_enabled(&self) -> bool {
+    match self {
+      Self::Bool(_) => false,
+      Self::Options(options) => options.commonjs,
+    }
+  }
+}
+
 #[derive(Debug, Default, Clone)]
 #[cfg_attr(
   feature = "deserialize_bundler_options",
@@ -76,7 +124,7 @@ pub struct ExperimentalOptions {
   pub attach_debug_info: Option<AttachDebugInfo>,
   pub chunk_import_map: Option<ChunkImportMap>,
   pub chunk_modules_order: Option<ChunkModulesOrderBy>,
-  pub on_demand_wrapping: Option<bool>,
+  pub on_demand_wrapping: Option<OnDemandWrappingOption>,
   pub native_magic_string: Option<bool>,
   pub chunk_optimization: Option<ChunkOptimizationOption>,
   pub lazy_barrel: Option<bool>,
@@ -84,7 +132,13 @@ pub struct ExperimentalOptions {
 
 impl ExperimentalOptions {
   pub fn is_on_demand_wrapping_enabled(&self) -> bool {
-    self.on_demand_wrapping.unwrap_or(false)
+    self.on_demand_wrapping.is_some_and(|option| option.is_enabled())
+  }
+
+  /// `onDemandWrapping: { commonjs: true }`. It does not depend on `strictExecutionOrder`.
+  /// See internal-docs/commonjs-hoisting/design.md.
+  pub fn is_commonjs_hoisting_enabled(&self) -> bool {
+    self.on_demand_wrapping.is_some_and(|option| option.is_commonjs_enabled())
   }
 
   pub fn is_resolve_new_url_to_asset_enabled(&self) -> bool {

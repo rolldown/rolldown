@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/cjs-cycle`: two CommonJS modules that require each other. each is reached by require() from the other, so neither can be absorbed. Target: `a.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

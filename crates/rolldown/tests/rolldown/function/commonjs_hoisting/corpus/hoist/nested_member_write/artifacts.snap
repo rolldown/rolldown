@@ -1,0 +1,32 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// mod.cjs
+var a = {};
+a.b = 3;
+// entry.mjs
+console.log(JSON.stringify(a));
+
+```
+
+# Variant: default: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry.mjs
+var import_nested_member_write = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = {};
+	exports.a.b = 3;
+})))();
+console.log(JSON.stringify(import_nested_member_write.a));
+
+```

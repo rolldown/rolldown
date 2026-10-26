@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `wrap/define-properties`: `Object.defineProperties(exports, { ... })`. webpack only understands the singular form; the plural reads `exports` as a value. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

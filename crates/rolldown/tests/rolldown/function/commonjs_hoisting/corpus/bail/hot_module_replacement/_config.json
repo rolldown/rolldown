@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/hot-module-replacement`: `module.hot` / `import.meta.webpackHot`. HMR needs a real module object with accept/dispose handlers. Target: `mod.cjs` is wrapped. rolldown has EcmaModuleAstUsage::HmrSelfAccept needs HotModuleReplacementPlugin and development mode, where concatenation is off by default. Documented from HotModuleReplacementPlugin.js:148,208,248.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

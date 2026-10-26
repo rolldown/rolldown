@@ -1,0 +1,1 @@
+exports.constructor ||= function Custom() {};

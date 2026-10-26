@@ -1,0 +1,20 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// mod.cjs
+var require_export_star = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+}));
+// mid.mjs
+var mid_exports = /* @__PURE__ */ __exportAll({});
+__reExport(mid_exports, /* @__PURE__ */ __toESM(require_export_star(), 1));
+// entry.mjs
+console.log(JSON.stringify(mid_exports.a));
+
+```

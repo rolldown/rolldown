@@ -11,6 +11,17 @@ use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// A CommonJS module that the link stage hoisted: it has no wrapper and no exports object, and
+/// each export is a plain top-level binding. From the link stage on, the module is an ESM module
+/// for every pass, and only the finalizer reads this. See
+/// internal-docs/commonjs-hoisting/implementation.md.
+#[derive(Debug)]
+pub struct HoistedCommonjs {
+  /// The binding of each export, in the source order of the first write of each export. The
+  /// finalizer prints `exports.<name>` and `module.exports.<name>` as this binding.
+  pub exports: FxIndexMap<CompactStr, SymbolRef>,
+}
+
 /// Module metadata about linking
 #[derive(Debug, Default)]
 #[expect(clippy::struct_excessive_bools)]
@@ -95,6 +106,8 @@ pub struct LinkingMetadata {
   /// tree shaking, when one symbol was linked it may not only link the namespace ref symbol, and
   /// also need to link the exported facade symbol.
   pub included_commonjs_export_symbol: FxHashSet<SymbolRef>,
+  /// Set when the link stage hoisted this CommonJS module. See [`HoistedCommonjs`].
+  pub hoisted_commonjs: Option<Box<HoistedCommonjs>>,
   pub depended_runtime_helper: RuntimeHelper,
   /// Whether this module needs the runtime chunk loaded for its side effects.
   /// Set when the runtime module has side effects (e.g. dev/HMR mode).

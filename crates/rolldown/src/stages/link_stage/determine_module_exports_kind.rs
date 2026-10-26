@@ -96,7 +96,10 @@ impl LinkStage<'_> {
 
       let Module::Normal(importer) = &self.module_table[importer_idx] else { continue };
       let is_entry = self.entries.contains_key(&importer.idx);
+      // A hoisting candidate skips the default wrapper. The overrides above still win. See
+      // internal-docs/commonjs-hoisting/implementation.md.
       if matches!(importer.exports_kind, ExportsKind::CommonJs)
+        && !self.commonjs_hoisting_candidates.contains(&importer.idx)
         && (!is_entry
           || matches!(self.options.format, OutputFormat::Esm)
           || (matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd)

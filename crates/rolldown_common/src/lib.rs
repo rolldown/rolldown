@@ -36,6 +36,7 @@ pub mod bundler_options {
       es_module_flag::EsModuleFlag,
       experimental_options::{
         ChunkOptimizationOption, ChunkOptimizationOptions, ExperimentalOptions,
+        OnDemandWrappingOption, OnDemandWrappingOptions,
       },
       filename_template::{FilenameTemplate, is_path_fragment},
       generated_code_options::GeneratedCodeOptions,
@@ -124,8 +125,9 @@ pub use crate::{
     dynamic_import_usage,
     ecma_asset_meta::EcmaAssetMeta,
     ecma_view::{
-      EcmaModuleAstUsage, EcmaView, EcmaViewMeta, ExportOrigin, PrependRenderedImport,
-      RolldownFileUrlReference, ThisExprReplaceKind, generate_replace_this_expr_map,
+      CommonjsHoistInfo, EcmaModuleAstUsage, EcmaView, EcmaViewMeta, ExportOrigin,
+      PrependRenderedImport, RolldownFileUrlReference, ThisExprReplaceKind,
+      generate_replace_this_expr_map,
     },
     json_to_program::{json_value_to_ecma_ast, json_value_to_expression},
     module_idx::ModuleIdx,

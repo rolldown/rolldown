@@ -2297,7 +2297,7 @@ export interface BindingExperimentalOptions {
   attachDebugInfo?: BindingAttachDebugInfo
   chunkModulesOrder?: BindingChunkModuleOrderBy
   chunkImportMap?: boolean | BindingChunkImportMap
-  onDemandWrapping?: boolean
+  onDemandWrapping?: boolean | BindingOnDemandWrappingOptions
   incrementalBuild?: boolean
   nativeMagicString?: boolean
   chunkOptimization?: boolean | BindingChunkOptimizationOptions
@@ -2638,6 +2638,10 @@ export interface BindingNativeMemoryStats {
   allocCount: number
   /** Successful `realloc` calls since the last reset. */
   reallocCount: number
+}
+
+export interface BindingOnDemandWrappingOptions {
+  commonjs?: boolean
 }
 
 export interface BindingOptimization {

@@ -1,0 +1,14 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// tla.mjs
+const v = await Promise.resolve(1);
+// entry.mjs
+console.log(JSON.stringify(v));
+
+```

@@ -1,0 +1,22 @@
+{
+  "_comment": "Corpus case `hoist/namespace-import`: imported with `import * as ns`. the namespace can be synthesized from the hoisted bindings. Target: `mod.cjs` is hoisted. needs the synthesized-namespace path rather than falling back to the wrapper",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "default",
+      "onDemandWrapping": false
+    }
+  ]
+}

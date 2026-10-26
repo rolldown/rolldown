@@ -1,0 +1,16 @@
+{
+  "_comment": "Corpus case `bail/reexport-property`: `exports.v = require('./target.cjs').v`. produces a CommonJsExportRequireDependency, which is on neither allow list. Target: `mod.cjs` is wrapped.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./entry.mjs"
+      }
+    ],
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

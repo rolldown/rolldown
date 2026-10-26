@@ -2907,9 +2907,13 @@ export interface BindingTreeshake {
   manualPureFunctions?: ReadonlyArray<string>
   unknownGlobalSideEffects?: boolean
   invalidImportSideEffects?: boolean
-  commonjs?: boolean
+  commonjs?: boolean | BindingTreeshakeCommonjs
   propertyReadSideEffects?: BindingPropertyReadSideEffects
   propertyWriteSideEffects?: BindingPropertyWriteSideEffects
+}
+
+export interface BindingTreeshakeCommonjs {
+  requireUsage?: boolean
 }
 
 export interface BindingTsconfig {

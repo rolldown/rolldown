@@ -12,9 +12,10 @@ use oxc::{
 };
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
-  ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportKind, ImportRecordMeta, LocalExport,
-  MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY, RolldownFileUrlReference,
-  StmtInfoIdx, StmtInfoMeta, SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
+  ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportKind, ImportRecordIdx, ImportRecordMeta,
+  LocalExport, MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY,
+  RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
+  dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
 use rolldown_ecmascript::ToSourceString;
@@ -117,6 +118,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       if let Some(hoist) = self.commonjs_hoist.as_mut() {
         hoist.on_stmt_end();
       }
+      self.mark_require_only_side_effect(stmt);
       if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
         self.mark_functions_never_reading_this(stmt);
       }
@@ -220,6 +222,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     self.process_identifier_ref_by_scope(ident);
     self.try_diagnostic_forbid_const_assign(ident);
     self.update_dynamic_import_binding_usage_info(ident);
+    self.track_require_binding_reference(ident);
   }
 
   fn visit_statement(&mut self, stmt: &ast::Statement<'ast>) {
@@ -291,6 +294,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                 self.result.symbol_ref_db.create_facade_root_symbol_ref(export_name);
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
+              self.record_commonjs_export_alias(exported_symbol.symbol, &node.right);
 
               if let Some(value) = self.extract_constant_value_from_expr(Some(&node.right)) {
                 self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
@@ -376,6 +380,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
+      self.record_top_level_this_usage(it);
     }
     walk_js::walk_this_expression(self, it);
   }
@@ -588,9 +593,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             if self.commonjs_hoist.is_some() {
               self.analyze_hoist_require_ref(ident_ref);
             }
-            let is_dummy_record = match self.visit_path.last() {
+            let is_dummy_record = match self.visit_path.last().copied() {
               Some(AstKind::CallExpression(call_expr)) => {
-                !self.process_global_require_call(call_expr)
+                match self.process_global_require_call(call_expr) {
+                  Some(record) => {
+                    if call_expr.callee.node_id() == ident_ref.node_id() {
+                      if self.require_usage.enabled {
+                        self.track_require_call(call_expr, record);
+                      }
+                      if let Some(callees) = &mut self.current_stmt_require_callees {
+                        callees.push(ident_ref.node_id());
+                      }
+                    }
+                    false
+                  }
+                  None => true,
+                }
               }
               Some(_) => true,
               _ => false,
@@ -743,15 +761,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     None
   }
 
-  /// return `bool` represent if it is a global require call
-  fn process_global_require_call(&mut self, expr: &ast::CallExpression<'ast>) -> bool {
+  /// Returns the import record of a global require call.
+  fn process_global_require_call(
+    &mut self,
+    expr: &ast::CallExpression<'ast>,
+  ) -> Option<ImportRecordIdx> {
     let (value, span) = match expr.arguments.first() {
       Some(ast::Argument::StringLiteral(request)) => (request.value, request.span),
-      Some(ast::Argument::TemplateLiteral(request)) => match request.single_quasi() {
-        Some(value) => (value, request.span),
-        None => return false,
-      },
-      _ => return false,
+      Some(ast::Argument::TemplateLiteral(request)) => (request.single_quasi()?, request.span),
+      _ => return None,
     };
     let mut init_meta = if span.is_empty() {
       ImportRecordMeta::IsUnspannedImport
@@ -802,7 +820,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       None,
     );
     self.result.imports.insert(expr.node_id(), id);
-    true
+    Some(id)
   }
 
   /// For JSX preserve mode, mark the root identifier of JSXElementName::MemberExpression.

@@ -50,3 +50,16 @@ __esmMin((() => {
 export { __toCommonJS as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
 
 ```
+
+# Variant: require-usage: [treeshake: Option(InnerOptions { module_side_effects: Boolean(true), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: Some(Config(CommonjsTreeshakeConfig { require_usage: Some(true) })), property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None })]
+
+## Assets
+
+### index.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// a.js
+(/* @__PURE__ */ __commonJSMin(((exports) => {})))();
+
+```

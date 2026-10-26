@@ -103,7 +103,7 @@ import type {
 import type { TransformPluginContext } from './plugin/transform-plugin-context';
 import type { SourcemapIgnoreListOption } from './types/misc';
 import type { ModuleInfo } from './types/module-info';
-import type { TreeshakingOptions } from './types/module-side-effects';
+import type { CommonjsTreeshakingOptions, TreeshakingOptions } from './types/module-side-effects';
 import type { OutputBundle } from './types/output-bundle';
 import type { RolldownOptions } from './types/rolldown-options';
 import type {
@@ -144,6 +144,7 @@ export type {
   ChunkOptimizationOptions,
   CodeSplittingNameFunction,
   CommentsOptions,
+  CommonjsTreeshakingOptions,
   ConfigExport,
   CustomPluginOptions,
   DefineParallelPluginResult,

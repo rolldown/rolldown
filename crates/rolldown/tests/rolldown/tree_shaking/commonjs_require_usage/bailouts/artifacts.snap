@@ -1,0 +1,89 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## EVAL
+
+```text
+[EVAL] Use of direct `eval` function is strongly discouraged as it poses security risks and may cause issues with minification.
+   ╭─[ with_eval.js:3:22 ]
+   │
+ 3 │ exports.read = () => eval('evaluated.unread');
+   │                      ──┬─  
+   │                        ╰─── Use of direct `eval` here.
+   │ 
+   │ Help: Consider using indirect eval. For more information, check the documentation: https://rolldown.rs/guide/troubleshooting#avoiding-direct-eval
+───╯
+
+```
+
+# Assets
+
+## entry_target.js
+
+```js
+import { t as require_entry_target } from "./entry_target2.js";
+export default require_entry_target();
+
+```
+
+## entry_target2.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// entry_target.js
+var require_entry_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "entry-target-keep";
+	exports.unread = "entry-target-unread";
+}));
+export { __commonJSMin as n, require_entry_target as t };
+
+```
+
+## main.js
+
+```js
+import { n as __commonJSMin, t as require_entry_target } from "./entry_target2.js";
+import assert from "node:assert";
+// evaluated.js
+var require_evaluated = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "evaluated-keep";
+	exports.unread = "evaluated-unread";
+}));
+// with_eval.js
+var require_with_eval = /* @__PURE__ */ __commonJSMin(((exports) => {
+	const evaluated = require_evaluated();
+	exports.read = () => eval("evaluated.unread");
+}));
+// proto_import.js
+var require_proto_import = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.__proto__ = { get inherited() {
+		return this.other;
+	} };
+	exports.other = "proto-import-other";
+	exports.unread = "proto-import-unread";
+}));
+// proto_require.js
+var require_proto_require = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.__proto__ = { get inherited() {
+		return this.other;
+	} };
+	exports.other = "proto-require-other";
+	exports.unread = "proto-require-unread";
+}));
+// regex_write.js
+var require_regex_write = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports[/a/gi] = "regex-write-read";
+	exports.unread = "regex-write-unread";
+}));
+// main.js
+var import_with_eval = require_with_eval();
+var import_proto_import = require_proto_import();
+assert.strictEqual((0, import_with_eval.read)(), "evaluated-unread");
+assert.strictEqual(require_entry_target().keep, "entry-target-keep");
+assert.strictEqual(import_proto_import.inherited, "proto-import-other");
+assert.strictEqual(require_proto_require().inherited, "proto-require-other");
+assert.strictEqual(require_regex_write()["/a/gi"], "regex-write-read");
+
+```

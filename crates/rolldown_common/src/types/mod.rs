@@ -43,6 +43,7 @@ pub mod outputs_diagnostics;
 pub mod package_json;
 pub mod plugin_idx;
 pub mod rendered_module;
+pub mod require_named_read;
 pub mod resolved_export;
 pub mod resolved_id;
 pub mod retained_export_symbols;

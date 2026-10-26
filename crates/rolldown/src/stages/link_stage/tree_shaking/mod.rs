@@ -3,6 +3,7 @@ mod dynamic_entries;
 pub mod include_statements;
 mod on_demand;
 mod passes;
+mod require_only_side_effects;
 
 pub use include_statements::{
   IncludeContext, ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec,

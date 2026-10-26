@@ -12,29 +12,23 @@ var init_commonjs = __esmMin((() => {
 	init_a();
 	init_b();
 }));
-var init_c = __esmMin((() => {}));
 var Foo;
 var init_d = __esmMin((() => {
 	Foo = class {};
 	Foo.prop = 123;
 }));
-var init_e = __esmMin((() => {}));
 function foo$1() {}
 var init_f = __esmMin((() => {
 	foo$1.prop = 123;
 }));
-var init_g = __esmMin((() => {}));
 async function foo() {}
 var init_h = __esmMin((() => {
 	foo.prop = 123;
 }));
 // entry.js
 init_commonjs();
-init_c();
 init_d();
-init_e();
 init_f();
-init_g();
 init_h();
 
 ```

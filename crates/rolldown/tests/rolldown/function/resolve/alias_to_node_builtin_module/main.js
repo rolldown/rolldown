@@ -1,2 +1,2 @@
 import { readFile } from 'shouldRenamedToFs';
-require('shouldRenamedToFs');
+console.log(require('shouldRenamedToFs'));

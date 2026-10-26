@@ -1,0 +1,57 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// forwarded.js
+var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = "forwarded-value";
+}));
+// other.js
+var require_other = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "other-keep";
+}));
+// main.js
+var import_reexporter = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_forwarded();
+	const other = require_other();
+	globalThis.otherKeep = other.keep;
+})))();
+assert.strictEqual(import_reexporter.value, "forwarded-value");
+assert.strictEqual(globalThis.otherKeep, "other-keep");
+
+```
+
+# Variant: require-usage-off: [treeshake: Option(InnerOptions { module_side_effects: Boolean(true), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: Some(Bool(true)), property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None })]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// forwarded.js
+var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = "forwarded-value";
+}));
+// other.js
+var require_other = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "other-keep";
+	exports.unread = "other-unread";
+}));
+// main.js
+var import_reexporter = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_forwarded();
+	const other = require_other();
+	globalThis.otherKeep = other.keep;
+})))();
+assert.strictEqual(import_reexporter.value, "forwarded-value");
+assert.strictEqual(globalThis.otherKeep, "other-keep");
+
+```

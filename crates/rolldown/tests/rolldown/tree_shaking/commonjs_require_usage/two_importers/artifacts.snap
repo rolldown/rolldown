@@ -1,0 +1,53 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## late.js
+
+```js
+import { t as require_shared } from "./shared.js";
+// late.js
+const value = require_shared().late;
+export { value };
+
+```
+
+## main.js
+
+```js
+import { n as __commonJSMin, t as require_shared } from "./shared.js";
+import assert from "node:assert";
+// first.js
+var require_first = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = require_shared().first;
+}));
+// second.js
+var require_second = /* @__PURE__ */ __commonJSMin(((exports) => {
+	const { second } = require_shared();
+	exports.value = second;
+}));
+// main.js
+var import_shared = require_shared();
+assert.strictEqual(require_first().value, "shared-first");
+assert.strictEqual(require_second().value, "shared-second");
+assert.strictEqual(import_shared.imported, "shared-imported");
+const late = await import("./late.js");
+assert.strictEqual(late.value, "shared-late");
+
+```
+
+## shared.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// shared.js
+var require_shared = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.first = "shared-first";
+	exports.second = "shared-second";
+	exports.imported = "shared-imported";
+	exports.late = "shared-late";
+}));
+export { __commonJSMin as n, require_shared as t };
+
+```

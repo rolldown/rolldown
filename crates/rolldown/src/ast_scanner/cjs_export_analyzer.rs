@@ -3,7 +3,7 @@ use oxc::ast::{
   ast::{self, AssignmentExpression, Expression, IdentifierReference, PropertyKey},
 };
 use oxc::semantic::NodeId;
-use oxc_str::{CompactStr, JSStr};
+use oxc_str::CompactStr;
 use rolldown_common::{AstScopes, EcmaModuleAstUsage};
 use rolldown_ecmascript_utils::ExpressionExt;
 
@@ -104,6 +104,38 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  /// In a CommonJS module, a top-level `this` is the exports object, so the code can read an export
+  /// through it, e.g. `exports.foo = () => this.bar`. `this.bar` reads the export `bar`, and
+  /// `this && …` only tests the object, as in the `tsc` helper `(this && this.__importDefault)`.
+  /// Any other use can read any export, as a read of `exports` can. The module kind is known only
+  /// after the visit, so `scan` applies the result to a CommonJS module.
+  /// See internal-docs/commonjs-require-tracking/implementation.md.
+  pub fn record_top_level_this_usage(&mut self, this_expr: &ast::ThisExpression) {
+    let Some(parent_idx) = self.visit_path.len().checked_sub(1) else {
+      return;
+    };
+    let parent = self.visit_path[parent_idx];
+    if let AstKind::LogicalExpression(logical) = parent
+      && logical.operator == ast::LogicalOperator::And
+      && logical.left.node_id() == this_expr.node_id()
+    {
+      return;
+    }
+    // A call passes the exports object as `this`, and a write or a `delete` changes it.
+    if let Some(member) = parent.as_member_expression_kind()
+      && member.object().node_id() == this_expr.node_id()
+      && self.member_expr_write_kind(parent_idx).is_none()
+      && !self.member_is_called(parent_idx)
+      && let Some(name) = exact_property_name(&member)
+    {
+      if let Some(reads) = &mut self.top_level_this_reads {
+        reads.push(name.into());
+      }
+      return;
+    }
+    self.top_level_this_reads = None;
+  }
+
   pub fn update_ast_usage_for_commonjs_export(&mut self, v: Option<&CommonJsAstType>) {
     match v.as_ref() {
       Some(CommonJsAstType::EsModuleFlag) => {
@@ -136,15 +168,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     member_expr: &MemberExpressionKind,
     parent: &AstKind<'ast>,
   ) -> Option<CommonJsAstType> {
-    let static_property_name = member_expr.static_property_name();
-
     if !member_expr.is_assigned_to_in_parent(parent) {
       return Some(CommonJsAstType::ExportsRead);
     }
 
-    // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated like a
-    // computed one.
-    let Some(static_property_name) = static_property_name.and_then(JSStr::as_str) else {
+    // `exports.__proto__ = …` sets the prototype of the exports object, so a name with no own
+    // export can have an inherited value. It is treated like a computed name, which keeps every
+    // export.
+    let Some(static_property_name) =
+      exact_property_name(member_expr).filter(|name| *name != "__proto__")
+    else {
       return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from("*")));
     };
     if static_property_name != "__esModule" {
@@ -187,6 +220,24 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 pub enum CjsGlobalAssignmentType {
   ModuleExportsAssignment,
   ExportsAssignment,
+}
+
+/// The name of the property that `member` accesses, when the source gives the exact property key:
+/// `a.foo`, `a['foo']` or `` a[`foo`] ``. `static_property_name` also gives the source text of a
+/// regex key, but `a[/x/ig]` accesses the key `'/x/gi'`. Rolldown stores export names as UTF-8, so
+/// a name with a lone surrogate gives `None`.
+pub fn exact_property_name<'a>(member: &MemberExpressionKind<'a>) -> Option<&'a str> {
+  match member {
+    MemberExpressionKind::Static(expr) => Some(expr.property.name.as_str()),
+    MemberExpressionKind::Computed(expr) => match &expr.expression {
+      Expression::StringLiteral(lit) => lit.value.as_str(),
+      Expression::TemplateLiteral(lit) if lit.quasis.len() == 1 => {
+        lit.quasis[0].value.cooked?.as_str()
+      }
+      _ => None,
+    },
+    MemberExpressionKind::PrivateField(_) => None,
+  }
 }
 
 /// check if the `CallExpression` is Object.defineProperty(exports, "__esModule", { value: true });

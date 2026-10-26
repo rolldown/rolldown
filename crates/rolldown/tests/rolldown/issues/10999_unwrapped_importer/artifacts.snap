@@ -10,6 +10,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 // w.js
 var init_w = __esmMin((() => {
 	init_x();
+	console.log("w");
 }));
 
 // data.json

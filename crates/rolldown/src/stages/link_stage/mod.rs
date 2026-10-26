@@ -274,6 +274,7 @@ impl<'a> LinkStage<'a> {
     self.wrap_modules();
     self.hoist_commonjs_modules();
     self.generate_lazy_export();
+    self.unmark_require_calls_of_shared_modules();
     self.determine_side_effects();
     self.bind_imports_and_exports();
     self.create_exports_for_ecma_modules();

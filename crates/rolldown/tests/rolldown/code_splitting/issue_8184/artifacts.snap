@@ -37,6 +37,7 @@ import "./a.js";
 import { t as __commonJSMin } from "./a.js";
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 42;
+	console.log("x");
 })))();
 
 ```

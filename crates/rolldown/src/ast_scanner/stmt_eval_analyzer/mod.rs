@@ -23,6 +23,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::utils;
 
+mod unused_require_result;
+
+pub use unused_require_result::retain_require_callees_with_unused_result;
+
 bitflags! {
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
     /// Reasons that make an otherwise side-effect-free statement sensitive to execution order.
@@ -90,6 +94,15 @@ impl StmtEvalFacts {
     self.tree_shaking_flags.has_side_effect_for_tree_shaking()
   }
 
+  /// Whether a walk over the remaining children can stop. After `UnknownSideEffect`, no child can
+  /// change how a consumer treats the statement. `PureCjs` does not stop a walk: the module verdict
+  /// and the CommonJS statement sweep do not count it, so a later child with `UnknownSideEffect`
+  /// still matters.
+  #[inline]
+  fn has_unknown_side_effect(&self) -> bool {
+    self.tree_shaking_flags.contains(StmtEvalFlags::UnknownSideEffect)
+  }
+
   #[inline]
   pub fn is_order_sensitive(&self) -> bool {
     // `UnknownSideEffect` is stored in the tree-shaking channel, but unknown runtime work is
@@ -153,6 +166,9 @@ pub struct StmtEvalAnalyzer<'a> {
   namespace_object_symbol_ids: Option<&'a FxHashSet<SymbolId>>,
   /// The constant values of bindings. See [`ConstantSymbolLookup`].
   constant_symbols: Option<&'a dyn ConstantSymbolLookup>,
+  /// Node IDs of the `require` callees of the calls that have an import record. See
+  /// [`Self::with_resolved_require_callees`].
+  resolved_require_callee_ids: &'a [NodeId],
   /// Whether the analysis of the current statement read a value from `constant_symbols`.
   read_constant: Cell<bool>,
   /// `false` while [`Self::analyze_stmt`] analyzes a statement again without constants.
@@ -175,9 +191,21 @@ impl<'a> StmtEvalAnalyzer<'a> {
       side_effect_free_call_expr_node_ids,
       namespace_object_symbol_ids,
       constant_symbols,
+      resolved_require_callee_ids: &[],
       read_constant: Cell::new(false),
       use_constants: Cell::new(true),
     }
+  }
+
+  /// Treats each `require()` call whose callee is in `callee_ids` as side-effect free. Such a call
+  /// runs the required module, and the link stage keeps the statement when that module has side
+  /// effects. Oxc asks [`MayHaveSideEffectsContext::manual_pure_functions`] about each callee, so
+  /// a call inside a member read or a sequence is side-effect free too.
+  /// See internal-docs/commonjs-require-tracking/implementation.md.
+  #[must_use]
+  pub fn with_resolved_require_callees(mut self, callee_ids: &'a [NodeId]) -> Self {
+    self.resolved_require_callee_ids = callee_ids;
+    self
   }
 
   fn constant_value_for_reference_id(&self, reference_id: ReferenceId) -> Option<&ConstantValue> {
@@ -361,7 +389,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
             Argument::SpreadElement(_) => StmtEvalFacts::from_unknown_side_effect(),
             _ => self.analyze_expr(arg.to_expression()),
           };
-          if facts.has_side_effect_for_tree_shaking() {
+          if facts.has_unknown_side_effect() {
             break;
           }
         }
@@ -400,9 +428,19 @@ impl<'a> StmtEvalAnalyzer<'a> {
       Expression::AssignmentExpression(assign_expr) => {
         // Bundler-specific: CJS `exports.foo = ...` must be checked before Oxc,
         // because Oxc would see a write to an unresolved global and return true.
-        if let Some(pure_cjs) = check_pure_cjs_export(self.scope, &assign_expr.left) {
-          return StmtEvalFacts::from_tree_shaking_flags(pure_cjs)
+        // A compound operator such as `+=` converts the old value and the new value, and a
+        // conversion can call `valueOf` or `toString`. A logical operator converts nothing.
+        if (assign_expr.operator.is_assign() || assign_expr.operator.is_logical())
+          && let Some(write) = check_pure_cjs_export(self.scope, &assign_expr.left)
+        {
+          let mut facts = StmtEvalFacts::from_tree_shaking_flags(StmtEvalFlags::PureCjs)
             | self.analyze_expr(&assign_expr.right);
+          if write == CjsExportWrite::ModuleExports {
+            // The write reads the global `module`. The reason keeps the statement
+            // order-sensitive, as it was when the write was an unknown side effect.
+            facts.set_order_sensitive_reason(StmtOrderSensitiveReasons::GlobalVarAccess, true);
+          }
+          return facts;
         }
         if assign_expr.may_have_side_effects(self) {
           return StmtEvalFacts::from_unknown_side_effect();
@@ -628,7 +666,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
           _ => StmtEvalFacts::from_unknown_side_effect(),
         })
         .unwrap_or_default();
-      if facts.has_side_effect_for_tree_shaking() {
+      if facts.has_unknown_side_effect() {
         break;
       }
     }
@@ -692,17 +730,29 @@ impl<'a> StmtEvalAnalyzer<'a> {
   /// second analysis without constants.
   pub fn analyze_stmt(&self, stmt: &ast::Statement) -> StmtEvalFacts {
     self.read_constant.set(false);
-    let facts = self.analyze_stmt_inner(stmt);
+    let facts = self.analyze_module_body_stmt(stmt);
     if !self.read_constant.get()
-      || facts.has_side_effect_for_tree_shaking()
+      || facts.has_unknown_side_effect()
       || !ConstantTrustFinder::find(self, stmt)
     {
       return facts;
     }
     self.use_constants.set(false);
-    let facts = self.analyze_stmt_inner(stmt);
+    let facts = self.analyze_module_body_stmt(stmt);
     self.use_constants.set(true);
     facts
+  }
+
+  fn analyze_module_body_stmt(&self, stmt: &ast::Statement) -> StmtEvalFacts {
+    match stmt {
+      // A `return` of the module body ends a CommonJS module, and the dead code elimination before
+      // the scan removes the statements after it. Thus only its argument can have side effects. An
+      // ES module cannot have this `return`, and rolldown removes it there.
+      ast::Statement::ReturnStatement(ret_stmt) => {
+        ret_stmt.argument.as_ref().map(|expr| self.analyze_expr(expr)).unwrap_or_default()
+      }
+      _ => self.analyze_stmt_inner(stmt),
+    }
   }
 
   fn analyze_stmt_inner(&self, stmt: &ast::Statement) -> StmtEvalFacts {
@@ -727,9 +777,9 @@ impl<'a> StmtEvalAnalyzer<'a> {
           | self.analyze_stmt_inner(&if_stmt.consequent)
           | if_stmt.alternate.as_ref().map(|s| self.analyze_stmt_inner(s)).unwrap_or_default()
       }
-      Statement::ReturnStatement(ret_stmt) => {
-        ret_stmt.argument.as_ref().map(|expr| self.analyze_expr(expr)).unwrap_or_default()
-      }
+      // The analyzer does not enter function bodies, so this `return` is in another statement of
+      // the module body. It can skip the rest of the module body, and removing it runs that code.
+      Statement::ReturnStatement(_) => StmtEvalFacts::from_unknown_side_effect(),
       Statement::LabeledStatement(labeled_stmt) => self.analyze_stmt_inner(&labeled_stmt.body),
       Statement::TryStatement(try_stmt) => {
         let mut facts = self.analyze_block(&try_stmt.block);
@@ -747,14 +797,14 @@ impl<'a> StmtEvalAnalyzer<'a> {
       }
       Statement::SwitchStatement(switch_stmt) => {
         let mut facts = self.analyze_expr(&switch_stmt.discriminant);
-        if facts.has_side_effect_for_tree_shaking() {
+        if facts.has_unknown_side_effect() {
           return facts;
         }
         'outer: for case in &switch_stmt.cases {
           facts |= case.test.as_ref().map(|expr| self.analyze_expr(expr)).unwrap_or_default();
           for stmt in &case.consequent {
             facts |= self.analyze_stmt_inner(stmt);
-            if facts.has_side_effect_for_tree_shaking() {
+            if facts.has_unknown_side_effect() {
               break 'outer;
             }
           }
@@ -771,7 +821,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     let mut facts = StmtEvalFacts::default();
     for stmt in &block.body {
       facts |= self.analyze_stmt_inner(stmt);
-      if facts.has_side_effect_for_tree_shaking() {
+      if facts.has_unknown_side_effect() {
         break;
       }
     }
@@ -964,8 +1014,11 @@ impl<'ast> VisitJs<'ast> for EagerEvaluationOrderReasonCollector<'_, '_> {
 
   fn visit_assignment_expression(&mut self, assignment: &ast::AssignmentExpression<'ast>) {
     // A plain CJS export write is tree-shaking-only. Its target must not become a global-read
-    // reason, but its RHS still runs and may contain one.
-    if check_pure_cjs_export(self.analyzer.scope, &assignment.left).is_some() {
+    // reason, but its RHS still runs and may contain one. The target of `module.exports = ...`
+    // reads the global `module`, so the walk visits it.
+    if check_pure_cjs_export(self.analyzer.scope, &assignment.left)
+      == Some(CjsExportWrite::ExportsProperty)
+    {
       self.visit_expression(&assignment.right);
     } else {
       walk_js::walk_assignment_expression(self, assignment);
@@ -1021,21 +1074,36 @@ impl<'ast> VisitJs<'ast> for EagerEvaluationOrderReasonCollector<'_, '_> {
   }
 }
 
-/// Bundler-specific: detect `exports.staticProp = ...` CJS export pattern.
-/// Returns `Some(PureCjs)` if the target matches, `None` otherwise.
-fn check_pure_cjs_export(scope: &AstScopes, target: &AssignmentTarget) -> Option<StmtEvalFlags> {
+/// A CJS export write that the analyzer gives `PureCjs` instead of `UnknownSideEffect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CjsExportWrite {
+  /// `exports.staticProp = ...`
+  ExportsProperty,
+  /// `module.exports = ...`. It writes only the `exports` slot of the module object.
+  ModuleExports,
+}
+
+/// Bundler-specific: detect the `exports.staticProp = ...` and `module.exports = ...` CJS export
+/// patterns. `module.exports.foo = ...` does not match: `module.exports` can hold any value at that
+/// point, and a setter of that value can run code.
+fn check_pure_cjs_export(scope: &AstScopes, target: &AssignmentTarget) -> Option<CjsExportWrite> {
   match target {
     AssignmentTarget::ComputedMemberExpression(_) | AssignmentTarget::StaticMemberExpression(_) => {
       let member_expr = target.to_member_expression();
-      if let Expression::Identifier(ident) = member_expr.object() {
-        if ident.name == "exports"
-          && member_expr.static_property_name().is_some()
-          && ident.reference_id.get().is_some_and(|ref_id| scope.is_unresolved(ref_id))
-        {
-          return Some(StmtEvalFlags::PureCjs);
-        }
+      let Expression::Identifier(ident) = member_expr.object() else {
+        return None;
+      };
+      let property = member_expr.static_property_name()?;
+      if !ident.reference_id.get().is_some_and(|ref_id| scope.is_unresolved(ref_id)) {
+        return None;
       }
-      None
+      match ident.name.as_str() {
+        // `exports.__proto__ = …` sets the prototype of the exports object. A setter of the new
+        // prototype runs for a later `exports.foo = …` write.
+        "exports" if property != "__proto__" => Some(CjsExportWrite::ExportsProperty),
+        "module" if property == "exports" => Some(CjsExportWrite::ModuleExports),
+        _ => None,
+      }
     }
     _ => None,
   }
@@ -1200,6 +1268,11 @@ impl MayHaveSideEffectsContext<'_> for StmtEvalAnalyzer<'_> {
   }
 
   fn manual_pure_functions(&self, callee: &Expression) -> bool {
+    if let Expression::Identifier(ident) = callee
+      && self.resolved_require_callee_ids.contains(&ident.node_id())
+    {
+      return true;
+    }
     self.is_expr_manual_pure_functions(callee)
       && !self.analyze_eager_chain_children(callee).has_side_effect_for_tree_shaking()
   }
@@ -1226,7 +1299,13 @@ mod test {
   use std::sync::Arc;
 
   use itertools::Itertools;
-  use oxc::{parser::Parser, span::SourceType};
+  use oxc::{
+    ast::ast::{Argument, CallExpression, Expression},
+    ast_visit::{VisitJs, walk_js},
+    parser::Parser,
+    semantic::NodeId,
+    span::SourceType,
+  };
   use rolldown_common::{
     AstScopes, ConstExportMeta, ConstantValue, ExperimentalOptions, InnerOptions,
     NormalizedBundlerOptions, PropertyReadSideEffects, PropertyWriteSideEffects, StmtEvalFlags,
@@ -1234,7 +1313,7 @@ mod test {
   use rolldown_ecmascript::{EcmaAst, EcmaCompiler};
   use rustc_hash::FxHashMap;
 
-  use super::StmtEvalAnalyzer;
+  use super::{StmtEvalAnalyzer, retain_require_callees_with_unused_result};
   use rolldown_common::FlatOptions;
 
   fn has_side_effect_for_tree_shaking(code: &str) -> bool {
@@ -1368,6 +1447,49 @@ mod test {
         let facts =
           StmtEvalAnalyzer::new(&ast_scopes, flags, options, None, None, None).analyze_stmt(stmt);
         (facts.tree_shaking_flags(), facts.is_order_sensitive())
+      })
+      .collect_vec()
+  }
+
+  /// Like `get_stmt_eval_with_options`, but each `require('...')` call has an import record, as
+  /// the scanner gives it to `with_resolved_require_callees`.
+  fn get_stmt_eval_flags_with_resolved_requires(
+    code: &str,
+    options: &Arc<NormalizedBundlerOptions>,
+  ) -> Vec<StmtEvalFlags> {
+    struct RequireCallees(Vec<NodeId>);
+    impl<'a> VisitJs<'a> for RequireCallees {
+      fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let Expression::Identifier(ident) = &call.callee
+          && ident.name == "require"
+          && matches!(call.arguments.first(), Some(Argument::StringLiteral(_)))
+        {
+          self.0.push(ident.node_id());
+        }
+        walk_js::walk_call_expression(self, call);
+      }
+    }
+
+    let source_type = SourceType::tsx();
+    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let semantic = EcmaAst::make_semantic(ast.program());
+    let scoping = semantic.into_scoping();
+    let ast_scopes = AstScopes::new(scoping);
+    let mut callees = RequireCallees(Vec::new());
+    callees.visit_program(ast.program());
+
+    let flags = FlatOptions::from_shared_options(options);
+    ast
+      .program()
+      .body
+      .iter()
+      .map(|stmt| {
+        let mut stmt_callees = callees.0.clone();
+        retain_require_callees_with_unused_result(stmt, &mut stmt_callees);
+        StmtEvalAnalyzer::new(&ast_scopes, flags, options, None, None, None)
+          .with_resolved_require_callees(&stmt_callees)
+          .analyze_stmt(stmt)
+          .tree_shaking_flags()
       })
       .collect_vec()
   }
@@ -1659,6 +1781,9 @@ mod test {
     assert!(!has_side_effect_for_tree_shaking("return 1;"));
     // accessing global variable may have side effect
     assert!(has_side_effect_for_tree_shaking("return bar;"));
+    // A `return` in another statement can skip the rest of the module body.
+    assert!(has_side_effect_for_tree_shaking("if (true) { return; }"));
+    assert!(has_side_effect_for_tree_shaking("{ return 1; }"));
   }
 
   #[test]
@@ -2629,6 +2754,166 @@ mod test {
       "
       ),
       vec![StmtEvalFlags::empty(), StmtEvalFlags::UnknownSideEffect]
+    );
+
+    // `module.exports = ...` writes only the exports slot of the module object.
+    assert_eq!(
+      get_stmt_eval_flags(
+        "module.exports = 1; module['exports'] = function () {}; module.exports = global()"
+      ),
+      vec![
+        StmtEvalFlags::PureCjs,
+        StmtEvalFlags::PureCjs,
+        StmtEvalFlags::UnknownSideEffect | StmtEvalFlags::PureCjs
+      ]
+    );
+    // `module.exports` can hold a value with a setter, and `module.foo` is not the exports slot.
+    assert_eq!(
+      get_stmt_eval_flags("module.exports.a = 1; module.foo = 1"),
+      vec![StmtEvalFlags::UnknownSideEffect, StmtEvalFlags::UnknownSideEffect]
+    );
+    // A write of `exports.__proto__` sets the prototype, and a setter of the prototype can run code.
+    assert_eq!(
+      get_stmt_eval_flags("exports.__proto__ = {}; exports['__proto__'] = {}"),
+      vec![StmtEvalFlags::UnknownSideEffect, StmtEvalFlags::UnknownSideEffect]
+    );
+    assert_eq!(get_stmt_order_sensitivity("exports.__proto__ = {}"), vec![true]);
+    // The write reads the global `module`, so its order stays significant.
+    assert_eq!(get_stmt_order_sensitivity("module.exports = 1; exports.a = 1"), vec![true, false]);
+    // A compound operator converts the old value, and `valueOf` or `toString` can run code. A
+    // logical operator converts nothing.
+    assert_eq!(
+      get_stmt_eval_flags(
+        "module.exports += 1; exports.a -= 1; exports.a ||= 1; module.exports ??= 1; exports.a &&= 1"
+      ),
+      vec![
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::PureCjs,
+        StmtEvalFlags::PureCjs,
+        StmtEvalFlags::PureCjs,
+      ]
+    );
+
+    // A CJS export write must not stop the walk before a later unknown side effect.
+    assert_eq!(
+      get_stmt_eval_flags(
+        r"
+      if (true) { exports.a = 1; global() }
+      switch (1) { case 1: exports.a = 1; global() }
+      /* @__PURE__ */ pure(exports.a = 1, global());
+      "
+      ),
+      vec![StmtEvalFlags::UnknownSideEffect | StmtEvalFlags::PureCjs; 3]
+    );
+  }
+
+  #[test]
+  fn test_resolved_require_calls() {
+    let default_options = Arc::new(NormalizedBundlerOptions::default());
+    assert_eq!(
+      get_stmt_eval_flags_with_resolved_requires(
+        r"
+      require('./a');
+      require('./a'), require('./b');
+      (() => { require('./a'); })();
+      if (require('./a')) require('./b');
+      exports.a = require('./a');
+      require('./a').b;
+      require('./a', foo());
+      require('./a')();
+      foo(), require('./a');
+      require(name);
+      ",
+        &default_options
+      ),
+      vec![
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::PureCjs,
+        // A named read of the result is a side effect under the default `propertyReadSideEffects`.
+        StmtEvalFlags::UnknownSideEffect,
+        // Oxc checks each argument of the call.
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        // A call without a static request has no import record.
+        StmtEvalFlags::UnknownSideEffect,
+      ]
+    );
+
+    // A statement that only stores, discards or tests the result, or reads a property of it.
+    assert_eq!(
+      get_stmt_eval_flags_with_resolved_requires(
+        r"
+      var a = require('./a') || {};
+      var b = { a: require('./a') }, c = [require('./b')];
+      var d = typeof window === 'undefined' ? require('./a') : require('./b');
+      module.exports = { a: require('./a') };
+      !require('./a');
+      exports.f ||= require('./a');
+      return require('./a');
+      ",
+        &default_options
+      ),
+      vec![
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::PureCjs,
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::PureCjs,
+        StmtEvalFlags::empty(),
+      ]
+    );
+    // Another use can run code of the required module, also where oxc counts the use of an unknown
+    // value as side-effect free.
+    assert_eq!(
+      get_stmt_eval_flags_with_resolved_requires(
+        r"
+      const [a] = require('./a');
+      const [, b] = require('./a'), [...c] = require('./b');
+      var d; [d] = require('./a');
+      String(require('./a'));
+      isNaN(require('./a')), parseInt(require('./a')), Math.max(require('./a'));
+      exports.e += require('./a');
+      (() => String(require('./a')))();
+      ",
+        &default_options
+      ),
+      vec![
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::empty(),
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+        StmtEvalFlags::UnknownSideEffect,
+      ]
+    );
+    // A `return` in a nested statement can skip the rest of the module body.
+    assert_eq!(
+      get_stmt_eval_flags_with_resolved_requires("{ return require('./a'); }", &default_options),
+      vec![StmtEvalFlags::UnknownSideEffect]
+    );
+
+    let property_read_options = Arc::new(NormalizedBundlerOptions {
+      treeshake: InnerOptions {
+        property_read_side_effects: Some(PropertyReadSideEffects::False),
+        ..InnerOptions::default()
+      }
+      .into(),
+      ..NormalizedBundlerOptions::default()
+    });
+    assert_eq!(
+      get_stmt_eval_flags_with_resolved_requires(
+        "require('./a').b; exports.b = require('./b').b;",
+        &property_read_options
+      ),
+      vec![StmtEvalFlags::empty(), StmtEvalFlags::PureCjs]
     );
   }
 

@@ -355,7 +355,7 @@ where
         annotations: Some(true),
         manual_pure_functions: None,
         unknown_global_side_effects: None,
-        commonjs: Some(true),
+        commonjs: Some(types::treeshake::CommonjsTreeshakeOption::Bool(true)),
         property_read_side_effects: None,
         property_write_side_effects: None,
         invalid_import_side_effects: None,
@@ -377,10 +377,13 @@ where
         },
       )?;
       let commonjs = obj.get("commonjs").map_or_else(
-        || Ok(Some(true)),
-        |v| match v {
-          Value::Bool(b) => Ok(Some(*b)),
-          _ => Err(serde::de::Error::custom("commonjs should be a `true` or `false`")),
+        || Ok(Some(types::treeshake::CommonjsTreeshakeOption::Bool(true))),
+        |v| {
+          types::treeshake::CommonjsTreeshakeOption::deserialize(v).map(Some).map_err(|_| {
+            serde::de::Error::custom(
+              "commonjs should be a `true` or `false`, or an object like `{ requireUsage: true }`",
+            )
+          })
         },
       )?;
       let unknown_global_side_effects = obj.get("unknownGlobalSideEffects").map_or_else(

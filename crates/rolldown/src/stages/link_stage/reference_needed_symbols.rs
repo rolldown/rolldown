@@ -1,6 +1,6 @@
 use rolldown_common::{
   ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, Module, OutputFormat, RuntimeHelper,
-  StmtInfoMeta, SymbolRefDb, TaggedSymbolRef, WrapKind,
+  StmtEvalFlags, StmtInfoMeta, SymbolRefDb, TaggedSymbolRef, WrapKind,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -258,6 +258,20 @@ impl LinkStage<'_> {
               }
             }
           });
+          // The only side effect of the statement is to run the required modules. Remove it when
+          // they have none. See internal-docs/commonjs-require-tracking/implementation.md.
+          if stmt_info.meta.contains(StmtInfoMeta::RequireOnlySideEffect)
+            && stmt_info.import_records.iter().all(|rec_id| {
+              let rec = &importer.import_records[*rec_id];
+              rec.kind == ImportKind::Require
+                && rec
+                  .state
+                  .resolved_module
+                  .is_some_and(|idx| !self.module_table[idx].side_effects().has_side_effects())
+            })
+          {
+            stmt_info.eval_flags.remove(StmtEvalFlags::UnknownSideEffect);
+          }
           if keep_names && stmt_info.meta.intersects(StmtInfoMeta::KeepNamesType) {
             depended_runtime_helper_map.push(RuntimeHelper::Name, stmt_info_idx);
           }

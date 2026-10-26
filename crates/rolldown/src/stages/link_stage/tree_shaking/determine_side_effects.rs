@@ -1,6 +1,6 @@
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ImportKind, ImportRecordMeta, Module, ModuleIdx, StmtEvalFlags, WrapKind,
+  ImportKind, ImportRecordMeta, Module, ModuleIdx, StmtInfo, WrapKind,
   side_effects::DeterminedSideEffects,
 };
 
@@ -99,7 +99,7 @@ impl LinkStage<'_> {
           let has_side_effects = self.stmt_infos[module.idx]
             .iter()
             .take(scan_time.stmt_info_count)
-            .any(|stmt_info| stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect));
+            .any(StmtInfo::has_side_effect_for_module_verdict);
           DeterminedSideEffects::Analyzed(has_side_effects)
         }
         side_effects => side_effects,

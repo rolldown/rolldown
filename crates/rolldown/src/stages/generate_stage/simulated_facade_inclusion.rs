@@ -108,6 +108,7 @@ impl GenerateStage<'_> {
       body_demand_keys: &body_demand_keys,
       body_demand_swept: FxHashSet::default(),
       deferred_forwarding_refs: FxHashMap::default(),
+      narrowly_included_namespaces: FxHashSet::default(),
       pending: Vec::new(),
     };
 

@@ -6,5 +6,16 @@
         "import": "./index.js"
       }
     ]
-  }
+  },
+  "configVariants": [
+    {
+      "_configName": "require-usage",
+      "treeshake": {
+        "moduleSideEffects": true,
+        "commonjs": {
+          "requireUsage": true
+        }
+      }
+    }
+  ]
 }

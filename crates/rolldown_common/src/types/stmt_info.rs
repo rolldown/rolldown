@@ -133,6 +133,10 @@ bitflags! {
         /// Statement contains non-static dynamic import like `import(foo)` or `import('a' + 'b')`
         const NonStaticDynamicImport = 1 << 3;
         const ImportMeta = 1 << 4;
+        /// The only `UnknownSideEffect` of the statement comes from `require()` calls that have an
+        /// import record. `reference_needed_symbols` removes it when no required module has side
+        /// effects. See internal-docs/commonjs-require-tracking/implementation.md.
+        const RequireOnlySideEffect = 1 << 5;
     }
 }
 
@@ -170,6 +174,15 @@ impl StmtInfo {
       #[cfg(debug_assertions)]
       source: self.debug_label.clone().unwrap_or_else(|| "<Noop>".into()),
     }
+  }
+
+  /// Whether the statement gives its module side effects. A `require()` call does not count:
+  /// `determine_side_effects` adds the side effects of the required module instead.
+  /// See internal-docs/commonjs-require-tracking/implementation.md.
+  #[inline]
+  pub fn has_side_effect_for_module_verdict(&self) -> bool {
+    self.eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
+      && !self.meta.contains(StmtInfoMeta::RequireOnlySideEffect)
   }
 
   #[must_use]

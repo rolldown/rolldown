@@ -1097,12 +1097,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     arg_obj_expr.properties.extend(self.ctx.linking_info.canonical_exports(false).filter_map(
       |(export, resolved_export)| {
         // Even if the symbol is not marked as used (generated inside module),
-        // it should be included in the namespace export.
+        // it should be included in the namespace export. This mirrors the inclusion bypass in
+        // `is_bypassed_inlined_constant`: any other constant has a declaration only when it is
+        // used, e.g. not in a namespace that a `require()` narrows.
         let is_inlinable_constant = self
           .ctx
           .constant_value_map
           .get(&self.ctx.symbol_db.canonical_ref_for(resolved_export.symbol_ref))
-          .is_some_and(|meta| !meta.commonjs_export);
+          .is_some_and(|meta| {
+            !meta.commonjs_export
+              && (!self.ctx.options.optimization.is_inline_const_smart_mode()
+                || meta.safe_to_inline)
+          });
         if let Some(export_names) = simulated_facade_export_names {
           if !export_names.contains(export) {
             return None;

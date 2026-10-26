@@ -30,6 +30,47 @@ pub enum PropertyWriteSideEffects {
   False,
 }
 
+/// `treeshake.commonjs`: `true`/`false`, or an object that turns CommonJS tree shaking on and
+/// configures it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+  feature = "deserialize_bundler_options",
+  derive(Deserialize, JsonSchema),
+  serde(untagged)
+)]
+pub enum CommonjsTreeshakeOption {
+  Bool(bool),
+  Config(CommonjsTreeshakeConfig),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+  feature = "deserialize_bundler_options",
+  derive(Deserialize, JsonSchema),
+  serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub struct CommonjsTreeshakeConfig {
+  /// Name the exports that a `require()` result reads, so tree shaking keeps only those exports
+  /// of the required module. See internal-docs/commonjs-require-tracking/design.md.
+  pub require_usage: Option<bool>,
+}
+
+impl CommonjsTreeshakeOption {
+  pub fn enabled(self) -> bool {
+    match self {
+      Self::Bool(enabled) => enabled,
+      Self::Config(_) => true,
+    }
+  }
+
+  pub fn require_usage(self) -> bool {
+    match self {
+      Self::Bool(_) => false,
+      Self::Config(config) => config.require_usage.unwrap_or(false),
+    }
+  }
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(
   feature = "deserialize_bundler_options",
@@ -74,7 +115,16 @@ impl NormalizedTreeshakeOptions {
   }
 
   pub fn commonjs(&self) -> bool {
-    self.as_ref().and_then(|item| item.commonjs).unwrap_or(true)
+    self.as_ref().and_then(|item| item.commonjs).is_none_or(CommonjsTreeshakeOption::enabled)
+  }
+
+  /// `treeshake.commonjs.requireUsage`. It has no effect when tree shaking or CommonJS tree
+  /// shaking is off. See internal-docs/commonjs-require-tracking/implementation.md.
+  pub fn commonjs_require_usage(&self) -> bool {
+    self
+      .as_ref()
+      .and_then(|item| item.commonjs)
+      .is_some_and(|commonjs| commonjs.enabled() && commonjs.require_usage())
   }
   /// By default we assume property reads have side effects
   #[inline]
@@ -207,7 +257,7 @@ pub struct InnerOptions {
   pub annotations: Option<bool>,
   pub manual_pure_functions: Option<FxHashSet<String>>,
   pub unknown_global_side_effects: Option<bool>,
-  pub commonjs: Option<bool>,
+  pub commonjs: Option<CommonjsTreeshakeOption>,
   pub property_read_side_effects: Option<PropertyReadSideEffects>,
   pub property_write_side_effects: Option<PropertyWriteSideEffects>,
   pub invalid_import_side_effects: Option<bool>,

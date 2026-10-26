@@ -13,7 +13,7 @@ use oxc::{
   semantic::{NodeId, SymbolId},
 };
 use rolldown_common::{
-  AstScopes, ConstExportMeta, EcmaViewMeta, FlatOptions, GetLocalDb, IndexModules,
+  AstScopes, ConstExportMeta, EcmaViewMeta, ExportsKind, FlatOptions, GetLocalDb, IndexModules,
   MemberExprRefResolutionMap, ModuleIdx, SharedNormalizedBundlerOptions, Specifier, StmtEvalFlags,
   StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
@@ -282,9 +282,16 @@ impl LinkStage<'_> {
     let mut new_constant_refs = FxHashSet::default();
     for (tree_shaking_flags_mutations, local_constants, unreachable_node_ids) in mutation_result {
       if let Some((module_idx, mutations)) = tree_shaking_flags_mutations
-        && self.module_table[module_idx].as_normal().is_some()
+        && let Some(module) = self.module_table[module_idx].as_normal()
       {
-        for (stmt_info_idx, tree_shaking_flags) in mutations {
+        // In an ES module, `exports` and `module` are globals, so the scanner makes each CommonJS
+        // export write a side effect. This analysis must keep that rule.
+        // See internal-docs/commonjs-require-tracking/design.md.
+        let is_esm = matches!(module.exports_kind, ExportsKind::Esm);
+        for (stmt_info_idx, mut tree_shaking_flags) in mutations {
+          if is_esm && tree_shaking_flags.contains(StmtEvalFlags::PureCjs) {
+            tree_shaking_flags.insert(StmtEvalFlags::UnknownSideEffect);
+          }
           self.stmt_infos[module_idx][stmt_info_idx].eval_flags = tree_shaking_flags;
         }
         self.relaxed_side_effect_modules.insert(module_idx);

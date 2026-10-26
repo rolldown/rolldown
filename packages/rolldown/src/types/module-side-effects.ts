@@ -12,6 +12,18 @@ type ModuleSideEffectsOption =
   | 'no-external';
 
 /**
+ * Options for {@linkcode TreeshakingOptions.commonjs | treeshake.commonjs}. Passing an object enables CommonJS tree-shaking.
+ */
+export type CommonjsTreeshakingOptions = {
+  /**
+   * Whether to keep only the exports that a `require()` result reads.
+   *
+   * @default false
+   */
+  requireUsage?: boolean;
+};
+
+/**
  * When passing an object, you can fine-tune the tree-shaking behavior.
  */
 export type TreeshakingOptions = {
@@ -137,9 +149,34 @@ export type TreeshakingOptions = {
    * // With commonjs: true, only the 'used' export is included in the bundle
    * // With commonjs: false, both exports are included
    * ```
+   *
+   * Pass an object to enable CommonJS tree-shaking and configure it:
+   *
+   * - **`requireUsage`**: Whether to track which exports a `require()` result reads. By default, a module that is loaded with `require()` keeps all of its exports, because Rolldown does not know which ones the importer uses. With `requireUsage: true`, Rolldown keeps only the exports that are read through these forms:
+   *   - `const lib = require('./lib.js')` (or a `let`/`var` binding that is never reassigned), followed by `lib.foo`
+   *   - `require('./lib.js').foo`
+   *   - `const { foo } = require('./lib.js')`
+   *
+   *   Any other use of the `require()` result, such as passing it to a function, keeps all exports of the module. Defaults to `false`.
+   *
+   * @example
+   * ```js
+   * // lib.js (CommonJS)
+   * exports.used = 'This will be kept';
+   * exports.unused = 'With `requireUsage: true`, this will be tree-shaken away';
+   *
+   * // main.js
+   * const lib = require('./lib.js');
+   * console.log(lib.used);
+   *
+   * // rolldown.config.js
+   * export default {
+   *   treeshake: { commonjs: { requireUsage: true } },
+   * };
+   * ```
    * @default true
    */
-  commonjs?: boolean;
+  commonjs?: boolean | CommonjsTreeshakingOptions;
   /**
    * Controls whether reading properties from objects is considered to have side effects.
    *

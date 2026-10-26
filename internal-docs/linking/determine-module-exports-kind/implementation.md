@@ -71,7 +71,7 @@ The "is entry + Esm output" branch is what allows `module.exports = ...` to keep
 
 This rule skips a CommonJS hoisting candidate (`commonjs_hoisting_candidates`), and so does the rule in `wrap_modules` that wraps a CommonJS importee of an unwrapped module. These are the only two rules that read the candidates. The `Require` and `DynamicImport` arms above, and `wrap_module_recursively`, still wrap a candidate. See [commonjs-hoisting/design.md](../../commonjs-hoisting/design.md), principle 1.
 
-The top-level `this` of a CommonJS module creates an implicit reference to `exports`. The same rule applies to `this` in arrow functions and blocks. The scanner first decides the kind of the module. Then it sets `ExportsRef` when it records the `this`.
+The top-level `this` of a CommonJS module creates an implicit reference to `exports`. The same rule applies to `this` in arrow functions and blocks. The scanner first decides the kind of the module. Then it sets `ExportsRef` when it records the `this`. The `this` can also read exports, for example `this.foo`. For how CommonJS tree shaking counts these reads, see [commonjs-require-tracking/implementation.md](../../commonjs-require-tracking/implementation.md#a-top-level-this-of-a-commonjs-module).
 
 `ModuleOrExports` includes this reference. The linker uses `ModuleOrExports` to add a CommonJS wrapper to IIFE and UMD entries. The finalizer prints the `this` as the third parameter of the wrapper. The renamer gives this parameter its name (`EcmaView::cjs_this_ref`), and the runtime passes the initial exports object of the module to it. See [renaming/design.md](../../renaming/design.md), principles 6 and 7.
 

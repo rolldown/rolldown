@@ -201,6 +201,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         cjs_reexport_import_record_ids: Vec::new(),
         dynamic_import_called_names: FxHashMap::default(),
         commonjs_hoist_info: None,
+        require_named_reads: FxHashMap::default(),
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
       originative_resolved_id: resolved_id,

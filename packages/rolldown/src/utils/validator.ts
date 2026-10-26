@@ -567,7 +567,9 @@ const TreeshakingOptionsSchema = v.strictObject({
   ),
   unknownGlobalSideEffects: v.optional(v.boolean()),
   invalidImportSideEffects: v.optional(v.boolean()),
-  commonjs: v.optional(v.boolean()),
+  commonjs: v.optional(
+    v.union([v.boolean(), v.strictObject({ requireUsage: v.optional(v.boolean()) })]),
+  ),
   propertyReadSideEffects: v.optional(v.union([v.literal(false), v.literal('always')])),
   propertyWriteSideEffects: v.optional(v.union([v.literal(false), v.literal('always')])),
 });

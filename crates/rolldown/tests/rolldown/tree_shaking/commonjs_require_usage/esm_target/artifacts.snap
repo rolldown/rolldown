@@ -1,0 +1,245 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## esm_two_narrow.js
+
+```js
+import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+// esm_two_narrow.js
+var esm_two_narrow_exports = /* @__PURE__ */ __exportAll({
+	a: () => a,
+	b: () => b
+});
+var a, b;
+var init_esm_two_narrow = __esmMin((() => {
+	a = "esm-two-narrow-a";
+	b = "esm-two-narrow-b";
+}));
+export { init_esm_two_narrow as n, esm_two_narrow_exports as t };
+
+```
+
+## full_then_narrow.js
+
+```js
+import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+// full_then_narrow.js
+var full_then_narrow_exports = /* @__PURE__ */ __exportAll({
+	a: () => a,
+	b: () => b
+});
+var a, b;
+var init_full_then_narrow = __esmMin((() => {
+	a = "full-then-narrow-a";
+	b = "full-then-narrow-b";
+}));
+export { init_full_then_narrow as n, full_then_narrow_exports as t };
+
+```
+
+## late_escape.js
+
+```js
+import { n as narrow_then_full_exports, t as init_narrow_then_full } from "./narrow_then_full.js";
+// late_escape.js
+init_narrow_then_full();
+const keys = Object.keys(narrow_then_full_exports);
+export { keys };
+
+```
+
+## late_require.js
+
+```js
+import { a as __toCommonJS } from "./rolldown-runtime.js";
+import { n as init_full_then_narrow, t as full_then_narrow_exports } from "./full_then_narrow.js";
+// late_require.js
+const a = (init_full_then_narrow(), __toCommonJS(full_then_narrow_exports)).a;
+export { a };
+
+```
+
+## late_two_narrow.js
+
+```js
+import { a as __toCommonJS } from "./rolldown-runtime.js";
+import { n as init_esm_two_narrow, t as esm_two_narrow_exports } from "./esm_two_narrow.js";
+// late_two_narrow.js
+const b = (init_esm_two_narrow(), __toCommonJS(esm_two_narrow_exports)).b;
+export { b };
+
+```
+
+## main.js
+
+```js
+import { a as __toCommonJS, i as __reExport, n as __esmMin, o as __toESM, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
+import { n as init_full_then_narrow, t as full_then_narrow_exports } from "./full_then_narrow.js";
+import { n as init_esm_two_narrow, t as esm_two_narrow_exports } from "./esm_two_narrow.js";
+import { n as narrow_then_full_exports, t as init_narrow_then_full } from "./narrow_then_full.js";
+import assert from "node:assert";
+// esm_member.js
+var esm_member_exports = /* @__PURE__ */ __exportAll({ keep: () => keep$3 });
+var keep$3;
+var init_esm_member = __esmMin((() => {
+	keep$3 = "esm-member-keep";
+}));
+// esm_direct.js
+var esm_direct_exports = /* @__PURE__ */ __exportAll({ keep: () => keep$2 });
+var keep$2;
+var init_esm_direct = __esmMin((() => {
+	keep$2 = "esm-direct-keep";
+}));
+// esm_destructure.js
+var esm_destructure_exports = /* @__PURE__ */ __exportAll({ keep: () => keep$1 });
+var keep$1;
+var init_esm_destructure = __esmMin((() => {
+	keep$1 = "esm-destructure-keep";
+}));
+// esm_called.js
+var esm_called_exports = /* @__PURE__ */ __exportAll({ method: () => method$1 });
+function method$1() {
+	return "esm-called";
+}
+var init_esm_called = __esmMin((() => {}));
+// esm_called_this.js
+var esm_called_this_exports = /* @__PURE__ */ __exportAll({
+	method: () => method,
+	other: () => other
+});
+function method() {
+	return this.other;
+}
+var other;
+var init_esm_called_this = __esmMin((() => {
+	other = "esm-called-this-other";
+}));
+// esm_module_exports.js
+var esm_module_exports_exports = /* @__PURE__ */ __exportAll({
+	"module.exports": () => value,
+	unread: () => unread$1
+});
+var value, unread$1;
+var init_esm_module_exports = __esmMin((() => {
+	value = { keep: "esm-module-exports-keep" };
+	unread$1 = "esm-module-exports-unread";
+}));
+// star_source.js
+var require_star_source = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.fromCommonjs = "star-source-from-commonjs";
+}));
+// esm_star_commonjs.js
+var esm_star_commonjs_exports = /* @__PURE__ */ __exportAll({ unread: () => unread });
+var unread;
+var init_esm_star_commonjs = __esmMin((() => {
+	__reExport(esm_star_commonjs_exports, /* @__PURE__ */ __toESM(require_star_source()));
+	unread = "esm-star-commonjs-unread";
+}));
+// reexported_cjs.js
+var require_reexported_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.whole = "reexported-cjs-whole";
+}));
+// esm_reexport_cjs.js
+var esm_reexport_cjs_exports = /* @__PURE__ */ __exportAll({ default: () => import_reexported_cjs.default });
+var import_reexported_cjs;
+var init_esm_reexport_cjs = __esmMin((() => {
+	import_reexported_cjs = /* @__PURE__ */ __toESM(require_reexported_cjs());
+}));
+// forward_source.js
+var forwarded;
+var init_forward_source = __esmMin((() => {
+	forwarded = "forward-source-forwarded";
+}));
+// star_esm_source.js
+var fromStar;
+var init_star_esm_source = __esmMin((() => {
+	fromStar = "star-esm-source-from-star";
+}));
+// esm_forward.js
+var esm_forward_exports = /* @__PURE__ */ __exportAll({
+	forwarded: () => forwarded,
+	fromStar: () => fromStar
+});
+var init_esm_forward = __esmMin((() => {
+	init_forward_source();
+	init_star_esm_source();
+}));
+// esm_safe_constant.js
+var esm_safe_constant_exports = /* @__PURE__ */ __exportAll({
+	keep: () => keep,
+	safeUnread: () => 1
+});
+var keep;
+var init_esm_safe_constant = __esmMin((() => {
+	keep = "esm-safe-constant-keep";
+}));
+// data.json
+var require_data = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"keep": "json-keep",
+		"other": "json-other"
+	};
+}));
+var init_esm_unused = __esmMin((() => {
+	globalThis.esmUnusedEvaluated = true;
+}));
+// main.js
+init_full_then_narrow();
+const esmMember = (init_esm_member(), __toCommonJS(esm_member_exports));
+assert.strictEqual(esmMember.keep, "esm-member-keep");
+assert.strictEqual((init_esm_direct(), __toCommonJS(esm_direct_exports)).keep, "esm-direct-keep");
+const { keep: esmDestructureKeep } = (init_esm_destructure(), __toCommonJS(esm_destructure_exports));
+assert.strictEqual(esmDestructureKeep, "esm-destructure-keep");
+const esmCalled = (init_esm_called(), __toCommonJS(esm_called_exports));
+assert.strictEqual(esmCalled.method(), "esm-called");
+const esmCalledThis = (init_esm_called_this(), __toCommonJS(esm_called_this_exports));
+assert.strictEqual(esmCalledThis.method(), "esm-called-this-other");
+assert.strictEqual((init_esm_module_exports(), __toCommonJS(esm_module_exports_exports)).keep, "esm-module-exports-keep");
+assert.strictEqual((init_esm_star_commonjs(), __toCommonJS(esm_star_commonjs_exports)).fromCommonjs, "star-source-from-commonjs");
+assert.strictEqual((init_esm_reexport_cjs(), __toCommonJS(esm_reexport_cjs_exports)).default.whole, "reexported-cjs-whole");
+const esmForward = (init_esm_forward(), __toCommonJS(esm_forward_exports));
+assert.strictEqual(esmForward.forwarded, "forward-source-forwarded");
+assert.strictEqual(esmForward.fromStar, "star-esm-source-from-star");
+assert.strictEqual((init_esm_two_narrow(), __toCommonJS(esm_two_narrow_exports)).a, "esm-two-narrow-a");
+const lateTwoNarrow = await import("./late_two_narrow.js");
+assert.strictEqual(lateTwoNarrow.b, "esm-two-narrow-b");
+assert.strictEqual((init_esm_safe_constant(), __toCommonJS(esm_safe_constant_exports)).keep, "esm-safe-constant-keep");
+assert.strictEqual(require_data().keep, "json-keep");
+init_esm_unused();
+assert.strictEqual(globalThis.esmUnusedEvaluated, true);
+assert.strictEqual((init_narrow_then_full(), __toCommonJS(narrow_then_full_exports)).a, "narrow-then-full-a");
+const { keys } = await import("./late_escape.js");
+assert.deepStrictEqual(keys, ["a", "b"]);
+assert.deepStrictEqual(Object.keys(full_then_narrow_exports), ["a", "b"]);
+const lateRequire = await import("./late_require.js");
+assert.strictEqual(lateRequire.a, "full-then-narrow-a");
+
+```
+
+## narrow_then_full.js
+
+```js
+import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+// narrow_then_full.js
+var narrow_then_full_exports = /* @__PURE__ */ __exportAll({
+	a: () => a,
+	b: () => b
+});
+var a, b;
+var init_narrow_then_full = __esmMin((() => {
+	a = "narrow-then-full-a";
+	b = "narrow-then-full-b";
+}));
+export { narrow_then_full_exports as n, init_narrow_then_full as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __toCommonJS as a, __reExport as i, __esmMin as n, __toESM as o, __exportAll as r, __commonJSMin as t };
+
+```

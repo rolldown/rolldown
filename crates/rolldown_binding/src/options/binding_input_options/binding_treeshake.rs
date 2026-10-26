@@ -2,10 +2,13 @@ use derive_more::Debug;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use std::{collections::HashSet, sync::Arc};
 
-use napi::bindgen_prelude::{Either4, FnArgs};
+use napi::bindgen_prelude::{Either, Either4, FnArgs};
 use napi_derive::napi;
 use oxc_napi::JsRegExp;
-use rolldown::{InnerOptions, ModuleSideEffects, ModuleSideEffectsRule};
+use rolldown::{
+  CommonjsTreeshakeConfig, CommonjsTreeshakeOption, InnerOptions, ModuleSideEffects,
+  ModuleSideEffectsRule,
+};
 use rolldown_utils::js_regex::HybridRegex;
 
 use crate::types::js_callback::{JsCallback, JsCallbackExt, JsCallbackResultExt};
@@ -44,9 +47,15 @@ pub struct BindingTreeshake {
   pub manual_pure_functions: Option<FxHashSet<String>>,
   pub unknown_global_side_effects: Option<bool>,
   pub invalid_import_side_effects: Option<bool>,
-  pub commonjs: Option<bool>,
+  pub commonjs: Option<Either<bool, BindingTreeshakeCommonjs>>,
   pub property_read_side_effects: Option<BindingPropertyReadSideEffects>,
   pub property_write_side_effects: Option<BindingPropertyWriteSideEffects>,
+}
+
+#[napi_derive::napi(object, object_to_js = false)]
+#[derive(Debug, Default)]
+pub struct BindingTreeshakeCommonjs {
+  pub require_usage: Option<bool>,
 }
 
 #[napi_derive::napi(object, object_to_js = false)]
@@ -109,7 +118,12 @@ impl TryFrom<BindingTreeshake> for rolldown::TreeshakeOptions {
       manual_pure_functions: value.manual_pure_functions,
       unknown_global_side_effects: value.unknown_global_side_effects,
       invalid_import_side_effects: value.invalid_import_side_effects,
-      commonjs: value.commonjs,
+      commonjs: value.commonjs.map(|commonjs| match commonjs {
+        Either::A(enabled) => CommonjsTreeshakeOption::Bool(enabled),
+        Either::B(config) => CommonjsTreeshakeOption::Config(CommonjsTreeshakeConfig {
+          require_usage: config.require_usage,
+        }),
+      }),
       property_read_side_effects,
       property_write_side_effects,
     }))

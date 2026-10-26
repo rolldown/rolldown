@@ -1,0 +1,88 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// arrow.js
+var require_arrow = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.method = () => "arrow";
+}));
+// function_without_this.js
+var require_function_without_this = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.method = function() {
+		return "function-without-this";
+	};
+}));
+// function_with_this.js
+var require_function_with_this = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.method = function() {
+		return this.other;
+	};
+	exports.other = "function-with-this-other";
+}));
+// alias_without_this.js
+var require_alias_without_this = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.method = method;
+	function method() {
+		return "alias-without-this";
+	}
+}));
+// alias_with_this.js
+var require_alias_with_this = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function method() {
+		return this.other;
+	}
+	exports.method = method;
+	exports.other = "alias-with-this-other";
+}));
+// direct_call.js
+var require_direct_call = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.method = function() {
+		return this.other;
+	};
+	exports.other = "direct-call-other";
+}));
+// has_own_property.js
+var require_has_own_property = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "has-own-property-keep";
+	exports.other = "has-own-property-other";
+}));
+// written_twice.js
+var require_written_twice = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.method = () => "first";
+	exports.method = function() {
+		return this.other;
+	};
+	exports.other = "written-twice-other";
+}));
+// lexical_this.js
+var require_lexical_this = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	exports.method = () => this$1.other;
+	exports.other = "lexical-this-other";
+}));
+// main.js
+const arrow = require_arrow();
+assert.strictEqual(arrow.method(), "arrow");
+const functionWithoutThis = require_function_without_this();
+assert.strictEqual(functionWithoutThis.method(), "function-without-this");
+const functionWithThis = require_function_with_this();
+assert.strictEqual(functionWithThis.method(), "function-with-this-other");
+const aliasWithoutThis = require_alias_without_this();
+assert.strictEqual(aliasWithoutThis.method(), "alias-without-this");
+const aliasWithThis = require_alias_with_this();
+assert.strictEqual(aliasWithThis.method(), "alias-with-this-other");
+assert.strictEqual(require_direct_call().method(), "direct-call-other");
+const hasOwnProperty = require_has_own_property();
+assert.strictEqual(hasOwnProperty.keep, "has-own-property-keep");
+assert.strictEqual(hasOwnProperty.hasOwnProperty("other"), true);
+const writtenTwice = require_written_twice();
+assert.strictEqual(writtenTwice.method(), "written-twice-other");
+const { method: lexicalThisMethod } = require_lexical_this();
+assert.strictEqual(lexicalThisMethod(), "lexical-this-other");
+
+```

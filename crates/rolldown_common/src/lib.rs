@@ -92,8 +92,8 @@ pub mod bundler_options {
         merge_transform_options_with_tsconfig,
       },
       treeshake::{
-        InnerOptions, ModuleSideEffects, ModuleSideEffectsRule, PropertyReadSideEffects,
-        PropertyWriteSideEffects, TreeshakeOptions,
+        CommonjsTreeshakeConfig, CommonjsTreeshakeOption, InnerOptions, ModuleSideEffects,
+        ModuleSideEffectsRule, PropertyReadSideEffects, PropertyWriteSideEffects, TreeshakeOptions,
       },
       tsconfig::TsConfig,
       tsconfig_merge::merge_transform_options_with_tsconfig as merge_tsconfig,
@@ -207,6 +207,7 @@ pub use crate::{
   types::package_json::PackageJson,
   types::plugin_idx::PluginIdx,
   types::rendered_module::RenderedModule,
+  types::require_named_read::RequireNamedRead,
   types::resolved_export::ResolvedExport,
   types::resolved_id::{ResolvedExternal, ResolvedId},
   types::retained_export_symbols::RetainedExportSymbols,

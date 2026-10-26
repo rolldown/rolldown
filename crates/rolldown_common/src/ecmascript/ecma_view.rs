@@ -12,8 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat, ModuleId,
-  ModuleIdx, NamedImport, ResolvedImportRecord, SourceMutation, StmtInfoIdx, SymbolRef,
-  side_effects::DeterminedSideEffects, types::source_mutation::ArcSourceMutation,
+  ModuleIdx, NamedImport, RequireNamedRead, ResolvedImportRecord, SourceMutation, StmtInfoIdx,
+  SymbolRef, side_effects::DeterminedSideEffects, types::source_mutation::ArcSourceMutation,
 };
 
 bitflags! {
@@ -205,6 +205,10 @@ pub struct EcmaView {
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
   /// See [`CommonjsHoistInfo`]. `Box` keeps `EcmaView` small, because most modules have none.
   pub commonjs_hoist_info: Option<Box<CommonjsHoistInfo>>,
+  /// The properties read from the result of each `require()` call whose every read names a
+  /// property. Filled only with `treeshake.commonjs.requireUsage`. A `require()` record without
+  /// an entry is untracked. See internal-docs/commonjs-require-tracking/implementation.md.
+  pub require_named_reads: FxHashMap<ImportRecordIdx, Vec<RequireNamedRead>>,
 }
 
 impl EcmaView {

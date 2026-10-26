@@ -1,0 +1,16 @@
+{
+  "_comment": "A statement whose only side effect is to run required modules goes when those modules have no side effects. See internal-docs/commonjs-require-tracking/implementation.md.",
+  "config": {
+    "external": ["ext"],
+    "format": "cjs"
+  },
+  "configVariants": [
+    {
+      "_configName": "commonjs-off",
+      "treeshake": {
+        "moduleSideEffects": true,
+        "commonjs": false
+      }
+    }
+  ]
+}

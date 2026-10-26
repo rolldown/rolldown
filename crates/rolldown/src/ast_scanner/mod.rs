@@ -7,6 +7,7 @@ pub mod impl_visit;
 mod import_analyzer;
 mod independent_init;
 mod new_url;
+mod require_usage;
 pub mod stmt_eval_analyzer;
 mod top_level_import_read;
 
@@ -35,9 +36,9 @@ use rolldown_common::{
   CommonjsHoistInfo, ConstExportMeta, ConstantValue, DynamicImportExprInfo, EcmaModuleAstUsage,
   EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo, ImportAttribute, ImportKind, ImportRecordIdx,
   ImportRecordMeta, LocalExport, MemberExprProp, MemberExprRef, ModuleDefFormat, ModuleId,
-  ModuleIdx, NamedImport, RawImportRecord, RolldownFileUrlReference, Specifier, StmtEvalFlags,
-  StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule, SymbolRefFlags,
-  TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
+  ModuleIdx, NamedImport, RawImportRecord, RequireNamedRead, RolldownFileUrlReference, Specifier,
+  StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule,
+  SymbolRefFlags, TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
 };
 use rolldown_ecmascript_utils::FunctionExt;
 use rolldown_error::{BuildDiagnostic, BuildResult, CjsExportSpan};
@@ -54,6 +55,10 @@ use bitflags::bitflags;
 use crate::SharedOptions;
 use crate::ast_scanner::cjs_export_analyzer::CommonjsExportSymbolUsage;
 use crate::ast_scanner::commonjs_hoist::CommonjsHoistAnalyzer;
+use crate::ast_scanner::require_usage::RequireUsage;
+use crate::ast_scanner::stmt_eval_analyzer::{
+  StmtEvalAnalyzer, retain_require_callees_with_unused_result,
+};
 
 bitflags! {
   #[derive(Debug, Clone, Copy, Default)]
@@ -135,6 +140,8 @@ pub struct ScanResult {
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
   /// See `EcmaView::commonjs_hoist_info`.
   pub commonjs_hoist_info: Option<Box<CommonjsHoistInfo>>,
+  /// See `EcmaView::require_named_reads`.
+  pub require_named_reads: FxHashMap<ImportRecordIdx, Vec<RequireNamedRead>>,
 }
 
 pub struct AstScannerImmutableCtx<'me, 'ast> {
@@ -167,6 +174,9 @@ pub struct AstScanner<'me, 'ast> {
   dynamic_import_usage_info: DynamicImportUsageInfo,
   /// Node IDs of top-level `this` expressions.
   top_level_this_expr_set: FxHashSet<NodeId>,
+  /// The export names that top-level `this.foo` reads name, or `None` when a top-level `this` has
+  /// a use that can read any export. See `record_top_level_this_usage`.
+  top_level_this_reads: Option<Vec<CompactStr>>,
   /// Whether a `this` here is the `this` of a class: the instance, or the class itself in a static
   /// member. It is true in a class element, except in a computed key, in a decorator and in a
   /// function that is not a class method, which have the `this` of their own scope.
@@ -189,6 +199,11 @@ pub struct AstScanner<'me, 'ast> {
   /// The CommonJS hoisting analysis. It is `None` when `onDemandWrapping.commonjs` is off, so
   /// that the option costs nothing when it is off.
   commonjs_hoist: Option<Box<CommonjsHoistAnalyzer>>,
+  require_usage: RequireUsage,
+  /// The node IDs of the `require` callees of the calls with an import record in the current
+  /// statement, or `None` when the build does not tree-shake CommonJS.
+  /// See [`Self::mark_require_only_side_effect`].
+  current_stmt_require_callees: Option<Vec<NodeId>>,
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
@@ -253,6 +268,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       cjs_reexport_require_node_ids: Vec::new(),
       cjs_reexport_import_record_ids: Vec::new(),
       commonjs_hoist_info: None,
+      require_named_reads: FxHashMap::default(),
     };
 
     // HMR keeps every module behind its own registration code, so dev mode never hoists.
@@ -284,6 +300,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       namespace_name_buf: String::new(),
       dynamic_import_usage_info: DynamicImportUsageInfo::default(),
       top_level_this_expr_set: FxHashSet::default(),
+      top_level_this_reads: Some(Vec::new()),
       is_nested_this_inside_class: false,
       last_nested_this_stmt_idx: None,
       cjs_named_exports_usage: FxHashMap::from_iter([(
@@ -296,6 +313,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       untranspiled_syntax: UntranspiledSyntax::empty(),
       namespace_object_symbol_ids: FxHashSet::default(),
       commonjs_hoist,
+      require_usage: RequireUsage::new(options.treeshake.commonjs_require_usage()),
+      current_stmt_require_callees: (options.treeshake.is_some() && options.treeshake.commonjs())
+        .then(Vec::new),
     }
   }
 
@@ -322,6 +342,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
   pub fn scan(mut self, program: &Program<'ast>) -> BuildResult<ScanResult> {
     self.visit_program(program);
+    self.finalize_require_usage();
     let mut exports_kind = ExportsKind::None;
 
     if let Some(esm_export_keyword) = self.esm_export_keyword {
@@ -373,6 +394,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     // they will be treated as normal global variable assign.
     if matches!(exports_kind, ExportsKind::Esm) {
       self.result.commonjs_exports.clear();
+      // A global write is a side effect, and its order matters.
+      // See internal-docs/commonjs-require-tracking/design.md.
+      if self.result.ast_usage.intersects(EcmaModuleAstUsage::ModuleOrExports) {
+        for stmt_info in self.result.stmt_infos.iter_mut() {
+          if stmt_info.eval_flags.contains(StmtEvalFlags::PureCjs) {
+            stmt_info.eval_flags.insert(StmtEvalFlags::UnknownSideEffect);
+            stmt_info.meta.remove(StmtInfoMeta::RequireOnlySideEffect);
+            self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
+          }
+        }
+      }
     }
 
     // https://github.com/evanw/esbuild/blob/d34e79e2a998c21bb71d57b92b0017ca11756912/internal/js_parser/js_parser.go#L12551-L12604
@@ -384,6 +416,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           // Top-level `this` is the module's exports object, an implicit `exports` reference.
           // See internal-docs/linking/determine-module-exports-kind/implementation.md.
           self.result.ast_usage.insert(EcmaModuleAstUsage::ExportsRef);
+          // The code can read exports through it. See `record_top_level_this_usage`.
+          match self.top_level_this_reads.take() {
+            Some(names) => {
+              for name in names {
+                self.cjs_named_exports_usage.entry(name).or_default().read += 1;
+              }
+            }
+            None => {
+              self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+            }
+          }
           self.result.cjs_this_ref =
             Some(self.result.symbol_ref_db.create_facade_root_symbol_ref("this"));
           ThisExprReplaceKind::Exports
@@ -414,6 +457,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               self.result.stmt_infos.declared_stmts_by_symbol(&resolved.referenced).to_vec();
             for idx in stmt_info_idx_list {
               self.result.stmt_infos[idx].eval_flags |= StmtEvalFlags::UnknownSideEffect;
+              // The side effect does not come from a `require()` call any more.
+              self.result.stmt_infos[idx].meta.remove(StmtInfoMeta::RequireOnlySideEffect);
             }
           }
           if !usage.can_be_inlined() {
@@ -646,6 +691,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         return;
       }
+      ast::Statement::ExpressionStatement(expr_stmt) => {
+        self.mark_commonjs_export_never_reads_this(&expr_stmt.expression);
+        return;
+      }
       _ => stmt.as_declaration(),
     };
     match declaration {
@@ -688,6 +737,43 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .default_export_ref
       .flags_mut(&mut self.result.symbol_ref_db)
       .insert(SymbolRefFlags::NeverReadsThis);
+  }
+
+  /// Called after visiting a top-level statement. Marks the statement with `RequireOnlySideEffect`
+  /// when its only unknown side effect comes from `require()` calls that have an import record.
+  /// See internal-docs/commonjs-require-tracking/implementation.md.
+  fn mark_require_only_side_effect(&mut self, stmt: &ast::Statement<'ast>) {
+    let Some(callees) = &mut self.current_stmt_require_callees else {
+      return;
+    };
+    if callees.is_empty() {
+      return;
+    }
+    let flags = self.current_stmt_info.eval_flags;
+    if flags.contains(StmtEvalFlags::UnknownSideEffect) {
+      // Another use of a `require()` result can run code of the required module.
+      retain_require_callees_with_unused_result(stmt, callees);
+      if !callees.is_empty() {
+        // The visit added the constants of this statement, and a statement must not see its own
+        // constants. Thus this analysis uses no constants, which can only add side effects.
+        let relaxed_flags = StmtEvalAnalyzer::new(
+          &self.result.symbol_ref_db.ast_scopes,
+          self.immutable_ctx.flat_options,
+          self.immutable_ctx.options,
+          None,
+          Some(&self.namespace_object_symbol_ids),
+          None,
+        )
+        .with_resolved_require_callees(callees)
+        .analyze_stmt(stmt)
+        .tree_shaking_flags();
+        // A `PureCjs` difference means that one analysis stopped early. Keep the statement then.
+        if relaxed_flags == flags.difference(StmtEvalFlags::UnknownSideEffect) {
+          self.current_stmt_info.meta.insert(StmtInfoMeta::RequireOnlySideEffect);
+        }
+      }
+    }
+    callees.clear();
   }
 
   fn add_local_default_export(&mut self, local: SymbolId, span: Span) {
@@ -1210,6 +1296,23 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .scope_stack
         .iter()
         .any(|flags| flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow))
+  }
+
+  /// Whether the member expression at `visit_path[member_idx]` is the callee of a call or the tag
+  /// of a tagged template. Such a call passes the object of the member expression as `this`.
+  fn member_is_called(&self, member_idx: usize) -> bool {
+    let mut callee_id = self.visit_path[member_idx].node_id();
+    for ancestor in self.visit_path[..member_idx].iter().rev() {
+      match ancestor {
+        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+          callee_id = ancestor.node_id();
+        }
+        AstKind::CallExpression(call) => return call.callee.node_id() == callee_id,
+        AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.node_id() == callee_id,
+        _ => return false,
+      }
+    }
+    false
   }
 
   pub fn in_side_try_catch_block(&self) -> bool {

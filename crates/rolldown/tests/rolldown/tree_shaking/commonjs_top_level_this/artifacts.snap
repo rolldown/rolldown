@@ -1,0 +1,45 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// regex_key.js
+var require_regex_key = /* @__PURE__ */ __commonJSMin(((exports, module, this$4) => {
+	exports["/a/gi"] = "regex-key-read";
+	exports.method = () => this$4[/a/gi];
+}));
+// lexical.js
+var require_lexical = /* @__PURE__ */ __commonJSMin(((exports, module, this$3) => {
+	exports.method = () => this$3.other;
+	exports.other = "lexical-other";
+}));
+// helper.js
+var require_helper = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
+	var __importDefault = this$2 && this$2.__importDefault || function(mod) {
+		return mod && mod.__esModule ? mod : { default: mod };
+	};
+	exports.method = () => __importDefault("helper-method").default;
+}));
+// escape.js
+var require_escape = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	exports.keep = "escape-keep";
+	exports.other = "escape-other";
+	globalThis.thisEscape = this$1;
+}));
+// main.js
+var import_regex_key = require_regex_key();
+var import_lexical = require_lexical();
+var import_helper = require_helper();
+var import_escape = require_escape();
+assert.strictEqual((0, import_lexical.method)(), "lexical-other");
+assert.strictEqual((0, import_helper.method)(), "helper-method");
+assert.strictEqual(import_escape.keep, "escape-keep");
+assert.strictEqual(globalThis.thisEscape.other, "escape-other");
+assert.strictEqual((0, import_regex_key.method)(), "regex-key-read");
+
+```

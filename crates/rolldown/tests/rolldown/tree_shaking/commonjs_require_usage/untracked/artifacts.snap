@@ -1,0 +1,154 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// tracked.js
+var require_tracked = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "tracked-keep";
+}));
+// untracked.js
+var require_untracked = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "untracked-keep";
+	exports.unread = "untracked-unread";
+}));
+// send.js
+var require_send = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "send-keep";
+	exports.unread = "send-unread";
+}));
+// computed_key.js
+var require_computed_key = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "computed-key-keep";
+	exports.unread = "computed-key-unread";
+}));
+// in_operator.js
+var require_in_operator = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "in-operator-keep";
+	exports.unread = "in-operator-unread";
+}));
+// object_rest.js
+var require_object_rest = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "object-rest-keep";
+	exports.unread = "object-rest-unread";
+}));
+// reassigned_let.js
+var require_reassigned_let = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "reassigned-let-keep";
+	exports.unread = "reassigned-let-unread";
+}));
+// write_through.js
+var require_write_through = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "write-through-keep";
+	exports.unread = "write-through-unread";
+}));
+// delete_through.js
+var require_delete_through = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "delete-through-keep";
+	exports.unread = "delete-through-unread";
+}));
+// read_before_declaration.js
+var require_read_before_declaration = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "read-before-declaration-keep";
+	exports.unread = "read-before-declaration-unread";
+}));
+// exported_binding.js
+var require_exported_binding = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "exported-binding-keep";
+	exports.unread = "exported-binding-unread";
+}));
+// typeof_read.js
+var require_typeof_read = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "typeof-read-keep";
+	exports.unread = "typeof-read-unread";
+}));
+// assigned_later.js
+var require_assigned_later = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "assigned-later-keep";
+	exports.unread = "assigned-later-unread";
+}));
+// logical.js
+var require_logical = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "logical-keep";
+	exports.unread = "logical-unread";
+}));
+// spread.js
+var require_spread = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "spread-keep";
+	exports.unread = "spread-unread";
+}));
+// for_in.js
+var require_for_in = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "for-in-keep";
+	exports.unread = "for-in-unread";
+}));
+// numeric_key.js
+var require_numeric_key = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports["1e+21"] = "numeric-key-big";
+	exports["1e-7"] = "numeric-key-small";
+	exports.unread = "numeric-key-unread";
+}));
+// regex_key.js
+var require_regex_key = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports["/a/gi"] = "regex-key-read";
+	exports.unread = "regex-key-unread";
+}));
+// main.js
+const t = require_tracked();
+const o = require_untracked();
+assert.strictEqual(t.keep, "tracked-keep");
+assert.strictEqual(o.keep, "untracked-keep");
+globalThis.sink = o;
+function send(value) {
+	return Object.keys(value);
+}
+const sent = require_send();
+assert.deepStrictEqual(send(sent), ["keep", "unread"]);
+const computedKey = require_computed_key();
+const key = ["un", "read"].join("");
+assert.strictEqual(computedKey[key], "computed-key-unread");
+const inOperator = require_in_operator();
+assert.ok("unread" in inOperator);
+const { keep: restKeep, ...rest } = require_object_rest();
+assert.strictEqual(restKeep, "object-rest-keep");
+assert.strictEqual(rest.unread, "object-rest-unread");
+let reassignedLet = require_reassigned_let();
+assert.strictEqual(reassignedLet.keep, "reassigned-let-keep");
+reassignedLet = null;
+const writeThrough = require_write_through();
+writeThrough.keep = "write-through-changed";
+assert.strictEqual(require_write_through().keep, "write-through-changed");
+const deleteThrough = require_delete_through();
+delete deleteThrough.keep;
+function readBeforeDeclaration() {
+	return readEarly.keep;
+}
+const readEarly = require_read_before_declaration();
+assert.strictEqual(readBeforeDeclaration(), "read-before-declaration-keep");
+const exportedBinding = require_exported_binding();
+const typeofRead = require_typeof_read();
+assert.strictEqual(typeof typeofRead, "object");
+let assignedLater;
+assignedLater = require_assigned_later();
+assert.strictEqual(assignedLater.keep, "assigned-later-keep");
+const logical = require_logical() || {};
+assert.strictEqual(logical.keep, "logical-keep");
+const spread = { ...require_spread() };
+assert.strictEqual(spread.unread, "spread-unread");
+const forIn = require_for_in();
+const forInNames = [];
+for (const name in forIn) forInNames.push(name);
+assert.deepStrictEqual(forInNames, ["keep", "unread"]);
+const { 1e21: numericBig, 1e-7: numericSmall } = require_numeric_key();
+assert.strictEqual(numericBig, "numeric-key-big");
+assert.strictEqual(numericSmall, "numeric-key-small");
+const regexKey = require_regex_key();
+assert.strictEqual(regexKey[/a/gi], "regex-key-read");
+export { exportedBinding };
+
+```

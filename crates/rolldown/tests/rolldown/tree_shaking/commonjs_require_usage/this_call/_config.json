@@ -1,0 +1,9 @@
+{
+  "config": {
+    "treeshake": {
+      "commonjs": {
+        "requireUsage": true
+      }
+    }
+  }
+}

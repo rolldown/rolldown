@@ -1,0 +1,89 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// const_member.js
+var require_const_member = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "const-member-keep";
+}));
+// direct_member.js
+var require_direct_member = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "direct-member-keep";
+}));
+// destructure.js
+var require_destructure = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "destructure-keep";
+}));
+// let_member.js
+var require_let_member = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "let-member-keep";
+}));
+// var_member.js
+var require_var_member = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "var-member-keep";
+}));
+// string_key.js
+var require_string_key = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "string-key-keep";
+}));
+// nested_scope.js
+var require_nested_scope = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "nested-scope-keep";
+}));
+// optional_chain.js
+var require_optional_chain = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.keep = "optional-chain-keep";
+}));
+// es_module_flag_member.js
+var require_es_module_flag_member = /* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.keep = "es-module-flag-member-keep";
+}));
+// es_module_flag_direct.js
+var require_es_module_flag_direct = /* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.keep = "es-module-flag-direct-keep";
+}));
+// es_module_flag_destructure.js
+var require_es_module_flag_destructure = /* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.keep = "es-module-flag-destructure-keep";
+}));
+// unused.js
+var require_unused = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.unusedEvaluated = true;
+}));
+// main.js
+const constMember = require_const_member();
+assert.strictEqual(constMember.keep, "const-member-keep");
+assert.strictEqual(require_direct_member().keep, "direct-member-keep");
+const { keep: destructureKeep } = require_destructure();
+assert.strictEqual(destructureKeep, "destructure-keep");
+let letMember = require_let_member();
+assert.strictEqual(letMember.keep, "let-member-keep");
+var varMember = require_var_member();
+assert.strictEqual(varMember.keep, "var-member-keep");
+const stringKey = require_string_key();
+assert.strictEqual(stringKey["keep"], "string-key-keep");
+function readNestedScope() {
+	return require_nested_scope().keep;
+}
+assert.strictEqual(readNestedScope(), "nested-scope-keep");
+const optionalChain = require_optional_chain();
+assert.strictEqual(optionalChain?.keep, "optional-chain-keep");
+const esModuleFlagMember = require_es_module_flag_member();
+assert.strictEqual(esModuleFlagMember.keep, "es-module-flag-member-keep");
+assert.strictEqual(esModuleFlagMember.__esModule, true);
+assert.strictEqual(require_es_module_flag_direct().keep, "es-module-flag-direct-keep");
+const { keep: esModuleFlagDestructureKeep } = require_es_module_flag_destructure();
+assert.strictEqual(esModuleFlagDestructureKeep, "es-module-flag-destructure-keep");
+require_unused();
+assert.strictEqual(globalThis.unusedEvaluated, true);
+
+```

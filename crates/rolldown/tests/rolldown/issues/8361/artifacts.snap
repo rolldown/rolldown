@@ -26,6 +26,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 // cjs.js
 var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 42;
+	console.log("cjs");
 }));
 require_cjs();
 var b_exports = /* @__PURE__ */ __exportAll({});

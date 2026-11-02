@@ -1,0 +1,8 @@
+{
+  "_comment": "A `var` that a removed dead branch or a removed statement after a jump declares stays declared when included code reads or writes it. The cases cover a read and a write after the `if`, a live alternate, a test with an effect, an `else if` chain, a `for` loop, a parameter and a catch parameter of the same name, a hoisted function after a `return`, and the module scope.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

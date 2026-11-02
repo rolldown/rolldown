@@ -281,6 +281,12 @@ The cases of the treeshake-test repository (2026-10-23):
 | `3755-fn-property-assign`           | A `for...of` loop with a fresh `let` or `const` binding, over a string or an array literal that did not escape, runs no user code, so only the body decides. The loop variable takes each element: a write with it as a computed key writes each element key, and a write through it writes an element at an unknown index. A loop whose body changes the array stays, because it can run forever. Rollup keeps each `for...of` loop.                                             |
 | `8582-effect-proto-spread`          | A spread of an object literal has an effect only when unknown code can reach the object or the literal has a getter. A method that reads `this` does not count, like in rollup. `Symbol.for` with a primitive key gives a symbol, like `Symbol()`. A comparison or a `!` with a known boolean value and no effects folds to `true` or `false` also in a value position. Then the statement no longer reads the operands, so an argument that only the comparison reads goes.      |
 
+The gaps of the svelte output-size check (sveltejs/vite-plugin-svelte#1143, 2026-11-02):
+
+| Gap | Mechanism                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | A dead branch of a folded `if` statement, and a statement after a jump that always runs, go also when they declare a `var`. The walker does not walk them, so a write in them does not make a binding unknown (W2). A `var` binding that they declare stays as `var a, b;` without initializers when included code reads or writes it, when it is in the module scope, or when it has another declaration. |
+
 ## `treeshake.propertyReadSideEffects`
 
 The option has three values. The default is `true`.
@@ -328,9 +334,9 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 - Only `if`, `?:`, `&&`, `||`, `??`, `'k' in ns`, and a comparison or a `!` with a known boolean
   value fold. Rollup also folds a unary expression whose value is not a boolean, for example
   `typeof x` to `"number"`.
-- A nested `var` declaration stays, also when no included code reads its bindings. In sloppy
-  mode, a `var` that redeclares a parameter writes the parameter, and the `arguments` object can
-  read it.
+- A nested `var` declaration in code that runs stays, also when no included code reads its
+  bindings. In sloppy mode, a `var` that redeclares a parameter writes the parameter, and the
+  `arguments` object can read it. A `var` declaration in code that never runs goes (S1).
 - An object literal that the walker visits escapes when one of its methods reads `this`. So a
   spread of an included object with such a method stays.
 - For both option values, two oxc passes assume that no read runs in the temporal dead zone: the

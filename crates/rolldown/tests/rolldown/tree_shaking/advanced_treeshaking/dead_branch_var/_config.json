@@ -1,0 +1,8 @@
+{
+  "_comment": "A dead `if` branch or a statement after a jump that declares a `var` goes. Its writes do not make a flag unknown, so the other reads of the flag fold too. A `var` that no included code uses does not stay.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

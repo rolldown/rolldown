@@ -1,0 +1,24 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+function if_block() {
+	return "if_block";
+}
+function component() {
+	return "component";
+}
+function early() {
+	return "early";
+}
+function render() {
+	return "render";
+}
+export { component, early, if_block, render };
+
+```

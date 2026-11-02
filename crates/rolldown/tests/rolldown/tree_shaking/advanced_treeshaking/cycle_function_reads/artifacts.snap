@@ -1,0 +1,40 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// operations.js
+function child(node) {
+	return node.firstChild;
+}
+// hydration.js
+function count_reads() {
+	return 0;
+}
+const reads = count_reads();
+// effects.js
+function schedule() {
+	return mode_label();
+}
+// runtime.js
+function mode_label() {
+	return "runes";
+}
+function make(fn) {
+	return () => fn();
+}
+const enabled_handler = make(() => "handler");
+function register() {
+	return schedule();
+}
+// main.js
+function if_block(node) {
+	return child(node);
+}
+const first = if_block({ firstChild: "first" });
+export { enabled_handler, first, mode_label, reads, register };
+
+```

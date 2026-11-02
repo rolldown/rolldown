@@ -1,0 +1,8 @@
+{
+  "_comment": "A nested function declaration stays when included code reads or writes its binding. The cases cover a use before the declaration, a write with no read, a use in a class field (which the walker does not walk), a use in a closure that runs later, `typeof`, a call in a later `switch` case, and a direct `eval` in another module.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

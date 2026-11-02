@@ -178,6 +178,39 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     self.excluded.push(Excluded::Expr(expr));
   }
 
+  /// Exclude `stmt`, a statement that never runs: the dead branch of a folded `if` statement or
+  /// a statement after a jump. Its `var` declarations still declare bindings of the function, so
+  /// the bindings that included code can use stay as `var a, b;` (see
+  /// `TreeShakingRewrites::hoisted_vars`).
+  fn exclude_dead_stmt(&mut self, stmt: &'a Statement<'a>) {
+    self.exclude_stmt(stmt);
+    let symbols = collect::var_bindings(stmt)
+      .into_iter()
+      .filter(|symbol_id| self.is_var_kept(*symbol_id))
+      .collect::<Vec<_>>();
+    if !symbols.is_empty() {
+      self.rewrites.hoisted_vars.insert(stmt.node_id(), symbols);
+    }
+  }
+
+  /// Whether the declaration of the `var` binding `symbol_id` must stay when the statement that
+  /// declares it goes. Included code reads or writes a local binding through `use_ident`, and a
+  /// new use starts another pass, so in the last pass a local binding that no included code uses
+  /// is not in `used_locals` and is not reassigned. A binding of the module scope always stays,
+  /// because code that the analysis does not walk can use it. A binding with another declaration,
+  /// such as a parameter of the same name, also stays.
+  fn is_var_kept(&self, symbol_id: SymbolId) -> bool {
+    let key = SymbolRef::from((self.module, symbol_id));
+    self.an.env.symbols.is_declared_in_root_scope(key)
+      || self.an.state.used_locals.contains(&(self.module, symbol_id))
+      || self.an.state.is_reassigned(key)
+      || self
+        .an
+        .env
+        .module(self.module)
+        .is_none_or(|facts| !facts.scopes.scoping().symbol_redeclarations(symbol_id).is_empty())
+  }
+
   /// The demand on the value of a binding. A reassigned binding can hold values that the
   /// analysis does not see, so its initializer escapes.
   fn binding_demand(&self, holder: SymbolRef) -> PathTree {
@@ -626,14 +659,15 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
 
   /// Walk a nested statement list, and remove the statements that do nothing. `return`, jumps,
   /// and declarations other than unused `let` and `const` declarations always stay. After a
-  /// statement that always jumps, the statements that are not declarations never run, so they
-  /// go.
+  /// statement that always jumps, the statements other than function, class, `let`, `const`, and
+  /// `using` declarations never run, so they go. A `var` binding that they declare stays when
+  /// included code can use it (see `exclude_dead_stmt`).
   fn walk_stmts(&mut self, stmts: &'a [Statement<'a>]) {
     self.an.register_local_fns(stmts, self.site);
     let mut reachable = true;
     for stmt in stmts {
-      if !reachable && !stmt.is_declaration() && !collect::contains_var_decl(stmt) {
-        self.exclude_stmt(stmt);
+      if !reachable && (!stmt.is_declaration() || is_var_stmt(stmt)) {
+        self.exclude_dead_stmt(stmt);
         self.rewrites.removed_stmts.insert(stmt.node_id());
         continue;
       }
@@ -794,30 +828,33 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     }
   }
 
+  /// Fold an `if` statement whose test value is known. The dead branch is not walked, so its
+  /// writes do not make a binding unknown. A `var` binding that it declares stays when included
+  /// code can use it (see `exclude_dead_stmt`).
   fn walk_if(&mut self, if_stmt: &'a IfStatement<'a>) {
     if let Some(test) = self.an.value(&if_stmt.test, self.site).truthy() {
-      let dead = if test { if_stmt.alternate.as_ref() } else { Some(&if_stmt.consequent) };
-      // Removing a `var` declaration changes the scope.
-      if dead.is_none_or(|dead| !collect::contains_var_decl(dead)) {
-        let keep_test = self.catching || self.an.expr_effects(&if_stmt.test, self.removal_cx());
-        self
-          .rewrites
-          .folded_ifs
-          .insert(if_stmt.node_id(), FoldedIf { keep_consequent: test, keep_test });
-        if keep_test {
-          self.walk_expr(&if_stmt.test, &PathTree::default());
-        } else {
-          self.exclude_expr(&if_stmt.test);
-        }
-        if let Some(dead) = dead {
-          self.exclude_stmt(dead);
-        }
-        let live = if test { Some(&if_stmt.consequent) } else { if_stmt.alternate.as_ref() };
-        if let Some(live) = live {
-          self.walk_branch(live);
-        }
-        return;
+      let keep_test = self.catching || self.an.expr_effects(&if_stmt.test, self.removal_cx());
+      self
+        .rewrites
+        .folded_ifs
+        .insert(if_stmt.node_id(), FoldedIf { keep_consequent: test, keep_test });
+      if keep_test {
+        self.walk_expr(&if_stmt.test, &PathTree::default());
+      } else {
+        self.exclude_expr(&if_stmt.test);
       }
+      let (live, dead) = if test {
+        (Some(&if_stmt.consequent), if_stmt.alternate.as_ref())
+      } else {
+        (if_stmt.alternate.as_ref(), Some(&if_stmt.consequent))
+      };
+      if let Some(dead) = dead {
+        self.exclude_dead_stmt(dead);
+      }
+      if let Some(live) = live {
+        self.walk_branch(live);
+      }
+      return;
     }
     self.walk_expr(&if_stmt.test, &PathTree::default());
     self.walk_branch(&if_stmt.consequent);
@@ -1245,4 +1282,8 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
       arg => self.walk_expr(arg, &PathTree::default()),
     }
   }
+}
+
+fn is_var_stmt(stmt: &Statement) -> bool {
+  matches!(stmt, Statement::VariableDeclaration(decl) if decl.kind == VariableDeclarationKind::Var)
 }

@@ -26,14 +26,21 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     stmts.retain_mut(|stmt| {
       let node_id = stmt.node_id();
       if node_id != NodeId::DUMMY && rewrites.removed_stmts.contains(&node_id) {
-        return false;
+        return match self.hoisted_var_declaration(node_id, rewrites) {
+          Some(declaration) => {
+            *stmt = declaration;
+            true
+          }
+          None => false,
+        };
       }
       !self.fold_if_statement(stmt, rewrites)
     });
   }
 
   /// Replace a folded `if` statement with its live branch. Returns `true` when nothing is left,
-  /// and then `stmt` is an empty statement.
+  /// and then `stmt` is an empty statement. The `var` bindings of the dead branch in
+  /// `TreeShakingRewrites::hoisted_vars` stay as a declaration in the place of the dead branch.
   pub(super) fn fold_if_statement(
     &self,
     stmt: &mut Statement<'ast>,
@@ -50,11 +57,21 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       let Some(folded) = rewrites.folded_ifs.get(&node_id).copied() else {
         return false;
       };
+      let dead =
+        if folded.keep_consequent { if_stmt.alternate.as_ref() } else { Some(&if_stmt.consequent) };
+      // With `keep_test`, the `if` statement stays, and the finalizer can fold it again. Then the
+      // dead branch is the statement that the first fold put in its place, which has no node id.
+      if folded.keep_test && dead.is_some_and(|dead| dead.node_id() == NodeId::DUMMY) {
+        return false;
+      }
+      let declaration =
+        dead.and_then(|dead| self.hoisted_var_declaration(dead.node_id(), rewrites));
       if folded.keep_test {
         if folded.keep_consequent {
-          if_stmt.alternate = None;
+          if_stmt.alternate = declaration;
         } else {
-          if_stmt.consequent = Statement::new_empty_statement(SPAN, self);
+          if_stmt.consequent =
+            declaration.unwrap_or_else(|| Statement::new_empty_statement(SPAN, self));
         }
         return false;
       }
@@ -63,14 +80,69 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       } else {
         if_stmt.alternate.take()
       };
-      match live {
-        Some(live) => *stmt = live,
-        None => {
+      match (live, declaration) {
+        (Some(live), None) => *stmt = live,
+        (None, None) => {
           *stmt = Statement::new_empty_statement(SPAN, self);
           return true;
         }
+        (None, Some(declaration)) => {
+          *stmt = declaration;
+          return false;
+        }
+        (Some(live), Some(declaration)) => {
+          // The live branch stays a statement of its own, so a `let` in it cannot clash with
+          // the `var`. A function declaration in a branch is in a block of its own (Annex B).
+          let live = if matches!(live, Statement::FunctionDeclaration(_)) {
+            Statement::new_block_statement(SPAN, allocator::Vec::from_array_in([live], self), self)
+          } else {
+            live
+          };
+          *stmt = Statement::new_block_statement(
+            SPAN,
+            allocator::Vec::from_array_in([declaration, live], self),
+            self,
+          );
+          return false;
+        }
       }
     }
+  }
+
+  /// `var a, b;` for the bindings in `TreeShakingRewrites::hoisted_vars` of the removed
+  /// statement `node_id`. The bindings keep their symbols, so the finalizer renames them.
+  fn hoisted_var_declaration(
+    &self,
+    node_id: NodeId,
+    rewrites: &TreeShakingRewrites,
+  ) -> Option<Statement<'ast>> {
+    if node_id == NodeId::DUMMY {
+      return None;
+    }
+    let symbols = rewrites.hoisted_vars.get(&node_id)?;
+    let scoping = self.scope.scoping();
+    let declarators = symbols.iter().map(|&symbol_id| {
+      ast::VariableDeclarator::new(
+        SPAN,
+        ast::BindingPattern::new_binding_identifier_with_symbol_id(
+          SPAN,
+          ast::Str::from_str_in(scoping.symbol_name(symbol_id), self),
+          symbol_id,
+          self,
+        ),
+        None,
+        None,
+        false,
+        self,
+      )
+    });
+    Some(Statement::new_variable_declaration(
+      SPAN,
+      ast::VariableDeclarationKind::Var,
+      allocator::Vec::from_iter_in(declarators, self),
+      false,
+      self,
+    ))
   }
 
   pub(super) fn apply_tree_shaking_expr_rewrites(

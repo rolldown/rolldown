@@ -277,8 +277,13 @@ top-level statement, and whether the code is in a function body.
   The cache key of a construction holds the class of `this`. `class_opaque` makes a class
   escape when its static code reads `this` or `super`, it has an `accessor` property, or a class
   expression refers to its own name.
-- **Control flow** (G12, G13). An optional read or call of a nullish value has no effect. The
-  statements after a jump that always runs never run (`always_jumps`). `for_in_effects` lets a
+- **Control flow** (G12, G13, S1). An optional read or call of a nullish value has no effect.
+  The statements after a jump that always runs never run (`always_jumps`). The walker excludes
+  such a statement and the dead branch of a folded `if` with `exclude_dead_stmt`, also when it
+  declares a `var`. `collect::var_bindings` lists the `var` bindings of the statement, and
+  `is_var_kept` keeps a binding that is in `used_locals` or reassigned, a binding of the module
+  scope, and a binding with a redeclaration. The kept bindings go into
+  `TreeShakingRewrites::hoisted_vars`, keyed by the excluded statement. `for_in_effects` lets a
   `for...in` over a known object with a fresh `let` or `const` binding (`is_fresh_binding`) go
   when its body does. `for_of_effects` does the same for a `for...of` loop over a value that
   `iterate_effects` accepts, when the array keeps a known shape (`is_array_shape_known`).
@@ -394,6 +399,20 @@ statement indexes of the program body are not affected. A removed argument that 
 one becomes `void 0`, so the other arguments keep their positions. Synthetic nodes have
 `NodeId::DUMMY` and never match an edit.
 
+A dead statement with `hoisted_vars` becomes `var a, b;` (`hoisted_var_declaration`). The
+bindings keep their symbols, so `visit_binding_identifier` renames them. `fold_if_statement` puts
+the declaration in the place of the dead branch:
+
+- With `keep_test`, the declaration is the new alternate or consequent.
+- With no live branch, the declaration replaces the `if` statement.
+- With a live branch, a new block holds the declaration and the live branch. The live branch
+  stays a statement of its own, so a `let` in it cannot clash with the `var`. A function
+  declaration as the live branch gets a block of its own (Annex B).
+
+With `keep_test`, the `if` statement stays, and the finalizer can fold it two times
+(`visit_statements`, then `visit_statement`). So a dead branch with `NodeId::DUMMY` means that the
+fold is done.
+
 ## Invariants
 
 - **A `false` from the effect checker visited every write.** It applied the deopt of each write
@@ -420,6 +439,9 @@ one becomes `void 0`, so the other arguments keep their positions. Synthetic nod
 - **A method call keeps the receiver whole** when the callee reads `this` or `super`, or is not
   known. `collect::function_uses_this` also looks into arrow functions and classes in the
   function, because `extends` and computed keys read the outer `this`.
+- **A removed statement keeps the `var` bindings that included code can use.** Included code
+  reads or writes a local binding only through `use_ident`, which adds it to `used_locals` or
+  marks it reassigned. Both are fact changes, so in the last pass `is_var_kept` sees each use.
 - **A written property stays.** A write adds the demand `prefixed(key, empty)` on its object, so
   a setter or a getter-only property at the key stays.
 - **A key name is the name that JavaScript gives.** oxc's `static_name` formats a number with

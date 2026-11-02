@@ -1,4 +1,4 @@
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Sub-statement edits that advanced tree shaking decided in the link stage. The module finalizer
@@ -18,6 +18,12 @@ pub struct TreeShakingRewrites {
   pub folded_ifs: FxHashMap<NodeId, FoldedIf>,
   /// Expressions to replace.
   pub folded_exprs: FxHashMap<NodeId, FoldedExpr>,
+  /// The `var` bindings that a removed statement declares and that included code can use, keyed
+  /// by the removed statement: the dead branch of a folded `if` statement, or a statement after
+  /// a jump. The statement never runs, but its `var` declarations still declare bindings of the
+  /// function or the module. So the finalizer puts `var a, b;` without initializers in place of
+  /// the statement.
+  pub hoisted_vars: FxHashMap<NodeId, Vec<SymbolId>>,
 }
 
 impl TreeShakingRewrites {
@@ -27,6 +33,7 @@ impl TreeShakingRewrites {
       && self.removed_args.is_empty()
       && self.folded_ifs.is_empty()
       && self.folded_exprs.is_empty()
+      && self.hoisted_vars.is_empty()
   }
 
   pub fn merge(&mut self, other: Self) {
@@ -35,6 +42,7 @@ impl TreeShakingRewrites {
     self.removed_args.extend(other.removed_args);
     self.folded_ifs.extend(other.folded_ifs);
     self.folded_exprs.extend(other.folded_exprs);
+    self.hoisted_vars.extend(other.hoisted_vars);
   }
 }
 

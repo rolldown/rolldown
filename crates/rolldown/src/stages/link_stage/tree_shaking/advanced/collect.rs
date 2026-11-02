@@ -276,6 +276,44 @@ pub fn contains_var_decl(stmt: &Statement) -> bool {
   finder.found
 }
 
+/// The bindings that the `var` declarations of the current function in `stmt` declare, in
+/// source order and without duplicates. Like `contains_var_decl`, it does not look into nested
+/// functions or classes.
+pub fn var_bindings(stmt: &Statement) -> Vec<SymbolId> {
+  let mut collector = VarBindings::default();
+  collector.visit_statement(stmt);
+  collector.symbols
+}
+
+#[derive(Default)]
+struct VarBindings {
+  symbols: Vec<SymbolId>,
+}
+
+impl<'v> VisitJs<'v> for VarBindings {
+  fn enter_node(&mut self, kind: AstKind<'v>) {
+    if let AstKind::VariableDeclaration(decl) = kind
+      && decl.kind == VariableDeclarationKind::Var
+    {
+      for declarator in &decl.declarations {
+        for id in declarator.id.get_binding_identifiers() {
+          if let Some(symbol_id) = id.symbol_id.get()
+            && !self.symbols.contains(&symbol_id)
+          {
+            self.symbols.push(symbol_id);
+          }
+        }
+      }
+    }
+  }
+
+  fn visit_function(&mut self, _it: &Function<'v>, _flags: ScopeFlags) {}
+
+  fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'v>) {}
+
+  fn visit_class(&mut self, _it: &Class<'v>) {}
+}
+
 /// Whether `try_stmt` can discard a throw of its block: it has a `catch` clause, or its `finally`
 /// block has a `return`, a `break`, or a `continue`. Its block is a catching `try` block. The code
 /// that runs after such a block sees whether the block throws, also when code that oxc treats as

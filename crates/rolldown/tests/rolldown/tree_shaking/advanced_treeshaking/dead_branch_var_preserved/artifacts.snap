@@ -1,0 +1,76 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+function readAfter() {
+	var value;
+	return value;
+}
+log(`LIVE_read_${readAfter()}`);
+function writeAfter() {
+	return "LIVE_write";
+}
+log(writeAfter());
+function withAlternate() {
+	var both;
+	log("LIVE_alternate");
+	return both;
+}
+log(`LIVE_alternate_${withAlternate()}`);
+function on() {
+	log("LIVE_test_effect");
+	return true;
+}
+function keepTest() {
+	if (on()) log("LIVE_consequent");
+	else var alternate;
+	return alternate;
+}
+log(`LIVE_keep_test_${keepTest()}`);
+function chain() {
+	var first;
+	var last;
+	log("LIVE_chain");
+	return `${first}_${last}`;
+}
+log(`LIVE_chain_${chain()}`);
+function loop() {
+	var i;
+	return i;
+}
+log(`LIVE_loop_${loop()}`);
+function parameter(a) {
+	var a;
+	return a;
+}
+log(parameter("LIVE_parameter"));
+function catchParameter() {
+	try {
+		throw new Error("caught");
+	} catch (e) {
+		var e;
+	}
+	return e;
+}
+log(`LIVE_catch_${catchParameter()}`);
+function afterReturn() {
+	return read();
+	function read() {
+		return late;
+	}
+	var late;
+}
+log(`LIVE_after_return_${afterReturn()}`);
+var topLevel;
+log(`LIVE_top_${topLevel}`);
+const done = true;
+export { done };
+
+```

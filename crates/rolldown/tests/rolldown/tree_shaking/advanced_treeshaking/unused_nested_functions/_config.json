@@ -1,0 +1,8 @@
+{
+  "_comment": "A nested function declaration goes when included code never reads or writes its binding. The cases cover the codemirror shape of rolldown#8195 (only a callback that the callee never calls calls the function, and only the function refers to an import), a function that only a dead branch calls in a function body, in a block, and in a `switch` case, two functions that only call each other, and async and generator functions.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

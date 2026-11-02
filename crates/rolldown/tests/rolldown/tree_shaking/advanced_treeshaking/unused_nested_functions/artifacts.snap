@@ -1,0 +1,26 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lifecycle.js
+function onMount(callback) {
+	globalThis.mounted = true;
+}
+// main.js
+const component = () => {
+	onMount();
+	return "component";
+};
+function render(key) {
+	return "render";
+}
+function chain() {
+	return "chain";
+}
+export { chain, component, render };
+
+```

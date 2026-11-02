@@ -299,6 +299,7 @@ The gaps of the svelte output-size check (sveltejs/vite-plugin-svelte#1143, 2026
 | S1  | A dead branch of a folded `if` statement, and a statement after a jump that always runs, go also when they declare a `var`. The walker does not walk them, so a write in them does not make a binding unknown (W2). A `var` binding that they declare stays as `var a, b;` without initializers when included code reads or writes it, when it is in the module scope, or when it has another declaration.                                 |
 | S2  | A read in a function of a module in an import cycle has a value when no top-level statement of the cycle can call the function before the initialization (principle 8). So svelte's `hydrating` and mode flags fold in the modules that are in a cycle with their owner or that are in a cycle themselves.                                                                                                                                 |
 | S3  | The walker walks the body of each method, getter, setter, and constructor of a class like the body of a function that unknown code calls. So a dead branch in a method goes, a write in that branch does not make a binding unknown (W2), and an object that only a method reads keeps only the properties that it reads. The other parts of a class still escape. With S2, the methods of svelte's `BranchManager` lose `if (hydrating)`. |
+| S4  | A nested function declaration goes when included code never reads or writes its binding, the binding has no other declaration, and the code is strict. The walker does not walk the body of such a function, so the references in it do not include their bindings. So in the codemirror case of rolldown#8195, the function that creates the editor goes, and the `@codemirror` modules that only it refers to go too.                    |
 
 ## `treeshake.propertyReadSideEffects`
 
@@ -353,6 +354,14 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 - A nested `var` declaration in code that runs stays, also when no included code reads its
   bindings. In sloppy mode, a `var` that redeclares a parameter writes the parameter, and the
   `arguments` object can read it. A `var` declaration in code that never runs goes (S1).
+- A nested function declaration stays in sloppy code, and when its binding has another
+  declaration (S4). In sloppy code, a function declaration in a block also writes a `var` binding
+  of the enclosing function (Annex B), and the scopes do not show that binding. The analysis
+  walks sloppy code only in a `.cjs` or `.cts` module with no exports that
+  `experimental.onDemandWrapping.commonjs` does not wrap. There, the walker still removes a block
+  with such a declaration as a statement with no effect, so a read of the binding after the block
+  throws. This is a bug. An ESM output breaks such a read also with the option off, because the
+  output is strict code.
 - An object literal that the walker visits escapes when one of its methods reads `this`. So a
   spread of an included object with such a method stays.
 - For both option values, two oxc passes assume that no read runs in the temporal dead zone: the

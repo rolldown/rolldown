@@ -155,14 +155,15 @@ top-level statement, and whether the code is in a function body.
   with a demand. It records reads, writes, calls, and escapes as facts. It removes object
   properties that are not demanded and have no effect, arguments for unused parameters, nested
   statements with no effect, nested `let` and `const` declarations that no included code uses
-  (`is_decl_unused`), and the dead parts of `if`, `?:`, `&&`, `||`, and `??`. `fold_bool` folds a
-  comparison, a `!`, or `'k' in ns` with a known boolean value and no effects to the boolean, also
-  in a value position. Each removal goes into `excluded` (for the reference filter) and into
-  `rewrites` (for the finalizer). `walk_class` makes each method, getter, setter, and constructor
-  of a class escape, and then walks its body with `walk_function` (S3). So `arg_join` and
-  `return_demand` treat it like a function that unknown code calls. `EscapeVisitor` visits the
-  other parts of a class: decorators, parameter decorators, computed keys, `extends`, fields,
-  static blocks, and `accessor` properties.
+  (`is_decl_unused`), nested function declarations in strict code that no included code uses
+  (`is_fn_decl_unused`, S4), and the dead parts of `if`, `?:`, `&&`, `||`, and `??`. `fold_bool`
+  folds a comparison, a `!`, or `'k' in ns` with a known boolean value and no effects to the
+  boolean, also in a value position. Each removal goes into `excluded` (for the reference
+  filter) and into `rewrites` (for the finalizer). `walk_class` makes each method, getter,
+  setter, and constructor of a class escape, and then walks its body with `walk_function` (S3).
+  So `arg_join` and `return_demand` treat it like a function that unknown code calls.
+  `EscapeVisitor` visits the other parts of a class: decorators, parameter decorators, computed
+  keys, `extends`, fields, static blocks, and `accessor` properties.
 
 ## What the analysis models
 
@@ -463,6 +464,8 @@ fold is done.
 - **A removed statement keeps the `var` bindings that included code can use.** Included code
   reads or writes a local binding only through `use_ident`, which adds it to `used_locals` or
   marks it reassigned. Both are fact changes, so in the last pass `is_var_kept` sees each use.
+  `is_decl_unused` and `is_fn_decl_unused` read the same facts. The facts only grow, so such a
+  removal can only stop in a later pass, never start, as the reference filter needs.
 - **A written property stays.** A write adds the demand `prefixed(key, empty)` on its object, so
   a setter or a getter-only property at the key stays.
 - **A key name is the name that JavaScript gives.** oxc's `static_name` formats a number with
@@ -480,10 +483,11 @@ fold is done.
   comparison (N1–N12), each group of the third comparison (R1–R16, O2), and each rule for the
   cases of the treeshake-test repository has a removal fixture and a `_preserved` fixture, for
   example `arrays` and `arrays_preserved`, or `closures_before_init` and
-  `closures_before_init_preserved`. Principle 13 has three pairs: `try_catch` for catching `try`
-  blocks, `try_catch_callbacks` for the arguments that such a block can call, and
-  `try_catch_deoptimization_false` for the option. A `_preserved` fixture checks the exact log of
-  its `LIVE_` markers.
+  `closures_before_init_preserved`. Each svelte gap (S1–S4) has a pair too, for example
+  `unused_nested_functions` and `unused_nested_functions_preserved`. Principle 13 has three
+  pairs: `try_catch` for catching `try` blocks, `try_catch_callbacks` for the arguments that such
+  a block can call, and `try_catch_deoptimization_false` for the option. A `_preserved` fixture
+  checks the exact log of its `LIVE_` markers.
 - A marker of a removal fixture must be in code that the option-off build keeps, so that the
   fixture checks the analysis. The DCE of the scan stage already removes some code, for example
   a call of a function that only returns its argument.
@@ -495,7 +499,7 @@ fold is done.
 - Soundness: set the default to `unwrap_or(true)` in `is_advanced_treeshaking_enabled`, run
   `INSTA_FORCE_PASS=1 INSTA_UPDATE=no cargo test -p rolldown --test integration --no-fail-fast -- --skip test262`,
   and set the default back to `false`. Every runtime test of every fixture must pass. Result on
-  2026-10-23, after round 4: 2280 passed, 0 failed, 68 ignored.
+  2026-11-03, after the svelte gaps (S1–S4): 2376 passed, 0 failed, 68 ignored.
 - The rollup comparison: the 177 cases of the RFC supplement, the 265 cases of the further
   comparison, and the 215 cases of the third comparison, against `rollup@4.64.0` and the saved
   verdicts of `rollup@4.62.4`. Result on 2026-10-23: 0 gaps, and 0 gaps with `minify: true`, in
@@ -503,7 +507,8 @@ fold is done.
   differences in 4 control cases, and the build before the further comparison has the same 9. The
   215 cases have 20 runtime differences in 14 cases. In 11 cases, only the rollup output differs.
   In 3 TDZ cases, every rolldown build differs, also with the option off (see the TDZ item in
-  "Known limitations" of design.md).
+  "Known limitations" of design.md). On 2026-11-03, after the svelte gaps (S1–S4), the three
+  suites give the same result: 0 gaps and the same runtime differences.
 
 ## Related
 

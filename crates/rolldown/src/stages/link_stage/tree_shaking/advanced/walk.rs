@@ -5,7 +5,7 @@ use oxc::{
       Argument, ArrayExpression, ArrayExpressionElement, AssignmentExpression, AssignmentOperator,
       AssignmentTarget, BinaryExpression, BinaryOperator, BindingPattern, CallExpression,
       ChainElement, Class, ClassElement, ConditionalExpression, Declaration,
-      ExportDefaultDeclarationKind, Expression, ForOfStatement, ForStatementLeft,
+      ExportDefaultDeclarationKind, Expression, ForOfStatement, ForStatementLeft, Function,
       IdentifierReference, IfStatement, LogicalExpression, LogicalOperator, MemberExpression,
       ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyKind, SimpleAssignmentTarget,
       Statement, UnaryOperator, VariableDeclaration, VariableDeclarationKind,
@@ -681,7 +681,7 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
   }
 
   /// Walk a nested statement list, and remove the statements that do nothing. `return`, jumps,
-  /// and declarations other than unused `let` and `const` declarations always stay. After a
+  /// and declarations other than unused `let`, `const`, and function declarations always stay. After a
   /// statement that always jumps, the statements other than function, class, `let`, `const`, and
   /// `using` declarations never run, so they go. A `var` binding that they declare stays when
   /// included code can use it (see `exclude_dead_stmt`).
@@ -700,6 +700,7 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
           !collect::contains_var_decl(stmt)
         }
         Statement::VariableDeclaration(decl) => self.is_decl_unused(decl),
+        Statement::FunctionDeclaration(func) => self.is_fn_decl_unused(func),
         _ => false,
       };
       if removable && !self.catching && !self.an.stmt_effects(stmt, self.removal_cx()) {
@@ -729,6 +730,28 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
           })
         })
       })
+  }
+
+  /// Whether the nested function declaration `func` can go: included code never reads or writes
+  /// its binding, and the binding has no other declaration. The walk does not visit the body of
+  /// a removed function, so the references in it do not include their bindings. Only strict code
+  /// counts: in sloppy code, a function declaration in a block also writes a `var` binding of the
+  /// enclosing function (Annex B), and the scopes do not show it. See
+  /// internal-docs/advanced-tree-shaking/design.md (S4).
+  fn is_fn_decl_unused(&self, func: &Function<'a>) -> bool {
+    let Some(symbol_id) = func.id.as_ref().and_then(|id| id.symbol_id.get()) else {
+      return false;
+    };
+    let Some(facts) = self.an.env.module(self.module) else {
+      return false;
+    };
+    let scoping = facts.scopes.scoping();
+    let key = (self.module, symbol_id);
+    scoping.scope_flags(scoping.symbol_scope_id(symbol_id)).is_strict_mode()
+      && scoping.symbol_redeclarations(symbol_id).is_empty()
+      && !self.an.env.symbols.is_declared_in_root_scope(SymbolRef::from(key))
+      && !self.an.state.used_locals.contains(&key)
+      && !self.an.state.is_reassigned(SymbolRef::from(key))
   }
 
   /// Whether `stmt`, as the walk keeps it, ends with a jump on each path. A labeled statement

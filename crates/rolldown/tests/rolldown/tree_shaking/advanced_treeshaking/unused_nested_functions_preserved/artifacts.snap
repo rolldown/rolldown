@@ -1,0 +1,83 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## EVAL
+
+```text
+[EVAL] Use of direct `eval` function is strongly discouraged as it poses security risks and may cause issues with minification.
+   ╭─[ eval.js:5:10 ]
+   │
+ 5 │   return eval('helper()');
+   │          ──┬─  
+   │            ╰─── Use of direct `eval` here.
+   │ 
+   │ Help: Consider using indirect eval. For more information, check the documentation: https://rolldown.rs/guide/troubleshooting#avoiding-direct-eval
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// eval.js
+function viaEval() {
+	function helper() {
+		return "LIVE_eval";
+	}
+	return eval("helper()");
+}
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+function hoisted() {
+	return helper();
+	function helper() {
+		return "LIVE_hoisted";
+	}
+}
+log(hoisted());
+function writeOnly() {
+	function target() {}
+	return target = "LIVE_write_only";
+}
+log(writeOnly());
+function fromField() {
+	function helper() {
+		return "LIVE_field";
+	}
+	class Holder {
+		value = helper();
+	}
+	return new Holder().value;
+}
+log(fromField());
+function fromClosure() {
+	function helper() {
+		return "LIVE_closure";
+	}
+	return () => helper();
+}
+log(fromClosure()());
+function fromTypeof() {
+	function helper() {}
+	return `LIVE_typeof_${typeof helper}`;
+}
+log(fromTypeof());
+function fromSwitch(key) {
+	switch (key) {
+		case 0: function helper() {
+			return "LIVE_switch";
+		}
+		case 1: return helper();
+	}
+}
+log(fromSwitch(1));
+log(viaEval());
+const done = true;
+export { done };
+
+```

@@ -1,0 +1,8 @@
+{
+  "_comment": "Reads in a function of a module that is in an import cycle fold when no top-level statement of the cycle can call the function before the read binding is initialized. The cases cover svelte's hydration flag, a mode flag of a module outside the cycle, a closure that a statement creates, and a call by the own module after the declaration.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -92,6 +92,17 @@ The machinery is in [implementation.md](./implementation.md).
    class declaration in a function has its class at a read after the declaration. At the top
    level, a statement that only creates functions reaches nothing by itself. The first statement
    that refers to one of its bindings decides, as for a hoisted function.
+   In an import cycle, the order of two modules is not known. But a module outside the cycle
+   that imports it runs after the whole cycle, so a hoisted or held function of a cycle module
+   runs before the cycle finished only through a top-level statement of the cycle that refers to
+   it. The reference can go through the functions of other modules of the cycle, or through a
+   namespace object, which reaches each export. A read in such a function is safe when each such
+   statement runs after the initialization: a statement of the owner after the declaration, or a
+   statement of a module that runs after the owner, when the owner is outside the cycle. A
+   function that a statement creates exists only after the statement ran, so a read in it is
+   safe when the owner is outside the cycle and runs first. A cycle with a module that the
+   analysis does not cover, or with a direct `eval`, has no such reads: other code can call a
+   function of the cycle.
 9. **Widening.** The RFC leaves the widening policy to rolldown. The current settings: a path
    deeper than 8 keys becomes `whole`. A stored demand keeps at most 4096 nodes on each level
    below its top level: the keys of a node share the budget of the node, and a key with more keys
@@ -286,6 +297,7 @@ The gaps of the svelte output-size check (sveltejs/vite-plugin-svelte#1143, 2026
 | Gap | Mechanism                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | S1  | A dead branch of a folded `if` statement, and a statement after a jump that always runs, go also when they declare a `var`. The walker does not walk them, so a write in them does not make a binding unknown (W2). A `var` binding that they declare stays as `var a, b;` without initializers when included code reads or writes it, when it is in the module scope, or when it has another declaration. |
+| S2  | A read in a function of a module in an import cycle has a value when no top-level statement of the cycle can call the function before the initialization (principle 8). So svelte's `hydrating` and mode flags fold in the modules that are in a cycle with their owner or that are in a cycle themselves.                                                                                                 |
 
 ## `treeshake.propertyReadSideEffects`
 

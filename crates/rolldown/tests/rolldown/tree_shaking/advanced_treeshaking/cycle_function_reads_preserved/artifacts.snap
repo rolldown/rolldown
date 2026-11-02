@@ -1,0 +1,58 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// log.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+// b1.js
+log(check1());
+// a1.js
+var mode1 = "on";
+function check1() {
+	return mode1 === "on" ? "NEVER_on" : "LIVE_namespace_early";
+}
+// b2.js
+const read2 = () => mode2 === "on" ? "NEVER_on" : "LIVE_holder_early";
+log(read2());
+// a2.js
+var mode2 = "on";
+// m3.js
+log(f3());
+// o3.js
+var x3 = "set";
+// r3.js
+function f3() {
+	return x3 === "set" ? "NEVER_set" : "LIVE_cycle_before_owner";
+}
+// a4.js
+log(check4());
+var mode4 = "on";
+function check4() {
+	return mode4 === "on" ? "NEVER_on" : "LIVE_own_early";
+}
+// b5.js
+function run5() {
+	return check5();
+}
+log(run5());
+// a5.js
+var mode5 = "on";
+function check5() {
+	return mode5 === "on" ? "NEVER_on" : "LIVE_chain_early";
+}
+// self6.js
+log(check6());
+var mode6 = "on";
+function check6() {
+	return mode6 === "on" ? "NEVER_on" : "LIVE_self_early";
+}
+// main.js
+const done = true;
+export { done };
+
+```

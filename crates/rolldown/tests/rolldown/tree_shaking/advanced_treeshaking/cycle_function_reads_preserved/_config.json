@@ -1,0 +1,8 @@
+{
+  "_comment": "Reads in a function of a module that is in an import cycle stay when a top-level statement of the cycle can call the function before the read binding is initialized. The cases cover a call through a namespace object, a closure that a binding holds, an owner outside the cycle that runs after the caller, a call before the declaration in the own module, a chain of calls across modules, and a module that imports itself.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -12,7 +12,7 @@ statement infos, and the module finalizer applies the AST edits.
 | File                                         | Contents                                                                                                                                                                                                             |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `advanced/mod.rs`                            | `AdvancedTreeShaking`: candidates, walked statements, passes, gated writes, the reference filter, and the output                                                                                                     |
-| `advanced/env.rs`                            | `Env` (the inputs and the option flags) and `ModuleFacts` (declarations, hoisted functions, holders, first reach, cycles), init safety, namespaces, the oxc context                                                  |
+| `advanced/env.rs`                            | `Env` (the inputs, the option flags, and the cycle reaches) and `ModuleFacts` (declarations, hoisted functions, holders, first reach, cycles), init safety, namespaces, the oxc context                              |
 | `advanced/facts.rs`                          | `State` (the facts and the per-pass caches), `PathTree`, `BindingFacts`, `EntityFacts`, call records (`CallArgs`), parameters, locals, and the summaries of the depth retry                                          |
 | `advanced/value.rs`                          | The value evaluator: `Value`, `Lit`, `ObjValue`, `ArrValue`, `FnValue`, `ClassValue`, `RegExpValue`, operators, slots, prototypes, parameter values, local values, return values, and the depth retry                |
 | `advanced/effects.rs`                        | The effect checker (`Cx`, calls, `new`, reads, writes, `delete`) and the write deopts                                                                                                                                |
@@ -24,7 +24,7 @@ statement infos, and the module finalizer applies the AST edits.
 | `module_finalizers/tree_shaking_rewrites.rs` | The finalizer edits                                                                                                                                                                                                  |
 | `tree_shaking/include_statements.rs`         | The hooks, `run_advanced_passes`, and `apply_advanced_tree_shaking`                                                                                                                                                  |
 | `tree_shaking/dynamic_entries.rs`            | An `import()` in an excluded part does not keep its dynamic entry alive. `collect_dead_dynamic_records` for entries in cycles                                                                                        |
-| `refine_stmt_side_effects.rs`                | `ImportCycles::is_in_cycle`                                                                                                                                                                                          |
+| `refine_stmt_side_effects.rs`                | `ImportCycles`: `is_in_cycle`, `same_cycle`, and `component`                                                                                                                                                         |
 
 ## Option plumbing
 
@@ -65,6 +65,23 @@ every `try` statement when it is off, and `is_arg_caught` returns false.
   `is_init_safe` uses it for a read in a function of a hoisted declaration or of a holder
   declaration.
 - `in_cycle`: the module is in a static-import cycle (a self-import counts).
+- `cycle_reaches_known`: the analysis covers each module of the cycle and none of them has a
+  direct `eval`. Then `Env::cycle_first_reached` has the entries of the cycle.
+
+`Env::cycle_first_reached` (`compute_cycle_reaches`, `compute_cycle_first_reached`) gives, for
+each top-level function and holder binding of a module in such a cycle, the first top-level
+statement of each module of the cycle that refers to it. `CycleRefs` resolves a reference to its
+canonical binding, so the reach crosses modules. A reference to a namespace object reaches each
+binding in `resolved_exports` of its module. The references in the code of each function are
+collected one time and reused for each module of the cycle.
+
+`is_init_safe` uses the cycle reaches for a read in a hoisted or held function of a module in a
+cycle (`is_cycle_reached_after`). A statement of the owner must come after the declaration. A
+statement of another module needs an owner outside the cycle with a lower `exec_order` than that
+module. A function that no statement of the cycle reaches runs after the cycle finished, so the
+owner must be in the same cycle or run before the reader. For another module, a function that a
+statement creates needs only an owner outside the cycle that runs first
+(`is_other_module_init_safe`, which `is_foreign_init_safe` also uses).
 
 `Env` also holds `property_reads_always` and `gated_writes`: with
 `propertyWriteSideEffects: false`, the statements of analyzed modules that the engine includes

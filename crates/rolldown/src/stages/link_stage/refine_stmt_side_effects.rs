@@ -49,6 +49,12 @@ impl ImportCycles {
     })[module]
   }
 
+  /// The representative module of the static-import cycle of `module`. Two modules are in the
+  /// same cycle when they have the same representative.
+  pub(super) fn component(&self, modules: &IndexModules, module: ModuleIdx) -> ModuleIdx {
+    self.components(modules)[module]
+  }
+
   fn components(&self, modules: &IndexModules) -> &IndexVec<ModuleIdx, ModuleIdx> {
     self.components.get_or_init(|| {
       let mut graph = DiGraph::<(), ()>::with_capacity(modules.len(), 0);

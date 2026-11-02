@@ -7,7 +7,7 @@ use oxc::{
     },
   },
   ast_visit::VisitJs,
-  semantic::{ReferenceId, SymbolId},
+  semantic::{ReferenceId, ScopeFlags, SymbolId},
 };
 use oxc_ecmascript::{
   GlobalContext,
@@ -20,12 +20,13 @@ use rolldown_common::{
   SymbolRefDb, WrapKind, bundler_options::PropertyReadSideEffects as ReadOption,
   side_effects::DeterminedSideEffects,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::collect;
 use crate::{
-  stages::link_stage::refine_stmt_side_effects::ImportCycles, type_alias::IndexStmtInfos,
-  types::linking_metadata::LinkingMetadataVec,
+  stages::link_stage::refine_stmt_side_effects::ImportCycles,
+  type_alias::IndexStmtInfos,
+  types::linking_metadata::{LinkingMetadata, LinkingMetadataVec},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +83,9 @@ pub struct ModuleFacts<'a> {
   pub fn_first_reached: FxHashMap<SymbolId, StmtInfoIdx>,
   /// The module is in a static-import cycle, which includes a cycle with itself.
   pub in_cycle: bool,
+  /// `Env::cycle_first_reached` has the entries of the cycle of the module: the analysis covers
+  /// each module of the cycle, and none of them has a direct `eval`.
+  pub cycle_reaches_known: bool,
 }
 
 impl<'a> ModuleFacts<'a> {
@@ -116,6 +120,10 @@ pub struct Env<'a> {
   pub(in crate::stages::link_stage) import_cycles: &'a ImportCycles,
   /// `None` for modules that the analysis does not cover.
   pub facts: IndexVec<ModuleIdx, Option<ModuleFacts<'a>>>,
+  /// For each top-level function and holder binding of a module in an import cycle, the first
+  /// top-level statement of each module of the cycle that can call it. Only for a cycle whose
+  /// modules have `cycle_reaches_known`. See `compute_cycle_first_reached`.
+  pub cycle_first_reached: FxHashMap<SymbolRef, Vec<(ModuleIdx, StmtInfoIdx)>>,
 }
 
 impl<'a> Env<'a> {
@@ -131,7 +139,7 @@ impl<'a> Env<'a> {
     import_cycles: &'a ImportCycles,
     runtime_idx: ModuleIdx,
   ) -> Self {
-    let facts: IndexVec<ModuleIdx, Option<ModuleFacts<'a>>> = modules
+    let mut facts: IndexVec<ModuleIdx, Option<ModuleFacts<'a>>> = modules
       .iter()
       .map(|module| {
         let module = module.as_normal()?;
@@ -158,6 +166,8 @@ impl<'a> Env<'a> {
         Some(build_module_facts(module, program, scopes, in_cycle))
       })
       .collect();
+    let cycle_first_reached =
+      compute_cycle_reaches(modules, symbols, metas, import_cycles, &mut facts);
     let property_reads_always =
       matches!(options.treeshake.property_read_side_effects(), ReadOption::Always);
     let mut gated_writes = Vec::new();
@@ -186,6 +196,7 @@ impl<'a> Env<'a> {
       gated_writes,
       import_cycles,
       facts,
+      cycle_first_reached,
     }
   }
 
@@ -264,42 +275,114 @@ impl<'a> Env<'a> {
       // function exists from the start, so only a statement that reaches it, or a module in
       // the same cycle, can call it before the declaration ran. A function that a binding holds
       // runs only through the binding, so the same rule applies to it.
-      let reached_after =
-        |symbol_id| owner.fn_first_reached.get(symbol_id).is_none_or(|first| *first > decl.stmt);
+      let reached_after = |symbol_id: &SymbolId| {
+        if owner.in_cycle {
+          let function = SymbolRef::from((binding.owner, *symbol_id));
+          self.is_cycle_reached_after(owner, function, owner.idx, true, Some(decl.stmt))
+        } else {
+          owner.fn_first_reached.get(symbol_id).is_none_or(|first| *first > decl.stmt)
+        }
+      };
       return match owner.hoisted_fns.get(&site.stmt) {
-        Some(function) => !owner.in_cycle && reached_after(function),
+        Some(function) => reached_after(function),
         None => {
           site.stmt > decl.stmt
             || owner
               .holders
               .get(&site.stmt)
-              .is_some_and(|holders| !owner.in_cycle && holders.iter().all(reached_after))
+              .is_some_and(|holders| holders.iter().all(reached_after))
         }
       };
     }
-    // Another module reads it. The owner must finish before the reader starts. Then a function
-    // of the reader can run early only if the reader is in a cycle.
     let Some(reader) = self.module(site.module) else {
       return false;
     };
-    owner.module.exec_order < reader.module.exec_order
-      && !self.import_cycles.same_cycle(self.modules, site.module, binding.owner)
-      && (!site.in_function || !reader.in_cycle)
+    self.is_other_module_init_safe(site, reader, binding.owner, Some(decl.stmt))
   }
 
   /// Whether every binding of `owner`, a module that the analysis does not cover, is
   /// initialized when code at `site` runs. The same rule as for another analyzed module.
   pub fn is_foreign_init_safe(&self, site: Site, owner: ModuleIdx) -> bool {
-    let Some(owner_module) = self.modules[owner].as_normal() else {
+    if self.modules[owner].as_normal().is_none() {
       // An external module runs before the modules that import it.
       return true;
-    };
+    }
     let Some(reader) = self.module(site.module) else {
       return false;
     };
-    owner_module.exec_order < reader.module.exec_order
-      && !self.import_cycles.same_cycle(self.modules, site.module, owner)
-      && (!site.in_function || !reader.in_cycle)
+    self.is_other_module_init_safe(site, reader, owner, None)
+  }
+
+  /// Whether code of `reader` at `site` runs after the declaration at `decl_stmt` of `owner`,
+  /// another module, ran. `None` stands for each declaration of `owner`. The order of two
+  /// modules is known only when they are not in the same cycle: then `exec_order` tells which
+  /// one finishes first. A function of the reader can run before the reader runs only if the
+  /// reader is in a cycle and another module of the cycle calls it. A function that a statement
+  /// creates exists only after the statement ran.
+  fn is_other_module_init_safe(
+    &self,
+    site: Site,
+    reader: &ModuleFacts<'a>,
+    owner: ModuleIdx,
+    decl_stmt: Option<StmtInfoIdx>,
+  ) -> bool {
+    let Some(owner_module) = self.modules[owner].as_normal() else {
+      return true;
+    };
+    let same_cycle = self.import_cycles.same_cycle(self.modules, site.module, owner);
+    let owner_first = owner_module.exec_order < reader.module.exec_order && !same_cycle;
+    if !site.in_function || !reader.in_cycle {
+      return owner_first;
+    }
+    // A hoisted function or a function that a binding holds runs early only through a
+    // statement of the cycle that reaches it. A call after the cycle finished needs the owner
+    // to finish first: a module of the same cycle finishes with the reader.
+    let reached_after = |symbol_id: &SymbolId| {
+      let function = SymbolRef::from((site.module, *symbol_id));
+      self.is_cycle_reached_after(reader, function, owner, same_cycle, decl_stmt)
+    };
+    match reader.hoisted_fns.get(&site.stmt) {
+      Some(function) => (same_cycle || owner_first) && reached_after(function),
+      None => {
+        owner_first
+          || (same_cycle
+            && reader
+              .holders
+              .get(&site.stmt)
+              .is_some_and(|holders| holders.iter().all(reached_after)))
+      }
+    }
+  }
+
+  /// Whether each statement of the cycle of `module` that can call `function`, a top-level
+  /// function or holder binding of `module`, runs after the declaration at `decl_stmt` of
+  /// `owner` ran. A statement of the owner must come after the declaration. A statement of
+  /// another module needs an owner outside the cycle that finishes before that module runs. A
+  /// function that no statement of the cycle reaches runs only after the cycle finished.
+  fn is_cycle_reached_after(
+    &self,
+    module: &ModuleFacts<'a>,
+    function: SymbolRef,
+    owner: ModuleIdx,
+    owner_in_cycle: bool,
+    decl_stmt: Option<StmtInfoIdx>,
+  ) -> bool {
+    if !module.cycle_reaches_known {
+      return false;
+    }
+    let Some(owner_exec) = self.modules[owner].as_normal().map(|owner| owner.exec_order) else {
+      return true;
+    };
+    self.cycle_first_reached.get(&function).is_none_or(|reaches| {
+      reaches.iter().all(|&(reacher, stmt)| {
+        if reacher == owner {
+          decl_stmt.is_some_and(|decl_stmt| stmt > decl_stmt)
+        } else {
+          !owner_in_cycle
+            && self.module(reacher).is_some_and(|reacher| owner_exec < reacher.module.exec_order)
+        }
+      })
+    })
   }
 }
 
@@ -469,6 +552,7 @@ fn build_module_facts<'a>(
     holders,
     fn_first_reached,
     in_cycle,
+    cycle_reaches_known: false,
   }
 }
 
@@ -521,14 +605,9 @@ fn compute_fn_first_reached<'a>(
   let mut finder = FnRefs { scopes, functions: &functions, found: Vec::new() };
   for (idx, stmt) in program.body.iter().enumerate() {
     let stmt_idx = StmtInfoIdx::from_usize(idx + 1);
-    let lists_exports_only = matches!(
-      stmt,
-      Statement::ImportDeclaration(_)
-        | Statement::ExportAllDeclaration(_)
-        | Statement::ExportNamedDeclaration(_)
-        | Statement::ExportFromDeclaration(_)
-    );
-    if hoisted_fns.contains_key(&stmt_idx) || holders.contains_key(&stmt_idx) || lists_exports_only
+    if hoisted_fns.contains_key(&stmt_idx)
+      || holders.contains_key(&stmt_idx)
+      || lists_exports_only(stmt)
     {
       continue;
     }
@@ -549,6 +628,187 @@ fn compute_fn_first_reached<'a>(
     }
   }
   first_reached
+}
+
+/// Group the modules of each static-import cycle, and compute the cycle reaches of each cycle
+/// that the analysis covers: the analysis covers each of its modules, and none of them has a
+/// direct `eval`, which can call a function by its name. Then set `cycle_reaches_known` on its
+/// modules.
+fn compute_cycle_reaches(
+  modules: &IndexModules,
+  symbols: &SymbolRefDb,
+  metas: &LinkingMetadataVec,
+  import_cycles: &ImportCycles,
+  facts: &mut IndexVec<ModuleIdx, Option<ModuleFacts<'_>>>,
+) -> FxHashMap<SymbolRef, Vec<(ModuleIdx, StmtInfoIdx)>> {
+  let mut cycles = rolldown_utils::indexmap::FxIndexMap::<ModuleIdx, Vec<ModuleIdx>>::default();
+  for module in modules {
+    let idx = module.idx();
+    let in_cycle = facts[idx]
+      .as_ref()
+      .map_or_else(|| import_cycles.is_in_cycle(modules, idx), |facts| facts.in_cycle);
+    if in_cycle {
+      cycles.entry(import_cycles.component(modules, idx)).or_default().push(idx);
+    }
+  }
+  let mut reaches = FxHashMap::default();
+  for members in cycles.values() {
+    let covered = members
+      .iter()
+      .all(|idx| facts[*idx].as_ref().is_some_and(|facts| !facts.module.meta.has_eval()));
+    if !covered {
+      continue;
+    }
+    compute_cycle_first_reached(facts, members, symbols, metas, &mut reaches);
+    for idx in members {
+      if let Some(facts) = facts[*idx].as_mut() {
+        facts.cycle_reaches_known = true;
+      }
+    }
+  }
+  reaches
+}
+
+/// For each top-level function and holder binding of the modules of one cycle, the first
+/// top-level statement of each module of the cycle that refers to it, directly or through the
+/// code of other such functions and holders, also across modules. A reference to a namespace
+/// object reaches each export of its module. Like `compute_fn_first_reached`, hoisted function
+/// declarations, the declarations of holder bindings, and import or export lists reach nothing.
+///
+/// Another module can call a function of the cycle only after it imports the module of the
+/// function. A module outside the cycle that imports it runs after the whole cycle, so only the
+/// top-level code of the cycle can call such a function before the cycle finished. See
+/// internal-docs/advanced-tree-shaking/design.md, principle 8.
+fn compute_cycle_first_reached<'a>(
+  facts: &IndexVec<ModuleIdx, Option<ModuleFacts<'a>>>,
+  members: &[ModuleIdx],
+  symbols: &SymbolRefDb,
+  metas: &LinkingMetadataVec,
+  reaches: &mut FxHashMap<SymbolRef, Vec<(ModuleIdx, StmtInfoIdx)>>,
+) {
+  let mut functions = FxHashMap::<SymbolRef, Init<'a>>::default();
+  for idx in members {
+    let Some(module) = facts[*idx].as_ref() else {
+      continue;
+    };
+    for (symbol_id, decl) in &module.decls {
+      if decl.kind == DeclKind::Function && matches!(decl.init, Init::Function(_)) {
+        functions.insert(SymbolRef::from((*idx, *symbol_id)), decl.init);
+      }
+    }
+    for symbol_id in module.holders.values().flatten() {
+      if let Some(decl) = module.decls.get(symbol_id) {
+        functions.insert(SymbolRef::from((*idx, *symbol_id)), decl.init);
+      }
+    }
+  }
+  if functions.is_empty() {
+    return;
+  }
+  let mut visitor = CycleRefs {
+    facts,
+    symbols,
+    metas,
+    functions: &functions,
+    module: members[0],
+    found: Vec::new(),
+  };
+  // The references in the code of each function, collected the first time a statement reaches
+  // it.
+  let mut refs_of = FxHashMap::<SymbolRef, Vec<SymbolRef>>::default();
+  for idx in members {
+    let Some(module) = facts[*idx].as_ref() else {
+      continue;
+    };
+    let mut reached = FxHashSet::<SymbolRef>::default();
+    for (index, stmt) in module.program.body.iter().enumerate() {
+      let stmt_idx = StmtInfoIdx::from_usize(index + 1);
+      if module.hoisted_fns.contains_key(&stmt_idx)
+        || module.holders.contains_key(&stmt_idx)
+        || lists_exports_only(stmt)
+      {
+        continue;
+      }
+      visitor.module = *idx;
+      visitor.visit_statement(stmt);
+      let mut work = std::mem::take(&mut visitor.found);
+      while let Some(function) = work.pop() {
+        if !reached.insert(function) {
+          continue;
+        }
+        reaches.entry(function).or_default().push((*idx, stmt_idx));
+        let refs = refs_of.entry(function).or_insert_with(|| {
+          visitor.module = function.owner;
+          match functions[&function] {
+            Init::Function(func) => visitor.visit_function(func, ScopeFlags::Function),
+            Init::Expr(expr) => visitor.visit_expression(expr),
+            Init::Class(class) => visitor.visit_class(class),
+            Init::None | Init::Pattern(..) => {}
+          }
+          std::mem::take(&mut visitor.found)
+        });
+        work.extend(refs.iter().copied());
+      }
+    }
+  }
+}
+
+/// Collects the references to the functions and holder bindings of a cycle in the code of
+/// `module`.
+struct CycleRefs<'s, 'a> {
+  facts: &'s IndexVec<ModuleIdx, Option<ModuleFacts<'a>>>,
+  symbols: &'s SymbolRefDb,
+  metas: &'s LinkingMetadataVec,
+  functions: &'s FxHashMap<SymbolRef, Init<'a>>,
+  /// The module of the code that the visitor visits.
+  module: ModuleIdx,
+  found: Vec<SymbolRef>,
+}
+
+impl<'v> VisitJs<'v> for CycleRefs<'_, '_> {
+  fn enter_node(&mut self, kind: AstKind<'v>) {
+    let AstKind::IdentifierReference(ident) = kind else {
+      return;
+    };
+    let Some(facts) = self.facts[self.module].as_ref() else {
+      return;
+    };
+    let Some(symbol_id) =
+      ident.reference_id.get().and_then(|ref_id| facts.scopes.symbol_id_for(ref_id))
+    else {
+      return;
+    };
+    let canonical = self.symbols.canonical_ref_for((self.module, symbol_id).into());
+    if self.functions.contains_key(&canonical) {
+      self.found.push(canonical);
+      return;
+    }
+    let is_namespace = self
+      .facts
+      .get(canonical.owner)
+      .and_then(Option::as_ref)
+      .is_some_and(|owner| owner.module.namespace_object_ref == canonical);
+    if is_namespace {
+      let meta: &LinkingMetadata = &self.metas[canonical.owner];
+      for export in meta.resolved_exports.values() {
+        let target = self.symbols.canonical_ref_for(export.symbol_ref);
+        if self.functions.contains_key(&target) {
+          self.found.push(target);
+        }
+      }
+    }
+  }
+}
+
+/// A statement that only lists imports or exports runs no code.
+fn lists_exports_only(stmt: &Statement) -> bool {
+  matches!(
+    stmt,
+    Statement::ImportDeclaration(_)
+      | Statement::ExportAllDeclaration(_)
+      | Statement::ExportNamedDeclaration(_)
+      | Statement::ExportFromDeclaration(_)
+  )
 }
 
 /// The oxc side-effect context for fallback checks in one module. It knows nothing about the

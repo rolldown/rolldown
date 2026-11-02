@@ -1,0 +1,8 @@
+{
+  "_comment": "The walker walks the bodies of class methods, getters, setters, and constructors. A branch in them folds, so a write in a dead branch does not make a flag unknown, and an object that a method reads keeps only the read properties.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

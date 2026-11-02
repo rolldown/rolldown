@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const config = { mode: "client" };
+var Boundary = class {
+	constructor() {}
+	run() {
+		return "run";
+	}
+	get anchor() {
+		return "anchor";
+	}
+	set anchor(value) {}
+	static mode() {
+		return config.mode;
+	}
+};
+const run = new Boundary().run();
+function component() {
+	return "component";
+}
+export { Boundary, component, run };
+
+```

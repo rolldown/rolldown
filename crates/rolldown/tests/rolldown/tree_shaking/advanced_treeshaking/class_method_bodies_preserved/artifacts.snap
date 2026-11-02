@@ -1,0 +1,82 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+var Params = class {
+	check(flag) {
+		if (flag) log("LIVE_param");
+	}
+};
+new Params().check(true);
+var Returns = class {
+	make() {
+		return {
+			a: 1,
+			b: 2
+		};
+	}
+};
+log(`LIVE_keys_${Object.keys(new Returns().make()).join("_")}`);
+let enabled = false;
+function set_enabled(value) {
+	enabled = value;
+}
+var Enabler = class {
+	enable() {
+		set_enabled(true);
+	}
+};
+new Enabler().enable();
+if (enabled) log("LIVE_method_write");
+let created = false;
+var Creator = class {
+	constructor() {
+		created = true;
+	}
+};
+new Creator();
+if (created) log("LIVE_constructor_write");
+var Base = class {
+	name() {
+		return "LIVE_super";
+	}
+};
+var Child = class extends Base {
+	label = "LIVE_this";
+	read() {
+		return this.label;
+	}
+	name() {
+		return super.name();
+	}
+	count() {
+		return `LIVE_arguments_${arguments.length}`;
+	}
+};
+const child = new Child();
+log(child.read());
+log(child.name());
+log(child.count(1, 2));
+var Early = class {
+	read() {
+		if (late) log("LIVE_late");
+	}
+};
+try {
+	new Early().read();
+} catch {
+	log("LIVE_tdz");
+}
+let late = true;
+new Early().read();
+const done = true;
+export { done };
+
+```

@@ -91,26 +91,26 @@ only with the binding that they reference.
 `generation` and sets `facts_changed`. A "local" is a binding inside a function, keyed by its own
 `SymbolRef`. A top-level binding is keyed by its canonical ref.
 
-| Fact                                                  | Key                   | Set by                                                                                                    | Used by                                                           |
-| ----------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `BindingFacts::demand`                                | binding               | `use_ident` and `add_demand_to` in the walker; `on_symbol_included` without `AnalyzedReference` (`whole`) | `Walker::binding_demand`, every escape check                      |
-| `BindingFacts::reassigned`                            | binding               | writes in walked code and in effect checks, `on_direct_eval`                                              | `binding_value`, `local_value`, `binding_demand`                  |
-| `BindingFacts::included`                              | canonical `SymbolRef` | `on_symbol_included`                                                                                      | write and `delete` effects                                        |
-| `EntityFacts::escaped`                                | module and node id    | a walk with `whole`, `EscapeVisitor`, a deopt with an unknown key or `__proto__`, a callback of a builtin | `is_object_escaped`, `is_array_escaped`, `is_fn_escaped`, classes |
-| `EntityFacts::demand`                                 | module and node id    | each walk of the literal                                                                                  | writes and `delete`s of a literal without a holder                |
-| `EntityFacts::deopted_keys`, `all_keys_deopted`       | module and node id    | the write deopts                                                                                          | values, `walk_object`, accessor checks                            |
-| `EntityFacts::deleted_keys`                           | module and node id    | `deopt_member_delete`                                                                                     | `is_key_deleted`: a read can reach the prototype                  |
-| `EntityFacts::frozen`                                 | module and node id    | `freeze_effects`, for an object literal or a function                                                     | write and `delete` effects                                        |
-| `EntityFacts::new_elements`                           | module and node id    | a write or a builtin that stores a value that the analysis does not know, or a hole                       | `is_array_values_known`                                           |
-| `element_writes`                                      | module and node id    | `add_element_write`: a write or a builtin that stores known values (`State::element_values`)              | `each_element`                                                    |
-| `calls`                                               | function              | `record_args`, for each call or `new` that included code or an effect check reaches                       | `arg_join`, `deopt_args`                                          |
-| `return_demands`                                      | function              | `walk_call`: the demand on the call                                                                       | `Walker::return_demand`                                           |
-| `arg_deopts`                                          | function              | `deopt_args`: the position, the path, and the `DeoptKind` of a write through a parameter                  | `record_args`, so a later call gets the deopt                     |
-| `params`, `local_inits`, `local_fns`, `local_classes` | local                 | `register_params`, `register_local_decl`, `register_local_fns`                                            | `local_value`, `deopt_local`                                      |
-| `used_locals`                                         | module and `SymbolId` | reads of locals and parameters in the walker, `on_direct_eval`                                            | `is_param_unused`, `is_pattern_read`                              |
-| `live_evals`                                          | module                | `on_direct_eval`                                                                                          | `stmt_has_effects` keeps each declaration                         |
-| `caught_fns`                                          | function              | `walk_arg`, for a function that a catching `try` block can call through a parameter                       | `walk_function` sets `catching`                                   |
-| `all_objects_deopted`                                 | the build             | a deopt chain deeper than `MAX_DEPTH`                                                                     | every escape check                                                |
+| Fact                                                  | Key                   | Set by                                                                                                                                    | Used by                                                           |
+| ----------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `BindingFacts::demand`                                | binding               | `use_ident` and `add_demand_to` in the walker; `on_symbol_included` without `AnalyzedReference` (`whole`)                                 | `Walker::binding_demand`, every escape check                      |
+| `BindingFacts::reassigned`                            | binding               | writes in walked code and in effect checks, `on_direct_eval`                                                                              | `binding_value`, `local_value`, `binding_demand`                  |
+| `BindingFacts::included`                              | canonical `SymbolRef` | `on_symbol_included`                                                                                                                      | write and `delete` effects                                        |
+| `EntityFacts::escaped`                                | module and node id    | a walk with `whole`, `EscapeVisitor`, a class method in `walk_class`, a deopt with an unknown key or `__proto__`, a callback of a builtin | `is_object_escaped`, `is_array_escaped`, `is_fn_escaped`, classes |
+| `EntityFacts::demand`                                 | module and node id    | each walk of the literal                                                                                                                  | writes and `delete`s of a literal without a holder                |
+| `EntityFacts::deopted_keys`, `all_keys_deopted`       | module and node id    | the write deopts                                                                                                                          | values, `walk_object`, accessor checks                            |
+| `EntityFacts::deleted_keys`                           | module and node id    | `deopt_member_delete`                                                                                                                     | `is_key_deleted`: a read can reach the prototype                  |
+| `EntityFacts::frozen`                                 | module and node id    | `freeze_effects`, for an object literal or a function                                                                                     | write and `delete` effects                                        |
+| `EntityFacts::new_elements`                           | module and node id    | a write or a builtin that stores a value that the analysis does not know, or a hole                                                       | `is_array_values_known`                                           |
+| `element_writes`                                      | module and node id    | `add_element_write`: a write or a builtin that stores known values (`State::element_values`)                                              | `each_element`                                                    |
+| `calls`                                               | function              | `record_args`, for each call or `new` that included code or an effect check reaches                                                       | `arg_join`, `deopt_args`                                          |
+| `return_demands`                                      | function              | `walk_call`: the demand on the call                                                                                                       | `Walker::return_demand`                                           |
+| `arg_deopts`                                          | function              | `deopt_args`: the position, the path, and the `DeoptKind` of a write through a parameter                                                  | `record_args`, so a later call gets the deopt                     |
+| `params`, `local_inits`, `local_fns`, `local_classes` | local                 | `register_params`, `register_local_decl`, `register_local_fns`                                                                            | `local_value`, `deopt_local`                                      |
+| `used_locals`                                         | module and `SymbolId` | reads of locals and parameters in the walker, `on_direct_eval`                                                                            | `is_param_unused`, `is_pattern_read`                              |
+| `live_evals`                                          | module                | `on_direct_eval`                                                                                                                          | `stmt_has_effects` keeps each declaration                         |
+| `caught_fns`                                          | function              | `walk_arg`, for a function that a catching `try` block can call through a parameter                                                       | `walk_function` sets `catching`                                   |
+| `all_objects_deopted`                                 | the build             | a deopt chain deeper than `MAX_DEPTH`                                                                                                     | every escape check                                                |
 
 `begin_pass` clears the per-pass caches `call_effects`, `construct_effects`, `return_values`, and
 `param_values`, because facts that change during a pass can make a cached result too optimistic.
@@ -158,7 +158,11 @@ top-level statement, and whether the code is in a function body.
   (`is_decl_unused`), and the dead parts of `if`, `?:`, `&&`, `||`, and `??`. `fold_bool` folds a
   comparison, a `!`, or `'k' in ns` with a known boolean value and no effects to the boolean, also
   in a value position. Each removal goes into `excluded` (for the reference filter) and into
-  `rewrites` (for the finalizer).
+  `rewrites` (for the finalizer). `walk_class` makes each method, getter, setter, and constructor
+  of a class escape, and then walks its body with `walk_function` (S3). So `arg_join` and
+  `return_demand` treat it like a function that unknown code calls. `EscapeVisitor` visits the
+  other parts of a class: decorators, parameter decorators, computed keys, `extends`, fields,
+  static blocks, and `accessor` properties.
 
 ## What the analysis models
 
@@ -451,8 +455,8 @@ fold is done.
   property of an escaped object literal, array literal, or class.
 - **The walker gives `whole` to each value that it does not follow**: arguments of unknown
   callees, arguments after a spread, thrown values, values that unknown code can see, the right
-  side of an assignment, spread arguments, template parts, and code in classes (through
-  `EscapeVisitor`).
+  side of an assignment, spread arguments, template parts, and the parts of a class other than
+  the method bodies (through `EscapeVisitor`).
 - **A method call keeps the receiver whole** when the callee reads `this` or `super`, or is not
   known. `collect::function_uses_this` also looks into arrow functions and classes in the
   function, because `extends` and computed keys read the outer `this`.

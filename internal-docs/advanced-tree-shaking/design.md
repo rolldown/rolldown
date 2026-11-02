@@ -294,10 +294,11 @@ The cases of the treeshake-test repository (2026-10-23):
 
 The gaps of the svelte output-size check (sveltejs/vite-plugin-svelte#1143, 2026-11-02):
 
-| Gap | Mechanism                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | A dead branch of a folded `if` statement, and a statement after a jump that always runs, go also when they declare a `var`. The walker does not walk them, so a write in them does not make a binding unknown (W2). A `var` binding that they declare stays as `var a, b;` without initializers when included code reads or writes it, when it is in the module scope, or when it has another declaration. |
-| S2  | A read in a function of a module in an import cycle has a value when no top-level statement of the cycle can call the function before the initialization (principle 8). So svelte's `hydrating` and mode flags fold in the modules that are in a cycle with their owner or that are in a cycle themselves.                                                                                                 |
+| Gap | Mechanism                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| S1  | A dead branch of a folded `if` statement, and a statement after a jump that always runs, go also when they declare a `var`. The walker does not walk them, so a write in them does not make a binding unknown (W2). A `var` binding that they declare stays as `var a, b;` without initializers when included code reads or writes it, when it is in the module scope, or when it has another declaration.                                 |
+| S2  | A read in a function of a module in an import cycle has a value when no top-level statement of the cycle can call the function before the initialization (principle 8). So svelte's `hydrating` and mode flags fold in the modules that are in a cycle with their owner or that are in a cycle themselves.                                                                                                                                 |
+| S3  | The walker walks the body of each method, getter, setter, and constructor of a class like the body of a function that unknown code calls. So a dead branch in a method goes, a write in that branch does not make a binding unknown (W2), and an object that only a method reads keeps only the properties that it reads. The other parts of a class still escape. With S2, the methods of svelte's `BranchManager` lose `if (hydrating)`. |
 
 ## `treeshake.propertyReadSideEffects`
 
@@ -316,8 +317,11 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 
 ## Known limitations
 
-- Class bodies are walked with `EscapeVisitor`. So a class never loses a member, and each value
-  in a class body escapes.
+- A class never loses a member. The walker walks the body of each method, getter, setter, and
+  constructor like the body of a function that unknown code calls (S3). So the parameters of a
+  method are unknown, and each value that a method returns escapes. Each value in the other parts
+  of a class escapes: decorators, computed keys, `extends`, fields, static blocks, and `accessor`
+  properties.
 - `new` of a derived class with an explicit constructor (which calls `super()`), of a class with
   a decorator or an `accessor` property, or of a derived class with fields whose parent
   constructor can return a value that is not an object literal, goes to oxc's check.
@@ -341,8 +345,8 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
   catching `try` block, before the analysis runs.
 - Principle 13 follows only the parameters of a known callee. Code that a catching `try` block
   reaches in another way loses the code that oxc treats as pure, like in rollup: a local function
-  that the block calls, a getter, a value that an alias of the parameter holds, or a callback
-  that unknown code calls.
+  that the block calls, a getter, a method of a class, a value that an alias of the parameter
+  holds, or a callback that unknown code calls.
 - Only `if`, `?:`, `&&`, `||`, `??`, `'k' in ns`, and a comparison or a `!` with a known boolean
   value fold. Rollup also folds a unary expression whose value is not a boolean, for example
   `typeof x` to `"number"`.

@@ -4,11 +4,11 @@ use oxc::{
     ast::{
       Argument, ArrayExpression, ArrayExpressionElement, AssignmentExpression, AssignmentOperator,
       AssignmentTarget, BinaryExpression, BinaryOperator, BindingPattern, CallExpression,
-      ChainElement, Class, ConditionalExpression, Declaration, ExportDefaultDeclarationKind,
-      Expression, ForOfStatement, ForStatementLeft, IdentifierReference, IfStatement,
-      LogicalExpression, LogicalOperator, MemberExpression, ObjectExpression, ObjectProperty,
-      ObjectPropertyKind, PropertyKind, SimpleAssignmentTarget, Statement, UnaryOperator,
-      VariableDeclaration, VariableDeclarationKind,
+      ChainElement, Class, ClassElement, ConditionalExpression, Declaration,
+      ExportDefaultDeclarationKind, Expression, ForOfStatement, ForStatementLeft,
+      IdentifierReference, IfStatement, LogicalExpression, LogicalOperator, MemberExpression,
+      ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyKind, SimpleAssignmentTarget,
+      Statement, UnaryOperator, VariableDeclaration, VariableDeclarationKind,
     },
   },
   ast_visit::VisitJs,
@@ -415,8 +415,12 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     self.walk_class(class, &demand);
   }
 
-  /// The analysis does not walk the parts of a class, so each reference in them escapes. The
-  /// class itself escapes only when `demand` lets unknown code see it.
+  /// Walk the body of each method, getter, setter, and constructor like the body of a function
+  /// that unknown code calls: the function escapes, so its parameters are unknown and unknown
+  /// code reads what it returns. The analysis does not walk the other parts of a class (the
+  /// decorators, parameter decorators, computed keys, the heritage, fields, static blocks, and
+  /// accessor properties), so each reference in them escapes. The class itself escapes only when `demand` lets unknown
+  /// code see it.
   fn walk_class(&mut self, class: &'a Class<'a>, demand: &PathTree) {
     let key = (self.module, class.node_id());
     if demand.whole {
@@ -429,7 +433,26 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     if let Some(heritage) = &class.heritage {
       escape.visit_class_heritage(heritage);
     }
-    escape.visit_class_body(&class.body);
+    for element in &class.body.body {
+      match element {
+        ClassElement::MethodDefinition(method) => {
+          let mut escape = self.escape();
+          escape.visit_decorators(&method.decorators);
+          escape.visit_property_key(&method.key);
+          // TypeScript parameter decorators run when the class is created, not in the body.
+          let params = &method.value.params;
+          for param in &params.items {
+            escape.visit_decorators(&param.decorators);
+          }
+          if let Some(rest) = &params.rest {
+            escape.visit_decorators(&rest.decorators);
+          }
+          self.an.state.escape_entity((self.module, method.value.node_id()));
+          self.walk_function(FnNode::Function(&method.value));
+        }
+        element => self.escape().visit_class_element(element),
+      }
+    }
   }
 
   /// Walk a variable declaration at the top level or inside a function. An initializer gets the

@@ -1,0 +1,8 @@
+{
+  "_comment": "The walker walks a class method like a function that unknown code calls. The cases cover an unknown parameter, a returned object that unknown code reads, writes in a method and in a constructor, a field that a method reads through `this`, a `super` call, `arguments`, and a method that runs before the initialization of the binding that it reads.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

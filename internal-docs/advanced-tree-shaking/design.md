@@ -60,11 +60,11 @@ The machinery is in [implementation.md](./implementation.md).
 5. **Escape is the default.** A value that flows to a place that the analysis does not model gets
    the demand `whole`. Then every property of it stays, and every property value is unknown. A
    symbol that the engine includes for a reason other than a reference in a walked statement
-   escapes: entry exports, namespace objects, references from modules that the analysis does not
-   cover, CommonJS interop. The modeled places are parameters and returns of known functions,
-   elements of array literals, patterns, and members of classes. The analysis aims at the common
-   shapes (configuration objects, flags, small helpers, unused arguments) and gives up early on
-   the rest.
+   escapes: entry exports, an export of another module that a namespace object keeps, references
+   from modules that the analysis does not cover, CommonJS interop. The modeled places are
+   parameters and returns of known functions, elements of array literals, patterns, members of
+   classes, and the keys of a namespace object. The analysis aims at the common shapes
+   (configuration objects, flags, small helpers, unused arguments) and gives up early on the rest.
 6. **Value and effect are separate questions.** What `o.b` holds and whether a read of `o.b` runs
    code have different answers. A read of a key with a getter is the call of the getter. A read
    of a different key of the same object is not (E2, and the dilemma of the RFC). So "give up on
@@ -301,6 +301,12 @@ The gaps of the svelte output-size check (sveltejs/vite-plugin-svelte#1143, 2026
 | S3  | The walker walks the body of each method, getter, setter, and constructor of a class like the body of a function that unknown code calls. So a dead branch in a method goes, a write in that branch does not make a binding unknown (W2), and an object that only a method reads keeps only the properties that it reads. The other parts of a class still escape. With S2, the methods of svelte's `BranchManager` lose `if (hydrating)`. |
 | S4  | A nested function declaration goes when included code never reads or writes its binding, the binding has no other declaration, and the code is strict. The walker does not walk the body of such a function, so the references in it do not include their bindings. So in the codemirror case of rolldown#8195, the function that creates the editor goes, and the `@codemirror` modules that only it refers to go too.                    |
 
+The gaps of the rollup gap list (2026-11-04):
+
+| Gap    | Mechanism                                                                                                                                                                                                                                                                                                                    |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #11465 | The namespace statement is a walked statement. It keeps only the exports at the keys that the demand on the namespace object names, so a read through an alias (`const alias = ns`) keeps only the exports that it reads, like in rollup. A namespace object that escapes, or that a rest element reads, keeps every export. |
+
 ## `treeshake.propertyReadSideEffects`
 
 The option has three values. The default is `true`.
@@ -364,6 +370,14 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
   output is strict code.
 - An object literal that the walker visits escapes when one of its methods reads `this`. So a
   spread of an included object with such a method stays.
+- A namespace object keeps the getter of each inlinable constant export and of each export that
+  other code includes, also when no code reads its key through the namespace object. The
+  finalizer emits these getters also when the namespace statement does not keep their exports, so
+  the chunk of the namespace object still imports such an export. A kept export of another module
+  (a re-export) escapes, so the paths below it stay. The namespace statement also keeps its entry
+  for each namespace object that the module re-exports (`export * as sub`), because the generate
+  stage decides if that object stays. So the module of that object can stay a dependency of the
+  chunk of the namespace object.
 - For both option values, two oxc passes assume that no read runs in the temporal dead zone: the
   DCE of the scan stage (`keep_track_of_pure_functions`) and the DCE of the output
   (`output.minify`, `'dce-only'` by default in the JS API). Rolldown documents that it does not

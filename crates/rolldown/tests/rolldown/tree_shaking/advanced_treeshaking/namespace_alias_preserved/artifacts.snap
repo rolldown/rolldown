@@ -1,0 +1,155 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## EVAL
+
+```text
+[EVAL] Use of direct `eval` function is strongly discouraged as it poses security risks and may cause issues with minification.
+   ╭─[ eval_reader.js:4:10 ]
+   │
+ 4 │   return eval('evalAlias.LIVE_eval');
+   │          ──┬─  
+   │            ╰─── Use of direct `eval` here.
+   │ 
+   │ Help: Consider using indirect eval. For more information, check the documentation: https://rolldown.rs/guide/troubleshooting#avoiding-direct-eval
+───╯
+
+```
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] dynamic.js is dynamically imported by main.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// keys.js
+var keys_exports = /* @__PURE__ */ __exportAll({
+	LIVE_keys: () => LIVE_keys,
+	a: () => 1
+});
+const a$10 = 1;
+const LIVE_keys = { value: "LIVE_keys" };
+// in.js
+var in_exports = /* @__PURE__ */ __exportAll({
+	LIVE_in: () => LIVE_in,
+	a: () => 1
+});
+const a$9 = 1;
+const LIVE_in = { value: "LIVE_in" };
+// spread.js
+var spread_exports = /* @__PURE__ */ __exportAll({
+	LIVE_spread: () => LIVE_spread,
+	a: () => 1
+});
+const a$8 = 1;
+const LIVE_spread = { value: "LIVE_spread" };
+// for_in.js
+var for_in_exports = /* @__PURE__ */ __exportAll({
+	LIVE_for_in: () => LIVE_for_in,
+	a: () => 1
+});
+const a$7 = 1;
+const LIVE_for_in = { value: "LIVE_for_in" };
+// call.js
+var call_exports = /* @__PURE__ */ __exportAll({
+	LIVE_call: () => LIVE_call,
+	a: () => 1
+});
+const a$6 = 1;
+const LIVE_call = { value: "LIVE_call" };
+// assign.js
+var assign_exports = /* @__PURE__ */ __exportAll({
+	LIVE_assign: () => LIVE_assign,
+	a: () => 1
+});
+const a$5 = 1;
+const LIVE_assign = { value: "LIVE_assign" };
+// return.js
+var return_exports = /* @__PURE__ */ __exportAll({
+	LIVE_return: () => LIVE_return,
+	a: () => 1
+});
+const a$4 = 1;
+const LIVE_return = { value: "LIVE_return" };
+// exported.js
+var exported_exports = /* @__PURE__ */ __exportAll({
+	LIVE_exported: () => LIVE_exported,
+	a: () => 1
+});
+const a$3 = 1;
+const LIVE_exported = { value: "LIVE_exported" };
+// dynamic.js
+var dynamic_exports = /* @__PURE__ */ __exportAll({
+	LIVE_dynamic: () => LIVE_dynamic,
+	a: () => 1
+});
+const a$2 = 1;
+const LIVE_dynamic = { value: "LIVE_dynamic" };
+// rest_reader.js
+function readRest() {
+	const { a, ...rest } = rest_exports;
+}
+// rest.js
+var rest_exports = /* @__PURE__ */ __exportAll({
+	LIVE_rest: () => LIVE_rest,
+	a: () => a$1
+});
+try {
+	readRest();
+} catch (error) {
+	globalThis.restError = error.name;
+}
+function a$1() {}
+let LIVE_rest = {};
+// eval_target.js
+var eval_target_exports = /* @__PURE__ */ __exportAll({
+	LIVE_eval: () => LIVE_eval,
+	a: () => 1
+});
+const a = 1;
+const LIVE_eval = { value: "LIVE_eval" };
+// eval_reader.js
+const evalAlias = eval_target_exports;
+function evalRead() {
+	return eval("evalAlias.LIVE_eval");
+}
+// main.js
+const keysAlias = keys_exports;
+const keys = Object.keys(keysAlias);
+const inAlias = in_exports;
+function has(key) {
+	return key in inAlias;
+}
+const spreadAlias = spread_exports;
+const spread = { ...spreadAlias };
+const forInAlias = for_in_exports;
+const forInKeys = [];
+for (const name in forInAlias) forInKeys.push(name);
+const callAlias = call_exports;
+const json = JSON.stringify(callAlias);
+const assignAlias = assign_exports;
+let assigned;
+({LIVE_assign: assigned} = assignAlias);
+const returnAlias = return_exports;
+function getHolder() {
+	return { value: returnAlias };
+}
+const exportedAlias = exported_exports;
+const exportedA = exportedAlias.a;
+const dynamicAlias = dynamic_exports;
+const dynamicA = dynamicAlias.a;
+const dynamicKeys = Promise.resolve().then(() => dynamic_exports).then((namespace) => Object.keys(namespace));
+const viaEval = evalRead();
+const restError = globalThis.restError;
+export { assigned, dynamicA, dynamicKeys, exported_exports as exported, exportedA, forInKeys, getHolder, has, json, keys, restError, spread, viaEval };
+
+```

@@ -1,0 +1,18 @@
+{
+  "_comment": "The namespace statement drops the references to the exports that it does not keep, unless other code includes them. Here `a.js` reads only `x`, and `b.js` imports `big` from `shared.js` directly. So the chunk of `a.js` does not import `shared.js`, and `shared.js` goes into the chunk of `b.js`. With the option off, `shared.js` is a shared chunk.",
+  "config": {
+    "input": [
+      {
+        "name": "a",
+        "import": "./a.js"
+      },
+      {
+        "name": "b",
+        "import": "./b.js"
+      }
+    ],
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "_comment": "A namespace object that code reads through an alias keeps only the exports at the keys that code reads, and each local export keeps only the paths that code reads below it (#11465). The cases cover a member read, a destructuring pattern, a nested read, a parameter of a known function, a re-exported export, a comparison, and `typeof`.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

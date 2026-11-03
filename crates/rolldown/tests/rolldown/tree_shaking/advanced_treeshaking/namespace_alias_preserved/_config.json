@@ -1,0 +1,8 @@
+{
+  "_comment": "A namespace object that code reads through an alias keeps every export when code can read any key of it: `Object.keys`, an `in` check with an unknown key, a spread, a `for...in` loop, an argument of an unknown function, a destructuring assignment, a value that a function returns, a rest element that runs each getter, an export of the entry, an `import()` of the module, and a direct `eval`. Each case reads its own module, so that one escape does not hide another case.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

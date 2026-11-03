@@ -528,7 +528,7 @@ impl LinkStage<'_> {
     include_runtime_symbol(context, &self.runtime, depended_runtime_helper);
 
     if let Some(output) = advanced_output {
-      self.apply_advanced_tree_shaking(output);
+      self.apply_advanced_tree_shaking(output, &used_symbol_refs_builder);
     }
 
     self.used_symbol_refs_builder = used_symbol_refs_builder;
@@ -552,11 +552,29 @@ impl LinkStage<'_> {
 
   /// Remove the references and import records of the excluded parts from their statements, so
   /// the generate stage sees only what the output contains. The finalizer applies the rewrites.
-  fn apply_advanced_tree_shaking(&mut self, output: AdvancedOutput) {
+  fn apply_advanced_tree_shaking(
+    &mut self,
+    output: AdvancedOutput,
+    used_symbol_refs: &UsedSymbolRefsBuilder,
+  ) {
+    let modules = &self.module_table.modules;
     for (module_idx, stmt_idx, kept, excluded_records) in output.stmts {
       let stmt_info = self.stmt_infos[module_idx].get_mut(stmt_idx);
       let mut kept = kept.into_iter();
-      stmt_info.referenced_symbols.retain(|_| kept.next().unwrap_or(true));
+      if stmt_idx == StmtInfos::NAMESPACE_STMT_IDX {
+        // The finalizer emits a getter for each included export and for each namespace object
+        // that the generate stage keeps, also when the namespace statement does not keep it. So
+        // such a reference stays, and the chunk imports it.
+        // See internal-docs/advanced-tree-shaking/implementation.md.
+        stmt_info.referenced_symbols.retain(|reference| {
+          let symbol_ref = reference.symbol_ref();
+          kept.next().unwrap_or(true)
+            || used_symbol_refs.contains(symbol_ref)
+            || modules[symbol_ref.owner].namespace_object_ref() == Some(*symbol_ref)
+        });
+      } else {
+        stmt_info.referenced_symbols.retain(|_| kept.next().unwrap_or(true));
+      }
       stmt_info.import_records.retain(|record_idx| !excluded_records.contains(record_idx));
     }
     for (module_idx, rewrites) in output.rewrites {

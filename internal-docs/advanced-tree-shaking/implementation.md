@@ -11,7 +11,7 @@ statement infos, and the module finalizer applies the AST edits.
 
 | File                                         | Contents                                                                                                                                                                                                             |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `advanced/mod.rs`                            | `AdvancedTreeShaking`: candidates, walked statements, passes, gated writes, the reference filter, and the output                                                                                                     |
+| `advanced/mod.rs`                            | `AdvancedTreeShaking`: candidates, walked statements, passes, gated writes, the reference filter, the namespace statement, and the output                                                                            |
 | `advanced/env.rs`                            | `Env` (the inputs, the option flags, and the cycle reaches) and `ModuleFacts` (declarations, hoisted functions, holders, first reach, cycles), init safety, namespaces, the oxc context                              |
 | `advanced/facts.rs`                          | `State` (the facts and the per-pass caches), `PathTree`, `BindingFacts`, `EntityFacts`, call records (`CallArgs`), parameters, locals, and the summaries of the depth retry                                          |
 | `advanced/value.rs`                          | The value evaluator: `Value`, `Lit`, `ObjValue`, `ArrValue`, `FnValue`, `ClassValue`, `RegExpValue`, operators, slots, prototypes, parameter values, local values, return values, and the depth retry                |
@@ -93,7 +93,7 @@ only with the binding that they reference.
 
 | Fact                                                  | Key                   | Set by                                                                                                                                    | Used by                                                           |
 | ----------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `BindingFacts::demand`                                | binding               | `use_ident` and `add_demand_to` in the walker; `on_symbol_included` without `AnalyzedReference` (`whole`)                                 | `Walker::binding_demand`, every escape check                      |
+| `BindingFacts::demand`                                | binding               | `use_ident` and `add_demand_to` in the walker; `on_symbol_included` without `AnalyzedReference` (`whole`)                                 | `Walker::binding_demand`, `walk_namespace`, every escape check    |
 | `BindingFacts::reassigned`                            | binding               | writes in walked code and in effect checks, `on_direct_eval`                                                                              | `binding_value`, `local_value`, `binding_demand`                  |
 | `BindingFacts::included`                              | canonical `SymbolRef` | `on_symbol_included`                                                                                                                      | write and `delete` effects                                        |
 | `EntityFacts::escaped`                                | module and node id    | a walk with `whole`, `EscapeVisitor`, a class method in `walk_class`, a deopt with an unknown key or `__proto__`, a callback of a builtin | `is_object_escaped`, `is_array_escaped`, `is_fn_escaped`, classes |
@@ -383,8 +383,9 @@ top-level statement, and whether the code is in a function body.
 
 A walked statement is a statement of an analyzed module that maps to the AST and is not an import
 or a re-export: `program.body[i]` is statement info `i + 1`. Statement info 0 (the namespace
-object) and the statement infos that the link stage appends are not walked, so their references
-make symbols escape.
+object) is a walked statement too, but it has no AST (see "The namespace statement"). The
+statement infos that the link stage appends are not walked, so their references make symbols
+escape.
 
 ## The reference filter
 
@@ -405,12 +406,60 @@ an entry that an earlier walk kept. The excluded records, excluded import nodes,
 from the latest walk. Facts only grow, so the exclusions only shrink from pass to pass, and the
 union is the same as the latest walk.
 
+## The namespace statement
+
+Statement info 0 of a module creates its namespace object, with a getter for each export. Its
+references are `__exportAll`, the `symbol_ref` of each export of `canonical_exports(false)`,
+`__reExport`, and the namespace refs of the external modules of `export *`
+(`create_exports_for_ecma_modules.rs`). `walk_namespace` gives its kept mask from the demand on
+`namespace_object_ref`:
+
+- With `whole`, `every_key` (a rest element runs each getter), or `all_objects_deopted`, every
+  entry stays. Every entry also stays when the namespace object has no binding.
+  `on_symbol_included` gives it a binding before the engine includes statement info 0, so this
+  case is a guard. For example, the HMR registration of dev mode includes the statement directly,
+  but the analysis does not run in dev mode.
+- Otherwise an export entry stays only when the demand names one of the names of the export (one
+  binding can have more than one name). The other entries stay.
+
+`add_demand_to` gives the demand at a key of a namespace object to the export
+(`Env::namespace_export`). So a kept export of the module gets `AnalyzedReference` and keeps only
+the paths that code reads below it. A kept export of another module (a re-export) gets no
+`AnalyzedReference` (`analyzed_reason`), so it escapes. Each pass gives the mask again, and
+`grown` has an export when a later read names its key or the namespace object escapes.
+
+Code that the analysis does not see includes the namespace object for another reason: an export
+of an entry (`export * as ns`), a module that the analysis does not cover, or CommonJS interop.
+Then `on_symbol_included` gives it `whole` before the engine includes statement info 0. When the
+namespace object gets `whole` after a walk, `add_demand` changes a fact, so the next pass keeps
+every export. An `import()` does not need the mask: its dynamic entry includes each export that
+the `import()` can read as an entry export.
+
+`apply_advanced_tree_shaking` removes a dropped entry of statement info 0 only when its symbol is
+not in `used_symbol_refs_builder` and is not a namespace object:
+
+- The finalizer emits a getter for each export in `retained_export_symbols`, also for an export
+  that the statement does not keep. `compute_retained_export_symbols` takes the same symbols from
+  `used_symbol_refs`. So the entry of an export that other code includes stays, and the chunk of
+  the namespace object imports the export (`namespace_alias_chunks_preserved`: an `export *`
+  includes the export).
+- A namespace object answers to `namespace_included`, which the generate stage decides. So its
+  entry always stays.
+- A removed entry does not link the module of the namespace object to the module of the export.
+  `patch_module_dependencies` and the cross-chunk links follow each reference of an included
+  statement. So an entry that stays can make an extra shared chunk for the module of the export,
+  and a chunk import (`namespace_alias_chunks`).
+
+With no getter, the finalizer emits an object without `__exportAll`, which has the same shape as
+the object of `__exportAll`.
+
 ## Output
 
 `finish` returns `AdvancedOutput`. `apply_advanced_tree_shaking` runs after the inclusion and:
 
 - removes the dropped entries from `referenced_symbols` and the excluded records from
-  `import_records`, so the generate stage sees only what the output contains;
+  `import_records`, so the generate stage sees only what the output contains (the namespace
+  statement keeps some dropped entries, see "The namespace statement");
 - stores the merged `TreeShakingRewrites` of each module in `LinkingMetadata`;
 - marks each excluded dynamic import `ImportRecordMeta::DeadDynamicImport`.
 
@@ -484,7 +533,9 @@ fold is done.
   cases of the treeshake-test repository has a removal fixture and a `_preserved` fixture, for
   example `arrays` and `arrays_preserved`, or `closures_before_init` and
   `closures_before_init_preserved`. Each svelte gap (S1–S4) has a pair too, for example
-  `unused_nested_functions` and `unused_nested_functions_preserved`. Principle 13 has three
+  `unused_nested_functions` and `unused_nested_functions_preserved`. The namespace statement has
+  the pairs `namespace_alias` and `namespace_alias_preserved` (#11465), and
+  `namespace_alias_chunks` and `namespace_alias_chunks_preserved` (the dropped entries). Principle 13 has three
   pairs: `try_catch` for catching `try` blocks, `try_catch_callbacks` for the arguments that such
   a block can call, and `try_catch_deoptimization_false` for the option. A `_preserved` fixture
   checks the exact log of its `LIVE_` markers.
@@ -499,7 +550,7 @@ fold is done.
 - Soundness: set the default to `unwrap_or(true)` in `is_advanced_treeshaking_enabled`, run
   `INSTA_FORCE_PASS=1 INSTA_UPDATE=no cargo test -p rolldown --test integration --no-fail-fast -- --skip test262`,
   and set the default back to `false`. Every runtime test of every fixture must pass. Result on
-  2026-11-03, after the svelte gaps (S1–S4): 2376 passed, 0 failed, 68 ignored.
+  2026-11-04, after the namespace statement walk: 2380 passed, 0 failed, 68 ignored.
 - The rollup comparison: the 177 cases of the RFC supplement, the 265 cases of the further
   comparison, and the 215 cases of the third comparison, against `rollup@4.64.0` and the saved
   verdicts of `rollup@4.62.4`. Result on 2026-10-23: 0 gaps, and 0 gaps with `minify: true`, in
@@ -507,8 +558,9 @@ fold is done.
   differences in 4 control cases, and the build before the further comparison has the same 9. The
   215 cases have 20 runtime differences in 14 cases. In 11 cases, only the rollup output differs.
   In 3 TDZ cases, every rolldown build differs, also with the option off (see the TDZ item in
-  "Known limitations" of design.md). On 2026-11-03, after the svelte gaps (S1–S4), the three
-  suites give the same result: 0 gaps and the same runtime differences.
+  "Known limitations" of design.md). On 2026-11-03, after the svelte gaps (S1–S4), and on
+  2026-11-04, after the namespace statement walk, the three suites give the same result: 0 gaps
+  and the same runtime differences.
 
 ## Related
 

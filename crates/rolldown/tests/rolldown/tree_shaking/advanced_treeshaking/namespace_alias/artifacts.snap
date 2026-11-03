@@ -1,0 +1,33 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// mod.js
+var namespace_alias_exports = /* @__PURE__ */ __exportAll({
+	a: () => 1,
+	b: () => 2,
+	c: () => c,
+	d: () => 4,
+	reexported: () => 5
+});
+const c = { inner: 3 };
+// main.js
+const alias = namespace_alias_exports;
+const a = alias.a;
+const { b } = alias;
+const inner = alias.c.inner;
+function readD(namespace) {
+	return namespace.d;
+}
+const d = readD(alias);
+const reexported = alias.reexported;
+const same = true;
+const kind = typeof alias;
+export { a, b, d, inner, kind, reexported, same };
+
+```

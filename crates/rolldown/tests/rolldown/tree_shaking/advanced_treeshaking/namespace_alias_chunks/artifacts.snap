@@ -1,0 +1,25 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({ x: () => x });
+const x = { value: "x" };
+const ax = barrel_exports.x;
+export { ax };
+
+```
+
+## b.js
+
+```js
+// b.js
+const b = { value: "big" };
+export { b };
+
+```

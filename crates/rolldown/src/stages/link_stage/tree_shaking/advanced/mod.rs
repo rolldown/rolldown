@@ -16,7 +16,7 @@ mod walk;
 
 use oxc::{ast::ast::Statement, semantic::NodeId};
 use rolldown_common::{
-  ImportKind, ImportRecordIdx, ModuleIdx, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef,
+  ImportKind, ImportRecordIdx, ModuleIdx, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
 };
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::FxHashSet;
@@ -102,16 +102,21 @@ impl<'a> AdvancedTreeShaking<'a> {
   }
 
   /// Whether the analysis walks the statement when the inclusion engine includes it. Import and
-  /// re-export statements contain no code.
+  /// re-export statements contain no code. The namespace statement has no AST, and its walk keeps
+  /// the exports that code reads through the namespace object.
   pub fn is_walked_stmt(&self, module: ModuleIdx, stmt_idx: StmtInfoIdx) -> bool {
-    self.env.module(module).and_then(|facts| facts.stmt(stmt_idx)).is_some_and(|stmt| {
-      !matches!(
-        stmt,
-        Statement::ImportDeclaration(_)
-          | Statement::ExportAllDeclaration(_)
-          | Statement::ExportFromDeclaration(_)
-      )
-    })
+    let Some(facts) = self.env.module(module) else {
+      return false;
+    };
+    stmt_idx == StmtInfos::NAMESPACE_STMT_IDX
+      || facts.stmt(stmt_idx).is_some_and(|stmt| {
+        !matches!(
+          stmt,
+          Statement::ImportDeclaration(_)
+            | Statement::ExportAllDeclaration(_)
+            | Statement::ExportFromDeclaration(_)
+        )
+      })
   }
 
   /// The inclusion engine included a symbol. When no analyzed reference included it, code that
@@ -269,6 +274,9 @@ impl<'a> AdvancedTreeShaking<'a> {
   /// Walk an included statement, and map its excluded parts to the entries of
   /// `referenced_symbols` and the import records that only those parts use.
   fn walk(&mut self, module: ModuleIdx, stmt_idx: StmtInfoIdx) -> StmtRecord {
+    if stmt_idx == StmtInfos::NAMESPACE_STMT_IDX {
+      return self.walk_namespace(module);
+    }
     let env = &self.env;
     let facts = env.module(module).expect("a walked statement belongs to an analyzed module");
     let stmt = facts.stmt(stmt_idx).expect("a walked statement maps to the AST");
@@ -346,5 +354,49 @@ impl<'a> AdvancedTreeShaking<'a> {
     excluded_records.sort_unstable();
     excluded_records.dedup();
     StmtRecord { kept, excluded_records, excluded_imports: excluded_refs.imports, rewrites }
+  }
+
+  /// The namespace statement creates the namespace object, with a getter for each export. A read
+  /// of a key runs one getter, and a rest element runs all of them. So the statement keeps the
+  /// exports at the keys that the demand on the namespace object names, and every export when the
+  /// object escapes or a rest element reads it. A write deopt that went too deep can hide a read,
+  /// so then the statement also keeps every export. `on_symbol_included` gives the namespace
+  /// object a binding before the engine includes the statement, so with no binding, code that the
+  /// analysis does not see included the statement, and the statement keeps every export.
+  fn walk_namespace(&self, module: ModuleIdx) -> StmtRecord {
+    let env = &self.env;
+    let facts = env.module(module).expect("a walked statement belongs to an analyzed module");
+    let references = &env.stmt_infos[module].get(StmtInfos::NAMESPACE_STMT_IDX).referenced_symbols;
+    let demand =
+      self.state.bindings.get(&facts.module.namespace_object_ref).map(|binding| &binding.demand);
+    let kept = match demand {
+      Some(demand) if !(self.state.all_objects_deopted || demand.whole || demand.every_key) => {
+        // An export can have more than one name. It goes only when code reads none of them. The
+        // other references, such as `__exportAll`, stay.
+        let mut read = FxHashSet::default();
+        let mut unread = FxHashSet::default();
+        for (name, export) in env.metas[module].canonical_exports(false) {
+          if demand.children.contains_key(name) {
+            read.insert(export.symbol_ref);
+          } else {
+            unread.insert(export.symbol_ref);
+          }
+        }
+        references
+          .iter()
+          .map(|reference| {
+            let symbol_ref = reference.symbol_ref();
+            read.contains(symbol_ref) || !unread.contains(symbol_ref)
+          })
+          .collect()
+      }
+      _ => vec![true; references.len()],
+    };
+    StmtRecord {
+      kept,
+      excluded_records: Vec::new(),
+      excluded_imports: FxHashSet::default(),
+      rewrites: TreeShakingRewrites::default(),
+    }
   }
 }

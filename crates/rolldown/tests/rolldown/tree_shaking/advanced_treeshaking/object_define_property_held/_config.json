@@ -1,0 +1,8 @@
+{
+  "_comment": "`Object.defineProperty` and `Object.defineProperties` of a held object or array literal go, and the literal goes too, when the only other references to the binding are such definitions and a later `Object.freeze`, the definitions are statements after the declaration in the same list, and their keys are literals. A later definition of a key is valid when the property is configurable or when the definition changes nothing (#11411). Each case uses the binding more than one time, because a single use is inlined before the analysis.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

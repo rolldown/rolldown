@@ -28,6 +28,21 @@ const frozenPush = Object.freeze([]);
 attempt('LIVE_frozen_push', () => {
   frozenPush.push(1);
 });
+const heldArray = [1];
+Object.freeze(heldArray);
+attempt('LIVE_held_array_write', () => {
+  heldArray[0] = 2;
+});
+const heldPush = [];
+Object.freeze(heldPush);
+attempt('LIVE_held_array_push', () => {
+  heldPush.push(1);
+});
+class FrozenClass {}
+Object.freeze(FrozenClass);
+attempt('LIVE_frozen_class_write', () => {
+  FrozenClass.extra = 1;
+});
 
 // `Object.values` and `Object.entries` run getters and throw for `null` and `undefined`.
 Object.values({

@@ -1,0 +1,23 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lib.js
+function RuleA(ctx) {
+	return { Name() {
+		ctx.report("a");
+	} };
+}
+const usedRules = Object.freeze([RuleA]);
+// main.js
+const { defineProperty } = Object;
+function main() {
+	return usedRules.length;
+}
+export { main };
+
+```

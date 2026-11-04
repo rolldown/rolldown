@@ -1,0 +1,8 @@
+{
+  "_comment": "`Object.defineProperty` and `Object.defineProperties` of a held object or array literal stay when the definition can throw, when it runs code, or when other code can see the object: the same key twice with a different value, a key that repeats in a map of descriptors, a property that is not configurable any more, a descriptor whose fields the walk does not know, `-0` after `0`, a number key and the same string key, `length` of an array, a definition after a freeze, a definition in a loop, a key that is not a literal, a descriptor that is not valid or that runs code, a read, a write to a setter, a read in a closure, a used result, an export, and a direct `eval` in the module.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

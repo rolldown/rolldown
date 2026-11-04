@@ -233,6 +233,9 @@ pub struct SyntaxCache {
   pub local_tdz: FxHashMap<(ModuleIdx, StmtInfoIdx), LocalTdz>,
   /// The functions of each module that are methods, getters, setters, or constructors.
   pub methods: FxHashMap<ModuleIdx, FxHashSet<NodeId>>,
+  /// The definition calls of each module on a held object literal that no other code can see.
+  /// See `collect::held_definitions`.
+  pub held_definitions: FxHashMap<ModuleIdx, FxHashSet<NodeId>>,
   /// The parameters of each function whose arguments a catching `try` block in the function can
   /// call.
   pub caught_params: FxHashMap<(ModuleIdx, NodeId), CaughtParams>,

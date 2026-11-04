@@ -29,9 +29,10 @@ The contract:
   `manualPureFunctions` keep their meanings and still win.
 - **One assumption, like rollup:** no code replaces a builtin method or adds an array index to a
   builtin prototype. No code adds a well-known symbol that a builtin reads (`Symbol.iterator`,
-  `Symbol.toPrimitive`, `Symbol.isConcatSpreadable`, `Symbol.toStringTag`) or an option name of
-  `Intl` to `Object.prototype`. Code can add other keys to a builtin prototype, so a read of a key
-  that an object literal does not define is unknown (see principle 11).
+  `Symbol.toPrimitive`, `Symbol.isConcatSpreadable`, `Symbol.toStringTag`), an option name of
+  `Intl`, or a field of a property descriptor to `Object.prototype`. Code can add other keys to a
+  builtin prototype, so a read of a key that an object literal does not define is unknown (see
+  principle 11).
 
 The machinery is in [implementation.md](./implementation.md).
 
@@ -131,22 +132,25 @@ The machinery is in [implementation.md](./implementation.md).
     records the node ids of the parts to remove or fold, and the module finalizer applies the
     edits before it visits the children of a node. So the finalizer never renames or rewrites
     code that the output does not contain.
-11. **Builtins, like rollup.** The analysis knows the builtin methods of primitives, arrays,
-    regular expression literals, `Object.prototype`, `Symbol`, `Symbol.for`, `Object.freeze`,
-    `Object.values`, `Object.entries`, `ArrayBuffer`, and the typed array constructors, and it
-    assumes that no code replaces them. Rollup makes the same assumption. Rollup does not assume
-    that the builtin prototypes have no other keys: a missing key of an object is unknown, apart
-    from an integer key. The analysis uses the same rule, because a missing key that folds to
-    `undefined` would remove a branch that a polyfill or a test helper enables. There are two
-    exceptions. The checks of the conversions, the spreads, and `concat` assume that
-    `Object.prototype` has no `Symbol.iterator`, `Symbol.toPrimitive`,
-    `Symbol.isConcatSpreadable`, or `Symbol.toStringTag`. The check of the `Intl` options of
-    `localeCompare` reads a missing option name as `undefined`. A program that adds these keys to
-    `Object.prototype` breaks the builtins of most code, so the analysis does not support it. The
-    checks follow the specifications: `ToIntegerOrInfinity`, `ToIndex`, `ToLength`, and
-    `StringToNumber` for the numeric arguments, `OrdinaryToPrimitive` for an object that a method
-    converts, the regular expression grammar for a pattern string, and ECMA-402 for a language
-    tag, a locale list, and the `Intl.Collator` options.
+11. **Builtins, like rollup.** The analysis knows the builtin methods of primitives, arrays, regular
+    expression literals, `Object.prototype`, `Symbol`, `Symbol.for`, `Object.freeze`,
+    `Object.defineProperty`, `Object.defineProperties`, `Object.values`, `Object.entries`,
+    `ArrayBuffer`, and the typed array constructors, and it assumes that no code replaces them. So a
+    binding of a method of `Object`, like `const define = Object.defineProperty` or
+    `const { defineProperty } = Object`, holds the same method. Rollup makes the same assumption.
+    Rollup does not assume that the builtin prototypes have no other keys: a missing key of an
+    object is unknown, apart from an integer key. The analysis uses the same rule, because a missing
+    key that folds to `undefined` would remove a branch that a polyfill or a test helper enables.
+    There are three exceptions. The checks of the conversions, the spreads, and `concat` assume that
+    `Object.prototype` has no `Symbol.iterator`, `Symbol.toPrimitive`, `Symbol.isConcatSpreadable`,
+    or `Symbol.toStringTag`. The check of the `Intl` options of `localeCompare` reads a missing
+    option name as `undefined`. The check of a property descriptor assumes that `Object.prototype`
+    has no `enumerable`, `configurable`, `value`, `writable`, `get`, or `set`. A program that adds
+    these keys to `Object.prototype` breaks the builtins of most code, so the analysis does not
+    support it. The checks follow the specifications: `ToIntegerOrInfinity`, `ToIndex`, `ToLength`,
+    and `StringToNumber` for the numeric arguments, `OrdinaryToPrimitive` for an object that a
+    method converts, the regular expression grammar for a pattern string, and ECMA-402 for a
+    language tag, a locale list, and the `Intl.Collator` options.
 12. **Parameters need every call.** A parameter has a value only when the analysis sees every
     call of its function: the function does not escape, does not read `arguments`, and has no
     call that the analysis cannot follow (`call`, `apply`, `bind`, a callback of unknown code).
@@ -303,9 +307,10 @@ The gaps of the svelte output-size check (sveltejs/vite-plugin-svelte#1143, 2026
 
 The gaps of the rollup gap list (2026-11-04):
 
-| Gap    | Mechanism                                                                                                                                                                                                                                                                                                                    |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| #11465 | The namespace statement is a walked statement. It keeps only the exports at the keys that the demand on the namespace object names, so a read through an alias (`const alias = ns`) keeps only the exports that it reads, like in rollup. A namespace object that escapes, or that a rest element reads, keeps every export. |
+| Gap    | Mechanism                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #11465 | The namespace statement is a walked statement. It keeps only the exports at the keys that the demand on the namespace object names, so a read through an alias (`const alias = ns`) keeps only the exports that it reads, like in rollup. A namespace object that escapes, or that a rest element reads, keeps every export.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| #11411 | `Object.defineProperty` and `Object.defineProperties` of a new object literal, array literal, function, or class have no effect when each key converts without user code, no key is `length` of the array or `prototype`, `arguments`, or `caller` of the function or class, no code of the class can reach the class, and each descriptor passes the check: an object literal with no spread, no getter or setter at a field, and an ordinary or `null` prototype, where `get` and `set` are callable or `undefined`, and a descriptor with `get` or `set` has no `value` or `writable`. The descriptor can come from a binding, a call, or a parameter, when no visited write changed a field and no unknown code can reach it. A new object has no other reference and is extensible, so the definition cannot throw. The same calls on a held object or array literal have no effect when no other code can see it: each other reference to the `let` or `const` binding is such a call or a later `Object.freeze`, each call is a statement after the declaration in the same list, and the keys are literals. A later definition of a key is valid when the property is configurable, or when each field of the descriptor has the same primitive literal value in the last definition of the key. An alias of a method of `Object` is the method. `Object.freeze` of a held array or class has the rule of a held object, and a write to a frozen array or class has an effect. |
 
 ## `treeshake.propertyReadSideEffects`
 
@@ -370,6 +375,24 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
   output is strict code.
 - An object literal that the walker visits escapes when one of its methods reads `this`. So a
   spread of an included object with such a method stays.
+- `Object.defineProperty` and `Object.defineProperties` of a held object stay when other code also
+  refers to the binding, also code that does not run, when a call is not a statement in the list of
+  the declaration (for example in a loop), or when a key is not a string or number literal. A later
+  definition of a key also stays when the rule cannot show that it is valid, for example
+  `writable: false` after a definition that kept `writable: true`, or a descriptor in a binding.
+  Rollup removes such a call when no included code uses the object, also when the call throws. A
+  definition throws on a frozen object and on a key that an earlier definition made not
+  configurable, so the rule must see each use of the object. A binding with one use goes before the
+  analysis runs: the DCE of `pre_process_ecma_ast` puts the literal into the call. A held function
+  or class stays. `Object.freeze` of an object literal, an array literal, or a class in a function
+  stays, because it has no top-level holder, also after the definitions on it go.
+  `Object.freeze(class {})` stays for the same reason: `freeze_effects` handles a class only through
+  a top-level binding.
+- A BigInt key in a binding stays, for example `const key = 1n` as the key of
+  `Object.defineProperty({}, key, descriptor)`, because the value facts have no BigInt value. A
+  BigInt literal in the call goes.
+- The destructuring `const { defineProperty } = Object` stays after its calls go, because a read of
+  a property of a global can run a getter for the analysis. Rollup removes it.
 - A namespace object keeps the getter of each inlinable constant export and of each export that
   other code includes, also when no code reads its key through the namespace object. The
   finalizer emits these getters also when the namespace statement does not keep their exports, so
@@ -425,6 +448,15 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 - **A site that names its function:** the top-level rule of principle 8 works per statement,
   because a site knows only its statement. A site with the function would accept a statement that
   also runs code, but every value and cache key would grow.
+- **A value rule for a held definition target, like the freeze rule:** `Object.freeze` of a held
+  object has an effect only when included code reads the binding, and the frozen fact makes each
+  later write an effect. A definition can add a getter, a setter, a property that is not writable,
+  or a `toString` method. So each read, write, spread, `Object.values` call, and conversion of the
+  object would need a new fact, and a path that misses the fact is a soundness bug. The rule for a
+  held target (#11411) is syntactic instead: it accepts only an object that no code apart from the
+  definitions and a later freeze can reach. A descriptor uses the value facts, because the
+  definition only reads it: the check needs only that no write changed a field and that no unknown
+  code can reach the object.
 
 ## Unresolved questions
 

@@ -1,0 +1,35 @@
+import assert from 'node:assert';
+
+import { done } from './dist/main.js';
+assert.strictEqual(done, true);
+assert.deepStrictEqual(globalThis.log, [
+  'LIVE_getter_not_callable',
+  'LIVE_accessor_and_value',
+  'LIVE_accessor_and_writable',
+  'LIVE_missing_descriptor',
+  'LIVE_descriptor_not_object',
+  'LIVE_target_not_object',
+  'LIVE_frozen_target',
+  'LIVE_array_length',
+  'LIVE_function_prototype',
+  'LIVE_spread_descriptor',
+  'LIVE_properties_not_object',
+  'LIVE_properties_getter_not_callable',
+  'LIVE_class_prototype',
+  'LIVE_opaque_class',
+  'LIVE_array_object_key',
+  'LIVE_properties_array_length',
+  'LIVE_descriptor_written',
+  'LIVE_descriptor_escaped',
+  'LIVE_map_written',
+  'LIVE_alias_in_tdz',
+  'LIVE_alias_before_init',
+  'LIVE_descriptor_getter',
+  'LIVE_descriptor_proto',
+  'LIVE_key_conversion',
+  'LIVE_properties_getter',
+  'LIVE_alias_reassigned',
+  'LIVE_held',
+  'LIVE_used',
+  'LIVE_used_many',
+]);

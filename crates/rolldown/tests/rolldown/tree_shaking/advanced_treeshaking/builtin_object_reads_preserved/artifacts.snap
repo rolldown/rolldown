@@ -1,0 +1,62 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## caller.js
+
+```js
+// caller.js
+Array.caller;
+
+```
+
+## late-binding.js
+
+```js
+// late-binding.js
+function readLate() {
+	return lateGlobal.key;
+}
+readLate();
+var lateGlobal = globalThis;
+
+```
+
+## main.js
+
+```js
+// log.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+// shadow.js
+const globalThis$1 = Object.create(null, { key: { get: () => log("LIVE_shadowed_getter") } });
+globalThis$1.key;
+globalThis$1.key;
+// main.js
+const rejects = (promise) => promise.then(() => false, (error) => error instanceof TypeError);
+const rejected = Promise.all([
+	rejects(import("./missing-global.js")),
+	rejects(import("./window-property.js")),
+	rejects(import("./caller.js")),
+	rejects(import("./late-binding.js"))
+]);
+export { rejected };
+
+```
+
+## missing-global.js
+
+```js
+// missing-global.js
+globalThis.missingGlobal.key;
+
+```
+
+## window-property.js
+
+```js
+// window-property.js
+globalThis.window.key;
+
+```

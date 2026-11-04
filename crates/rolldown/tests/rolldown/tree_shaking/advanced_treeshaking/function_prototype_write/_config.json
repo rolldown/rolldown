@@ -1,0 +1,8 @@
+{
+  "_comment": "Like rollup, a write to the `prototype` of a function that no included code uses has no effect, when `new` can call the function. Such a function has its own writable `prototype`, so the write sets a data property and runs no code. Only `new` of the function sees the new prototype. So the write goes, with the function and the new prototype.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

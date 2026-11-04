@@ -58,7 +58,12 @@ every `try` statement when it is off, and `is_arg_caught` returns false.
 - `hoisted_fns`: the function that a top-level function declaration statement declares.
 - `holders`: the bindings of a top-level `let`, `const`, or class declaration that runs no code
   (`collect::creates_only`, `collect::class_creates_only`). Each function in such a statement runs
-  only through a read of one of its bindings.
+  only through a read of one of its bindings. A computed key of a class or an object literal
+  converts with no code when it is a literal, or when it reads a top-level `const` of an earlier
+  statement with a primitive literal value (`primitive_consts`, `is_primitive_literal`; case
+  `8582-effect`, `get [FiberTypeId]()`). `LocalTdz` does not know the values of local bindings, so
+  it keeps the rule for literal keys. A class that is not a holder is always safe: its statement
+  reaches all the code of the class.
 - `fn_first_reached`: for each top-level function and holder binding, the first top-level
   statement that refers to it, directly or through the code of other top-level functions and
   holders. Hoisted declarations, holder declarations, and import or export lists reach nothing.
@@ -214,8 +219,10 @@ top-level statement, and whether the code is in a function body.
   what the getter returns.
 - **Prototypes** (G7). `proto_of` reads `__proto__: value` of an object literal. A missing key
   follows a known prototype. On the default prototype, a missing key is unknown, apart from an
-  array index (design.md principle 11). A `delete` makes later reads of the key reach the
-  prototype (`deleted_keys`).
+  array index (design.md principle 11). A write of a missing key on the default prototype adds an
+  own property (`proto_write_effects`), because the contract excludes a setter or a read-only
+  property on a builtin prototype, like in rollup. A `delete` makes later reads of the key reach
+  the prototype (`deleted_keys`).
 - **Arrays** (G8, G9, N3, N5). An array literal has indexes, holes, and `length`, and a spread
   element makes the later indexes unknown. `deopt_array` applies a write of an index to the
   index, and to `length` when the index is past the end or the literal has a spread. A write of
@@ -332,7 +339,30 @@ top-level statement, and whether the code is in a function body.
   so the freeze of a literal in a function stays.
 - **Function properties** (G11). A function object that did not escape has data properties only,
   apart from `caller` and `arguments`, which throw (`is_fn_object_escaped`). `deopt_fn` applies a
-  write to one key. A write of `X.prototype.k` goes to `prototype_owner`.
+  write to one key. A write of `X.prototype.k` goes to `prototype_owner`. A function that `new` can
+  call (`is_es5_ctor`) has its own writable `prototype`, so a write to it sets a data property. The
+  write has no effect when no included code uses the function, like in rollup (case `8582-effect`,
+  `OnSuccessAndFailureImpl.prototype = ...`). Another function keeps the effect. An arrow function,
+  an async function, and a method have no own `prototype`, so the write reaches
+  `Function.prototype`. The contract excludes a setter or a read-only property there, so this is
+  more than the contract needs. Rollup removes these writes. A
+  generator has its own `prototype`, but `is_es5_ctor` does not accept it. A new prototype can
+  bring setters to `new`. `member_write_effects` applies the deopt before it returns, so `deopt_fn`
+  makes the prototype unknown (`is_proto_known`) also when the write goes. A late deopt sets
+  `facts_changed`, and the next pass checks each candidate again. When code includes the function,
+  the holder rule keeps the write. A write to `name`, `length`, `caller`, `arguments`, or
+  `__proto__` keeps its effect.
+- **Builtin objects** (#8582). `builtin_object` finds the builtin object of an expression: the
+  global object, or a builtin constructor or namespace of ES2015 (`builtin_object_named`). The
+  global object is `globalThis`, `window`, or `self` as a global reference, or `globalThis` of the
+  global object. A builtin is a global reference, or a property of the global object with its
+  name. A binding of one of these works too, through `ident_init`. In `member_read_effects`, a read
+  of a key of an unknown value checks `is_builtin_read`: like in rollup, a read of any key of the
+  global object, and of a key other than `caller` and `arguments` of a builtin, runs no code
+  (case `8582-effect`, `instanceOf(globalThis.RegExp, ...)` and `Array.isArray` through
+  `const Array = globalThis.Array`). Another property of the global object has an unknown value,
+  so a deeper read keeps the oxc rule. `pattern_effects` gets the value of the initializer, which is
+  unknown, so a destructuring like `const { defineProperty } = Object` keeps its effect.
 - **Classes, constructors, and `this`** (G14). `classes.rs`. `class_slot` finds a static or an
   instance member, and `class_parent` follows `extends`. `static_member_effects` and
   `instance_member_effects` check accessors and the prototype chain. `class_effects` checks the
@@ -365,9 +395,14 @@ top-level statement, and whether the code is in a function body.
   write with the variable as a computed key each element key, and `deopt_local` applies a write
   through the variable to an element at an unknown index. `for_of_demand` gives the array the
   demand `length`, and the demand of the variable at each index.
-- **Annotations** (case `11221-no-side-effects-export-list`). With `treeshake.annotations` on, a
-  call of a function with a `/*#__NO_SIDE_EFFECTS__*/` comment (`FnNode::is_no_side_effects`) has
-  no effects. `new` of such a function has no effects when `is_es5_ctor` accepts it.
+- **Annotations** (case `11221-no-side-effects-export-list`, rolldown#8582). With
+  `treeshake.annotations` on, a call of a function with a `/*#__NO_SIDE_EFFECTS__*/` comment
+  (`FnNode::is_no_side_effects`) has no effects. `new` of such a function has no effects when
+  `is_es5_ctor` accepts it. A `/*#__PURE__*/` call or `new` has only the effects of its
+  arguments, like in rollup and oxc. So does a call or `new` that matches
+  `treeshake.manualPureFunctions` (`is_manual_pure`). `call_effects` and `new_effects` check this
+  before the callee, so the callee does not count, also when it reads a property of an unknown
+  value or runs a getter (`pure_call_callee`).
 - **Spreads** (E3). `spread_effects` checks a spread of an object literal with
   `is_object_reached` and the getters of the literal. `is_object_reached` is `is_object_escaped`
   without `object_uses_this`, because a method that reads `this` cannot add a getter by itself

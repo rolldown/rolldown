@@ -1,0 +1,44 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const key = "read";
+var Early = class {
+	[key]() {
+		return later.flag ? "LIVE_flag" : "none";
+	}
+};
+try {
+	new Early().read();
+} catch {
+	log("LIVE_tdz");
+}
+const later = { flag: "LIVE_flag" };
+log(new Early().read());
+const objectKeyThrows = import("./object-key.js").then((ns) => typeof ns.ObjectKey !== "function", (error) => error instanceof ReferenceError);
+export { objectKeyThrows };
+
+```
+
+## object-key.js
+
+```js
+// object-key.js
+const objectKey = { toString() {
+	if (lateKey.flag) return "never";
+	return "key";
+} };
+var ObjectKey = class {
+	[objectKey]() {}
+};
+const lateKey = { flag: false };
+export { ObjectKey };
+
+```

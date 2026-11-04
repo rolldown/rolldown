@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a write to the `prototype` of a function that included code uses, also through a binding of the function. `new` of the function sees the setters and getters of the new prototype, also when a statement after the write calls the function that runs `new`. A read of `prototype` through the function also sees the write. That read does not give the prototype to unknown code, so only the holder rule keeps the write. An arrow function, an async function, and a method have no own `prototype`, so a write to it runs a setter that code added to `Function.prototype`, or throws on a read-only property there. The analysis keeps these writes, also when no code uses the function. This is more than the contract needs: like rollup, it excludes a setter or a read-only property on a builtin prototype.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -1,0 +1,105 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## inherited-setter.js
+
+```js
+// inherited-setter.js
+Object.defineProperty(Function.prototype, "prototype", {
+	set(value) {
+		globalThis.log.push(value.name);
+	},
+	configurable: true
+});
+const arrow = () => {};
+arrow.prototype = { name: "LIVE_arrow_setter" };
+arrow.label = "arrow";
+async function asyncFn() {}
+asyncFn.prototype = { name: "LIVE_async_setter" };
+const holder = { method() {} };
+holder.method.prototype = { name: "LIVE_method_setter" };
+holder.label = "holder";
+var Holder = class {
+	static method() {}
+};
+Holder.method.prototype = { name: "LIVE_static_method_setter" };
+delete Function.prototype.prototype;
+
+```
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+function make() {
+	return new Late();
+}
+function Late() {
+	this.value = 1;
+}
+Late.prototype = { set value(v) {
+	log("LIVE_late_setter");
+} };
+make();
+function Used() {}
+Used.prototype = { get kind() {
+	return "LIVE_kind";
+} };
+log(new Used().kind);
+function Aliased() {}
+const alias = Aliased;
+alias.prototype = { get kind() {
+	return "LIVE_alias_kind";
+} };
+alias.label = "alias";
+log(new Aliased().kind);
+function Read() {}
+const readAlias = Read;
+readAlias.prototype = { kind: "LIVE_prototype_read" };
+readAlias.label = "read";
+log(Read.prototype.kind);
+const rejects = (promise) => promise.then(() => false, (error) => error instanceof TypeError);
+const inherited = (async () => {
+	await import("./inherited-setter.js");
+	const arrow = await rejects(import("./readonly-arrow.js"));
+	delete Function.prototype.prototype;
+	const asyncFn = await rejects(import("./readonly-async.js"));
+	delete Function.prototype.prototype;
+	return [arrow, asyncFn];
+})();
+export { inherited };
+
+```
+
+## readonly-arrow.js
+
+```js
+// readonly-arrow.js
+Object.defineProperty(Function.prototype, "prototype", {
+	value: 0,
+	writable: false,
+	configurable: true
+});
+const arrow = () => {};
+arrow.prototype = { x: 1 };
+arrow.label = "arrow";
+
+```
+
+## readonly-async.js
+
+```js
+// readonly-async.js
+Object.defineProperty(Function.prototype, "prototype", {
+	value: 0,
+	writable: false,
+	configurable: true
+});
+async function asyncFn() {}
+asyncFn.prototype = { x: 1 };
+
+```

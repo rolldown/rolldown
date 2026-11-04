@@ -1,0 +1,21 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+log("LIVE_argument");
+log("LIVE_new_argument");
+({ get pipe() {
+	log("LIVE_getter");
+	return (value) => value;
+} }).pipe(1);
+const done = true;
+export { done };
+
+```

@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a pure call or a pure `new` whose argument has an effect. It counts the callee of a call that has no annotation, for example a getter that the read of the callee runs.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

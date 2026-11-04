@@ -20,7 +20,6 @@ globalThis.log = [];
 function main() {
 	return 1;
 }
-globalThis.unknown;
 async function load() {
 	return 1;
 }

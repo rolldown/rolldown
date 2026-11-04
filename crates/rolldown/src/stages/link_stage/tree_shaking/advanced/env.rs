@@ -410,6 +410,9 @@ fn build_module_facts<'a>(
   let mut decls = FxHashMap::<SymbolId, Decl<'a>>::default();
   let mut hoisted_fns = FxHashMap::<StmtInfoIdx, SymbolId>::default();
   let mut holders = FxHashMap::<StmtInfoIdx, Vec<SymbolId>>::default();
+  // The top-level `const` bindings of the statements before the current one whose value is a
+  // primitive literal.
+  let mut primitive_consts = FxHashSet::<SymbolId>::default();
   let scoping = scopes.scoping();
   let mut add = |symbol_id: Option<SymbolId>, stmt: StmtInfoIdx, kind: DeclKind, init: Init<'a>| {
     let Some(symbol_id) = symbol_id else {
@@ -425,6 +428,13 @@ fn build_module_facts<'a>(
   };
   for (idx, stmt) in program.body.iter().enumerate() {
     let stmt_idx = StmtInfoIdx::from_usize(idx + 1);
+    let is_primitive_ref = |ident: &IdentifierReference| {
+      ident
+        .reference_id
+        .get()
+        .and_then(|ref_id| scopes.symbol_id_for(ref_id))
+        .is_some_and(|symbol_id| primitive_consts.contains(&symbol_id))
+    };
     let decl = match stmt {
       Statement::ExportDeclaration(export) => Some(&export.declaration),
       match_declaration_stmt @ oxc::ast::match_declaration!(Statement) => {
@@ -448,7 +458,7 @@ fn build_module_facts<'a>(
               .and_then(|id| id.symbol_id.get())
               .unwrap_or(module.default_export_ref.symbol);
             add(Some(symbol_id), stmt_idx, DeclKind::Class, Init::Class(class));
-            if collect::class_creates_only(class) {
+            if collect::class_creates_only(class, &is_primitive_ref) {
               holders.insert(stmt_idx, vec![symbol_id]);
             }
           }
@@ -490,7 +500,7 @@ fn build_module_facts<'a>(
               .iter()
               .map(|declarator| match (&declarator.id, &declarator.init) {
                 (BindingPattern::BindingIdentifier(id), Some(init))
-                  if collect::creates_only(init) =>
+                  if collect::creates_only(init, &is_primitive_ref) =>
                 {
                   id.symbol_id.get()
                 }
@@ -501,6 +511,17 @@ fn build_module_facts<'a>(
           .flatten();
         if let Some(held) = held {
           holders.insert(stmt_idx, held);
+        }
+        if kind == DeclKind::Const {
+          for declarator in &var_decl.declarations {
+            if let (BindingPattern::BindingIdentifier(id), Some(init)) =
+              (&declarator.id, &declarator.init)
+              && is_primitive_literal(init)
+              && let Some(symbol_id) = id.symbol_id.get()
+            {
+              primitive_consts.insert(symbol_id);
+            }
+          }
         }
         for declarator in &var_decl.declarations {
           match &declarator.id {
@@ -532,7 +553,7 @@ fn build_module_facts<'a>(
         if let Some(id) = &class.id {
           add(id.symbol_id.get(), stmt_idx, DeclKind::Class, Init::Class(class));
           if let Some(symbol_id) = id.symbol_id.get()
-            && collect::class_creates_only(class)
+            && collect::class_creates_only(class, &is_primitive_ref)
           {
             holders.insert(stmt_idx, vec![symbol_id]);
           }
@@ -554,6 +575,20 @@ fn build_module_facts<'a>(
     in_cycle,
     cycle_reaches_known: false,
   }
+}
+
+/// Whether `expr` is a literal of a primitive. A `const` with such a value converts to a
+/// property key with no code, so a class or an object literal can use it as a computed key and
+/// still hold its functions (see `collect::creates_only`).
+fn is_primitive_literal(expr: &Expression) -> bool {
+  matches!(
+    expr.without_parentheses(),
+    Expression::StringLiteral(_)
+      | Expression::NumericLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::BooleanLiteral(_)
+      | Expression::NullLiteral(_)
+  )
 }
 
 /// For each top-level function and holder binding, the first statement that refers to it,

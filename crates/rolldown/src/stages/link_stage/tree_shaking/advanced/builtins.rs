@@ -167,6 +167,36 @@ impl DefineTarget {
   }
 }
 
+/// A builtin object that the analysis knows. Like rollup, the analysis assumes that no code
+/// replaces it or defines a getter with an effect on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinObject {
+  /// The global object.
+  Global,
+  /// A builtin constructor or namespace of ES2015, like `Array` or `Math`.
+  Builtin,
+}
+
+/// The builtin object with the global name `name`. Each engine has the builtin constructors and
+/// namespaces of ES2015 as properties of the global object, so `globalThis.Array` gives the
+/// builtin too. A later builtin can be missing, and then `globalThis.X.key` throws. `window` and
+/// `self` name the global object only in some hosts. Like oxc, the analysis assumes that a global
+/// reference to them (`global_ref`) finds it, but a property of the global object with such a
+/// name can be missing. Oxc gives a read of `global` an effect, so `global` is not here.
+fn builtin_object_named(name: &str, global_ref: bool) -> Option<BuiltinObject> {
+  match name {
+    "globalThis" => Some(BuiltinObject::Global),
+    "self" | "window" if global_ref => Some(BuiltinObject::Global),
+    "Array" | "ArrayBuffer" | "Boolean" | "DataView" | "Date" | "Error" | "EvalError"
+    | "Float32Array" | "Float64Array" | "Function" | "Int16Array" | "Int32Array" | "Int8Array"
+    | "JSON" | "Map" | "Math" | "Number" | "Object" | "Promise" | "Proxy" | "RangeError"
+    | "ReferenceError" | "Reflect" | "RegExp" | "Set" | "String" | "Symbol" | "SyntaxError"
+    | "TypeError" | "URIError" | "Uint16Array" | "Uint32Array" | "Uint8Array"
+    | "Uint8ClampedArray" | "WeakMap" | "WeakSet" => Some(BuiltinObject::Builtin),
+    _ => None,
+  }
+}
+
 /// The number of arguments that `method` reads, when the table lists it.
 fn arity(methods: &[(&str, usize)], method: &str) -> Option<usize> {
   methods.iter().find(|(name, _)| *name == method).map(|(_, arity)| *arity)
@@ -527,6 +557,48 @@ impl<'a> Analyzer<'_, 'a> {
       Expression::Identifier(ident)
         if ident.name == "Object" && matches!(self.resolve(module, ident), Resolved::Global)
     )
+  }
+
+  /// The builtin object that `expr` gives: a global reference to it, the property of the global
+  /// object that holds it, like `globalThis.Array`, or a binding of one of these.
+  pub fn builtin_object(&mut self, expr: &'a Expression<'a>, site: Site) -> Option<BuiltinObject> {
+    match expr.without_parentheses() {
+      Expression::Identifier(ident) => {
+        if matches!(self.resolve(site.module, ident), Resolved::Global) {
+          return builtin_object_named(&ident.name, true);
+        }
+        if self.state.depth >= MAX_DEPTH {
+          return None;
+        }
+        let init = self.ident_init(ident, site)?;
+        if init.pattern.is_some() {
+          return None;
+        }
+        self.state.depth += 1;
+        let object = self.builtin_object(init.init, init.site);
+        self.state.depth -= 1;
+        object
+      }
+      Expression::StaticMemberExpression(member) => {
+        if self.builtin_object(&member.object, site)? != BuiltinObject::Global {
+          return None;
+        }
+        builtin_object_named(&member.property.name, false)
+      }
+      _ => None,
+    }
+  }
+
+  /// Whether a read of the key `key` of `object` reads a property of a builtin object. Like
+  /// rollup, such a read runs no code, also when the global object has no such property. A
+  /// builtin constructor gets `caller` and `arguments` from `Function.prototype`, whose accessors
+  /// throw.
+  pub fn is_builtin_read(&mut self, object: &'a Expression<'a>, key: &str, site: Site) -> bool {
+    match self.builtin_object(object, site) {
+      Some(BuiltinObject::Global) => true,
+      Some(BuiltinObject::Builtin) => !matches!(key, "caller" | "arguments"),
+      None => false,
+    }
   }
 
   /// `Object.freeze(o)` makes each later write to `o` throw. A frozen object makes such writes

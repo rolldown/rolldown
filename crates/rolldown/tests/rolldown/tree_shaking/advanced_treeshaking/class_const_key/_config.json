@@ -1,0 +1,8 @@
+{
+  "_comment": "A computed key that reads a top-level `const` of an earlier statement with a primitive literal value converts with no code, like a literal key. So the definition of the class runs no code, and the class holds its methods. A method can run only after a statement reads the class, so a read in the method of a binding that a later statement declares, but before that read, sees the initial value. Here the read folds, and the branch and the binding go.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -6,9 +6,9 @@ use oxc::{
     AstKind,
     ast::{
       Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Class, ClassElement,
-      Expression, FormalParameters, Function, FunctionBody, ObjectExpression, ObjectProperty,
-      ObjectPropertyKind, Program, PropertyKind, Statement, SwitchCase, TryStatement,
-      VariableDeclarationKind,
+      Expression, FormalParameters, Function, FunctionBody, IdentifierReference, ObjectExpression,
+      ObjectProperty, ObjectPropertyKind, Program, PropertyKey, PropertyKind, Statement,
+      SwitchCase, TryStatement, VariableDeclarationKind,
     },
   },
   ast_visit::{VisitJs, walk_js},
@@ -760,50 +760,68 @@ fn own_keys(obj: &ObjectExpression) -> FxHashSet<CompactStr> {
 
 /// Whether evaluating `init` runs no code. It only reads bindings and creates literals,
 /// functions, objects, and classes. Then a function in `init` runs only through the value of
-/// `init`, so a binding that holds the value holds the function. See
+/// `init`, so a binding that holds the value holds the function. `is_primitive_ref` tells whether
+/// a reference reads a binding whose value is a primitive. See
 /// internal-docs/advanced-tree-shaking/design.md.
-pub fn creates_only(init: &Expression) -> bool {
+pub fn creates_only(
+  init: &Expression,
+  is_primitive_ref: &impl Fn(&IdentifierReference) -> bool,
+) -> bool {
   match init.without_parentheses() {
     Expression::ArrowFunctionExpression(_)
     | Expression::FunctionExpression(_)
     | Expression::Identifier(_) => true,
     Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| match prop {
-      // A key converts with code only when it is not a literal.
       ObjectPropertyKind::ObjectProperty(prop) => {
-        (!prop.computed || prop.key.as_expression().is_some_and(Expression::is_literal))
-          && creates_only(&prop.value)
+        (!prop.computed || is_plain_key(&prop.key, is_primitive_ref))
+          && creates_only(&prop.value, is_primitive_ref)
       }
       // A spread runs getters.
       ObjectPropertyKind::SpreadProperty(_) => false,
     }),
-    Expression::ClassExpression(class) => class_creates_only(class),
+    Expression::ClassExpression(class) => class_creates_only(class, is_primitive_ref),
     expr => expr.is_literal(),
   }
 }
 
+/// Whether a computed key converts to a property key with no code: it is a literal, or it reads
+/// a binding whose value is a primitive.
+fn is_plain_key(
+  key: &PropertyKey,
+  is_primitive_ref: &impl Fn(&IdentifierReference) -> bool,
+) -> bool {
+  match key.as_expression() {
+    Some(Expression::Identifier(ident)) => is_primitive_ref(ident),
+    key => key.is_some_and(Expression::is_literal),
+  }
+}
+
 /// Whether the definition of `class` runs no code: no decorator, no static block, a static
-/// field value that `creates_only`, and literal computed keys. The code of an instance field runs
-/// only in `new`, which reads the class.
-pub fn class_creates_only(class: &Class) -> bool {
-  let literal_key = |computed: bool, key: &oxc::ast::ast::PropertyKey| {
-    !computed || key.as_expression().is_some_and(Expression::is_literal)
-  };
+/// field value that `creates_only`, and computed keys that convert with no code (`is_plain_key`).
+/// The code of an instance field runs only in `new`, which reads the class.
+pub fn class_creates_only(
+  class: &Class,
+  is_primitive_ref: &impl Fn(&IdentifierReference) -> bool,
+) -> bool {
+  let plain_key =
+    |computed: bool, key: &PropertyKey| !computed || is_plain_key(key, is_primitive_ref);
+  let creates = |value: &Expression| creates_only(value, is_primitive_ref);
   class.decorators.is_empty()
-    && class.heritage_expression().is_none_or(creates_only)
+    && class.heritage_expression().is_none_or(creates)
     && class.body.body.iter().all(|element| match element {
       ClassElement::StaticBlock(_) => false,
       ClassElement::MethodDefinition(method) => {
-        method.decorators.is_empty() && literal_key(method.computed, &method.key)
+        method.decorators.is_empty() && plain_key(method.computed, &method.key)
       }
       ClassElement::PropertyDefinition(prop) => {
         prop.decorators.is_empty()
-          && literal_key(prop.computed, &prop.key)
-          && (!prop.r#static || prop.value.as_ref().is_none_or(creates_only))
+          && plain_key(prop.computed, &prop.key)
+          && (!prop.r#static || prop.value.as_ref().is_none_or(creates))
       }
       ClassElement::AccessorProperty(prop) => {
         prop.decorators.is_empty()
-          && literal_key(prop.computed, &prop.key)
-          && (!prop.r#static || prop.value.as_ref().is_none_or(creates_only))
+          && plain_key(prop.computed, &prop.key)
+          && (!prop.r#static || prop.value.as_ref().is_none_or(creates))
       }
       ClassElement::TSIndexSignature(_) => true,
     })
@@ -970,7 +988,7 @@ impl<'v> VisitJs<'v> for LocalTdzCollector<'_> {
           }
           if let BindingPattern::BindingIdentifier(id) = &declarator.id
             && let Some(holder) = id.symbol_id.get()
-            && creates_only(init)
+            && creates_only(init, &|_| false)
           {
             HeldFns { holder, held: &mut self.tdz.held }.visit_expression(init);
           }
@@ -979,7 +997,8 @@ impl<'v> VisitJs<'v> for LocalTdzCollector<'_> {
       AstKind::Class(class) if class.is_declaration() => {
         if let Some(holder) = class.id.as_ref().and_then(|id| id.symbol_id.get()) {
           self.tdz.decl_end.insert(holder, class.span.end);
-          if class_creates_only(class) {
+          // A local key binding stays unknown here, so only a literal key converts with no code.
+          if class_creates_only(class, &|_| false) {
             HeldFns { holder, held: &mut self.tdz.held }.visit_class(class);
           }
         }

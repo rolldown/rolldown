@@ -1,0 +1,12 @@
+{
+  "_comment": "Like rollup and oxc, a pure call or a pure `new` has only the effects of its arguments. Its callee does not count, also when the callee reads a property of an unknown value or runs a getter. A call or `new` that matches `manualPureFunctions` is the same. So the code that only such a call uses goes. The fixture turns off the output DCE of oxc. That DCE removes this code too, but not code whose declarations read each other in a cycle.",
+  "config": {
+    "minify": false,
+    "treeshake": {
+      "manualPureFunctions": ["factory"]
+    },
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

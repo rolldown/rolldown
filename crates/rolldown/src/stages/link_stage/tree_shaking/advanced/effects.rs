@@ -634,6 +634,7 @@ impl<'a> Analyzer<'_, 'a> {
         (Some(key), Some(ctor)) if self.is_proto_known(ctor) => {
           self.instance_member_effects(ctor, key, false)
         }
+        (Some(key), _) if self.is_builtin_read(member.object(), key, cx.site) => false,
         _ => self.oxc_member_effects(member, cx),
       },
     }
@@ -745,6 +746,11 @@ impl<'a> Analyzer<'_, 'a> {
   }
 
   fn call_effects(&mut self, call: &'a CallExpression<'a>, cx: Cx<'a>) -> bool {
+    // Like rollup and oxc, a pure call has only the effects of its arguments. The callee does not
+    // count, also when it reads a property of an unknown value.
+    if (call.pure && self.env.annotations()) || is_manual_pure(self.env, &call.callee) {
+      return self.arguments_effects(&call.arguments, cx);
+    }
     if let Some(member) = call.callee.without_parentheses().as_member_expression() {
       if self.member_read_effects(member, cx) {
         return true;
@@ -754,9 +760,6 @@ impl<'a> Analyzer<'_, 'a> {
     }
     if self.arguments_effects(&call.arguments, cx) {
       return true;
-    }
-    if (call.pure && self.env.annotations()) || is_manual_pure(self.env, &call.callee) {
-      return false;
     }
     if let Some(effects) = self.builtin_call_effects(call, cx) {
       return effects;
@@ -802,11 +805,12 @@ impl<'a> Analyzer<'_, 'a> {
     expr: &'a Expression<'a>,
     cx: Cx<'a>,
   ) -> bool {
+    // Like rollup and oxc, a pure `new` has only the effects of its arguments.
+    if (new.pure && self.env.annotations()) || is_manual_pure(self.env, &new.callee) {
+      return self.arguments_effects(&new.arguments, cx);
+    }
     if self.expr_effects(&new.callee, cx) || self.arguments_effects(&new.arguments, cx) {
       return true;
-    }
-    if new.pure && self.env.annotations() {
-      return false;
     }
     if let Some(effects) = self.builtin_new_effects(new, cx) {
       return effects;
@@ -1112,8 +1116,15 @@ impl<'a> Analyzer<'_, 'a> {
       }
       Value::Array(arr) => key == "__proto__" || self.array_write_effects(arr),
       Value::Function(func) => {
-        // A new prototype can bring setters.
-        matches!(key, "name" | "length" | "prototype" | "caller" | "arguments" | "__proto__")
+        // A write to `name` or `length` can throw, and `caller`, `arguments`, and `__proto__` are
+        // accessors. A function that `new` can call has its own writable `prototype`, so a write
+        // to it sets a data property. A new prototype can bring setters, but only `new` of the
+        // function sees it, and the deopt of the write makes the prototype unknown there, also
+        // when the write goes. An arrow function, an async function, or a method has no own
+        // `prototype`, so the write reaches `Function.prototype`. The analysis keeps that write,
+        // which is more than the contract needs. See internal-docs/advanced-tree-shaking/design.md.
+        matches!(key, "name" | "length" | "caller" | "arguments" | "__proto__")
+          || (key == "prototype" && !self.is_es5_ctor(func))
           || self.is_fn_object_escaped(func)
           || self.state.entity(func.key()).is_some_and(|entity| entity.frozen)
           || func.holder.is_none_or(|holder| self.state.is_included(holder))

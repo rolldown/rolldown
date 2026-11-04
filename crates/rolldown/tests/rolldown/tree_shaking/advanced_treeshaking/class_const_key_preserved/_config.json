@@ -1,0 +1,8 @@
+{
+  "_comment": "A class whose computed key reads a `const` with a primitive value holds its methods, so a method runs only after a statement reads the class. Here a statement before the declaration of `later` calls the method, so the read of `later` in the method throws there and does not fold. A `const` key with an object value converts with `toString`, so that class does not hold its methods: `toString` reads a binding before its declaration, and the module throws.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

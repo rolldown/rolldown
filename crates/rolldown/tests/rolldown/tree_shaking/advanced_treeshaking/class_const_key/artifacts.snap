@@ -1,0 +1,22 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const TypeId = "~effect/Fiber";
+var Fiber = class {
+	get [TypeId]() {
+		return 1;
+	}
+	evaluate() {
+		return "done";
+	}
+};
+const result = new Fiber().evaluate();
+export { result };
+
+```

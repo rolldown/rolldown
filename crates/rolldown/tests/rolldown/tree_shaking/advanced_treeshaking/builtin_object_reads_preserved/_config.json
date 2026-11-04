@@ -1,0 +1,8 @@
+{
+  "_comment": "The analysis keeps a read of a property of a value that is not a builtin object: a missing property of the global object, a property `window` of the global object, which Node.js does not have, a binding that a call reads before its value, and a local binding named `globalThis`. It also keeps a read of `caller` of a builtin constructor, which throws. Each read that throws is in its own module, because a `try` that catches keeps its block anyway.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

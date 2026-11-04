@@ -28,11 +28,14 @@ The contract:
   errors (TDZ errors too), and live bindings. `moduleSideEffects`, `annotations`, and
   `manualPureFunctions` keep their meanings and still win.
 - **One assumption, like rollup:** no code replaces a builtin method or adds an array index to a
-  builtin prototype. No code adds a well-known symbol that a builtin reads (`Symbol.iterator`,
-  `Symbol.toPrimitive`, `Symbol.isConcatSpreadable`, `Symbol.toStringTag`), an option name of
-  `Intl`, or a field of a property descriptor to `Object.prototype`. Code can add other keys to a
-  builtin prototype, so a read of a key that an object literal does not define is unknown (see
-  principle 11).
+  builtin prototype. No code replaces a builtin object or defines a getter with an effect on the
+  global object or on a builtin object (principle 11). No code adds a well-known symbol that a
+  builtin reads (`Symbol.iterator`, `Symbol.toPrimitive`, `Symbol.isConcatSpreadable`,
+  `Symbol.toStringTag`), an option name of `Intl`, or a field of a property descriptor to
+  `Object.prototype`. Code can add other keys to a builtin prototype, so a read of a key that an
+  object literal does not define is unknown (see principle 11). Like in rollup, such a key is not a
+  setter or a read-only property, so a write of a key that a new object, array, function, or class
+  does not own adds an own property.
 
 The machinery is in [implementation.md](./implementation.md).
 
@@ -138,6 +141,13 @@ The machinery is in [implementation.md](./implementation.md).
     `ArrayBuffer`, and the typed array constructors, and it assumes that no code replaces them. So a
     binding of a method of `Object`, like `const define = Object.defineProperty` or
     `const { defineProperty } = Object`, holds the same method. Rollup makes the same assumption.
+    Like in rollup, a read of a property of the global object, or of a builtin constructor or
+    namespace of ES2015, runs no code. The object can be a global reference, a property of the
+    global object (`globalThis.Array`), or a binding of one of these. A read of the global object
+    can have any key, also a key that the global object does not have. Only the builtins of ES2015
+    are such objects, because a later builtin can be missing in an engine, and then
+    `globalThis.X.key` throws. `window` and `self` name the global object only as global
+    references, because the global object of Node.js has no property `window`.
     Rollup does not assume that the builtin prototypes have no other keys: a missing key of an
     object is unknown, apart from an integer key. The analysis uses the same rule, because a missing
     key that folds to `undefined` would remove a branch that a polyfill or a test helper enables.
@@ -311,6 +321,7 @@ The gaps of the rollup gap list (2026-11-04):
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | #11465 | The namespace statement is a walked statement. It keeps only the exports at the keys that the demand on the namespace object names, so a read through an alias (`const alias = ns`) keeps only the exports that it reads, like in rollup. A namespace object that escapes, or that a rest element reads, keeps every export.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | #11411 | `Object.defineProperty` and `Object.defineProperties` of a new object literal, array literal, function, or class have no effect when each key converts without user code, no key is `length` of the array or `prototype`, `arguments`, or `caller` of the function or class, no code of the class can reach the class, and each descriptor passes the check: an object literal with no spread, no getter or setter at a field, and an ordinary or `null` prototype, where `get` and `set` are callable or `undefined`, and a descriptor with `get` or `set` has no `value` or `writable`. The descriptor can come from a binding, a call, or a parameter, when no visited write changed a field and no unknown code can reach it. A new object has no other reference and is extensible, so the definition cannot throw. The same calls on a held object or array literal have no effect when no other code can see it: each other reference to the `let` or `const` binding is such a call or a later `Object.freeze`, each call is a statement after the declaration in the same list, and the keys are literals. A later definition of a key is valid when the property is configurable, or when each field of the descriptor has the same primitive literal value in the last definition of the key. An alias of a method of `Object` is the method. `Object.freeze` of a held array or class has the rule of a held object, and a write to a frozen array or class has an effect. |
+| #8582  | With `treeshake.annotations` on, a `/*#__PURE__*/` call or `new` has only the effects of its arguments, like in rollup and oxc. So does a call or `new` that matches `manualPureFunctions`. The callee does not count, also when it reads a property of an unknown value. Like in rollup, a read of a property of the global object or of a builtin constructor or namespace of ES2015 runs no code, also through a binding like `const Array = globalThis.Array` (principle 11). A write to the `prototype` of a function that `new` can call has no effect when no included code uses the function, because the function has its own writable `prototype`. Other functions keep the effect, because the write can reach a property that code added to `Function.prototype`. A computed key that reads a `const` of an earlier statement with a primitive literal value converts with no code, so the class holds its methods. Before, such calls, reads, and writes kept statements in `Schema.js`, `Array.js`, and `internal/effect.js` of effect, and the statements included other modules. The output DCE then removed the statements, but not the declarations that they included, which read each other. Now the output has no top-level entry that rollup does not have, and it has 106,586 bytes without whitespace (rollup: 107,563).                                                                                                                                       |
 
 ## `treeshake.propertyReadSideEffects`
 
@@ -391,8 +402,9 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 - A BigInt key in a binding stays, for example `const key = 1n` as the key of
   `Object.defineProperty({}, key, descriptor)`, because the value facts have no BigInt value. A
   BigInt literal in the call goes.
-- The destructuring `const { defineProperty } = Object` stays after its calls go, because a read of
-  a property of a global can run a getter for the analysis. Rollup removes it.
+- The destructuring `const { defineProperty } = Object` stays after its calls go. A member read of
+  `Object` has no effect (principle 11), but `pattern_effects` gets only the value of the
+  initializer, which is unknown. Rollup removes it.
 - A namespace object keeps the getter of each inlinable constant export and of each export that
   other code includes, also when no code reads its key through the namespace object. The
   finalizer emits these getters also when the namespace statement does not keep their exports, so
@@ -422,6 +434,12 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
   is where rolldown changes code.
 - **A missing key folds to `undefined`:** the first version did this. It is not sound when code
   adds a key to `Object.prototype`, and rollup does not do it (principle 11).
+- **A write of a key that the value does not own keeps its effect:** a setter or a read-only
+  property that code adds to a builtin prototype can catch such a write. Rollup removes these
+  writes, and the E4 baseline needs the removal: `txt.impl = _txt` writes a key that the arrow
+  function does not own. So the contract excludes these properties instead. The analysis still
+  keeps a write to `prototype` of a function with no own `prototype` (an arrow function, an async
+  function, or a method), which is more than the contract needs.
 - **A `try` block like other code:** the earlier versions did this. oxc treats some throws as
   pure, so the analysis removed a `try` statement whose `catch` clause runs, for example around
   `new WeakSet([1])` (principle 13).

@@ -13,7 +13,7 @@ const log = (msg) => globalThis.log.push(msg);
 	log("LIVE_registered_method");
 } })[Symbol.for("method")]();
 if (Symbol.for("same") === Symbol.for("same")) log("LIVE_same_symbol");
-if (typeof Symbol.for("type") === "symbol") log("LIVE_typeof");
+log("LIVE_typeof");
 ({ for(key) {
 	log(`LIVE_shadowed_${key}`);
 	return key;

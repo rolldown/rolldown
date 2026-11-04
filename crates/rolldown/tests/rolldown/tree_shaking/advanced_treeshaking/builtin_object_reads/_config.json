@@ -1,0 +1,9 @@
+{
+  "_comment": "Like rollup, a read of a property of the global object or of a builtin constructor or namespace of ES2015 runs no code. A read of the global object can have any key. The object can be a global reference, a property of the global object, like `globalThis.Array`, or a binding of one of these, also from another module. So an unused PURE call with such an argument goes, and so does the code that only the call uses. The fixture turns off the output DCE of oxc. That DCE removes the unused calls, but it keeps the reads and the code that the calls pulled in.",
+  "config": {
+    "minify": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

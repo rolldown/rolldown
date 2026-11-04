@@ -1,0 +1,163 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## EVAL
+
+```text
+[EVAL] Use of direct `eval` function is strongly discouraged as it poses security risks and may cause issues with minification.
+   ╭─[ eval.js:6:10 ]
+   │
+ 6 │   return eval('held.x');
+   │          ──┬─  
+   │            ╰─── Use of direct `eval` here.
+   │ 
+   │ Help: Consider using indirect eval. For more information, check the documentation: https://rolldown.rs/guide/troubleshooting#avoiding-direct-eval
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// eval.js
+function evalRead() {
+	const held = {};
+	Object.defineProperty(held, "x", { value: "LIVE_eval" });
+	Object.defineProperty(held, "y", { value: 1 });
+	return eval("held.x");
+}
+// exported.js
+const exported = {};
+Object.defineProperty(exported, "x", { value: "LIVE_export_declaration" });
+Object.defineProperty(exported, "y", { value: 1 });
+const byName = {};
+Object.defineProperty(byName, "x", { value: "LIVE_export_specifier" });
+Object.defineProperty(byName, "y", { value: 1 });
+// main.js
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+const attempt = (name, run) => {
+	const call = run;
+	try {
+		call();
+	} catch {
+		log(name);
+	}
+};
+const pinned = {
+	value: 2,
+	writable: false,
+	configurable: false
+};
+attempt("LIVE_same_key_twice", () => {
+	const held = {};
+	Object.defineProperty(held, "x", { value: 1 });
+	Object.defineProperty(held, "x", { value: 2 });
+});
+attempt("LIVE_same_key_in_properties", () => {
+	const held = {};
+	Object.defineProperty(held, "x", { value: 1 });
+	Object.defineProperties(held, { x: { value: 2 } });
+});
+attempt("LIVE_repeated_map_key", () => {
+	const held = {};
+	Object.defineProperties(held, { x: { value: 2 } });
+	Object.defineProperty(held, "x", { value: 3 });
+});
+attempt("LIVE_after_freeze", () => {
+	const held = {};
+	Object.freeze(held);
+	Object.defineProperty(held, "x", { value: 1 });
+});
+attempt("LIVE_loop", () => {
+	const held = {};
+	Object.defineProperty(held, "y", { value: 0 });
+	for (let i = 0; i < 2; i++) Object.defineProperty(held, "x", { value: i });
+});
+attempt("LIVE_key_not_literal", () => {
+	const held = {};
+	Object.defineProperty(held, "x", { value: 1 });
+	Object.defineProperty(held, String.fromCharCode(120), { value: 2 });
+});
+attempt("LIVE_invalid_descriptor", () => {
+	Object.defineProperty({}, "x", { get: 1 });
+});
+attempt("LIVE_not_configurable_now", () => {
+	const held = {};
+	Object.defineProperty(held, "x", {
+		value: 1,
+		configurable: true
+	});
+	Object.defineProperty(held, "x", {
+		value: 2,
+		configurable: false
+	});
+	Object.defineProperty(held, "x", { value: 3 });
+});
+attempt("LIVE_hidden_configurable", () => {
+	const held = { x: 1 };
+	Object.defineProperty(held, "x", pinned);
+	Object.defineProperty(held, "x", { value: 3 });
+});
+attempt("LIVE_hidden_configurable_properties", () => {
+	const held = { x: 1 };
+	Object.defineProperties(held, { x: pinned });
+	Object.defineProperties(held, { x: { value: 3 } });
+});
+attempt("LIVE_negative_zero", () => {
+	const held = {};
+	Object.defineProperty(held, "x", { value: 0 });
+	Object.defineProperty(held, "x", { value: -0 });
+});
+attempt("LIVE_number_and_string_key", () => {
+	const held = {};
+	Object.defineProperty(held, 1, { value: 1 });
+	Object.defineProperty(held, "1", { value: 2 });
+});
+attempt("LIVE_array_length", () => {
+	const held = [];
+	Object.defineProperty(held, "x", { value: 1 });
+	Object.defineProperty(held, "length", { value: -1 });
+});
+const descriptorProto = {};
+Object.defineProperty(descriptorProto, "x", { __proto__: { get value() {
+	log("LIVE_descriptor_proto");
+	return 1;
+} } });
+const descriptorGetter = {};
+Object.defineProperty(descriptorGetter, "x", { get value() {
+	log("LIVE_descriptor_getter");
+	return 1;
+} });
+const read = {};
+Object.defineProperty(read, "x", { value: "LIVE_read" });
+Object.defineProperty(read, "y", { value: 1 });
+log(read.x);
+const setter = {};
+Object.defineProperty(setter, "x", { set(value) {
+	log(value);
+} });
+Object.defineProperty(setter, "y", { value: 1 });
+setter.x = "LIVE_setter";
+const closure = {};
+Object.defineProperty(closure, "x", { get() {
+	return "LIVE_closure";
+} });
+Object.defineProperty(closure, "y", { value: 1 });
+const readLater = () => closure.x;
+log(readLater());
+const usedResult = {};
+const result = Object.defineProperty(usedResult, "x", { value: 1 });
+Object.defineProperty(usedResult, "y", { value: "LIVE_used_result" });
+log(result.y);
+log(exported.x);
+log(byName.x);
+log(evalRead());
+const done = true;
+export { done };
+
+```

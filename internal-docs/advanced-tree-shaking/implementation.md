@@ -9,22 +9,22 @@ inclusion engine in `include_statements.rs` owns it as `IncludeContext::advanced
 five hooks. After the inclusion fixpoint, the link stage writes the decisions back into the
 statement infos, and the module finalizer applies the AST edits.
 
-| File                                         | Contents                                                                                                                                                                                                             |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `advanced/mod.rs`                            | `AdvancedTreeShaking`: candidates, walked statements, passes, gated writes, the reference filter, the namespace statement, and the output                                                                            |
-| `advanced/env.rs`                            | `Env` (the inputs, the option flags, and the cycle reaches) and `ModuleFacts` (declarations, hoisted functions, holders, first reach, cycles), init safety, namespaces, the oxc context                              |
-| `advanced/facts.rs`                          | `State` (the facts and the per-pass caches), `PathTree`, `BindingFacts`, `EntityFacts`, call records (`CallArgs`), parameters, locals, and the summaries of the depth retry                                          |
-| `advanced/value.rs`                          | The value evaluator: `Value`, `Lit`, `ObjValue`, `ArrValue`, `FnValue`, `ClassValue`, `RegExpValue`, operators, slots, prototypes, parameter values, local values, return values, and the depth retry                |
-| `advanced/effects.rs`                        | The effect checker (`Cx`, calls, `new`, reads, writes, `delete`) and the write deopts                                                                                                                                |
-| `advanced/classes.rs`                        | Classes, constructors, function properties, and `this`: class slots, static and instance member effects, `prototype_owner`, `construct_effects`, and `ctor_args_fn`                                                  |
-| `advanced/builtins.rs`                       | Calls of builtin methods of known values (with arities), `Symbol()`, `Symbol.for`, `Object.freeze`, `Object.values`, `Object.entries`, `new` of `ArrayBuffer` and typed arrays, conversions, and the ECMA-402 checks |
-| `advanced/walk.rs`                           | `Walker` (demand, exclusions, rewrites, `catching`), `EscapeVisitor`, and `on_direct_eval`                                                                                                                           |
-| `advanced/collect.rs`                        | `RefCollector` for excluded parts, `LocalTdz`, `CaughtParams`, `creates_only`, and syntactic finders (`this`, `arguments`, `return`, `var`, class opacity, methods, instance elements, catching `try`)               |
-| `types/tree_shaking_rewrites.rs`             | `TreeShakingRewrites`, stored in `LinkingMetadata::tree_shaking_rewrites`                                                                                                                                            |
-| `module_finalizers/tree_shaking_rewrites.rs` | The finalizer edits                                                                                                                                                                                                  |
-| `tree_shaking/include_statements.rs`         | The hooks, `run_advanced_passes`, and `apply_advanced_tree_shaking`                                                                                                                                                  |
-| `tree_shaking/dynamic_entries.rs`            | An `import()` in an excluded part does not keep its dynamic entry alive. `collect_dead_dynamic_records` for entries in cycles                                                                                        |
-| `refine_stmt_side_effects.rs`                | `ImportCycles`: `is_in_cycle`, `same_cycle`, and `component`                                                                                                                                                         |
+| File                                         | Contents                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `advanced/mod.rs`                            | `AdvancedTreeShaking`: candidates, walked statements, passes, gated writes, the reference filter, the namespace statement, and the output                                                                                                                                                         |
+| `advanced/env.rs`                            | `Env` (the inputs, the option flags, and the cycle reaches) and `ModuleFacts` (declarations, hoisted functions, holders, first reach, cycles), init safety, namespaces, the oxc context                                                                                                           |
+| `advanced/facts.rs`                          | `State` (the facts and the per-pass caches), `PathTree`, `BindingFacts`, `EntityFacts`, call records (`CallArgs`), parameters, locals, and the summaries of the depth retry                                                                                                                       |
+| `advanced/value.rs`                          | The value evaluator: `Value`, `Lit`, `ObjValue`, `ArrValue`, `FnValue`, `ClassValue`, `RegExpValue`, operators, slots, prototypes, parameter values, local values, return values, and the depth retry                                                                                             |
+| `advanced/effects.rs`                        | The effect checker (`Cx`, calls, `new`, reads, writes, `delete`) and the write deopts                                                                                                                                                                                                             |
+| `advanced/classes.rs`                        | Classes, constructors, function properties, and `this`: class slots, static and instance member effects, `prototype_owner`, `construct_effects`, and `ctor_args_fn`                                                                                                                               |
+| `advanced/builtins.rs`                       | Calls of builtin methods of known values (with arities), `Symbol()`, `Symbol.for`, `Object.freeze`, `Object.defineProperty`, `Object.defineProperties`, `Object.values`, `Object.entries` (also through a binding), `new` of `ArrayBuffer` and typed arrays, conversions, and the ECMA-402 checks |
+| `advanced/walk.rs`                           | `Walker` (demand, exclusions, rewrites, `catching`), `EscapeVisitor`, and `on_direct_eval`                                                                                                                                                                                                        |
+| `advanced/collect.rs`                        | `RefCollector` for excluded parts, `LocalTdz`, `CaughtParams`, `creates_only`, and syntactic finders (`this`, `arguments`, `return`, `var`, class opacity, methods, instance elements, catching `try`, held definitions)                                                                          |
+| `types/tree_shaking_rewrites.rs`             | `TreeShakingRewrites`, stored in `LinkingMetadata::tree_shaking_rewrites`                                                                                                                                                                                                                         |
+| `module_finalizers/tree_shaking_rewrites.rs` | The finalizer edits                                                                                                                                                                                                                                                                               |
+| `tree_shaking/include_statements.rs`         | The hooks, `run_advanced_passes`, and `apply_advanced_tree_shaking`                                                                                                                                                                                                                               |
+| `tree_shaking/dynamic_entries.rs`            | An `import()` in an excluded part does not keep its dynamic entry alive. `collect_dead_dynamic_records` for entries in cycles                                                                                                                                                                     |
+| `refine_stmt_side_effects.rs`                | `ImportCycles`: `is_in_cycle`, `same_cycle`, and `component`                                                                                                                                                                                                                                      |
 
 ## Option plumbing
 
@@ -100,7 +100,7 @@ only with the binding that they reference.
 | `EntityFacts::demand`                                 | module and node id    | each walk of the literal                                                                                                                  | writes and `delete`s of a literal without a holder                |
 | `EntityFacts::deopted_keys`, `all_keys_deopted`       | module and node id    | the write deopts                                                                                                                          | values, `walk_object`, accessor checks                            |
 | `EntityFacts::deleted_keys`                           | module and node id    | `deopt_member_delete`                                                                                                                     | `is_key_deleted`: a read can reach the prototype                  |
-| `EntityFacts::frozen`                                 | module and node id    | `freeze_effects`, for an object literal or a function                                                                                     | write and `delete` effects                                        |
+| `EntityFacts::frozen`                                 | module and node id    | `freeze_effects`, for an object or array literal, a function, or a class                                                                  | write and `delete` effects                                        |
 | `EntityFacts::new_elements`                           | module and node id    | a write or a builtin that stores a value that the analysis does not know, or a hole                                                       | `is_array_values_known`                                           |
 | `element_writes`                                      | module and node id    | `add_element_write`: a write or a builtin that stores known values (`State::element_values`)                                              | `each_element`                                                    |
 | `calls`                                               | function              | `record_args`, for each call or `new` that included code or an effect check reaches                                                       | `arg_join`, `deopt_args`                                          |
@@ -243,41 +243,93 @@ top-level statement, and whether the code is in a function body.
   walker still makes the callback of a kept call escape, because the builtin calls it in ways
   that the analysis does not follow.
 - **Other builtins** (G10, G16, N7, N8, N9, N11, R7–R13). `builtin_call_effects` handles strings,
-  numbers, booleans, regular expressions, `Object.prototype` methods of an object literal that
-  does not define them, `Symbol()`, `Symbol.for`, `Object.freeze`, `Object.values`, and
-  `Object.entries`. The tables `ARRAY_READ_METHODS`, `STRING_METHODS`, `OBJECT_METHODS`, and
-  `REGEXP_METHODS` give the arity of each method: only the arguments below the arity convert, so
-  they must be primitive (`primitive_args_in`), and the others need only no effect of their own
-  (R10). `integer_arg` gives `ToIntegerOrInfinity` of a literal (`StringToNumber` for a string),
-  which `string_method_ok` and `number_method_ok` check against the range that does not throw
-  (R11). `string_method_ok` checks `repeat`, `padStart`, and `padEnd` against `MAX_STRING_LENGTH`,
-  `normalize` against the four forms, `match`, `matchAll`, and `search` against a pattern string
-  that compiles (`is_pattern`, with oxc's `LiteralParser`) or a regular expression that did not
-  escape (R9), and the locale methods against `locales_ok` and `collator_options_ok` (R8):
-  `is_language_tag` (UTS 35 without the `t` extension, `is_unicode_extension`), a list of such
-  tags, and the `COLLATOR_OPTIONS` of `Intl.Collator`. `conversion_effects` and
-  `object_conversion_effects` model `OrdinaryToPrimitive` of an object literal that did not escape
-  for `sort`, `join`, and a comparator result (R7). `own_values_effects` gives the getters of an
-  object literal for `Object.values` and `Object.entries`, and accepts a function or a regular
-  expression that did not escape (R12). `builtin_new_effects` decides each `new` of a global
-  `ArrayBuffer` or typed array with `new_buffer` (R13): `ToIndex` of a length up to
-  `MAX_BUFFER_LENGTH` (1 MiB), a buffer with an offset and a length that fit
-  (`buffer_view_length`), a typed array with the same content type, an array literal of
-  primitives, or an array-like object literal (`array_like_length`). The constructor ignores the
-  other arguments of a non-object first argument. A BigInt typed array takes no array or
-  array-like object. `Value::Symbol` is a primitive key, and a key of unknown identity.
+  numbers, booleans, regular expressions, `Object.prototype` methods of an object literal that does
+  not define them, `Symbol()`, `Symbol.for`, `Object.freeze`, `Object.defineProperty`,
+  `Object.defineProperties`, `Object.values`, and `Object.entries`. The tables `ARRAY_READ_METHODS`,
+  `STRING_METHODS`, `OBJECT_METHODS`, and `REGEXP_METHODS` give the arity of each method: only the
+  arguments below the arity convert, so they must be primitive (`primitive_args_in`), and the others
+  need only no effect of their own (R10). `integer_arg` gives `ToIntegerOrInfinity` of a literal
+  (`StringToNumber` for a string), which `string_method_ok` and `number_method_ok` check against the
+  range that does not throw (R11). `string_method_ok` checks `repeat`, `padStart`, and `padEnd`
+  against `MAX_STRING_LENGTH`, `normalize` against the four forms, `match`, `matchAll`, and `search`
+  against a pattern string that compiles (`is_pattern`, with oxc's `LiteralParser`) or a regular
+  expression that did not escape (R9), and the locale methods against `locales_ok` and
+  `collator_options_ok` (R8): `is_language_tag` (UTS 35 without the `t` extension,
+  `is_unicode_extension`), a list of such tags, and the `COLLATOR_OPTIONS` of `Intl.Collator`.
+  `conversion_effects` and `object_conversion_effects` model `OrdinaryToPrimitive` of an object
+  literal that did not escape for `sort`, `join`, and a comparator result (R7). `own_values_effects`
+  gives the getters of an object literal for `Object.values` and `Object.entries`, and accepts a
+  function or a regular expression that did not escape (R12). `builtin_new_effects` decides each
+  `new` of a global `ArrayBuffer` or typed array with `new_buffer` (R13): `ToIndex` of a length up
+  to `MAX_BUFFER_LENGTH` (1 MiB), a buffer with an offset and a length that fit
+  (`buffer_view_length`), a typed array with the same content type, an array literal of primitives,
+  or an array-like object literal (`array_like_length`). The constructor ignores the other arguments
+  of a non-object first argument. A BigInt typed array takes no array or array-like object.
+  `Value::Symbol` is a primitive key, and a key of unknown identity.
 - **Regular expressions** (N10). A `RegExpValue` has entity facts. A write to it, and each place
   that the walker does not model, makes it escape. `exec` and `test` with primitive arguments
   have an effect only when the expression has the `g` or `y` flag and included code can read the
   object (`regexp_write_effects`): it escaped, its holder is included, or a walk demanded a key of
   a literal without a holder.
-- **`Object.freeze`** (G10, N9, R12). `freeze_effects` marks the literal `frozen`. Then a write
-  or a `delete` of it throws, so it has an effect. The call has an effect only when the object is
-  included. A new array, function, or regular expression literal in the argument has no other
-  reference, so the call has no effect. Of a function that did not escape, the call marks the
-  function `frozen` and has an effect only when included code reads its binding
-  (`is_holder_read`). A write to a frozen function has an effect, so the write keeps the binding,
-  and then the call stays.
+- **`Object.freeze`** (G10, N9, R12, #11411). `freeze_effects` marks the literal `frozen`. Then a
+  write or a `delete` of it throws, so it has an effect. The call has an effect only when the object
+  is included. A new array, function, or regular expression literal in the argument has no other
+  reference, so the call has no effect. An array literal that did not escape and has a top-level
+  holder gets the rule of an object literal, and `array_write_effects` makes each write and each
+  changing method of a frozen array an effect. The call does not make the array escape, so only the
+  `frozen` fact keeps a later `push` (`LIVE_frozen_push` in `builtin_calls_preserved`). Of a
+  function or a class that did not escape, the call marks it `frozen` and has an effect only when
+  included code reads its binding (`is_holder_read`). A write to a frozen function or class has an
+  effect, so the write keeps the binding, and then the call stays.
+- **Methods of `Object`** (#11411). `object_method` finds the method of a call: `Object.m` on the
+  global `Object`, or a binding of it. `ident_init` gives the initializer of a `var`, `let`, or
+  `const` binding with the checks of `binding_value` and `local_init_value`: one declaration, no
+  write, and a read after the initialization. The initializer must be `Object.m`, or the binding
+  must be the only key of a destructuring of `Object` (`pattern_path`).
+- **`Object.defineProperty`** (#11411). `define_property_effects` handles `Object.defineProperty`
+  and `Object.defineProperties`. The call has no effect when the target is new or held, each key
+  passes, and each descriptor passes `descriptor_object_ok`. The target is a new object literal,
+  array literal, function, or class in the argument position, or a binding of `is_held_definition`.
+  A class must not escape, which includes `class_opaque`. This check is a second protection, because
+  a static member that freezes the class or defines a key on it is already an effect of the class
+  expression. It also keeps a safe call, for example on a class with a static method that reads
+  `this`. `DefineTarget` gives the keys that can throw: `length` of an array, and `prototype`,
+  `arguments`, and `caller` of a function or a class. For `defineProperty`, `define_key_ok` accepts
+  a BigInt literal, a literal or a symbol that is not such a key, and for an object literal also a
+  `Value::Prim` and an object whose conversion has no effect (`conversion_effects`). For
+  `defineProperties`, `descriptor_map_ok` needs the value of the second argument to be an object
+  literal that unknown code cannot reach (`is_object_reached`) and that no write changed, with no
+  spread and no getter or setter. A `__proto__` of the map does not matter, and a key must be a
+  known key that is not such a key or a symbol, apart from an object literal target.
+  `descriptor_object_ok` checks the value of a descriptor: an object literal that unknown code
+  cannot reach, with an ordinary or `null` prototype, no spread, no visited write of one of the six
+  fields, and a last definition of each field that is not a getter or a setter. A symbol key is not
+  a field. `get` and `set` must be a function, a class, `undefined`, or a name of
+  `CALLABLE_GLOBALS`, and a descriptor with `get` or `set` has no `value` or `writable`. Any other
+  call returns `None`, so oxc decides, and it keeps the call. The walker gives the arguments of a
+  kept call `whole`, so a used result keeps the descriptor values, and the descriptor escapes.
+- **Held definition targets** (#11411). `is_held_definition` accepts a call that
+  `collect::held_definitions` found in its module. That `VisitJs` visitor runs one time per module,
+  and `SyntaxCache::held_definitions` keeps the node ids. For each statement list, one pass groups
+  the expression statements that call `Object.defineProperty`, `Object.defineProperties`, or
+  `Object.freeze` of the global `Object` by the binding in the first argument. Then each `let` or
+  `const` binding of an object or array literal in the list looks up its group. The calls are
+  accepted when the group has all the resolved references of the binding, each call comes after the
+  declaration, no definition comes after a freeze, the keys are literals (`literal_key`,
+  `static_key_name`) and not keys of `DefineTarget::is_restricted`, and each later definition of a
+  key is valid. For each key, `Defined` keeps the fields of the last descriptor
+  (`descriptor_fields`) and whether the property is configurable. A definition with no
+  `configurable` field keeps the old value, and a new property is configurable only when the object
+  literal has the key. A descriptor whose fields the walk does not know makes the property not
+  configurable and unknown. A later definition is valid when the property is configurable, or when
+  each of its fields has the same primitive literal value (`Lit::same`) in the last descriptor
+  (`is_same_definition`). A map of descriptors with a key that repeats is unknown. A set finds such
+  a key. `own_keys` makes the set of the keys of the literal one time for each binding. So the work
+  stays linear in the number of keys. A module with a direct `eval` gets no held definitions. The
+  cache holds only node ids, so `define_key_ok` and `descriptor_object_ok` still run with the values
+  of the current pass. A binding with one use does not get here: the DCE of `pre_process_ecma_ast`
+  puts the literal into the call. `freeze_effects` decides the freeze: it needs a top-level holder,
+  so the freeze of a literal in a function stays.
 - **Function properties** (G11). A function object that did not escape has data properties only,
   apart from `caller` and `arguments`, which throw (`is_fn_object_escaped`). `deopt_fn` applies a
   write to one key. A write of `X.prototype.k` goes to `prototype_owner`.
@@ -535,10 +587,13 @@ fold is done.
   `closures_before_init_preserved`. Each svelte gap (S1–S4) has a pair too, for example
   `unused_nested_functions` and `unused_nested_functions_preserved`. The namespace statement has
   the pairs `namespace_alias` and `namespace_alias_preserved` (#11465), and
-  `namespace_alias_chunks` and `namespace_alias_chunks_preserved` (the dropped entries). Principle 13 has three
-  pairs: `try_catch` for catching `try` blocks, `try_catch_callbacks` for the arguments that such
-  a block can call, and `try_catch_deoptimization_false` for the option. A `_preserved` fixture
-  checks the exact log of its `LIVE_` markers.
+  `namespace_alias_chunks` and `namespace_alias_chunks_preserved` (the dropped entries).
+  `Object.defineProperty` has the pairs `object_define_property` and
+  `object_define_property_preserved` (#11411), and `object_define_property_held` and
+  `object_define_property_held_preserved` (held targets). Principle 13 has three pairs: `try_catch`
+  for catching `try` blocks, `try_catch_callbacks` for the arguments that such a block can call, and
+  `try_catch_deoptimization_false` for the option. A `_preserved` fixture checks the exact log of
+  its `LIVE_` markers.
 - A marker of a removal fixture must be in code that the option-off build keeps, so that the
   fixture checks the analysis. The DCE of the scan stage already removes some code, for example
   a call of a function that only returns its argument.

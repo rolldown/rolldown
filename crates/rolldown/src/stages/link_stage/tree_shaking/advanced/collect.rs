@@ -5,16 +5,23 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      Argument, ArrowFunctionExpression, BindingPattern, Class, ClassElement, Expression,
-      FormalParameters, Function, FunctionBody, ObjectExpression, ObjectPropertyKind, Program,
-      PropertyKind, Statement, SwitchCase, TryStatement, VariableDeclarationKind,
+      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Class, ClassElement,
+      Expression, FormalParameters, Function, FunctionBody, ObjectExpression, ObjectProperty,
+      ObjectPropertyKind, Program, PropertyKind, Statement, SwitchCase, TryStatement,
+      VariableDeclarationKind,
     },
   },
   ast_visit::{VisitJs, walk_js},
   semantic::{NodeId, ReferenceId, ScopeFlags, ScopeId, Scoping, SymbolFlags, SymbolId},
 };
+use oxc_str::CompactStr;
 use rolldown_common::{AstScopes, ImportRecordIdx};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::{
+  builtins::{DESCRIPTOR_FIELDS, DefineTarget},
+  value::{Lit, is_proto_setter, literal_key, static_key_name},
+};
 
 /// A part of an included statement that the output does not contain.
 #[derive(Clone, Copy)]
@@ -472,6 +479,283 @@ pub fn method_functions(program: &Program) -> FxHashSet<NodeId> {
   let mut methods = Methods(FxHashSet::default());
   methods.visit_program(program);
   methods.0
+}
+
+/// The `Object.defineProperty(o, key, descriptor)` and `Object.defineProperties(o, descriptors)`
+/// calls that cannot throw when they pass the checks of `define_property_effects`, on an object
+/// that no other code can see. `o` is a `let` or `const` binding of an object or array literal.
+/// Each call is an expression statement after the declaration in the same statement list, so it
+/// runs at most one time for each object, after the literal created the object. Every reference
+/// to `o` is the target of such a call or of a later `Object.freeze(o)` statement. The keys are
+/// literals, and no key is a key of `DefineTarget::is_restricted`. So the object is extensible at
+/// each definition, and each key is new, a configurable property, or a property that an earlier
+/// call defined. A definition of such a property is valid when the property is configurable, or
+/// when each field of the descriptor has the same primitive literal value in the descriptor of
+/// the last definition. A direct `eval` can also read `o`, so the caller checks for it. See
+/// internal-docs/advanced-tree-shaking/design.md.
+pub fn held_definitions(program: &Program, scopes: &AstScopes) -> FxHashSet<NodeId> {
+  struct Definitions<'s> {
+    scopes: &'s AstScopes,
+    calls: FxHashSet<NodeId>,
+  }
+
+  /// A call of `Object.defineProperty`, `Object.defineProperties`, or `Object.freeze`: the
+  /// index of its statement in the list, the method, and the call.
+  type Use<'s, 'v> = (usize, &'static str, &'s CallExpression<'v>);
+
+  impl Definitions<'_> {
+    /// Adds the definitions of `uses` when the statement at `decl_idx` declares the binding
+    /// `symbol_id` with the literal `init`, and `uses` are all the references to the binding.
+    fn add(&mut self, symbol_id: SymbolId, decl_idx: usize, init: &Expression, uses: &[Use]) {
+      let (target, literal) = match init {
+        Expression::ObjectExpression(obj) => (DefineTarget::Object, Some(&**obj)),
+        Expression::ArrayExpression(_) => (DefineTarget::Array, None),
+        _ => return,
+      };
+      let mut defined: FxHashMap<CompactStr, Defined> = FxHashMap::default();
+      // The keys of `literal`, made one time, at the first key that no earlier call defined.
+      let mut literal_keys = None;
+      let mut calls = Vec::new();
+      let mut frozen = false;
+      for &(idx, method, call) in uses {
+        // A use before the declaration reads the binding in its temporal dead zone.
+        if idx <= decl_idx {
+          return;
+        }
+        let arg = |index: usize| call.arguments.get(index).and_then(Argument::as_expression);
+        let definitions = match method {
+          "freeze" => {
+            frozen = true;
+            continue;
+          }
+          // A definition on a frozen object throws.
+          _ if frozen => return,
+          "defineProperty" => arg(1).and_then(literal_key).map(|key| vec![(key, arg(2))]),
+          _ => arg(1).and_then(map_definitions),
+        };
+        let Some(definitions) = definitions else {
+          return;
+        };
+        for (key, descriptor) in definitions {
+          if target.is_restricted(&key) {
+            return;
+          }
+          let fields = descriptor.and_then(|descriptor| descriptor_fields(descriptor, self.scopes));
+          let configurable = match defined.get(&key) {
+            Some(previous) => {
+              if !previous.configurable && !is_same_definition(fields.as_ref(), previous) {
+                return;
+              }
+              previous.configurable
+            }
+            // The literal can create the property, which is configurable.
+            None => literal
+              .is_some_and(|obj| literal_keys.get_or_insert_with(|| own_keys(obj)).contains(&key)),
+          };
+          // A definition that leaves out `configurable` keeps it, and a new property is not
+          // configurable then.
+          let configurable = match &fields {
+            Some(fields) => match fields.get("configurable") {
+              Some(value) => value.as_ref().is_some_and(Lit::truthy),
+              None => configurable,
+            },
+            None => false,
+          };
+          defined.insert(key, Defined { fields, configurable });
+        }
+        calls.push(call.node_id());
+      }
+      if uses.len() == self.scopes.get_resolved_references(symbol_id).count() {
+        self.calls.extend(calls);
+      }
+    }
+
+    /// The binding and the method when `call` calls `defineProperty`, `defineProperties`, or
+    /// `freeze` of the global `Object` with a binding as the first argument.
+    fn method_target(&self, call: &CallExpression) -> Option<(SymbolId, &'static str)> {
+      if call.optional || call.arguments.iter().any(|arg| matches!(arg, Argument::SpreadElement(_)))
+      {
+        return None;
+      }
+      let member = call.callee.without_parentheses().as_member_expression()?;
+      let Expression::Identifier(object) = member.object().without_parentheses() else {
+        return None;
+      };
+      if object.name != "Object"
+        || !object.reference_id.get().is_some_and(|id| self.scopes.is_unresolved(id))
+      {
+        return None;
+      }
+      let method = match member.static_property_name()?.as_str()? {
+        "defineProperty" => "defineProperty",
+        "defineProperties" => "defineProperties",
+        "freeze" => "freeze",
+        _ => return None,
+      };
+      let Expression::Identifier(target) =
+        call.arguments.first()?.as_expression()?.without_parentheses()
+      else {
+        return None;
+      };
+      let symbol_id = target.reference_id.get().and_then(|id| self.scopes.symbol_id_for(id))?;
+      Some((symbol_id, method))
+    }
+  }
+
+  impl<'v> VisitJs<'v> for Definitions<'_> {
+    fn visit_statements(&mut self, stmts: &oxc::allocator::Vec<'v, Statement<'v>>) {
+      // The calls on each binding, in the order of the statements.
+      let mut uses: FxHashMap<SymbolId, Vec<Use>> = FxHashMap::default();
+      for (idx, stmt) in stmts.iter().enumerate() {
+        if let Statement::ExpressionStatement(stmt) = stmt
+          && let Expression::CallExpression(call) = stmt.expression.without_parentheses()
+          && let Some((symbol_id, method)) = self.method_target(call)
+        {
+          uses.entry(symbol_id).or_default().push((idx, method, call));
+        }
+      }
+      if !uses.is_empty() {
+        for (idx, stmt) in stmts.iter().enumerate() {
+          let Statement::VariableDeclaration(decl) = stmt else {
+            continue;
+          };
+          if !matches!(decl.kind, VariableDeclarationKind::Let | VariableDeclarationKind::Const) {
+            continue;
+          }
+          for declarator in &decl.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &declarator.id
+              && let Some(symbol_id) = id.symbol_id.get()
+              && let Some(init) = &declarator.init
+              && let Some(uses) = uses.get(&symbol_id)
+            {
+              self.add(symbol_id, idx, init.without_parentheses(), uses);
+            }
+          }
+        }
+      }
+      walk_js::walk_statements(self, stmts);
+    }
+  }
+
+  let mut definitions = Definitions { scopes, calls: FxHashSet::default() };
+  definitions.visit_program(program);
+  definitions.calls
+}
+
+/// The fields of a descriptor, with the value of each field when it is a primitive literal.
+type Fields = FxHashMap<&'static str, Option<Lit>>;
+
+/// A property that an earlier call defined.
+struct Defined {
+  /// The fields of the descriptor of the last definition, when the walk knows each of them.
+  fields: Option<Fields>,
+  configurable: bool,
+}
+
+/// The key of a property of an object literal, when it is not computed or is a literal.
+fn literal_prop_key(prop: &ObjectProperty) -> Option<CompactStr> {
+  if prop.computed {
+    prop.key.as_expression().and_then(literal_key)
+  } else {
+    static_key_name(&prop.key)
+  }
+}
+
+/// The keys and the descriptors that `Object.defineProperties` reads from an object literal,
+/// when each key is a literal. Only the last value of a key that repeats is a descriptor, so
+/// such a key makes the map unknown.
+fn map_definitions<'s, 'v>(
+  map: &'s Expression<'v>,
+) -> Option<Vec<(CompactStr, Option<&'s Expression<'v>>)>> {
+  let Expression::ObjectExpression(map) = map.without_parentheses() else {
+    return None;
+  };
+  let mut definitions: Vec<(CompactStr, Option<&Expression>)> = Vec::new();
+  for prop in &map.properties {
+    let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+      return None;
+    };
+    // `__proto__: value` sets the prototype, which `Object.defineProperties` does not read.
+    if is_proto_setter(prop) {
+      continue;
+    }
+    let key = literal_prop_key(prop).filter(|_| prop.kind == PropertyKind::Init)?;
+    definitions.push((key, Some(&prop.value)));
+  }
+  // A set, not a scan of the earlier keys, keeps a large map linear.
+  let mut keys = FxHashSet::default();
+  definitions.iter().all(|(key, _)| keys.insert(key)).then_some(definitions)
+}
+
+/// The fields of a descriptor object literal. `None` when the walk does not know each field:
+/// a spread, a computed key that is not a literal, a getter or a setter at a field, or a
+/// prototype that is not `null` or `Object.prototype`. The last definition of a field wins.
+fn descriptor_fields(descriptor: &Expression, scopes: &AstScopes) -> Option<Fields> {
+  let Expression::ObjectExpression(obj) = descriptor.without_parentheses() else {
+    return None;
+  };
+  let mut fields = Fields::default();
+  for prop in &obj.properties {
+    let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+      return None;
+    };
+    if is_proto_setter(prop) {
+      if matches!(prop.value.without_parentheses(), Expression::NullLiteral(_)) {
+        continue;
+      }
+      return None;
+    }
+    let key = literal_prop_key(prop)?;
+    let Some(field) = DESCRIPTOR_FIELDS.iter().find(|field| **field == key) else {
+      continue;
+    };
+    if prop.kind != PropertyKind::Init {
+      return None;
+    }
+    fields.insert(field, primitive_literal(&prop.value, scopes));
+  }
+  Some(fields)
+}
+
+/// The value of a primitive literal or of the global `undefined`.
+fn primitive_literal(expr: &Expression, scopes: &AstScopes) -> Option<Lit> {
+  match expr.without_parentheses() {
+    Expression::StringLiteral(lit) => lit.value.as_str().map(|value| Lit::Str(value.into())),
+    Expression::NumericLiteral(lit) => Some(Lit::Number(lit.value)),
+    Expression::BooleanLiteral(lit) => Some(Lit::Bool(lit.value)),
+    Expression::NullLiteral(_) => Some(Lit::Null),
+    Expression::Identifier(ident)
+      if ident.name == "undefined"
+        && ident.reference_id.get().is_some_and(|id| scopes.is_unresolved(id)) =>
+    {
+      Some(Lit::Undefined)
+    }
+    _ => None,
+  }
+}
+
+/// Whether each field of the new descriptor has the same primitive literal value in the
+/// descriptor of the last definition. Then the definition changes nothing, so it cannot throw.
+fn is_same_definition(fields: Option<&Fields>, previous: &Defined) -> bool {
+  let (Some(fields), Some(previous)) = (fields, previous.fields.as_ref()) else {
+    return false;
+  };
+  fields.iter().all(|(field, value)| {
+    matches!((value, previous.get(field)), (Some(value), Some(Some(other))) if value.same(other))
+  })
+}
+
+/// The keys of the own properties that the object literal creates, when the walk knows the key.
+/// A spread or a computed key that is not a literal can create more properties.
+fn own_keys(obj: &ObjectExpression) -> FxHashSet<CompactStr> {
+  obj
+    .properties
+    .iter()
+    .filter_map(|prop| match prop {
+      ObjectPropertyKind::ObjectProperty(prop) if !is_proto_setter(prop) => literal_prop_key(prop),
+      _ => None,
+    })
+    .collect()
 }
 
 /// Whether evaluating `init` runs no code. It only reads bindings and creates literals,

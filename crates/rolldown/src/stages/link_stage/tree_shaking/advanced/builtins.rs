@@ -8,21 +8,23 @@ use std::iter::Peekable;
 use oxc::{
   allocator::Allocator,
   ast::ast::{
-    Argument, ArrayExpressionElement, CallExpression, Expression, NewExpression,
+    Argument, ArrayExpressionElement, CallExpression, Expression, NewExpression, ObjectProperty,
     ObjectPropertyKind, PropertyKind,
   },
   regular_expression::{LiteralParser, Options},
 };
 use oxc_ecmascript::StringToNumber;
-use rolldown_common::SymbolRef;
+use oxc_str::CompactStr;
+use rolldown_common::{ModuleIdx, SymbolRef};
 
 use super::{
-  Analyzer,
+  Analyzer, collect,
   effects::Cx,
+  env::Site,
   facts::CallArgs,
   value::{
-    ArrValue, FnValue, Lit, MAX_DEPTH, ObjValue, Proto, RegExpValue, Resolved, Slot, Value,
-    array_index, is_proto_setter,
+    ArrValue, ClassValue, FnValue, Lit, MAX_DEPTH, ObjValue, PatternPath, Proto, RegExpValue,
+    Resolved, Slot, Value, array_index, is_proto_setter, pattern_path,
   },
 };
 
@@ -104,6 +106,14 @@ const COLLATOR_OPTIONS: [(&str, OptionValues); 7] = [
   ("sensitivity", OptionValues::OneOf(&["base", "accent", "case", "variant"])),
   ("usage", OptionValues::OneOf(&["sort", "search"])),
 ];
+/// The fields of a property descriptor, which `ToPropertyDescriptor` reads.
+pub const DESCRIPTOR_FIELDS: [&str; 6] =
+  ["configurable", "enumerable", "get", "set", "value", "writable"];
+/// Global constructors that every engine has. They are callable, so a descriptor can use them as
+/// `get` or `set`.
+const CALLABLE_GLOBALS: [&str; 10] = [
+  "Array", "Boolean", "Date", "Error", "Function", "Number", "Object", "RegExp", "String", "Symbol",
+];
 /// The longest string that every engine can create. A longer result throws a `RangeError`.
 const MAX_STRING_LENGTH: f64 = 268_435_440.0;
 /// The longest typed array, and the longest `ArrayBuffer` in bytes, that `new` creates without a
@@ -131,6 +141,32 @@ enum Buffer {
   Typed { size: u32, bigint: bool },
 }
 
+/// The kind of a new object that `Object.defineProperty` or `Object.defineProperties` defines
+/// properties on. The object is extensible, so a definition of a new key cannot throw, and a
+/// definition of a configurable property cannot throw either.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DefineTarget {
+  /// An object literal. Each own property is configurable.
+  Object,
+  /// An array literal. `length` is not configurable.
+  Array,
+  /// A function or a class. `prototype` of an ordinary function, a generator, or a class is not
+  /// configurable, and V8 gives a function that is not strict `arguments` and `caller` properties
+  /// that are not configurable.
+  Function,
+}
+
+impl DefineTarget {
+  /// Whether a definition of the own property `key` on the new object can throw.
+  pub fn is_restricted(self, key: &str) -> bool {
+    match self {
+      DefineTarget::Object => false,
+      DefineTarget::Array => key == "length",
+      DefineTarget::Function => matches!(key, "prototype" | "arguments" | "caller"),
+    }
+  }
+}
+
 /// The number of arguments that `method` reads, when the table lists it.
 fn arity(methods: &[(&str, usize)], method: &str) -> Option<usize> {
   methods.iter().find(|(name, _)| *name == method).map(|(_, arity)| *arity)
@@ -144,6 +180,15 @@ impl<'a> Analyzer<'_, 'a> {
       // The description, or the key of `Symbol.for`, converts to a string.
       return Some(!self.primitive_args_in(call, 0, 1, cx));
     }
+    if let Some(method) = self.object_method(&call.callee, cx.site) {
+      return match method.as_str() {
+        "freeze" => self.freeze_effects(call, cx),
+        "defineProperty" => self.define_property_effects(call, false, cx),
+        "defineProperties" => self.define_property_effects(call, true, cx),
+        "entries" | "values" => self.own_values_effects(call, cx),
+        _ => None,
+      };
+    }
     let member = call.callee.without_parentheses().as_member_expression()?;
     let method = self.member_key(member, cx.site)?;
     let method = method.as_str();
@@ -152,16 +197,6 @@ impl<'a> Analyzer<'_, 'a> {
       // Each evaluation of the literal creates a new object.
       let arity = arity(&REGEXP_METHODS, method)?;
       return self.primitive_args_in(call, 0, arity, cx).then_some(false);
-    }
-    if let Expression::Identifier(ident) = object
-      && ident.name == "Object"
-      && matches!(self.resolve(cx.site.module, ident), Resolved::Global)
-    {
-      return match method {
-        "freeze" => self.freeze_effects(call, cx),
-        "entries" | "values" => self.own_values_effects(call, cx),
-        _ => None,
-      };
     }
     match self.value(object, cx.site) {
       Value::Lit(Lit::Str(string)) => {
@@ -457,6 +492,43 @@ impl<'a> Analyzer<'_, 'a> {
     true
   }
 
+  /// The method of the global `Object` that `callee` reads: `Object.m`, or a binding of it, like
+  /// `const define = Object.defineProperty` or `const { defineProperty } = Object`. The methods
+  /// that the analysis models do not read `this`.
+  fn object_method(&mut self, callee: &'a Expression<'a>, site: Site) -> Option<CompactStr> {
+    let Expression::Identifier(ident) = callee.without_parentheses() else {
+      return self.object_member_key(callee, site);
+    };
+    let init = self.ident_init(ident, site)?;
+    let Some(pattern) = init.pattern else {
+      return self.object_member_key(init.init, init.site);
+    };
+    if !self.is_global_object(init.init, init.site.module) {
+      return None;
+    }
+    match pattern_path(pattern, init.symbol_id) {
+      PatternPath::Keys(keys) if keys.len() == 1 => keys.into_iter().next(),
+      _ => None,
+    }
+  }
+
+  /// The key of `expr` when it reads a property of the global `Object`.
+  fn object_member_key(&mut self, expr: &'a Expression<'a>, site: Site) -> Option<CompactStr> {
+    let member = expr.without_parentheses().as_member_expression()?;
+    if !self.is_global_object(member.object(), site.module) {
+      return None;
+    }
+    self.member_key(member, site)
+  }
+
+  fn is_global_object(&self, expr: &Expression<'a>, module: ModuleIdx) -> bool {
+    matches!(
+      expr.without_parentheses(),
+      Expression::Identifier(ident)
+        if ident.name == "Object" && matches!(self.resolve(module, ident), Resolved::Global)
+    )
+  }
+
   /// `Object.freeze(o)` makes each later write to `o` throw. A frozen object makes such writes
   /// effects, so the call has an effect only when included code can write the object. A literal
   /// in the argument position has no other reference. The method ignores the other arguments.
@@ -485,6 +557,12 @@ impl<'a> Analyzer<'_, 'a> {
         self.state.freeze_entity(obj.key());
         Some(included)
       }
+      // A frozen array makes each change of it an effect, like a frozen object.
+      Value::Array(arr) if !self.is_array_escaped(&arr) => {
+        let holder = arr.holder?;
+        self.state.freeze_entity(arr.key());
+        Some(self.state.is_included(holder))
+      }
       // A frozen function makes each write to it an effect, and the write then reads the
       // binding. So only included code that reads the function can see that it is frozen.
       Value::Function(func) if !self.is_fn_escaped(func.module, func.node) => {
@@ -492,8 +570,225 @@ impl<'a> Analyzer<'_, 'a> {
         self.state.freeze_entity(func.key());
         Some(self.is_holder_read(holder))
       }
+      // The same holds for a class.
+      Value::Class(class) if !self.is_class_escaped(&class) => {
+        let holder = class.holder?;
+        self.state.freeze_entity(class.key());
+        Some(self.is_holder_read(holder))
+      }
       _ => None,
     }
+  }
+
+  /// `Object.defineProperty(o, key, descriptor)` and `Object.defineProperties(o, descriptors)`
+  /// define properties of `o` and return `o`. A new object in the argument position has no other
+  /// reference and is extensible, so a definition on it throws only for a key of
+  /// `DefineTarget::is_restricted`. A definition on another object can throw, for example on a
+  /// frozen object. So the call has no effect when the target is such a new object or a binding
+  /// of `collect::held_definitions`, each key converts without user code, and each descriptor
+  /// passes `descriptor_object_ok`. The methods ignore the other arguments.
+  fn define_property_effects(
+    &mut self,
+    call: &'a CallExpression<'a>,
+    many: bool,
+    cx: Cx<'a>,
+  ) -> Option<bool> {
+    let args = call.arguments.as_slice();
+    if args.iter().any(|arg| matches!(arg, Argument::SpreadElement(_))) {
+      return None;
+    }
+    let target = match args.first()?.to_expression().without_parentheses() {
+      Expression::ObjectExpression(_) => DefineTarget::Object,
+      Expression::ArrayExpression(_) => DefineTarget::Array,
+      Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
+        DefineTarget::Function
+      }
+      // Code of the class can reach the class and freeze it.
+      Expression::ClassExpression(class)
+        if !self.is_class_escaped(&ClassValue { site: cx.site, node: class, holder: None }) =>
+      {
+        DefineTarget::Function
+      }
+      // `collect::held_definitions` checks the keys.
+      Expression::Identifier(_) if self.is_held_definition(call, cx.site.module) => {
+        DefineTarget::Object
+      }
+      _ => return None,
+    };
+    let ok = if many {
+      self.descriptor_map_ok(args.get(1)?.to_expression(), target, cx)
+    } else {
+      self.define_key_ok(args.get(1)?.to_expression(), target, cx)
+        && self.descriptor_ok(args.get(2)?.to_expression(), cx)
+    };
+    ok.then_some(false)
+  }
+
+  /// Whether `ToPropertyKey` of `key` runs no user code and gives a key whose definition on
+  /// `target` cannot throw.
+  fn define_key_ok(&mut self, key: &'a Expression<'a>, target: DefineTarget, cx: Cx<'a>) -> bool {
+    // A BigInt converts to its decimal digits.
+    if let Expression::BigIntLiteral(_) = key.without_parentheses() {
+      return true;
+    }
+    match self.value(key, cx.site) {
+      Value::Lit(Lit::Str(key)) => !target.is_restricted(&key),
+      // Only a string can be a key of `DefineTarget::is_restricted`.
+      Value::Lit(_) | Value::Symbol => true,
+      value @ (Value::Prim(_) | Value::Object(_)) => {
+        target == DefineTarget::Object && !self.conversion_effects(&value, false)
+      }
+      _ => false,
+    }
+  }
+
+  /// Whether `ObjectDefineProperties` with the descriptors `map` runs no user code and does not
+  /// throw on `target`. The function reads each own enumerable property of the map, so the map
+  /// must be an object literal with no spread and no getter, and no visited write can have added
+  /// a property to it. Each value must pass `descriptor_object_ok`. The map converted its keys
+  /// when the literal ran, and a symbol is never a key of `DefineTarget::is_restricted`.
+  fn descriptor_map_ok(
+    &mut self,
+    map: &'a Expression<'a>,
+    target: DefineTarget,
+    cx: Cx<'a>,
+  ) -> bool {
+    let Value::Object(map) = self.value(map, cx.site) else {
+      return false;
+    };
+    if self.is_object_reached(&map)
+      || self
+        .state
+        .entity(map.key())
+        .is_some_and(|entity| entity.all_keys_deopted || !entity.deopted_keys.is_empty())
+    {
+      return false;
+    }
+    map.node.properties.iter().all(|prop| {
+      let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+        return false;
+      };
+      // `__proto__: value` sets the prototype, which the function does not read.
+      if is_proto_setter(prop) {
+        return true;
+      }
+      if prop.kind != PropertyKind::Init {
+        return false;
+      }
+      let key_ok = target == DefineTarget::Object
+        || match self.property_key(prop, map.site) {
+          Some(key) => !target.is_restricted(&key),
+          None => self.is_symbol_key(prop, map.site),
+        };
+      if !key_ok {
+        return false;
+      }
+      let Value::Object(descriptor) = self.init_value(&prop.value, map.site, map.holder) else {
+        return false;
+      };
+      self.descriptor_object_ok(&descriptor)
+    })
+  }
+
+  /// Whether `call` is in `collect::held_definitions` of its module: its target is a binding of
+  /// an object literal that only such definitions and a later freeze reach. A direct `eval` can
+  /// read each binding of the module.
+  fn is_held_definition(&mut self, call: &CallExpression, module: ModuleIdx) -> bool {
+    let Some(facts) = self.env.module(module) else {
+      return false;
+    };
+    !facts.module.meta.has_eval()
+      && self
+        .state
+        .syntax
+        .held_definitions
+        .entry(module)
+        .or_insert_with(|| collect::held_definitions(facts.program, facts.scopes))
+        .contains(&call.node_id())
+  }
+
+  /// Whether `ToPropertyDescriptor` of `descriptor` runs no user code and does not throw. See
+  /// `descriptor_object_ok`.
+  fn descriptor_ok(&mut self, descriptor: &'a Expression<'a>, cx: Cx<'a>) -> bool {
+    match self.value(descriptor, cx.site) {
+      Value::Object(obj) => self.descriptor_object_ok(&obj),
+      _ => false,
+    }
+  }
+
+  /// Whether `ToPropertyDescriptor` of the objects of the literal runs no user code and does not
+  /// throw. Each read of the six fields must find an own data property or nothing: the literal
+  /// has no spread, the last definition of each field is not a getter or a setter, the prototype
+  /// is `Object.prototype` or `null`, and no visited write changed a field. Unknown code must not
+  /// reach the objects. A method that reads `this` does not matter, because the function does not
+  /// call it. The analysis assumes that no code adds the six fields to `Object.prototype`
+  /// (principle 11 of internal-docs/advanced-tree-shaking/design.md). `get` and `set` must be
+  /// callable or `undefined`, and a descriptor with `get` or `set` must not have `value` or
+  /// `writable`. A symbol key is never a field.
+  fn descriptor_object_ok(&mut self, obj: &ObjValue<'a>) -> bool {
+    if self.is_object_reached(obj)
+      || !matches!(self.proto_of(obj), Proto::Default | Proto::Null)
+      || DESCRIPTOR_FIELDS.iter().any(|field| self.is_key_deopted(obj, field))
+    {
+      return false;
+    }
+    let mut seen = [false; DESCRIPTOR_FIELDS.len()];
+    let (mut accessor, mut data) = (false, false);
+    // The last definition of a field wins.
+    for prop in obj.node.properties.iter().rev() {
+      let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+        return false;
+      };
+      if is_proto_setter(prop) {
+        continue;
+      }
+      let Some(key) = self.property_key(prop, obj.site) else {
+        if self.is_symbol_key(prop, obj.site) {
+          continue;
+        }
+        return false;
+      };
+      let Some(field) = DESCRIPTOR_FIELDS.iter().position(|field| *field == key) else {
+        continue;
+      };
+      if std::mem::replace(&mut seen[field], true) {
+        continue;
+      }
+      if prop.kind != PropertyKind::Init {
+        return false;
+      }
+      match DESCRIPTOR_FIELDS[field] {
+        "get" | "set" => {
+          accessor = true;
+          if !self.is_accessor_fn(prop, obj) {
+            return false;
+          }
+        }
+        "value" | "writable" => data = true,
+        _ => {}
+      }
+    }
+    !(accessor && data)
+  }
+
+  /// Whether the value of the `get` or `set` field `prop` is callable or `undefined`.
+  fn is_accessor_fn(&mut self, prop: &'a ObjectProperty<'a>, obj: &ObjValue<'a>) -> bool {
+    if let Expression::Identifier(ident) = prop.value.without_parentheses()
+      && CALLABLE_GLOBALS.contains(&ident.name.as_str())
+      && matches!(self.resolve(obj.site.module, ident), Resolved::Global)
+    {
+      return true;
+    }
+    matches!(
+      self.init_value(&prop.value, obj.site, obj.holder),
+      Value::Function(_) | Value::Class(_) | Value::Lit(Lit::Undefined)
+    )
+  }
+
+  /// Whether the computed key of `prop` is a symbol, which differs from each string key.
+  fn is_symbol_key(&mut self, prop: &'a ObjectProperty<'a>, site: Site) -> bool {
+    prop.computed
+      && prop.key.as_expression().is_some_and(|key| matches!(self.value(key, site), Value::Symbol))
   }
 
   /// Whether included code reads the binding `holder`: the inclusion engine included the

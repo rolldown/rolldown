@@ -1,0 +1,8 @@
+{
+  "_comment": "`Object.defineProperty` and `Object.defineProperties` of a new object literal, array, function, or class go when each key converts without user code and is not `length` of the array or `prototype` of the function or class, and each descriptor is an object literal that the definition reads without user code and accepts, with the values in it. The descriptor can come from the call, a binding, a function, or a parameter, and the callee can be an alias of the method (#11411). A destructuring of `Object` stays. The `lib.js` module is the case of the issue.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

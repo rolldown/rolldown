@@ -1120,6 +1120,7 @@ impl<'a> Analyzer<'_, 'a> {
       }
       Value::Class(class) => {
         self.static_member_effects(class, key, true, false)
+          || self.state.entity(class.key()).is_some_and(|entity| entity.frozen)
           || class.holder.is_none_or(|holder| self.state.is_included(holder))
       }
       // A write to the prototype of a constructor.
@@ -1186,9 +1187,10 @@ impl<'a> Analyzer<'_, 'a> {
   }
 
   /// Whether a change of an array that the analysis knows has an effect: included code can see
-  /// it.
+  /// it, or `Object.freeze` can freeze the array, so the change can throw.
   pub fn array_write_effects(&self, arr: &ArrValue<'a>) -> bool {
     self.is_array_escaped(arr)
+      || self.state.entity(arr.key()).is_some_and(|entity| entity.frozen)
       || match arr.holder {
         Some(holder) => self.state.is_included(holder),
         // A change of the length is visible to each read of the array.

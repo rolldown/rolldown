@@ -50,7 +50,7 @@ impl Lit {
   }
 
   /// The same value, in the sense of `Object.is`.
-  fn same(&self, other: &Lit) -> bool {
+  pub fn same(&self, other: &Lit) -> bool {
     match (self, other) {
       (Lit::Number(a), Lit::Number(b)) => a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()),
       _ => self.strict_eq(other),
@@ -545,6 +545,15 @@ pub fn static_key_name(key: &PropertyKey) -> Option<CompactStr> {
   }
 }
 
+/// The property key of a string or number literal.
+pub fn literal_key(expr: &Expression) -> Option<CompactStr> {
+  match expr.without_parentheses() {
+    Expression::StringLiteral(lit) => lit.value.as_str().map(CompactStr::new),
+    Expression::NumericLiteral(lit) => number_key(lit.value),
+    _ => None,
+  }
+}
+
 /// The property key that a primitive literal converts to.
 fn lit_key(value: Value) -> Option<CompactStr> {
   match value {
@@ -615,6 +624,16 @@ pub fn accessor_fn<'a>(obj: &ObjValue<'a>, prop: &'a ObjectProperty<'a>) -> Opti
     }),
     _ => None,
   }
+}
+
+/// The initializer whose value a read of a binding gets. See `Analyzer::ident_init`.
+pub struct IdentInit<'a> {
+  pub init: &'a Expression<'a>,
+  /// The pattern of the declaration, when the binding is inside a destructuring pattern.
+  pub pattern: Option<&'a BindingPattern<'a>>,
+  pub symbol_id: SymbolId,
+  /// Where the initializer runs.
+  pub site: Site,
 }
 
 /// How an identifier resolves in an analyzed module.
@@ -1369,6 +1388,51 @@ impl<'a> Analyzer<'_, 'a> {
         self.state.active_bindings.remove(&canonical);
         value
       }
+    }
+  }
+
+  /// The initializer whose value a read of `ident` gets: a `var`, `let`, or `const` binding with
+  /// an initializer that no code writes, read after the initialization. The checks are the same
+  /// as in `binding_value` and `local_init_value`.
+  pub fn ident_init(
+    &mut self,
+    ident: &IdentifierReference<'a>,
+    site: Site,
+  ) -> Option<IdentInit<'a>> {
+    match self.resolve(site.module, ident) {
+      Resolved::Root(symbol_id) => {
+        let canonical = self.env.canonical(site.module, symbol_id);
+        if self.env.namespace_module(canonical).is_some() {
+          return None;
+        }
+        let decl = self.env.decl(canonical)?;
+        if !decl.unique
+          || !matches!(decl.kind, DeclKind::Var | DeclKind::Let | DeclKind::Const)
+          || self.state.is_reassigned(canonical)
+          || !self.env.is_init_safe(site, canonical, &decl)
+        {
+          return None;
+        }
+        let (init, pattern) = match decl.init {
+          Init::Expr(expr) => (expr, None),
+          Init::Pattern(expr, pattern) => (expr, Some(pattern)),
+          _ => return None,
+        };
+        let site = Site { module: canonical.owner, stmt: decl.stmt, in_function: false };
+        Some(IdentInit { init, pattern, symbol_id: canonical.symbol, site })
+      }
+      Resolved::Local(symbol_id) => {
+        let key = (site.module, symbol_id);
+        if self.state.is_reassigned(SymbolRef::from(key)) {
+          return None;
+        }
+        let local = self.state.local_inits.get(&key).copied()?;
+        if !self.is_local_read_safe(key, local.site, ident.reference_id.get()?) {
+          return None;
+        }
+        Some(IdentInit { init: local.init, pattern: local.pattern, symbol_id, site: local.site })
+      }
+      Resolved::Global | Resolved::None => None,
     }
   }
 

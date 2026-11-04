@@ -1,5 +1,5 @@
 {
-  "_comment": "Object calls: the analysis keeps each write to a frozen object, which throws, and each `Object.values` or `Object.entries` that runs a getter or a proxy trap, or that gets `null` or `undefined`.",
+  "_comment": "Object calls: the analysis keeps each write to a frozen object, array, or class, which throws, and each `Object.values` or `Object.entries` that runs a getter or a proxy trap, or that gets `null` or `undefined`.",
   "config": {
     "experimental": {
       "advancedTreeshaking": true

@@ -1,0 +1,8 @@
+{
+  "_comment": "`Object.defineProperty` and `Object.defineProperties` stay when the definition throws, when it runs code, or when code reads the defined property: a descriptor that is not an object or not valid, a target that is not a new object, `length` of an array, `prototype` of a class, a class whose code can freeze it, a key or a descriptor with a getter or a prototype, a descriptor or a map of descriptors that a write changes or that unknown code can change, an alias read before its initialization or reassigned, a held target that code reads, and a used result.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

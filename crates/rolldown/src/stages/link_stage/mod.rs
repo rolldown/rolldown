@@ -37,6 +37,7 @@ mod compute_tla;
 mod create_exports_for_ecma_modules;
 mod cross_module_optimization;
 mod determine_module_exports_kind;
+mod drop_fetched_lazy_routes;
 mod generate_lazy_export;
 mod patch_module_dependencies;
 mod promote_deferred_write_constants;
@@ -304,6 +305,7 @@ impl<'a> LinkStage<'a> {
     self.recompute_analyzed_side_effects();
     self.reference_needed_symbols();
     self.prune_constant_branches();
+    self.drop_fetched_lazy_routes();
     self.include_statements(&unreachable_import_expression_node_ids);
     self.compute_tla();
     self.assert_promoted_writers_excluded();

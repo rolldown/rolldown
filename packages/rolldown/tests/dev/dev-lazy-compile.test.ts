@@ -1080,9 +1080,9 @@ test('lazy compiles start no build', { timeout: TEST_TIMEOUT }, async ({ onTestF
   expect((await engine.getBundleState()).hasStaleOutput).toBe(false);
 });
 
-// The first build after a visit takes the fetched route from the graph, so the output holds
-// the route's code. The `import()` of the route must still call `requestLazy`: a page gets
-// built code only at boot. A reload and then a visit of the route must get factories, or a
+// The first build after a visit links the fetched route from the graph but leaves its code out
+// of the output: the `import()` of the route calls `requestLazy`, and a page gets built code
+// only at boot. A reload and then a visit of the route must get factories, or a
 // module shared with another route runs twice.
 // See internal-docs/lazy-compilation/design.md ("After Boot, Only Factories").
 test(
@@ -1145,11 +1145,15 @@ test(
       .toBeGreaterThanOrEqual(2);
 
     const output = builds.at(-1)!.join('\n');
-    expect(output).toContain('route-value');
+    expect(output).not.toContain('route-value');
     const main = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
     expect(main).toMatch(/requestLazy\("[^"]*route\.js", /);
     expect(main).toContain(`, ${JSON.stringify(proxyId)}`);
     expect(main).not.toMatch(/import\(\s*["'][^"']*route/);
+
+    await engine.registerClient('build-after-fetch-second-client');
+    const again = await engine.compileEntry(proxyId, 'build-after-fetch-second-client');
+    expect(again.code).toContain('route-value');
   },
 );
 

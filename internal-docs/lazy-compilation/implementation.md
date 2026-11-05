@@ -23,7 +23,7 @@ Data shared across all connected browser tabs:
 | Build Output      | Bundled JS files on disk/memory                                         |
 | Watched Files     | Files monitored for changes                                             |
 
-**Key behavior**: Once a lazy module is fetched by any client, the graph keeps the proxy in fetched form and holds the route's modules. Pages still load every lazy route through a `/lazy` request (the full build emits `requestLazy` for every proxy), but a later compile of a fetched route skips the scan (see [design.md](./design.md#6-repeat-visits)). No compile queues a build: the build output keeps the stub until the next build of any kind takes the route from the graph.
+**Key behavior**: Once a lazy module is fetched by any client, the graph keeps the proxy in fetched form and holds the route's modules. Pages still load every lazy route through a `/lazy` request (the full build emits `requestLazy` for every proxy), but a later compile of a fetched route skips the scan (see [design.md](./design.md#6-repeat-visits)). No compile queues a build. The full build does not chunk a fetched route either: the link stage drops a dynamic entry whose only `import()` importers are lazy proxies (`drop_fetched_lazy_routes`), and the modules only the route reaches stay out of every chunk. A route that the entry graph also imports statically, or that something else imports with `import()`, is still bundled.
 
 ### Client Scope
 

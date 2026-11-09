@@ -3015,7 +3015,12 @@ impl GenerateStage<'_> {
     for (chunk_id, chunk) in chunk_graph.chunk_table.iter_mut_enumerated() {
       if allow_to_minify_internal_exports {
         // Reference: https://github.com/rollup/rollup/blob/f76339428586620ff3e4c32fce48f923e7be7b05/src/utils/exportNames.ts#L5
-        let mut named_index = 0;
+        // Under the chunk import map, order-assigned names are what still rewrites an importer:
+        // one export added to a shared chunk renames every export after it.
+        let mut namer = InternalExportNamer::new(
+          self.options.experimental.chunk_import_map.is_some(),
+          index_chunk_exported_symbols[chunk_id].len(),
+        );
         let mut used_names = FxHashSet::default();
 
         let mut processed_entry_exports = FxHashSet::default();
@@ -3075,18 +3080,13 @@ impl GenerateStage<'_> {
             continue;
           }
 
-          let mut export_name: CompactStr;
-          loop {
-            named_index += 1;
-            export_name = generate_minified_names(named_index);
-            // Unreachable in practice — the generator first produces the four-character `then`
-            // at value 443,179, i.e. after ~443k internal exports in one chunk — but it is the
-            // only other source of internal export names, so make it impossible rather than
-            // improbable.
-            if !used_names.contains(&export_name) && export_name != THENABLE_HAZARD_EXPORT_NAME {
-              break;
-            }
-          }
+          let export_name = namer.name(
+            self.link_output.module_table[export_ref.owner].stable_id().as_ref(),
+            export_ref.name(&self.link_output.symbol_db),
+            // Ordered names reach the four-character `then` only after ~443k exports in one
+            // chunk, stable names whenever a chunk has four-character names.
+            |candidate| !used_names.contains(candidate) && candidate != THENABLE_HAZARD_EXPORT_NAME,
+          );
           used_names.insert(export_name.clone());
           chunk.exports_to_other_chunks.entry(export_ref).or_default().push(export_name);
         }
@@ -4191,6 +4191,79 @@ const REST_BASE: u32 = 64;
 const FREQUENT_CHARS: &[u8; REST_BASE as usize] =
   b"etnriaoscludfpmhg_vybxSCwTEDOkAjMNPFILRzBVHUWGKqJYXZQ$1024368579";
 
+/// How many slots a stable name space keeps per export, so a hashed name rarely lands on a taken
+/// one.
+const STABLE_NAME_SLOTS_PER_EXPORT: u64 = 64;
+
+/// The largest stable name space: every name of up to five characters. `generate_minified_names`
+/// takes a `u32`, which the next step, `54 * 64^5`, overflows.
+const MAX_STABLE_NAME_SPACE: u32 = FIRST_BASE * REST_BASE.pow(4);
+
+/// Hands out a chunk's minified internal export names.
+enum InternalExportNamer {
+  /// Names in naming order (`t`, `n`, `r`, ...), so one added export renames every later one.
+  Ordered { index: u32 },
+  /// A slot hashed from the export's module and declared name, moving to the next slot while it is
+  /// taken, so a name only depends on naming order when two exports hash to the same slot.
+  Stable { space: u32 },
+}
+
+impl InternalExportNamer {
+  fn new(stable: bool, export_count: usize) -> Self {
+    if stable {
+      Self::Stable { space: stable_name_space(export_count) }
+    } else {
+      Self::Ordered { index: 0 }
+    }
+  }
+
+  fn name(
+    &mut self,
+    module_stable_id: &str,
+    symbol_name: &str,
+    is_free: impl Fn(&str) -> bool,
+  ) -> CompactStr {
+    match self {
+      Self::Ordered { index } => loop {
+        *index += 1;
+        let name = generate_minified_names(*index);
+        if is_free(&name) {
+          return name;
+        }
+      },
+      Self::Stable { space } => {
+        let mut slot = stable_slot(module_stable_id, symbol_name, *space);
+        loop {
+          let name = generate_minified_names(slot);
+          if is_free(&name) {
+            return name;
+          }
+          slot = (slot + 1) % *space;
+        }
+      }
+    }
+  }
+}
+
+/// The smallest name space, in steps of one more character, holding `STABLE_NAME_SLOTS_PER_EXPORT`
+/// slots per export. Crossing a step renames every export of the chunk.
+fn stable_name_space(export_count: usize) -> u32 {
+  let needed = (export_count as u64).saturating_mul(STABLE_NAME_SLOTS_PER_EXPORT);
+  let mut space = FIRST_BASE;
+  while u64::from(space) < needed && space < MAX_STABLE_NAME_SPACE {
+    space *= REST_BASE;
+  }
+  space
+}
+
+fn stable_slot(module_stable_id: &str, symbol_name: &str, space: u32) -> u32 {
+  let mut hasher = xxhash_rust::xxh3::Xxh3::default();
+  hasher.update(module_stable_id.as_bytes());
+  hasher.update(&[0]);
+  hasher.update(symbol_name.as_bytes());
+  u32::try_from(hasher.digest() % u64::from(space)).expect("a remainder of a u32 fits a u32")
+}
+
 // Intentionally NOT routed through `ConflictResolver`. This is a generative base54 namer, not
 // a `$N`-suffix one. Its call site shares `deconflict_order_key` with the resolver path, but
 // not the conflict loop (#9831).
@@ -4234,4 +4307,55 @@ pub fn namespace_star_external_imports<'a>(
       let importee_idx = module.import_records[rec_idx].resolved_module?;
       modules[importee_idx].is_external().then_some(importee_idx)
     })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn accept_any(_: &str) -> bool {
+    true
+  }
+
+  fn stable_name(
+    module_stable_id: &str,
+    symbol_name: &str,
+    space: u32,
+    is_free: impl Fn(&str) -> bool,
+  ) -> CompactStr {
+    InternalExportNamer::Stable { space }.name(module_stable_id, symbol_name, is_free)
+  }
+
+  #[test]
+  fn stable_name_space_keeps_64_slots_per_export() {
+    assert_eq!(stable_name_space(0), 54);
+    assert_eq!(stable_name_space(1), 54 * 64);
+    assert_eq!(stable_name_space(54), 54 * 64);
+    assert_eq!(stable_name_space(55), 54 * 64 * 64);
+    assert_eq!(stable_name_space(3456), 54 * 64 * 64);
+    assert_eq!(stable_name_space(3457), 54 * 64 * 64 * 64);
+    assert_eq!(stable_name_space(usize::MAX), MAX_STABLE_NAME_SPACE);
+  }
+
+  #[test]
+  fn stable_name_depends_only_on_module_and_symbol() {
+    let space = 54 * 64 * 64;
+    let name = stable_name("src/shared.js", "value", space, accept_any);
+    assert_eq!(name, stable_name("src/shared.js", "value", space, accept_any));
+    assert_ne!(name, stable_name("src/other.js", "value", space, accept_any));
+    assert_ne!(name, stable_name("src/shared.js", "other", space, accept_any));
+  }
+
+  #[test]
+  fn stable_name_moves_past_refused_names() {
+    let space = 54 * 64;
+    let first = stable_name("src/shared.js", "value", space, accept_any);
+    let second = stable_name("src/shared.js", "value", space, |name| name != first);
+    let third =
+      stable_name("src/shared.js", "value", space, |name| name != first && name != second);
+    assert_ne!(first, second);
+    assert_ne!(second, third);
+    assert_ne!(first, third);
+    assert_eq!(second, stable_name("src/shared.js", "value", space, |name| name != first));
+  }
 }

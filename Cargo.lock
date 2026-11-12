@@ -2504,6 +2504,7 @@ dependencies = [
  "petgraph",
  "rayon",
  "regex",
+ "rolldown_cache_store",
  "rolldown_common",
  "rolldown_dev_common",
  "rolldown_devtools",
@@ -2533,6 +2534,7 @@ dependencies = [
  "smallvec",
  "string_wizard",
  "sugar_path",
+ "tempfile",
  "testing_macros",
  "tokio",
  "tracing",
@@ -2684,6 +2686,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rolldown_cache_store"
+version = "1.3.4"
+dependencies = [
+ "rustc-hash",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "rolldown_common"
 version = "1.3.4"
 dependencies = [
@@ -2720,6 +2731,7 @@ dependencies = [
  "smallvec",
  "string_wizard",
  "sugar_path",
+ "xxhash-rust",
 ]
 
 [[package]]

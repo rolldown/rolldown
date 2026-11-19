@@ -39,6 +39,10 @@ static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 static ALLOC: rolldown_tracking_allocator::TrackingAllocator =
   rolldown_tracking_allocator::TrackingAllocator;
 
+// The mimalloc heap for module ASTs is used in the same builds where mimalloc
+// is the global allocator (with or without `tracking_allocator`).
+#[cfg(use_mimalloc)]
+mod ast_heap;
 pub mod binding_bundler;
 pub mod binding_dev_engine;
 pub mod binding_dev_options;
@@ -100,6 +104,9 @@ pub fn start_async_runtime() {
 
 #[napi_derive::module_init]
 fn init() {
+  #[cfg(use_mimalloc)]
+  ast_heap::init();
+
   #[cfg(not(target_family = "wasm"))]
   {
     use napi::{bindgen_prelude::create_custom_tokio_runtime, tokio};

@@ -67,9 +67,9 @@ build output (see
 [Repeat Visits](../lazy-compilation/design.md#6-repeat-visits)). One
 exception: while a lost HMR update is pending, the compile queues the
 build that recovers it, and that build reloads every tab (see
-[Lost HMR updates](#lost-hmr-updates)). A patch request in that window
-queues the same build. Any task would recover the lost update the same
-way; the visit or the request only starts it sooner.
+[Lost HMR updates](#lost-hmr-updates)). A pull with no lazy routes in
+that window queues the same build. Any task would recover the lost
+update the same way; the visit or the pull only starts it sooner.
 
 Nothing else counts as recovery — not page refresh, not elapsed time,
 not manual UI dismissal: `ensure_latest_bundle_output` no-ops in every
@@ -88,9 +88,9 @@ no such exception — only new input recovers those. (Wired up in Vite:
 `triggerBundleRegenerationIfStale` in `bundledDev.ts`.)
 
 Realized in: `handle_file_changes` (§7) is the only producer of
-post-failure rebuild tasks, apart from `queue_lost_update_recovery` and
-the `ModuleChanged` handler (`bundle_coordinator.rs:145`) while a lost
-HMR update is pending.
+post-failure rebuild tasks, apart from `queue_lost_update_recovery`
+(`bundle_coordinator.rs:182`), which the `LazyCompiled` and
+`RecoverLostHmrUpdate` handlers call while a lost HMR update is pending.
 `triggerFullBuild` (§13e) is an explicit escape hatch for cases the
 watcher cannot observe (e.g. missing-import resolution; see Unresolved
 Questions).
@@ -128,7 +128,7 @@ module that a client may already have run (see
 flowchart LR
   F[update fails after the merge] --> P[lost update pending]
   L[lazy compile or partial rebuild<br/>changes a marked module] --> P
-  P -->|next trigger, or a patch request| U[reload every client<br/>+ full build]
+  P -->|next trigger, or a pull| U[reload every client<br/>+ full build]
   U -->|succeeds| D[flag cleared]
   U -->|fails| P
 ```
@@ -141,12 +141,13 @@ flowchart LR
   merged, so it recovers with a hot update.
 - **A full build.** A failure in `apply_module_side_effects_overrides` can
   leave the cache half updated. A full scan builds it again from scratch.
-- **A patch request gets Reload.** The graph holds the lost edit with no
-  stamp, so a payload could mix it with modules that the client already
-  ran. The request also starts the recovery. Only the first request of
-  each lost update does: the recovery makes every older client too old,
-  and that check comes first. A lazy request is still served, because a
-  page can load a lazy route while it boots.
+- **A pull with no lazy routes gets Reload.** The graph holds the lost
+  edit with no stamp, so a payload could mix it with modules that the
+  client already ran. The pull also starts the recovery. Only the first
+  pull of each lost update does: the recovery makes every older client
+  too old, and that check comes first. A pull with lazy routes is still
+  served, and then starts the recovery, because a page can load a lazy
+  route while it boots.
 - **Principles 1 and 3 hold.** The upgrade never repeats by itself: a
   failed full build keeps the flag until the next trigger. A lazy route
   opened in one tab starts the recovery and so reloads every tab. This
@@ -181,7 +182,7 @@ flowchart LR
 - [watch-mode](../watch-mode/implementation.md) — `rolldown_watcher`, the actor-based
   watch architecture; `rolldown_dev` reuses the same actor pattern
 - [lazy-compilation](../lazy-compilation/implementation.md) — lazy entry compilation,
-  reached via `DevEngine::compile_lazy_entry` and the `ModuleChanged`
-  message
+  reached via the `l` set of a pull to `DevEngine::render_patch` and the
+  `LazyCompiled` message
 - [dev-server-test-harness](../dev-server-test-harness/implementation.md) — browser
   test harness for the dev server

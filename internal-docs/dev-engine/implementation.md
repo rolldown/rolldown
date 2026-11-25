@@ -1027,12 +1027,12 @@ Known gap, kept on purpose for now:
 count (`ClientHave::parse_query`,
 `crates/rolldown_common/src/hmr/client_have.rs`, called from
 `DevEngine::pull_have`). A query that does not parse gets
-`HmrPullResponse::Reload`: a set that is not a `b…` bitset, or a number
-at or above the count. A query with no `g` gets the generation of the
-last output (`DevContext::output_generation`); before the first
-successful build it gets `Reload`, after the epoch check. See
-[hmr/design.md](../hmr/design.md) ("No generation") for the limit of
-that value. A pull that arrives during a rebuild waits for it.
+`HmrPullResponse::Reload`: a set that is neither a `b…` bitset nor a
+`d…` gap list, or a number at or above the count. A query with no `g`
+gets the generation of the last output (`DevContext::output_generation`);
+before the first successful build it gets `Reload`, after the epoch
+check. See [hmr/design.md](../hmr/design.md) ("No generation") for the
+limit of that value. A pull that arrives during a rebuild waits for it.
 
 `HmrStage::render_patch(&have)`:
 

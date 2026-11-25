@@ -153,7 +153,7 @@ impl BundlingTask {
     // build at all. See internal-docs/bundler-data-lifecycle/implementation.md
     // ("Cache integrity on a failed build").
     let reload_reason = {
-      let bundler = self.bundler.lock().await;
+      let mut bundler = self.bundler.lock().await;
       let changed_tsconfig = self
         .input
         .changed_files()

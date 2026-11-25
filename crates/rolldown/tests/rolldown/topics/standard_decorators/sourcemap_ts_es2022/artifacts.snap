@@ -1,0 +1,157 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// main.ts
+var _greet_dec;
+let _init;
+function bound(value, ctx) {
+	ctx.addInitializer(function() {
+		this[ctx.name] = this[ctx.name].bind(this);
+	});
+	return value;
+}
+let _count_accessor_storage = /* @__PURE__ */ new WeakMap();
+_greet_dec = [[void 0, bound]];
+var Greeter = class {
+	constructor() {
+		_runInitializers(_init, 5, this);
+		this.name = "x";
+		_classPrivateFieldInitSpec(this, _count_accessor_storage, 0);
+	}
+	greet() {
+		throw new Error("boom from greet");
+	}
+	get count() {
+		return _classPrivateFieldGet2(_count_accessor_storage, this);
+	}
+	set count(value) {
+		_classPrivateFieldSet2(_count_accessor_storage, this, value);
+	}
+};
+_init = _decoratorStart(null);
+_decorateElement(_init, 1, "greet", _greet_dec, Greeter);
+_decoratorMetadata(_init, Greeter);
+export { Greeter };
+
+//# sourceMappingURL=main.js.map
+```
+
+# Sourcemap Visualizer
+
+```
+- ../main.ts
+(0:0) "function " --> (242:0) "function "
+(0:9) "bound<T extends Function>(" --> (242:9) "bound("
+(0:35) "value: T, " --> (242:15) "value, "
+(0:45) "ctx: ClassMethodDecoratorContext): T " --> (242:22) "ctx) "
+(0:82) "{\n" --> (242:27) "{\n"
+(1:2) "ctx." --> (243:1) "ctx."
+(1:6) "addInitializer(" --> (243:5) "addInitializer("
+(1:21) "function (this: any) " --> (243:20) "function() "
+(1:42) "{\n" --> (243:31) "{\n"
+(2:4) "this[" --> (244:2) "this["
+(2:9) "ctx." --> (244:7) "ctx."
+(2:13) "name] = " --> (244:11) "name] = "
+(2:21) "this[" --> (244:19) "this["
+(2:26) "ctx." --> (244:24) "ctx."
+(2:30) "name]" --> (244:28) "name]"
+(2:35) "." --> (244:33) "."
+(2:36) "bind(" --> (244:34) "bind("
+(2:41) "this" --> (244:39) "this"
+(2:45) ");\n" --> (244:43) ");\n"
+(3:2) "}" --> (245:1) "}"
+(3:3) ");\n" --> (245:2) ");\n"
+(4:2) "return " --> (246:1) "return "
+(4:9) "value;\n" --> (246:8) "value;\n"
+(5:0) "}\n" --> (247:0) "}\n"
+(12:2) "accessor count: number = 0;\n" --> (248:0) "let "
+(12:2) "accessor count: number = 0;\n" --> (248:4) "_count_accessor_storage = /* @__PURE__ */ "
+(12:2) "accessor count: number = 0;\n" --> (248:46) "new "
+(12:2) "accessor count: number = 0;\n" --> (248:50) "WeakMap("
+(12:2) "accessor count: number = 0;\n" --> (248:58) ");\n"
+(8:3) "bound\n" --> (249:0) "_greet_dec = "
+(8:3) "bound\n" --> (249:13) "["
+(8:3) "bound\n" --> (249:14) "["
+(8:3) "bound\n" --> (249:15) "void "
+(8:3) "bound\n" --> (249:20) "0, "
+(8:3) "bound\n" --> (249:23) "bound"
+(8:3) "bound\n" --> (249:28) "]"
+(8:3) "bound\n" --> (249:29) "];\n"
+(6:0) "export class " --> (250:0) "var "
+(6:13) "Greeter " --> (250:4) "Greeter = "
+(6:0) "export class Greeter " --> (250:14) "class "
+(6:21) "{\n" --> (250:20) "{\n"
+(6:21) "{\n" --> (251:1) "constructor() "
+(6:21) "{\n" --> (251:15) "{\n"
+(6:21) "{\n" --> (252:2) "_runInitializers("
+(6:21) "{\n" --> (252:19) "_init, "
+(6:21) "{\n" --> (252:26) "5, "
+(6:21) "{\n" --> (252:29) "this"
+(6:21) "{\n" --> (252:33) ");\n"
+(7:2) "name: string = " --> (253:2) "this."
+(7:2) "name: string = " --> (253:7) "name = "
+(7:17) "'x';\n" --> (253:14) "\"x\";\n"
+(12:2) "accessor count: number = " --> (254:2) "_classPrivateFieldInitSpec("
+(12:2) "accessor count: number = " --> (254:29) "this, "
+(12:2) "accessor count: number = " --> (254:35) "_count_accessor_storage, "
+(12:27) "0" --> (254:60) "0"
+(12:28) ";\n" --> (254:61) ");\n"
+(9:2) "greet(): string " --> (256:1) "greet() "
+(9:18) "{\n" --> (256:9) "{\n"
+(10:4) "throw " --> (257:2) "throw "
+(10:10) "new " --> (257:8) "new "
+(10:14) "Error(" --> (257:12) "Error("
+(10:20) "'boom from greet'" --> (257:18) "\"boom from greet\""
+(10:37) ");\n" --> (257:35) ");\n"
+(11:2) "}\n" --> (258:1) "}\n"
+(12:2) "accessor " --> (259:1) "get "
+(12:11) "count: number = 0" --> (259:5) "count() "
+(12:2) "accessor " --> (259:13) "{\n"
+(12:11) "count: number = 0" --> (260:2) "return "
+(12:11) "count: number = 0" --> (260:9) "_classPrivateFieldGet2("
+(12:11) "count: number = 0" --> (260:32) "_count_accessor_storage, "
+(12:11) "count: number = 0" --> (260:57) "this"
+(12:11) "count: number = 0" --> (260:61) ");\n"
+(12:28) ";\n" --> (261:1) "}\n"
+(12:2) "accessor " --> (262:1) "set "
+(12:11) "count: number = 0" --> (262:5) "count("
+(12:11) "count: number = 0" --> (262:11) "value) "
+(12:2) "accessor " --> (262:18) "{\n"
+(12:11) "count: number = 0" --> (263:2) "_classPrivateFieldSet2("
+(12:11) "count: number = 0" --> (263:25) "_count_accessor_storage, "
+(12:11) "count: number = 0" --> (263:50) "this, "
+(12:11) "count: number = 0" --> (263:56) "value"
+(12:11) "count: number = 0" --> (263:61) ");\n"
+(12:28) ";\n" --> (264:1) "}\n"
+(13:0) "}\n" --> (265:0) "};\n"
+(6:7) "class Greeter {\n" --> (266:0) "_init = "
+(6:7) "class Greeter {\n" --> (266:8) "_decoratorStart("
+(6:7) "class Greeter {\n" --> (266:24) "null"
+(13:0) "}\n" --> (266:28) ");\n"
+(8:2) "@bound\n" --> (267:0) "_decorateElement("
+(8:2) "@bound\n" --> (267:17) "_init, "
+(8:2) "@bound\n" --> (267:24) "1, "
+(8:2) "@bound\n" --> (267:27) "\"greet\", "
+(8:2) "@bound\n" --> (267:36) "_greet_dec, "
+(8:2) "@bound\n" --> (267:48) "Greeter"
+(11:2) "}\n" --> (267:55) ");\n"
+(6:7) "class Greeter {\n" --> (268:0) "_decoratorMetadata("
+(6:7) "class Greeter {\n" --> (268:19) "_init, "
+(6:7) "class Greeter {\n" --> (268:26) "Greeter"
+(13:0) "}\n" --> (268:33) ");\n"
+```

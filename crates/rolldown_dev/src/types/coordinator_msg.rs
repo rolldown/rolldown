@@ -4,7 +4,7 @@ use arcstr::ArcStr;
 use rolldown_fs_watcher::FsEvent;
 use rolldown_utils::dashmap::FxDashSet;
 
-use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender, ModuleChangedSender};
+use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender, LazyCompiledSender};
 #[cfg(feature = "testing")]
 use crate::type_aliases::{GetWatchedFilesSender, ScheduleBuildIfStaleSender};
 use crate::types::error_stage::ErrorStage;
@@ -38,18 +38,17 @@ pub enum CoordinatorMsg {
   GetWatchedFiles {
     reply: GetWatchedFilesSender,
   },
-  /// Notify that a module has changed programmatically (e.g., lazy compilation executed)
-  ModuleChanged {
-    module_id: String,
-    /// The watch list of the build the lazy compile ran against. It holds the files
-    /// the compile loaded. See `DevEngine::compile_lazy_entry`.
+  /// A pull with lazy routes merged a scan into the graph, or found a lost HMR update. See
+  /// `DevEngine::render_patch`.
+  LazyCompiled {
+    /// The watch list of the build the scan ran against. It holds the files the scan loaded.
     watch_files: Arc<FxDashSet<ArcStr>>,
-    /// Whether a lost HMR update is pending. Then the coordinator queues a `Rebuild`, and the
-    /// task upgrades it to a full build that reloads every client (`BundlingTask::run_inner`).
-    rebuild: bool,
-    /// Answered once the coordinator watches `watch_files`. `compile_lazy_entry` waits for it
-    /// before it returns the code, because the page can edit the route as soon as it runs it.
-    reply: ModuleChangedSender,
+    /// Whether a lost HMR update is pending. Then the coordinator queues a `FullBuild`, and the
+    /// task reloads every client (`BundlingTask::run_inner`).
+    recover_lost_update: bool,
+    /// Answered once the coordinator watches `watch_files`. `render_patch` waits for it before
+    /// it returns the payload, because the page can edit a route as soon as it runs it.
+    reply: LazyCompiledSender,
   },
   Close,
 }

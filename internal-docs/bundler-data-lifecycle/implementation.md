@@ -227,9 +227,8 @@ graph:
   The dev engine does not reach this check: `BundlingTask::run_inner` turns an
   HMR task with no snapshot into a full build first (see
   [dev-engine](../dev-engine/implementation.md), §9b).
-- `HmrStage::compile_lazy_entry` returns an error.
-- `HmrStage::render_patch` answers `Reload`: the graph the client would pull
-  from is gone.
+- `HmrStage::render_patch` answers `Reload`, for an update and for a lazy
+  route: the graph the client would pull from is gone.
 
 No other consumer needs to reason about failed builds.
 

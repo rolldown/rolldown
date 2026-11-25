@@ -7,6 +7,7 @@ use std::{
   },
 };
 
+use event_listener::Event;
 use futures::future::Shared;
 
 use crate::{NormalizedDevOptions, type_aliases::CoordinatorSender};
@@ -30,6 +31,11 @@ pub struct DevContext {
   pub last_task_errored: AtomicBool,
   /// See `output_generation`. `u64::MAX` until the first successful build.
   output_generation: AtomicU64,
+  /// Counts the patch and lazy requests that reached the engine. A task that pushed an update
+  /// waits until it stops changing before its rebuild (`BundlingTask::wait_for_pulls`).
+  pub pull_requests: AtomicU64,
+  is_closed: AtomicBool,
+  close_event: Event,
 }
 
 impl DevContext {
@@ -39,6 +45,9 @@ impl DevContext {
       coordinator_tx,
       last_task_errored: AtomicBool::new(false),
       output_generation: AtomicU64::new(u64::MAX),
+      pull_requests: AtomicU64::new(0),
+      is_closed: AtomicBool::new(false),
+      close_event: Event::new(),
     }
   }
 
@@ -50,5 +59,28 @@ impl DevContext {
 
   pub fn set_output_generation(&self, generation: u32) {
     self.output_generation.store(u64::from(generation), Ordering::SeqCst);
+  }
+
+  pub fn is_closed(&self) -> bool {
+    self.is_closed.load(Ordering::SeqCst)
+  }
+
+  /// Returns `false` when the engine was already closed.
+  pub fn mark_closed(&self) -> bool {
+    if self.is_closed.swap(true, Ordering::SeqCst) {
+      return false;
+    }
+    self.close_event.notify(usize::MAX);
+    true
+  }
+
+  /// Ends when the engine is closed.
+  pub async fn closed(&self) {
+    // `Event` stores no notification, so listen before the check.
+    let listener = self.close_event.listen();
+    if self.is_closed() {
+      return;
+    }
+    listener.await;
   }
 }

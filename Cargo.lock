@@ -2682,6 +2682,7 @@ dependencies = [
  "arcstr",
  "async-lock",
  "dunce",
+ "event-listener",
  "futures",
  "rolldown",
  "rolldown_common",

@@ -96,12 +96,13 @@ Bundler.cache (ScanStageCache) ──(move)──> Bundle.cache (temporary holde
 | `module_idx_by_stable_id`        | Stable ID lookup for HMR                                                                      |
 
 `Bundler::lost_hmr_update` lives next to the cache, not in it. An HMR update
-sets it before it merges its rescan into the graph, and clears it when it
-returns its patches. A lazy compile sets it too (see "Files that no entry
-reaches"). It can do so after a task decided not to reload. A full build of
-that task clears the flag, so `BundlingTask::rebuild` marks it again, and the
-next task reloads every client. If the update fails in between, no client ran an edit
-that the graph already has, and the next patch would not re-run it. The
+sets it before it merges its rescan into the graph, and sets it back after
+the last step that can fail. A lazy compile sets it too (see "Files that no
+entry reaches"). It can do so after a task decided not to reload. A full build
+of that task clears the flag, so `BundlingTask::rebuild` marks it again, and
+the next task reloads every client. If the update fails in between, no client
+heard of an edit that the graph already has, and the next update would not
+list it. The
 dev engine then reloads every client and runs a full build instead of the
 next task, whatever its kind (`BundlingTask::run_inner`). It lives outside
 the cache because a full scan drops the whole `ScanStageCache`
@@ -109,10 +110,10 @@ the cache because a full scan drops the whole `ScanStageCache`
 
 A successful full build clears it (`Bundler::incremental_bundle`). The task
 that started that build has already sent every client a `FullReload`, and
-Vite holds that reload until the build output arrives. So the tabs reload
-onto the new output, which has the lost edit. If the full build fails, Vite
-drops the pending reload, but the flag stays set, so the next task sends
-the reload again.
+Vite holds that reload until a build succeeds. So the tabs reload onto the
+new output, which has the lost edit. If the full build fails, Vite keeps
+the reload pending and the flag stays set, so the next task sends the
+reload again, and the tabs reload after the first build that succeeds.
 
 The check covers `FullBuild` tasks too. After a failed full build, a file
 change queues a `FullBuild` (`FullBuildFailed` in `BundleCoordinator`). Vite
@@ -204,8 +205,8 @@ master copy everything else is recovered from:
 Two consumers depend on the contents of `pending_rescans`:
 
 - `HmrStage::compute_hmr_update` folds the pending files into its stale and
-  changed sets before computing client boundaries, so an edit that was rolled
-  back by a failed scan reaches the clients' patches once the retry succeeds
+  changed sets, so an edit that was rolled back by a failed scan reaches the
+  clients' pushes once the retry succeeds
   (not only the server-side graph);
 - error enrichment (`trace_import_chain_from_modules`) runs **before** the
   revert, while the failed scan's modules still exist in `module_id_to_idx`
@@ -245,6 +246,8 @@ graph:
   HMR task with no snapshot into a full build first (see
   [dev-engine](../dev-engine/implementation.md), §9b).
 - `HmrStage::compile_lazy_entry` returns an error.
+- `HmrStage::render_patch` answers `Reload`: the graph the client would pull
+  from is gone.
 
 No other consumer needs to reason about failed builds.
 

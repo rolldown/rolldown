@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use oxc::semantic::{ScopeId, Scoping, SymbolId};
-use oxc::syntax::keyword::{GLOBAL_OBJECTS, RESERVED_KEYWORDS};
+use oxc::syntax::keyword::RESERVED_KEYWORDS;
 use oxc_str::{CompactStr, Ident, IdentHashSet};
 
 use rolldown_common::{
@@ -17,6 +17,10 @@ use rolldown_utils::rayon::{ParallelIterator, ParallelSlice};
 
 use crate::stages::link_stage::LinkStageOutput;
 use crate::utils::chunk::conflict_resolver::ConflictResolver;
+
+/// The value properties of the global object (`Infinity`, `NaN`, `globalThis`, `undefined`),
+/// which no generated name may shadow. Matches `oxc::syntax::keyword::is_global_object`.
+const GLOBAL_OBJECTS: [&str; 4] = ["Infinity", "NaN", "globalThis", "undefined"];
 
 /// The kind of a top-level binding. The kind decides how the renamer gives the binding a name.
 /// See internal-docs/renaming/design.md.

@@ -555,7 +555,8 @@ function createSchemas() {
       ]),
     ),
   });
-  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, CodegenOptions>>();
+  // `comments` is not supported by Rolldown's minifier, so the schema rejects it.
+  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, Omit<CodegenOptions, 'comments'>>>();
 
   const MinifyOptionsSchema = v.strictObject({
     compress: v.optional(v.union([v.boolean(), CompressOptionsSchema])),

@@ -55,6 +55,7 @@ assert.equal(import_cjs.a, void 0);
 (0:0) "module." --> (5:0) "module."
 (0:7) "exports = " --> (5:7) "exports = "
 (0:17) "1;\n" --> (5:17) "1;\n"
+(0:17) "1;\n" --> (6:0) "// foo.js\n"
 - ../esm-import-cjs-export.js
 (1:0) "module." --> (12:1) "module."
 (1:7) "exports = " --> (12:8) "exports = "

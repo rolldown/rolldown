@@ -124,10 +124,8 @@ impl<'ast> Traverse<'ast, ()> for HmrAstFinalizer<'_, 'ast> {
         SPAN,
         [ast::ObjectPropertyKind::new_object_property(
           SPAN,
-          ast::PropertyKind::Init,
           ast::PropertyKey::new_static_identifier(SPAN, "exports", self),
           empty_exports_object,
-          true,
           false,
           self,
         )],

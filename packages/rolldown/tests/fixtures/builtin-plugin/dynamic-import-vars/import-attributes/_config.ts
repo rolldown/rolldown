@@ -65,8 +65,10 @@ export default defineTest({
       ────╯
       "
     `);
-    expect(invalidAttributeWarnings).toHaveLength(1);
-    const [warning] = invalidAttributeWarnings;
+    expect(invalidAttributeWarnings).toHaveLength(2);
+    const [warning, methodWarning] = invalidAttributeWarnings.toSorted(
+      (left, right) => (left.pos ?? 0) - (right.pos ?? 0),
+    );
     expect(warning).toStrictEqual({
       code: 'INVALID_IMPORT_ATTRIBUTE',
       plugin: 'builtin:vite-dynamic-import-vars',
@@ -85,5 +87,10 @@ export default defineTest({
       ────╯
       "
     `);
+    expect(methodWarning).toMatchObject({
+      code: 'INVALID_IMPORT_ATTRIBUTE',
+      plugin: 'builtin:vite-dynamic-import-vars',
+      loc: { line: 32 },
+    });
   },
 });

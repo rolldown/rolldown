@@ -106,10 +106,8 @@ pub trait HmrAstBuilder<'any, 'ast> {
           SPAN,
           [ast::ObjectPropertyKind::new_object_property(
             SPAN,
-            ast::PropertyKind::Init,
             ast::PropertyKey::new_static_identifier(SPAN, "exports", &self.builder()),
             namespace_object_ref_expr,
-            true,
             false,
             &self.builder(),
           )],

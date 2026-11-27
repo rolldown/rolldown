@@ -43,8 +43,8 @@ pub enum CoordinatorMsg {
   LazyCompiled {
     /// The watch list of the build the scan ran against. It holds the files the scan loaded.
     watch_files: Arc<FxDashSet<ArcStr>>,
-    /// Whether a lost HMR update is pending. Then the coordinator queues a `FullBuild`, and the
-    /// task reloads every client (`BundlingTask::run_inner`).
+    /// Whether a lost HMR update is pending. Then the coordinator queues an empty `Rebuild`, and
+    /// the task reloads every client (`BundlingTask::run_inner`).
     recover_lost_update: bool,
     /// Answered once the coordinator watches `watch_files`. `render_patch` waits for it before
     /// it returns the payload, because the page can edit a route as soon as it runs it.

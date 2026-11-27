@@ -65,7 +65,7 @@ After a lazy pull whose scan merged (also when a later step failed), or that fin
 
 1. `DevEngine::render_patch` sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }`. `watch_files` is the watch list the scan wrote to, and `recover_lost_update` is `Bundler::has_lost_hmr_update()`
 2. The coordinator first registers that watch list — it holds the files the scan loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all. Then it replies. `render_patch` waits for the reply before it returns the payload: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen
-3. Only when `recover_lost_update` is true: the coordinator queues a `FullBuild` (unless one is queued already) and marks output as stale. The task sees the lost update and sends `FullReload` to every client (see [dev-engine §9b](../dev-engine/implementation.md))
+3. Only when `recover_lost_update` is true: the coordinator queues a `Rebuild` with no changed files (unless the queue has a task already) and marks output as stale. The task sees the lost update and sends `FullReload` to every client (see [dev-engine §9b](../dev-engine/implementation.md))
 
 A pull that did not merge and sees no lost update sends nothing. A pull with no `l` never sends it.
 
@@ -230,7 +230,7 @@ The coordinator handles `LazyCompiled`:
 1. Register the watch list the message carries (see "Data Lifecycle → Build Output Refresh" for why)
 2. Reply, so `render_patch` can return the payload
 3. Stop here when `recover_lost_update` is false
-4. Queue a `TaskInput::FullBuild`, unless one is queued already
+4. Queue a `TaskInput::Rebuild` with no changed files, unless the queue has a task already. Any task that runs with a lost update reloads every client. Not a `FullBuild`: an earlier task can recover the update before this one runs, and a `FullBuild` would then absorb the next edits (see [dev-engine §9b](../dev-engine/implementation.md), "The lost-update window")
 5. Set `has_stale_bundle_output = true`
 6. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
 
@@ -335,7 +335,7 @@ After the first lazy pull, the real module and its sync deps are ordinary watche
 │    onAdditionalAssets (#9815)                                           │
 │  - DevEngine sends LazyCompiled { watch_files, recover_lost_update }    │
 │  - Coordinator watches the scan's files, then replies; it queues a      │
-│    FullBuild only for a lost HMR update                                 │
+│    build only for a lost HMR update                                     │
 └─────────────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────────────┐

@@ -1819,7 +1819,7 @@ or is cancelled. All three scans go through it:
 
 - the build scan (`ScanStage::scan`)
 - the HMR stage (`compute_hmr_update_for_file_changes`)
-- a lazy compile (`compile_lazy_entry`)
+- a lazy pull that scans a route (`fetch_lazy_routes`, from `render_patch`)
 
 ```mermaid
 sequenceDiagram

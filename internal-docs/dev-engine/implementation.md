@@ -971,7 +971,7 @@ Then, across all files of the batch:
    content for them after an HMR update, see §10).
    The compare needs the code only: the factory text does not depend on
    the stamp or on the payload. The pre-rebuild render skips the
-   sourcemap. With 32 changed modules or fewer
+   sourcemap. With 32 checked modules or fewer
    (`MAX_CACHED_RECHECK_RENDERS`), the post-merge render makes the
    sourcemap too, and step 7 keeps those factories in the render cache
    under the new stamp.

@@ -314,8 +314,9 @@ impl DevEngine {
   }
 
   /// Renders the patch a client asks for. `query` is the query string of the patch request
-  /// (see `ClientHave::parse_query`). A query with no `g` is read as of the generation of the
-  /// last output. A query that does not parse gets a reload.
+  /// (see `ClientHave::parse_query`), after the dev server resolved a have-set token (see
+  /// internal-docs/hmr/design.md, "Request size"). A query with no `g` is read as of the
+  /// generation of the last output. A query that does not parse gets a reload.
   pub async fn render_patch(&self, query: &str) -> BuildResult<HmrPullResponse<HmrPatch>> {
     self.create_error_if_closed()?;
     let mut bundler = self.bundler.lock().await;
@@ -348,8 +349,9 @@ impl DevEngine {
   /// # Arguments
   /// * `proxy_module_id` - The proxy module ID (with ?rolldown-lazy=1 suffix)
   /// * `query` - The query string of the lazy request, which describes what the client holds
-  ///   (see `ClientHave::parse_query`). A query with no `g` is read as of the generation of
-  ///   the last output. A query that does not parse gets a reload.
+  ///   (see `ClientHave::parse_query`), after the dev server resolved a have-set token. A query
+  ///   with no `g` is read as of the generation of the last output. A query that does not parse
+  ///   gets a reload.
   ///
   /// # Errors
   /// - If the module is not a lazy proxy from an earlier build

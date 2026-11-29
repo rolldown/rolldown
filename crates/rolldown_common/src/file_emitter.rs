@@ -6,14 +6,15 @@ use crate::{
 use anyhow::Context;
 use arcstr::ArcStr;
 use dashmap::{DashMap, DashSet, Entry};
-use rolldown_error::{BuildDiagnostic, InvalidOptionType};
+use rolldown_error::{BuildDiagnostic, BuildResult, InvalidOptionType};
 use rolldown_std_utils::normalize_path_buf_to_slash;
 use rolldown_utils::dashmap::{FxDashMap, FxDashSet};
 use rolldown_utils::make_unique_name::{make_unique_name, release_unique_name};
 use rolldown_utils::stabilize_id::stabilize_id;
 use rolldown_utils::xxhash::{xxhash_base64_url, xxhash_with_base};
+use rustc_hash::FxHashSet;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -387,6 +388,38 @@ impl FileEmitter {
     assets.chain(self.prebuilt_chunks.iter().map(|chunk| chunk.file_name.clone()))
   }
 
+  /// Returns an error when an emitted chunk with an explicit `fileName` and another output file
+  /// need the same path as a file and as a directory. The write could not complete, so the build
+  /// reports the conflict before it writes any file.
+  ///
+  /// The check reports only conflicts that are certain from the names. It skips filenames with a
+  /// `..` segment, and it compares names exactly. Other conflicts fail during the write.
+  /// See internal-docs/code-splitting/implementation.md.
+  pub fn check_explicit_chunk_directory_conflicts(&self, bundle: &[Output]) -> BuildResult<()> {
+    let explicit = self
+      .chunks
+      .iter()
+      .filter_map(|chunk| output_path(chunk.file_name.as_deref()?))
+      .collect::<FxHashSet<_>>();
+    if explicit.is_empty() {
+      return Ok(());
+    }
+    let paths = bundle.iter().filter_map(|file| output_path(file.filename())).collect::<Vec<_>>();
+    let outputs = paths.iter().map(String::as_str).collect::<FxHashSet<_>>();
+    for path in &paths {
+      for (end, _) in path.match_indices('/') {
+        let directory = &path[..end];
+        if outputs.contains(directory) && (explicit.contains(path) || explicit.contains(directory))
+        {
+          return Err(
+            BuildDiagnostic::file_directory_conflict(directory.into(), path.into()).into(),
+          );
+        }
+      }
+    }
+    Ok(())
+  }
+
   pub fn add_additional_files(
     &self,
     bundle: &mut Vec<Output>,
@@ -515,11 +548,88 @@ impl FileEmitter {
   }
 }
 
+/// Returns the output filename with `/` separators and without `.` segments. Returns `None`
+/// when the filename has a `..` segment or a root: the OS resolves `..` after a symlink on POSIX
+/// and before it on Windows, so the name alone does not tell which directory holds the file.
+fn output_path(filename: &str) -> Option<String> {
+  let segments = Path::new(filename)
+    .components()
+    .filter(|component| !matches!(component, Component::CurDir))
+    .map(|component| match component {
+      Component::Normal(name) => name.to_str(),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(segments.join("/"))
+}
+
 pub type SharedFileEmitter = Arc<FileEmitter>;
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Runs `check_explicit_chunk_directory_conflicts` with emitted chunks at `chunk_file_names`
+  /// and output files at `output_file_names`. Returns the debug text of the error.
+  fn check_directory_conflicts(
+    chunk_file_names: &[&str],
+    output_file_names: &[&str],
+  ) -> Result<(), String> {
+    let emitter = FileEmitter::new(Arc::new(NormalizedBundlerOptions::default()));
+    for (index, file_name) in chunk_file_names.iter().enumerate() {
+      let chunk = EmittedChunk { file_name: Some((*file_name).into()), ..Default::default() };
+      emitter.chunks.insert(index.to_string().into(), Arc::new(chunk));
+    }
+    let bundle = output_file_names
+      .iter()
+      .map(|filename| {
+        Output::Asset(Arc::new(OutputAsset {
+          filename: (*filename).into(),
+          names: vec![],
+          original_file_names: vec![],
+          immutable: false,
+          source: StrOrBytes::Str(String::new()),
+        }))
+      })
+      .collect::<Vec<_>>();
+    emitter
+      .check_explicit_chunk_directory_conflicts(&bundle)
+      .map_err(|errors| format!("{errors:?}"))
+  }
+
+  #[test]
+  fn explicit_chunk_directory_conflicts() {
+    let conflict = |directory: &str, file: &str| {
+      format!(
+        "The emitted file {directory} conflicts with the emitted file {file}, which needs {directory} to be a directory."
+      )
+    };
+    let chunk = ["chunks/fixed-a.js"];
+
+    // An asset at the directory of the explicit chunk.
+    let error = check_directory_conflicts(&chunk, &["chunks/fixed-a.js", "chunks"]);
+    assert!(error.unwrap_err().contains(&conflict("chunks", "chunks/fixed-a.js")));
+    // An output file under the path of the explicit chunk.
+    let error = check_directory_conflicts(&["a.js"], &["a.js", "a.js/x.txt"]);
+    assert!(error.unwrap_err().contains(&conflict("a.js", "a.js/x.txt")));
+    // `.` segments do not change the path.
+    let error =
+      check_directory_conflicts(&["./chunks/fixed-a.js"], &["chunks/./fixed-a.js", "chunks"]);
+    assert!(error.unwrap_err().contains(&conflict("chunks", "chunks/fixed-a.js")));
+
+    // No conflict: a sibling name, or a conflict that no explicit chunk is part of.
+    assert_eq!(check_directory_conflicts(&chunk, &["chunks/fixed-a.js", "chunks-data"]), Ok(()));
+    assert_eq!(check_directory_conflicts(&chunk, &["chunks/fixed-a.js", "x/y.js", "x"]), Ok(()));
+    assert_eq!(check_directory_conflicts(&[], &["x/y.js", "x"]), Ok(()));
+
+    // A `..` segment can follow a symlink, so the names do not prove a conflict.
+    let symlink_chunk = ["alias/../chunks/fixed-a.js"];
+    assert_eq!(check_directory_conflicts(&symlink_chunk, &[symlink_chunk[0], "chunks"]), Ok(()));
+    assert_eq!(check_directory_conflicts(&chunk, &["chunks/fixed-a.js", "x/../chunks"]), Ok(()));
+
+    // The check does not compare names that differ only in case.
+    assert_eq!(check_directory_conflicts(&chunk, &["chunks/fixed-a.js", "Chunks"]), Ok(()));
+  }
 
   /// Reference ids are the base64url encoding of a 128-bit xxhash (with `-` remapped to `$`),
   /// which is always 22 characters. The `import.meta.ROLLDOWN_FILE_URL_<referenceId>_<urlId>`

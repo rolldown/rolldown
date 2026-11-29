@@ -685,6 +685,18 @@ pub struct ChunkGraph {
   - If `apply_common_chunk_merges` merges that chunk into another chunk, it stores the index of the destination chunk.
   - `restore_order_wrap_entry_facades` stores the index of a restored facade.
 
+  The optimizer keeps the facade of an emitted entry with an explicit `fileName`.
+  `getFileName()` returns that filename, so the facade must write the file.
+  The facade re-exports from the group chunk, so the output has one more file than Rollup's output.
+  See the `plugin/context/emit-chunk-with-filename-in-code-splitting-group` test.
+  The filename can need a directory that another output file uses as a file, for example an asset `chunks` beside `chunks/fixed-a.js`.
+  `write()` then fails with `FILE_NAME_CONFLICT` before it writes any file (`FileEmitter::check_explicit_chunk_directory_conflicts`).
+  Rolldown does not rename the asset, because asset names are fixed when a plugin emits them.
+  The check reports only conflicts that the names prove. It skips names with `..`, because the OS resolves `..` after a symlink on POSIX and before it on Windows.
+  It compares names exactly. Names that differ only in case can still conflict on a file system that ignores case, but the check cannot read the case rules of every output directory (for example a case-sensitive volume mounted inside a case-insensitive one).
+  Those conflicts still fail during the write, as on `main`.
+  See the `plugin/context/emit-chunk-filename-directory-conflict` test and the unit test in `file_emitter.rs`.
+
   `set_emitted_chunk_preliminary_filenames` and `set_emitted_chunk_filenames` use `emitted_chunk_reference_ids_by_file`.
   The preliminary and final filenames from `getFileName()` identify the same output chunk, even when the filename pattern contains `[hash]`.
   See the `plugin/context/emit-chunk-in-code-splitting-group` test.

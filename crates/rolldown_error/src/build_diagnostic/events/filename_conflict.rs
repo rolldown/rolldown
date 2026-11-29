@@ -4,8 +4,9 @@ use arcstr::ArcStr;
 use super::BuildEvent;
 
 #[derive(Debug)]
-pub struct FilenameConflict {
-  pub filename: ArcStr,
+pub enum FilenameConflict {
+  File(ArcStr),
+  FileAndDirectory { directory: ArcStr, file: ArcStr },
 }
 
 impl BuildEvent for FilenameConflict {
@@ -14,9 +15,17 @@ impl BuildEvent for FilenameConflict {
   }
 
   fn message(&self, _opts: &DiagnosticOptions) -> String {
-    format!(
-      "The emitted file {} overwrites a previously emitted file of the same name.",
-      self.filename
-    )
+    match self {
+      Self::File(filename) => {
+        format!(
+          "The emitted file {filename} overwrites a previously emitted file of the same name."
+        )
+      }
+      Self::FileAndDirectory { directory, file } => {
+        format!(
+          "The emitted file {directory} conflicts with the emitted file {file}, which needs {directory} to be a directory."
+        )
+      }
+    }
   }
 }

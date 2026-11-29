@@ -572,6 +572,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       }
     }
 
+    if is_write {
+      self.file_emitter.check_explicit_chunk_directory_conflicts(&output.assets)?;
+    }
+
     Self::trace_action_output_chunk_graph_ready(&output.assets);
     Ok(output)
   }

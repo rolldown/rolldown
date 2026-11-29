@@ -7,6 +7,10 @@ statement inclusion. It removes references confined to unreachable branches of r
 statements, including function bodies. This prevents dead helpers from becoming cross-chunk
 exports, which otherwise become roots for the per-chunk minifier.
 
+The pass also removes context-dependent ESM constant reads that smart inlining substitutes in a
+condition or logical expression. It retains reads that still need a binding or a module's
+evaluation. Chunk placement and import generation can then use the same live references.
+
 ## Shared decision, not independent optimizations
 
 The linker records each decision in `LinkingMetadata::constant_branches`, keyed by the original
@@ -43,8 +47,8 @@ Statements containing import records are skipped: import lowering adds synthetic
 runtime-helper dependencies, and these cannot be removed by merely revisiting identifier
 references. Namespace helper references in dead branches are pruned by their semantic reference
 IDs, while direct-symbol references are kept if any reachable use of that symbol remains.
-Dependencies without a corresponding AST reference are preserved; the pass only removes
-references explicitly observed in deleted subtrees, never reconstructs the entire dependency list.
+Dependencies without a corresponding AST reference are preserved. The pass only removes
+references it sees in deleted subtrees or at inlined reads.
 
 An `if` whose dead branch contains `var` or function declarations is not simplified: hoisted
 declarations must survive even when their initializers never execute. Supporting these cases

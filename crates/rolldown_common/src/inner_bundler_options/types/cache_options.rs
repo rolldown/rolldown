@@ -27,11 +27,11 @@ pub struct CacheOptions {
   pub assume_cacheable_hooks: Option<AssumeCacheableHooks>,
   /// Set by the JavaScript API, not by users: the value that JavaScript plugins read as
   /// `this.meta.watchMode`. A plugin can give another result in watch mode, so it is an input
-  /// of key 1.
+  /// of the module key.
   pub watch_mode: Option<bool>,
   /// Set by the JavaScript API, not by users: the version of the `rolldown` package. A preview
   /// build has the commit in it, while the version of the Rust crates stays the one of the last
-  /// release. It is an input of key 1.
+  /// release. It is an input of the module key.
   pub package_version: Option<String>,
 }
 

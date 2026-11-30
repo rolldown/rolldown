@@ -24,8 +24,9 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   is_read_from_disk: &mut bool,
   module_idx: ModuleIdx,
   cache_recorder: Option<&SharedModuleCacheRecorder>,
-  // The contents of the module file, when the persistent cache already read them for key 1.
-  // Using them makes key 1 match what is loaded, also if the file changes during the build.
+  // The contents of the module file, when the persistent cache already read them for the module
+  // key. Using them makes the module key match what is loaded, also if the file changes during the
+  // build.
   preloaded: Option<Vec<u8>>,
 ) -> anyhow::Result<(StrOrBytes, ModuleType)> {
   let raw_id = resolved_id.id.raw_id();

@@ -18,8 +18,8 @@ are not in memory yet, so it reads saved results like a full scan.
 
 ```mermaid
 flowchart TD
-  T["ModuleTask::run_inner"] --> K["ScanCacheSession::module_key (key 1)"]
-  K --> L{"lookup: a dependency list<br/>whose key 2 has a saved result?"}
+  T["ModuleTask::run_inner"] --> K["ScanCacheSession::module_key"]
+  K --> L{"lookup: a dependency list<br/>whose dependency key has a saved result?"}
   L -- "hit" --> R["replay_cache_actions:<br/>actions of load and transform<br/>+ saved code, map, module type"]
   L -- "miss" --> H["load / transform<br/>with a ModuleCacheRecorder"]
   R --> P["parse, transform_ast, AstScanner"]
@@ -57,10 +57,10 @@ flowchart TD
   `ClassicBundler` creates a factory for each build, so it opens the store each
   time.
 - `ScanCacheSession` lives for one scan. `ScanStage::scan` and the two HMR
-  loaders in `hmr_stage.rs` create it with `start_scan`. It holds key 1 without
+  loaders in `hmr_stage.rs` create it with `start_scan`. It holds the module key without
   the module part, the start time of the scan, and the state of each file that
   the scan has read, so each file is read once per scan. A module file is the
-  one exception: `module_key` reads it again, so that key 1 and the code come
+  one exception: `module_key` reads it again, so that the module key and the code come
   from one read.
 - `ModuleCacheRecorder` lives for one module task, and only when the task can
   get a saved result and did not find one.
@@ -107,8 +107,8 @@ of saved `meta`). Otherwise the module task gets no saved result.
 ## Changes during a build
 
 A hook reads a transform dependency by itself, and Rolldown reads it again for
-its state in key 2. If the file changes between the two reads, the code and
-key 2 come from different contents. Two parts handle this.
+its state in the dependency key. If the file changes between the two reads, the code and
+the dependency key come from different contents. Two parts handle this.
 
 **The state at registration.** `ModuleCacheRecorder::record` calls
 `TransformDependencyObserver::registered` for each
@@ -125,13 +125,13 @@ way.
   it could see other contents.
 - `module_key` reads a module file again and replaces its state in
   `file_states`. A module that registered that file earlier keeps its own
-  state in `registered`, so its key 2 does not change.
+  state in `registered`, so its dependency key does not change.
 
 **Saving at the end of the scan.** `save_to_cache` calls
 `ScanCacheSession::save`, which only queues the result with the registered
 states. `ScanCacheSession::finish` runs when the module tasks have ended, also
 after a failed scan. `ScanStage::scan` and the two loaders in `hmr_stage.rs`
-call it in place of `start_flush`. It does the `mtime` check, computes key 2
+call it in place of `start_flush`. It does the `mtime` check, computes the dependency key
 from the registered states, puts the results into the store and starts the
 write.
 
@@ -139,7 +139,7 @@ write.
 
 - the transform dependencies of each queued result;
 - the module file, when a `load` hook gave the code (`is_read_from_disk` is
-  false), because Rolldown read the file for key 1 before the hook read it.
+  false), because Rolldown read the file for the module key before the hook read it.
 
 A path under `assumeUnchanged` is not checked. A result is dropped when the
 `mtime` of one of its files plus the precision is later than `started_at`.
@@ -161,7 +161,7 @@ sequenceDiagram
   Note over S: save_to_cache: save queues the result
   Note over S: the module tasks end: finish
   S->>S: changed_during_scan:<br/>mtime + precision > started_at?
-  S->>S: yes: drop the result.<br/>no: put it under key 2 with the state<br/>from the registration
+  S->>S: yes: drop the result.<br/>no: put it under the dependency key with the state<br/>from the registration
 ```
 
 For example, Vite's CSS plugin compiles a Sass file, and registers the files
@@ -278,7 +278,7 @@ without JSON text, so a reuse writes `undefined` over an older value too.
 `meta` or `moduleSideEffects` through `this.getModuleInfo(id)` gives its module
 task no saved result. `id` can be the module of the hook call or another
 module: the start `meta` of a module comes from the creating resolution, which
-is not part of key 1, and other module tasks can change both values at any
+is not part of the module key, and other module tasks can change both values at any
 time.
 
 - `meta`: `PluginContextData.getModuleInfo` makes `meta` a getter when the

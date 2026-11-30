@@ -83,7 +83,7 @@ struct StateAfterTransform {
 
 #[derive(Default)]
 struct CacheLookup {
-  /// Key 1. `None` when the module cannot get a saved result.
+  /// The module key. `None` when the module cannot get a saved result.
   key: Option<u128>,
   /// The file contents that were read to make the key.
   contents: Option<Vec<u8>>,
@@ -510,7 +510,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     if let Some(tsconfig_path) = self.governing_tsconfig() {
       dependencies.push(tsconfig_path.to_string_lossy().into_owned());
     }
-    // A `load` hook reads the module file by itself, after Rolldown read it for key 1.
+    // A `load` hook reads the module file by itself, after Rolldown read it for the module key.
     let module_file = (!is_read_from_disk).then(|| self.resolved_id.id.raw_id().to_string());
     let saved = SavedResult {
       source,

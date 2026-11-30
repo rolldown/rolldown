@@ -46,7 +46,7 @@ use crate::{
   TypeScriptOptions, WatchOption, WatcherFileWatcherOptions, bundler_options::Either,
 };
 
-/// Hashes the options that decide scan results, for key 1 of the persistent scan cache.
+/// Hashes the options that decide scan results, for the module key of the persistent scan cache.
 ///
 /// `resolve` and `tsconfig` are not part of `NormalizedBundlerOptions`, so the caller must keep
 /// them before they are moved into the resolver. Plugins are not hashed here.
@@ -993,7 +993,7 @@ impl CacheHash for ExperimentalOptions {
 impl CacheHash for CacheOptions {
   fn cache_hash(&self, h: &mut Xxh3) {
     // `cache_key`, `build_dependencies`, `watch_mode` and `package_version` are separate inputs
-    // of key 1. The other fields do not change scan results.
+    // of the module key. The other fields do not change scan results.
     let Self {
       dir: _,
       max_age: _,

@@ -1336,9 +1336,10 @@ enum Change {
   /// with an old `mtime`, so the `mtime` check does not see the change.
   RewriteWithOldMtime,
   /// The `transform` hook of `main.js` registers and reads `b.js`, and rewrites it with an old
-  /// `mtime`. Then the module task of `b.js` reads `b.js` again for its key 1.
+  /// `mtime`. Then the module task of `b.js` reads `b.js` again for its module key.
   RewriteModuleFileWithOldMtime,
-  /// The `load` hook of `b.js` rewrites `b.js` after Rolldown read it for key 1, then reads it.
+  /// The `load` hook of `b.js` rewrites `b.js` after Rolldown read it for the module key, then
+  /// reads it.
   LoadRewritesModule,
 }
 
@@ -1512,8 +1513,8 @@ async fn a_dependency_that_changes_after_it_is_registered_keeps_its_old_state() 
   assert!(first_build_with_a_change(Change::RewriteWithOldMtime).await);
 }
 
-/// The module task of `b.js` reads `b.js` again for key 1. `main.js` keeps the state that it got
-/// when it registered `b.js`.
+/// The module task of `b.js` reads `b.js` again for the module key. `main.js` keeps the state that
+/// it got when it registered `b.js`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_later_read_of_a_dependency_does_not_change_the_state_that_a_module_registered() {
   assert!(first_build_with_a_change(Change::RewriteModuleFileWithOldMtime).await);

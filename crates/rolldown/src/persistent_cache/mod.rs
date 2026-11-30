@@ -30,8 +30,8 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use self::saved_result::SavedResult;
 
-/// An input of every key 1, with `CacheOptions::package_version`. The Rolldown version stands in
-/// for a cache version: a new version can change the result of a module in ways that no other
+/// An input of every module key, with `CacheOptions::package_version`. The Rolldown version stands
+/// in for a cache version: a new version can change the result of a module in ways that no other
 /// input shows.
 const ROLLDOWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -262,7 +262,7 @@ pub struct ScanCacheSession {
   enabled: bool,
   file_states: FxDashMap<String, FileState>,
   /// The state of each transform dependency of a module task when the task registered it, by
-  /// module id. Key 2 of the saved result uses these states.
+  /// module id. The dependency key of the saved result uses these states.
   registered: FxDashMap<ArcStr, FxHashMap<String, FileState>>,
   /// Results that `finish` checks and puts into the store.
   pending_saves: Mutex<Vec<PendingSave>>,
@@ -276,7 +276,8 @@ struct PendingSave {
   dependencies: Arc<[String]>,
   /// The state of each dependency when the module task registered it.
   states: Vec<Option<FileState>>,
-  /// The module file, when a `load` hook read it by itself after Rolldown read it for key 1.
+  /// The module file, when a `load` hook read it by itself after Rolldown read it for the module
+  /// key.
   module_file: Option<String>,
   value: Vec<u8>,
 }
@@ -287,7 +288,8 @@ impl PendingSave {
   }
 }
 
-/// Key 1 of a module, and the contents of its file when Rolldown read them to compute the key.
+/// The module key of a module, and the contents of its file when Rolldown read them to compute
+/// the key.
 pub struct ModuleKey {
   pub key: Key,
   pub contents: Option<Vec<u8>>,
@@ -298,7 +300,7 @@ impl ScanCacheSession {
     self.read && self.enabled
   }
 
-  /// Key 1 of a module, or `None` when the module cannot get a saved result: its id is not the
+  /// The module key, or `None` when the module cannot get a saved result: its id is not the
   /// absolute path of a file that exists.
   pub async fn module_key<Fs: FileSystem + Clone + 'static>(
     &self,
@@ -391,9 +393,9 @@ impl ScanCacheSession {
   /// Puts the queued results into the store, and starts to write them. Call it when the module
   /// tasks of the scan have ended, also when the scan failed.
   ///
-  /// A result is dropped when one of its files has an `mtime`, plus the estimated precision,
-  /// later than the start of the scan. The file may have changed between the read of a hook and
-  /// the read of Rolldown, so the code and key 2 could come from different contents. Checking
+  /// A result is dropped when one of its files has an `mtime`, plus the estimated precision, later
+  /// than the start of the scan. The file may have changed between the read of a hook and the read
+  /// of Rolldown, so the code and the dependency key could come from different contents. Checking
   /// after every task has ended is stricter than checking at each save, and it checks each file
   /// once. See `internal-docs/persistent-cache/implementation.md`.
   pub async fn finish<Fs: FileSystem + Clone + 'static>(&self, fs: &Fs) {
@@ -445,8 +447,8 @@ impl ScanCacheSession {
     .await
   }
 
-  /// Key 2: each path of a dependency list and the state of the file at that path. `registered`
-  /// gives the states that a module task got when it registered the files.
+  /// The dependency key: each path of a dependency list and the state of the file at that path.
+  /// `registered` gives the states that a module task got when it registered the files.
   async fn dependency_key<Fs: FileSystem + Clone + 'static>(
     &self,
     fs: &Fs,

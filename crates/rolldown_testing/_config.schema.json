@@ -1231,14 +1231,14 @@
           ]
         },
         "watchMode": {
-          "description": "Set by the JavaScript API, not by users: the value that JavaScript plugins read as\n`this.meta.watchMode`. A plugin can give another result in watch mode, so it is an input\nof key 1.",
+          "description": "Set by the JavaScript API, not by users: the value that JavaScript plugins read as\n`this.meta.watchMode`. A plugin can give another result in watch mode, so it is an input\nof the module key.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "packageVersion": {
-          "description": "Set by the JavaScript API, not by users: the version of the `rolldown` package. A preview\nbuild has the commit in it, while the version of the Rust crates stays the one of the last\nrelease. It is an input of key 1.",
+          "description": "Set by the JavaScript API, not by users: the version of the `rolldown` package. A preview\nbuild has the commit in it, while the version of the Rust crates stays the one of the last\nrelease. It is an input of the module key.",
           "type": [
             "string",
             "null"

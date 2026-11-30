@@ -11,8 +11,8 @@ use rolldown_common::{
 
 pub type SharedModuleCacheRecorder = Arc<ModuleCacheRecorder>;
 
-/// Gets the state of a transform dependency when a hook registers it. Key 2 of the saved result
-/// uses this state.
+/// Gets the state of a transform dependency when a hook registers it. The dependency key of the
+/// saved result uses this state.
 pub trait TransformDependencyObserver: Send + Sync {
   fn registered(&self, module_id: &ArcStr, path: &str);
 }

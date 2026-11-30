@@ -536,6 +536,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     walk_js::walk_expression(self, it);
   }
 
+  fn visit_object_method_property(&mut self, it: &ast::ObjectMethodProperty<'ast>) {
+    if self.is_root_scope() {
+      self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
+    }
+    walk_js::walk_object_method_property(self, it);
+  }
+
   // --- Outermost JSX visitor overrides ---
 
   fn visit_jsx_element(&mut self, it: &ast::JSXElement<'ast>) {

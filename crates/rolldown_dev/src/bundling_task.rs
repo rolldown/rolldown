@@ -266,7 +266,7 @@ impl BundlingTask {
     drop(client_inputs);
 
     let options = Arc::clone(bundler.options());
-    let mut additional_output =
+    let additional_output =
       if hmr_result.is_ok() && self.dev_context.options.on_additional_assets.is_some() {
         let mut output = BundleOutput::default();
         bundler.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
@@ -279,7 +279,6 @@ impl BundlingTask {
     if let Some(output) = &additional_output {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         hmr_result = Err(err.into());
-        additional_output = None;
       }
     }
 
@@ -334,6 +333,8 @@ impl BundlingTask {
     // newly imported by the changed module) BEFORE sending the patch, so the
     // consumer can register/serve them before the client requests them. A pure
     // HMR patch never triggers `on_output`, so this is their only delivery path.
+    // Deliver even when `emit_warnings` promoted a warning to an error above,
+    // because `add_additional_files` has already marked those assets as emitted.
     if let Some(output) = additional_output {
       if !output.assets.is_empty() {
         if let Some(on_additional_assets) = self.dev_context.options.on_additional_assets.as_ref() {

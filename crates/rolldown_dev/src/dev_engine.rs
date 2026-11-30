@@ -426,7 +426,7 @@ impl DevEngine {
     drop(stamp_table);
 
     let options = Arc::clone(bundler.options());
-    let (mut additional_output, notify_info) = if result.is_ok() || merged {
+    let (additional_output, notify_info) = if result.is_ok() || merged {
       let additional = if self.dev_context.options.on_additional_assets.is_some() {
         let mut output = BundleOutput::default();
         bundler.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
@@ -444,13 +444,13 @@ impl DevEngine {
 
     // A compile that fails after its merge leaves the route in the graph, and a later visit
     // serves the route with no scan. So the assets and the watch list of this compile must
-    // still reach the consumer and the coordinator.
+    // still reach the consumer and the coordinator — including when `on_log` throws on a
+    // warning from `add_additional_files`, which has already marked those assets as emitted.
     if let Some(output) = &additional_output {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         if result.is_ok() {
           result = Err(err.into());
         }
-        additional_output = None;
       }
     }
 
@@ -1812,5 +1812,241 @@ mod tests {
       recorded.iter().any(|c| c.as_deref() == Some("UNRESOLVED_IMPORT")),
       "lazy compile must emit UNRESOLVED_IMPORT warning: {recorded:?}"
     );
+  }
+
+  /// Helper plugin that emits a clean asset and two conflicting assets when transforming a
+  /// matching module, causing `file_emitter.add_additional_files` to produce `FILE_NAME_CONFLICT`.
+  #[cfg(feature = "testing")]
+  #[derive(Debug)]
+  struct EmitConflictingAssetsPlugin {
+    target_suffix: &'static str,
+    marker: &'static str,
+  }
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for EmitConflictingAssetsPlugin {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "emit-conflicting-assets".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::Transform
+    }
+
+    async fn transform(
+      &self,
+      ctx: rolldown::plugin::SharedTransformPluginContext,
+      args: &rolldown::plugin::HookTransformArgs<'_>,
+    ) -> rolldown::plugin::HookTransformReturn {
+      if args.id.ends_with(self.target_suffix) && args.code.contains(self.marker) {
+        ctx
+          .emit_file_async(rolldown_common::EmittedAsset {
+            name: None,
+            original_file_name: None,
+            file_name: Some("good.txt".into()),
+            immutable: false,
+            source: "good".to_string().into(),
+          })
+          .await?;
+        ctx
+          .emit_file_async(rolldown_common::EmittedAsset {
+            name: None,
+            original_file_name: None,
+            file_name: Some("conflict.txt".into()),
+            immutable: false,
+            source: "first".to_string().into(),
+          })
+          .await?;
+        ctx
+          .emit_file_async(rolldown_common::EmittedAsset {
+            name: None,
+            original_file_name: None,
+            file_name: Some("CONFLICT.txt".into()),
+            immutable: false,
+            source: "second".to_string().into(),
+          })
+          .await?;
+      }
+      Ok(None)
+    }
+  }
+
+  /// When `on_log` throws on a warning from `file_emitter.add_additional_files` during HMR,
+  /// `on_hmr_updates` still receives the error AND `on_additional_assets` still delivers the
+  /// already-flushed assets so they are not lost permanently.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_hmr_still_delivers_additional_assets_when_on_log_throws() {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{Log, LogLevel, OnLog, WatcherChangeKind};
+
+    let dir = std::env::temp_dir()
+      .join(format!("rolldown-dev-hmr-assets-onlog-throw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("main.js"), "import './dep.js';\n").unwrap();
+    std::fs::write(dir.join("dep.js"), "export const v = 1;\n").unwrap();
+
+    let delivered_assets = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let delivered_assets_clone = Arc::clone(&delivered_assets);
+    let hmr_errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hmr_errors_clone = Arc::clone(&hmr_errors);
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+            Box::pin(async move {
+              if log.code.as_deref() == Some("FILE_NAME_CONFLICT") {
+                anyhow::bail!("promoted hmr filename conflict");
+              }
+              Ok(())
+            })
+          }))),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![rolldown::plugin::Plugin::new_shared(EmitConflictingAssetsPlugin {
+          target_suffix: "dep.js",
+          marker: "EMIT_CONFLICT",
+        })],
+      ),
+      crate::DevOptions {
+        rebuild_strategy: Some(crate::RebuildStrategy::Never),
+        on_hmr_updates: Some(Arc::new(move |res| {
+          if let Err(err) = res {
+            hmr_errors_clone.lock().unwrap().push(format!("{err:?}"));
+          }
+        })),
+        on_additional_assets: Some(Arc::new(move |output| {
+          delivered_assets_clone
+            .lock()
+            .unwrap()
+            .extend(output.assets.iter().map(|asset| asset.filename().to_owned()));
+        })),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    assert!(delivered_assets.lock().unwrap().is_empty());
+
+    std::fs::write(dir.join("dep.js"), "// EMIT_CONFLICT\nexport const v = 2;\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "dep.js", WatcherChangeKind::Update)).await;
+    let state = engine.get_bundle_state().await.unwrap();
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let errors = hmr_errors.lock().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("promoted hmr filename conflict"), "{errors:?}");
+    assert!(state.last_build_errored, "promoted warning must mark last_build_errored");
+
+    let assets = delivered_assets.lock().unwrap();
+    assert!(assets.iter().any(|name| name == "good.txt"), "good.txt must be delivered: {assets:?}");
+    assert!(
+      assets.iter().any(|name| name == "conflict.txt"),
+      "conflict.txt must be delivered: {assets:?}"
+    );
+  }
+
+  /// When `on_log` throws on a warning from `file_emitter.add_additional_files` during lazy
+  /// compilation, `compile_lazy_entry` still returns the error AND `on_additional_assets` still
+  /// delivers the already-flushed assets so later visits do not miss them.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_lazy_compile_still_delivers_additional_assets_when_on_log_throws() {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{Log, LogLevel, OnLog};
+
+    let dir = std::env::temp_dir()
+      .join(format!("rolldown-dev-lazy-assets-onlog-throw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("main.js"), "import('./lazy.js');\n").unwrap();
+    std::fs::write(dir.join("lazy.js"), "// EMIT_CONFLICT\nexport const v = 1;\n").unwrap();
+
+    let delivered_assets = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let delivered_assets_clone = Arc::clone(&delivered_assets);
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+            Box::pin(async move {
+              if log.code.as_deref() == Some("FILE_NAME_CONFLICT") {
+                anyhow::bail!("promoted lazy filename conflict");
+              }
+              Ok(())
+            })
+          }))),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(true), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![rolldown::plugin::Plugin::new_shared(EmitConflictingAssetsPlugin {
+          target_suffix: "lazy.js",
+          marker: "EMIT_CONFLICT",
+        })],
+      ),
+      crate::DevOptions {
+        on_additional_assets: Some(Arc::new(move |output| {
+          delivered_assets_clone
+            .lock()
+            .unwrap()
+            .extend(output.assets.iter().map(|asset| asset.filename().to_owned()));
+        })),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    let proxy = lazy_proxy_id(&dir);
+
+    let first = engine.compile_lazy_entry(proxy.clone(), "c1".to_string()).await;
+    let first_err = format!("{:?}", first.expect_err("promoted warning must fail lazy compile"));
+    assert!(first_err.contains("promoted lazy filename conflict"), "{first_err}");
+
+    let assets_after_first = delivered_assets.lock().unwrap().clone();
+    assert!(
+      assets_after_first.iter().any(|name| name == "good.txt"),
+      "good.txt must be delivered on first compile: {assets_after_first:?}"
+    );
+    assert!(
+      assets_after_first.iter().any(|name| name == "conflict.txt"),
+      "conflict.txt must be delivered on first compile: {assets_after_first:?}"
+    );
+
+    // Repeat visit serves the already-merged route without re-scanning; assets were already delivered.
+    engine.compile_lazy_entry(proxy, "c2".to_string()).await.unwrap();
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 }

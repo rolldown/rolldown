@@ -143,6 +143,9 @@ write.
 
 A path under `assumeUnchanged` is not checked. A result is dropped when the
 `mtime` of one of its files plus the precision is later than `started_at`.
+`started_at` is 20 ms (`MTIME_CLOCK_LAG`) before the real start of the scan,
+because NTFS and Linux take the `mtime` from a clock that lags the system
+clock by up to one tick.
 The check runs after every module task, so it is stricter than a check at
 each save. `apply_mtime` estimates the precision as webpack's `applyMtime`
 does, in one process-wide value (`MTIME_PRECISION_MS`) that starts at 2

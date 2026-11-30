@@ -111,7 +111,8 @@ impl PersistentScanCache {
     options: &SharedNormalizedBundlerOptions,
   ) -> Arc<ScanCacheSession> {
     // Taken before the scan reads any file. See `ScanCacheSession::changed_during_scan`.
-    let started_at = SystemTime::now();
+    let now = SystemTime::now();
+    let started_at = now.checked_sub(MTIME_CLOCK_LAG).unwrap_or(now);
     self.wait_for_flush(options).await;
     if read {
       let store = Arc::clone(&self.store);
@@ -199,6 +200,11 @@ impl PersistentScanCache {
     self.assume_unchanged.iter().any(|pattern| pattern.test(&path, &kind))
   }
 }
+
+/// Some file systems take the `mtime` from a clock that moves once per tick, so it lags the
+/// system clock: NTFS (often 15.6 ms), and Linux (one jiffy, 1 to 10 ms). The estimated precision
+/// cannot see this lag, so the start of a scan is taken this much earlier.
+const MTIME_CLOCK_LAG: Duration = Duration::from_millis(20);
 
 /// The estimated precision of the `mtime` of files, in milliseconds. As in webpack, one value
 /// serves the whole process.

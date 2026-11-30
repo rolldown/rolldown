@@ -184,7 +184,7 @@ describe('persistent cache', () => {
         input: path.join(src, 'main.js'),
         cwd: root,
         plugins: makePlugins(calls),
-        experimental: { cache, nativeMagicString: true },
+        experimental: { cache },
       });
       try {
         const { output } = await bundle.generate({ format: 'esm', sourcemap: true });

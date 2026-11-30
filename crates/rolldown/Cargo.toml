@@ -91,6 +91,13 @@ doctest = false
 
 [package.metadata.cargo-shear]
 # `serde_json` is used by the `trace_action` macro and enables `preserve_order`.
-# `string_wizard` is used only by `tests/rolldown/topics/transferred_imports`, which the
-# integration test loads through `#[path]`. cargo-shear does not see that use.
-ignored = ["serde_json", "string_wizard"]
+# The other crates are used only by `tests/rolldown/topics` (`transferred_imports` and
+# `persistent_cache`), which the integration test loads through `#[path]`. cargo-shear does not
+# see these uses.
+ignored = [
+  "serde_json",
+  "string_wizard",
+  "rolldown_plugin_esm_external_require",
+  "rolldown_plugin_inject",
+  "rolldown_plugin_replace",
+]

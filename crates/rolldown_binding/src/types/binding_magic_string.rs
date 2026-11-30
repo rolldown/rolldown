@@ -218,28 +218,37 @@ pub struct BindingMagicStringOptions {
   pub hires: Option<Either<bool, String>>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingUpdateOptions {
+  /// Whether anything that was appended/prepended to the range will be overwritten along with the original content.
   pub overwrite: Option<bool>,
   /// Stores the replaced content in the generated sourcemap's `names` field.
   pub store_name: Option<bool>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingOverwriteOptions {
+  /// Whether only the content is overwritten, or anything that was appended/prepended to the range as well.
   pub content_only: Option<bool>,
   /// Stores the replaced content in the generated sourcemap's `names` field.
   pub store_name: Option<bool>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingIndentOptions {
+  /// An array of [start, end] character ranges to be excluded from the indentation.
+  ///
+  /// This is useful for (e.g.) multiline strings.
   pub exclude: Option<Either<Vec<Vec<i64>>, Vec<i64>>>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingSourceMapOptions {
@@ -247,6 +256,7 @@ pub struct BindingSourceMapOptions {
   pub file: Option<String>,
   /// The filename of the original source (goes into `map.sources`)
   pub source: Option<String>,
+  /// Whether to include the original content in `map.sourcesContent` array
   pub include_content: Option<bool>,
   /// Accepts boolean or string: true, false, "boundary"
   /// - true: high-resolution sourcemaps (character-level)
@@ -512,29 +522,34 @@ impl BindingMagicString<'_> {
     })
   }
 
+  /// @group Properties
   #[napi(getter)]
   pub fn original(&self) -> napi::Result<&str> {
     self.ensure_live()?;
     Ok(self.inner.source())
   }
 
+  /// @group Properties
   #[napi(getter)]
   pub fn filename(&self) -> napi::Result<Option<&str>> {
     self.ensure_live()?;
     Ok(self.inner.filename())
   }
 
+  /// @internal
   #[napi(getter)]
   pub fn indent_exclusion_ranges(&self) -> Option<Either<Vec<Vec<i64>>, Vec<i64>>> {
     self.indent_exclusion_ranges.as_ref().map(IndentExclusionRanges::to_either)
   }
 
+  /// @internal
   #[napi(getter)]
   pub fn ignore_list(&self) -> bool {
     self.ignore_list
   }
 
   /// The `hires` option of this instance, or `null` when it is not set.
+  /// @internal
   #[napi(getter, ts_return_type = "boolean | 'boundary' | null")]
   pub fn hires(&self) -> napi::Result<Option<Either<bool, &'static str>>> {
     self.ensure_live()?;
@@ -545,11 +560,13 @@ impl BindingMagicString<'_> {
     }))
   }
 
+  /// @internal
   #[napi(getter)]
   pub fn get_offset(&self) -> i64 {
     self.offset
   }
 
+  /// @internal
   #[napi(setter)]
   pub fn set_offset(&mut self, offset: i64) {
     self.offset = offset;
@@ -737,6 +754,7 @@ impl BindingMagicString<'_> {
   /// Returns the UTF-16 offset past the last match, or -1 if no match was found.
   /// The JS wrapper uses this to update `lastIndex` on the caller's RegExp.
   /// Global/sticky behavior is derived from the regex's own flags.
+  /// @internal
   #[napi(js_name = "replaceRegex")]
   pub fn replace_regex(
     &mut self,
@@ -749,6 +767,7 @@ impl BindingMagicString<'_> {
     Ok(last_end.map_or(-1, |v| v as i32))
   }
 
+  /// Prepends the string with the specified content.
   #[napi]
   pub fn prepend<'s>(&'s mut self, this: This<'s>, content: String) -> napi::Result<This<'s>> {
     self.ensure_live()?;
@@ -756,6 +775,7 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Appends the specified content to the end of the string.
   #[napi]
   pub fn append<'s>(&'s mut self, this: This<'s>, content: String) -> napi::Result<This<'s>> {
     self.ensure_live()?;
@@ -763,6 +783,7 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Same as `s.appendLeft(...)`, except that the inserted content will go before any previous appends or prepends at index
   #[napi]
   pub fn prepend_left<'s>(
     &'s mut self,
@@ -785,6 +806,7 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Same as `s.appendRight(...)`, except that the inserted content will go before any previous appends or prepends at index
   #[napi]
   pub fn prepend_right<'s>(
     &'s mut self,
@@ -807,6 +829,9 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Appends the specified `content` at the `index` in the original string.
+  ///
+  /// If a range *ending* with `index` is subsequently moved, the insert will be moved with it.
   #[napi]
   pub fn append_left<'s>(
     &'s mut self,
@@ -829,6 +854,9 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Appends the specified `content` at the `index` in the original string.
+  ///
+  /// If a range *starting* with `index` is subsequently moved, the insert will be moved with it.
   #[napi]
   pub fn append_right<'s>(
     &'s mut self,
@@ -851,6 +879,11 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Replaces the characters from `start` to `end` with content, along with the appended/prepended content in that range.
+  ///
+  /// The same restrictions as `s.remove()` apply.
+  ///
+  /// It may be preferred to use `s.update(...)` instead if you wish to avoid overwriting the appended/prepended content.
   #[napi]
   pub fn overwrite<'s>(
     &'s mut self,
@@ -883,18 +916,24 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Returns the generated string.
   #[napi]
   pub fn to_string(&self) -> napi::Result<String> {
     self.ensure_live()?;
     Ok(self.inner.to_string())
   }
 
+  /// Indicates if the string has been changed.
   #[napi]
   pub fn has_changed(&self) -> napi::Result<bool> {
     self.ensure_live()?;
     Ok(self.inner.has_changed())
   }
 
+  /// Returns the length of the generated string, counting only content attached to the original characters.
+  ///
+  /// Content that sits outside the string body is not counted, so `s.length()` and `s.toString().length` can disagree.
+  /// `s.prepend()` and `s.append()` always land outside the body, as do inserts made before the first character or after the last one.
   #[napi]
   pub fn length(&self) -> napi::Result<u32> {
     self.ensure_live()?;
@@ -906,12 +945,16 @@ impl BindingMagicString<'_> {
     }
   }
 
+  /// Returns `true` if the resulting source is empty (disregarding white space).
   #[napi]
   pub fn is_empty(&self) -> napi::Result<bool> {
     self.ensure_live()?;
     Ok(self.inner.is_empty())
   }
 
+  /// Removes the characters from `start` to `end` (of the original string, not the generated string).
+  ///
+  /// Content appended or prepended at positions strictly inside the range is removed along with it, while content attached at `start` or `end` is preserved. Use `s.overwrite( start, end, '' )` to remove the range including its edge inserts. Repeated removals and removals with partially overlapping ranges are allowed.
   #[napi]
   pub fn remove<'s>(&'s mut self, this: This<'s>, start: i64, end: i64) -> napi::Result<This<'s>> {
     self.ensure_live()?;
@@ -941,6 +984,13 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Replaces the characters from `start` to `end` with content.
+  ///
+  /// The same restrictions as `s.remove()` apply.
+  ///
+  /// Without `overwrite`, all of that content is kept, no matter how earlier edits have split the range: content attached at start stays in front of the new content, and the rest follows it in its original order.
+  ///
+  /// `s.update(start, end, content)` is equivalent to `s.overwrite(start, end, content, { contentOnly: true })`.
   #[napi]
   pub fn update<'s>(
     &'s mut self,
@@ -973,6 +1023,7 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// @internal
   #[napi]
   pub fn relocate<'s>(
     &'s mut self,
@@ -998,9 +1049,8 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
-  /// Alias for `relocate` to match the original magic-string API.
   /// Moves the characters from `start` to `end` to `index`.
-  /// Returns `this` for method chaining.
+  // Alias for `relocate` to match the original magic-string API.
   #[napi(js_name = "move")]
   pub fn move_<'s>(
     &'s mut self,
@@ -1012,6 +1062,9 @@ impl BindingMagicString<'_> {
     self.relocate(this, start, end, index)
   }
 
+  /// Prefixes each line of the string with prefix.
+  ///
+  /// If prefix is not supplied, the value of `s.getIndentString()` is used.
   #[napi]
   pub fn indent<'s>(
     &'s mut self,
@@ -1041,6 +1094,8 @@ impl BindingMagicString<'_> {
   }
 
   /// Trims whitespace or specified characters from the start and end.
+  ///
+  /// @param charType defaults to `\s`
   #[napi]
   pub fn trim<'s>(
     &'s mut self,
@@ -1053,6 +1108,8 @@ impl BindingMagicString<'_> {
   }
 
   /// Trims whitespace or specified characters from the start.
+  ///
+  /// @param charType defaults to `\s`
   #[napi]
   pub fn trim_start<'s>(
     &'s mut self,
@@ -1065,6 +1122,8 @@ impl BindingMagicString<'_> {
   }
 
   /// Trims whitespace or specified characters from the end.
+  ///
+  /// @param charType defaults to `\s`
   #[napi]
   pub fn trim_end<'s>(
     &'s mut self,
@@ -1093,7 +1152,9 @@ impl BindingMagicString<'_> {
     ))
   }
 
-  /// Returns a clone of the MagicString instance.
+  /// Returns an independent copy of the MagicString instance, including edits, intro/outro, sourcemap locations, stored names, indent exclusion ranges, offset, filename and ignoreList.
+  ///
+  /// Later edits to either string do not affect the other.
   #[napi(js_name = "clone")]
   pub fn clone_instance(&self) -> napi::Result<Self> {
     self.ensure_live()?;
@@ -1115,6 +1176,8 @@ impl BindingMagicString<'_> {
   }
 
   /// Returns the content after the last newline in the generated string.
+  ///
+  /// This returns the whole string if there is no newline.
   #[napi]
   pub fn last_line(&self) -> napi::Result<String> {
     self.ensure_live()?;
@@ -1122,6 +1185,8 @@ impl BindingMagicString<'_> {
   }
 
   /// Returns the guessed indentation string, or `\t` if none is found.
+  ///
+  /// This is the value `s.indent()` uses when no prefix is supplied.
   #[napi]
   pub fn get_indent_string(&self) -> napi::Result<&str> {
     self.ensure_live()?;
@@ -1151,6 +1216,7 @@ impl BindingMagicString<'_> {
   }
 
   /// Resets the portion of the string from `start` to `end` to its original content.
+  ///
   /// This undoes any modifications made to that range.
   /// Supports negative indices (counting from the end).
   #[napi]
@@ -1179,11 +1245,12 @@ impl BindingMagicString<'_> {
   }
 
   /// Returns the content between the specified UTF-16 code unit positions (JS string indices).
-  /// Supports negative indices (counting from the end).
   ///
-  /// When an index falls in the middle of a surrogate pair, the lone surrogate is
-  /// included in the result (matching the original magic-string / JS behavior).
-  /// This is done by returning a UTF-16 encoded JS string via `napi_create_string_utf16`.
+  /// Supports negative indices (counting from the end).
+  //
+  // When an index falls in the middle of a surrogate pair, the lone surrogate is
+  // included in the result (matching the original magic-string / JS behavior).
+  // This is done by returning a UTF-16 encoded JS string via `napi_create_string_utf16`.
   #[napi]
   pub fn slice<'env>(
     &self,
@@ -1292,6 +1359,7 @@ impl BindingMagicString<'_> {
 
   /// Returns the UTF-16 indices in the original source that `addSourcemapLocation()` registers.
   /// Each index appears once. The indices are in ascending order.
+  /// @internal
   #[napi(getter, ts_return_type = "Array<number>")]
   pub fn sourcemap_locations<'env>(&mut self, env: &'env Env) -> napi::Result<Array<'env>> {
     self.ensure_live()?;
@@ -1337,7 +1405,9 @@ impl BindingMagicString<'_> {
   }
 
   /// Generates a decoded source map for the transformations applied to this MagicString.
-  /// Returns a BindingDecodedMap object with mappings as an array of arrays.
+  /// Returns a BindingDecodedMap object with raw mappings in array form, rather than encoded as a string.
+  ///
+  /// Useful if you need to manipulate the sourcemap further, but most of the time you will use generateMap instead.
   #[napi]
   pub fn generate_decoded_map(
     &mut self,

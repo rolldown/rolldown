@@ -1956,6 +1956,320 @@ mod tests {
     assert!(!final_code.contains("missing-x"), "{final_code}");
   }
 
+  /// When a file changes on disk between the HMR scan and the rebuild scan of the same
+  /// `HmrRebuild` task, warnings from a newly discovered (or re-edited) module must still reach
+  /// `on_log` and revert the partial scan if `on_log` throws, rather than being dropped and
+  /// cached forever.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_hmr_rebuild_emits_warning_for_module_discovered_after_hmr_scan() {
+    use rolldown::{CodeSplittingMode, DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{Log, LogLevel, OnLog, Output, WatcherChangeKind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = std::env::temp_dir()
+      .join(format!("rolldown-dev-hmr-rebuild-mid-task-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("main.js"), "import { a } from './a.js';\nconsole.log(a);\n").unwrap();
+    std::fs::write(dir.join("a.js"), "export const a = 'a1';\n").unwrap();
+    std::fs::write(dir.join("c.js"), "eval('1');\nexport const c = 'c1';\n").unwrap();
+
+    let logs: Arc<std::sync::Mutex<Vec<Option<String>>>> =
+      Arc::new(std::sync::Mutex::new(Vec::new()));
+    let logs_clone = Arc::clone(&logs);
+    let hmr_results: Arc<std::sync::Mutex<Vec<Result<(), String>>>> =
+      Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hmr_results_clone = Arc::clone(&hmr_results);
+    let outputs: Arc<std::sync::Mutex<Vec<Result<String, String>>>> =
+      Arc::new(std::sync::Mutex::new(Vec::new()));
+    let outputs_clone = Arc::clone(&outputs);
+
+    let inject_edit_once = Arc::new(AtomicBool::new(true));
+    let inject_edit_once_clone = Arc::clone(&inject_edit_once);
+    let a_path = dir.join("a.js");
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          cwd: Some(dir.clone()),
+          input: Some(vec!["./main.js".to_string().into()]),
+          code_splitting: Some(CodeSplittingMode::Bool(false)),
+          on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+            let logs_clone = Arc::clone(&logs_clone);
+            Box::pin(async move {
+              logs_clone.lock().unwrap().push(log.code.clone());
+              if log.code.as_deref() == Some("EVAL") {
+                anyhow::bail!("promoted eval warning");
+              }
+              Ok(())
+            })
+          }))),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        rebuild_strategy: Some(crate::RebuildStrategy::Always),
+        on_hmr_updates: Some(Arc::new(move |res| {
+          hmr_results_clone.lock().unwrap().push(res.map(|_| ()).map_err(|err| format!("{err:?}")));
+          // Simulate a save arriving after the HMR scan completes and before `rebuild()` scans
+          // in the same `HmrRebuild` task.
+          if inject_edit_once_clone.swap(false, Ordering::SeqCst) {
+            std::fs::write(&a_path, "import { c } from './c.js';\nexport const a = c + '-a3';\n")
+              .unwrap();
+          }
+        })),
+        on_output: Some(Arc::new(move |res| {
+          let entry = res
+            .map(|output| {
+              output
+                .assets
+                .into_iter()
+                .filter_map(|asset| match asset {
+                  Output::Chunk(chunk) => Some(chunk.code.clone()),
+                  Output::Asset(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+            })
+            .map_err(|err| format!("{err:?}"));
+          outputs_clone.lock().unwrap().push(entry);
+        })),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    outputs.lock().unwrap()[0].as_ref().unwrap();
+
+    // Step 1: Save clean a.js. HMR scan sees no warning and succeeds, then on_hmr_updates writes
+    // the new a.js importing c.js (which has eval('1')) before rebuild() scans.
+    std::fs::write(dir.join("a.js"), "export const a = 'a2';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "a.js", WatcherChangeKind::Update)).await;
+    let state_after_step1 = engine.get_bundle_state().await.unwrap();
+    hmr_results.lock().unwrap().last().unwrap().as_ref().unwrap();
+    outputs.lock().unwrap().last().unwrap().as_ref().unwrap_err();
+    assert!(state_after_step1.last_build_errored);
+    assert_eq!(
+      logs.lock().unwrap().iter().filter(|c| c.as_deref() == Some("EVAL")).count(),
+      1,
+      "rebuild must emit EVAL for newly discovered c.js: {:?}",
+      logs.lock().unwrap()
+    );
+
+    // Step 2: Resave a.js still importing c.js. Because rebuild() reverted c.js rather than
+    // caching it, c.js must be scanned again and still trigger EVAL.
+    logs.lock().unwrap().clear();
+    std::fs::write(dir.join("a.js"), "import { c } from './c.js';\nexport const a = c + '-a4';\n")
+      .unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "a.js", WatcherChangeKind::Update)).await;
+    let state_after_step2 = engine.get_bundle_state().await.unwrap();
+    outputs.lock().unwrap().last().unwrap().as_ref().unwrap_err();
+    assert!(state_after_step2.last_build_errored);
+    assert_eq!(
+      logs.lock().unwrap().iter().filter(|c| c.as_deref() == Some("EVAL")).count(),
+      1,
+      "c.js must not be cached after rebuild rejected it: {:?}",
+      logs.lock().unwrap()
+    );
+
+    // Step 3: Remove eval from c.js and resave a.js; build recovers cleanly.
+    logs.lock().unwrap().clear();
+    std::fs::write(dir.join("c.js"), "export const c = 'c2';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "a.js", WatcherChangeKind::Update)).await;
+    let state_after_fix = engine.get_bundle_state().await.unwrap();
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(!state_after_fix.last_build_errored);
+    assert!(logs.lock().unwrap().is_empty());
+    let final_code = outputs.lock().unwrap().last().unwrap().as_ref().unwrap().clone();
+    assert!(final_code.contains("c2") && final_code.contains("-a4"), "{final_code}");
+  }
+
+  /// Exercises the partial-scan revert inside `BundlingTask::rebuild()` directly: a `hotUpdate`
+  /// hook returns `[]` so the HMR stage does not scan the changed file at all, leaving `rebuild()`
+  /// as the first scan to see the warning. When `on_log` throws, `rebuild()` must revert the
+  /// partial scan and queue the file in `pending_rescans` so an unrelated edit still fails.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_rebuild_only_promoted_warning_reverts_partial_scan() {
+    use rolldown::plugin::{
+      HookHotUpdateArgs, HookHotUpdateReturn, HookUsage, Plugin, PluginContext,
+    };
+    use rolldown::{CodeSplittingMode, DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{HmrUpdate, Log, LogLevel, OnLog, Output, WatcherChangeKind};
+    use std::borrow::Cow;
+
+    #[derive(Debug)]
+    struct SuppressHotUpdatePlugin;
+
+    impl Plugin for SuppressHotUpdatePlugin {
+      fn name(&self) -> Cow<'static, str> {
+        Cow::Borrowed("suppress-hot-update")
+      }
+
+      fn register_hook_usage(&self) -> HookUsage {
+        HookUsage::HotUpdate
+      }
+
+      async fn hot_update(
+        &self,
+        _ctx: &PluginContext,
+        _args: &HookHotUpdateArgs,
+      ) -> HookHotUpdateReturn {
+        Ok(Some(vec![]))
+      }
+    }
+
+    let dir = std::env::temp_dir()
+      .join(format!("rolldown-dev-rebuild-only-promoted-warning-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(
+      dir.join("main.js"),
+      "import { a } from './a.js';\nimport { b } from './b.js';\nconsole.log(a, b);\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("a.js"), "export const a = 'a1';\n").unwrap();
+    std::fs::write(dir.join("b.js"), "export const b = 'b1';\n").unwrap();
+
+    let logs: Arc<std::sync::Mutex<Vec<Option<String>>>> =
+      Arc::new(std::sync::Mutex::new(Vec::new()));
+    let logs_clone = Arc::clone(&logs);
+    let hmr_all_noop: Arc<std::sync::Mutex<Vec<Result<bool, String>>>> =
+      Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hmr_all_noop_clone = Arc::clone(&hmr_all_noop);
+    let outputs: Arc<std::sync::Mutex<Vec<Result<String, String>>>> =
+      Arc::new(std::sync::Mutex::new(Vec::new()));
+    let outputs_clone = Arc::clone(&outputs);
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          cwd: Some(dir.clone()),
+          input: Some(vec!["./main.js".to_string().into()]),
+          code_splitting: Some(CodeSplittingMode::Bool(false)),
+          on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+            let logs_clone = Arc::clone(&logs_clone);
+            Box::pin(async move {
+              logs_clone.lock().unwrap().push(log.code.clone());
+              if log.code.as_deref() == Some("UNRESOLVED_IMPORT") {
+                anyhow::bail!("promoted unresolved import");
+              }
+              Ok(())
+            })
+          }))),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![Plugin::new_shared(SuppressHotUpdatePlugin)],
+      ),
+      crate::DevOptions {
+        hot_update: Some(true),
+        rebuild_strategy: Some(crate::RebuildStrategy::Always),
+        on_hmr_updates: Some(Arc::new(move |res| {
+          let entry = res
+            .map(|(updates, _)| updates.iter().all(|u| matches!(u.update, HmrUpdate::Noop)))
+            .map_err(|err| format!("{err:?}"));
+          hmr_all_noop_clone.lock().unwrap().push(entry);
+        })),
+        on_output: Some(Arc::new(move |res| {
+          let entry = res
+            .map(|output| {
+              output
+                .assets
+                .into_iter()
+                .filter_map(|asset| match asset {
+                  Output::Chunk(chunk) => Some(chunk.code.clone()),
+                  Output::Asset(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+            })
+            .map_err(|err| format!("{err:?}"));
+          outputs_clone.lock().unwrap().push(entry);
+        })),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    outputs.lock().unwrap()[0].as_ref().unwrap();
+
+    // Step 1: Edit a.js to add an unresolved import. hotUpdate returns [], so HMR is a Noop and
+    // rebuild() is the first scan to see UNRESOLVED_IMPORT.
+    std::fs::write(dir.join("a.js"), "import 'missing-x';\nexport const a = 'a-bad';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "a.js", WatcherChangeKind::Update)).await;
+    let state_after_a = engine.get_bundle_state().await.unwrap();
+    assert!(*hmr_all_noop.lock().unwrap().last().unwrap().as_ref().unwrap());
+    outputs.lock().unwrap().last().unwrap().as_ref().unwrap_err();
+    assert!(state_after_a.last_build_errored);
+    assert_eq!(
+      logs.lock().unwrap().iter().filter(|c| c.as_deref() == Some("UNRESOLVED_IMPORT")).count(),
+      1,
+      "rebuild must report UNRESOLVED_IMPORT once: {:?}",
+      logs.lock().unwrap()
+    );
+
+    // Step 2: Edit unrelated b.js. Because rebuild() reverted the partial scan in Step 1 and
+    // queued a.js in pending_rescans, Step 2 rescans queued a.js and fails again instead of
+    // succeeding with `missing-x` in the output.
+    logs.lock().unwrap().clear();
+    std::fs::write(dir.join("b.js"), "export const b = 'b2';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "b.js", WatcherChangeKind::Update)).await;
+    let state_after_b = engine.get_bundle_state().await.unwrap();
+    hmr_all_noop.lock().unwrap().last().unwrap().as_ref().unwrap_err();
+    outputs.lock().unwrap().last().unwrap().as_ref().unwrap_err();
+    assert!(state_after_b.last_build_errored, "unrelated edit must not clear rebuild revert");
+    assert_eq!(
+      logs.lock().unwrap().iter().filter(|c| c.as_deref() == Some("UNRESOLVED_IMPORT")).count(),
+      1,
+      "unrelated edit must rescan queued a.js once: {:?}",
+      logs.lock().unwrap()
+    );
+
+    // Step 3: Fix a.js. Both a.js and queued b.js now build cleanly.
+    logs.lock().unwrap().clear();
+    std::fs::write(dir.join("a.js"), "export const a = 'a2';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "a.js", WatcherChangeKind::Update)).await;
+    let state_after_fix = engine.get_bundle_state().await.unwrap();
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(!state_after_fix.last_build_errored);
+    assert!(logs.lock().unwrap().is_empty());
+    let final_code = outputs.lock().unwrap().last().unwrap().as_ref().unwrap().clone();
+    assert!(final_code.contains("a2") && final_code.contains("b2"), "{final_code}");
+    assert!(!final_code.contains("missing-x"), "{final_code}");
+  }
+
   /// Native warnings inside a lazily compiled route reach `on_log`, and an `on_log` error
   /// fails the lazy compile without allowing a repeat visit to bypass the warning check.
   #[cfg(feature = "testing")]

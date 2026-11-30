@@ -1,8 +1,10 @@
 use super::Bundler;
 use crate::SharedOptions;
 use arcstr::ArcStr;
+use rolldown_common::Module;
 use rolldown_utils::dashmap::FxDashSet;
 use std::sync::{Arc, LazyLock};
+use sugar_path::SugarPath;
 
 impl Bundler {
   pub fn options(&self) -> &SharedOptions {
@@ -37,9 +39,32 @@ impl Bundler {
     self.cache.has_snapshot()
   }
 
-  /// Whether the incremental cache has files queued for rescan by an earlier failed build.
-  pub fn has_pending_build_rescans(&self) -> bool {
-    !self.cache.pending_build_rescans.is_empty()
+  /// Queue changed file paths for rescan on the next build when a follow-up rebuild is skipped
+  /// after the HMR stage already rejected the scan (e.g. when a `hotUpdate` hook suppressed a
+  /// changed file so the HMR stage did not scan or re-queue it).
+  pub fn queue_pending_build_rescans(&mut self, changed_file_paths: &[ArcStr]) {
+    let resolved_ids: Vec<_> = {
+      let Some(snapshot) = self.cache.snapshot() else {
+        return;
+      };
+      changed_file_paths
+        .iter()
+        .filter_map(|path| {
+          let normalized = path.to_slash();
+          let &module_idx = self.cache.module_idx_by_abs_path.get(&*normalized)?;
+          let normal_module =
+            snapshot.module_table.modules.get(module_idx).and_then(Module::as_normal)?;
+          Some(normal_module.originative_resolved_id.clone())
+        })
+        .collect()
+    };
+    for resolved_id in resolved_ids {
+      if self.cache.pending_rescans.iter().all(|queued| queued.id != resolved_id.id)
+        && self.cache.pending_build_rescans.iter().all(|queued| queued.id != resolved_id.id)
+      {
+        self.cache.pending_build_rescans.push(resolved_id);
+      }
+    }
   }
 
   /// Clears the incremental cache and restores `lost_hmr_update` after a full build fails

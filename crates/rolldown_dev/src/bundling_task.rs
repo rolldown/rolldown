@@ -373,6 +373,11 @@ impl BundlingTask {
     // queued the files in `pending_rescans`. Report the same error to `on_output` without
     // re-scanning or invoking `on_log` a second time for the same edit.
     if let HmrScanWarningsOutcome::Failed(err_msg) = hmr_scan_warnings_outcome {
+      let changed_files: Vec<ArcStr> =
+        self.input.changed_files().keys().map(|p| p.to_string_lossy().into()).collect();
+      if !changed_files.is_empty() {
+        self.bundler.lock().await.queue_pending_build_rescans(&changed_files);
+      }
       let err: rolldown_error::BatchedBuildDiagnostic = anyhow::anyhow!("{err_msg}").into();
       tracing::error!("[BundlingTask] rebuild failed: {:?}", err);
       self.rebuild_errored = true;
@@ -405,17 +410,15 @@ impl BundlingTask {
 
     let was_full_scan = scan_mode.is_full() || !bundler.has_snapshot();
     let lost_before = bundler.has_lost_hmr_update();
-    // Avoid emitting the same scan-stage warnings twice in an `HmrRebuild` task when the HMR
-    // stage already scanned these files and emitted them cleanly (and no extra files are waiting
-    // in `pending_build_rescans`). Otherwise emit scan-stage warnings inside `fetch_modules` so
-    // a throwing `on_log` reverts the partial scan and queues the files in `pending_rescans`.
-    let scan_warnings_mode = if matches!(hmr_scan_warnings_outcome, HmrScanWarningsOutcome::Emitted)
-      && !was_full_scan
-      && !bundler.has_pending_build_rescans()
-    {
-      ScanWarningsMode::Discard
-    } else {
-      ScanWarningsMode::Emit
+    // Emit scan-stage warnings inside `fetch_modules` so a throwing `on_log` reverts the partial
+    // scan and queues the files in `pending_rescans`. For a partial rebuild following an HMR
+    // stage in the same `HmrRebuild` task, skip only the exact per-module warnings already
+    // emitted by that HMR stage so newly discovered or re-edited modules still reach `on_log`.
+    let scan_warnings_mode = match hmr_scan_warnings_outcome {
+      HmrScanWarningsOutcome::Emitted(already_emitted) if !was_full_scan => {
+        ScanWarningsMode::Emit { already_emitted }
+      }
+      _ => ScanWarningsMode::emit(),
     };
 
     tracing::trace!(

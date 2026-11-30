@@ -132,7 +132,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // watched non-module file the module reads at runtime), so identical output does not make
     // the update empty. Vite ships hook-returned modules unconditionally.
     let mut hook_selected_modules = FxHashSet::default();
-    let mut any_hook_replaced = false;
     for (changed_file_path, event) in changed_file_paths {
       let changed_path = Path::new(changed_file_path);
       let changed_file_path = ArcStr::from(changed_file_path.to_slash());
@@ -183,7 +182,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           self.plugin_driver.hot_update(*event, &changed_file_path, default_ids).await?;
         if let Some(final_ids) = final_ids {
           hook_replaced = true;
-          any_hook_replaced = true;
           affected_modules.clear();
           for id in final_ids {
             if is_hidden_from_hot_update_hook(&id) {
@@ -334,13 +332,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         fetch_mode.is_full(),
         None,
       )?;
-      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::Emit);
+      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
       let module_loader_output = match module_loader.fetch_modules(fetch_mode).await {
         Ok(output) => {
-          if !any_hook_replaced {
-            *scan_warnings_outcome = crate::HmrScanWarningsOutcome::Emitted;
-          }
+          *scan_warnings_outcome =
+            crate::HmrScanWarningsOutcome::Emitted(module_loader.take_emitted_scan_warnings());
           output
         }
         Err(err) => {
@@ -741,7 +738,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         None,
       )?;
       module_loader.set_retry_pending_rescans(false);
-      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::Emit);
+      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
       let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
       drop(module_loader);

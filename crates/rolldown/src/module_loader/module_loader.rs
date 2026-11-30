@@ -139,13 +139,15 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   /// How `fetch_modules` handles scan-stage warnings.
   ///
   /// - `Keep`: leave them in `ModuleLoaderOutput::warnings` (normal builds).
-  /// - `Emit`: dispatch via `on_log` before returning so a throwing handler reverts the partial
-  ///   scan cleanly via `revert_partial_scan`, then clear them so later stages do not re-emit.
-  /// - `Discard`: drop them without invoking `on_log` (when an earlier HMR stage in the same
-  ///   `HmrRebuild` task already emitted them).
+  /// - `Emit`: dispatch unemitted warnings via `on_log` before returning so a throwing handler
+  ///   reverts the partial scan cleanly via `revert_partial_scan`, then clear them so later
+  ///   stages do not re-emit.
   scan_warnings_mode: crate::ScanWarningsMode,
   /// Set when `emit_warnings` returned an error during `fetch_modules`.
   emit_warnings_error: Option<String>,
+  /// Per-module scan warnings recorded in `Emit` mode so a follow-up rebuild in an `HmrRebuild`
+  /// task can skip only those exact duplicates.
+  emitted_scan_warnings: crate::EmittedScanWarnings,
   new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   /// Ids inserted into `module_id_to_idx` by this partial scan;
   /// `revert_partial_scan` removes them again on failure.
@@ -327,6 +329,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       retry_pending_rescans: true,
       scan_warnings_mode: crate::ScanWarningsMode::Keep,
       emit_warnings_error: None,
+      emitted_scan_warnings: crate::EmittedScanWarnings::default(),
       shared_context,
       symbol_ref_db,
       intermediate_normal_modules,
@@ -358,6 +361,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
   #[cfg(feature = "experimental")]
   pub fn take_emit_warnings_error(&mut self) -> Option<String> {
     self.emit_warnings_error.take()
+  }
+
+  /// Takes the scan warnings recorded for modules emitted in `ScanWarningsMode::Emit`.
+  #[cfg(feature = "experimental")]
+  pub fn take_emitted_scan_warnings(&mut self) -> crate::EmittedScanWarnings {
+    std::mem::take(&mut self.emitted_scan_warnings)
   }
 
   /// Restores the cache to its pre-scan state so the next build can stay
@@ -764,10 +773,32 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               },
             resolved_deps,
             raw_import_records,
-            warnings,
+            mut warnings,
             tla_keyword_span,
           } = *task_result;
-          all_warnings.extend(warnings);
+          if !warnings.is_empty() {
+            match &mut self.scan_warnings_mode {
+              crate::ScanWarningsMode::Keep => {
+                all_warnings.extend(warnings);
+              }
+              crate::ScanWarningsMode::Emit { already_emitted } => {
+                let normal_module = module.as_normal().unwrap();
+                already_emitted.filter_unemitted(
+                  normal_module.id.as_str(),
+                  normal_module.ecma_view.source.as_str(),
+                  &mut warnings,
+                );
+                if !warnings.is_empty() {
+                  self.emitted_scan_warnings.record(
+                    normal_module.id.as_arc_str().clone(),
+                    normal_module.ecma_view.source.clone(),
+                    &warnings,
+                  );
+                  all_warnings.extend(warnings);
+                }
+              }
+            }
+          }
 
           let module_idx = module.idx();
 
@@ -1085,7 +1116,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     }
     match self.scan_warnings_mode {
       crate::ScanWarningsMode::Keep => {}
-      crate::ScanWarningsMode::Emit => {
+      crate::ScanWarningsMode::Emit { .. } => {
         if !all_warnings.is_empty() {
           if let Err(err) = crate::emit_warnings(&all_warnings, &self.shared_context.options).await
           {
@@ -1095,9 +1126,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           }
           all_warnings.clear();
         }
-      }
-      crate::ScanWarningsMode::Discard => {
-        all_warnings.clear();
       }
     }
     if let Some(tx) = self.magic_string_tx.as_ref() {

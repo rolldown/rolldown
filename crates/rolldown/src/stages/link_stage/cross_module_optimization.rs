@@ -767,6 +767,8 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
         Expression::CallExpression(call) => {
           self.ctx.pure_callee_node_ids.contains(&call.callee.node_id())
         }
+        // The walk below checks each item.
+        Expression::SequenceExpression(_) => true,
         expr => expr.as_identifier().is_some() || expr.is_literal(),
       };
     }

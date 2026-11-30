@@ -58,8 +58,10 @@ flowchart TD
   time.
 - `ScanCacheSession` lives for one scan. `ScanStage::scan` and the two HMR
   loaders in `hmr_stage.rs` create it with `start_scan`. It holds key 1 without
-  the module part, and the state of each file that the scan has read, so each
-  file is read once per scan.
+  the module part, the start time of the scan, and the state of each file that
+  the scan has read, so each file is read once per scan. A module file is the
+  one exception: `module_key` reads it again, so that key 1 and the code come
+  from one read.
 - `ModuleCacheRecorder` lives for one module task, and only when the task can
   get a saved result and did not find one.
 - `ModuleMetaStore` lives in `BundleFactory`, as long as the bundler. It
@@ -101,6 +103,77 @@ The `onLog` wrapper on the JavaScript side passes the parsed object on. So
 `recordLogs` in `packages/rolldown/src/plugin/plugin-context.ts` records a log
 only when it is the same after a JSON round trip (`isSavableAsJson`, the check
 of saved `meta`). Otherwise the module task gets no saved result.
+
+## Changes during a build
+
+A hook reads a transform dependency by itself, and Rolldown reads it again for
+its state in key 2. If the file changes between the two reads, the code and
+key 2 come from different contents. Two parts handle this.
+
+**The state at registration.** `ModuleCacheRecorder::record` calls
+`TransformDependencyObserver::registered` for each
+`RecordedAction::TransformDependency`. The observer of a module task is a
+`DependencyStateReader`, which calls `ScanCacheSession::register_dependency`.
+It reads the file at once, unless `file_states` already has its state. It
+keeps the state for the module in `registered`, by module id.
+`ModuleTask::watch_module_files` registers the governing tsconfig in the same
+way.
+
+- The read runs on the thread of the hook call, so for a JavaScript plugin it
+  runs on the JavaScript thread. A read in the background would come after
+  the registration, so a hook that reads the file right after it registers
+  it could see other contents.
+- `module_key` reads a module file again and replaces its state in
+  `file_states`. A module that registered that file earlier keeps its own
+  state in `registered`, so its key 2 does not change.
+
+**Saving at the end of the scan.** `save_to_cache` calls
+`ScanCacheSession::save`, which only queues the result with the registered
+states. `ScanCacheSession::finish` runs when the module tasks have ended, also
+after a failed scan. `ScanStage::scan` and the two loaders in `hmr_stage.rs`
+call it in place of `start_flush`. It does the `mtime` check, computes key 2
+from the registered states, puts the results into the store and starts the
+write.
+
+**The `mtime` check.** `changed_during_scan` stats each checked file once:
+
+- the transform dependencies of each queued result;
+- the module file, when a `load` hook gave the code (`is_read_from_disk` is
+  false), because Rolldown read the file for key 1 before the hook read it.
+
+A path under `assumeUnchanged` is not checked. A result is dropped when the
+`mtime` of one of its files plus the precision is later than `started_at`.
+The check runs after every module task, so it is stricter than a check at
+each save. `apply_mtime` estimates the precision as webpack's `applyMtime`
+does, in one process-wide value (`MTIME_PRECISION_MS`) that starts at 2
+seconds.
+
+```mermaid
+sequenceDiagram
+  participant H as transform hook of a.js
+  participant S as ScanCacheSession
+  Note over S: start_scan sets started_at
+  H->>H: reads theme.json
+  H->>S: addWatchFile: register_dependency<br/>reads the state of theme.json
+  Note over S: save_to_cache: save queues the result
+  Note over S: the module tasks end: finish
+  S->>S: changed_during_scan:<br/>mtime + precision > started_at?
+  S->>S: yes: drop the result.<br/>no: put it under key 2 with the state<br/>from the registration
+```
+
+For example, Vite's CSS plugin compiles a Sass file, and registers the files
+that Sass read after the compilation. A user saves one of these files during
+the compilation. Its `mtime` is later than `started_at`, so the CSS module
+saves nothing, and the next build runs its hooks again.
+
+Tests that write a file just before a build must give it an old `mtime`
+(`set_old_mtime` in `crates/rolldown/tests/rolldown/topics/persistent_cache`,
+`writeOld` in `packages/rolldown/tests/persistent-cache`). Otherwise the
+modules that depend on it save nothing.
+
+**A resolved file.** `resolve_dependencies` fills `SavedResolvedId::is_file`
+right after each resolution, through `Resolver::fs`. A reuse checks that the
+file is still there.
 
 ## Replaying
 
@@ -338,9 +411,9 @@ only for them.
 
 ## Writing
 
-`save` puts the encoded result into the store's pending data. At the end of a
-scan, `start_flush` writes the pending data on a background thread while the
-build links and generates. `Bundle::write`, `generate` and `scan` wait for it
+`save` queues the encoded result. At the end of a scan, `finish` puts the
+queued results into the store's pending data, and `start_flush` writes the
+pending data on a background thread while the build links and generates. `Bundle::write`, `generate` and `scan` wait for it
 before they return, so a one-time build does not exit first. Incremental
 builds and HMR do not wait. The next scan or `Bundler::close` waits and
 prints a failed write as a warning; `Drop` only waits.
@@ -356,8 +429,12 @@ only when at least half of its data is expired.
   `CacheStore` are the only removals.
 - A saved result is reused as a whole or not at all: if a `package.json` that
   its resolve results name cannot be read, or a resolved file that existed
-  when the result was saved is gone (`SavedResolvedId::is_file`), the module
-  runs its hooks.
+  when the import was resolved is gone (`SavedResolvedId::is_file`), the
+  module runs its hooks.
+- A saved result holds the state of each transform dependency at the time it
+  was registered, and no module saves a result after one of its files changed
+  during the scan with a newer `mtime`. See
+  [Changes during a build](#changes-during-a-build).
 - When a build dependency changes while a bundler runs, the cache is off for
   that bundler: its options and plugins come from the old build dependency.
 - Any data that cannot be read or decoded is "not found". No cache error fails

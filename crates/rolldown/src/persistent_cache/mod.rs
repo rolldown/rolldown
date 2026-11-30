@@ -6,20 +6,26 @@ pub mod saved_result;
 
 use std::{
   borrow::Cow,
-  path::PathBuf,
-  sync::{Arc, Mutex},
-  time::Duration,
+  path::{Path, PathBuf},
+  sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+  },
+  time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use arcstr::ArcStr;
 use rolldown_cache_store::{CacheStore, Key, StoreOptions};
 use rolldown_common::{
   Log, LogLevel, ModuleId, ModuleType, NormalizedBundlerOptions, SharedNormalizedBundlerOptions,
 };
 use rolldown_fs::FileSystem;
+use rolldown_plugin::TransformDependencyObserver;
 use rolldown_utils::{
   dashmap::FxDashMap,
   pattern_filter::{StringOrRegex, StringOrRegexMatchKind, normalize_path},
 };
+use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::Xxh3Default;
 
 use self::saved_result::SavedResult;
@@ -104,6 +110,8 @@ impl PersistentScanCache {
     read: bool,
     options: &SharedNormalizedBundlerOptions,
   ) -> Arc<ScanCacheSession> {
+    // Taken before the scan reads any file. See `ScanCacheSession::changed_during_scan`.
+    let started_at = SystemTime::now();
     self.wait_for_flush(options).await;
     if read {
       let store = Arc::clone(&self.store);
@@ -115,6 +123,9 @@ impl PersistentScanCache {
       read,
       enabled: true,
       file_states: FxDashMap::default(),
+      registered: FxDashMap::default(),
+      pending_saves: Mutex::default(),
+      started_at,
     };
     // A build dependency is always hashed, also when its path matches `assumeUnchanged`.
     let mut hasher = Xxh3Default::new();
@@ -189,6 +200,26 @@ impl PersistentScanCache {
   }
 }
 
+/// The estimated precision of the `mtime` of files, in milliseconds. As in webpack, one value
+/// serves the whole process.
+static MTIME_PRECISION_MS: AtomicU64 = AtomicU64::new(2000);
+
+/// Lowers the estimated `mtime` precision when an `mtime` is finer than it, as webpack's
+/// `applyMtime` in `FileSystemInfo.js` does. Returns the precision.
+fn apply_mtime(mtime: SystemTime) -> Duration {
+  let mut precision = MTIME_PRECISION_MS.load(Ordering::Relaxed);
+  if let Ok(since_epoch) = mtime.duration_since(UNIX_EPOCH) {
+    let ms = since_epoch.as_millis();
+    if let Some((lower, _)) = [(1_u64, 2_u64), (10, 20), (100, 200), (1000, 2000)]
+      .into_iter()
+      .find(|&(lower, step)| precision > lower && ms % u128::from(step) != 0)
+    {
+      precision = lower.min(MTIME_PRECISION_MS.fetch_min(lower, Ordering::Relaxed));
+    }
+  }
+  Duration::from_millis(precision)
+}
+
 impl Drop for PersistentScanCache {
   fn drop(&mut self) {
     if let Some(handle) = self.pending_flush.get_mut().ok().and_then(Option::take) {
@@ -224,6 +255,30 @@ pub struct ScanCacheSession {
   read: bool,
   enabled: bool,
   file_states: FxDashMap<String, FileState>,
+  /// The state of each transform dependency of a module task when the task registered it, by
+  /// module id. Key 2 of the saved result uses these states.
+  registered: FxDashMap<ArcStr, FxHashMap<String, FileState>>,
+  /// Results that `finish` checks and puts into the store.
+  pending_saves: Mutex<Vec<PendingSave>>,
+  started_at: SystemTime,
+}
+
+#[derive(Debug)]
+struct PendingSave {
+  module_id: ArcStr,
+  key1: Key,
+  dependencies: Arc<[String]>,
+  /// The state of each dependency when the module task registered it.
+  states: Vec<Option<FileState>>,
+  /// The module file, when a `load` hook read it by itself after Rolldown read it for key 1.
+  module_file: Option<String>,
+  value: Vec<u8>,
+}
+
+impl PendingSave {
+  fn checked_paths(&self) -> impl Iterator<Item = &str> {
+    self.dependencies.iter().map(String::as_str).chain(self.module_file.as_deref())
+  }
 }
 
 /// Key 1 of a module, and the contents of its file when Rolldown read them to compute the key.
@@ -288,7 +343,7 @@ impl ScanCacheSession {
     let store = Arc::clone(&self.cache.store);
     let lists = run_blocking(move || store.dependency_lists(key1)).await;
     for list in lists {
-      let key2 = self.dependency_key(fs, &list).await;
+      let key2 = self.dependency_key(fs, &list, &[]).await;
       let store = Arc::clone(&self.cache.store);
       if let Some(bytes) = run_blocking(move || store.get(key1, key2)).await {
         if let Some(result) = SavedResult::decode(&bytes) {
@@ -299,32 +354,106 @@ impl ScanCacheSession {
     None
   }
 
-  /// Adds a saved result. The next `start_flush` writes it to disk.
-  pub async fn save<Fs: FileSystem + Clone + 'static>(
+  /// Queues a saved result for `finish`. `module_file` is the module file when a `load` hook gave
+  /// the code.
+  pub fn save(
     &self,
-    fs: &Fs,
+    module_id: &ArcStr,
     key1: Key,
     mut dependencies: Vec<String>,
+    module_file: Option<String>,
     result: &SavedResult,
   ) {
     dependencies.sort_unstable();
     dependencies.dedup();
-    let dependencies: Arc<[String]> = dependencies.into();
-    let key2 = self.dependency_key(fs, &dependencies).await;
-    self.cache.store.put(key1, dependencies, key2, result.encode());
+    let registered =
+      self.registered.remove(module_id).map(|(_, states)| states).unwrap_or_default();
+    let states = dependencies.iter().map(|path| registered.get(path).copied()).collect();
+    let save = PendingSave {
+      module_id: module_id.clone(),
+      key1,
+      dependencies: dependencies.into(),
+      states,
+      module_file,
+      value: result.encode(),
+    };
+    if let Ok(mut pending) = self.pending_saves.lock() {
+      pending.push(save);
+    }
   }
 
-  /// Key 2: each path of a dependency list and the state of the file at that path.
+  /// Puts the queued results into the store, and starts to write them. Call it when the module
+  /// tasks of the scan have ended, also when the scan failed.
+  ///
+  /// A result is dropped when one of its files has an `mtime`, plus the estimated precision,
+  /// later than the start of the scan. The file may have changed between the read of a hook and
+  /// the read of Rolldown, so the code and key 2 could come from different contents. Checking
+  /// after every task has ended is stricter than checking at each save, and it checks each file
+  /// once. See `internal-docs/persistent-cache/implementation.md`.
+  pub async fn finish<Fs: FileSystem + Clone + 'static>(&self, fs: &Fs) {
+    let pending = self.pending_saves.lock().map(|mut pending| std::mem::take(&mut *pending));
+    let pending = pending.unwrap_or_default();
+    if !pending.is_empty() {
+      let changed = self.changed_during_scan(fs, &pending).await;
+      for save in pending {
+        if let Some(path) = save.checked_paths().find(|path| changed.contains(*path)) {
+          tracing::debug!(
+            module = %save.module_id,
+            path,
+            "the persistent cache saves no result for the module: the file changed during the scan",
+          );
+          continue;
+        }
+        let key2 = self.dependency_key(fs, &save.dependencies, &save.states).await;
+        self.cache.store.put(save.key1, save.dependencies, key2, save.value);
+      }
+    }
+    self.cache.start_flush();
+  }
+
+  /// The checked files of `pending` whose `mtime`, plus the estimated precision, is later than
+  /// the start of the scan.
+  async fn changed_during_scan<Fs: FileSystem + Clone + 'static>(
+    &self,
+    fs: &Fs,
+    pending: &[PendingSave],
+  ) -> FxHashSet<String> {
+    let paths: FxHashSet<String> = pending
+      .iter()
+      .flat_map(PendingSave::checked_paths)
+      .filter(|path| !self.cache.assumed_unchanged(path))
+      .map(str::to_string)
+      .collect();
+    let fs = fs.clone();
+    let started_at = self.started_at;
+    run_blocking(move || {
+      paths
+        .into_iter()
+        .filter(|path| {
+          // A missing file has no `mtime`, so a file deleted during the scan is not seen here.
+          let Ok(Some(mtime)) = fs.modified(Path::new(path)) else { return false };
+          mtime + apply_mtime(mtime) > started_at
+        })
+        .collect()
+    })
+    .await
+  }
+
+  /// Key 2: each path of a dependency list and the state of the file at that path. `registered`
+  /// gives the states that a module task got when it registered the files.
   async fn dependency_key<Fs: FileSystem + Clone + 'static>(
     &self,
     fs: &Fs,
     dependencies: &[String],
+    registered: &[Option<FileState>],
   ) -> Key {
     let mut hasher = Xxh3Default::new();
-    for path in dependencies {
+    for (index, path) in dependencies.iter().enumerate() {
       hash_str(&mut hasher, path);
       if self.cache.assumed_unchanged(path) {
         hasher.update(&[2]);
+      } else if let Some(Some(state)) = registered.get(index) {
+        state.hash_into(&mut hasher);
       } else {
         self.file_state(fs, path).await.hash_into(&mut hasher);
       }
@@ -339,17 +468,46 @@ impl ScanCacheSession {
     let state = {
       let fs = fs.clone();
       let path = PathBuf::from(path);
-      // Any read error counts as "missing", for example a directory or a file that cannot be
-      // read. The state only has to change when the file changes.
-      run_blocking(move || {
-        fs.read(&path)
-          .map_or(FileState::Missing, |bytes| FileState::Hash(xxhash_rust::xxh3::xxh3_128(&bytes)))
-      })
-      .await
+      run_blocking(move || read_file_state(&fs, &path)).await
     };
-    self.file_states.insert(path.to_string(), state);
-    state
+    *self.file_states.entry(path.to_string()).or_insert(state)
   }
+
+  /// Gets the state of a transform dependency of a module task when the task registers it. The
+  /// scan reads the file only if it has no state for it yet. See
+  /// `internal-docs/persistent-cache/implementation.md`.
+  pub fn register_dependency<Fs: FileSystem>(&self, fs: &Fs, module_id: &ArcStr, path: &str) {
+    if !self.enabled || self.cache.assumed_unchanged(path) {
+      return;
+    }
+    let state = match self.file_states.get(path) {
+      Some(state) => *state,
+      None => {
+        let state = read_file_state(fs, Path::new(path));
+        *self.file_states.entry(path.to_string()).or_insert(state)
+      }
+    };
+    self.registered.entry(module_id.clone()).or_default().entry(path.to_string()).or_insert(state);
+  }
+}
+
+/// Gets the state of each transform dependency that a hook of one module task registers.
+pub struct DependencyStateReader<Fs> {
+  pub session: Arc<ScanCacheSession>,
+  pub fs: Fs,
+}
+
+impl<Fs: FileSystem> TransformDependencyObserver for DependencyStateReader<Fs> {
+  fn registered(&self, module_id: &ArcStr, path: &str) {
+    self.session.register_dependency(&self.fs, module_id, path);
+  }
+}
+
+/// Any read error counts as "missing", for example a directory or a file that cannot be read.
+/// The state only has to change when the file changes.
+fn read_file_state<Fs: FileSystem>(fs: &Fs, path: &Path) -> FileState {
+  fs.read(path)
+    .map_or(FileState::Missing, |bytes| FileState::Hash(xxhash_rust::xxh3::xxh3_128(&bytes)))
 }
 
 fn hash_str(hasher: &mut Xxh3Default, value: &str) {

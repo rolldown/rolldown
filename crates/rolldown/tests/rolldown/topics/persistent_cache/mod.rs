@@ -5,7 +5,11 @@ use std::{
   borrow::Cow,
   fmt::Write as _,
   path::{Path, PathBuf},
-  sync::{Arc, Mutex},
+  sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::{Duration, SystemTime},
 };
 
 use rolldown::{
@@ -59,10 +63,13 @@ impl Project {
     dunce::canonicalize(&self.dir).unwrap().join(relative).to_string_lossy().into_owned()
   }
 
+  /// Writes with an old `mtime`. A file with an `mtime` near the start of a scan makes Rolldown
+  /// skip the save of the modules that depend on it, which most tests do not expect.
   fn write(&self, relative: &str, content: &str) {
     let path = self.path(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
+    std::fs::write(&path, content).unwrap();
+    set_old_mtime(&path);
   }
 
   fn remove(&self, relative: &str) {
@@ -85,6 +92,11 @@ impl Project {
   fn cache(&self) -> CacheOptions {
     CacheOptions { dir: ".cache".into(), ..Default::default() }
   }
+}
+
+fn set_old_mtime(path: &Path) {
+  let file = std::fs::File::options().write(true).open(path).unwrap();
+  file.set_modified(SystemTime::now() - Duration::from_secs(10)).unwrap();
 }
 
 #[derive(Debug, Default)]
@@ -1313,4 +1325,201 @@ async fn a_resolve_target_that_was_never_a_file_keeps_the_saved_result() {
   let main_calls: Vec<String> =
     calls.take().into_iter().filter(|call| call.contains("main.js")).collect();
   assert_eq!(main_calls, Vec::<String>::new(), "`main.js` reuses its saved result");
+}
+
+/// How a file changes during the first build of a test of "Changes during a build".
+#[derive(Debug, Clone, Copy)]
+enum Change {
+  /// The `transform` hook of `b.js` reads `theme.json`, rewrites it, and then registers it.
+  RewriteBeforeRegister,
+  /// The `transform` hook of `b.js` registers and reads `theme.json`. Then the file is rewritten
+  /// with an old `mtime`, so the `mtime` check does not see the change.
+  RewriteWithOldMtime,
+  /// The `transform` hook of `main.js` registers and reads `b.js`, and rewrites it with an old
+  /// `mtime`. Then the module task of `b.js` reads `b.js` again for its key 1.
+  RewriteModuleFileWithOldMtime,
+  /// The `load` hook of `b.js` rewrites `b.js` after Rolldown read it for key 1, then reads it.
+  LoadRewritesModule,
+}
+
+impl Change {
+  /// The module whose hook makes the change, the changed file, and its old and new contents.
+  fn files(self) -> (&'static str, &'static str, &'static str, &'static str) {
+    match self {
+      Change::RewriteBeforeRegister | Change::RewriteWithOldMtime => {
+        ("b.js", "theme.json", "red", "blue")
+      }
+      Change::RewriteModuleFileWithOldMtime => {
+        ("main.js", "b.js", "export const b = 'b';\n", "export const b = 'changed';\n")
+      }
+      Change::LoadRewritesModule => {
+        ("b.js", "b.js", "export const b = 'b';\n", "export const b = 'changed';\n")
+      }
+    }
+  }
+}
+
+#[derive(Debug, Clone)]
+struct Changer {
+  change: Change,
+  dir: PathBuf,
+  /// The change happens once, in the first call.
+  pending: Arc<AtomicBool>,
+  calls: Arc<Calls>,
+}
+
+impl Changer {
+  /// Writes the new contents. A write that the `mtime` check must see gets an `mtime` clearly
+  /// after the start of the scan, because some file systems take the `mtime` from a clock that
+  /// runs behind the system clock.
+  fn rewrite(&self) {
+    let (_, file, _, new) = self.change.files();
+    let path = self.dir.join(file);
+    std::fs::write(&path, new).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    match self.change {
+      Change::RewriteWithOldMtime | Change::RewriteModuleFileWithOldMtime => set_old_mtime(&path),
+      _ => file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap(),
+    }
+  }
+}
+
+impl Plugin for Changer {
+  fn name(&self) -> Cow<'static, str> {
+    "changer".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::Load | HookUsage::Transform
+  }
+
+  async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
+    let (module, ..) = self.change.files();
+    if !matches!(self.change, Change::LoadRewritesModule) || Recorder::file_name(args.id) != module
+    {
+      return Ok(None);
+    }
+    self.calls.push(format!("load {module}"));
+    if self.pending.swap(false, Ordering::Relaxed) {
+      self.rewrite();
+    }
+    let code = std::fs::read_to_string(args.id).unwrap();
+    Ok(Some(HookLoadOutput { code: code.into(), ..Default::default() }))
+  }
+
+  fn load_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
+  async fn transform(
+    &self,
+    ctx: SharedTransformPluginContext,
+    args: &HookTransformArgs<'_>,
+  ) -> HookTransformReturn {
+    let (module, file, ..) = self.change.files();
+    if matches!(self.change, Change::LoadRewritesModule) || Recorder::file_name(args.id) != module {
+      return Ok(None);
+    }
+    self.calls.push(format!("transform {module}"));
+    let path = self.dir.join(file);
+    let pending = self.pending.swap(false, Ordering::Relaxed);
+    if matches!(self.change, Change::RewriteBeforeRegister) {
+      let content = std::fs::read_to_string(&path).unwrap();
+      if pending {
+        self.rewrite();
+      }
+      ctx.add_watch_file(&path.to_string_lossy());
+      return Ok(Some(HookTransformOutput {
+        code: Some(format!("{}\nconsole.log({content:?});\n", args.code)),
+        ..Default::default()
+      }));
+    }
+    ctx.add_watch_file(&path.to_string_lossy());
+    let content = std::fs::read_to_string(&path).unwrap();
+    if pending {
+      self.rewrite();
+    }
+    Ok(Some(HookTransformOutput {
+      code: Some(format!("{}\nconsole.log({content:?});\n", args.code)),
+      ..Default::default()
+    }))
+  }
+
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+}
+
+/// Verification case 7 of Restart Validation. Returns whether the first build saved a result for
+/// the module whose hook made the change.
+async fn first_build_with_a_change(change: Change) -> bool {
+  let project = basic_project();
+  let (_, file, old, _) = change.files();
+  project.write(file, old);
+  let calls = Arc::new(Calls::default());
+  let changer = |pending: bool, calls: &Arc<Calls>| {
+    vec![Changer::new_shared(Changer {
+      change,
+      // The real path, as module ids are: `main.js` registers `b.js` with the id of `b.js`.
+      dir: dunce::canonicalize(project.path("")).unwrap(),
+      pending: Arc::new(AtomicBool::new(pending)),
+      calls: Arc::clone(calls),
+    })]
+  };
+  let clean = async || build(project.options(None), changer(false, &Arc::default())).await.files;
+
+  let logs = Arc::new(Mutex::new(vec![]));
+  let options = with_log(project.options(Some(project.cache())), &logs);
+  let mut bundler = Bundler::with_plugins(options, changer(true, &calls)).unwrap();
+  bundler.generate().await.unwrap();
+  // The changed file gets an old `mtime`, so that the next builds save results.
+  set_old_mtime(&project.path(file));
+
+  // As in watch mode, a second full scan of the same bundler.
+  let output = bundler.generate().await.unwrap();
+  bundler.close().await.unwrap();
+  // Dropping the bundler waits for the cache write.
+  drop(bundler);
+  let mut second: Vec<(String, String)> = output
+    .assets
+    .iter()
+    .map(|asset| {
+      (asset.filename().to_string(), String::from_utf8_lossy(asset.content_as_bytes()).into())
+    })
+    .collect();
+  second.sort();
+  calls.take();
+  assert_eq!(second, clean().await, "the second build of one bundler");
+
+  let restart = build(project.options(Some(project.cache())), changer(false, &calls)).await;
+  assert_eq!(calls.take(), Vec::<String>::new(), "the second build saved a result");
+  assert_eq!(restart.files, clean().await, "the build after a restart");
+
+  // With the old contents again, only a result saved by the first build can be found.
+  project.write(file, old);
+  let old_contents = build(project.options(Some(project.cache())), changer(false, &calls)).await;
+  assert_eq!(old_contents.files, clean().await, "the build with the old contents");
+  calls.take().is_empty()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dependency_that_changes_before_it_is_registered_stops_the_save() {
+  assert!(!first_build_with_a_change(Change::RewriteBeforeRegister).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dependency_that_changes_after_it_is_registered_keeps_its_old_state() {
+  assert!(first_build_with_a_change(Change::RewriteWithOldMtime).await);
+}
+
+/// The module task of `b.js` reads `b.js` again for key 1. `main.js` keeps the state that it got
+/// when it registered `b.js`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_read_of_a_dependency_does_not_change_the_state_that_a_module_registered() {
+  assert!(first_build_with_a_change(Change::RewriteModuleFileWithOldMtime).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_module_file_that_changes_before_load_reads_it_stops_the_save() {
+  assert!(!first_build_with_a_change(Change::LoadRewritesModule).await);
 }

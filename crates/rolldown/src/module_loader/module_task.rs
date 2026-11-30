@@ -15,6 +15,7 @@ use rolldown_error::{
 };
 use rolldown_plugin::{
   ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
+  TransformDependencyObserver,
 };
 use rolldown_utils::ecmascript::legitimize_identifier_name;
 
@@ -26,7 +27,7 @@ use crate::{
     CreateEcmaViewReturn, create_ecma_view, declared_side_effects_without_hook,
   },
   persistent_cache::{
-    ModuleKey, ScanCacheSession,
+    DependencyStateReader, ModuleKey, ScanCacheSession,
     saved_result::{SavedResolve, SavedResult},
   },
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
@@ -172,8 +173,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       }),
     ));
 
-    let cache_recorder = (cache_key.is_some() && saved_result.is_none())
-      .then(|| Arc::new(ModuleCacheRecorder::new(id.as_arc_str().clone())));
+    let cache_recorder =
+      (cache_key.is_some() && saved_result.is_none()).then(|| self.new_cache_recorder());
 
     let mut sourcemap_chain = vec![];
     // Do not take the value out: `resolved_id` becomes `originative_resolved_id`, and a refetch
@@ -298,7 +299,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     if let (Some(cache), Some(key), Some(recorder), Some(state)) =
       (&cache, cache_key, &cache_recorder, state_to_save)
     {
-      self.save_to_cache(cache, key, recorder, state, resolves_to_save).await;
+      self.save_to_cache(cache, key, recorder, state, resolves_to_save);
     }
 
     for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
@@ -388,13 +389,17 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   /// module. The tsconfig is also a transform dependency: it affects `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
-  fn watch_module_files(&self, is_read_from_disk: bool) {
+  /// `records` is true when the task records its hooks to save a result.
+  fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
     let raw_id = self.resolved_id.id.raw_id();
     if is_read_from_disk {
       self.ctx.plugin_driver.watch_files.insert(raw_id.into());
     }
     if let Some(tsconfig_path) = self.governing_tsconfig() {
       let tsconfig_path: ArcStr = tsconfig_path.to_string_lossy().as_ref().into();
+      if records && let Some(session) = &self.ctx.persistent_cache {
+        session.register_dependency(&self.ctx.fs, self.resolved_id.id.as_arc_str(), &tsconfig_path);
+      }
       self.ctx.plugin_driver.watch_files.insert(tsconfig_path.clone());
       self.ctx.plugin_driver.add_transform_dependency(
         self.module_idx,
@@ -451,8 +456,16 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk);
+    self.watch_module_files(saved.is_read_from_disk, false);
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
+  }
+
+  fn new_cache_recorder(&self) -> SharedModuleCacheRecorder {
+    let observer = self.ctx.persistent_cache.as_ref().map(|session| {
+      Arc::new(DependencyStateReader { session: Arc::clone(session), fs: self.ctx.fs.clone() })
+        as Arc<dyn TransformDependencyObserver>
+    });
+    Arc::new(ModuleCacheRecorder::new(self.resolved_id.id.as_arc_str().clone(), observer))
   }
 
   fn governing_tsconfig(&self) -> Option<std::path::PathBuf> {
@@ -460,13 +473,13 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     self.ctx.options.transform_options.discover_tsconfig_file(path)
   }
 
-  async fn save_to_cache(
+  fn save_to_cache(
     &self,
     cache: &ScanCacheSession,
     key: u128,
     recorder: &ModuleCacheRecorder,
     state: StateAfterTransform,
-    mut resolved: Vec<SavedResolve>,
+    resolved: Vec<SavedResolve>,
   ) {
     if !recorder.is_cacheable() {
       tracing::debug!(
@@ -497,9 +510,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     if let Some(tsconfig_path) = self.governing_tsconfig() {
       dependencies.push(tsconfig_path.to_string_lossy().into_owned());
     }
-    for saved in resolved.iter_mut().filter_map(|saved| saved.resolved.as_mut()) {
-      saved.is_file = saved.target_is_file(&self.ctx.fs);
-    }
+    // A `load` hook reads the module file by itself, after Rolldown read it for key 1.
+    let module_file = (!is_read_from_disk).then(|| self.resolved_id.id.raw_id().to_string());
     let saved = SavedResult {
       source,
       module_type,
@@ -512,7 +524,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       actions,
       resolve_actions,
     };
-    cache.save(&self.ctx.fs, key, dependencies, &saved).await;
+    cache.save(self.resolved_id.id.as_arc_str(), key, dependencies, module_file, &saved);
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
@@ -542,7 +554,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     )
     .await;
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
-    self.watch_module_files(is_read_from_disk);
+    self.watch_module_files(is_read_from_disk, cache_recorder.is_some());
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
         BuildDiagnostic::unloadable_dependency(

@@ -200,8 +200,8 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
     if let DependencyCache::Reuse(saved) = cache {
       let key = (specifier.to_string(), item.kind, item.attributes.clone());
       match saved.get(&key) {
-        Some(None) => return Ok((idx, Err(ResolveError::NotFound(specifier.to_string())))),
-        Some(Some(resolved_id)) => return Ok((idx, Ok(resolved_id.clone()))),
+        Some(None) => return Ok((idx, Err(ResolveError::NotFound(specifier.to_string())), None)),
+        Some(Some(resolved_id)) => return Ok((idx, Ok(resolved_id.clone()), None)),
         // The runtime module, which is resolved without hooks and never saved.
         None => {}
       }
@@ -210,7 +210,7 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
       DependencyCache::Record(recorder) => Some(*recorder),
       _ => None,
     };
-    resolve_id(
+    let resolved = resolve_id(
       options,
       resolver,
       plugin_driver,
@@ -220,14 +220,26 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
       &item.attributes,
       cache_recorder,
     )
-    .await
-    .map(|id| (idx, id))
+    .await?;
+    // A module that cannot be cached any more saves nothing, so it needs no `is_file` check.
+    let saved = match (&resolved, cache_recorder) {
+      (Ok(resolved_id), Some(recorder))
+        if recorder.is_cacheable() && specifier.as_str() != RUNTIME_MODULE_KEY =>
+      {
+        Some(SavedResolvedId::from_resolved_id(resolved_id, resolver.fs()))
+      }
+      _ => None,
+    };
+    BuildResult::Ok((idx, resolved, saved))
   });
   let mut sparse_results: IndexVec<ImportRecordIdx, Option<Result<ResolvedId, ResolveError>>> =
     index_vec![None; dependencies.len()];
+  let mut saved_ids: IndexVec<ImportRecordIdx, Option<SavedResolvedId>> =
+    dependencies.iter().map(|_| None).collect();
   for result in join_all(jobs).await {
-    let (idx, resolved) = result?;
+    let (idx, resolved, saved) = result?;
     sparse_results[idx] = Some(resolved);
+    saved_ids[idx] = saved;
   }
 
   let mut saved_resolves = vec![];
@@ -240,7 +252,10 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
         continue;
       }
       let resolved = match sparse_results[idx].as_ref() {
-        Some(Ok(resolved_id)) => Some(SavedResolvedId::from_resolved_id(resolved_id)),
+        Some(Ok(_)) => match saved_ids[idx].take() {
+          Some(saved) => Some(saved),
+          None => continue,
+        },
         Some(Err(ResolveError::NotFound(..))) => None,
         // Any other error fails the module task, so nothing is saved.
         _ => continue,

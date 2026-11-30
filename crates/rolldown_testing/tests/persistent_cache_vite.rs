@@ -8,7 +8,7 @@ use std::{
     Arc, Mutex, RwLock,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
   },
-  time::Instant,
+  time::{Duration, Instant, SystemTime},
 };
 
 use rolldown::{
@@ -68,7 +68,15 @@ impl Project {
     for (path, content) in files {
       let path = project.dir.join(path);
       std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-      std::fs::write(path, content).unwrap();
+      std::fs::write(&path, content).unwrap();
+      // A file with an `mtime` near the start of a scan makes Rolldown skip the save of the
+      // modules that depend on it.
+      std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
     }
     project
   }

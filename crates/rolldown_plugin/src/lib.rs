@@ -58,6 +58,7 @@ pub use crate::{
   types::hook_write_bundle_args::HookWriteBundleArgs,
   types::module_cache_recorder::{
     ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
+    TransformDependencyObserver,
   },
   types::module_meta_store::{ModuleMetaStore, SharedModuleMetaStore},
   types::plugin_context_resolve_options::PluginContextResolveOptions,

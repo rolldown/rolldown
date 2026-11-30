@@ -92,6 +92,12 @@ impl FileSystem for MemoryFileSystem {
   fn remove_file(&self, path: &Path) -> io::Result<()> {
     self.fs.remove_file(&path.to_string_lossy()).map_err(io::Error::other)
   }
+
+  fn modified(&self, path: &Path) -> io::Result<Option<std::time::SystemTime>> {
+    Ok(
+      self.fs.metadata(path.to_string_lossy().as_ref()).ok().and_then(|metadata| metadata.modified),
+    )
+  }
 }
 
 impl OxcResolverFileSystem for MemoryFileSystem {

@@ -35,9 +35,19 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+/**
+ * Writes with an old `mtime`. A file with an `mtime` near the start of a scan makes Rolldown skip
+ * the save of the modules that depend on it.
+ */
+function writeOld(file: string, content: string) {
+  fs.writeFileSync(file, content);
+  const old = new Date(Date.now() - 10_000);
+  fs.utimesSync(file, old, old);
+}
+
 function writeFiles(files: Record<string, string>) {
   for (const [name, content] of Object.entries(files)) {
-    fs.writeFileSync(path.join(src, name), content);
+    writeOld(path.join(src, name), content);
   }
 }
 
@@ -305,11 +315,11 @@ describe('persistent cache', () => {
     test('editing and deleting the file runs the module again', async () => {
       writeFiles(BASIC_FILES);
       const dep = path.join(root, 'dep.txt');
-      fs.writeFileSync(dep, 'one');
+      writeOld(dep, 'one');
       await buildWithDep(dep);
       expect((await buildWithDep(dep)).calls).toEqual([]);
 
-      fs.writeFileSync(dep, 'two, longer');
+      writeOld(dep, 'two, longer');
       const edited = await buildWithDep(dep);
       expect(edited.calls).toEqual(['watch-dep.transform:a.js']);
       expect(edited.output).toEqual(await cleanBuild(() => makePlugins([], dep)));
@@ -327,7 +337,7 @@ describe('persistent cache', () => {
       await buildWithDep(dep);
       expect((await buildWithDep(dep)).calls).toEqual([]);
 
-      fs.writeFileSync(dep, 'now here');
+      writeOld(dep, 'now here');
       const created = await buildWithDep(dep);
       expect(created.calls).toEqual(['watch-dep.transform:a.js']);
       expect(created.output).toEqual(await cleanBuild(() => makePlugins([], dep)));

@@ -63,7 +63,7 @@ pub struct SavedResolvedId {
   pub side_effects: Option<HookSideEffects>,
   pub is_external_without_side_effects: bool,
   pub js_meta: Option<Arc<JsModuleMeta>>,
-  /// `id` was the path of a file when the result was saved. A reuse checks that the file is
+  /// `id` was the path of a file when the import was resolved. A reuse checks that the file is
   /// still there: without it, the import resolves to another module or to none. An id that was
   /// not a file, such as one that a `load` hook makes, is not checked.
   pub is_file: bool,
@@ -105,8 +105,9 @@ impl DefFormatFrom {
 }
 
 impl SavedResolvedId {
-  pub fn from_resolved_id(resolved_id: &ResolvedId) -> Self {
-    Self {
+  /// Call it right after the resolution, so that `is_file` says whether the file existed then.
+  pub fn from_resolved_id<Fs: FileSystem>(resolved_id: &ResolvedId, fs: &Fs) -> Self {
+    let mut saved = Self {
       module_def_format: DefFormatFrom::of(resolved_id),
       id: resolved_id.id.clone(),
       attributes: resolved_id.attributes.clone(),
@@ -120,7 +121,9 @@ impl SavedResolvedId {
       is_external_without_side_effects: resolved_id.is_external_without_side_effects,
       js_meta: resolved_id.js_meta.clone(),
       is_file: false,
-    }
+    };
+    saved.is_file = saved.target_is_file(fs);
+    saved
   }
 
   /// Whether the module of this resolution is loaded from a file that exists now. An external

@@ -11,12 +11,18 @@ use rolldown_common::{
 
 pub type SharedModuleCacheRecorder = Arc<ModuleCacheRecorder>;
 
+/// Gets the state of a transform dependency when a hook registers it. Key 2 of the saved result
+/// uses this state.
+pub trait TransformDependencyObserver: Send + Sync {
+  fn registered(&self, module_id: &ArcStr, path: &str);
+}
+
 /// Collects what the hooks of one module task do, so that the persistent scan cache can save the
 /// result of the module and do the same actions again when it reuses that result.
 ///
 /// The plugin driver passes it to every `resolveId`, `resolveDynamicImport`, `load` and
 /// `transform` call of the task, including nested `this.resolve` calls.
-#[derive(Debug)]
+#[derive(derive_more::Debug)]
 pub struct ModuleCacheRecorder {
   /// The module of the task. The hooks of a nested `this.resolve` call belong to this task too,
   /// whatever importer they get.
@@ -24,6 +30,8 @@ pub struct ModuleCacheRecorder {
   not_cacheable: AtomicBool,
   not_cacheable_reason: Mutex<Option<String>>,
   effects: Mutex<RecordedEffects>,
+  #[debug(skip)]
+  dependency_observer: Option<Arc<dyn TransformDependencyObserver>>,
 }
 
 #[derive(Debug, Default)]
@@ -73,12 +81,16 @@ pub enum RecordedAction {
 }
 
 impl ModuleCacheRecorder {
-  pub fn new(module_id: ArcStr) -> Self {
+  pub fn new(
+    module_id: ArcStr,
+    dependency_observer: Option<Arc<dyn TransformDependencyObserver>>,
+  ) -> Self {
     Self {
       module_id,
       not_cacheable: AtomicBool::new(false),
       not_cacheable_reason: Mutex::new(None),
       effects: Mutex::new(RecordedEffects::default()),
+      dependency_observer,
     }
   }
 
@@ -106,6 +118,11 @@ impl ModuleCacheRecorder {
   pub fn record(&self, action: RecordedAction) {
     if !self.is_cacheable() {
       return;
+    }
+    if let (RecordedAction::TransformDependency(path), Some(observer)) =
+      (&action, &self.dependency_observer)
+    {
+      observer.registered(&self.module_id, path);
     }
     if let Ok(mut effects) = self.effects.lock() {
       effects.actions.push(action);

@@ -204,7 +204,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
       cache,
       fetch_mode.is_full(),
       tx_clone,
-      cache_session,
+      cache_session.clone(),
     )?;
     module_loader.set_scan_warnings_mode(scan_warnings_mode);
 
@@ -223,8 +223,8 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
 
     let fetch_result = module_loader.fetch_modules(fetch_mode).await;
     // The results saved by modules that finished are valid also when the scan failed.
-    if let Some(persistent_cache) = &self.persistent_cache {
-      persistent_cache.start_flush();
+    if let Some(cache_session) = &cache_session {
+      cache_session.finish(&self.fs).await;
     }
     let module_loader_output = fetch_result?;
 

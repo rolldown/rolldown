@@ -77,9 +77,12 @@ impl<Fs: FileSystem + Clone + 'static> HmrStage<'_, Fs> {
 
 /// The update does not wait for the write. The next scan or `Bundler::close` waits for it and
 /// reports a failure.
-fn flush_persistent_cache(persistent_cache: Option<&SharedPersistentScanCache>) {
-  if let Some(persistent_cache) = persistent_cache {
-    persistent_cache.start_flush();
+async fn finish_persistent_cache_scan<Fs: FileSystem + Clone + 'static>(
+  cache_session: Option<&ScanCacheSession>,
+  fs: &Fs,
+) {
+  if let Some(cache_session) = cache_session {
+    cache_session.finish(fs).await;
   }
 }
 
@@ -361,7 +364,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       // HMR is an incremental build: it does not read saved results, it only saves new ones.
       let cache_session = self.start_persistent_cache_scan(false).await;
-      let persistent_cache = self.persistent_cache.clone();
+      let fs = self.fs.clone();
       let mut module_loader = ModuleLoader::new(
         self.fs.clone(),
         Arc::clone(&self.options),
@@ -370,12 +373,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         self.cache,
         fetch_mode.is_full(),
         None,
-        cache_session,
+        cache_session.clone(),
       )?;
       module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
       let fetch_result = module_loader.fetch_modules(fetch_mode).await;
-      flush_persistent_cache(persistent_cache.as_ref());
+      finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
       let module_loader_output = match fetch_result {
         Ok(output) => {
           *scan_warnings_outcome =
@@ -773,7 +776,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       // The modules of a lazy entry are not in memory yet, so they read saved results like a
       // full scan does.
       let cache_session = self.start_persistent_cache_scan(true).await;
-      let persistent_cache = self.persistent_cache.clone();
+      let fs = self.fs.clone();
       let mut module_loader = ModuleLoader::new(
         self.fs.clone(),
         Arc::clone(&self.options),
@@ -782,13 +785,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         self.cache,
         fetch_mode.is_full(),
         None,
-        cache_session,
+        cache_session.clone(),
       )?;
       module_loader.set_retry_pending_rescans(false);
       module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
       let fetch_result = module_loader.fetch_modules(fetch_mode).await;
-      flush_persistent_cache(persistent_cache.as_ref());
+      finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
       let module_loader_output = fetch_result?;
       drop(module_loader);
 

@@ -2,6 +2,7 @@ use std::{
   fmt, io,
   path::{Path, PathBuf},
   sync::Arc,
+  time::SystemTime,
 };
 
 use oxc_resolver::{FileMetadata, FileSystem as OxcResolverFileSystem, FileSystemOs, ResolveError};
@@ -47,6 +48,18 @@ impl FileSystem for OsFileSystem {
 
   fn remove_file(&self, path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
+  }
+
+  // A path inside a Yarn PnP zip archive goes through a file, so the OS reports
+  // `NotADirectory` for it. It gives `None`, as a missing path does.
+  fn modified(&self, path: &Path) -> io::Result<Option<SystemTime>> {
+    match std::fs::metadata(path) {
+      Ok(metadata) => metadata.modified().map(Some),
+      Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+        Ok(None)
+      }
+      Err(err) => Err(err),
+    }
   }
 }
 

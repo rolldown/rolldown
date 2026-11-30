@@ -1,6 +1,6 @@
 import type { Program } from '@oxc-project/types';
 import type { InputOptions, OutputOptions } from '..';
-import type { BindingHookResolveIdExtraArgs, BindingTransformHookExtraArgs } from '../binding.cjs';
+import type { BindingHookResolveIdExtraArgs } from '../binding.cjs';
 import type { RolldownMagicString } from '../binding-magic-string';
 import type { BuiltinPlugin } from '../builtin-plugin/utils';
 import type { DefinedHookNames } from '../constants/plugin';
@@ -328,6 +328,24 @@ export interface LoadExtraOptions {
   attributes: Record<string, string>;
 }
 
+/** @inline */
+export interface TransformExtraOptions {
+  moduleType: ModuleType;
+  /**
+   * The module id without import attributes. Without
+   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   */
+  rawId: string;
+  /**
+   * The import attributes the module was imported with. `{}` means none. Without
+   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`,
+   * even when the import has attributes.
+   */
+  attributes: Record<string, string>;
+  magicString?: RolldownMagicString;
+  ast?: Program;
+}
+
 /** @inline @category Plugin APIs */
 export type ResolveIdResult = string | NullValue | false | PartialResolvedId;
 
@@ -560,22 +578,7 @@ export interface FunctionPluginHooks {
      * import attributes of the module, so read the file from `meta.rawId`.
      */
     id: string,
-    meta: BindingTransformHookExtraArgs & {
-      moduleType: ModuleType;
-      magicString?: RolldownMagicString;
-      ast?: Program;
-      /**
-       * The module id without import attributes. Without
-       * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
-       */
-      rawId: string;
-      /**
-       * The import attributes the module was imported with. `{}` means none. Without
-       * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`,
-       * even when the import has attributes.
-       */
-      attributes: Record<string, string>;
-    },
+    meta: TransformExtraOptions,
   ) => TransformResult;
 
   /**

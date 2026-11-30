@@ -1,0 +1,144 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// m.js
+function sum(a, b) {
+	return a + b;
+}
+var total, label;
+// r.js
+function read() {
+	return label + total;
+}
+function init_r() {
+	return (init_r = __esmSync((() => {
+// m.js
+total = sum(40, globalThis.__two ?? 2);
+label = "total ";
+// r.js
+globalThis.__log = ["r"];
+})))();
+}
+// main.js
+function run() {
+	return (init_r(true), read)();
+}
+
+export { run };
+//# sourceMappingURL=main.js.map
+```
+
+# Sourcemap Visualizer
+
+```
+- ../m.js
+(0:0) "export function " --> (29:0) "function "
+(0:16) "sum(" --> (29:9) "sum("
+(0:20) "a, " --> (29:13) "a, "
+(0:23) "b) " --> (29:16) "b) "
+(0:26) "{\n" --> (29:19) "{\n"
+(1:2) "return " --> (30:1) "return "
+(1:9) "a + " --> (30:8) "a + "
+(1:13) "b;\n" --> (30:12) "b;\n"
+(2:0) "}\n" --> (31:0) "}\n"
+- ../r.js
+(2:0) "export function " --> (34:0) "function "
+(2:16) "read() " --> (34:9) "read() "
+(2:23) "{\n" --> (34:16) "{\n"
+(3:2) "return " --> (35:1) "return "
+(3:9) "label + " --> (35:8) "label + "
+(3:17) "total;\n" --> (35:16) "total;\n"
+(4:0) "}\n" --> (36:0) "}\n"
+- ../m.js
+(3:13) "total = " --> (40:0) "total = "
+(3:21) "sum(" --> (40:8) "sum("
+(3:25) "40, " --> (40:12) "40, "
+(3:29) "globalThis." --> (40:16) "globalThis."
+(3:40) "__two ?? " --> (40:27) "__two ?? "
+(3:49) "2" --> (40:36) "2"
+(3:50) ");\n" --> (40:37) ");\n"
+(4:13) "label = " --> (41:0) "label = "
+(4:21) "'total ';\n" --> (41:8) "\"total \";\n"
+- ../r.js
+(5:0) "globalThis." --> (43:0) "globalThis."
+(5:11) "__log = " --> (43:11) "__log = "
+(5:19) "[" --> (43:19) "["
+(5:20) "'r'" --> (43:20) "\"r\""
+(5:23) "];\n" --> (43:23) "];\n"
+- ../main.js
+(2:0) "export function " --> (47:0) "function "
+(2:16) "run() " --> (47:9) "run() "
+(2:22) "{\n" --> (47:15) "{\n"
+(3:2) "return " --> (48:1) "return (init_r(true), "
+(3:9) "r.read(" --> (48:23) "read)("
+(3:16) ");\n" --> (48:29) ");\n"
+(4:0) "}\n" --> (49:0) "}\n"
+```
+
+# Variant: minified: [minify: true]
+
+## Assets
+
+### main.js
+
+```js
+var e=(e,t,n)=>r=>{if(n)throw n[0];if(e){var i=e;e=0;try{t=i()}catch(e){throw n=[e],e}finally{e=void 0}}else if(r&&e===0)throw TypeError(`A deferred module is evaluating`);return t};function t(e,t){return e+t}var n,r;function i(){return r+n}function a(){return(a=e((()=>{n=t(40,globalThis.__two??2),r=`total `,globalThis.__log=[`r`]})))()}function o(){return(a(!0),i)()}export{o as run};
+//# sourceMappingURL=main.js.map
+```
+
+## Sourcemap Visualizer
+
+```
+- ../m.js
+(0:0) "export function " --> (0:182) "function "
+(0:16) "sum(" --> (0:191) "t("
+(0:20) "a, " --> (0:193) "e,"
+(0:23) "b) " --> (0:195) "t)"
+(0:26) "{\n" --> (0:197) "{"
+(1:2) "return " --> (0:198) "return "
+(1:9) "a + " --> (0:205) "e+"
+(1:13) "b;\n" --> (0:207) "t"
+(2:0) "}\n" --> (0:208) "}"
+- ../r.js
+(2:0) "export function " --> (0:217) "function "
+(2:16) "read() " --> (0:226) "i()"
+(2:23) "{\n" --> (0:229) "{"
+(3:2) "return " --> (0:230) "return "
+(3:9) "label + " --> (0:237) "r+"
+(3:17) "total;\n" --> (0:239) "n"
+(4:0) "}\n" --> (0:240) "}"
+- ../m.js
+(3:13) "total = " --> (0:271) "n="
+(3:21) "sum(" --> (0:273) "t("
+(3:25) "40, " --> (0:275) "40,"
+(3:29) "globalThis." --> (0:278) "globalThis."
+(3:40) "__two ?? " --> (0:289) "__two??"
+(3:49) "2" --> (0:296) "2"
+(3:50) ");\n" --> (0:297) "),"
+(4:13) "label = " --> (0:299) "r="
+(4:21) "'total ';\n" --> (0:301) "`total `,"
+- ../r.js
+(5:0) "globalThis." --> (0:310) "globalThis."
+(5:11) "__log = " --> (0:321) "__log="
+(5:19) "[" --> (0:327) "["
+(5:20) "'r'" --> (0:328) "`r`"
+(5:23) "];\n" --> (0:331) "]"
+- ../main.js
+(2:0) "export function " --> (0:339) "function "
+(2:16) "run() " --> (0:348) "o()"
+(2:22) "{\n" --> (0:351) "{"
+(3:2) "return " --> (0:352) "return("
+(3:2) "return " --> (0:359) "a("
+(3:2) "return " --> (0:361) "!0"
+(3:2) "return " --> (0:363) "),"
+(3:9) "r.read(" --> (0:365) "i)"
+(3:9) "r.read(" --> (0:367) "("
+(3:16) ");\n" --> (0:368) ")"
+(4:0) "}\n" --> (0:369) "}"
+```

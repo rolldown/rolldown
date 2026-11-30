@@ -1,7 +1,4 @@
 import type { BindingChunkingContext } from '../binding.cjs';
-import type { LogHandler } from '../log/log-handler';
-import { LOG_LEVEL_WARN } from '../log/logging';
-import { logModuleSideEffectsWriteAfterBuildEnd } from '../log/logs';
 import type { PluginContextData } from '../plugin/plugin-context-data';
 import { shouldEagerlyFreeOutputs } from '../utils/threadless-free';
 import {
@@ -30,7 +27,6 @@ export class ChunkingContextImpl {
   constructor(
     context: BindingChunkingContext,
     private pluginContextData: PluginContextData,
-    private onLog: LogHandler,
   ) {
     this.state = { binding: context, moduleInfoCache: new Map() };
   }
@@ -54,10 +50,6 @@ export class ChunkingContextImpl {
     this.state.binding = context;
   }
 
-  private warnWriteAfterBuildEnd = (moduleId: string): void => {
-    this.onLog(LOG_LEVEL_WARN, logModuleSideEffectsWriteAfterBuildEnd(moduleId));
-  };
-
   clearModuleInfoCache(): void {
     this.state.moduleInfoCache = undefined;
   }
@@ -80,6 +72,8 @@ export class ChunkingContextImpl {
     const bindingInfo = this.binding().getModuleInfo(moduleId);
     if (bindingInfo) {
       const option = this.pluginContextData.getModuleOption(moduleId);
+      const warnWriteAfterBuildEnd = (id: string) =>
+        this.pluginContextData.warnWriteAfterBuildEnd(id);
       // Each call mints a box holding the module's full source; a threadless
       // WASI host may never run GC finalizers, so hand out a snapshot and
       // release the box.
@@ -89,14 +83,14 @@ export class ChunkingContextImpl {
             option,
             this.moduleSideEffectsAccess,
             this.pluginContextData.moduleSideEffectsOption,
-            this.warnWriteAfterBuildEnd,
+            warnWriteAfterBuildEnd,
           )
         : transformModuleInfo(
             bindingInfo,
             option,
             this.moduleSideEffectsAccess,
             this.pluginContextData.moduleSideEffectsOption,
-            this.warnWriteAfterBuildEnd,
+            warnWriteAfterBuildEnd,
           );
       this.state.moduleInfoCache?.set(moduleId, info);
       return info;

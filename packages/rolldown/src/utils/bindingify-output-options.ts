@@ -406,7 +406,7 @@ function bindingifyCodeSplitting(
         chunkingContext.useBindingContext(bindingContext);
         return chunkingContext;
       }
-      return (chunkingContext = new ChunkingContextImpl(bindingContext, pluginContextData, onLog));
+      return (chunkingContext = new ChunkingContextImpl(bindingContext, pluginContextData));
     };
     advancedChunksResult = {
       ...restOptions,

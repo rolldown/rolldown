@@ -83,7 +83,7 @@ if (!__wasmResponse.ok) {
 const __wasmFile = await __wasmResponse.arrayBuffer()
 
 const __wasmMemory = new WebAssembly.Memory({
-  initial: 1027,
+  initial: 1040,
   maximum: 65536,
 })
 let __emnapiContext
@@ -1452,6 +1452,7 @@ export const moduleRunnerTransform = __napiModule.exports.moduleRunnerTransform
 export const moduleRunnerTransformSync = __napiModule.exports.moduleRunnerTransformSync
 export const transform = __napiModule.exports.transform
 export const transformSync = __napiModule.exports.transformSync
+export const Watcher = __napiModule.exports.Watcher
 export const BindingBundleEndEventData = __napiModule.exports.BindingBundleEndEventData
 export const BindingBundleErrorEventData = __napiModule.exports.BindingBundleErrorEventData
 export const BindingBundler = __napiModule.exports.BindingBundler
@@ -1505,4 +1506,3 @@ export const shutdownAsyncRuntime = __napiModule.exports.shutdownAsyncRuntime
 export const startAsyncRuntime = __napiModule.exports.startAsyncRuntime
 export const unregisterCurrentThreadTaskHost = __napiModule.exports.unregisterCurrentThreadTaskHost
 export const unregisterTimerHost = __napiModule.exports.unregisterTimerHost
-export const Watcher = __napiModule.exports.Watcher

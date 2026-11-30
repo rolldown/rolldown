@@ -5,7 +5,6 @@ import type {
   BindingHookLoadOutput,
   BindingHookResolveIdOutput,
   BindingHookTransformOutput,
-  BindingMagicString,
   BindingPluginOptions,
   BindingTransformPluginContext,
 } from '../binding.cjs';
@@ -372,10 +371,9 @@ function bindingifyTransformResult(
     // generated map in addition to an own map would apply the edits of this step two times.
     if (ret.map === undefined) {
       // The map generated from the MagicString takes the place of `ret.map`.
-      // Rust returns it here unless `experimental.nativeMagicString` and
-      // sourcemaps are both enabled. Then it is generated natively and the
-      // Rust side already knows about it.
-      map = ctx.sendMagicString(magicString as unknown as BindingMagicString) ?? undefined;
+      // Rust returns it here unless sourcemaps are both enabled.
+      // Then it is generated natively and the Rust side already knows about it.
+      map = ctx.sendMagicString(magicString) ?? undefined;
     }
   }
 
@@ -386,6 +384,7 @@ function bindingifyTransformResult(
       bindingifySourcemap(prepareTransformHookSourcemap(map)) ??
       (ret.map === null ? null : undefined),
     moduleSideEffects: ret.moduleSideEffects ?? undefined,
+    declaredModuleSize: ret.declaredModuleSize,
     moduleType: ret.moduleType,
   };
 }
@@ -457,6 +456,7 @@ function bindingifyLoadResult(
     map: bindingifySourcemap(map),
     moduleType: ret.moduleType,
     moduleSideEffects: ret.moduleSideEffects ?? undefined,
+    declaredModuleSize: ret.declaredModuleSize,
   };
 }
 
@@ -490,6 +490,8 @@ export function bindingifyModuleParsed(
   return bindingifyHook(args.plugin.moduleParsed, ({ handler }) => ({
     plugin: (ctx, moduleInfo) => {
       const pluginContext = createPluginContext(args, ctx);
+      const warnWriteAfterBuildEnd = (moduleId: string) =>
+        args.pluginContextData.warnWriteAfterBuildEnd(moduleId, pluginContext.pluginName);
       return runWithRelease(
         () => {
           // The module-info box retains the module's full source, the largest
@@ -508,14 +510,14 @@ export function bindingifyModuleParsed(
                       pluginContext.moduleSideEffectsAccess,
                     ),
                     args.pluginContextData.moduleSideEffectsOption,
-                    pluginContext.warnWriteAfterBuildEnd,
+                    warnWriteAfterBuildEnd,
                   )
                 : transformModuleInfo(
                     moduleInfo,
                     moduleOption,
                     pluginContext.moduleSideEffectsAccess,
                     args.pluginContextData.moduleSideEffectsOption,
-                    pluginContext.warnWriteAfterBuildEnd,
+                    warnWriteAfterBuildEnd,
                   ),
             ),
           );

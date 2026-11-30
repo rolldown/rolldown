@@ -51,6 +51,7 @@ pub mod binding_dev_options;
 pub mod binding_watcher_bundler;
 pub mod classic_bundler;
 mod generated;
+pub mod memory_reclaim;
 pub mod native_memory;
 pub mod options;
 pub mod transform;
@@ -78,6 +79,8 @@ pub fn start_async_runtime() {}
 fn init() {
   // Pin the runtime-config snapshot at load; see `resolved_runtime_config`.
   crate::async_runtime::resolved_runtime_config();
+  #[cfg(not(target_family = "wasm"))]
+  crate::memory_reclaim::init();
 
   // The published binding is stripped; its debug info ships separately.
   // See internal-docs/panic-symbolication/implementation.md

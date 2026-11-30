@@ -1,4 +1,4 @@
-import type { BindingModules, BindingOutputChunk, ExternalMemoryStatus } from '../binding.cjs';
+import type { BindingModules, BindingOutputChunk } from '../binding.cjs';
 import { lazyProp } from '../decorators/lazy';
 import { type BindingCell, shouldEagerlyFreeOutputs } from '../utils/threadless-free';
 import { transformChunkModules } from '../utils/transform-rendered-chunk';
@@ -10,7 +10,7 @@ export class OutputChunkImpl extends PlainObjectLike implements OutputChunk {
   readonly type = 'chunk' as const;
 
   // The `BindingRenderedModule` boxes behind the materialized `modules` map,
-  // kept so `__rolldown_external_memory_handle__(true)` can release them after
+  // kept so `releaseBindings()` can release them after
   // snapshotting their data (see `snapshotModules`). A cell, so the `modules`
   // getter can fill it on a frozen chunk.
   private readonly bindingModules: BindingCell<BindingModules>;
@@ -37,6 +37,11 @@ export class OutputChunkImpl extends PlainObjectLike implements OutputChunk {
   @lazyProp
   get fileName(): string {
     return this.binding().getFileName();
+  }
+
+  @lazyProp
+  get immutable(): boolean {
+    return this.binding().getImmutable();
   }
 
   @lazyProp
@@ -105,20 +110,6 @@ export class OutputChunkImpl extends PlainObjectLike implements OutputChunk {
   get map(): SourceMap | null {
     const mapString = this.binding().getMap();
     return mapString ? transformToRollupSourceMap(mapString) : null;
-  }
-
-  __rolldown_external_memory_handle__(keepDataAlive?: boolean): ExternalMemoryStatus {
-    if (keepDataAlive) {
-      this.evaluateAllLazyFields();
-      // Threadless WASI only; elsewhere GC finalizers reclaim the module boxes.
-      if (shouldEagerlyFreeOutputs()) {
-        this.snapshotModules();
-      }
-    }
-    if (this.bindingChunk === undefined) {
-      return { freed: false, reason: 'Memory has already been freed' };
-    }
-    return this.bindingChunk.dropInner();
   }
 
   /** @internal Cache every field, then drop the binding wrapper. */

@@ -1,4 +1,4 @@
-import type { BindingOutputAsset, ExternalMemoryStatus } from '../binding.cjs';
+import type { BindingOutputAsset } from '../binding.cjs';
 import { lazyProp } from '../decorators/lazy';
 import type { AssetSource } from '../utils/asset-source';
 import { transformAssetSource } from '../utils/asset-source';
@@ -32,6 +32,11 @@ export class OutputAssetImpl extends PlainObjectLike implements OutputAsset {
   }
 
   @lazyProp
+  get immutable(): boolean {
+    return this.binding().getImmutable();
+  }
+
+  @lazyProp
   get originalFileName(): string | null {
     return this.binding().getOriginalFileName() || null;
   }
@@ -54,16 +59,6 @@ export class OutputAssetImpl extends PlainObjectLike implements OutputAsset {
   @lazyProp
   get source(): AssetSource {
     return transformAssetSource(this.binding().getSource());
-  }
-
-  __rolldown_external_memory_handle__(keepDataAlive?: boolean): ExternalMemoryStatus {
-    if (keepDataAlive) {
-      this.evaluateAllLazyFields();
-    }
-    if (this.bindingAsset === undefined) {
-      return { freed: false, reason: 'Memory has already been freed' };
-    }
-    return this.bindingAsset.dropInner();
   }
 
   /** @internal Cache every field, then drop the binding wrapper. */

@@ -300,7 +300,6 @@ const WatcherOptionsSchema = v.strictObject({
   exclude: v.optional(v.union([StringOrRegExpSchema, v.array(StringOrRegExpSchema)])),
   include: v.optional(v.union([StringOrRegExpSchema, v.array(StringOrRegExpSchema)])),
   watcher: v.optional(WatcherFileWatcherOptionsSchema),
-  notify: v.optional(WatcherFileWatcherOptionsSchema),
   skipWrite: v.pipe(v.optional(v.boolean()), v.description('Skip the bundle.write() step')),
   buildDelay: v.pipe(v.optional(v.number()), v.description('Throttle watch rebuilds')),
   clearScreen: v.pipe(
@@ -717,7 +716,6 @@ const InputOptionsSchema = v.strictObject({
       ),
       onDemandWrapping: v.optional(v.boolean()),
       incrementalBuild: v.optional(v.boolean()),
-      nativeMagicString: v.optional(v.boolean()),
       chunkOptimization: v.optional(
         v.union([
           v.boolean(),
@@ -729,6 +727,7 @@ const InputOptionsSchema = v.strictObject({
       ),
       lazyBarrel: v.optional(v.boolean()),
       importAttributes: v.optional(v.boolean()),
+      importDefer: v.optional(v.boolean()),
     }),
   ),
   transform: v.optional(TransformOptionsSchema),

@@ -283,9 +283,7 @@ fn init_is_noop(meta: &LinkingMetadata, ast: Option<&EcmaAst>, keep_names: bool)
 /// the actual closure contents.
 fn contributes_no_closure_body(stmt: &Statement, keep_names: bool) -> bool {
   match stmt {
-    // With `keepNames`, a function declaration gets a `__name(fn, "...")` assignment inserted
-    // into the wrapper closure to preserve `fn.name` (see `insert_keep_name_statements`), so the
-    // init is no longer a no-op.
+    // Name restoration can put a call inside a carried module's wrapper.
     Statement::FunctionDeclaration(_) => !keep_names,
     Statement::ExportDeclaration(export) => match &export.declaration {
       Declaration::FunctionDeclaration(_) => !keep_names,
@@ -324,7 +322,7 @@ fn transitive_esm_init_targets(
     }
     for &rec_idx in &stmt_info.import_records {
       let rec = &module.import_records[rec_idx];
-      if rec.kind != ImportKind::Import {
+      if rec.kind != ImportKind::Import || rec.is_defer_phase() {
         continue;
       }
       if ctx.order_state.is_consumer_local_reexport_record(module.idx, rec_idx) {
@@ -557,6 +555,9 @@ fn collect_legacy_esm_init_targets(
       targets.push(WrappedEsmInitTarget::Module(importee.idx));
     } else {
       for rec in importee.import_records.iter().rev() {
+        if rec.is_defer_phase() {
+          continue;
+        }
         if let Some(sub_importee_idx) = rec.resolved_module {
           stack.push(sub_importee_idx);
         }

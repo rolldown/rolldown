@@ -140,6 +140,24 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
       }
       self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
+      // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
+      // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
+      // uses the saved result. See `EcmaView::import_defer_scan`.
+      if !self.deferred_namespace_symbol_ids.is_empty() {
+        let deferred_flags = analyzer
+          .with_deferred_namespaces(&self.deferred_namespace_symbol_ids)
+          .analyze_stmt(stmt)
+          .tree_shaking_flags();
+        if deferred_flags != self.current_stmt_info.eval_flags {
+          let stmt_idx = self.current_stmt_idx;
+          self
+            .result
+            .import_defer_scan
+            .get_or_insert_default()
+            .eval_flags
+            .push((stmt_idx, deferred_flags));
+        }
+      }
 
       #[cfg(debug_assertions)]
       {
@@ -198,6 +216,17 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
     }
     self.result.directive_range = program.directives.iter().map(GetSpan::span).collect();
+    // A reference that is still here was visited before its binding was declared, e.g. in a
+    // closure above `const mod = await import('mod')`, so its usage is unknown.
+    let info = &mut self.dynamic_import_usage_info;
+    for reference_id in info.dynamic_import_binding_reference_id.drain() {
+      let symbol_id = self.result.symbol_ref_db.scoping().get_reference(reference_id).symbol_id();
+      if let Some(rec_idx) =
+        symbol_id.and_then(|id| info.dynamic_import_binding_to_import_record_idx.get(&id))
+      {
+        info.dynamic_import_exports_usage.insert(*rec_idx, DynamicImportExportsUsage::Complete);
+      }
+    }
     self.result.dynamic_import_rec_exports_usage =
       std::mem::take(&mut self.dynamic_import_usage_info.dynamic_import_exports_usage);
     if self.result.ecma_view_meta.contains(EcmaViewMeta::Eval) {
@@ -288,6 +317,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           meta.set(ImportRecordMeta::IsTopLevel, self.is_root_scope());
           meta.set(ImportRecordMeta::IsUnspannedImport, expr.source.span().is_empty());
           meta.set(ImportRecordMeta::InTryCatchBlock, self.in_side_try_catch_block());
+          // The pre-processor keeps the phase only when `experimental.importDefer` is on.
+          meta
+            .set(ImportRecordMeta::DeferPhase, matches!(expr.phase, Some(ast::ImportPhase::Defer)));
           meta
         },
         Some(expr.node_id()),
@@ -301,9 +333,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     } else {
       // No import record - either @vite-ignore or non-static dynamic import
       self.current_stmt_info.meta.insert(StmtInfoMeta::NonStaticDynamicImport);
-      // Its options still reach the output, where a legacy `assert` key becomes `with`.
-      if let Some(span) = expr.options.as_ref().and_then(assert_key_span) {
-        self.warn_deprecated_import_assertion(span);
+      if let Some(Expression::ObjectExpression(options)) = &expr.options
+        && last_import_option(options, "with").is_none()
+        && let Some(assertion) = last_import_option(options, "assert")
+      {
+        self.warn_deprecated_import_assertion(assertion.key.span());
       }
     }
     walk_js::walk_import_expression(self, expr);
@@ -331,6 +365,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               .and_then(|(span, name)| Some((span, name.as_str()?)))
             {
               // `exports.test = ...`
+              if id.span.source_text(self.immutable_ctx.source) == "exports"
+                && let Some(name) = self.literal_cjs_export(node)
+              {
+                self.result.cjs_literal_export_names.insert(name);
+              }
               let exported_symbol =
                 self.result.symbol_ref_db.create_facade_root_symbol_ref(export_name);
 
@@ -355,13 +394,20 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           }
         }
         // `module.exports.test` is also considered as commonjs keyword
-        Expression::StaticMemberExpression(member_expr) => {
-          if let Expression::Identifier(ref id) = member_expr.object {
+        Expression::StaticMemberExpression(module_exports) => {
+          if let Expression::Identifier(ref id) = module_exports.object {
             if id.name == "module"
-              && member_expr.property.name == "exports"
+              && module_exports.property.name == "exports"
               && self.is_global_identifier_reference(id)
             {
               self.cjs_module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
+              if id.span.source_text(self.immutable_ctx.source) == "module"
+                && module_exports.span.start == id.span.start
+                && module_exports.property.span.source_text(self.immutable_ctx.source) == "exports"
+                && let Some(name) = self.literal_cjs_export(node)
+              {
+                self.result.cjs_literal_export_names.insert(name);
+              }
             }
           }
         }
@@ -954,20 +1000,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       );
       return ImportAttributes::default();
     };
-    let Some((keyword, with)) = options.properties.iter().find_map(|property| {
-      let ast::ObjectPropertyKind::ObjectProperty(property) = property else { return None };
-      let name = property.key.static_name().filter(|_| !property.computed)?;
-      (name == "with" || name == "assert").then_some((name, property))
-    }) else {
+    let attributes = last_import_option(options, "with").or_else(|| {
+      let assertion = last_import_option(options, "assert")?;
+      self.warn_deprecated_import_assertion(assertion.key.span());
+      Some(assertion)
+    });
+    let Some(attributes) = attributes else {
       return ImportAttributes::default();
     };
-    if keyword == "assert" {
-      self.warn_deprecated_import_assertion(with.key.span());
-    }
-    let Expression::ObjectExpression(with) = &with.value else {
+    let Expression::ObjectExpression(with) = &attributes.value else {
       self.warn_invalid_import_attribute(
         InvalidImportAttributeKind::DynamicImportOptions,
-        with.value.span(),
+        attributes.value.span(),
       );
       return ImportAttributes::default();
     };
@@ -978,8 +1022,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           // Lone surrogates become U+FFFD, like in a static `with` clause.
           Expression::StringLiteral(value) => property
             .key
-            .static_name()
-            .filter(|_| !property.computed)
+            .literal_name()
             .map(|key| (CompactStr::from(to_usv_str(key.as_js_str())), to_usv_str(value.value))),
           _ => None,
         },
@@ -1023,13 +1066,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 }
 
-/// The span of a legacy `assert` key in the options of `import()`.
-fn assert_key_span(options: &Expression) -> Option<Span> {
-  let Expression::ObjectExpression(options) = options else { return None };
-  options.properties.iter().find_map(|property| {
-    let ast::ObjectPropertyKind::ObjectProperty(property) = property else { return None };
-    (!property.computed && property.key.static_name()? == "assert").then(|| property.key.span())
-  })
+fn last_import_option<'a, 'ast>(
+  options: &'a ast::ObjectExpression<'ast>,
+  name: &str,
+) -> Option<&'a ast::ObjectProperty<'ast>> {
+  options
+    .properties
+    .iter()
+    .rev()
+    .filter_map(ast::ObjectPropertyKind::as_property)
+    .find(|property| property.key.is_specific_static_name(name))
 }
 
 fn is_function_or_class(kind: AstKind) -> bool {

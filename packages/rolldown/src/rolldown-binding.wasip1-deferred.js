@@ -12,10 +12,10 @@ import {
 import { Buffer } from 'buffer'
 
 export const WASM_MEMORY = Object.freeze({
-  initialPages: 1027,
+  initialPages: 1040,
   maximumPages: 65536,
   pageBytes: 65536,
-  initialBytes: 1027 * 65536,
+  initialBytes: 1040 * 65536,
   maximumBytes: 65536 * 65536,
 })
 

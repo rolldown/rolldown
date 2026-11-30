@@ -17,6 +17,7 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   fs: Fs,
   sourcemap_chain: &mut Vec<SourcemapChainElement>,
   side_effects: &mut Option<HookSideEffects>,
+  declared_module_size: &mut Option<usize>,
   options: &NormalizedBundlerOptions,
   asserted_module_type: Option<&ModuleType>,
   is_read_from_disk: &mut bool,
@@ -40,6 +41,9 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
         if let Some(v) = load_hook_output.side_effects {
           plugin_driver.set_hook_side_effects(&resolved_id.id, *side_effects, v);
           *side_effects = Some(v);
+        }
+        if let Some(v) = load_hook_output.declared_module_size {
+          *declared_module_size = Some(v);
         }
         (Some(load_hook_output.code.to_string()), load_hook_output.module_type)
       })
@@ -77,8 +81,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
             StrOrBytes::Str({
               #[cfg(not(target_family = "wasm"))]
               {
-                let raw_id = raw_id.to_owned();
-                spawn_blocking(move || fs.read_to_string(Path::new(&raw_id))).await??
+                let id = resolved_id.id.clone();
+                spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??
               }
               #[cfg(target_family = "wasm")]
               {
@@ -97,8 +101,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
                   if cfg!(target_family = "wasm") {
                     fs.read(Path::new(raw_id))?
                   } else {
-                    let raw_id = raw_id.to_owned();
-                    spawn_blocking(move || fs.read(Path::new(&raw_id))).await??
+                    let id = resolved_id.id.clone();
+                    spawn_blocking(move || fs.read(Path::new(id.raw_id()))).await??
                   }
                 }
               }
@@ -130,8 +134,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
               } else {
                 #[cfg(not(target_family = "wasm"))]
                 {
-                  let raw_id = raw_id.to_owned();
-                  spawn_blocking(move || fs.read_to_string(Path::new(&raw_id))).await??
+                  let id = resolved_id.id.clone();
+                  spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??
                 }
                 #[cfg(target_family = "wasm")]
                 {

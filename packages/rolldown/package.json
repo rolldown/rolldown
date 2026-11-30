@@ -1,6 +1,6 @@
 {
   "name": "rolldown",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Fast JavaScript/TypeScript bundler in Rust with Rollup-compatible API.",
   "keywords": [
     "bundler",
@@ -182,7 +182,7 @@
     "wasm": {
       "asyncRuntime": true,
       "initialMemory": 16384,
-      "threadlessInitialMemory": 1027,
+      "threadlessInitialMemory": 1040,
       "maximumMemory": 65536,
       "browser": {
         "fs": true,

@@ -1,5 +1,4 @@
 import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
-import { isSingleThread } from '@tests/runtime-flavor';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,10 +6,15 @@ import vm from 'node:vm';
 import type { InputOptions, OutputOptions, Plugin } from 'rolldown';
 import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev } from 'rolldown/experimental';
+import { parseSync } from 'rolldown/utils';
 import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { isWasiTest } from 'rolldown-tests/utils';
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
-import { expect, test } from 'vitest';
+import { isSingleThread } from '@tests/runtime-flavor';
+import { expect, test as vitestTest } from 'vitest';
+
+// `dev()` needs MultiThread (`devSupported`).
+const test = vitestTest.skipIf(isSingleThread);
 
 const TEST_TIMEOUT = 60_000;
 
@@ -55,8 +59,7 @@ function runInRuntime(code: string, runtime: DevRuntimeModule.DevRuntime): void 
 // must therefore be rejected rather than read from disk. This pins the
 // error-path behavior so the gate in `compile_lazy_entry`
 // (crates/rolldown/src/hmr/hmr_stage.rs) can't silently regress.
-// `dev()` needs MultiThread (`devSupported`).
-test.skipIf(isSingleThread)(
+test(
   'compileEntry rejects an unknown module id instead of bundling it',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -100,8 +103,7 @@ test.skipIf(isSingleThread)(
 // not be re-shipped to a registered client (whose session froze the top-level-evaluated
 // map at hello). An unregistered client has no session and must still receive the
 // full closure.
-// `dev()` needs MultiThread (`devSupported`).
-test.skipIf(isSingleThread)(
+test(
   'lazy chunk omits factories for modules the entry chunk evaluated at top level',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -159,7 +161,7 @@ test.skipIf(isSingleThread)(
   },
 );
 
-test.skipIf(isSingleThread)(
+test(
   'lazy chunk includes a factory for an initially unloaded barrel',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -281,7 +283,7 @@ function inlineSourceMap(code: string) {
 // the same way a module rendered into a chunk does — otherwise every position in
 // a lazily compiled module is off by whatever the transforms shifted, which is
 // every stack frame and every devtools jump inside it.
-test.skipIf(isSingleThread)(
+test(
   'lazy chunk sourcemap maps through the plugin sourcemap chain',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -321,7 +323,7 @@ test.skipIf(isSingleThread)(
   },
 );
 
-test.skipIf(isSingleThread)(
+test(
   'lazy proxy modules skip user plugin hooks',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -391,7 +393,7 @@ test.skipIf(isSingleThread)(
 // A virtual module behind a lazy proxy must stay loadable: re-resolving the proxy id
 // (`\0virtual:lazy-me?rolldown-lazy=1`) is claimed by the lazy compilation plugin itself
 // and never reaches user `resolveId` hooks, which only recognize the bare id.
-test.skipIf(isSingleThread)(
+test(
   'lazy proxy ids resolve without reaching user resolveId hooks',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -469,7 +471,7 @@ test.skipIf(isSingleThread)(
 // The fetched proxy imports the real module by its resolved id. The lazy compilation plugin
 // resolves that import with the `resolveId` call that the proxy replaced, so this call creates the
 // real module with its `meta` and `moduleSideEffects`, as without lazy compilation.
-test.skipIf(isSingleThread).for([
+test.for([
   { name: 'in the build of the first resolution', fullBuildBeforeFetch: false },
   { name: 'after a full build', fullBuildBeforeFetch: true },
 ])(
@@ -534,7 +536,7 @@ test.skipIf(isSingleThread).for([
 );
 
 // Each build stores the call again, so the fetch runs the call of the latest build.
-test.skipIf(isSingleThread)(
+test(
   'the real module of a fetched lazy proxy starts with the options of the latest replaced call',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -591,7 +593,7 @@ test.skipIf(isSingleThread)(
 
 // The plugin resolves only `virtual:lazy-me`, not the `\0virtual:lazy-me` id that the fetched
 // proxy imports.
-test.skipIf(isSingleThread)(
+test(
   'a fetched lazy proxy loads a virtual module whose plugin resolves only the bare id',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -640,7 +642,7 @@ test.skipIf(isSingleThread)(
 // With `sourcemap: true` the chunk gets a `sourceMappingURL`, so the map it names
 // has to be reachable: a lazy chunk is not written to disk, which leaves the
 // return value as the only way for the consumer to serve it.
-test.skipIf(isSingleThread)(
+test(
   'lazy chunk returns the sourcemap its sourceMappingURL names',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -687,7 +689,7 @@ test.skipIf(isSingleThread)(
 // object, and the consumer sees `undefined`. The snapshot fixture
 // (crates/rolldown/tests/rolldown/topics/hmr/export_star_as) pins the HMR patch; this
 // pins the lazy chunk, which reaches the same finalizer by a different route.
-test.skipIf(isSingleThread)(
+test(
   'a lazy chunk keeps the export name of `export * as ns from`',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -738,7 +740,7 @@ test.skipIf(isSingleThread)(
 // ask the registry for it instead, which yields `{}`; and when the same module also
 // imported that external, the two paths emitted one binding name twice, the inner
 // `var` shadowing the real import.
-test.skipIf(isSingleThread)(
+test(
   'a lazy chunk imports externals it re-exports instead of asking the registry',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -786,14 +788,93 @@ test.skipIf(isSingleThread)(
       'reexport-external-client',
     );
 
-    const bindings = [...chunk.code.matchAll(/import \* as (\w+) from "external-dep"/g)].map(
-      (match) => match[1],
-    );
+    const bindings = externalBindings(chunk.code);
     expect(bindings).toHaveLength(1);
     // the registry never holds an external, so nothing may look it up there
     expect(chunk.code).not.toMatch(/loadExports\("external-dep"\)/);
     // and the one binding is declared once, so the import is not shadowed
-    expect(chunk.code).not.toMatch(new RegExp(`var\\s+${bindings[0]}\\b`));
+    expect(chunk.code).not.toMatch(new RegExp(`var\\s+${escapeRegExp(bindings[0])}\\b`));
+  },
+);
+
+function externalBindings(code: string): string[] {
+  return [...code.matchAll(/import \* as ([\w$]+) from "external-dep"/g)].map((match) => match[1]);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&');
+}
+
+function semanticErrors(filename: string, code: string) {
+  return parseSync(filename, code, { sourceType: 'module', showSemanticErrors: true }).errors;
+}
+
+// The same factory code goes into every payload that carries the module. So the name of an
+// external's `import * as` binding, which sits at the payload top level, holds the importer's
+// id, not the module's place in the payload. Two importers of one external then never declare
+// the same name, in whatever payload their factories meet.
+test(
+  'a lazy chunk gives each importer of an external its own top-level binding',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    // `semanticErrors` must report a duplicate import binding, or the checks below prove nothing
+    expect(
+      semanticErrors('self-check.js', `import * as a from 'x';\nimport * as a from 'y';\n`),
+    ).not.toHaveLength(0);
+
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-external-names-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'main.js'),
+      `import('./a.js');\nimport('./b.js');\nimport('./c.js');\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'a.js'),
+      `import { helper } from 'external-dep';\nexport const a = helper;\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'b.js'),
+      `import { helper } from 'external-dep';\nexport const b = helper;\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'c.js'),
+      `export { a } from './a.js';\nexport { b } from './b.js';\n`,
+    );
+
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        external: ['external-dep'],
+        experimental: { devMode: { lazy: true } },
+      },
+      { dir: path.join(dir, 'dist') },
+      {},
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+
+    // one client per route, so each payload carries its whole route
+    const compile = (name: string, clientId: string) =>
+      engine.compileEntry(`${path.join(dir, name)}?rolldown-lazy=1`, clientId);
+    const chunkA = await compile('a.js', 'external-names-x');
+    const chunkB = await compile('b.js', 'external-names-y');
+    const chunkC = await compile('c.js', 'external-names-z');
+
+    // a.js and b.js both sit first in their own payloads, and still get different names
+    const [bindingA] = externalBindings(chunkA.code);
+    const [bindingB] = externalBindings(chunkB.code);
+    expect(bindingA).not.toBe(bindingB);
+    // c.js's payload carries a.js and b.js again, with the same names
+    expect(externalBindings(chunkC.code).sort()).toEqual([bindingA, bindingB].sort());
+    expect(semanticErrors('c.js', chunkC.code)).toEqual([]);
   },
 );
 
@@ -802,7 +883,7 @@ test.skipIf(isSingleThread)(
 // register `{ exports: {} }`, matching what a normal build gives such a module. Registering a
 // bare `{}` reads back as `undefined`, and every consumer of it then breaks — `__toCommonJS`
 // throws "Cannot convert undefined or null to object".
-test.skipIf(isSingleThread)(
+test(
   'a module without exports still registers an empty exports object',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -867,11 +948,11 @@ test.skipIf(isSingleThread)(
   },
 );
 
-// A plugin that emits a chunk from `buildStart` emits it again on every rebuild, including
-// the partial one that follows a lazy compile. The emitted module is unchanged, so that scan
-// never loads it, and its module info has to come from the previous build instead (#11318).
-test.skipIf(isSingleThread)(
-  'a chunk emitted in buildStart survives the rebuild after a lazy compile',
+// A plugin that emits a chunk from `buildStart` emits it again on every rebuild, including a
+// partial one after a lazy compile. The emitted module is unchanged, so that scan never loads
+// it, and its module info has to come from the previous build instead (#11318).
+test(
+  'a chunk emitted in buildStart survives a rebuild after a lazy compile',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const uniqueId = crypto.randomUUID().slice(0, 8);
@@ -925,10 +1006,154 @@ test.skipIf(isSingleThread)(
     );
     expect(chunk.code).toMatch(/registerFactory\("[^"]*dep\.js"/);
 
-    // The lazy compile queues a rebuild that runs `buildStart` again.
-    await engine.ensureCurrentBuildFinish();
-    expect(outputFileNames.length).toBeGreaterThanOrEqual(2);
+    // The coordinator handles messages in order, so after this reply it watches `dep.js`.
+    await engine.getBundleState();
+    // An edit of `dep.js` runs a partial rebuild, which runs `buildStart` again. The watcher can
+    // miss an event, so each poll edits the file again.
+    let edits = 0;
+    await expect
+      .poll(
+        async () => {
+          fs.writeFileSync(path.join(dir, 'dep.js'), `export const value = ${++edits + 1};\n`);
+          await engine.ensureLatestBuildOutput();
+          return outputFileNames.length;
+        },
+        { timeout: 20_000, interval: 500 },
+      )
+      .toBeGreaterThanOrEqual(2);
     expect(outputFileNames.at(-1)).toContain('emitted.js');
+  },
+);
+
+// rolldown#11489: a lazy compile merges its route into the server's graph and starts no build.
+// No page loads a lazy route from the build output, because every lazy `import()` calls
+// `requestLazy`. So the build output stays current, and N compiles leave one build.
+test('lazy compiles start no build', { timeout: TEST_TIMEOUT }, async ({ onTestFinished }) => {
+  const uniqueId = crypto.randomUUID().slice(0, 8);
+  const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-no-build-${uniqueId}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const routes = [0, 1, 2, 3, 4];
+  fs.writeFileSync(
+    path.join(dir, 'main.js'),
+    routes.map((i) => `export const load${i} = () => import('./route-${i}.js');\n`).join(''),
+  );
+  fs.writeFileSync(path.join(dir, 'shared.js'), `export const shared = 'shared';\n`);
+  for (const i of routes) {
+    fs.writeFileSync(
+      path.join(dir, `route-${i}.js`),
+      `import { shared } from './shared.js';\nexport const route = shared + '-route-${i}';\n`,
+    );
+  }
+
+  let builds = 0;
+  const engine = await dev(
+    {
+      input: path.join(dir, 'main.js'),
+      experimental: { devMode: { lazy: true } },
+    },
+    { dir: path.join(dir, 'dist'), format: 'esm' },
+    {
+      onOutput(result) {
+        if (!(result instanceof Error)) {
+          builds++;
+        }
+      },
+    },
+  );
+
+  onTestFinished(async () => {
+    await engine.close();
+    if (!process.env.CI) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await engine.run();
+  await engine.ensureCurrentBuildFinish();
+  await engine.registerClient('no-build-client');
+  for (const i of routes) {
+    const chunk = await engine.compileEntry(
+      `${path.join(dir, `route-${i}.js`)}?rolldown-lazy=1`,
+      'no-build-client',
+    );
+    expect(chunk.code).toContain(`-route-${i}`);
+  }
+
+  await engine.ensureCurrentBuildFinish();
+  expect(builds).toBe(1);
+  expect((await engine.getBundleState()).hasStaleOutput).toBe(false);
+});
+
+// The first build after a visit takes the fetched route from the graph, so the output holds
+// the route's code. The `import()` of the route must still call `requestLazy`: a page gets
+// built code only at boot. A reload and then a visit of the route must get factories, or a
+// module shared with another route runs twice.
+// See internal-docs/lazy-compilation/design.md ("After Boot, Only Factories").
+test(
+  'a build after a lazy compile keeps the fetched route behind requestLazy',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-build-after-fetch-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const mainCode = `export const load = () => import('./route.js');\n`;
+    fs.writeFileSync(path.join(dir, 'main.js'), mainCode);
+    fs.writeFileSync(path.join(dir, 'route.js'), `export const route = 'route-value';\n`);
+
+    const builds: string[][] = [];
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        experimental: { devMode: { lazy: true } },
+      },
+      { dir: path.join(dir, 'dist'), format: 'esm' },
+      {
+        onOutput(result) {
+          if (!(result instanceof Error)) {
+            builds.push(result.output.map((item) => (item.type === 'chunk' ? item.code : '')));
+          }
+        },
+      },
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await engine.ensureCurrentBuildFinish();
+    expect(builds.at(-1)!.join('\n')).not.toContain('route-value');
+    await engine.registerClient('build-after-fetch-client');
+    const proxyId = `${path.join(dir, 'route.js')}?rolldown-lazy=1`;
+    const chunk = await engine.compileEntry(proxyId, 'build-after-fetch-client');
+    expect(chunk.code).toContain('route-value');
+
+    // An edit of `main.js` starts a build. The watcher can miss an event, so each poll edits
+    // the file again.
+    let edits = 0;
+    await expect
+      .poll(
+        async () => {
+          fs.writeFileSync(
+            path.join(dir, 'main.js'),
+            `${mainCode}export const edit = ${++edits};\n`,
+          );
+          await engine.ensureLatestBuildOutput();
+          return builds.length;
+        },
+        { timeout: 20_000, interval: 500 },
+      )
+      .toBeGreaterThanOrEqual(2);
+
+    const output = builds.at(-1)!.join('\n');
+    expect(output).toContain('route-value');
+    const main = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
+    expect(main).toMatch(/requestLazy\("[^"]*route\.js", /);
+    expect(main).toContain(`, ${JSON.stringify(proxyId)}`);
+    expect(main).not.toMatch(/import\(\s*["'][^"']*route/);
   },
 );
 
@@ -937,7 +1162,7 @@ test.skipIf(isSingleThread)(
 // pulling the module into the bundle — the opposite of lazy compilation. The empty proxy body
 // also used to trip the `init_is_noop` assertion, because dev mode adds an HMR header to a
 // closure that pass had classified as empty.
-test.skipIf(isSingleThread)(
+test(
   'a lazy import stays lazy when code splitting is disabled',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -972,7 +1197,7 @@ test.skipIf(isSingleThread)(
 // The dev server owns the lazy endpoint URL, so emitted code carries ids only and the
 // runtime's `loadLazyChunk` makes the request. This covers both emitters: the full build,
 // and the HMR finalizer for a nested boundary inside a lazy chunk.
-test.skipIf(isSingleThread)(
+test(
   'lazy chunks are loaded through DevRuntime#loadLazyChunk',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -1044,7 +1269,7 @@ test.skipIf(isSingleThread)(
 // Nothing runs under a proxy id in the client, so the client graph must not route an `import()`
 // through the proxy. Otherwise the lazy module's only importer never ran, and the client
 // boundary walk stops there: an edit to it is neither hot-updated nor reloaded.
-test.skipIf(isSingleThread)(
+test(
   'the client graph links a lazy import to the real module, not to its proxy',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -1102,7 +1327,7 @@ test.skipIf(isSingleThread)(
 // registers its module before running the body, so a module that threw stays in the cache and
 // re-running `initModule` would hand back its half-initialized exports as success. The browser
 // specs only ever click once per page load, so nothing else covers this.
-test.skipIf(isSingleThread)(
+test(
   'a lazy module that throws stays rejected on repeat imports',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -1156,39 +1381,36 @@ test.skipIf(isSingleThread)(
 // object on every run, so a memo kept across an HMR update would hand a repeat `import()` the
 // pre-edit namespace forever — the module is no longer re-executed by any other path that
 // could refresh it.
-test.skipIf(isSingleThread)(
-  'a repeat lazy import after an HMR update sees the new exports',
-  async () => {
-    const runtime = await createDevRuntime('stale-client');
+test('a repeat lazy import after an HMR update sees the new exports', async () => {
+  const runtime = await createDevRuntime('stale-client');
 
-    const id = 'lazy.js';
-    const registerVersion = (v: string) =>
-      runtime.registerFactory(id, (moduleId: string) => {
-        runtime.registerModule(moduleId, { exports: runtime.__exportAll({ v: () => v }) });
-      });
+  const id = 'lazy.js';
+  const registerVersion = (v: string) =>
+    runtime.registerFactory(id, (moduleId: string) => {
+      runtime.registerModule(moduleId, { exports: runtime.__exportAll({ v: () => v }) });
+    });
 
-    const proxyId = `${id}?rolldown-lazy=1`;
-    runtime.loadLazyChunk = async () => registerVersion('v1');
-    const first = await runtime.requestLazy(id, proxyId);
-    expect(first.v).toBe('v1');
+  const proxyId = `${id}?rolldown-lazy=1`;
+  runtime.loadLazyChunk = async () => registerVersion('v1');
+  const first = await runtime.requestLazy(id, proxyId);
+  expect(first.v).toBe('v1');
 
-    // What `applyUpdate` does for a patched module: new factory, evict, re-run.
-    registerVersion('v2');
-    runtime.removeModuleCache(id);
-    runtime.initModule(id);
+  // What `applyUpdate` does for a patched module: new factory, evict, re-run.
+  registerVersion('v2');
+  runtime.removeModuleCache(id);
+  runtime.initModule(id);
 
-    // A repeat import must see v2, and must not need the server to get it.
-    runtime.loadLazyChunk = async () => {
-      throw new Error('should not re-fetch: the factory is already registered');
-    };
-    const second = await runtime.requestLazy(id, proxyId);
-    expect(second.v).toBe('v2');
-  },
-);
+  // A repeat import must see v2, and must not need the server to get it.
+  runtime.loadLazyChunk = async () => {
+    throw new Error('should not re-fetch: the factory is already registered');
+  };
+  const second = await runtime.requestLazy(id, proxyId);
+  expect(second.v).toBe('v2');
+});
 
 // vitejs/vite#23558: `import()` of a CommonJS module must resolve to its ESM view, with
 // `default` = `module.exports`, as a production build does.
-test.skipIf(isSingleThread)(
+test(
   'a lazy import of a CommonJS module resolves to its ESM view',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -1250,79 +1472,73 @@ test.skipIf(isSingleThread)(
 );
 
 // Resident module (no fetch): the view is still built, per importer, on top of the memoized run.
-test.skipIf(isSingleThread)(
-  'requestLazy applies CommonJS interop per importer, on top of the memoized run',
-  async () => {
-    const runtime = await createDevRuntime('cjs-resident-client');
+test('requestLazy applies CommonJS interop per importer, on top of the memoized run', async () => {
+  const runtime = await createDevRuntime('cjs-resident-client');
 
-    // `__esModule` + own `default`: node mode keeps `default` = exports, Babel mode unwraps it.
-    const cjsExports = { __esModule: true, default: 'inner', named: 'n' };
-    const cjsId = 'transpiled.cjs';
-    runtime.registerFactory(cjsId, (moduleId: string) => {
-      runtime.registerModule(moduleId, { exports: cjsExports }, true);
-    });
-    runtime.initModule(cjsId);
+  // `__esModule` + own `default`: node mode keeps `default` = exports, Babel mode unwraps it.
+  const cjsExports = { __esModule: true, default: 'inner', named: 'n' };
+  const cjsId = 'transpiled.cjs';
+  runtime.registerFactory(cjsId, (moduleId: string) => {
+    runtime.registerModule(moduleId, { exports: cjsExports }, true);
+  });
+  runtime.initModule(cjsId);
 
-    runtime.loadLazyChunk = async () => {
-      throw new Error('should not fetch: the module is resident');
-    };
-    const nodeView = await runtime.requestLazy(cjsId, `${cjsId}?rolldown-lazy=1`, 1);
-    expect(nodeView.default).toBe(cjsExports);
-    expect(nodeView.named).toBe('n');
-    const babelView = await runtime.requestLazy(cjsId, `${cjsId}?rolldown-lazy=1`);
-    expect(babelView.default).toBe('inner');
-    expect(babelView.named).toBe('n');
+  runtime.loadLazyChunk = async () => {
+    throw new Error('should not fetch: the module is resident');
+  };
+  const nodeView = await runtime.requestLazy(cjsId, `${cjsId}?rolldown-lazy=1`, 1);
+  expect(nodeView.default).toBe(cjsExports);
+  expect(nodeView.named).toBe('n');
+  const babelView = await runtime.requestLazy(cjsId, `${cjsId}?rolldown-lazy=1`);
+  expect(babelView.default).toBe('inner');
+  expect(babelView.named).toBe('n');
 
-    // ESM is handed back as is: no extra `default`, same namespace object each time.
-    const esmId = 'esm.js';
-    const esmNs = runtime.__exportAll({ value: () => 1 });
-    runtime.registerFactory(esmId, (moduleId: string) => {
-      runtime.registerModule(moduleId, { exports: esmNs });
-    });
-    expect(await runtime.requestLazy(esmId, `${esmId}?rolldown-lazy=1`, 1)).toBe(esmNs);
-    expect(await runtime.requestLazy(esmId, `${esmId}?rolldown-lazy=1`)).toBe(esmNs);
-  },
-);
+  // ESM is handed back as is: no extra `default`, same namespace object each time.
+  const esmId = 'esm.js';
+  const esmNs = runtime.__exportAll({ value: () => 1 });
+  runtime.registerFactory(esmId, (moduleId: string) => {
+    runtime.registerModule(moduleId, { exports: esmNs });
+  });
+  expect(await runtime.requestLazy(esmId, `${esmId}?rolldown-lazy=1`, 1)).toBe(esmNs);
+  expect(await runtime.requestLazy(esmId, `${esmId}?rolldown-lazy=1`)).toBe(esmNs);
+});
 
 // After an HMR patch the module is evicted and its factory replaced. A repeat `import()` re-runs
 // it, and the new registration must carry the CommonJS flag again.
-test.skipIf(isSingleThread)(
-  'a lazily imported CommonJS module keeps its ESM view after an HMR update',
-  async () => {
-    const runtime = await createDevRuntime('cjs-update-client');
+test('a lazily imported CommonJS module keeps its ESM view after an HMR update', async () => {
+  const runtime = await createDevRuntime('cjs-update-client');
 
-    const id = 'lib.cjs';
-    const registerVersion = (version: string) =>
-      runtime.registerFactory(id, (moduleId: string) => {
-        const module = { exports: { version } };
-        runtime.registerModule(moduleId, module, 1);
-      });
+  const id = 'lib.cjs';
+  const registerVersion = (version: string) =>
+    runtime.registerFactory(id, (moduleId: string) => {
+      const module = { exports: { version } };
+      runtime.registerModule(moduleId, module, 1);
+    });
 
-    const proxyId = `${id}?rolldown-lazy=1`;
-    runtime.loadLazyChunk = async () => registerVersion('v1');
-    const first = await runtime.requestLazy(id, proxyId, 1);
-    expect(first.default).toEqual({ version: 'v1' });
+  const proxyId = `${id}?rolldown-lazy=1`;
+  runtime.loadLazyChunk = async () => registerVersion('v1');
+  const first = await runtime.requestLazy(id, proxyId, 1);
+  expect(first.default).toEqual({ version: 'v1' });
 
-    // What `applyUpdate` does for a patched module: new factory, evict, re-run.
-    registerVersion('v2');
-    runtime.removeModuleCache(id);
-    runtime.initModule(id);
+  // What `applyUpdate` does for a patched module: new factory, evict, re-run.
+  registerVersion('v2');
+  runtime.removeModuleCache(id);
+  runtime.initModule(id);
 
-    runtime.loadLazyChunk = async () => {
-      throw new Error('should not re-fetch: the factory is already registered');
-    };
-    const second = await runtime.requestLazy(id, proxyId, 1);
-    expect(second.default).toEqual({ version: 'v2' });
-    expect(second.version).toBe('v2');
-  },
-);
+  runtime.loadLazyChunk = async () => {
+    throw new Error('should not re-fetch: the factory is already registered');
+  };
+  const second = await runtime.requestLazy(id, proxyId, 1);
+  expect(second.default).toEqual({ version: 'v2' });
+  expect(second.version).toBe('v2');
+});
 
 // A lazy compile is the first time a lazy module runs the plugin pipeline, so a plugin
 // throwing is the ordinary failure here rather than an exotic one. The engine used to
 // answer with a napi error built from `format!("{e:#?}")`, which flattened whatever was
 // thrown - message, custom fields, stack - into one string, leaving the caller unable to
 // tell which plugin or module was at fault.
-test.skipIf(isSingleThread)(
+test(
   'a plugin error during lazy compile reaches the caller intact',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -1388,7 +1604,7 @@ test.skipIf(isSingleThread)(
 // appends `?rolldown-lazy=1` and routes the import through `requestLazy`, which cannot run an
 // id the dev runtime has no factory for (#11273). Config `external` on the raw specifier is not
 // listed: it applies before any plugin runs, so the lazy plugin never sees that import.
-test.skipIf(isSingleThread).for([
+test.for([
   {
     name: 'a plugin `resolveId` that returns `external: true`',
     specifier: './dep.mjs',

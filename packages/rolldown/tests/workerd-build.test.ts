@@ -740,11 +740,6 @@ describe('workerd build() against the built dist', () => {
       const bin = assets.find((asset) => asset.fileName === 'bin.dat');
       expect(bin?.source).toEqual(new Uint8Array([1, 2, 3, 4]));
       expect(assets.find((asset) => asset.fileName === 'note.txt')?.source).toBe('text asset');
-
-      // Reports a status instead of calling into the destroyed environment.
-      const status = result.__rolldown_external_memory_handle__();
-      expect(status.freed).toBe(false);
-      expect(status.reason).toMatch(/Memory has already been freed/);
     },
     180_000,
   );

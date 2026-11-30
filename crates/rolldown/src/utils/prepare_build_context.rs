@@ -26,7 +26,7 @@ pub struct PrepareBuildContext {
   pub warnings: Vec<BuildDiagnostic>,
 }
 
-fn has_non_recursive_dependency_capture(options: &ManualCodeSplittingOptions) -> bool {
+pub fn has_non_recursive_dependency_capture(options: &ManualCodeSplittingOptions) -> bool {
   match &options.groups {
     Some(groups) if !groups.is_empty() => groups.iter().any(|group| {
       !group
@@ -355,23 +355,7 @@ pub fn prepare_build_context(
     raw_options
       .inject
       .as_ref()
-      .map(|raw_injects| {
-        raw_injects
-          .iter()
-          .map(|raw| match raw {
-            InjectImport::Named { imported, alias, from } => {
-              oxc::transformer_plugins::InjectImport::named_specifier(
-                from,
-                Some(imported),
-                alias.as_deref().unwrap_or(imported),
-              )
-            }
-            InjectImport::Namespace { alias, from } => {
-              oxc::transformer_plugins::InjectImport::namespace_specifier(from, alias)
-            }
-          })
-          .collect()
-      })
+      .map(|raw_injects| raw_injects.iter().map(InjectImport::to_oxc).collect())
       .unwrap_or_default(),
   );
 
@@ -388,6 +372,9 @@ pub fn prepare_build_context(
     // Dev rebuilds write only the changed chunks, so cleaning the output
     // directory would delete chunks the browser can still ask for.
     clean_dir = false;
+    // Dev mode has no HMR support for `import defer` yet. Each deferred import becomes a normal
+    // import, with a warning (`pre_process_ecma_ast`).
+    experimental.import_defer = Some(false);
   }
 
   if experimental.attach_debug_info.is_none() {
@@ -603,6 +590,7 @@ mod tests {
       clean_dir: Some(true),
       experimental: Some(ExperimentalOptions {
         dev_mode: Some(DevModeOptions::default()),
+        import_defer: Some(true),
         ..Default::default()
       }),
       ..Default::default()
@@ -612,5 +600,6 @@ mod tests {
     assert!(ctx.options.experimental.is_incremental_build_enabled());
     assert!(!ctx.options.experimental.is_lazy_barrel_enabled());
     assert!(ctx.options.treeshake.is_none());
+    assert!(!ctx.options.experimental.is_import_defer_enabled());
   }
 }

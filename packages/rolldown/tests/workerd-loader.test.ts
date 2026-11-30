@@ -499,7 +499,7 @@ describe.sequential('managed workerd loader', () => {
       const moduleCount = 256;
       for (let round = 0; round < 3; round += 1) {
         const instance = await createInstance(module);
-        expect(instance.memoryBytes).toBeGreaterThanOrEqual(1027 * 64 * 1024);
+        expect(instance.memoryBytes).toBeGreaterThanOrEqual(1040 * 64 * 1024);
         expect(instance.memoryBytes).toBeLessThanOrEqual(65 * 1024 * 1024);
         const bundler = new (instanceExports(instance).BindingBundler)();
         try {

@@ -893,12 +893,12 @@ export interface JSONSourceMap {
    */
   sourceRoot?: string
   /** A list of original sources used by the "mappings" entry, with `None` for unknown names. */
-  sources: Array<string | undefined | null>
+  sources: Array<string | null>
   /**
    * An optional list of source content, useful when the "source" can't be hosted.
    * The contents are listed in the same order as the sources in line 5. "null" may be used if some original sources should be retrieved by name.
    */
-  sourcesContent?: Array<string | undefined | null>
+  sourcesContent?: Array<string | null>
   /** A list of symbol names used by the "mappings" entry. */
   names: Array<string>
   /** An optional field containing the debugId for this sourcemap. */
@@ -917,7 +917,7 @@ export interface SourceMap {
   mappings: string
   names: Array<string>
   sourceRoot?: string
-  sources: Array<string | undefined | null>
+  sources: Array<string | null>
   sourcesContent?: Array<string>
   version: number
   ignoreList?: Array<number>
@@ -1553,6 +1553,34 @@ export interface TypeScriptOptions {
   rewriteImportExtensions?: 'rewrite' | 'remove' | boolean
 }
 
+export declare class Watcher {
+  constructor(callback: (arg0: WatcherEvent) => void, options?: WatcherOptions | undefined | null)
+  add(paths: Array<string>): void
+  remove(paths: Array<string>): void
+  isWatched(path: string, isIgnored?: ((arg: string) => boolean) | undefined | null): boolean
+  close(): void
+  ref(): void
+  unref(): void
+}
+
+export interface WatcherEvent {
+  kind: string
+  path?: string
+  isDir?: boolean
+  error?: string
+}
+
+export interface WatcherOptions {
+  usePolling?: boolean
+  pollInterval?: number
+  compareContentsForPolling?: boolean
+  useDebounce?: boolean
+  debounceDelay?: number
+  debounceTickRate?: number
+  followSymlinks?: boolean
+  ignored?: Array<string>
+}
+
 export declare class BindingBundleEndEventData {
   output: string
   duration: number
@@ -1584,7 +1612,6 @@ export declare class BindingCallableBuiltinPlugin {
 }
 
 export declare class BindingChunkingContext {
-  dropInner(): ExternalMemoryStatus
   getModuleInfo(moduleId: string): BindingModuleInfo | null
   /**
    * `getModuleInfo(moduleId)?.moduleSideEffects`, without copying the rest of the info. See
@@ -1602,7 +1629,6 @@ export declare class BindingChunkingContext {
 
 /** A decoded source map with mappings as an array of arrays instead of VLQ-encoded string. */
 export declare class BindingDecodedMap {
-  dropInner(): ExternalMemoryStatus
   /** The source map version (always 3). */
   get version(): number
   /** The generated file name. */
@@ -1667,25 +1693,28 @@ export declare class BindingDevEngine {
 }
 
 export declare class BindingLoadPluginContext {
-  dropInner(): ExternalMemoryStatus
   inner(): BindingPluginContext
   addWatchFile(file: string): void
 }
 
 export declare class BindingMagicString {
   constructor(source: string, options?: BindingMagicStringOptions | undefined | null)
-  /**
-   * Releases the source text and its UTF-16 mapping table — together about nine
-   * times the source bytes — without waiting for a finalizer.
-   */
-  dropInner(): ExternalMemoryStatus
+  /** @group Properties */
   get original(): string
+  /** @group Properties */
   get filename(): string | null
+  /** @internal */
   get indentExclusionRanges(): Array<Array<number>> | Array<number> | null
+  /** @internal */
   get ignoreList(): boolean
-  /** The `hires` option of this instance, or `null` when it is not set. */
+  /**
+   * The `hires` option of this instance, or `null` when it is not set.
+   * @internal
+   */
   get hires(): boolean | 'boundary' | null
+  /** @internal */
   get offset(): number
+  /** @internal */
   set offset(offset: number)
   replace(from: string, to: string): this
   replaceAll(from: string, to: string): this
@@ -1693,34 +1722,93 @@ export declare class BindingMagicString {
    * Returns the UTF-16 offset past the last match, or -1 if no match was found.
    * The JS wrapper uses this to update `lastIndex` on the caller's RegExp.
    * Global/sticky behavior is derived from the regex's own flags.
+   * @internal
    */
   replaceRegex(from: RegExp, to: string): number
+  /** Prepends the string with the specified content. */
   prepend(content: string): this
+  /** Appends the specified content to the end of the string. */
   append(content: string): this
+  /** Same as `s.appendLeft(...)`, except that the inserted content will go before any previous appends or prepends at index */
   prependLeft(index: number, content: string): this
+  /** Same as `s.appendRight(...)`, except that the inserted content will go before any previous appends or prepends at index */
   prependRight(index: number, content: string): this
-  appendLeft(index: number, content: string): this
-  appendRight(index: number, content: string): this
-  overwrite(start: number, end: number, content: string, options?: BindingOverwriteOptions | undefined | null): this
-  toString(): string
-  hasChanged(): boolean
-  length(): number
-  isEmpty(): boolean
-  remove(start: number, end: number): this
-  update(start: number, end: number, content: string, options?: BindingUpdateOptions | undefined | null): this
-  relocate(start: number, end: number, to: number): this
   /**
-   * Alias for `relocate` to match the original magic-string API.
-   * Moves the characters from `start` to `end` to `index`.
-   * Returns `this` for method chaining.
+   * Appends the specified `content` at the `index` in the original string.
+   *
+   * If a range *ending* with `index` is subsequently moved, the insert will be moved with it.
    */
+  appendLeft(index: number, content: string): this
+  /**
+   * Appends the specified `content` at the `index` in the original string.
+   *
+   * If a range *starting* with `index` is subsequently moved, the insert will be moved with it.
+   */
+  appendRight(index: number, content: string): this
+  /**
+   * Replaces the characters from `start` to `end` with content, along with the appended/prepended content in that range.
+   *
+   * The same restrictions as `s.remove()` apply.
+   *
+   * It may be preferred to use `s.update(...)` instead if you wish to avoid overwriting the appended/prepended content.
+   */
+  overwrite(start: number, end: number, content: string, options?: BindingOverwriteOptions | undefined | null): this
+  /** Returns the generated string. */
+  toString(): string
+  /** Indicates if the string has been changed. */
+  hasChanged(): boolean
+  /**
+   * Returns the length of the generated string, counting only content attached to the original characters.
+   *
+   * Content that sits outside the string body is not counted, so `s.length()` and `s.toString().length` can disagree.
+   * `s.prepend()` and `s.append()` always land outside the body, as do inserts made before the first character or after the last one.
+   */
+  length(): number
+  /** Returns `true` if the resulting source is empty (disregarding white space). */
+  isEmpty(): boolean
+  /**
+   * Removes the characters from `start` to `end` (of the original string, not the generated string).
+   *
+   * Content appended or prepended at positions strictly inside the range is removed along with it, while content attached at `start` or `end` is preserved. Use `s.overwrite( start, end, '' )` to remove the range including its edge inserts. Repeated removals and removals with partially overlapping ranges are allowed.
+   */
+  remove(start: number, end: number): this
+  /**
+   * Replaces the characters from `start` to `end` with content.
+   *
+   * The same restrictions as `s.remove()` apply.
+   *
+   * Without `overwrite`, all of that content is kept, no matter how earlier edits have split the range: content attached at start stays in front of the new content, and the rest follows it in its original order.
+   *
+   * `s.update(start, end, content)` is equivalent to `s.overwrite(start, end, content, { contentOnly: true })`.
+   */
+  update(start: number, end: number, content: string, options?: BindingUpdateOptions | undefined | null): this
+  /** @internal */
+  relocate(start: number, end: number, to: number): this
+  /** Moves the characters from `start` to `end` to `index`. */
   move(start: number, end: number, index: number): this
+  /**
+   * Prefixes each line of the string with prefix.
+   *
+   * If prefix is not supplied, the value of `s.getIndentString()` is used.
+   */
   indent(indentor?: string | undefined | null, options?: BindingIndentOptions | undefined | null): this
-  /** Trims whitespace or specified characters from the start and end. */
+  /**
+   * Trims whitespace or specified characters from the start and end.
+   *
+   * @param charType defaults to `\s`
+   */
   trim(charType?: string | undefined | null): this
-  /** Trims whitespace or specified characters from the start. */
+  /**
+   * Trims whitespace or specified characters from the start.
+   *
+   * @param charType defaults to `\s`
+   */
   trimStart(charType?: string | undefined | null): this
-  /** Trims whitespace or specified characters from the end. */
+  /**
+   * Trims whitespace or specified characters from the end.
+   *
+   * @param charType defaults to `\s`
+   */
   trimEnd(charType?: string | undefined | null): this
   /** Trims newlines from the start and end. */
   trimLines(): this
@@ -1729,31 +1817,54 @@ export declare class BindingMagicString {
    * This matches the original magic-string API which deprecated this method.
    */
   insert(index: number, content: string): void
-  /** Returns a clone of the MagicString instance. */
+  /**
+   * Returns an independent copy of the MagicString instance, including edits, intro/outro, sourcemap locations, stored names, indent exclusion ranges, offset, filename and ignoreList.
+   *
+   * Later edits to either string do not affect the other.
+   */
   clone(): BindingMagicString
   /** Returns the last character of the generated string, or an empty string if empty. */
   lastChar(): string
-  /** Returns the content after the last newline in the generated string. */
+  /**
+   * Returns the content after the last newline in the generated string.
+   *
+   * This returns the whole string if there is no newline.
+   */
   lastLine(): string
-  /** Returns the guessed indentation string, or `\t` if none is found. */
+  /**
+   * Returns the guessed indentation string, or `\t` if none is found.
+   *
+   * This is the value `s.indent()` uses when no prefix is supplied.
+   */
   getIndentString(): string
   /** Returns a clone with content outside the specified range removed. */
   snip(start: number, end: number): BindingMagicString
   /**
    * Resets the portion of the string from `start` to `end` to its original content.
+   *
    * This undoes any modifications made to that range.
    * Supports negative indices (counting from the end).
    */
   reset(start: number, end: number): this
   /**
    * Returns the content between the specified UTF-16 code unit positions (JS string indices).
-   * Supports negative indices (counting from the end).
    *
-   * When an index falls in the middle of a surrogate pair, the lone surrogate is
-   * included in the result (matching the original magic-string / JS behavior).
-   * This is done by returning a UTF-16 encoded JS string via `napi_create_string_utf16`.
+   * Supports negative indices (counting from the end).
    */
   slice(start?: number | undefined | null, end?: number | undefined | null): string
+  /**
+   * Returns the UTF-16 indices in the original source that `addSourcemapLocation()` registers.
+   * Each index appears once. The indices are in ascending order.
+   * @internal
+   */
+  get sourcemapLocations(): Array<number>
+  /**
+   * Registers a UTF-16 index in the original source for maps with `hires: false`.
+   * If the index falls within a non-newline character in an unedited piece,
+   * the map includes a segment for that index.
+   * The `offset` option does not change this index.
+   */
+  addSourcemapLocation(index: number): void
   /**
    * Generates a source map for the transformations applied to this MagicString.
    * Returns a BindingSourceMap object with version, file, sources, sourcesContent, names, mappings.
@@ -1761,7 +1872,9 @@ export declare class BindingMagicString {
   generateMap(options?: BindingSourceMapOptions | undefined | null): BindingSourceMap
   /**
    * Generates a decoded source map for the transformations applied to this MagicString.
-   * Returns a BindingDecodedMap object with mappings as an array of arrays.
+   * Returns a BindingDecodedMap object with raw mappings in array form, rather than encoded as a string.
+   *
+   * Useful if you need to manipulate the sourcemap further, but most of the time you will use generateMap instead.
    */
   generateDecodedMap(options?: BindingSourceMapOptions | undefined | null): BindingDecodedMap
 }
@@ -1775,12 +1888,10 @@ export declare class BindingModuleInfo {
   exports: Array<string>
   isEntry: boolean
   inputFormat: 'es' | 'cjs' | 'unknown'
-  dropInner(): ExternalMemoryStatus
   get code(): string | null
 }
 
 export declare class BindingNormalizedOptions {
-  dropInner(): ExternalMemoryStatus
   get input(): Array<string> | Record<string, string>
   get cwd(): string
   get platform(): 'node' | 'browser' | 'neutral'
@@ -1825,8 +1936,10 @@ export declare class BindingNormalizedOptions {
 }
 
 export declare class BindingOutputAsset {
-  dropInner(): ExternalMemoryStatus
+  /** V8 cannot see this memory, so without this it feels no pressure to collect this object. */
+  trackExternalMemory(): void
   getFileName(): string
+  getImmutable(): boolean
   getOriginalFileName(): string | null
   getOriginalFileNames(): Array<string>
   getSource(): BindingAssetSource
@@ -1835,7 +1948,8 @@ export declare class BindingOutputAsset {
 }
 
 export declare class BindingOutputChunk {
-  dropInner(): ExternalMemoryStatus
+  /** V8 cannot see this memory, so without this it feels no pressure to collect this object. */
+  trackExternalMemory(): void
   getIsEntry(): boolean
   getIsDynamicEntry(): boolean
   getFacadeModuleId(): string | null
@@ -1845,6 +1959,7 @@ export declare class BindingOutputChunk {
   getModules(): BindingModules
   getImports(): Array<string>
   getDynamicImports(): Array<string>
+  getImmutable(): boolean
   getCode(): string
   /**
    * Identity of the shared chunk data behind this object. Two `BindingOutputChunk` objects with the same
@@ -1859,7 +1974,6 @@ export declare class BindingOutputChunk {
 }
 
 export declare class BindingPluginContext {
-  dropInner(): ExternalMemoryStatus
   load(rawId: string, attributes: Record<string, string>, sideEffects: boolean | 'no-treeshake' | undefined, resolveDependencies: boolean, options?: BindingPluginContextLoadOptions): Promise<void>
   resolve(specifier: string, importer?: string | undefined | null, extraOptions?: BindingPluginContextResolveOptions | undefined | null): Promise<BindingPluginContextResolvedId | null>
   emitFile(file: BindingEmittedAsset, assetFilename?: string | undefined | null, fnSanitizedFileName?: string | undefined | null): string
@@ -1886,7 +2000,6 @@ export declare class BindingPluginContext {
 }
 
 export declare class BindingRenderedChunk {
-  dropInner(): ExternalMemoryStatus
   get name(): string
   get isEntry(): boolean
   get isDynamicEntry(): boolean
@@ -1900,12 +2013,10 @@ export declare class BindingRenderedChunk {
 }
 
 export declare class BindingRenderedChunkMeta {
-  dropInner(): ExternalMemoryStatus
   get chunks(): Record<string, BindingRenderedChunk>
 }
 
 export declare class BindingRenderedModule {
-  dropInner(): ExternalMemoryStatus
   get code(): string | null
   /** `code.length` without materializing `code`. */
   get renderedLength(): number
@@ -1914,7 +2025,6 @@ export declare class BindingRenderedModule {
 
 /** A source map object with properties matching the SourceMap V3 specification. */
 export declare class BindingSourceMap {
-  dropInner(): ExternalMemoryStatus
   /** The source map version (always 3). */
   get version(): number
   /** The generated file name. */
@@ -1939,7 +2049,6 @@ export declare class BindingSourceMap {
 }
 
 export declare class BindingTransformPluginContext {
-  dropInner(): ExternalMemoryStatus
   getCombinedSourcemap(): string
   inner(): BindingPluginContext
   addWatchFile(file: string): void
@@ -2015,7 +2124,7 @@ export interface BindingBuiltinPlugin {
   options?: unknown
 }
 
-export type BindingBuiltinPluginName = 'builtin:bundle-analyzer' | 'builtin:esm-external-require' | 'builtin:isolated-declaration' | 'builtin:replace' | 'builtin:vite-alias' | 'builtin:vite-build-import-analysis' | 'builtin:vite-dynamic-import-vars' | 'builtin:vite-import-glob' | 'builtin:vite-json' | 'builtin:vite-load-fallback' | 'builtin:vite-manifest' | 'builtin:vite-module-preload-polyfill' | 'builtin:vite-react-refresh-wrapper' | 'builtin:vite-reporter' | 'builtin:vite-resolve' | 'builtin:vite-transform' | 'builtin:vite-web-worker-post' | 'builtin:oxc-runtime'
+export type BindingBuiltinPluginName = 'builtin:bundle-analyzer' | 'builtin:esm-external-require' | 'builtin:inject' | 'builtin:isolated-declaration' | 'builtin:replace' | 'builtin:vite-alias' | 'builtin:vite-build-import-analysis' | 'builtin:vite-dynamic-import-vars' | 'builtin:vite-import-glob' | 'builtin:vite-json' | 'builtin:vite-load-fallback' | 'builtin:vite-manifest' | 'builtin:vite-module-preload-polyfill' | 'builtin:vite-react-refresh-wrapper' | 'builtin:vite-reporter' | 'builtin:vite-resolve' | 'builtin:vite-transform' | 'builtin:vite-web-worker-post' | 'builtin:oxc-runtime'
 
 export interface BindingBundleAnalyzerPluginConfig {
   /** Output filename for the bundle analysis data (default: "analyze-data.json") */
@@ -2159,6 +2268,7 @@ export interface BindingDevWatchOptions {
 export interface BindingEmittedAsset {
   name?: string
   fileName?: string
+  immutable?: boolean
   originalFileName?: string
   source: BindingAssetSource
 }
@@ -2173,6 +2283,7 @@ export interface BindingEmittedChunk {
 
 export interface BindingEmittedPrebuiltChunk {
   fileName: string
+  immutable?: boolean
   name?: string
   code: string
   exports?: Array<string>
@@ -2350,10 +2461,10 @@ export interface BindingExperimentalOptions {
   chunkImportMap?: boolean | BindingChunkImportMap
   onDemandWrapping?: boolean
   incrementalBuild?: boolean
-  nativeMagicString?: boolean
   chunkOptimization?: boolean | BindingChunkOptimizationOptions
   lazyBarrel?: boolean
   importAttributes?: boolean
+  importDefer?: boolean
 }
 
 export interface BindingFilterToken {
@@ -2415,6 +2526,7 @@ export interface BindingHookLoadExtraArgs {
 export interface BindingHookLoadOutput {
   code: string
   moduleSideEffects?: boolean | 'no-treeshake'
+  declaredModuleSize?: number
   map?: BindingSourcemap
   moduleType?: string
 }
@@ -2504,6 +2616,7 @@ export type BindingHookSideEffects = boolean | string
 export interface BindingHookTransformOutput {
   code?: string
   moduleSideEffects?: BindingHookSideEffects
+  declaredModuleSize?: number
   /**
    * A sourcemap, or `null` to explicitly signal "no sourcemap" (distinct from
    * omitting the field, which mirrors Rollup's "possibly broken" semantics).
@@ -2525,7 +2638,13 @@ export interface BindingHotUpdateArgs {
   modules: Array<string>
 }
 
+/** @inline */
 export interface BindingIndentOptions {
+  /**
+   * An array of [start, end] character ranges to be excluded from the indentation.
+   *
+   * This is useful for (e.g.) multiline strings.
+   */
   exclude?: Array<Array<number>> | Array<number>
 }
 
@@ -2542,6 +2661,13 @@ export interface BindingInjectImportNamespace {
   tagNamespace: true
   alias: string
   from: string
+}
+
+export interface BindingInjectPluginConfig {
+  values: Array<BindingInjectImport>
+  include?: Array<BindingStringOrRegex>
+  exclude?: Array<BindingStringOrRegex>
+  cwd?: string
 }
 
 /**
@@ -2800,7 +2926,9 @@ export interface BindingOutputs {
   mangleCache?: Record<string, string | false>
 }
 
+/** @inline */
 export interface BindingOverwriteOptions {
+  /** Whether only the content is overwritten, or anything that was appended/prepended to the range as well. */
   contentOnly?: boolean
   /** Stores the replaced content in the generated sourcemap's `names` field. */
   storeName?: boolean
@@ -3025,11 +3153,13 @@ export type BindingRuntimeFlavor = 'CurrentThread' | 'MultiThread'
 
 export type BindingSourcemap = string | BindingJsonSourcemap
 
+/** @inline */
 export interface BindingSourceMapOptions {
   /** The filename for the generated file (goes into `map.file`) */
   file?: string
   /** The filename of the original source (goes into `map.sources`) */
   source?: string
+  /** Whether to include the original content in `map.sourcesContent` array */
   includeContent?: boolean
   /**
    * Accepts boolean or string: true, false, "boundary"
@@ -3116,7 +3246,9 @@ export interface BindingTsconfigResult {
   tsconfigFilePaths: Array<string>
 }
 
+/** @inline */
 export interface BindingUpdateOptions {
+  /** Whether anything that was appended/prepended to the range will be overwritten along with the original content. */
   overwrite?: boolean
   /** Stores the replaced content in the generated sourcemap's `names` field. */
   storeName?: boolean
@@ -3134,7 +3266,6 @@ export interface BindingViteAliasPluginConfig {
 export interface BindingViteBuildImportAnalysisPluginConfig {
   preloadCode: string
   insertPreload: boolean
-  optimizeModulePreloadRelativePaths: boolean
   renderBuiltUrl: boolean
   isRelativeBase: boolean
 }
@@ -3276,11 +3407,6 @@ export interface ExtensionAliasItem {
   replacements: Array<string>
 }
 
-export interface ExternalMemoryStatus {
-  freed: boolean
-  reason?: string
-}
-
 export type FilterTokenKind = 'Id' | 'ImporterId' | 'Code' | 'ModuleType' | 'And' | 'Or' | 'Not' | 'Include' | 'Exclude' | 'CleanUrl' | 'QueryKey' | 'QueryValue'
 
 /**
@@ -3316,13 +3442,14 @@ export interface JsOutputAsset {
   names: Array<string>
   originalFileNames: Array<string>
   filename: string
+  immutable?: boolean
   source: BindingAssetSource
 }
 
 /**
- * What a `generateBundle` or `writeBundle` hook changed in an output chunk. A field that is left
- * out is a property the plugin did not change, so the chunk keeps its value, which is never copied
- * through JavaScript. See `collectChunkChange` in
+ * What a `generateBundle` or `writeBundle` hook changed in an output chunk. Rust fills omitted
+ * fields from the existing chunk and clears `immutable` on a rename without an explicit value.
+ * See `collectChunkChange` in
  * `packages/rolldown/src/utils/transform-to-rollup-output.ts`.
  */
 export interface JsOutputChunk {
@@ -3332,6 +3459,7 @@ export interface JsOutputChunk {
    * `isEntry`, when napi picks a side of `Either<JsOutputChunk, JsOutputAsset>`.
    */
   isEntry: boolean
+  immutable?: boolean
   code?: string
   /** `null` removes the map. */
   map?: BindingSourcemap | null
@@ -3419,32 +3547,4 @@ export declare function unregisterTimerHost(registrationHigh: number, registrati
 
 export interface ViteImportGlobMeta {
   isSubImportsPattern?: boolean
-}
-
-export declare class Watcher {
-  constructor(callback: (arg0: WatcherEvent) => void, options?: WatcherOptions | undefined | null)
-  add(paths: Array<string>): void
-  remove(paths: Array<string>): void
-  isWatched(path: string, isIgnored?: ((arg: string) => boolean) | undefined | null): boolean
-  close(): void
-  ref(): void
-  unref(): void
-}
-
-export interface WatcherEvent {
-  kind: string
-  path?: string
-  isDir?: boolean
-  error?: string
-}
-
-export interface WatcherOptions {
-  usePolling?: boolean
-  pollInterval?: number
-  compareContentsForPolling?: boolean
-  useDebounce?: boolean
-  debounceDelay?: number
-  debounceTickRate?: number
-  followSymlinks?: boolean
-  ignored?: Array<string>
 }

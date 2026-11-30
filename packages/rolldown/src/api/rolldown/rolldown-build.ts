@@ -8,6 +8,7 @@ import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { unwrapBindingResult } from '../../utils/error';
 import { noop } from '../../utils/misc';
 import { shouldEagerlyFreeOutputs } from '../../utils/threadless-free';
+import { trackOutputExternalMemory } from '../../utils/transform-to-rollup-output';
 import { validateOption } from '../../utils/validator';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { rolldown } from './index';
@@ -141,7 +142,9 @@ export class RolldownBuild {
       } else {
         output = await this.#bundler.generate(option.bundlerOptions);
       }
-      result = new RolldownOutputImpl(unwrapBindingResult(output));
+      const bindingOutputs = unwrapBindingResult(output);
+      trackOutputExternalMemory(bindingOutputs);
+      result = new RolldownOutputImpl(bindingOutputs);
       // A threadless WASI host may never run GC finalizers: reading `output`
       // fires the getter's eager box release even when the caller ignores the
       // result.

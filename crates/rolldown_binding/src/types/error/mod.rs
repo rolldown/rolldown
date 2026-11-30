@@ -12,7 +12,6 @@ pub enum BindingError {
 impl BindingError {
   pub fn from_napi_error(error: &napi::Error) -> Self {
     // `try_clone` shares the thrown JS value itself, so plugin error metadata survives.
-    // See internal-docs/async-runtime/implementation.md, "Plugin error metadata".
     let error = error.try_clone().unwrap_or_else(|clone_error| clone_error);
     Self::JsError(napi::JsError::from(error))
   }

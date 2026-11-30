@@ -115,24 +115,22 @@ export function bindingifyRenderChunk(
             chunks: args.pluginContextData.getRenderChunkMeta()!.chunks,
           };
 
-          // Add lazy-loaded magicString if nativeMagicString is enabled
-          if (args.options.experimental?.nativeMagicString) {
-            Object.defineProperty(renderChunkMeta, 'magicString', {
-              get() {
-                if (magicStringInstance) {
-                  return magicStringInstance;
-                }
-                if (settled) {
-                  throw new Error(
-                    'meta.magicString is no longer usable: its renderChunk hook has already settled, and a MagicString minted now could never be released on this flavor. Read it while the hook runs.',
-                  );
-                }
-                magicStringInstance = new RolldownMagicString(code);
+          // Add lazy-loaded magicString
+          Object.defineProperty(renderChunkMeta, 'magicString', {
+            get() {
+              if (magicStringInstance) {
                 return magicStringInstance;
-              },
-              configurable: true,
-            });
-          }
+              }
+              if (settled) {
+                throw new Error(
+                  'meta.magicString is no longer usable: its renderChunk hook has already settled, and a MagicString minted now could never be released on this flavor. Read it while the hook runs.',
+                );
+              }
+              magicStringInstance = new RolldownMagicString(code);
+              return magicStringInstance;
+            },
+            configurable: true,
+          });
 
           const outputOptions = args.pluginContextData.getOutputOptions(opts);
           const ret = handler.call(

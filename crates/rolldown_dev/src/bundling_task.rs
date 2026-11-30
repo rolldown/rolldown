@@ -265,6 +265,24 @@ impl BundlingTask {
     drop(stamp_table);
     drop(client_inputs);
 
+    let options = Arc::clone(bundler.options());
+    let mut additional_output =
+      if hmr_result.is_ok() && self.dev_context.options.on_additional_assets.is_some() {
+        let mut output = BundleOutput::default();
+        bundler.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
+        Some(output)
+      } else {
+        None
+      };
+    drop(bundler);
+
+    if let Some(output) = &additional_output {
+      if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
+        hmr_result = Err(err.into());
+        additional_output = None;
+      }
+    }
+
     // `seq` is incremented only when the client actually receives an update — i.e. an
     // `HmrUpdate::Patch`. A `HmrUpdate::Noop` sends nothing, so it never advances the
     // counter. The client enforces a strict `seq === lastSeq + 1`, so consuming a seq
@@ -316,11 +334,9 @@ impl BundlingTask {
     // newly imported by the changed module) BEFORE sending the patch, so the
     // consumer can register/serve them before the client requests them. A pure
     // HMR patch never triggers `on_output`, so this is their only delivery path.
-    if succeeded {
-      if let Some(on_additional_assets) = self.dev_context.options.on_additional_assets.as_ref() {
-        let mut output = BundleOutput::default();
-        bundler.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
-        if !output.assets.is_empty() {
+    if let Some(output) = additional_output {
+      if !output.assets.is_empty() {
+        if let Some(on_additional_assets) = self.dev_context.options.on_additional_assets.as_ref() {
           on_additional_assets(output);
         }
       }
@@ -341,6 +357,7 @@ impl BundlingTask {
   #[tracing::instrument(level = "trace", skip_all)]
   async fn rebuild(&mut self) {
     let mut bundler = self.bundler.lock().await;
+    let options = Arc::clone(bundler.options());
 
     // The HMR stage of this task added the files it loaded to the latest build's watch list.
     // The build below starts a new, empty list and does not load those cached modules again,
@@ -363,7 +380,7 @@ impl BundlingTask {
     tracing::trace!(
       "[BundlingTask] starts to perform rebuild\n - skip_write: {skip_write:?}\n - scan_mode: {scan_mode:?}"
     );
-    let build_result = if skip_write {
+    let mut build_result = if skip_write {
       bundler.incremental_generate(scan_mode).await
     } else {
       bundler.incremental_write(scan_mode).await
@@ -371,19 +388,34 @@ impl BundlingTask {
     self.hmr_stage_watch_files =
       hmr_stage_watch_files.filter(|list| !Arc::ptr_eq(list, bundler.watch_files()));
 
+    let top_level_evaluated = match &build_result {
+      Ok(output) => {
+        let stamp_table = self.dev_context.stamp_table.lock().await;
+        Some(bundler.compute_top_level_evaluated_modules(&stamp_table, output))
+      }
+      Err(_) => None,
+    };
+    drop(bundler);
+
+    // Emit native build warnings via `on_log`, matching the normal and watch build paths.
+    // An `on_log` callback that throws promotes the warning into a build error.
+    if let Ok(output) = &build_result {
+      if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
+        build_result = Err(err.into());
+      }
+    }
+
     match &build_result {
       Err(err) => {
         tracing::error!("[BundlingTask] rebuild failed: {:?}", err);
         self.rebuild_errored = true;
       }
-      Ok(output) => {
+      Ok(_) => {
         // The output just written is what any newly loading client evaluates; refresh
         // the top-level-evaluated snapshot new sessions freeze in at hello (`register_client`).
-        let top_level_evaluated = {
-          let stamp_table = self.dev_context.stamp_table.lock().await;
-          bundler.compute_top_level_evaluated_modules(&stamp_table, output)
-        };
-        *self.dev_context.top_level_evaluated.lock().await = Arc::new(top_level_evaluated);
+        if let Some(top_level_evaluated) = top_level_evaluated {
+          *self.dev_context.top_level_evaluated.lock().await = Arc::new(top_level_evaluated);
+        }
       }
     }
 

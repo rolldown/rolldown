@@ -136,6 +136,10 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   /// scan takes from the queue only the ids it fetches, and the other files stay queued. See
   /// [`Self::set_retry_pending_rescans`].
   retry_pending_rescans: bool,
+  /// Whether `fetch_modules` dispatches collected warnings via `on_log` before returning.
+  /// Enabled by callers that bypass the link/generate stages (HMR updates and lazy compiles)
+  /// so a throwing `on_log` reverts the partial scan cleanly via `revert_partial_scan`.
+  emit_warnings: bool,
   new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   /// Ids inserted into `module_id_to_idx` by this partial scan;
   /// `revert_partial_scan` removes them again on failure.
@@ -315,6 +319,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       remaining: 0,
       is_full_scan,
       retry_pending_rescans: true,
+      emit_warnings: false,
       shared_context,
       symbol_ref_db,
       intermediate_normal_modules,
@@ -334,6 +339,14 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
   /// whole queue. See internal-docs/lazy-compilation/design.md ("Repeat Visits").
   pub fn set_retry_pending_rescans(&mut self, retry: bool) {
     self.retry_pending_rescans = retry;
+  }
+
+  /// Emit scan-stage warnings via `on_log` inside `fetch_modules`. Callers that do not run
+  /// link/generate (HMR updates and lazy compiles) turn this on so warnings reach `on_log` and
+  /// a throwing handler reverts the partial scan before merging into the cache.
+  #[cfg(feature = "experimental")]
+  pub fn set_emit_warnings(&mut self, emit: bool) {
+    self.emit_warnings = emit;
   }
 
   /// Restores the cache to its pre-scan state so the next build can stay
@@ -1058,6 +1071,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       }
       self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
       return Err(consolidate_diagnostics(errors).into());
+    }
+    if self.emit_warnings && !all_warnings.is_empty() {
+      if let Err(err) = crate::emit_warnings(&all_warnings, &self.shared_context.options).await {
+        self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
+        return Err(err.into());
+      }
     }
     if let Some(tx) = self.magic_string_tx.as_ref() {
       tx.send(SourceMapGenMsg::Terminate).expect(

@@ -331,6 +331,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         fetch_mode.is_full(),
         None,
       )?;
+      module_loader.set_emit_warnings(true);
 
       let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
 
@@ -724,6 +725,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         None,
       )?;
       module_loader.set_retry_pending_rescans(false);
+      module_loader.set_emit_warnings(true);
 
       let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
       drop(module_loader);

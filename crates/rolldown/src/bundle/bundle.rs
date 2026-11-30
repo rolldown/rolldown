@@ -71,10 +71,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       trace_action!(action::BuildStart { action: "BuildStart" });
       let scan_stage_output = self.scan_modules(ScanMode::Full).await?;
 
-      let ret = self.bundle_generate(scan_stage_output).await.map(|mut output| {
-        output.warnings.append(&mut self.warnings);
-        output
-      });
+      let ret = self.bundle_generate(scan_stage_output).await;
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
@@ -385,7 +382,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_stage_output: NormalizedScanStageOutput,
   ) -> BuildResult<BundleOutput> {
-    let result = self.bundle_up(scan_stage_output, false).await;
+    let result = self.bundle_up(scan_stage_output, false).await.map(|mut output| {
+      output.warnings.append(&mut self.warnings);
+      output
+    });
     let result = self.merge_log_hook_errors(result).await;
     self.invalidate_js_side_cache(result).await
   }
@@ -410,7 +410,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   #[tracing::instrument(level = "debug", skip(self, output))]
   async fn normalize_scan_stage_output_and_update_cache(
     &mut self,
-    output: ScanStageOutput,
+    mut output: ScanStageOutput,
     is_full_scan_mode: bool,
   ) -> BuildResult<NormalizedScanStageOutput> {
     let is_incremental = self.options.experimental.is_incremental_build_enabled();
@@ -433,6 +433,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       return Ok(output);
     }
 
+    let warnings = std::mem::take(&mut output.warnings);
     self.cache.merge(output, &self.plugin_driver)?;
     self
       .cache
@@ -441,7 +442,9 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         &self.plugin_driver.module_side_effects_overrides,
       )
       .await?;
-    Ok(self.cache.create_output())
+    let mut normalized = self.cache.create_output();
+    normalized.warnings = warnings;
+    Ok(normalized)
   }
 
   async fn bundle_up(

@@ -81,8 +81,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
             StrOrBytes::Str({
               #[cfg(not(target_family = "wasm"))]
               {
-                let raw_id = raw_id.to_owned();
-                spawn_blocking(move || fs.read_to_string(Path::new(&raw_id))).await??
+                let id = resolved_id.id.clone();
+                spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??
               }
               #[cfg(target_family = "wasm")]
               {
@@ -101,8 +101,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
                   if cfg!(target_family = "wasm") {
                     fs.read(Path::new(raw_id))?
                   } else {
-                    let raw_id = raw_id.to_owned();
-                    spawn_blocking(move || fs.read(Path::new(&raw_id))).await??
+                    let id = resolved_id.id.clone();
+                    spawn_blocking(move || fs.read(Path::new(id.raw_id()))).await??
                   }
                 }
               }
@@ -134,8 +134,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
               } else {
                 #[cfg(not(target_family = "wasm"))]
                 {
-                  let raw_id = raw_id.to_owned();
-                  spawn_blocking(move || fs.read_to_string(Path::new(&raw_id))).await??
+                  let id = resolved_id.id.clone();
+                  spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??
                 }
                 #[cfg(target_family = "wasm")]
                 {

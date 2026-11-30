@@ -1232,7 +1232,7 @@ name = "ls-lint"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "globset",
+ "globstar",
  "heck",
  "ignore",
  "rolldown_workspace",

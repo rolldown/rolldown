@@ -342,7 +342,13 @@ export interface TransformExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * @experimental
+   */
   magicString?: RolldownMagicString;
+  /**
+   * @experimental
+   */
   ast?: Program;
 }
 

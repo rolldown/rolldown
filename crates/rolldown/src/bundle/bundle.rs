@@ -112,11 +112,20 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_mode: ScanMode<ArcStr>,
   ) -> BuildResult<NormalizedScanStageOutput> {
+    self.scan_modules_with_warnings_mode(scan_mode, crate::ScanWarningsMode::Keep).await
+  }
+
+  #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
+  pub async fn scan_modules_with_warnings_mode(
+    &mut self,
+    scan_mode: ScanMode<ArcStr>,
+    scan_warnings_mode: crate::ScanWarningsMode,
+  ) -> BuildResult<NormalizedScanStageOutput> {
     // The whole scan (buildStart through buildEnd) is the build phase. Resetting on every exit
     // means a failed scan cannot leave the emitter stuck in the build phase, where a later emit
     // (e.g. an HMR patch after a failed rebuild) could still change an already-emitted filename.
     self.plugin_driver.file_emitter.enter_build_phase();
-    let result = self.scan_modules_impl(scan_mode).await;
+    let result = self.scan_modules_impl(scan_mode, scan_warnings_mode).await;
     self.plugin_driver.file_emitter.enter_output_phase();
     result
   }
@@ -124,6 +133,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   async fn scan_modules_impl(
     &mut self,
     scan_mode: ScanMode<ArcStr>,
+    scan_warnings_mode: crate::ScanWarningsMode,
   ) -> BuildResult<NormalizedScanStageOutput> {
     trace_action!(action::BuildStart { action: "BuildStart" });
     let is_full_scan_mode = scan_mode.is_full();
@@ -151,7 +161,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       self.fs.clone(),
       Arc::clone(&self.resolver),
     )
-    .scan(scan_mode, &mut self.cache)
+    .scan(scan_mode, &mut self.cache, scan_warnings_mode)
     .await
     {
       Ok(v) => v,

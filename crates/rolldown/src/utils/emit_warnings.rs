@@ -1,6 +1,35 @@
 use rolldown_common::{Log, LogLevel, NormalizedBundlerOptions};
 use rolldown_error::{BuildDiagnostic, Diagnostic, DiagnosticOptions, EventKindSwitcher};
 
+/// Controls how `ModuleLoader::fetch_modules` handles scan-stage warnings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ScanWarningsMode {
+  /// Leave scan-stage warnings in `ModuleLoaderOutput::warnings` for downstream callers.
+  #[default]
+  Keep,
+  /// Emit scan-stage warnings via `on_log` before returning; if `on_log` errors, revert
+  /// the partial scan via `revert_partial_scan`. On success, clear them so later stages
+  /// do not emit the same warnings again.
+  Emit,
+  /// Discard scan-stage warnings without invoking `on_log` (used by `BundlingTask::rebuild`
+  /// when the HMR stage of the same `HmrRebuild` task already emitted them).
+  Discard,
+}
+
+/// Outcome of scan-stage warning emission during `compute_hmr_update_for_file_changes`.
+#[derive(Debug, Default)]
+pub enum HmrScanWarningsOutcome {
+  /// The HMR stage did not emit scan warnings covering the task's changed files (e.g. `Noop`,
+  /// a `hotUpdate` hook replaced the affected set, or the scan failed before warning emission).
+  #[default]
+  NotEmitted,
+  /// The HMR stage scanned the changed files and emitted their scan-stage warnings cleanly.
+  Emitted,
+  /// `on_log` threw while emitting scan-stage warnings; the partial scan was already reverted
+  /// and queued in `pending_rescans`. Carries the error message for a follow-up rebuild.
+  Failed(String),
+}
+
 /// Emit build warnings via the `on_log` callback.
 ///
 /// Respects `log_level: Silent` and `options.checks`, batch-renders diagnostics so the per-source

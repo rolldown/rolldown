@@ -8,7 +8,7 @@ use async_lock::Mutex;
 use rolldown_common::{ClientHmrInput, ClientHmrUpdate, HmrUpdate, ScanMode, WatcherChangeKind};
 use rolldown_utils::{dashmap::FxDashSet, indexmap::FxIndexMap};
 
-use rolldown::Bundler;
+use rolldown::{Bundler, HmrScanWarningsOutcome, ScanWarningsMode};
 
 use crate::{
   BundleOutput,
@@ -33,6 +33,10 @@ pub struct BundlingTask {
   /// The watch list the HMR stage added its loaded files to, kept when the rebuild that
   /// followed replaced it. See `rebuild`.
   hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>,
+  /// Scan-stage warning outcome from `generate_hmr_updates`, used by a follow-up `rebuild()`
+  /// in the same `HmrRebuild` task to avoid emitting the same warnings twice or overwriting a
+  /// scan reverted when `on_log` threw.
+  hmr_scan_warnings_outcome: HmrScanWarningsOutcome,
 }
 
 impl BundlingTask {
@@ -51,6 +55,7 @@ impl BundlingTask {
       hmr_errored: false,
       rebuild_errored: false,
       hmr_stage_watch_files: None,
+      hmr_scan_warnings_outcome: HmrScanWarningsOutcome::NotEmitted,
     }
   }
 
@@ -253,13 +258,14 @@ impl BundlingTask {
     // still reaches clients stuck on that error (a `Noop` would send nothing).
     let mut stamp_table = self.dev_context.stamp_table.lock().await;
     let mut hmr_result = bundler
-      .compute_hmr_update_for_file_changes(
+      .compute_hmr_update_for_file_changes_with_outcome(
         &changed_files,
         &client_inputs,
         &mut stamp_table,
         Arc::clone(&self.next_hmr_patch_id),
         self.dev_context.last_task_errored.load(Ordering::Relaxed),
         self.dev_context.options.hot_update,
+        &mut self.hmr_scan_warnings_outcome,
       )
       .await;
     drop(stamp_table);
@@ -279,6 +285,10 @@ impl BundlingTask {
     if let Some(output) = &additional_output {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         hmr_result = Err(err.into());
+        // `compute_hmr_update_for_file_changes` already merged this edit into the graph,
+        // but the patch will not be sent. Mark the update as lost so the next task upgrades
+        // to a full build and reloads clients.
+        self.bundler.lock().await.mark_lost_hmr_update();
       }
     }
 
@@ -357,6 +367,21 @@ impl BundlingTask {
 
   #[tracing::instrument(level = "trace", skip_all)]
   async fn rebuild(&mut self) {
+    let hmr_scan_warnings_outcome = std::mem::take(&mut self.hmr_scan_warnings_outcome);
+    // If the HMR stage of this `HmrRebuild` task already rejected the scan because `on_log`
+    // threw on a scan-stage warning, `fetch_modules` already reverted the partial scan and
+    // queued the files in `pending_rescans`. Report the same error to `on_output` without
+    // re-scanning or invoking `on_log` a second time for the same edit.
+    if let HmrScanWarningsOutcome::Failed(err_msg) = hmr_scan_warnings_outcome {
+      let err: rolldown_error::BatchedBuildDiagnostic = anyhow::anyhow!("{err_msg}").into();
+      tracing::error!("[BundlingTask] rebuild failed: {:?}", err);
+      self.rebuild_errored = true;
+      if let Some(on_output) = self.dev_context.options.on_output.as_ref() {
+        on_output(Err(err));
+      }
+      return;
+    }
+
     let mut bundler = self.bundler.lock().await;
     let options = Arc::clone(bundler.options());
 
@@ -378,14 +403,27 @@ impl BundlingTask {
       )
     };
 
+    let was_full_scan = scan_mode.is_full() || !bundler.has_snapshot();
+    let lost_before = bundler.has_lost_hmr_update();
+    // Avoid emitting the same scan-stage warnings twice in an `HmrRebuild` task when the HMR
+    // stage already scanned these files and emitted them cleanly (and no extra files are waiting
+    // in `pending_build_rescans`). Otherwise emit scan-stage warnings inside `fetch_modules` so
+    // a throwing `on_log` reverts the partial scan and queues the files in `pending_rescans`.
+    let scan_warnings_mode = if matches!(hmr_scan_warnings_outcome, HmrScanWarningsOutcome::Emitted)
+      && !was_full_scan
+      && !bundler.has_pending_build_rescans()
+    {
+      ScanWarningsMode::Discard
+    } else {
+      ScanWarningsMode::Emit
+    };
+
     tracing::trace!(
       "[BundlingTask] starts to perform rebuild\n - skip_write: {skip_write:?}\n - scan_mode: {scan_mode:?}"
     );
-    let mut build_result = if skip_write {
-      bundler.incremental_generate(scan_mode).await
-    } else {
-      bundler.incremental_write(scan_mode).await
-    };
+    let mut build_result = bundler
+      .incremental_bundle_with_scan_warnings_mode(!skip_write, scan_mode, scan_warnings_mode)
+      .await;
     self.hmr_stage_watch_files =
       hmr_stage_watch_files.filter(|list| !Arc::ptr_eq(list, bundler.watch_files()));
 
@@ -398,11 +436,15 @@ impl BundlingTask {
     };
     drop(bundler);
 
-    // Emit native build warnings via `on_log`, matching the normal and watch build paths.
-    // An `on_log` callback that throws promotes the warning into a build error.
+    // Emit post-scan native build warnings (link/generate/write) via `on_log`, matching the
+    // normal and watch build paths. An `on_log` callback that throws promotes the warning into
+    // a build error.
     if let Ok(output) = &build_result {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         build_result = Err(err.into());
+        if was_full_scan {
+          self.bundler.lock().await.reset_cache_after_failed_full_build(lost_before);
+        }
       }
     }
 

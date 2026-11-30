@@ -26,6 +26,29 @@ impl Bundler {
     self.lost_hmr_update
   }
 
+  /// Mark that an HMR update merged changes into the graph without delivering a patch to clients,
+  /// so the next task upgrades to a full build and reloads clients.
+  pub fn mark_lost_hmr_update(&mut self) {
+    self.lost_hmr_update = true;
+  }
+
+  /// Whether the incremental cache holds a snapshot from a completed build.
+  pub fn has_snapshot(&self) -> bool {
+    self.cache.has_snapshot()
+  }
+
+  /// Whether the incremental cache has files queued for rescan by an earlier failed build.
+  pub fn has_pending_build_rescans(&self) -> bool {
+    !self.cache.pending_build_rescans.is_empty()
+  }
+
+  /// Clears the incremental cache and restores `lost_hmr_update` after a full build fails
+  /// during post-build warning emission (`on_log`), so the next build retries as a full build.
+  pub fn reset_cache_after_failed_full_build(&mut self, lost_hmr_update: bool) {
+    std::mem::take(&mut self.cache);
+    self.lost_hmr_update = lost_hmr_update;
+  }
+
   /// See [`crate::bundle::bundle_factory::BundleFactory::module_infos`].
   pub fn module_infos(&self) -> rolldown_common::SharedModuleInfoDashMap {
     self.bundle_factory.module_infos()

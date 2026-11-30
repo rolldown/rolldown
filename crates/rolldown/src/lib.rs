@@ -33,7 +33,7 @@ pub use crate::{
 pub use crate::utils::build_activity::{
   has_active_build, notify_memory_released, set_memory_released_hook,
 };
-pub use crate::utils::emit_warnings::emit_warnings;
+pub use crate::utils::emit_warnings::{HmrScanWarningsOutcome, ScanWarningsMode, emit_warnings};
 pub use rolldown_common::bundler_options::*;
 
 pub use rolldown_resolver::ResolveOptions;

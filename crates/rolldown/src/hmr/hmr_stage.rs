@@ -113,6 +113,25 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       clients = %clients.iter().map(|client| client.client_id).join(", "),
       "[HmrStage] starts computing HMR updates"
     );
+    // A full build that fails after its scan took the graph out of the cache and before
+    // `bundle_up`, or whose output warnings `on_log` turns into an error, empties the cache.
+    // `transform_dependencies` is not emptied: it can map the changed file to modules of the
+    // failed build's graph, and `module_table()` would panic. With no graph to patch, reload the
+    // clients. The next build is a full one, because there is no snapshot. The dev engine
+    // upgrades such a task to a full build before it gets here (`BundlingTask::run_inner`); this
+    // check is for direct callers.
+    // See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
+    if !self.cache.has_snapshot() {
+      return Ok(
+        clients
+          .iter()
+          .map(|client| ClientHmrUpdate {
+            client_id: client.client_id.to_string(),
+            update: HmrUpdate::FullReload { reason: "the last full build failed".to_owned() },
+          })
+          .collect(),
+      );
+    }
     // An earlier lost update stays lost: this one does not carry its edit.
     let lost_before = *self.lost_hmr_update;
 

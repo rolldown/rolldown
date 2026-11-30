@@ -2629,4 +2629,381 @@ mod tests {
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
   }
+
+  /// Controls `WatchDepPlugin`. While `fail_build_end` is set, `buildEnd` fails. A failing
+  /// `buildEnd` that finds `build_end_gate` set first signals its sender and then waits for its
+  /// receiver.
+  #[cfg(feature = "testing")]
+  #[derive(Debug, Default)]
+  struct WatchDepControl {
+    fail_build_end: std::sync::atomic::AtomicBool,
+    build_end_gate: std::sync::Mutex<
+      Option<(futures::channel::oneshot::Sender<()>, futures::channel::oneshot::Receiver<()>)>,
+    >,
+  }
+
+  /// Registers `dep.txt` as a watch file of `b.ts`. See `WatchDepControl` for `buildEnd`.
+  #[cfg(feature = "testing")]
+  #[derive(Debug)]
+  struct WatchDepPlugin {
+    dep: String,
+    control: Arc<WatchDepControl>,
+  }
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for WatchDepPlugin {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "watch-dep".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::Transform | rolldown::plugin::HookUsage::BuildEnd
+    }
+
+    async fn transform(
+      &self,
+      ctx: rolldown::plugin::SharedTransformPluginContext,
+      args: &rolldown::plugin::HookTransformArgs<'_>,
+    ) -> rolldown::plugin::HookTransformReturn {
+      if args.id.ends_with("b.ts") {
+        ctx.add_watch_file(&self.dep);
+      }
+      Ok(None)
+    }
+
+    async fn build_end(
+      &self,
+      _ctx: &rolldown::plugin::PluginContext,
+      _args: Option<&rolldown::plugin::HookBuildEndArgs<'_>>,
+    ) -> rolldown::plugin::HookNoopReturn {
+      if !self.control.fail_build_end.load(std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+      }
+      let gate = self.control.build_end_gate.lock().unwrap().take();
+      if let Some((entered, release)) = gate {
+        let _ = entered.send(());
+        let _ = release.await;
+      }
+      anyhow::bail!("buildEnd failed");
+    }
+  }
+
+  /// One `on_hmr_updates` or `on_output` call, in the order the engine made them.
+  #[cfg(feature = "testing")]
+  #[derive(Debug)]
+  enum DevEvent {
+    /// The updates and the changed files, or the error.
+    Hmr(Result<(Vec<rolldown_common::HmrUpdate>, Vec<String>), String>),
+    /// The code of all chunks, or the error.
+    Output(Result<String, String>),
+  }
+
+  #[cfg(feature = "testing")]
+  #[derive(Default)]
+  struct DevEvents(std::sync::Mutex<Vec<DevEvent>>);
+
+  #[cfg(feature = "testing")]
+  impl DevEvents {
+    /// The events since the last call.
+    fn take(&self) -> Vec<DevEvent> {
+      std::mem::take(&mut *self.0.lock().unwrap())
+    }
+  }
+
+  #[cfg(feature = "testing")]
+  fn assert_full_reload(event: &DevEvent, reason: &str, changed_files: &[std::path::PathBuf]) {
+    let DevEvent::Hmr(Ok((updates, files))) = event else {
+      panic!("expected a full reload, got {event:?}");
+    };
+    assert!(
+      matches!(
+        updates.as_slice(),
+        [rolldown_common::HmrUpdate::FullReload { reason: actual }] if actual == reason
+      ),
+      "expected one `FullReload` with reason {reason:?}, got {updates:?}"
+    );
+    let expected =
+      changed_files.iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    assert_eq!(files, &expected);
+  }
+
+  #[cfg(feature = "testing")]
+  fn assert_output_ok(event: &DevEvent, expected_code: &str) {
+    let DevEvent::Output(Ok(code)) = event else {
+      panic!("expected a successful output, got {event:?}");
+    };
+    assert!(code.contains(expected_code), "{code}");
+  }
+
+  #[cfg(feature = "testing")]
+  fn assert_output_err(event: &DevEvent, expected_error: &str) {
+    let DevEvent::Output(Err(err)) = event else {
+      panic!("expected a failed output, got {event:?}");
+    };
+    assert!(err.contains(expected_error), "{err}");
+  }
+
+  /// A `.ts` project under a `tsconfig.json`: `main.ts` imports `b.ts`, and `WatchDepPlugin`
+  /// registers `dep.txt` as a watch file of `b.ts`. HMR tasks do not rebuild
+  /// (`RebuildStrategy::Never`). The initial build has run, and one client is connected.
+  #[cfg(feature = "testing")]
+  async fn watch_dep_fixture(
+    name: &str,
+    control: Arc<WatchDepControl>,
+    configure: impl FnOnce(&mut BundlerOptions),
+  ) -> (std::path::PathBuf, super::DevEngine, Arc<DevEvents>) {
+    use rolldown::{CodeSplittingMode, DevModeOptions, ExperimentalOptions};
+    use rolldown_common::Output;
+
+    let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("tsconfig.json"), "{}\n").unwrap();
+    std::fs::write(dir.join("main.ts"), "import { b } from './b.ts';\nconsole.log(b);\n").unwrap();
+    std::fs::write(dir.join("b.ts"), "export const b: string = 'b1';\n").unwrap();
+    std::fs::write(dir.join("dep.txt"), "1\n").unwrap();
+
+    let mut options = BundlerOptions {
+      input: Some(vec!["./main.ts".to_string().into()]),
+      cwd: Some(dir.clone()),
+      code_splitting: Some(CodeSplittingMode::Bool(false)),
+      experimental: Some(ExperimentalOptions {
+        dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+        ..Default::default()
+      }),
+      ..Default::default()
+    };
+    configure(&mut options);
+    let events = Arc::new(DevEvents::default());
+    let on_hmr_updates = Arc::clone(&events);
+    let on_output = Arc::clone(&events);
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        options,
+        vec![rolldown::plugin::Plugin::new_shared(WatchDepPlugin {
+          dep: dir.join("dep.txt").to_string_lossy().into_owned(),
+          control,
+        })],
+      ),
+      crate::DevOptions {
+        rebuild_strategy: Some(crate::RebuildStrategy::Never),
+        on_hmr_updates: Some(Arc::new(move |result| {
+          let result = result
+            .map(|(updates, changed_files)| {
+              (updates.into_iter().map(|update| update.update).collect(), changed_files)
+            })
+            .map_err(|err| format!("{err:?}"));
+          on_hmr_updates.0.lock().unwrap().push(DevEvent::Hmr(result));
+        })),
+        on_output: Some(Arc::new(move |result| {
+          let code = result
+            .map(|output| {
+              output
+                .assets
+                .into_iter()
+                .filter_map(|asset| match asset {
+                  Output::Chunk(chunk) => Some(chunk.code.clone()),
+                  Output::Asset(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+            })
+            .map_err(|err| format!("{err:?}"));
+          on_output.0.lock().unwrap().push(DevEvent::Output(code));
+        })),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    let initial = events.take();
+    assert!(matches!(initial.as_slice(), [DevEvent::Output(Ok(_))]), "{initial:?}");
+    (dir, engine, events)
+  }
+
+  /// A full build that fails in `buildEnd` empties the scan cache, but the `addWatchFile` entries
+  /// that the failed build registered stay. A change of such a file must reload the clients and
+  /// run a full build, which recovers once the cause is fixed.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn watch_file_change_after_build_end_failed_full_build_reloads_clients() {
+    use rolldown_common::{HmrUpdate, WatcherChangeKind};
+
+    let control = Arc::new(WatchDepControl::default());
+    let (dir, engine, events) =
+      watch_dep_fixture("no-snapshot-build-end", Arc::clone(&control), |_| {}).await;
+
+    // 1. A tsconfig change upgrades the task to a full build, which fails in `buildEnd`.
+    control.fail_build_end.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::fs::write(dir.join("tsconfig.json"), "{ \"compilerOptions\": {} }\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(changed(&dir, "tsconfig.json", WatcherChangeKind::Update))
+      .await;
+    let step = events.take();
+    assert_eq!(step.len(), 2, "{step:?}");
+    assert_full_reload(&step[0], "tsconfig change", &[dir.join("tsconfig.json")]);
+    assert_output_err(&step[1], "buildEnd failed");
+    assert!(
+      !engine.bundler().lock().await.has_snapshot(),
+      "the failed full build empties the cache"
+    );
+
+    // 2. The cause is fixed, then the watched file changes: reload, then a full build.
+    control.fail_build_end.store(false, std::sync::atomic::Ordering::SeqCst);
+    std::fs::write(dir.join("dep.txt"), "2\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(changed(&dir, "dep.txt", WatcherChangeKind::Update))
+      .await;
+    let step = events.take();
+    assert_eq!(step.len(), 2, "{step:?}");
+    assert_full_reload(&step[0], "the last full build failed", &[dir.join("dep.txt")]);
+    assert_output_ok(&step[1], "b1");
+    assert!(!engine.get_bundle_state().await.unwrap().last_build_errored);
+    assert!(engine.bundler().lock().await.has_snapshot());
+
+    // 3. HMR works again.
+    std::fs::write(dir.join("b.ts"), "export const b: string = 'b2';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "b.ts", WatcherChangeKind::Update)).await;
+    let step = events.take();
+    assert!(
+      matches!(
+        step.as_slice(),
+        [DevEvent::Hmr(Ok((updates, _)))] if matches!(updates.as_slice(), [HmrUpdate::Patch(_)])
+      ),
+      "{step:?}"
+    );
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  /// The same as `watch_file_change_after_build_end_failed_full_build_reloads_clients`, but the
+  /// full build fails because `on_log` throws on a post-scan warning (`CIRCULAR_DEPENDENCY`).
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn watch_file_change_after_on_log_failed_full_build_reloads_clients() {
+    use rolldown_common::{Log, LogLevel, OnLog, WatcherChangeKind};
+
+    let (dir, engine, events) =
+      watch_dep_fixture("no-snapshot-on-log", Arc::new(WatchDepControl::default()), |options| {
+        options.checks =
+          Some(rolldown::ChecksOptions { circular_dependency: Some(true), ..Default::default() });
+        options.on_log = Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+          Box::pin(async move {
+            if log.code.as_deref() == Some("CIRCULAR_DEPENDENCY") {
+              anyhow::bail!("promoted circular dependency");
+            }
+            Ok(())
+          })
+        })));
+      })
+      .await;
+
+    // 1. `b.ts` adds a cycle, and the tsconfig change in the same batch upgrades the task to a
+    //    full build. `on_log` throws on the cycle warning.
+    std::fs::write(dir.join("b.ts"), "import './main.ts';\nexport const b: string = 'b2';\n")
+      .unwrap();
+    std::fs::write(dir.join("tsconfig.json"), "{ \"compilerOptions\": {} }\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::from_iter([
+        (dir.join("b.ts"), WatcherChangeKind::Update),
+        (dir.join("tsconfig.json"), WatcherChangeKind::Update),
+      ]))
+      .await;
+    let step = events.take();
+    assert_eq!(step.len(), 2, "{step:?}");
+    assert_full_reload(&step[0], "tsconfig change", &[dir.join("b.ts"), dir.join("tsconfig.json")]);
+    assert_output_err(&step[1], "promoted circular dependency");
+    assert!(
+      !engine.bundler().lock().await.has_snapshot(),
+      "the failed full build empties the cache"
+    );
+
+    // 2. The watched file changes while the cycle is still there. The full build fails again.
+    std::fs::write(dir.join("dep.txt"), "2\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(changed(&dir, "dep.txt", WatcherChangeKind::Update))
+      .await;
+    let step = events.take();
+    assert_eq!(step.len(), 2, "{step:?}");
+    assert_full_reload(&step[0], "the last full build failed", &[dir.join("dep.txt")]);
+    assert_output_err(&step[1], "promoted circular dependency");
+    assert!(!engine.bundler().lock().await.has_snapshot());
+
+    // 3. The cycle is removed. The build recovers.
+    std::fs::write(dir.join("b.ts"), "export const b: string = 'b3';\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "b.ts", WatcherChangeKind::Update)).await;
+    let step = events.take();
+    assert_eq!(step.len(), 2, "{step:?}");
+    assert_full_reload(&step[0], "the last full build failed", &[dir.join("b.ts")]);
+    assert_output_ok(&step[1], "b3");
+    assert!(!engine.get_bundle_state().await.unwrap().last_build_errored);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  /// A change that arrives while a full build runs is queued as an `Hmr` task, which runs no
+  /// build of its own. If the full build fails and empties the scan cache, that task must still
+  /// become a full build, so the clients reload onto new output.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn change_queued_during_failing_full_build_runs_a_full_build() {
+    use rolldown_common::WatcherChangeKind;
+
+    let control = Arc::new(WatchDepControl::default());
+    let (dir, engine, events) =
+      watch_dep_fixture("no-snapshot-queued", Arc::clone(&control), |_| {}).await;
+
+    // A tsconfig change upgrades the task to a full build. While its `buildEnd` waits, the cause
+    // is fixed and the watched file changes, so the coordinator (state `InProgress`) queues the
+    // change as `Hmr`. Then `buildEnd` fails.
+    let (entered_tx, entered_rx) = futures::channel::oneshot::channel();
+    let (release_tx, release_rx) = futures::channel::oneshot::channel();
+    *control.build_end_gate.lock().unwrap() = Some((entered_tx, release_rx));
+    control.fail_build_end.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::fs::write(dir.join("tsconfig.json"), "{ \"compilerOptions\": {} }\n").unwrap();
+    futures::join!(
+      engine.ensure_task_with_changed_files(changed(
+        &dir,
+        "tsconfig.json",
+        WatcherChangeKind::Update
+      )),
+      async {
+        entered_rx.await.unwrap();
+        control.fail_build_end.store(false, std::sync::atomic::Ordering::SeqCst);
+        std::fs::write(dir.join("dep.txt"), "2\n").unwrap();
+        engine
+          .coordinator_sender
+          .unbounded_send(crate::types::coordinator_msg::CoordinatorMsg::WatchEvent(vec![
+            rolldown_fs_watcher::FsEvent::new(dir.join("dep.txt"), WatcherChangeKind::Update),
+          ]))
+          .unwrap();
+        release_tx.send(()).unwrap();
+      },
+    );
+    // Wait for the queued task, which the coordinator starts when the full build ends.
+    engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
+
+    let all = events.take();
+    assert_eq!(all.len(), 4, "{all:?}");
+    assert_full_reload(&all[0], "tsconfig change", &[dir.join("tsconfig.json")]);
+    assert_output_err(&all[1], "buildEnd failed");
+    assert_full_reload(&all[2], "the last full build failed", &[dir.join("dep.txt")]);
+    assert_output_ok(&all[3], "b1");
+    let state = engine.get_bundle_state().await.unwrap();
+    assert!(!state.last_build_errored);
+    assert!(!state.has_stale_output);
+    assert!(engine.bundler().lock().await.has_snapshot());
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
 }

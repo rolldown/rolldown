@@ -29,7 +29,7 @@ export const scan = async (
 
   const inputOptions = await PluginDriver.callOptionsHook(rawInputOptions);
 
-  const option = await createBundlerOptions(inputOptions, rawOutputOptions, false);
+  const bundlerOptions = await createBundlerOptions(inputOptions, rawOutputOptions, false);
 
   const bundler = new BindingBundler();
 
@@ -38,19 +38,13 @@ export const scan = async (
   async function cleanup() {
     if (cleanedUp) return;
     cleanedUp = true;
-    try {
-      await bundler.close();
-    } finally {
-      // scan() never generates, so the invalidate callback never fires;
-      // release the boxes its hooks retained here.
-      option.releaseOptionBoxes();
-    }
+    await bundler.close();
   }
 
   let cleanupPromise = Promise.resolve();
 
   try {
-    const result = await bundler.scan(option.bundlerOptions);
+    const result = await bundler.scan(bundlerOptions);
     unwrapBindingResult(result);
   } catch (err) {
     await cleanup();

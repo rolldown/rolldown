@@ -31,7 +31,7 @@ export async function createBundlerOptions(
    * watch, dev or scan would be written to on every hook call and never read.
    */
   measureTimings = false,
-): Promise<CreatedBundlerOptions> {
+): Promise<BindingBundlerOptions> {
   const inputPlugins = await normalizePluginOption(inputOptions.plugins);
   const outputPlugins = await normalizePluginOption(outputOptions.plugins);
 
@@ -132,20 +132,7 @@ export async function createBundlerOptions(
   );
 
   return {
-    bundlerOptions: {
-      inputOptions: bindingInputOptions,
-      outputOptions: bindingOutputOptions,
-    },
-    releaseOptionBoxes: () => pluginContextData.releaseRetainedOptionBoxes(),
+    inputOptions: bindingInputOptions,
+    outputOptions: bindingOutputOptions,
   };
-}
-
-export interface CreatedBundlerOptions {
-  bundlerOptions: BindingBundlerOptions;
-  /**
-   * Releases the native boxes this build's hooks retained (see
-   * {@linkcode PluginContextData.releaseRetainedOptionBoxes}). Call once the
-   * build is settled, scanned, or closed.
-   */
-  releaseOptionBoxes: () => void;
 }

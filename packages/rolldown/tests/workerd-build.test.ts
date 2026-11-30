@@ -1,20 +1,9 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import v8 from 'node:v8';
 import vm from 'node:vm';
 import { describe, expect, test, vi } from 'vitest';
-import type {
-  ChunkingContext,
-  ModuleInfo,
-  NormalizedInputOptions,
-  NormalizedOutputOptions,
-  OutputAsset,
-  OutputChunk,
-  OutputOptions,
-  Plugin,
-  PluginContext,
-} from '../src';
+import type { Plugin } from '../src';
 import * as bindingProxy from '../src/binding-workerd-proxy';
 import { RolldownMagicString as stubRolldownMagicString } from '../src/workerd-stubs/binding-magic-string';
 import type * as workerdEntryTypes from '../src/workerd';
@@ -265,13 +254,10 @@ describe('workerd build() private-instance disposal', () => {
   });
 
   const pluginError = new Error('plugin failed');
-  const releaseError = new TypeError('release failed');
   const ownCause = new Error('own cause');
 
-  // Forces both cleanups of a failed private build to fail: `generate()`
-  // reports `pluginError`, the option-box release throws `releaseError`, and
-  // every private dispose rejects with the loader's retryable error, so
-  // `build({ module })` gives up after three tries.
+  // `generate()` reports `pluginError`, and every private dispose rejects with
+  // the loader's retryable error, so `build({ module })` gives up after three tries.
   async function withStuckPrivateDispose(
     body: (workerd: typeof workerdEntryTypes, disposeCalls: () => number) => Promise<void>,
   ): Promise<void> {
@@ -290,12 +276,7 @@ describe('workerd build() private-instance disposal', () => {
       },
     }));
     vi.doMock('../src/utils/create-bundler-option', () => ({
-      createBundlerOptions: async () => ({
-        bundlerOptions: {},
-        releaseOptionBoxes: () => {
-          throw releaseError;
-        },
-      }),
+      createBundlerOptions: async () => ({}),
     }));
     vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
       getDeferredRuntimeStats: () => ({ liveInstances: 0 }),
@@ -322,8 +303,7 @@ describe('workerd build() private-instance disposal', () => {
     }
   }
 
-  // An `options` hook error reaches the private dispose as thrown: it fails
-  // before `RolldownBuild` exists, so no release error is attached first.
+  // An `options` hook error reaches the private dispose as thrown.
   function rejectionFromOptionsHook(
     workerd: typeof workerdEntryTypes,
     thrown: unknown,
@@ -339,9 +319,8 @@ describe('workerd build() private-instance disposal', () => {
       .catch((error: unknown) => error);
   }
 
-  // Through the real `RolldownBuild` failure path, which attaches its release
-  // error as the build error's `cause` before the private dispose runs.
-  test('a failed build keeps both a release error and a stuck private dispose', async () => {
+  // Through the real `RolldownBuild` failure path.
+  test('a failed build keeps a stuck private dispose as its `cause`', async () => {
     await withStuckPrivateDispose(async (workerd, disposeCalls) => {
       const failure = (await workerd
         .build({ module: {} as WebAssembly.Module, input: 'x' })
@@ -350,11 +329,7 @@ describe('workerd build() private-instance disposal', () => {
       expect(failure.message).toMatch(/^Build failed with 1 error/);
       expect(failure.errors).toEqual([pluginError]);
       expect(disposeCalls()).toBe(3);
-      // Both cleanup errors stay reachable, in the order they happened.
-      expect(failure.cause).toBeInstanceOf(AggregateError);
-      const [first, second] = (failure.cause as AggregateError).errors;
-      expect(first).toBe(releaseError);
-      expect(second).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
+      expect(failure.cause).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
     });
   });
 
@@ -743,455 +718,4 @@ describe('workerd build() against the built dist', () => {
     },
     180_000,
   );
-});
-
-// Rollup lets a plugin keep the `buildStart` / `buildEnd` context and the
-// normalized options past the build, and a `codeSplitting` classifier may keep
-// its chunking context. Each binding wrapper's methods close over
-// its instance's emnapi env, so what the plugin keeps must hold no wrapper, or
-// the disposed instance's Memory stays reachable.
-describe('workerd build() data a plugin keeps', () => {
-  let dist: ReturnType<typeof loadDistWorkerd> | undefined;
-
-  // The build's rejection message and its cause's, or undefined when it
-  // succeeds. Only strings leave this frame: a kept build error keeps the
-  // instance alive through its unformatted stack trace, which these cases do
-  // not cover.
-  async function settledMessage(
-    build: Promise<unknown>,
-  ): Promise<{ message: string; cause: string | undefined } | undefined> {
-    try {
-      await build;
-      return undefined;
-    } catch (error) {
-      if (!(error instanceof Error)) return { message: String(error), cause: undefined };
-      const cause = error.cause instanceof Error ? error.cause.message : undefined;
-      return { message: error.message, cause };
-    }
-  }
-
-  // Builds once on a fresh instance, disposes it, and reports whether its
-  // Memory was garbage-collected. With `expectedError`, the build must reject
-  // with that error rather than anything its cleanup threw.
-  async function buildAndCollect(
-    plugin: Plugin,
-    output?: OutputOptions,
-    expectedError?: RegExp,
-  ): Promise<boolean> {
-    v8.setFlagsFromString('--expose-gc');
-    const gc: () => void = vm.runInNewContext('gc');
-    const { workerd, wasmModule } = await (dist ??= loadDistWorkerd());
-    const instance = await workerd.createInstance(wasmModule);
-    const memory = new WeakRef(instance.memory);
-    let settled: Awaited<ReturnType<typeof settledMessage>>;
-    try {
-      settled = await settledMessage(
-        workerd.build({
-          instance,
-          input: 'virt:entry.js',
-          plugins: [makeVirtualGraph(3).plugin(), plugin],
-          output: { format: 'esm', ...output },
-        }),
-      );
-    } finally {
-      await instance.dispose();
-    }
-    if (expectedError === undefined) {
-      expect(settled).toBeUndefined();
-    } else {
-      expect(settled?.message).toMatch(expectedError);
-    }
-    for (let i = 0; i < 4; i++) {
-      gc();
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    return memory.deref() === undefined;
-  }
-
-  // Guards the probe: without it, a passing case below could mean a Memory
-  // that is never collected at all.
-  distTest(
-    'the disposed instance is collected when the plugin keeps nothing',
-    async () => {
-      expect(await buildAndCollect({ name: 'keeps-nothing' })).toBe(true);
-    },
-    180_000,
-  );
-
-  // A rejecting closeBundle makes `api/build.ts` throw from its `finally`, so
-  // the generated output skips `releaseBindings()`. Nothing references that
-  // output any more, so the GC that collects the Memory collects it as well.
-  distTest(
-    'the disposed instance is collected when closeBundle rejects after generate',
-    async () => {
-      const failure = 'close-bundle-rejects';
-      const collected = await buildAndCollect(
-        {
-          name: 'rejects-in-close-bundle',
-          async closeBundle() {
-            throw new Error(failure);
-          },
-        },
-        undefined,
-        new RegExp(failure),
-      );
-      expect(collected).toBe(true);
-    },
-    180_000,
-  );
-
-  distTest(
-    'kept buildStart / buildEnd contexts let the disposed instance be collected',
-    async () => {
-      const kept: PluginContext[] = [];
-      let keptGetModuleInfo: PluginContext['getModuleInfo'] | undefined;
-      let entryIdDuringBuild: string | undefined;
-      const collected = await buildAndCollect({
-        name: 'keeps-contexts',
-        buildStart() {
-          kept.push(this);
-          keptGetModuleInfo = this.getModuleInfo;
-        },
-        buildEnd() {
-          kept.push(this);
-          entryIdDuringBuild = this.getModuleInfo('virt:entry.js')?.id;
-        },
-      });
-
-      expect(collected).toBe(true);
-      expect(entryIdDuringBuild).toBe('virt:entry.js');
-      expect(kept).toHaveLength(2);
-      for (const context of kept) {
-        // Data the context holds stays readable; calls into the binding throw.
-        expect(typeof context.meta.rolldownVersion).toBe('string');
-        expect(() => context.getModuleInfo('virt:entry.js')).toThrow(/already released/);
-        expect(() => context.addWatchFile('virt:watched')).toThrow(/already released/);
-        await expect(context.resolve('virt:entry.js')).rejects.toThrow(/already released/);
-      }
-      expect(() => keptGetModuleInfo!('virt:entry.js')).toThrow(/already released/);
-    },
-    180_000,
-  );
-
-  distTest(
-    'kept normalized options stay readable and let the disposed instance be collected',
-    async () => {
-      let buildStartInput: NormalizedInputOptions | undefined;
-      let renderStartInput: NormalizedInputOptions | undefined;
-      let renderStartOutput: NormalizedOutputOptions | undefined;
-      const collected = await buildAndCollect(
-        {
-          name: 'keeps-options',
-          buildStart(inputOptions) {
-            buildStartInput = inputOptions;
-          },
-          renderStart(outputOptions, inputOptions) {
-            renderStartOutput = outputOptions;
-            renderStartInput = inputOptions;
-          },
-        },
-        { banner: '/* kept */' },
-      );
-
-      expect(collected).toBe(true);
-      for (const inputOptions of [buildStartInput!, renderStartInput!]) {
-        expect(inputOptions.input).toEqual(['virt:entry.js']);
-        expect(typeof inputOptions.cwd).toBe('string');
-      }
-      const outputOptions = renderStartOutput!;
-      expect(outputOptions.format).toBe('es');
-      expect(outputOptions.entryFileNames).toBe('[name].js');
-      expect(outputOptions.sourcemap).toBe(false);
-      // A field backed by the caller's own options, not the binding.
-      expect(await outputOptions.banner({} as never)).toBe('/* kept */');
-    },
-    180_000,
-  );
-
-  distTest(
-    'a kept codeSplitting groups[].name context lets the disposed instance be collected',
-    async () => {
-      const kept: ChunkingContext[] = [];
-      const infos: ModuleInfo[] = [];
-      const collected = await buildAndCollect(
-        { name: 'keeps-nothing' },
-        {
-          codeSplitting: {
-            groups: [
-              {
-                name(moduleId, ctx) {
-                  kept.push(ctx);
-                  const info = ctx.getModuleInfo(moduleId);
-                  if (info) infos.push(info);
-                  return null;
-                },
-              },
-            ],
-          },
-        },
-      );
-
-      expect(collected).toBe(true);
-      expect(kept.length).toBeGreaterThan(0);
-      expect(infos.length).toBeGreaterThan(0);
-      // Module infos handed out during the pass stay readable; a binding call
-      // through the kept context throws.
-      for (const info of infos) {
-        expect(info.id).toMatch(/^virt:/);
-        expect(typeof info.code).toBe('string');
-      }
-      expect(() => kept[0].getModuleInfo(infos[0].id)).toThrow(/already released/);
-    },
-    180_000,
-  );
-
-  // `build()` passes `write: false`, so writeBundle never runs here; it
-  // releases its items through the same path as generateBundle.
-  distTest.each([false, true])(
-    'kept generateBundle chunks and assets stay readable and let each disposed instance be collected (mutate: %s)',
-    async (mutate) => {
-      const kept: (OutputChunk | OutputAsset)[] = [];
-      const cycles = 4;
-      let retained = 0;
-      for (let cycle = 0; cycle < cycles; cycle++) {
-        // Odd cycles freeze what they keep; freezing reaches the proxy target.
-        const freeze = cycle % 2 === 1;
-        const collected = await buildAndCollect(
-          {
-            name: 'keeps-bundle-items',
-            buildStart() {
-              this.emitFile({ type: 'asset', fileName: 'kept.txt', source: 'kept asset' });
-            },
-            generateBundle(_options, bundle) {
-              for (const item of Object.values(bundle)) {
-                if (mutate && item.type === 'chunk') {
-                  // Exercise the change collector as well as a proxy whose
-                  // set trap never ran, before optionally freezing the item.
-                  item.code += '\n// kept mutation';
-                  item.imports = [...item.imports];
-                }
-                kept.push(freeze ? Object.freeze(item) : item);
-              }
-            },
-          },
-          { sourcemap: true },
-        );
-        if (!collected) retained++;
-      }
-
-      expect(retained).toBe(0);
-      // Per cycle: the entry chunk, the emitted asset and the sourcemap asset.
-      expect(kept).toHaveLength(cycles * 3);
-      for (const item of kept) {
-        if (item.type === 'chunk') {
-          expect(item.fileName).toBe('virt_entry.js');
-          expect(item.code).toContain('total');
-          expect(item.code.includes('// kept mutation')).toBe(mutate);
-          expect(Object.keys(item.modules)).toContain('virt:entry.js');
-          expect(item.moduleIds).toContain('virt:entry.js');
-          expect(item.imports).toEqual([]);
-          expect(item.map?.mappings).toBeTypeOf('string');
-        } else if (item.fileName === 'kept.txt') {
-          expect(item.source).toBe('kept asset');
-        } else {
-          expect(item.fileName).toBe('virt_entry.js.map');
-          expect(String(item.source)).toContain('"mappings"');
-        }
-      }
-    },
-    180_000,
-  );
-
-  // Getters run with the Proxy as `this`, so they must not rely on `#private`
-  // brand checks.
-  distTest(
-    'kept Proxies of options and contexts read before and after the release',
-    async () => {
-      let input: NormalizedInputOptions | undefined;
-      let output: NormalizedOutputOptions | undefined;
-      let context: PluginContext | undefined;
-      let duringBuild: unknown[] = [];
-      const collected = await buildAndCollect({
-        name: 'keeps-proxies',
-        buildStart() {
-          context = new Proxy(this, {});
-        },
-        renderStart(outputOptions, inputOptions) {
-          input = new Proxy(inputOptions, {});
-          output = new Proxy(outputOptions, {});
-          duringBuild = [
-            input.platform,
-            output.format,
-            output.entryFileNames,
-            context!.getModuleInfo('virt:entry.js')?.id,
-          ];
-        },
-      });
-
-      expect(collected).toBe(true);
-      expect(duringBuild).toEqual(['browser', 'es', '[name].js', 'virt:entry.js']);
-      expect(input!.input).toEqual(['virt:entry.js']);
-      expect(output!.sourcemap).toBe(false);
-      expect(output!.globals).toEqual({});
-      expect(() => context!.getModuleInfo('virt:entry.js')).toThrow(/already released/);
-    },
-    180_000,
-  );
-
-  // A plugin may freeze what it keeps. Freezing is shallow, so the release must
-  // still detach the wrapper, and it must not fail a successful build or
-  // replace the error of a failed one.
-  for (const fails of [false, true]) {
-    const outcome = fails ? 'a build that fails in generateBundle' : 'a successful build';
-    const failure = 'frozen-case-failure';
-    const failLate: Plugin = {
-      name: 'fails-late',
-      generateBundle() {
-        if (fails) throw new Error(failure);
-      },
-    };
-    const expectedError = fails ? new RegExp(failure) : undefined;
-
-    distTest(
-      `frozen buildStart / buildEnd contexts are released on ${outcome}`,
-      async () => {
-        const kept: PluginContext[] = [];
-        const collected = await buildAndCollect(
-          {
-            ...failLate,
-            buildStart() {
-              kept.push(Object.freeze(this));
-            },
-            buildEnd() {
-              kept.push(Object.freeze(this));
-            },
-          },
-          undefined,
-          expectedError,
-        );
-
-        expect(collected).toBe(true);
-        expect(kept).toHaveLength(2);
-        for (const context of kept) {
-          expect(Object.isFrozen(context)).toBe(true);
-          expect(typeof context.meta.rolldownVersion).toBe('string');
-          expect(() => context.getModuleInfo('virt:entry.js')).toThrow(/already released/);
-        }
-      },
-      180_000,
-    );
-
-    distTest(
-      `frozen renderStart options are released on ${outcome}`,
-      async () => {
-        let keptInput: NormalizedInputOptions | undefined;
-        let keptOutput: NormalizedOutputOptions | undefined;
-        const collected = await buildAndCollect(
-          {
-            ...failLate,
-            renderStart(outputOptions, inputOptions) {
-              keptOutput = Object.freeze(outputOptions);
-              keptInput = Object.freeze(inputOptions);
-            },
-          },
-          undefined,
-          expectedError,
-        );
-
-        expect(collected).toBe(true);
-        expect(Object.isFrozen(keptInput)).toBe(true);
-        expect(Object.isFrozen(keptOutput)).toBe(true);
-        expect(keptInput!.input).toEqual(['virt:entry.js']);
-        expect(typeof keptInput!.cwd).toBe('string');
-        expect(keptOutput!.format).toBe('es');
-        expect(keptOutput!.entryFileNames).toBe('[name].js');
-      },
-      180_000,
-    );
-
-    distTest(
-      `a frozen groups[].name context is released on ${outcome}`,
-      async () => {
-        const kept: ChunkingContext[] = [];
-        const infos: ModuleInfo[] = [];
-        const collected = await buildAndCollect(
-          failLate,
-          {
-            codeSplitting: {
-              groups: [
-                {
-                  name(moduleId, ctx) {
-                    kept.push(Object.freeze(ctx));
-                    const info = ctx.getModuleInfo(moduleId);
-                    if (info) infos.push(info);
-                    return null;
-                  },
-                },
-              ],
-            },
-          },
-          expectedError,
-        );
-
-        expect(collected).toBe(true);
-        expect(infos.length).toBeGreaterThan(0);
-        for (const info of infos) {
-          expect(info.id).toMatch(/^virt:/);
-          expect(typeof info.code).toBe('string');
-        }
-        expect(Object.isFrozen(kept[0])).toBe(true);
-        expect(() => kept[0].getModuleInfo(infos[0].id)).toThrow(/already released/);
-      },
-      180_000,
-    );
-
-    // Freezing the context's own cell (an internal field) makes its release
-    // throw: the rest must still be released, the error must surface after,
-    // and a failed build must keep its own error.
-    distTest(
-      `a release that throws still releases the rest on ${outcome}`,
-      async () => {
-        const { workerd, wasmModule } = await (dist ??= loadDistWorkerd());
-        const instance = await workerd.createInstance(wasmModule);
-        const others: PluginContext[] = [];
-        let settled: Awaited<ReturnType<typeof settledMessage>>;
-        try {
-          settled = await settledMessage(
-            workerd.build({
-              instance,
-              input: 'virt:entry.js',
-              plugins: [
-                makeVirtualGraph(3).plugin(),
-                {
-                  name: 'freezes-its-cell',
-                  buildStart() {
-                    Object.freeze((this as unknown as { bindingCell: object }).bindingCell);
-                  },
-                },
-                {
-                  ...failLate,
-                  buildStart() {
-                    others.push(this);
-                  },
-                },
-              ],
-              output: { format: 'esm' },
-            }),
-          );
-        } finally {
-          await instance.dispose();
-        }
-
-        expect(others).toHaveLength(1);
-        expect(() => others[0].getModuleInfo('virt:entry.js')).toThrow(/already released/);
-        if (fails) {
-          expect(settled?.message).toMatch(failure);
-          expect(settled?.cause).toMatch(/read only property 'value'/);
-        } else {
-          expect(settled?.message).toMatch(/read only property 'value'/);
-        }
-      },
-      180_000,
-    );
-  }
 });

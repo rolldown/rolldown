@@ -28,8 +28,6 @@ import {
   stringifyModuleId,
   type UniqueModuleId,
 } from '../utils/module-id';
-import { type BindingCell, beginNativeCall, endNativeCall } from '../utils/threadless-free';
-import type { ModuleSideEffectsAccess } from '../utils/transform-module-info';
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { fsModule, type RolldownFsModule } from './fs';
 import type { CustomPluginOptions, ModuleOptions, Plugin, ResolvedId } from './index';
@@ -331,18 +329,9 @@ export interface PluginContext extends MinimalPluginContext {
 export class PluginContextImpl extends MinimalPluginContextImpl {
   fs: RolldownFsModule = fsModule;
   getModuleInfo: GetModuleInfo;
-  // Empty after `releaseBinding()`.
-  private readonly bindingCell: BindingCell<BindingPluginContext>;
-  /** @internal */
-  public readonly moduleSideEffectsAccess: ModuleSideEffectsAccess = {
-    getModuleSideEffects: (id, callOption) => this.binding().getModuleSideEffects(id, callOption),
-    setModuleSideEffects: (id, value, callOption) =>
-      this.binding().setModuleSideEffects(id, value, callOption),
-  };
-
   constructor(
     private outputOptions: OutputOptions,
-    context: BindingPluginContext,
+    private context: BindingPluginContext,
     plugin: Plugin,
     private data: PluginContextData,
     private onLog: LogHandler,
@@ -351,35 +340,10 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     private currentLoadingModule?: string,
   ) {
     super(onLog, logLevel, plugin.name!, watchMode);
-    this.bindingCell = { value: context };
-    // Reads the cell on each call rather than closing over `context`, so a
-    // copy of `getModuleInfo` the plugin keeps does not keep the wrapper alive.
     this.getModuleInfo = (id: string) =>
-      this.data.getModuleInfo(id, this.binding(), this.moduleSideEffectsAccess, (moduleId) =>
+      this.data.getModuleInfo(id, context, (moduleId) =>
         this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
       );
-  }
-
-  // Not a `#private` method: a context reached through a Proxy or a derived
-  // object (`Object.create(this)`) must keep working.
-  private binding(): BindingPluginContext {
-    const context = this.bindingCell.value;
-    if (context === undefined) {
-      throw new Error('This plugin context has already released its binding object');
-    }
-    return context;
-  }
-
-  /**
-   * Drop the binding wrapper at the build's terminal release (see
-   * `PluginContextData.retainContextBox`): the wrapper's methods keep the
-   * binding instance that made it alive, so a context a plugin keeps would keep
-   * that instance's memory too. Data the context copied stays readable; calls
-   * into the binding throw from now on. A `load()` / `resolve()` still in
-   * flight holds its own reference, so its deferred box release still runs.
-   */
-  releaseBinding(): void {
-    this.bindingCell.value = undefined;
   }
 
   public async load(
@@ -393,52 +357,39 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     if (id === this.currentLoadingModule) {
       this.onLog(LOG_LEVEL_WARN, logCycleLoading(this.pluginName, this.currentLoadingModule));
     }
-    // A fire-and-forget call may outlive its hook: bracket the native `load`
-    // through the `getModuleInfo` continuation so a box release waits for it
-    // (see `releaseOrDefer`). Read once: `releaseBinding()` may run during the
-    // await, and the deferred release needs this same box at `endNativeCall`.
-    const context = this.binding();
-    beginNativeCall(context);
-    try {
-      const resolveDependencies = options.resolveDependencies === true;
-      const moduleInfo = this.data.getModuleInfo(
-        id,
-        context,
-        this.moduleSideEffectsAccess,
-        (moduleId) => this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
-      );
-      // The code is set once the module is parsed, which can be before its imports are resolved.
-      if (moduleInfo !== null && moduleInfo.code !== null && !resolveDependencies) {
-        return moduleInfo;
-      }
-
-      const loadPromiseMap = resolveDependencies
-        ? this.data.loadModuleWithDependenciesPromiseMap
-        : this.data.loadModulePromiseMap;
-      let loadPromise = loadPromiseMap.get(id);
-      if (!loadPromise) {
-        // The options apply only when this call creates the module.
-        const moduleOptionsReceipt = this.data.saveResolutionOptions({ meta: options.meta || {} });
-        loadPromise = context
-          .load(rawId, attributes, options.moduleSideEffects ?? undefined, resolveDependencies, {
-            packageJsonPath: options.packageJsonPath ?? undefined,
-            moduleOptionsReceipt,
-          })
-          .catch(() => {
-            // avoid reusing the promise if it's an error
-            // because the error may happen only in non-supported hooks (e.g. `buildStart` hook)
-            loadPromiseMap.delete(id);
-          });
-        loadPromiseMap.set(id, loadPromise);
-      }
-
-      await loadPromise;
-      return this.data.getModuleInfo(id, context, this.moduleSideEffectsAccess, (moduleId) =>
-        this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
-      )!;
-    } finally {
-      endNativeCall(context);
+    const resolveDependencies = options.resolveDependencies === true;
+    const moduleInfo = this.data.getModuleInfo(id, this.context, (moduleId) =>
+      this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
+    );
+    // The code is set once the module is parsed, which can be before its imports are resolved.
+    if (moduleInfo !== null && moduleInfo.code !== null && !resolveDependencies) {
+      return moduleInfo;
     }
+
+    const loadPromiseMap = resolveDependencies
+      ? this.data.loadModuleWithDependenciesPromiseMap
+      : this.data.loadModulePromiseMap;
+    let loadPromise = loadPromiseMap.get(id);
+    if (!loadPromise) {
+      // The options apply only when this call creates the module.
+      const moduleOptionsReceipt = this.data.saveResolutionOptions({ meta: options.meta || {} });
+      loadPromise = this.context
+        .load(rawId, attributes, options.moduleSideEffects ?? undefined, resolveDependencies, {
+          packageJsonPath: options.packageJsonPath ?? undefined,
+          moduleOptionsReceipt,
+        })
+        .catch(() => {
+          // avoid reusing the promise if it's an error
+          // because the error may happen only in non-supported hooks (e.g. `buildStart` hook)
+          loadPromiseMap.delete(id);
+        });
+      loadPromiseMap.set(id, loadPromise);
+    }
+
+    await loadPromise;
+    return this.data.getModuleInfo(id, this.context, (moduleId) =>
+      this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
+    )!;
   }
 
   public async resolve(
@@ -449,8 +400,6 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     if (typeof importer === 'object' && importer !== null) {
       importer = stringifyModuleId(importer.rawId, importer.attributes);
     }
-    // Read once, as in `load` above.
-    const context = this.binding();
     let receipt: number | undefined = undefined;
     if (options != null) {
       receipt = this.data.saveResolveOptions(options);
@@ -464,44 +413,36 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
       },
       undefined as BindingVitePluginCustom | undefined,
     );
-    // Same fire-and-forget contract as `load` above: the native `resolve`
-    // holds a napi borrow on the box until it settles, so an eager release
-    // requested while this call is in flight must wait for it.
-    beginNativeCall(context);
+    let res: BindingPluginContextResolvedId | null;
     try {
-      let res: BindingPluginContextResolvedId | null;
-      try {
-        res = await context.resolve(source, importer, {
-          importKind: options?.kind,
-          custom: receipt,
-          isEntry: options?.isEntry,
-          skipSelf: options?.skipSelf,
-          vitePluginCustom,
-          attributes: options?.attributes,
-        } satisfies Record<keyof BindingPluginContextResolveOptions, unknown>);
-      } finally {
-        if (receipt != null) {
-          this.data.removeSavedResolveOptions(receipt);
-        }
-      }
-
-      if (res == null) return null;
-      // Only this resolution's own options, as in Rollup. It does not change the module.
-      const { moduleOptionsReceipt, ...resolved } = res;
-      const own = this.data.takeResolutionOptions(moduleOptionsReceipt);
-      return {
-        ...resolved,
-        external:
-          res.external === 'relative'
-            ? unreachable(`The PluginContext resolve result external couldn't be 'relative'`)
-            : res.external,
-        meta: own?.meta ?? {},
-        moduleSideEffects: res.moduleSideEffects ?? null,
-        packageJsonPath: res.packageJsonPath,
-      };
+      res = await this.context.resolve(source, importer, {
+        importKind: options?.kind,
+        custom: receipt,
+        isEntry: options?.isEntry,
+        skipSelf: options?.skipSelf,
+        vitePluginCustom,
+        attributes: options?.attributes,
+      } satisfies Record<keyof BindingPluginContextResolveOptions, unknown>);
     } finally {
-      endNativeCall(context);
+      if (receipt != null) {
+        this.data.removeSavedResolveOptions(receipt);
+      }
     }
+
+    if (res == null) return null;
+    // Only this resolution's own options, as in Rollup. It does not change the module.
+    const { moduleOptionsReceipt, ...resolved } = res;
+    const own = this.data.takeResolutionOptions(moduleOptionsReceipt);
+    return {
+      ...resolved,
+      external:
+        res.external === 'relative'
+          ? unreachable(`The PluginContext resolve result external couldn't be 'relative'`)
+          : res.external,
+      meta: own?.meta ?? {},
+      moduleSideEffects: res.moduleSideEffects ?? null,
+      packageJsonPath: res.packageJsonPath,
+    };
   }
 
   public emitFile: PluginContext['emitFile'] = (file): string => {
@@ -524,7 +465,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
           ),
         );
       }
-      return this.binding().emitPrebuiltChunk({
+      return this.context.emitPrebuiltChunk({
         fileName: file.fileName,
         immutable: file.immutable,
         name: file.name,
@@ -546,7 +487,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
       );
     }
     if (file.type === 'chunk') {
-      return this.binding().emitChunk({
+      return this.context.emitChunk({
         preserveEntrySignatures: bindingifyPreserveEntrySignatures(file.preserveSignature),
         ...file,
       });
@@ -556,7 +497,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
         ? undefined
         : this.outputOptions.sanitizeFileName!(file.name || 'asset');
     const filename = file.fileName ? undefined : this.getAssetFileNames(file);
-    return this.binding().emitFile(
+    return this.context.emitFile(
       {
         ...file,
         originalFileName: file.originalFileName || undefined,
@@ -581,15 +522,15 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
   }
 
   public getFileName(referenceId: string): string {
-    return this.binding().getFileName(referenceId);
+    return this.context.getFileName(referenceId);
   }
 
   public getModuleIds(): IterableIterator<string> {
-    return this.data.getModuleIds(this.binding());
+    return this.data.getModuleIds(this.context);
   }
 
   public addWatchFile(id: string): void {
-    this.binding().addWatchFile(id);
+    this.context.addWatchFile(id);
   }
 
   public parse(input: string, options?: ParserOptions | null): Program {

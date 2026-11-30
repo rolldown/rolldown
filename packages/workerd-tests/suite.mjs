@@ -1,5 +1,5 @@
 // End-to-end suite for `@rolldown/browser/workerd` inside real workerd (via
-// Miniflare): multi-module build, error surface, lifecycle/admission, memory slope.
+// Miniflare): multi-module build, error surface, lifecycle/admission.
 //
 // Runs against `packages/browser/dist`; browser-tests' prepare-fixture.mjs
 // checks the packed package's `workerd` export condition.
@@ -13,7 +13,6 @@ import { stripVTControlCharacters } from 'node:util';
 import { Miniflare } from 'miniflare';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-const MiB = 1024 * 1024;
 
 const args = new Map(
   process.argv
@@ -21,76 +20,8 @@ const args = new Map(
     .map((arg) => arg.split('=', 2))
     .filter((entry) => entry.length === 2),
 );
-const flags = new Set(process.argv.slice(2).filter((arg) => !arg.includes('=')));
 
 const distDir = path.resolve(repoRoot, args.get('--dist') ?? 'packages/browser/dist');
-const rounds = Number(args.get('--rounds') ?? 20);
-const slopeModules = 300;
-// Rounds discarded before measuring: the first rebuilds on a fresh instance pay
-// one-time allocations that are not a per-rebuild leak.
-const warmupRounds = 2;
-// `--measure` reports the slopes without enforcing the budgets, to re-derive them.
-const measureOnly = flags.has('--measure');
-// The smallest slope a run can show: one 64 KiB Wasm page spread over the
-// post-warmup intervals (~0.0037 MiB/rebuild at --rounds=20).
-const quantum = 65536 / (rounds - warmupRounds - 1) / MiB;
-
-// How deep `renderchunk-stacked` stacks the renderChunk hook, to give the
-// workload-resolution control at the bottom a signal above page noise. Only the
-// invocation count moves retention (the ~25 KiB chunk is under one page). Depth 6
-// sits past the dlmalloc arena step between depths 3 and 4, on a flat plateau, so
-// one depth either way gives the same signal.
-const STACKED_RENDER_CHUNK_PLUGINS = 6;
-const renderChunkDepth = (variant) =>
-  variant === 'renderchunk-stacked' ? STACKED_RENDER_CHUNK_PLUGINS : 1;
-
-// What one round owes `transform`: the whole slope graph (`slopeModules` modules
-// plus 4 utils and 1 entry) AND rolldown's injected runtime module, which
-// transform sees even though no `load` ever serves it.
-const TRANSFORMED_MODULES_PER_ROUND = slopeModules + 5 + 1;
-// Hook invocations one round owes. The output hooks run once per chunk, times
-// their stack depth; the `transform-ast*` rows hook the BUILD side instead, so
-// their count is per-module.
-const hookCallsPerRound = (variant) =>
-  variant.startsWith('transform-ast') ? TRANSFORMED_MODULES_PER_ROUND : renderChunkDepth(variant);
-
-// ---------------------------------------------------------------------------
-// MEMORY BUDGETS -- MiB of Wasm linear memory retained per identical rebuild on
-// ONE reusable instance; they catch a hook-input eager-release path dropping out.
-// Each budget is the slope measured on the DEBUG wasm at --rounds=20 (the count
-// ci.yml runs) plus ~25% headroom; re-derive with `--measure`.
-const MEMORY_BUDGETS = {
-  // Baseline, not a bare rebuild: every variant installs `slopeGraphPlugin`, so
-  // this row includes serving the 305-module graph across the JS boundary. Only
-  // deltas between rows isolate one hook's retention.
-  nohooks: { budget: 0.249 }, // measured 0.199
-  // A generateBundle hook that reads its chunks. Its per-invocation bundle copy
-  // is released when the hook returns (pinned by
-  // packages/rolldown/tests/workerd-output-ownership.test.ts); rising above
-  // baseline means that copy stopped being freed.
-  generatebundle: { budget: 0.228 }, // measured 0.182
-  // renderChunk receives a BindingRenderedChunk, snapshot-and-released per
-  // invocation. Climbing toward 0.55 means that eager release broke.
-  'renderchunk-nomodules': { budget: 0.263 }, // measured 0.21
-  // ...plus reading `chunk.modules` (one BindingRenderedModule per module, also
-  // released). The band cannot see that cost return (0.021 fits under it); the
-  // `moduleBoxDelta` control below can. Both rows stay at depth 1 because
-  // stacking makes each jitter +-2 quanta and eats that control's margin.
-  renderchunk: { budget: 0.263 }, // measured 0.21
-  // The `renderchunk-nomodules` hook stacked STACKED_RENDER_CHUNK_PLUGINS deep:
-  // a broken release shows 6x here, and its gap over `nohooks` feeds the
-  // workload-resolution control at the bottom.
-  'renderchunk-stacked': { budget: 0.432 }, // measured 0.346
-  // The only BUILD-side row (306 hook calls a round): a transform hook reading
-  // `meta.ast`. oxc's `ParseResult` is an upstream napi class whose native
-  // storage is freed only by reading each field, which `wrapParseResult` in
-  // packages/rolldown/src/utils/parse.ts does.
-  'transform-ast': { budget: 0.331 }, // measured 0.265
-  // The failing half: `this.parse()` on broken source throws, but oxc fills
-  // `ParseResult` first, so the throwing branch owes the same drains, and they
-  // must run before the error check.
-  'transform-ast-error': { budget: 0.331 }, // measured 0.265
-};
 
 // ---------------------------------------------------------------------------
 // Artifact preflight: a missing artifact is a hard failure naming the command
@@ -154,9 +85,6 @@ const elapsed = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
 
 console.log(`workerd suite: dist=${path.relative(repoRoot, distDir)}`);
 
-// ===========================================================================
-// PART 1 -- behaviour: build, errors, lifecycle, concurrency, capabilities.
-// ===========================================================================
 const behavior = await dispatch('/behavior');
 if (behavior.error) throw new Error(`worker failed before reporting: ${behavior.error}`);
 assert.equal(behavior.ok, true, `a case threw unexpectedly: ${JSON.stringify(behavior, null, 2)}`);
@@ -212,7 +140,7 @@ assert.equal(
 assert.equal(generated.stamp, '-transformed-by-workerd-suite');
 assert.equal(generated.moduleTag, '390-transformed-by-workerd-suite');
 console.log(
-  `  [1/8] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
+  `  [1/7] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
     `total=${generated.total}) ${elapsed()}`,
 );
 
@@ -257,7 +185,7 @@ assert.equal(
   'a FAILED build({module}) must still dispose the private instance it created',
 );
 console.log(
-  `  [2/8] error surface            ok  (${caught.errorCount} error(s), code frame ` +
+  `  [2/7] error surface            ok  (${caught.errorCount} error(s), code frame ` +
     `inlined in message, ${caught.frameCount} separate .frame, ` +
     `failed build({module}) self-disposed) ${elapsed()}`,
 );
@@ -283,7 +211,7 @@ assert.match(lifecycle.buildAfterDispose.error.message, /has been disposed/);
 assert.equal(lifecycle.instanceADisposed, true);
 assert.equal(lifecycle.instanceBDisposed, true);
 assert.equal(lifecycle.liveDelta, 0, 'the lifecycle case must leak no instance');
-console.log(`  [3/8] lifecycle contracts      ok  ${elapsed()}`);
+console.log(`  [3/7] lifecycle contracts      ok  ${elapsed()}`);
 
 // --- CASE 4: concurrency and admission -------------------------------------
 // Both promises fulfilling is not success: each build runs a distinct entry with
@@ -338,7 +266,7 @@ assert.equal(
 );
 assert.equal(concurrency.liveDelta, 0, 'the concurrency case must leak no instance');
 console.log(
-  `  [4/8] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
+  `  [4/7] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
     `${elapsed()}`,
 );
 
@@ -356,14 +284,12 @@ assert.deepEqual(
 );
 assert.ok(capabilities.memoryBytes > 0);
 console.log(
-  `  [5/8] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
+  `  [5/7] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
     `memory=${(capabilities.memoryBytes / (1024 * 1024)).toFixed(1)}MiB) ${elapsed()}`,
 );
 
 // --- CASE 6: fire-and-forget this.load() -----------------------------------
-// An un-awaited `this.load()` keeps a napi borrow on the plugin-context box past
-// the hook's settle, so its eager release must wait for the call. Fails if the
-// release trips the napi borrow checker and fails the build.
+// An un-awaited `this.load()` outlives its hook and must not fail the build.
 assert.equal(fireAndForgetLoad.chunkCount, 1, 'the fire-and-forget this.load() build must succeed');
 assert.equal(
   fireAndForgetLoad.awaitedCodeType,
@@ -371,193 +297,20 @@ assert.equal(
   'an awaited this.load() must still deliver the module info',
 );
 assert.equal(fireAndForgetLoad.liveDelta, 0, 'build({module}) must dispose its private instance');
-console.log(`  [6/8] fire-and-forget load     ok  ${elapsed()}`);
+console.log(`  [6/7] fire-and-forget load     ok  ${elapsed()}`);
 
 // --- CASE 7: failed-build reuse --------------------------------------------
-// A stranded options box grows ~1 MiB per failed build (see
-// `caseFailedBuildReuse` in worker.js); the 0.25 bound sits 4x under that.
 assert.equal(failedBuildReuse.unexpectedSuccess, undefined, 'the failing builds must fail');
 assert.equal(failedBuildReuse.failures, 10, 'every failing build must reject');
-assert.equal(failedBuildReuse.sawOptions, 10, 'buildStart must read the options box every build');
-assert.ok(
-  failedBuildReuse.slopeMiBPerFailedBuild < 0.25,
-  `failed builds must not retain their options graph: ` +
-    `${failedBuildReuse.slopeMiBPerFailedBuild.toFixed(4)} MiB/failed-build (leak signal ~1.0)`,
-);
 assert.equal(
   failedBuildReuse.recoveredChunkCount,
   1,
   'the instance must still build successfully after repeated failed builds',
 );
 assert.equal(behavior.finalLiveInstances, behavior.baselineLiveInstances, 'an instance leaked');
-console.log(
-  `  [7/8] failed-build reuse       ok  ` +
-    `(${failedBuildReuse.slopeMiBPerFailedBuild.toFixed(4)} MiB/failed-build) ${elapsed()}`,
-);
-
-// ===========================================================================
-// PART 2 -- memory slope with plugin hooks.
-// ===========================================================================
-/** Post-warmup MiB of Wasm linear memory retained per identical rebuild. */
-function slopeMiBPerRound(memPerRound) {
-  const post = memPerRound.slice(warmupRounds);
-  assert.ok(post.length >= 2, `need at least ${warmupRounds + 2} rounds to measure a slope`);
-  return (post.at(-1) - post[0]) / (post.length - 1) / MiB;
-}
-
-const slopes = {};
-const firstSamples = {};
-const failures = [];
-for (const variant of Object.keys(MEMORY_BUDGETS)) {
-  const report = await dispatch(
-    `/memory?variant=${variant}&rounds=${rounds}&modules=${slopeModules}` +
-      `&hooks=${renderChunkDepth(variant)}`,
-  );
-  // A dispose() failure is fatal too: a teardown that breaks only after N
-  // rebuilds must not pass a budget.
-  if (report.error || report.disposeError) {
-    throw new Error(
-      `memory variant ${variant} failed:\n` +
-        [report.error, report.disposeError].filter(Boolean).join('\n'),
-    );
-  }
-  assert.equal(report.memPerRound.length, rounds, `variant ${variant} did not run every round`);
-  assert.equal(report.disposed, true, `variant ${variant} left its instance undisposed`);
-  assert.equal(
-    report.liveDelta,
-    0,
-    `variant ${variant} did not return the live-instance count to its pre-case value ` +
-      `(delta ${report.liveDelta})`,
-  );
-  if (variant !== 'nohooks') {
-    // The driver's own arithmetic, so a worker that installed fewer hooks or
-    // transformed a smaller graph cannot satisfy it.
-    const expectedHookCalls = rounds * hookCallsPerRound(variant);
-    assert.equal(
-      report.hookCalls,
-      expectedHookCalls,
-      `variant ${variant} ran ${report.hookCalls} hook calls, expected ${expectedHookCalls}`,
-    );
-    assert.ok(report.modulesSeen > 0, `variant ${variant} hook observed nothing`);
-  }
-  // Identical rebuilds must produce identical output, or the slope is not
-  // comparing like with like.
-  assert.equal(
-    new Set(report.outputBytesPerRound).size,
-    1,
-    `variant ${variant} produced different output across rounds`,
-  );
-
-  const slope = slopeMiBPerRound(report.memPerRound);
-  slopes[variant] = slope;
-  firstSamples[variant] = report.memPerRound[0];
-
-  // POSITIVE CONTROL -- prove the telemetry is alive. If `instance.memoryBytes`
-  // went constant, every slope would read 0 and pass its budget. Every variant
-  // grows (the shared `nohooks` baseline retains on its own), so all are checked.
-  const distinctSamples = new Set(report.memPerRound).size;
-  report.memPerRound.forEach((bytes, index) => {
-    // Wasm linear memory can only grow, and never below the pages the instance
-    // declared at creation. A sample outside that is not a measurement.
-    assert.ok(
-      Number.isSafeInteger(bytes) && bytes >= report.declaredInitialMemoryBytes,
-      `variant ${variant} round ${index + 1} reported memoryBytes=${bytes}, which is not a ` +
-        `live linear-memory size (>= ${report.declaredInitialMemoryBytes})`,
-    );
-    assert.ok(
-      index === 0 || bytes >= report.memPerRound[index - 1],
-      `variant ${variant} memoryBytes SHRANK at round ${index + 1} ` +
-        `(${report.memPerRound[index - 1]} -> ${bytes}); Wasm linear memory cannot shrink, ` +
-        'so this accessor is no longer reporting it',
-    );
-  });
-  // `slopeMiBPerRound` already asserted this window is at least 2 samples wide.
-  const post = report.memPerRound.slice(warmupRounds);
-  assert.ok(
-    post.at(-1) > post[0],
-    `variant ${variant} retained NOTHING across ${post.length} rebuilds ` +
-      `(${post[0]} -> ${post.at(-1)} bytes). instance.memoryBytes is not tracking this ` +
-      'instance any more, so the slope below would read 0.000 and pass every budget. ' +
-      'Fix the telemetry; do not relax this check.',
-  );
-  assert.ok(
-    distinctSamples >= 3,
-    `variant ${variant} reported only ${distinctSamples} distinct memoryBytes value(s) ` +
-      `across ${rounds} rounds; the accessor looks stubbed or quantised into uselessness`,
-  );
-
-  const { budget } = MEMORY_BUDGETS[variant];
-  const verdict = measureOnly ? 'measured' : slope > budget ? 'OVER BUDGET' : 'ok';
-  console.log(
-    `  [8/8] memory ${variant.padEnd(21)} ${verdict.padEnd(11)} ` +
-      `${slope.toFixed(3)} MiB/rebuild` +
-      ` (budget ${budget.toFixed(3)})` +
-      `  [${report.memFirstMiB} -> ${report.memLastMiB} MiB over ${rounds} rounds]`,
-  );
-  if (!measureOnly && slope > budget) {
-    failures.push(
-      `memory variant '${variant}' retained ${slope.toFixed(3)} MiB/rebuild, ` +
-        `budget is ${budget.toFixed(3)} MiB/rebuild. A hook-input eager-release path ` +
-        '(dropInner wiring) regressed, or a new leak was introduced. Investigate before ' +
-        'raising this budget.',
-    );
-  }
-}
-
-// The strongest positive control: the telemetry must RESOLVE a workload
-// difference, not merely move. A counter that grows but ignores the build passes
-// every per-variant check above but fails here. The `renderchunk-stacked` gap
-// over `nohooks` measured 38-40 quanta with a 0 first-round gap; the 0.030
-// threshold (~8 quanta) clears page jitter on both rows and still fails if the
-// gap collapses to the single-hook 3 quanta. Gaps are compared as magnitudes
-// because the arena tail can flip the sign.
-if (!measureOnly) {
-  const hookSlopeDelta = slopes['renderchunk-stacked'] - slopes.nohooks;
-  const hookFirstDelta = (firstSamples['renderchunk-stacked'] - firstSamples.nohooks) / MiB;
-  if (Math.abs(hookSlopeDelta) < 0.03 && Math.abs(hookFirstDelta) < 0.1) {
-    failures.push(
-      `the renderChunk workload is no longer distinguishable from the baseline: ` +
-        `'renderchunk-stacked' ${slopes['renderchunk-stacked'].toFixed(3)} vs 'nohooks' ` +
-        `${slopes.nohooks.toFixed(3)} MiB/rebuild (gap ${hookSlopeDelta.toFixed(3)}, threshold ` +
-        `0.030) and a first-round footprint gap of ${hookFirstDelta.toFixed(3)} MiB (threshold ` +
-        '0.1). EITHER ' +
-        'instance.memoryBytes stopped tracking what the build does -- in ' +
-        'which case every slope above is meaningless -- OR the per-hook cost itself was ' +
-        'eliminated, in which case re-run with `--measure` and re-baseline the whole ' +
-        'MEMORY_BUDGETS table.',
-    );
-  }
-
-  const moduleBoxDelta = slopes.renderchunk - slopes['renderchunk-nomodules'];
-  if (moduleBoxDelta > 0.014) {
-    failures.push(
-      `reading chunk.modules costs ${moduleBoxDelta.toFixed(3)} MiB/rebuild over not reading it ` +
-        `('renderchunk' ${slopes.renderchunk.toFixed(3)} vs 'renderchunk-nomodules' ` +
-        `${slopes['renderchunk-nomodules'].toFixed(3)}); the rows were identical at baseline. ` +
-        'Either `snapshotChunkModules` stopped covering the hook path, or the ' +
-        'BindingRenderedModule boxes leak again.',
-    );
-  }
-}
-
-if (measureOnly) {
-  console.log(`\nMEASURED SLOPES (--measure, budgets not enforced):`);
-  console.log(JSON.stringify(slopes, null, 2));
-  // The two controls above, in the unit they are calibrated in, so a re-baseline
-  // can read its margin off the run instead of recomputing it.
-  const gap = slopes['renderchunk-stacked'] - slopes.nohooks;
-  const boxDelta = slopes.renderchunk - slopes['renderchunk-nomodules'];
-  console.log(
-    `workload-resolution gap ${gap.toFixed(4)} (${(gap / quantum).toFixed(1)} quanta, ` +
-      `threshold 0.030) | moduleBoxDelta ${boxDelta.toFixed(4)} ` +
-      `(${(boxDelta / quantum).toFixed(1)} quanta, ceiling 0.014) | quantum ` +
-      `${quantum.toFixed(4)} MiB/rebuild`,
-  );
-} else if (failures.length > 0) {
-  throw new Error(`\n${failures.join('\n')}`);
-}
+console.log(`  [7/7] failed-build reuse       ok  ${elapsed()}`);
 
 console.log(
-  `\nOK: @rolldown/browser/workerd builds, fails, disposes, admits and retains ` +
-    `memory as expected inside real workerd (${elapsed()})`,
+  `\nOK: @rolldown/browser/workerd builds, fails, disposes and admits as expected ` +
+    `inside real workerd (${elapsed()})`,
 );

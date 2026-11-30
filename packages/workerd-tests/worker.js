@@ -6,8 +6,6 @@ import wasmModule from './rolldown-binding.wasm32-wasip1.wasm';
 
 const { build, createInstance, getWorkerdRuntimeStats } = workerdApi;
 
-const MiB = 1024 * 1024;
-
 // ---------------------------------------------------------------------------
 // Error reporting helpers. Errors cannot cross the workerd/Node boundary, so
 // everything the driver asserts on is flattened into plain JSON here.
@@ -505,18 +503,11 @@ async function caseFireAndForgetLoad() {
   };
 }
 
-// CASE 7: failed builds never reach the native `invalidateJsSideCache` callback
-// (it fires only after a successful generate), so they must release their option
-// boxes at their own settle. The ~1 MiB banner rides inside the normalized
-// options: a stranded box grows the arena ~1 MiB per failed build.
+// CASE 7: a caller-owned instance still builds after repeated failed builds.
 async function caseFailedBuildReuse() {
-  const banner = '/*' + 'x'.repeat(1024 * 1024) + '*/';
   const rounds = 10;
-  const warmup = 2;
   const instance = await createInstance(wasmModule);
-  const mem = [];
   let failures = 0;
-  let sawOptions = 0;
   try {
     for (let i = 0; i < rounds; i++) {
       try {
@@ -526,25 +517,19 @@ async function caseFailedBuildReuse() {
           plugins: [
             {
               name: 'failing-load',
-              buildStart(opts) {
-                // Read through the options box so the wrapper (and its
-                // retained box) actually exists, mirroring real plugins.
-                if (opts.platform) sawOptions += 1;
-              },
               resolveId: (source) => (source === 'virt:main.js' ? source : null),
               load() {
                 throw new Error('deliberate load failure');
               },
             },
           ],
-          output: { format: 'esm', banner },
+          output: { format: 'esm' },
         });
         return { unexpectedSuccess: true };
       } catch (e) {
         if (!/deliberate load failure/.test(String(e?.message ?? e))) throw e;
         failures += 1;
       }
-      mem.push(instance.memoryBytes);
     }
     const recovered = await build({
       instance,
@@ -558,11 +543,8 @@ async function caseFailedBuildReuse() {
       ],
       output: { format: 'esm' },
     });
-    const post = mem.slice(warmup);
     return {
       failures,
-      sawOptions,
-      slopeMiBPerFailedBuild: (post.at(-1) - post[0]) / (post.length - 1) / (1024 * 1024),
       recoveredChunkCount: recovered.output.filter((item) => item.type === 'chunk').length,
     };
   } finally {
@@ -587,228 +569,12 @@ async function caseCapabilities() {
 }
 
 // ---------------------------------------------------------------------------
-// PART 2: memory slope across identical rebuilds on ONE reusable instance. The
-// graph is deliberately larger than the behaviour fan so per-rebuild retention
-// stays well above measurement noise.
-function makeSlopeGraph(moduleCount) {
-  const files = new Map();
-  const utils = 4;
-  for (let u = 0; u < utils; u += 1) {
-    files.set(
-      `slope:util-${u}.js`,
-      [
-        `export function util${u}(x) { return (x * ${u + 1} + ${u}) % 65521; }`,
-        `export const NAME_${u} = 'util-${u}';`,
-        `export function fmt${u}(v) { return NAME_${u} + ':' + util${u}(v); }`,
-      ].join('\n'),
-    );
-  }
-  for (let i = 0; i < moduleCount; i += 1) {
-    const u = i % utils;
-    const lines = [];
-    lines.push(
-      i + 1 < moduleCount
-        ? `import { value as next } from 'slope:mod-${i + 1}.js';`
-        : 'const next = 1;',
-    );
-    lines.push(`import { util${u}, fmt${u} } from 'slope:util-${u}.js';`);
-    // Periodic fat modules keep the rendered output substantial.
-    if (i % 25 === 24) {
-      for (let k = 0; k < 60; k += 1) {
-        lines.push(
-          `export function handler_${i}_${k}(input) { const s = fmt${u}(input + ${k}); return input % ${k + 2} === 0 ? s + '-' + util${u}(input ^ ${k}) : s; }`,
-        );
-      }
-    }
-    lines.push(`export const value = util${u}(${i}) + next;`);
-    lines.push(`export function describe_${i}() { return fmt${u}(value); }`);
-    files.set(`slope:mod-${i}.js`, lines.join('\n'));
-  }
-  const fanOut = Math.min(moduleCount, 8);
-  const entry = [];
-  for (let f = 0; f < fanOut; f += 1) {
-    const target = Math.floor((moduleCount / fanOut) * f);
-    entry.push(
-      `import { value as v${f}, describe_${target} as d${f} } from 'slope:mod-${target}.js';`,
-    );
-  }
-  entry.push(
-    `export const total = [${Array.from({ length: fanOut }, (_, f) => `v${f}`).join(', ')}].reduce((a, b) => a + b, 0);`,
-  );
-  entry.push(
-    `export const banner = [${Array.from({ length: fanOut }, (_, f) => `d${f}()`).join(', ')}].join('|');`,
-  );
-  files.set('slope:entry.js', entry.join('\n'));
-  return files;
-}
-
-function slopeGraphPlugin(files) {
-  return {
-    name: 'workerd-suite-slope-graph',
-    resolveId(source) {
-      return files.has(source) ? source : null;
-    },
-    load(id) {
-      return files.get(id) ?? null;
-    },
-  };
-}
-
-async function caseMemorySlope(url) {
-  const variant = url.searchParams.get('variant') ?? 'nohooks';
-  const rounds = Number(url.searchParams.get('rounds') ?? 10);
-  const moduleCount = Number(url.searchParams.get('modules') ?? 150);
-  // renderChunk stack depth, supplied by the driver so it can predict `hookCalls`
-  // (see STACKED_RENDER_CHUNK_PLUGINS there).
-  const renderChunkPlugins = Number(url.searchParams.get('hooks') ?? 1);
-  const files = makeSlopeGraph(moduleCount);
-
-  const baseline = getWorkerdRuntimeStats().liveInstances;
-  const instance = await createInstance(wasmModule);
-  const memPerRound = [];
-  const outputBytesPerRound = [];
-  let hookCalls = 0;
-  let modulesSeen = 0;
-  let error = null;
-  let disposeError = null;
-  try {
-    for (let round = 0; round < rounds; round += 1) {
-      const plugins = [slopeGraphPlugin(files)];
-      if (variant === 'generatebundle') {
-        // What a real generateBundle hook does: read the chunks it is given.
-        plugins.push({
-          name: 'workerd-suite-generate-bundle',
-          generateBundle(_options, bundle) {
-            hookCalls += 1;
-            let seen = 0;
-            for (const item of Object.values(bundle)) {
-              if (item.type === 'chunk') seen += item.code.length;
-            }
-            modulesSeen = seen;
-          },
-        });
-      } else if (variant === 'renderchunk-nomodules' || variant === 'renderchunk-stacked') {
-        // Receives the rendered chunk but never touches `modules`. Same hook for
-        // both variants; only the stack depth differs.
-        for (let p = 0; p < renderChunkPlugins; p += 1) {
-          plugins.push({
-            name: `workerd-suite-render-chunk-nomodules-${p}`,
-            renderChunk(code, chunk) {
-              hookCalls += 1;
-              modulesSeen = code.length + chunk.fileName.length;
-              return null;
-            },
-          });
-        }
-      } else if (variant === 'renderchunk') {
-        for (let p = 0; p < renderChunkPlugins; p += 1) {
-          plugins.push({
-            name: `workerd-suite-render-chunk-${p}`,
-            renderChunk(_code, chunk) {
-              hookCalls += 1;
-              // Reading `chunk.modules` marshals one object per module.
-              modulesSeen = Object.keys(chunk.modules).length;
-              return null;
-            },
-          });
-        }
-      } else if (variant === 'transform-ast') {
-        // Reads `meta.ast` (the parseAst() path) once per MODULE. Each read mints
-        // an oxc `ParseResult` freed only by reading its fields (`wrapParseResult`
-        // in packages/rolldown/src/utils/parse.ts); `body.length` forces the program.
-        plugins.push({
-          name: 'workerd-suite-transform-ast',
-          transform(_code, _id, meta) {
-            hookCalls += 1;
-            modulesSeen += meta.ast.body.length;
-            return null;
-          },
-        });
-      } else if (variant === 'transform-ast-error') {
-        // The failing half: `this.parse()` on broken source throws, but oxc fills
-        // the whole `ParseResult` first, so the throwing branch owes the same
-        // drains. Appending to the real source keeps retention on the
-        // `transform-ast` scale.
-        plugins.push({
-          name: 'workerd-suite-transform-ast-error',
-          transform(code) {
-            hookCalls += 1;
-            let caught = null;
-            try {
-              this.parse(`${code}\nfunction (`);
-            } catch (e) {
-              caught = e;
-            }
-            // Those drains run BEFORE the error check, so this pins that they do
-            // not eat the diagnostics on the way past: same code, same frame.
-            if (caught?.code !== 'PARSE_ERROR' || !caught.message.includes('function (')) {
-              throw new Error(
-                'this.parse() must reject broken source with a framed PARSE_ERROR, got: ' +
-                  `${caught?.message ?? '(no error)'}`,
-              );
-            }
-            modulesSeen += 1;
-            return null;
-          },
-        });
-      } else if (variant !== 'nohooks') {
-        throw new Error(`unknown memory variant: ${variant}`);
-      }
-
-      const result = await build({
-        instance,
-        input: 'slope:entry.js',
-        plugins,
-        output: { format: 'esm' },
-      });
-      let bytes = 0;
-      for (const item of result.output) {
-        bytes += item.type === 'chunk' ? item.code.length : String(item.source).length;
-      }
-      if (bytes === 0) throw new Error(`round ${round + 1} produced no output`);
-      outputBytesPerRound.push(bytes);
-      memPerRound.push(instance.memoryBytes);
-    }
-  } catch (e) {
-    error = String(e?.stack ?? e);
-  } finally {
-    // Own field, never folded into `error`: if every round succeeded and only
-    // teardown broke, swallowing it would pass the budget on a broken instance.
-    try {
-      await instance.dispose();
-    } catch (e) {
-      disposeError = String(e?.stack ?? e);
-    }
-  }
-
-  return {
-    variant,
-    rounds,
-    moduleCount,
-    hookCalls,
-    modulesSeen,
-    memPerRound,
-    memFirstMiB: memPerRound.length ? +(memPerRound[0] / MiB).toFixed(3) : null,
-    memLastMiB: memPerRound.length ? +(memPerRound.at(-1) / MiB).toFixed(3) : null,
-    // The floor every sample must clear.
-    declaredInitialMemoryBytes: getWorkerdRuntimeStats().declaredInitialMemoryBytes,
-    outputBytesPerRound,
-    disposed: instance.disposed,
-    liveDelta: getWorkerdRuntimeStats().liveInstances - baseline,
-    error,
-    disposeError,
-  };
-}
-
-// ---------------------------------------------------------------------------
 export default {
   async fetch(request) {
     const url = new URL(request.url);
     let payload;
     try {
-      if (url.pathname === '/memory') {
-        payload = await caseMemorySlope(url);
-      } else if (url.pathname === '/behavior') {
+      if (url.pathname === '/behavior') {
         // One warm-up build first, so the cases start from a warm isolate: it
         // pays the first-touch Wasm growth.
         const files = fanFiles();

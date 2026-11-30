@@ -6,8 +6,8 @@ import * as bindingNamespace from './binding.cjs';
 import { build as rolldownBuild } from './api/build';
 import type { InputOptions } from './options/input-options';
 import type { OutputOptions } from './options/output-options';
-import type { RolldownOutput } from './types/rolldown-output';
-import { RolldownOutputImpl } from './types/rolldown-output-impl';
+import { getLazyFields } from './types/plain-object-like';
+import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
 import {
   createInstance,
   disposePrivateInstance,
@@ -33,6 +33,29 @@ export interface WorkerdBuildOptions extends InputOptions {
   output?: OutputOptions;
 }
 
+/**
+ * Read every lazy output field into plain data. The fields read from the instance, which can be
+ * disposed before the result, and the wrappers behind them keep its memory alive.
+ */
+function toPlainOutput(result: RolldownOutput): RolldownOutput {
+  const plain = { output: result.output.map(toPlainOutputItem) } as RolldownOutput;
+  if (result.mangleCache !== undefined) plain.mangleCache = result.mangleCache;
+  return plain;
+}
+
+function toPlainOutputItem(item: OutputChunk | OutputAsset): OutputChunk | OutputAsset {
+  const plain: Record<string, unknown> = { type: item.type };
+  for (const field of getLazyFields(item)) {
+    plain[field] = item[field as keyof typeof item];
+  }
+  if (item.type === 'chunk') {
+    plain.modules = Object.fromEntries(
+      Object.entries(item.modules).map(([id, module]) => [id, { ...module }]),
+    );
+  }
+  return plain as unknown as OutputChunk | OutputAsset;
+}
+
 async function buildWithInstance(
   instance: WorkerdRolldownInstance,
   inputOptions: InputOptions,
@@ -40,12 +63,7 @@ async function buildWithInstance(
 ): Promise<RolldownOutput> {
   enterInstance(instance);
   try {
-    const result = await rolldownBuild({ ...inputOptions, output, write: false });
-    // Materialize every output field while the instance is still the active
-    // binding, then drop the raw binding wrappers: their methods close over the
-    // instance's emnapi env, so a retained result would keep its memory alive.
-    if (result instanceof RolldownOutputImpl) result.releaseBindings();
-    return result;
+    return toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false }));
   } finally {
     exitInstance(instance);
   }
@@ -54,10 +72,9 @@ async function buildWithInstance(
 /**
  * Record a failed private dispose on the build error without throwing, so the
  * build error is always what `build()` rejects with. The disposal error becomes
- * `cause`; a cause the error already has (a release error, or its own) is kept
- * beside it in an AggregateError. A thrown value that is not an object, or
- * whose `cause` cannot be read or can be neither assigned nor redefined, drops
- * the disposal error.
+ * `cause`; a cause the error already has is kept beside it in an
+ * AggregateError. A thrown value that is not an object, or whose `cause` cannot
+ * be read or can be neither assigned nor redefined, drops the disposal error.
  * See internal-docs/workerd-managed-instance/implementation.md (invariant 6).
  */
 function attachDisposeError(error: unknown, disposeError: unknown): void {

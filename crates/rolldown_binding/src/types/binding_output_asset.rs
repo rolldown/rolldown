@@ -106,7 +106,7 @@ impl BindingOutputAsset {
 ///
 /// Returns `slice()`, not the external view: emnapi remembers the external buffer's creation
 /// address, so passing that object back into the binding would read freed memory once
-/// `dropInner` released the asset. The `slice()` copy has no such entry.
+/// the asset is freed. The `slice()` copy has no such entry.
 #[cfg(target_family = "wasm")]
 fn js_owned_uint8_array<'env>(
   env: &'env Env,

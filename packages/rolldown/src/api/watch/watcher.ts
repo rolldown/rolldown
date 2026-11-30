@@ -54,9 +54,8 @@ class Watcher {
   closed: boolean;
   inner: BindingWatcher;
   emitter: WatcherEmitter;
-  releaseOptionBoxes: (() => void)[];
 
-  constructor(emitter: WatcherEmitter, inner: BindingWatcher, releaseOptionBoxes: (() => void)[]) {
+  constructor(emitter: WatcherEmitter, inner: BindingWatcher) {
     this.closed = false;
     this.inner = inner;
     this.emitter = emitter;
@@ -65,7 +64,6 @@ class Watcher {
       await this.close();
       originClose();
     };
-    this.releaseOptionBoxes = releaseOptionBoxes;
 
     // Defer so watch() returns the emitter before the first build,
     // giving the caller a chance to attach .on() handlers.
@@ -76,12 +74,7 @@ class Watcher {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    try {
-      await this.inner.close();
-    } finally {
-      // Free the option boxes a per-rebuild invalidate did not release.
-      for (const release of this.releaseOptionBoxes) release();
-    }
+    await this.inner.close();
   }
 
   private async run(): Promise<void> {
@@ -107,13 +100,6 @@ export async function createWatcher(
       .flat(),
   );
   const callback = createEventCallback(emitter);
-  const bindingWatcher = new BindingWatcher(
-    bundlerOptions.map((option) => option.bundlerOptions),
-    callback,
-  );
-  new Watcher(
-    emitter,
-    bindingWatcher,
-    bundlerOptions.map((option) => option.releaseOptionBoxes),
-  );
+  const bindingWatcher = new BindingWatcher(bundlerOptions, callback);
+  new Watcher(emitter, bindingWatcher);
 }

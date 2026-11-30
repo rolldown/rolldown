@@ -10,7 +10,3 @@ export const isSingleThread: boolean = !support.dev;
 // traversal are off on every WASI artifact, even threaded MultiThread, so gate
 // those on this.
 export const isWasiTest: boolean = !support.watch;
-
-// Threadless WASI only. Same field `src/utils/threadless-free.ts` reads, so
-// eager-free assertions match the package.
-export const isThreadlessWasi: boolean = support.threadlessWasi;

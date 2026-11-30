@@ -73,8 +73,7 @@ export class DevEngine {
   ): Promise<DevEngine> {
     assertRuntimeFeature('dev');
     inputOptions = await PluginDriver.callOptionsHook(inputOptions);
-    // Dev needs threads, so no option box is retained on the artifacts where it runs.
-    const options = await createBundlerOptions(inputOptions, outputOptions, false);
+    const bundlerOptions = await createBundlerOptions(inputOptions, outputOptions, false);
 
     const userOnHmrUpdates = devOptions.onHmrUpdates;
     const bindingOnHmrUpdates: BindingDevOptions['onHmrUpdates'] = userOnHmrUpdates
@@ -133,7 +132,7 @@ export class DevEngine {
       hotUpdate: devOptions.hotUpdate,
     };
 
-    const inner = new BindingDevEngine(options.bundlerOptions, bindingDevOptions);
+    const inner = new BindingDevEngine(bundlerOptions, bindingDevOptions);
 
     return new DevEngine(inner);
   }

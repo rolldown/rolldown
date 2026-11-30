@@ -15,8 +15,7 @@ import { OutputChunkImpl } from '../types/output-chunk-impl';
 import type { OutputAsset, OutputChunk, RolldownOutput, SourceMap } from '../types/rolldown-output';
 import { bindingifySourcemap } from '../types/sourcemap';
 import { type AssetSource, bindingAssetSource, transformAssetSource } from './asset-source';
-import { type BindingCell, shouldEagerlyFreeOutputs } from './threadless-free';
-import { snapshotChunkModules, transformChunkModules } from './transform-rendered-chunk';
+import { transformChunkModules } from './transform-rendered-chunk';
 
 export function transformToRollupSourceMap(map: string): SourceMap {
   const parsed: Omit<SourceMap, 'toString' | 'toUrl'> = JSON.parse(map);
@@ -52,13 +51,9 @@ export function transformToRollupSourceMap(map: string): SourceMap {
   return obj;
 }
 
-function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputChunkImpl {
+function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputChunk {
   return new OutputChunkImpl(bindingChunk);
 }
-
-// The binding cell of each mutable bundle item, on threadless WASI only (see
-// `releaseOutputBundleItems`).
-const mutableItemCells: WeakMap<OutputChunk | OutputAsset, BindingCell<unknown>> = new WeakMap();
 
 function transformToMutableRollupOutputChunk(
   bindingChunk: BindingOutputChunk,
@@ -66,81 +61,65 @@ function transformToMutableRollupOutputChunk(
   codeCache?: Map<string, OutputCodeCacheEntry>,
 ): OutputChunk {
   const fileName = bindingChunk.getFileName();
-  // The getters reach the wrapper only through this cell, so clearing it
-  // leaves a kept item holding plain data.
-  const cell: BindingCell<BindingOutputChunk> = { value: bindingChunk };
-  const binding = (): BindingOutputChunk => {
-    if (cell.value === undefined) {
-      throw new Error('This output chunk has already released its binding object');
-    }
-    return cell.value;
-  };
   const chunk = {
     type: 'chunk',
     get code() {
-      const current = binding();
-      if (!codeCache) return current.getCode();
-      const identity = current.getCodeIdentity();
+      if (!codeCache) return bindingChunk.getCode();
+      const identity = bindingChunk.getCodeIdentity();
       const hit = codeCache.get(fileName);
       if (hit && hit.identity === identity) return hit.code;
-      const code = current.getCode();
-      codeCache.set(fileName, { identity, holder: current, code });
+      const code = bindingChunk.getCode();
+      codeCache.set(fileName, { identity, holder: bindingChunk, code });
       return code;
     },
     get immutable() {
-      return binding().getImmutable();
+      return bindingChunk.getImmutable();
     },
     fileName,
     // Metadata is read lazily: the bundle is rebuilt for every JS `generateBundle`/`writeBundle`
     // hook, and most hooks read only a few fields of a few outputs. Each read crosses NAPI, and
     // the Proxy below caches the first read, so a field is still fetched at most once per hook.
     get name() {
-      return binding().getName();
+      return bindingChunk.getName();
     },
     get modules() {
-      // Each getModules() call mints per-module boxes only finalizers reclaim,
-      // so snapshot and release them on threadless WASI. Safe because the proxy
-      // caches this map and output-hook changes never send `modules` to Rust.
-      const bindingModules = binding().getModules();
-      return shouldEagerlyFreeOutputs()
-        ? snapshotChunkModules(bindingModules)
-        : transformChunkModules(bindingModules);
+      return transformChunkModules(bindingChunk.getModules());
     },
     get imports() {
-      return binding().getImports();
+      return bindingChunk.getImports();
     },
     get dynamicImports() {
-      return binding().getDynamicImports();
+      return bindingChunk.getDynamicImports();
     },
     get exports() {
-      return binding().getExports();
+      return bindingChunk.getExports();
     },
     get isEntry() {
-      return binding().getIsEntry();
+      return bindingChunk.getIsEntry();
     },
     get facadeModuleId() {
-      return binding().getFacadeModuleId() || null;
+      return bindingChunk.getFacadeModuleId() || null;
     },
     get isDynamicEntry() {
-      return binding().getIsDynamicEntry();
+      return bindingChunk.getIsDynamicEntry();
     },
     get moduleIds() {
-      return binding().getModuleIds();
+      return bindingChunk.getModuleIds();
     },
     get map() {
-      const map = binding().getMap();
+      const map = bindingChunk.getMap();
       return map ? transformToRollupSourceMap(map) : null;
     },
     get sourcemapFileName() {
-      return binding().getSourcemapFileName() || null;
+      return bindingChunk.getSourcemapFileName() || null;
     },
     get preliminaryFileName() {
-      return binding().getPreliminaryFileName();
+      return bindingChunk.getPreliminaryFileName();
     },
   } as OutputChunk;
   const cache: Record<string | symbol, any> = {};
   let assigned: Set<string | symbol> | undefined;
-  const proxy = new Proxy(chunk, {
+  return new Proxy(chunk, {
     get(target, p) {
       if (p in cache) {
         return cache[p];
@@ -158,9 +137,7 @@ function transformToMutableRollupOutputChunk(
       if (!assigned) {
         const names = new Set<string | symbol>();
         assigned = names;
-        // The proxy's set trap must not capture the raw wrapper: a kept
-        // chunk would retain its instance even after the cell is cleared.
-        changed.updated.set(fileName, () => collectChunkChange(binding(), chunk, cache, names));
+        changed.updated.set(fileName, () => collectChunkChange(bindingChunk, chunk, cache, names));
       }
       assigned.add(p);
       return true;
@@ -170,8 +147,6 @@ function transformToMutableRollupOutputChunk(
       return p in target;
     },
   });
-  if (shouldEagerlyFreeOutputs()) mutableItemCells.set(proxy, cell);
-  return proxy;
 }
 
 /**
@@ -267,7 +242,7 @@ function isSameStrings(value: unknown, original: string[]): boolean {
   return true;
 }
 
-function transformToRollupOutputAsset(bindingAsset: BindingOutputAsset): OutputAssetImpl {
+function transformToRollupOutputAsset(bindingAsset: BindingOutputAsset): OutputAsset {
   return new OutputAssetImpl(bindingAsset);
 }
 
@@ -276,41 +251,32 @@ function transformToMutableRollupOutputAsset(
   changed: ChangedOutputs,
 ): OutputAsset {
   const fileName = bindingAsset.getFileName();
-  // The getters reach the wrapper only through this cell, so clearing it
-  // leaves a kept item holding plain data.
-  const cell: BindingCell<BindingOutputAsset> = { value: bindingAsset };
-  const binding = (): BindingOutputAsset => {
-    if (cell.value === undefined) {
-      throw new Error('This output asset has already released its binding object');
-    }
-    return cell.value;
-  };
   const asset = {
     type: 'asset',
     get immutable() {
-      return binding().getImmutable();
+      return bindingAsset.getImmutable();
     },
     fileName,
     // Lazy for the same reason as chunk metadata above.
     get originalFileName() {
-      return binding().getOriginalFileName() || null;
+      return bindingAsset.getOriginalFileName() || null;
     },
     get originalFileNames() {
-      return binding().getOriginalFileNames();
+      return bindingAsset.getOriginalFileNames();
     },
     get source(): AssetSource {
-      return transformAssetSource(binding().getSource());
+      return transformAssetSource(bindingAsset.getSource());
     },
     get name() {
-      return binding().getName() ?? undefined;
+      return bindingAsset.getName() ?? undefined;
     },
     get names() {
-      return binding().getNames();
+      return bindingAsset.getNames();
     },
   } as OutputAsset;
   const cache: Record<string | symbol, any> = {};
   let immutableAssigned = false;
-  const proxy = new Proxy(asset, {
+  return new Proxy(asset, {
     get(target, p) {
       if (p in cache) {
         return cache[p];
@@ -332,8 +298,6 @@ function transformToMutableRollupOutputAsset(
       return true;
     },
   });
-  if (shouldEagerlyFreeOutputs()) mutableItemCells.set(proxy, cell);
-  return proxy;
 }
 
 /**
@@ -347,21 +311,14 @@ export function trackOutputExternalMemory(output: BindingOutputs): void {
 
 export function transformToRollupOutput(output: BindingOutputs): RolldownOutput {
   const { chunks, assets } = output;
-  const chunkItems = chunks.map((chunk) => transformToRollupOutputChunk(chunk));
-  const assetItems = assets.map((asset) => transformToRollupOutputAsset(asset));
-  const outputItems: (OutputChunk | OutputAsset)[] = [...chunkItems, ...assetItems];
   const transformed = {
-    output: outputItems,
+    output: [
+      ...chunks.map((chunk) => transformToRollupOutputChunk(chunk)),
+      ...assets.map((asset) => transformToRollupOutputAsset(asset)),
+    ],
   } as RolldownOutput;
   if (output.mangleCache !== undefined) {
     transformed.mangleCache = output.mangleCache;
-  }
-  if (shouldEagerlyFreeOutputs()) {
-    for (const item of [...chunkItems, ...assetItems]) {
-      // Cache every lazy field, then drop the binding wrapper. Runs after
-      // `output.mangleCache` is copied, so the release is the final native read.
-      item.releaseBindings();
-    }
   }
   return transformed;
 }
@@ -415,60 +372,6 @@ export function transformToOutputBundle(
       return true;
     },
   });
-}
-
-// The getter-backed fields of `transformToMutableRollupOutputChunk` /
-// `transformToMutableRollupOutputAsset`; every other field is copied up front.
-const LAZY_MUTABLE_CHUNK_FIELDS = [
-  'code',
-  'immutable',
-  'name',
-  'modules',
-  'imports',
-  'dynamicImports',
-  'exports',
-  'isEntry',
-  'facadeModuleId',
-  'isDynamicEntry',
-  'moduleIds',
-  'map',
-  'sourcemapFileName',
-  'preliminaryFileName',
-] as const satisfies readonly (keyof OutputChunk)[];
-
-const LAZY_MUTABLE_ASSET_FIELDS = [
-  'immutable',
-  'originalFileName',
-  'originalFileNames',
-  'source',
-  'name',
-  'names',
-] as const satisfies readonly (keyof OutputAsset)[];
-
-/**
- * Read every getter-backed field of the hook's bundle items through their
- * proxies, which cache what they read, then detach each item's binding
- * wrapper. On threadless WASI the items' boxes are dropped when
- * `generateBundle` / `writeBundle` settles, and Rollup lets a plugin keep the
- * bundle past the hook, so a kept item must neither read them afterwards nor
- * hold the wrapper, whose methods pin the instance's Memory. Pass the items as
- * created: one the plugin deleted from the bundle can still be kept.
- * See internal-docs/workerd-managed-instance/implementation.md.
- */
-export function releaseOutputBundleItems(items: readonly (OutputChunk | OutputAsset)[]): void {
-  for (const item of items) {
-    const fields = item.type === 'asset' ? LAZY_MUTABLE_ASSET_FIELDS : LAZY_MUTABLE_CHUNK_FIELDS;
-    for (const field of fields) {
-      try {
-        void (item as unknown as Record<string, unknown>)[field];
-      } catch {
-        // A later read of this field throws the released-binding error
-        // instead; cleanup must not replace the hook's own outcome.
-      }
-    }
-    const cell = mutableItemCells.get(item);
-    if (cell !== undefined) cell.value = undefined;
-  }
 }
 
 export interface ChangedOutputs {

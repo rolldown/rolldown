@@ -50,8 +50,8 @@ context and unshared memory.
    `ERR_NAPI_WASI_CLEANUP_PENDING`) a few macrotasks apart; if it still fails,
    the error is reported and the handle is dropped. When the build also
    failed, the build error is always what `build()` rejects with; the disposal
-   error becomes its `cause`, or, if it already has one (a release error, or
-   its own), an `AggregateError` of that cause and then the disposal error. A
+   error becomes its `cause`, or, if it already has one, an `AggregateError` of
+   that cause and then the disposal error. A
    `cause` that refuses the assignment (read-only, getter-only, or a throwing
    setter) is redefined as a data property. A thrown value that is not an
    object, or whose `cause` cannot be read or can be neither assigned nor
@@ -70,53 +70,16 @@ The public handle has no raw binding exports: only `build()` reaches them, and
 it counts every use. Objects taken through the internal `instanceExports()`
 before disposal keep the dead instance's own Memory alive until dropped; emnapi
 refuses every `napi_*` call into the destroyed context, so they cannot reach
-any live instance. `build()` releases the result's raw binding wrappers after
-materializing it, so a retained result keeps no instance alive.
+any live instance. `build()` copies the
+result into plain data (`toPlainOutput` in `workerd-build.ts`), so a retained
+result stays readable after disposal and keeps no instance alive.
 
-What a plugin keeps follows the same rule, because a binding wrapper's methods
-close over its instance's emnapi env and `dropInner()` frees only the Rust
-payload. `PluginContextData` and the output hooks detach what they release:
-
-- the `buildStart` / `buildEnd` contexts and the context passed to
-  `output.codeSplitting.groups[].name` drop their wrapper at the build's
-  terminal release (`releaseBinding` on `PluginContextImpl` and
-  `ChunkingContextImpl`); later binding calls throw "already released", while
-  data the context holds or handed out stays readable. A `this.load()` /
-  `this.resolve()` still in flight reads the wrapper once before its first
-  await, so the deferred box drop (`releaseOrDefer`) still runs at its
-  `endNativeCall`;
-- the normalized input and output options drop theirs when their boxes are
-  released (the invalidate callback before `writeBundle`, or the terminal
-  release), after caching every box-backed field, so kept options stay
-  readable;
-- the chunks and assets of a `generateBundle` / `writeBundle` bundle drop
-  theirs when the hook settles (`releaseOutputBundleItems` in
-  `utils/transform-to-rollup-output.ts`), after caching every getter-backed
-  field, so kept items stay readable and hold plain data only.
-
-The first two are both needed: a kept plugin context reaches the options
-through its `data`. Contexts kept from other hooks (`resolveId`, `load`,
-`transform`, `generateBundle`, ...) still hold their wrapper, so each keeps its
-instance's Memory alive until the plugin drops it; so does a kept
-`generateBundle` / `writeBundle` bundle object, which reaches its hook's
-context.
-
-A plugin may `Object.freeze` what it keeps, so each of these objects holds
-its wrapper in a small cell object (`BindingCell` in `utils/threadless-free.ts`,
-`state` in `ChunkingContextImpl`, which also holds its module-info cache; a
-bundle item's getters close over their cell) rather than a plain field:
-freezing is shallow, so the release can still clear the cell. The cell and the
-accessor that reads it are TypeScript-private, never `#private`: a getter
-reached through a Proxy or a derived object runs with that object as `this`,
-which fails a `#private` brand check.
-The chunk's change collector must also read its wrapper through the cell.
-Capturing the raw wrapper in the proxy's `set` trap keeps it alive even when
-the plugin never assigns a property. Changes are collected before the hook's
-`finally` materializes the kept items and clears their cells.
-`PluginContextData`'s release runs every item even when one throws, then
-rethrows the first error. On a failed build, `RolldownBuild#build` keeps the build error and
-attaches a release error as its `cause`; a later private-instance disposal
-error joins it (invariant 6).
+What a plugin keeps still holds its binding wrapper, whose methods close over
+the instance's emnapi env, so it keeps that instance's Memory alive. The native
+data behind a wrapper waits for its GC finalizer, as on every other build.
+Wasm memory adds no GC pressure, so rebuilds on one instance grow its memory
+until the host collects. Freeing that data earlier is a separate change
+(#11899).
 
 ## Tests
 

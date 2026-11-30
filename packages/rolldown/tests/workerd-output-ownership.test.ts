@@ -1,6 +1,4 @@
-// Output-memory ownership on the threadless-WASI flavor, through the built dist
-// workerd entry: that flavor copies every output field to JavaScript and frees the
-// native payload at once, because workerd never runs the GC finalizers that would.
+// What `build()` of the built dist workerd entry returns is JS-owned plain data.
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +101,7 @@ describe('workerd output ownership against the built dist', () => {
   );
 
   distTest(
-    'generateBundle hook copies are released per invocation while mutations apply and rebuilds work',
+    'generateBundle mutations apply and rebuilds on one instance work',
     async () => {
       const { workerd, wasmModule } = await loadDistWorkerd();
       const graph = makeVirtualGraph(5);
@@ -117,9 +115,6 @@ describe('workerd output ownership against the built dist', () => {
             const keys = Object.keys(bundle);
             seenBundleKeys.push(keys);
             const chunk = bundle[keys[0]] as OutputChunk & { code: string };
-            // Reading + writing `code` marks the chunk changed; the mutation
-            // must survive the hook's bundle copy being released when this
-            // invocation returns.
             chunk.code = `${chunk.code}\n// stamped-by-generate-bundle`;
             // Model a plugin stashing the bundle object past the hook.
             stashedChunk = chunk;
@@ -135,9 +130,7 @@ describe('workerd output ownership against the built dist', () => {
         const firstChunk = first.output[0] as OutputChunk;
         expect(firstChunk.code).toContain('// stamped-by-generate-bundle');
 
-        // The hook's copy was dropped after the invocation, but every lazy
-        // field was cached first: `modules`, which nothing read during the
-        // hook, stays readable on the kept chunk.
+        // `modules`, which nothing read during the hook, stays readable on the kept chunk.
         expect(stashedChunk).toBeDefined();
         expect(stashedChunk!.code).toContain('// stamped-by-generate-bundle');
         expect(Object.keys(stashedChunk!.modules)).toContain('virt:entry.js');

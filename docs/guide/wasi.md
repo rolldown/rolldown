@@ -60,22 +60,6 @@ any work starts, so they fail at once instead of hanging.
 
 `viteImportGlobPlugin()` does not follow directory symlinks on WASI.
 
-## Plugins on threadless WASI
-
-Threadless hosts, workerd above all, rarely run garbage-collection finalizers.
-So on this build only, Rolldown frees native data early, and reading freed data
-throws:
-
-| What a plugin keeps                                                                                                                                                            | Readable until                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `this` in any hook except `buildStart` / `buildEnd`, and native objects a hook receives, such as `meta.magicString`                                                            | That hook call settles (see the workerd note below) |
-| `this` in `buildStart` / `buildEnd`, and the context passed to `output.codeSplitting.groups[].name`                                                                            | `generate()` / `write()` settles                    |
-| Normalized options, the `moduleParsed` module info, the chunk passed to `renderChunk`, `this.getModuleInfo()` results, the `bundle` passed to `generateBundle` / `writeBundle` | Always: they are copied into JavaScript             |
-
-So a `buildStart`-bound `this.addWatchFile` still works in `writeBundle`, but
-throws in `closeBundle`, which runs at `bundle.close()`. Copy what you need
-while its hook is running.
-
 ## Cloudflare Workers (workerd)
 
 `@rolldown/browser/workerd` bundles in memory with the usual `input`, `plugins`
@@ -109,9 +93,8 @@ export default {
 - To release an instance, wait for its builds to settle, then
   `await instance.dispose()`. It rejects while a build is running; if cleanup
   itself rejects, call it again.
-- `meta.magicString` is not available on this build. Reading it in `transform`,
-  or in `renderChunk` with `experimental.nativeMagicString`, throws. Return
-  `{ code }` from the hook instead.
+- `meta.magicString` is not available on this build. Reading it in `transform`
+  or `renderChunk` throws. Return `{ code }` from the hook instead.
 
 Configure Wrangler to import the Wasm file as a precompiled module. The loader
 rejects byte buffers, URLs and `Response` objects, because workerd does not
@@ -136,6 +119,12 @@ An instance starts with about 64 MiB of Wasm memory and can grow;
 in 64 KiB pages. `instance.memoryBytes` and
 `getWorkerdRuntimeStats()` report address space, not the memory the platform
 counts.
+
+Native data behind the objects that plugins receive is freed when JavaScript
+collects those objects. Wasm memory does not make the host collect sooner, so
+many builds on one instance can grow its memory. Dispose the instance and create
+a new one to release it. A plugin must not use an object from a build after the
+build's instance is disposed.
 
 Cloudflare Workers limits the JavaScript heap and Wasm memory of an isolate to
 128 MB. Test representative bundles with `wrangler dev` before production, and

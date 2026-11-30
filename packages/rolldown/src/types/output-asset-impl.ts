@@ -2,76 +2,48 @@ import type { BindingOutputAsset } from '../binding.cjs';
 import { lazyProp } from '../decorators/lazy';
 import type { AssetSource } from '../utils/asset-source';
 import { transformAssetSource } from '../utils/asset-source';
-import { getLazyFields, PlainObjectLike } from './plain-object-like';
+import { PlainObjectLike } from './plain-object-like';
 import type { OutputAsset } from './rolldown-output';
 
 export class OutputAssetImpl extends PlainObjectLike implements OutputAsset {
   readonly type = 'asset' as const;
 
-  // Undefined after `releaseBindings()`.
-  private bindingAsset: BindingOutputAsset | undefined;
-
-  constructor(bindingAsset: BindingOutputAsset) {
+  constructor(private bindingAsset: BindingOutputAsset) {
     super();
-    this.bindingAsset = bindingAsset;
-  }
-
-  // Not `#private` members: getters run with a Proxy or derived object as
-  // `this`, which fails a `#private` brand check. Every field is cached before
-  // the release, so no getter reaches this then.
-  private binding(): BindingOutputAsset {
-    if (this.bindingAsset === undefined) {
-      throw new Error('This output asset has already released its binding object');
-    }
-    return this.bindingAsset;
   }
 
   @lazyProp
   get fileName(): string {
-    return this.binding().getFileName();
+    return this.bindingAsset.getFileName();
   }
 
   @lazyProp
   get immutable(): boolean {
-    return this.binding().getImmutable();
+    return this.bindingAsset.getImmutable();
   }
 
   @lazyProp
   get originalFileName(): string | null {
-    return this.binding().getOriginalFileName() || null;
+    return this.bindingAsset.getOriginalFileName() || null;
   }
 
   @lazyProp
   get originalFileNames(): string[] {
-    return this.binding().getOriginalFileNames();
+    return this.bindingAsset.getOriginalFileNames();
   }
 
   @lazyProp
   get name(): string | undefined {
-    return this.binding().getName() ?? undefined;
+    return this.bindingAsset.getName() ?? undefined;
   }
 
   @lazyProp
   get names(): string[] {
-    return this.binding().getNames();
+    return this.bindingAsset.getNames();
   }
 
   @lazyProp
   get source(): AssetSource {
-    return transformAssetSource(this.binding().getSource());
-  }
-
-  /** @internal Cache every field, then drop the binding wrapper. */
-  releaseBindings(): void {
-    if (this.bindingAsset === undefined) return;
-    this.evaluateAllLazyFields();
-    this.bindingAsset = undefined;
-  }
-
-  private evaluateAllLazyFields(): void {
-    for (const field of getLazyFields(this)) {
-      // Accessing the property triggers lazy evaluation via the @lazyProp decorator.
-      const _value = (this as any)[field];
-    }
+    return transformAssetSource(this.bindingAsset.getSource());
   }
 }

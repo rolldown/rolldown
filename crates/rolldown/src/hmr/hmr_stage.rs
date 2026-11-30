@@ -103,6 +103,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     stamp_table: &mut HmrStampTable,
     last_build_errored: bool,
     hot_update_hook_enabled: bool,
+    scan_warnings_outcome: &mut crate::HmrScanWarningsOutcome,
   ) -> BuildResult<Vec<ClientHmrUpdate>> {
     tracing::trace!(
       changed_files = %changed_file_paths
@@ -331,8 +332,21 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         fetch_mode.is_full(),
         None,
       )?;
+      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
-      let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
+      let module_loader_output = match module_loader.fetch_modules(fetch_mode).await {
+        Ok(output) => {
+          *scan_warnings_outcome =
+            crate::HmrScanWarningsOutcome::Emitted(module_loader.take_emitted_scan_warnings());
+          output
+        }
+        Err(err) => {
+          if let Some(msg) = module_loader.take_emit_warnings_error() {
+            *scan_warnings_outcome = crate::HmrScanWarningsOutcome::Failed(msg);
+          }
+          return Err(err);
+        }
+      };
 
       // We manually impl `Drop` for `ModuleLoader` to avoid missing assign `importers` to
       // `self.cache`, but rustc is not smart enough to infer actually we don't touch it in `drop`
@@ -724,6 +738,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         None,
       )?;
       module_loader.set_retry_pending_rescans(false);
+      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
       let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
       drop(module_loader);

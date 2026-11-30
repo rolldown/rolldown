@@ -3,6 +3,7 @@ pub mod augment_chunk_hash;
 pub mod build_activity;
 pub mod chunk;
 pub mod defer_drop;
+pub mod emit_warnings;
 pub mod external_import_interop;
 pub mod file_url;
 pub mod fs_utils;

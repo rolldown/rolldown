@@ -165,6 +165,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     &self,
     mode: ScanMode<ArcStr>,
     cache: &mut ScanStageCache,
+    scan_warnings_mode: crate::ScanWarningsMode,
   ) -> BuildResult<ScanStageOutput> {
     let fetch_mode = match mode {
       ScanMode::Full => ScanMode::Full,
@@ -194,6 +195,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
       fetch_mode.is_full(),
       tx_clone,
     )?;
+    module_loader.set_scan_warnings_mode(scan_warnings_mode);
 
     // For `pluginContext.emitFile` with `type: chunk`, support it at buildStart hook.
     self

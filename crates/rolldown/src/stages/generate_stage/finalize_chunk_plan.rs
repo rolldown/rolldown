@@ -93,6 +93,14 @@ impl GenerateStage<'_> {
 
     let (mut final_esm_init_metadata, mut link_state) =
       self.compute_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);
+    // See internal-docs/code-splitting/implementation.md: fold empty emitted-entry facades into
+    // their automatic common chunk using the derived cross-chunk links above, before strict
+    // signature validation.
+    if self.fold_emitted_entry_facades(chunk_graph, &link_state, &order_state) {
+      drop((final_esm_init_metadata, link_state));
+      (final_esm_init_metadata, link_state) =
+        self.refresh_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);
+    }
     // See internal-docs/code-splitting/implementation.md: derived exports include generated
     // bindings that strict entries must keep behind a public facade. A deferred entry module
     // gets the same facade, so that another chunk can load its code without evaluating it.
@@ -111,15 +119,10 @@ impl GenerateStage<'_> {
           used_symbol_refs_builder,
         );
       }
-      chunk_graph.sort_chunk_modules(self.link_output, self.options);
-      self.assign_chunk_exec_orders(chunk_graph);
-      chunk_graph.rebuild_sorted_chunk_idx_vec(true);
-      self.find_entry_level_external_module(chunk_graph);
-      self.finalized_module_namespace_ref_usage(chunk_graph, &order_state);
       // Release the old tables before allocating their replacements.
       drop((final_esm_init_metadata, link_state));
       (final_esm_init_metadata, link_state) =
-        self.compute_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);
+        self.refresh_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);
     }
 
     #[cfg(debug_assertions)]
@@ -138,6 +141,20 @@ impl GenerateStage<'_> {
     }
 
     Ok(FinalizedChunkPlan { order_state, final_esm_init_metadata, link_state })
+  }
+
+  fn refresh_final_chunk_links(
+    &mut self,
+    chunk_graph: &mut ChunkGraph,
+    used_symbol_refs: UsedSymbolRefsView<'_>,
+    order_state: &OrderWrapState,
+  ) -> (Sealed<FinalEsmInitMetadata>, CrossChunkLinkState) {
+    chunk_graph.sort_chunk_modules(self.link_output, self.options);
+    self.assign_chunk_exec_orders(chunk_graph);
+    chunk_graph.rebuild_sorted_chunk_idx_vec(true);
+    self.find_entry_level_external_module(chunk_graph);
+    self.finalized_module_namespace_ref_usage(chunk_graph, order_state);
+    self.compute_final_chunk_links(chunk_graph, used_symbol_refs, order_state)
   }
 
   fn compute_final_chunk_links(

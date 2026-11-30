@@ -1,0 +1,43 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## base.js
+
+```js
+// helper.js
+function helper() {
+	return "helper";
+}
+// base.js
+globalThis.events.push("base:" + helper());
+
+```
+
+## main.js
+
+```js
+// main.js
+const load = () => import("./base.js");
+export { load };
+
+```
+
+## middle.js
+
+```js
+import "./base.js";
+// middle.js
+globalThis.events.push("middle");
+
+```
+
+## top.js
+
+```js
+import "./middle.js";
+// top.js
+globalThis.events.push("top");
+
+```

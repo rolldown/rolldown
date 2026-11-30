@@ -80,6 +80,18 @@ impl CrossChunkLinkState {
     self.symbol_chunk_table.chunk_of(symbol_ref, symbols)
   }
 
+  /// The live cross-chunk symbol imports derived from `importer_chunk_idx` to `importee_chunk_idx`.
+  /// `Some(&[])` represents a bare side-effect import; `None` means no derived static edge.
+  pub(super) fn imports_from_chunk(
+    &self,
+    importer_chunk_idx: ChunkIdx,
+    importee_chunk_idx: ChunkIdx,
+  ) -> Option<&[CrossChunkImportItem]> {
+    self.index_imports_from_other_chunks[importer_chunk_idx]
+      .get(&importee_chunk_idx)
+      .map(Vec::as_slice)
+  }
+
   /// The static importees `commit_cross_chunk_links` writes for every chunk: the edges this
   /// derivation found plus the ones chunk merging pre-wrote on `Chunk::imports_from_other_chunks`
   /// (a user-defined entry chunk referencing a chunk merged into another). Inline common chunk

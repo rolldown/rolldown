@@ -161,6 +161,52 @@ describe('persistent cache', () => {
     expect(out1).toEqual(await cleanBuild(() => [recordingPlugin([], true)]));
   });
 
+  test('a native MagicString map of a cached `transform` is saved and reused', async () => {
+    writeFiles(BASIC_FILES);
+    const makePlugins = (calls: string[]): Plugin[] => [
+      {
+        name: 'native-magic-string',
+        transform: {
+          cache: true,
+          handler(_code, id, meta) {
+            if (!id.startsWith(src)) return null;
+            calls.push(rel(id));
+            // The inserted line moves every position, so a missing map changes the output map.
+            const magicString = meta.magicString!;
+            magicString.prepend(`console.log(${JSON.stringify(rel(id))});\n`);
+            return { code: magicString };
+          },
+        },
+      },
+    ];
+    async function buildWithMap(calls: string[], cache: CacheOption) {
+      const bundle = await rolldown({
+        input: path.join(src, 'main.js'),
+        cwd: root,
+        plugins: makePlugins(calls),
+        experimental: { cache, nativeMagicString: true },
+      });
+      try {
+        const { output } = await bundle.generate({ format: 'esm', sourcemap: true });
+        return output.map((file) =>
+          file.type === 'chunk'
+            ? { fileName: file.fileName, code: file.code, map: file.map?.toString() }
+            : { fileName: file.fileName, source: Buffer.from(file.source).toString() },
+        );
+      } finally {
+        await bundle.close();
+      }
+    }
+
+    const clean = await buildWithMap([], undefined);
+    const firstCalls: string[] = [];
+    expect(await buildWithMap(firstCalls, { dir: cacheDir })).toEqual(clean);
+    expect(firstCalls.sort()).toEqual(['a.js', 'b.js', 'c.js', 'main.js']);
+    const secondCalls: string[] = [];
+    expect(await buildWithMap(secondCalls, { dir: cacheDir })).toEqual(clean);
+    expect(secondCalls).toEqual([]);
+  });
+
   test('a hook without `cache` runs again only for the modules its filter matches', async () => {
     writeFiles(BASIC_FILES);
     const makePlugins = (calls: string[]): Plugin[] => [

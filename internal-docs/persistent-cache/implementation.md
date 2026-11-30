@@ -442,8 +442,10 @@ only when at least half of its data is expired.
   that bundler: its options and plugins come from the old build dependency.
 - Any data that cannot be read or decoded is "not found". No cache error fails
   a build; a failed write prints a `PERSISTENT_CACHE_WRITE_FAILED` warning.
-- With native MagicString and sourcemaps, `PersistentScanCache::new` returns
-  `None`: part of the sourcemap chain is added after the module task.
+- A `SourcemapChainElement::MagicString` is saved as a plain transform map:
+  `write_sourcemap_element` in `saved_result.rs` generates the map, or waits
+  for the sourcemap worker to finish it. So native MagicString and the cache
+  work together.
 - The runtime module specifier is never saved in resolve results. A saved
   result without a key for an import falls back to resolving it normally.
 - `SAVED_RESULT_FORMAT` in `saved_result.rs` grows with every change to the

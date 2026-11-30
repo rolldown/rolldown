@@ -4,7 +4,7 @@ import { isWasiTest } from 'rolldown-tests/utils';
 import { expect } from 'vitest';
 
 export default defineTest({
-  // Under the wasm binding the error arrives with a `wasm://` stack, without the `at errorFn1` / `at errorFn2` frames asserted below.
+  // Under the wasm binding the error arrives with a `wasm://` stack, without the `at async errorFn1` / `at errorFn2` frames asserted below.
   skip: isWasiTest,
   config: {
     plugins: [
@@ -24,7 +24,7 @@ export default defineTest({
     expect(e.message).toContain('[plugin my-plugin]');
     expect(e.message).toContain('my-error');
     expect(e.message).toContain('at errorFn2');
-    expect(e.message).toContain('at errorFn1');
+    expect(e.message).toContain('at async errorFn1');
     expect(e.errors[0]).toMatchObject({
       message: 'my-error',
       extraProp: 1234,

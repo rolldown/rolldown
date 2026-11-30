@@ -88,7 +88,7 @@ catalog:
   signal-exit: 4.1.0
   source-map: 0.8.0
   tinybench: ^6.0.0
-  tinyexec: ^1.0.1
+  tinyexec: ^1.4.0
   tsx: ^4.22.0
   typescript: ^6.0.0
   unified: ^11.0.5

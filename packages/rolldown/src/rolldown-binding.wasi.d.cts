@@ -1985,8 +1985,6 @@ export declare class BindingNormalizedOptions {
 }
 
 export declare class BindingOutputAsset {
-  /** V8 cannot see this memory, so without this it feels no pressure to collect this object. */
-  trackExternalMemory(): void
   getFileName(): string
   getImmutable(): boolean
   getOriginalFileName(): string | null
@@ -1997,8 +1995,6 @@ export declare class BindingOutputAsset {
 }
 
 export declare class BindingOutputChunk {
-  /** V8 cannot see this memory, so without this it feels no pressure to collect this object. */
-  trackExternalMemory(): void
   getIsEntry(): boolean
   getIsDynamicEntry(): boolean
   getFacadeModuleId(): string | null
@@ -3573,6 +3569,17 @@ export declare function shutdownAsyncRuntime(): void
 
 /** Acquire one holder of the tokio runtime, starting it if it is not running. */
 export declare function startAsyncRuntime(): void
+
+/**
+ * Tells V8 how much native memory these output objects keep alive. V8 cannot see it, so
+ * without this a small JS heap gives it no reason to collect them. Each object gives its share
+ * back when it is finalized.
+ *
+ * This makes one adjustment for the whole output. Once the total passes V8's external memory
+ * limit, every adjustment runs a step of incremental marking on this thread, so one call per
+ * object marked the whole heap here, a step at a time, instead of on V8's background threads.
+ */
+export declare function trackOutputExternalMemory(chunks: Array<BindingOutputChunk>, assets: Array<BindingOutputAsset>): void
 
 export interface ViteImportGlobMeta {
   isSubImportsPattern?: boolean

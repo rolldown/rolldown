@@ -335,11 +335,12 @@ mod tests {
     };
     let ran = Mutex::new(vec![]);
     let (result, errors) = overlap_hooks(hooks, &queue, &|job: u32| -> Result<(), u32> {
+      // Record before waking the hook: job 2 can run concurrently with the rest of job 1.
+      ran.lock().unwrap().push(job);
       let sender = sender.lock().unwrap().take();
       if let Some(sender) = sender {
         sender.send(41).unwrap();
       }
-      ran.lock().unwrap().push(job);
       if job == 2 { Err(job) } else { Ok(()) }
     })
     .await;

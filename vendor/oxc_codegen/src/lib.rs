@@ -378,7 +378,12 @@ impl<'a> Codegen<'a> {
         if let Some(path) = &self.options.source_map_path {
             self.sourcemap_builder = Some(match self.line_offset_tables.take() {
                 Some(tables) => {
-                    SourcemapBuilder::new_with_line_offset_tables(path, program.source_text, tables)
+                    SourcemapBuilder::new_with_line_offset_tables(
+                        path,
+                        program.source_text,
+                        tables,
+                        program.span.size() as usize,
+                    )
                 }
                 None => SourcemapBuilder::new(path, program.source_text),
             });

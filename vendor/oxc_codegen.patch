@@ -400,7 +400,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
      /// Print a [`Program`] into a string of source code.
      ///
      /// A source map will be generated if [`CodegenOptions::source_map_path`] is set.
-@@ -309,19 +366,32 @@
+@@ -309,19 +366,37 @@
          self.quote = if self.options.single_quote { Quote::Single } else { Quote::Double };
          self.source_text = Some(program.source_text);
          self.indent = self.options.initial_indent;
@@ -418,7 +418,12 @@ diff -ru a/src/lib.rs b/src/lib.rs
 -            self.sourcemap_builder = Some(SourcemapBuilder::new(path, program.source_text));
 +            self.sourcemap_builder = Some(match self.line_offset_tables.take() {
 +                Some(tables) => {
-+                    SourcemapBuilder::new_with_line_offset_tables(path, program.source_text, tables)
++                    SourcemapBuilder::new_with_line_offset_tables(
++                        path,
++                        program.source_text,
++                        tables,
++                        program.span.size() as usize,
++                    )
 +                }
 +                None => SourcemapBuilder::new(path, program.source_text),
 +            });
@@ -435,7 +440,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
              #[cfg(feature = "sourcemap")]
              map,
              #[cfg(not(feature = "sourcemap"))]
-@@ -809,6 +879,7 @@
+@@ -809,6 +884,7 @@
      fn print_semicolon_after_statement(&mut self) {
          if self.options.minify {
              self.needs_semicolon = true;
@@ -443,7 +448,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
          } else {
              self.print_str(";\n");
          }
-@@ -817,7 +888,9 @@
+@@ -817,7 +893,9 @@
      #[inline]
      fn print_semicolon_if_needed(&mut self) {
          if self.needs_semicolon {
@@ -453,7 +458,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
              self.needs_semicolon = false;
          }
      }
-@@ -849,7 +922,7 @@
+@@ -849,7 +927,7 @@
              self.dedent();
              self.print_indent();
          }
@@ -462,7 +467,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
          self.print_ascii_byte(b'}');
      }
  
-@@ -863,11 +936,29 @@
+@@ -863,11 +941,29 @@
      fn print_block_end(&mut self, span: Span) {
          self.dedent();
          self.print_indent();
@@ -493,7 +498,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
          match stmt {
              Statement::BlockStatement(stmt) => {
                  self.print_soft_space();
-@@ -951,6 +1042,7 @@
+@@ -951,6 +1047,7 @@
              && let Expression::StringLiteral(string) = expr
          {
              // Mirror `ExpressionStatement`'s printer, which this path stands in for
@@ -501,7 +506,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
              self.print_comments_at(stmt.span.start);
              if self.indent > 0 || self.print_next_indent_as_space {
                  self.print_indent();
-@@ -964,6 +1056,7 @@
+@@ -964,6 +1061,7 @@
                  self.print_ascii_byte(b')');
              }
              self.print_semicolon_after_statement();
@@ -509,7 +514,7 @@ diff -ru a/src/lib.rs b/src/lib.rs
          } else {
              first.print(self, ctx);
          }
-@@ -1167,6 +1260,18 @@
+@@ -1167,6 +1265,18 @@
      #[expect(clippy::needless_pass_by_ref_mut, clippy::unused_self)]
      fn add_source_mapping(&mut self, _span: Span) {}
  
@@ -599,29 +604,31 @@ diff -ru a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
      generated_line: u32,
      generated_column: u32,
      /// Tracks the last accessed line index to optimize sequential lookups in `search_original_line_and_column`.
-@@ -88,9 +133,19 @@
+@@ -88,9 +133,21 @@
  
  impl<'a> SourcemapBuilder<'a> {
      pub fn new(path: &Path, source_text: &'a str) -> Self {
 -        let line_offset_tables = Self::generate_line_offset_tables(source_text);
 +        let line_offset_tables = Arc::new(Self::generate_line_offset_tables(source_text));
-+        Self::new_with_line_offset_tables(path, source_text, line_offset_tables)
++        Self::new_with_line_offset_tables(path, source_text, line_offset_tables, source_text.len())
 +    }
 +
 +    /// rolldown patch: like [`Self::new`], with tables built by [`LineOffsetTables::new`] for
-+    /// `source_text`.
++    /// `source_text`. `printed_len` is the length of the source the program covers, which sizes
++    /// the token estimate: a program printed against a shared source covers only part of it.
 +    pub fn new_with_line_offset_tables(
 +        path: &Path,
 +        source_text: &'a str,
 +        line_offset_tables: Arc<LineOffsetTables>,
++        printed_len: usize,
 +    ) -> Self {
          // Estimate mapping and name counts from source length to reduce reallocations.
 -        let source_len = source_text.len();
-+        let source_len = source_text.len().min(1 << 20);
++        let source_len = printed_len.min(1 << 20);
          Self {
              source_name: path.to_string_lossy().into_owned(),
              original_source: source_text,
-@@ -203,6 +258,22 @@
+@@ -203,6 +260,22 @@
          self.last_token_has_name = name_id.is_some();
      }
  
@@ -644,7 +651,7 @@ diff -ru a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
      fn add_name(&mut self, name: &'a str) -> u32 {
          match self.names_map.entry(name) {
              Entry::Occupied(entry) => *entry.get(),
-@@ -327,7 +398,10 @@
+@@ -327,7 +400,10 @@
          idx
      }
  
@@ -655,7 +662,7 @@ diff -ru a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
      fn update_generated_line_and_column(&mut self, output: &[u8]) {
          let len = output.len();
          let start_index = self.last_generated_update;
-@@ -847,6 +921,57 @@
+@@ -847,6 +923,58 @@
      }
  
      #[test]
@@ -676,6 +683,7 @@ diff -ru a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
 +            Path::new("x.js"),
 +            &joined,
 +            Arc::clone(&tables),
++            joined.len(),
 +        );
 +        for (part, base) in parts.iter().zip(bases) {
 +            let mut own = SourcemapBuilder::new(Path::new("x.js"), part);

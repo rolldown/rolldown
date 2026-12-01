@@ -134,18 +134,20 @@ pub struct SourcemapBuilder<'a> {
 impl<'a> SourcemapBuilder<'a> {
     pub fn new(path: &Path, source_text: &'a str) -> Self {
         let line_offset_tables = Arc::new(Self::generate_line_offset_tables(source_text));
-        Self::new_with_line_offset_tables(path, source_text, line_offset_tables)
+        Self::new_with_line_offset_tables(path, source_text, line_offset_tables, source_text.len())
     }
 
     /// rolldown patch: like [`Self::new`], with tables built by [`LineOffsetTables::new`] for
-    /// `source_text`.
+    /// `source_text`. `printed_len` is the length of the source the program covers, which sizes
+    /// the token estimate: a program printed against a shared source covers only part of it.
     pub fn new_with_line_offset_tables(
         path: &Path,
         source_text: &'a str,
         line_offset_tables: Arc<LineOffsetTables>,
+        printed_len: usize,
     ) -> Self {
         // Estimate mapping and name counts from source length to reduce reallocations.
-        let source_len = source_text.len().min(1 << 20);
+        let source_len = printed_len.min(1 << 20);
         Self {
             source_name: path.to_string_lossy().into_owned(),
             original_source: source_text,
@@ -938,6 +940,7 @@ mod test {
             Path::new("x.js"),
             &joined,
             Arc::clone(&tables),
+            joined.len(),
         );
         for (part, base) in parts.iter().zip(bases) {
             let mut own = SourcemapBuilder::new(Path::new("x.js"), part);

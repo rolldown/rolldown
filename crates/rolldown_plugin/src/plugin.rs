@@ -336,4 +336,21 @@ pub trait Plugin: Any + Debug + Send + Sync + 'static {
   fn hook_filter_matches(&self, _ctx: &PluginContext, _args: HookFilterArgs<'_>) -> bool {
     true
   }
+
+  /// Whether this plugin's `renderChunk` is equally correct when it receives the chunk's
+  /// optimized (minified) code instead of the unminified render, as it does when the bundler
+  /// minifies a chunk before its render hooks. Hooks that ignore the code, or only rewrite
+  /// placeholders that minification keeps, can return `true`. With every `renderChunk` hook of a
+  /// build returning `true`, chunks are minified from their module ASTs before the hooks run.
+  fn render_chunk_accepts_optimized_code(&self) -> bool {
+    false
+  }
+
+  /// The filter that `renderChunk` applies to its input: when it does not match, the hook
+  /// returns `None` without running. `None` means the hook may run on every chunk. A chunk
+  /// whose unminified render provably fails the filter of every hook that does not accept
+  /// optimized code is minified before its render hooks, and those hooks are skipped for it.
+  fn render_chunk_filter(&self) -> Option<&[rolldown_utils::filter_expression::FilterExprKind]> {
+    None
+  }
 }

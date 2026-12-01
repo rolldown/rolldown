@@ -52,6 +52,11 @@ impl Plugin for HiddenModuleMarkersPlugin {
     HookUsage::RenderChunk | HookUsage::GenerateBundle
   }
 
+  /// Test-only: rewrites comment lines, which the optimized route keeps.
+  fn render_chunk_accepts_optimized_code(&self) -> bool {
+    true
+  }
+
   async fn render_chunk(
     &self,
     _ctx: &PluginContext,

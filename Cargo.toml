@@ -238,6 +238,13 @@ regex = { version = "1.13.0", default-features = false, features = [
   "unicode-perl",
   "unicode-case",
 ] }
+# Same features as `regex` enables, so no extra code is built. Used to extract required literals
+# from user filter regexes.
+regex-syntax = { version = "0.8.12", default-features = false, features = [
+  "std",
+  "unicode-perl",
+  "unicode-case",
+] }
 regress = "0.12.0"
 rolldown-notify = "11.0.1"
 rolldown-notify-debouncer-full = "0.8.1"

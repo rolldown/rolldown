@@ -173,6 +173,11 @@ impl Plugin for ViteReporterPlugin {
     Ok(())
   }
 
+  /// Only counts calls for the progress line.
+  fn render_chunk_accepts_optimized_code(&self) -> bool {
+    true
+  }
+
   async fn render_chunk(
     &self,
     _ctx: &PluginContext,

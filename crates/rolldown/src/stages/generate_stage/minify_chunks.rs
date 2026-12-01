@@ -302,6 +302,12 @@ where
         || self.rendered_text.contains(&chunk.originate_from))
   }
 
+  fn optimized_before_hooks(&self, chunk: &InstantiatedChunk) -> bool {
+    is_minifiable_ecma_chunk(chunk)
+      && self.optimized.contains(&chunk.originate_from)
+      && !self.wants(chunk)
+  }
+
   fn run(
     &self,
     chunk: &mut InstantiatedChunk,

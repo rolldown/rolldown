@@ -6,7 +6,7 @@ use rolldown_common::NormalModule;
 use rolldown_plugin::{
   __inner::SharedPluginable, HookFilterArgs, HookUsage, Plugin, typedmap::TypedMapKey,
 };
-use rolldown_utils::filter_expression::filter_exprs_interpreter;
+use rolldown_utils::filter_expression::{FilterExprKind, filter_exprs_interpreter};
 use tracing::{Instrument, debug_span};
 
 use super::{
@@ -718,6 +718,10 @@ impl Plugin for JsPlugin {
 
   fn register_hook_usage(&self) -> HookUsage {
     HookUsage::from_bits(self.inner.hook_usage).expect("Failed to register hook usage")
+  }
+
+  fn render_chunk_filter(&self) -> Option<&[FilterExprKind]> {
+    self.filter_expr_cache.render_chunk.as_deref()
   }
 
   fn hook_filter_matches(

@@ -28,6 +28,7 @@ use crate::{
 #[cfg(feature = "testing")]
 mod coverage;
 mod global;
+mod hook_filter;
 mod owned;
 
 #[cfg(feature = "testing")]
@@ -85,28 +86,69 @@ pub fn complete_program(
     || !plugin_driver.order_by_footer_meta.is_empty()
 }
 
-pub(super) fn defer_for_render_hooks(ctx: &GenerateContext<'_>) -> bool {
-  complete_program(ctx.options, ctx.plugin_driver)
-    || user_render_chunk_plugins(ctx.plugin_driver) != 0
-    || ctx.chunk.modules.iter().any(|idx| {
-      ctx.link_output.module_table[*idx]
-        .as_normal()
-        .is_some_and(|module| has_emitted_file_placeholder(&module.source))
-    })
-    || has_emitted_file_placeholder(&render_cjs_or_esm_imports(ctx))
-    || render_esm_external_star_exports(ctx).as_deref().is_some_and(has_emitted_file_placeholder)
-    || render_wrapped_entry_chunk(
-      ctx,
-      matches!(ctx.options.format, OutputFormat::Cjs).then_some(&ctx.chunk.output_exports),
-    )
-    .as_deref()
-    .is_some_and(has_emitted_file_placeholder)
-    || render_chunk_exports(
-      ctx,
-      matches!(ctx.options.format, OutputFormat::Cjs).then_some(&ctx.chunk.output_exports),
-    )
-    .as_deref()
-    .is_some_and(has_emitted_file_placeholder)
+/// Whether optimization waits for the chunk's `renderChunk` hooks: the hooks may see the
+/// unminified render, or the render holds emitted-file placeholders that a hook replaces.
+fn defer_for_render_hooks(ctx: &GenerateContext<'_>, programs: &[owned::ChunkProgram]) -> bool {
+  if complete_program(ctx.options, ctx.plugin_driver) {
+    return true;
+  }
+  let Some(filters) = code_dependent_render_chunk_filters(ctx.plugin_driver) else {
+    return true;
+  };
+  if ctx.chunk.modules.iter().any(|idx| {
+    ctx.link_output.module_table[*idx]
+      .as_normal()
+      .is_some_and(|module| has_emitted_file_placeholder(&module.source))
+  }) {
+    return true;
+  }
+  let cjs_exports =
+    matches!(ctx.options.format, OutputFormat::Cjs).then_some(&ctx.chunk.output_exports);
+  let glue = [
+    Some(render_cjs_or_esm_imports(ctx)),
+    render_esm_external_star_exports(ctx),
+    render_wrapped_entry_chunk(ctx, cjs_exports),
+    render_chunk_exports(ctx, cjs_exports),
+  ];
+  if glue.iter().flatten().any(|text| has_emitted_file_placeholder(text)) {
+    return true;
+  }
+  if filters.is_empty() {
+    return false;
+  }
+  // Comment-only banners and footers are printed with the chunk (`complete_program` sends any
+  // other addon to the final-text route above).
+  let addons = [ctx.options.banner.as_ref(), ctx.options.footer.as_ref()];
+  let glue = glue
+    .iter()
+    .flatten()
+    .map(String::as_str)
+    .chain(addons.into_iter().filter_map(|addon| match addon {
+      Some(AddonOutputOption::String(Some(text))) => Some(text.as_str()),
+      _ => None,
+    }))
+    .collect::<Vec<_>>();
+  let filters = filters.iter().map(|(exprs, cwd)| (*exprs, cwd.as_str())).collect::<Vec<_>>();
+  hook_filter::hooks_may_run(&filters, &hook_filter::ChunkText { glue: &glue, programs })
+}
+
+/// The filters of the `renderChunk` hooks that need the unminified render (see
+/// `Plugin::render_chunk_accepts_optimized_code`), each with its plugin's cwd; `None` when one of
+/// them has no filter, so it may run on every chunk.
+fn code_dependent_render_chunk_filters(
+  plugin_driver: &SharedPluginDriver,
+) -> Option<Vec<(&[rolldown_utils::filter_expression::FilterExprKind], String)>> {
+  let mut filters = Vec::new();
+  for (_, plugin, plugin_ctx) in
+    plugin_driver.iter_plugin_with_context_by_order(&plugin_driver.order_by_render_chunk_meta)
+  {
+    if plugin.call_render_chunk_accepts_optimized_code() {
+      continue;
+    }
+    filters
+      .push((plugin.call_render_chunk_filter()?, plugin_ctx.cwd().to_string_lossy().into_owned()));
+  }
+  Some(filters)
 }
 
 fn render_cjs_or_esm_imports(ctx: &GenerateContext<'_>) -> String {
@@ -175,31 +217,6 @@ fn addon_is_comment_only(addon: Option<&AddonOutputOption>) -> bool {
     }
     Some(AddonOutputOption::Fn(_)) => false,
   }
-}
-
-/// `renderChunk` plugins other than the builtin asset/copy plugins (chunks with emitted-file
-/// placeholders are excluded by `chunk_eligible`) and the test harness's region-marker plugin,
-/// which only rewrites comment lines. Concrete identity prevents custom plugins from bypassing
-/// the gate by using one of their names.
-fn user_render_chunk_plugins(plugin_driver: &SharedPluginDriver) -> usize {
-  plugin_driver
-    .order_by_render_chunk_meta
-    .iter()
-    .filter(|idx| !render_chunk_plugin_is_safe(&plugin_driver.plugins()[**idx]))
-    .count()
-}
-
-fn render_chunk_plugin_is_safe(plugin: &rolldown_plugin::Pluginable) -> bool {
-  if plugin.is::<rolldown_plugin_asset_module::AssetModulePlugin>()
-    || plugin.is::<rolldown_plugin_copy_module::CopyModulePlugin>()
-  {
-    return true;
-  }
-  #[cfg(feature = "testing")]
-  if plugin.is::<rolldown_plugin_utils::hidden_module_markers::HiddenModuleMarkersPlugin>() {
-    return true;
-  }
-  false
 }
 
 /// How the code fragments of a chunk printed from its module ASTs (imports, module segments,
@@ -368,7 +385,7 @@ pub(super) fn parse_generated<'a>(
 mod tests {
   use rolldown_plugin::Plugin;
 
-  use super::{Allocator, ArenaVec, SourceType, parse_generated, render_chunk_plugin_is_safe};
+  use super::{Allocator, ArenaVec, SourceType, parse_generated};
 
   #[test]
   fn invalid_generated_text_returns_parse_diagnostic() {
@@ -383,23 +400,23 @@ mod tests {
   }
 
   #[test]
-  fn builtin_render_chunk_plugins_are_safe_by_concrete_identity() {
+  fn builtin_render_chunk_plugins_accept_optimized_code() {
     let module_types = rustc_hash::FxHashMap::default();
     let asset =
       Plugin::new_shared(rolldown_plugin_asset_module::AssetModulePlugin::new(&module_types));
     let copy =
       Plugin::new_shared(rolldown_plugin_copy_module::CopyModulePlugin::new(&module_types));
-    assert!(render_chunk_plugin_is_safe(&asset));
-    assert!(render_chunk_plugin_is_safe(&copy));
+    assert!(asset.call_render_chunk_accepts_optimized_code());
+    assert!(copy.call_render_chunk_accepts_optimized_code());
   }
 
   #[cfg(feature = "testing")]
   #[test]
-  fn harness_render_chunk_plugin_is_safe_by_concrete_identity() {
+  fn harness_render_chunk_plugin_accepts_optimized_code() {
     let marker =
       Plugin::new_shared(rolldown_plugin_utils::hidden_module_markers::HiddenModuleMarkersPlugin {
         hide_runtime_module: true,
       });
-    assert!(render_chunk_plugin_is_safe(&marker));
+    assert!(marker.call_render_chunk_accepts_optimized_code());
   }
 }

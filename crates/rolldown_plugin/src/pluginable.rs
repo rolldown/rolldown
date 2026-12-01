@@ -2,6 +2,7 @@ use std::{any::Any, borrow::Cow, fmt, future::Future, pin::Pin, sync::Arc};
 
 use anyhow::Result;
 use rolldown_common::{ModuleInfo, NormalModule, RollupRenderedChunk, WatcherChangeKind};
+use rolldown_utils::filter_expression::FilterExprKind;
 
 use super::plugin_context::PluginContext;
 pub use crate::plugin::{
@@ -115,6 +116,8 @@ pub struct Pluginable {
   plugin: Box<ErasedPlugin>,
   name: fn(&ErasedPlugin) -> Cow<'static, str>,
   hook_filter_matches: fn(&ErasedPlugin, &PluginContext, HookFilterArgs<'_>) -> bool,
+  render_chunk_accepts_optimized_code: bool,
+  render_chunk_filter: for<'p> fn(&'p ErasedPlugin) -> Option<&'p [FilterExprKind]>,
   hook_usage: HookUsage,
   hooks: PluginHooks,
 }
@@ -347,10 +350,13 @@ impl Pluginable {
   pub fn new<T: Plugin>(plugin: T) -> Self {
     let hook_usage = Plugin::register_hook_usage(&plugin);
     let hooks = PluginHooks::new::<T>(hook_usage);
+    let render_chunk_accepts_optimized_code = Plugin::render_chunk_accepts_optimized_code(&plugin);
     Self {
       plugin: Box::new(plugin),
       name: name::<T>,
       hook_filter_matches: hook_filter_matches::<T>,
+      render_chunk_accepts_optimized_code,
+      render_chunk_filter: render_chunk_filter::<T>,
       hook_usage,
       hooks,
     }
@@ -372,6 +378,16 @@ impl Pluginable {
 
   pub fn call_hook_filter_matches(&self, ctx: &PluginContext, args: HookFilterArgs<'_>) -> bool {
     (self.hook_filter_matches)(self.plugin.as_ref(), ctx, args)
+  }
+
+  /// See [`Plugin::render_chunk_accepts_optimized_code`].
+  pub fn call_render_chunk_accepts_optimized_code(&self) -> bool {
+    self.render_chunk_accepts_optimized_code
+  }
+
+  /// See [`Plugin::render_chunk_filter`].
+  pub fn call_render_chunk_filter(&self) -> Option<&[FilterExprKind]> {
+    (self.render_chunk_filter)(self.plugin.as_ref())
   }
 
   pub fn call_hook_usage(&self) -> HookUsage {
@@ -403,6 +419,10 @@ fn hook_filter_matches<T: Plugin>(
   args: HookFilterArgs<'_>,
 ) -> bool {
   Plugin::hook_filter_matches(plugin_ref::<T>(plugin), ctx, args)
+}
+
+fn render_chunk_filter<T: Plugin>(plugin: &ErasedPlugin) -> Option<&[FilterExprKind]> {
+  Plugin::render_chunk_filter(plugin_ref::<T>(plugin))
 }
 
 fn default_meta(_plugin: &ErasedPlugin) -> Option<PluginHookMeta> {

@@ -146,9 +146,14 @@ impl PluginDriver {
     target = "rolldown_plugin::plugin_driver::output_hooks::total::render_chunk",
     skip_all
   )]
+  /// Runs `renderChunk` hooks in order. With `optimized_code`, `args.code` is the chunk's
+  /// minified code and only hooks that accept it run (`Plugin::render_chunk_accepts_optimized_code`):
+  /// the bundler routes a chunk there only when the filters of the other hooks prove they would
+  /// not run on its unminified render.
   pub async fn render_chunk(
     &self,
     mut args: HookRenderChunkArgs<'_>,
+    optimized_code: bool,
   ) -> Result<(String, Vec<SourceMap>, Vec<BuildDiagnostic>, bool)> {
     let mut replaced = false;
     let mut sourcemap_chain = vec![];
@@ -156,6 +161,9 @@ impl PluginDriver {
     for (plugin_idx, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_render_chunk_meta)
     {
+      if optimized_code && !plugin.call_render_chunk_accepts_optimized_code() {
+        continue;
+      }
       if skipped_by_hook_filter(plugin, ctx, HookFilterArgs::RenderChunk(&args)) {
         continue;
       }

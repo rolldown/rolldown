@@ -23,6 +23,8 @@ use crate::type_alias::IndexInstantiatedChunks;
 pub trait AfterRenderChunk: Sync {
   /// Whether `asset` has work to run after its hooks.
   fn wants(&self, asset: &InstantiatedChunk) -> bool;
+  /// Whether `asset` was optimized before its hooks, so they receive its final code.
+  fn optimized_before_hooks(&self, asset: &InstantiatedChunk) -> bool;
   /// Runs on the rayon pool while the hooks of other chunks are still running. `sourcemaps` are
   /// the maps returned by the chunk's hooks, not yet chained onto `asset.map`; `replaced` tells
   /// whether a hook returned code.
@@ -84,17 +86,22 @@ pub async fn render_chunks<J: AfterRenderChunk>(
     let chunks = Arc::clone(&chunks);
     let queue = &queue;
     async move {
+      let optimized_code =
+        after_hooks.is_some_and(|after_hooks| after_hooks.optimized_before_hooks(asset));
       let (code, sourcemaps, chunk_warnings, replaced) = plugin_driver
-        .render_chunk(HookRenderChunkArgs {
-          code: Arc::new(std::mem::take(&mut asset.content).try_into_inner_string()?),
-          chunk: Arc::clone(
-            chunks.get(&asset.ecma_meta.rendered_chunk.filename).expect("should have chunk"),
-          ),
-          options,
-          chunk_table,
-          module_table,
-          chunks,
-        })
+        .render_chunk(
+          HookRenderChunkArgs {
+            code: Arc::new(std::mem::take(&mut asset.content).try_into_inner_string()?),
+            chunk: Arc::clone(
+              chunks.get(&asset.ecma_meta.rendered_chunk.filename).expect("should have chunk"),
+            ),
+            options,
+            chunk_table,
+            module_table,
+            chunks,
+          },
+          optimized_code,
+        )
         .await?;
       let index = InsChunkIdx::from(index);
       asset.content = code.into();

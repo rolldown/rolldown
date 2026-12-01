@@ -131,7 +131,7 @@ impl ChunkAst {
       rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
     ) || ctx.options.is_dev_mode_enabled()
       || ctx.inline_state.has_records()
-      || super::defer_for_render_hooks(ctx)
+      || super::defer_for_render_hooks(ctx, &self.programs)
     {
       return Ok(PreparedChunk { ast: self, output: ChunkAstDceOutput::default(), deferred: true });
     }

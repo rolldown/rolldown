@@ -227,6 +227,159 @@ pub fn filter_exprs_interpreter(
   include_count == 0
 }
 
+/// The value of a filter checked before its input text exists. `Unknown` when the value depends
+/// on text the check cannot see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaybeBool {
+  False,
+  Unknown,
+  True,
+}
+
+impl From<bool> for MaybeBool {
+  fn from(value: bool) -> Self {
+    if value { Self::True } else { Self::False }
+  }
+}
+
+impl std::ops::Not for MaybeBool {
+  type Output = Self;
+
+  fn not(self) -> Self {
+    match self {
+      Self::False => Self::True,
+      Self::Unknown => Self::Unknown,
+      Self::True => Self::False,
+    }
+  }
+}
+
+/// Calls `f` on every `code` pattern of `exprs`.
+pub fn for_each_code_pattern(exprs: &[FilterExprKind], f: &mut impl FnMut(&StringOrRegex)) {
+  fn visit(expr: &FilterExpr, f: &mut impl FnMut(&StringOrRegex)) {
+    match expr {
+      FilterExpr::Or(args) | FilterExpr::And(args) => args.iter().for_each(|arg| visit(arg, f)),
+      FilterExpr::Not(inner) | FilterExpr::CleanUrl(inner) => visit(inner, f),
+      FilterExpr::Code(pattern) => f(pattern),
+      FilterExpr::Id(_)
+      | FilterExpr::ImporterId(_)
+      | FilterExpr::ModuleType(_)
+      | FilterExpr::Query(..) => {}
+    }
+  }
+  for kind in exprs {
+    match kind {
+      FilterExprKind::Include(expr) | FilterExprKind::Exclude(expr) => visit(expr, f),
+    }
+  }
+}
+
+fn filter_expr_precheck<'a>(
+  expr: &FilterExpr,
+  id: Option<&'a str>,
+  module_type: Option<&str>,
+  importer_id: Option<&'a str>,
+  cwd: &str,
+  ctx: &mut InterpreterCtx<'a>,
+  code: &mut impl FnMut(&StringOrRegex) -> MaybeBool,
+) -> MaybeBool {
+  match expr {
+    FilterExpr::Or(args) => {
+      let mut result = MaybeBool::False;
+      for arg in args {
+        match filter_expr_precheck(arg, id, module_type, importer_id, cwd, ctx, code) {
+          MaybeBool::True => return MaybeBool::True,
+          MaybeBool::Unknown => result = MaybeBool::Unknown,
+          MaybeBool::False => {}
+        }
+      }
+      result
+    }
+    FilterExpr::And(args) => {
+      let mut result = MaybeBool::True;
+      for arg in args {
+        match filter_expr_precheck(arg, id, module_type, importer_id, cwd, ctx, code) {
+          MaybeBool::False => return MaybeBool::False,
+          MaybeBool::Unknown => result = MaybeBool::Unknown,
+          MaybeBool::True => {}
+        }
+      }
+      result
+    }
+    FilterExpr::Not(inner) => {
+      !filter_expr_precheck(inner, id, module_type, importer_id, cwd, ctx, code)
+    }
+    FilterExpr::Code(pattern) => code(pattern),
+    FilterExpr::CleanUrl(inner) => filter_expr_precheck(
+      inner,
+      id.map(clean_url),
+      module_type,
+      importer_id.map(clean_url),
+      cwd,
+      ctx,
+      code,
+    ),
+    // These leaves do not read the code: their value is exact.
+    FilterExpr::Id(_)
+    | FilterExpr::ImporterId(_)
+    | FilterExpr::ModuleType(_)
+    | FilterExpr::Query(..) => {
+      filter_expr_interpreter(expr, id, None, module_type, importer_id, cwd, ctx).into()
+    }
+  }
+}
+
+/// Evaluates `exprs` like [`filter_exprs_interpreter`] before the code exists: every `code` leaf
+/// is answered by `code`, and `and`/`or`/`not` and the include/exclude order follow three-valued
+/// logic. `False` means `filter_exprs_interpreter` returns `false` for any code on which `code`
+/// answered no leaf wrongly; `True` likewise.
+pub fn filter_exprs_precheck(
+  exprs: &[FilterExprKind],
+  id: Option<&str>,
+  module_type: Option<&str>,
+  importer_id: Option<&str>,
+  cwd: &str,
+  code: &mut impl FnMut(&StringOrRegex) -> MaybeBool,
+) -> MaybeBool {
+  let mut ctx = InterpreterCtx::default();
+  let id = id.map(|id| normalize_path(id));
+  let id = id.as_deref();
+  let importer_id = importer_id.map(|id| normalize_path(id));
+  let importer_id = importer_id.as_deref();
+  // The first rule that matches decides; with none, the result is "no includes". A rule whose
+  // value is unknown may decide or not, so both outcomes stay possible.
+  // `possible[outcome]`: whether the filter can return `outcome`.
+  let mut possible = [false; 2];
+  let mut include_count = 0;
+  for kind in exprs {
+    let (expr, outcome) = match kind {
+      FilterExprKind::Include(expr) => {
+        include_count += 1;
+        (expr, true)
+      }
+      FilterExprKind::Exclude(expr) => (expr, false),
+    };
+    match filter_expr_precheck(expr, id, module_type, importer_id, cwd, &mut ctx, code) {
+      MaybeBool::True => {
+        possible[usize::from(outcome)] = true;
+        return decided(possible);
+      }
+      MaybeBool::Unknown => possible[usize::from(outcome)] = true,
+      MaybeBool::False => {}
+    }
+  }
+  possible[usize::from(include_count == 0)] = true;
+  decided(possible)
+}
+
+fn decided(possible: [bool; 2]) -> MaybeBool {
+  match possible {
+    [false, true] => MaybeBool::True,
+    [true, false] => MaybeBool::False,
+    _ => MaybeBool::Unknown,
+  }
+}
+
 #[derive(Debug)]
 pub enum Token {
   Id,
@@ -535,5 +688,69 @@ mod test {
     // A non-match stays a non-match under either cwd.
     assert!(!matcher.test("/a/src/foo.js", "/a"));
     assert!(!matcher.test("/a/src/foo.js", "/b"));
+  }
+}
+
+#[cfg(test)]
+mod precheck_tests {
+  use super::{FilterExpr, FilterExprKind, MaybeBool, filter_exprs_precheck};
+  use crate::{js_regex::HybridRegex, pattern_filter::StringOrRegex};
+
+  /// Code leaves named `known` are false, `unknown` unknown.
+  fn precheck(exprs: &[FilterExprKind]) -> MaybeBool {
+    filter_exprs_precheck(exprs, None, None, None, "/", &mut |pattern| match pattern {
+      StringOrRegex::String(s) if s == "known" => MaybeBool::False,
+      _ => MaybeBool::Unknown,
+    })
+  }
+
+  fn code(s: &str) -> FilterExpr {
+    FilterExpr::Code(StringOrRegex::String(s.into()))
+  }
+
+  #[test]
+  fn three_valued_logic() {
+    use FilterExprKind::{Exclude, Include};
+    assert_eq!(precheck(&[Include(code("known"))]), MaybeBool::False);
+    assert_eq!(precheck(&[Include(code("unknown"))]), MaybeBool::Unknown);
+    assert_eq!(precheck(&[Include(FilterExpr::Not(Box::new(code("known"))))]), MaybeBool::True);
+    assert_eq!(
+      precheck(&[Include(FilterExpr::And(vec![code("unknown"), code("known")]))]),
+      MaybeBool::False
+    );
+    assert_eq!(
+      precheck(&[Include(FilterExpr::Or(vec![code("unknown"), code("known")]))]),
+      MaybeBool::Unknown
+    );
+    // No include: true unless an exclude matches.
+    assert_eq!(precheck(&[Exclude(code("known"))]), MaybeBool::True);
+    assert_eq!(precheck(&[Exclude(code("unknown"))]), MaybeBool::Unknown);
+    // An unknown exclude before a false include: false either way.
+    assert_eq!(precheck(&[Exclude(code("unknown")), Include(code("known"))]), MaybeBool::False);
+    // An unknown include before a decided exclude: either outcome.
+    assert_eq!(
+      precheck(&[Include(code("unknown")), Exclude(FilterExpr::Not(Box::new(code("known"))))]),
+      MaybeBool::Unknown
+    );
+    // `id` is absent in `renderChunk`, exactly as at call time.
+    let id = FilterExpr::Id(StringOrRegex::Regex(HybridRegex::new("x").unwrap()).into());
+    assert_eq!(precheck(&[Include(FilterExpr::Or(vec![id, code("known")]))]), MaybeBool::False);
+  }
+
+  #[test]
+  fn regex_prefix_literals() {
+    let literals = |pattern: &str, flags: &str| {
+      HybridRegex::with_flags(pattern, flags).unwrap().prefix_literals().map(|literals| {
+        literals.into_iter().map(|l| String::from_utf8(l).unwrap()).collect::<Vec<_>>()
+      })
+    };
+    assert_eq!(literals("__VITE_ASSET__", "g"), Some(vec!["__VITE_ASSET__".into()]));
+    let alternation = literals("__VITE_(?:PUBLIC_)?ASSET__([\\w$]+)", "dg").unwrap();
+    assert!(alternation.iter().all(|l| l.starts_with("__VITE_")), "{alternation:?}");
+    assert_eq!(literals("a*b", ""), Some(vec!["a".into(), "b".into()]));
+    assert_eq!(literals("a*", ""), None);
+    assert_eq!(literals("\\w+_MARK", ""), None);
+    // The ECMAScript fallback (lookbehind) is not analyzed.
+    assert_eq!(literals("(?<=x)MARK", ""), None);
   }
 }

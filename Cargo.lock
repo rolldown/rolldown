@@ -3397,6 +3397,7 @@ dependencies = [
  "oxc_str",
  "rayon",
  "regex",
+ "regex-syntax",
  "regress",
  "rolldown_error",
  "rolldown_std_utils",

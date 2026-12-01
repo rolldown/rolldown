@@ -28,6 +28,15 @@ mod wasm_shims {
     }
   }
 
+  /// `with_min_len` only tunes how rayon splits work; the sequential shim ignores it.
+  pub trait IndexedParallelIterator: Iterator + Sized {
+    fn with_min_len(self, _min: usize) -> Self {
+      self
+    }
+  }
+
+  impl<T: Iterator> IndexedParallelIterator for T {}
+
   pub trait IntoParallelIterator: Sized {
     type Item;
     type Iter: Iterator<Item = Self::Item>;
@@ -88,8 +97,8 @@ mod wasm_shims {
 
 #[cfg(target_family = "wasm")]
 pub use wasm_shims::{
-  IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, IteratorExt,
-  ParallelBridge, ParallelIterator,
+  IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
+  IntoParallelRefMutIterator, IteratorExt, ParallelBridge, ParallelIterator,
 };
 
 #[cfg(not(target_family = "wasm"))]

@@ -47,10 +47,8 @@ use rolldown_common::{
   MinifyOptions, ModuleIdx, ModuleRenderOutput, ModuleTable, NormalModule, NormalizedBundlerOptions,
 };
 use rolldown_ecmascript::EcmaCompiler;
-#[cfg(not(target_family = "wasm"))]
-use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{
-  IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
+  IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
 };
 use rustc_hash::FxHashMap;
 
@@ -91,7 +89,21 @@ struct SpaceModule {
   has_chain: bool,
 }
 
+/// A chunk whose shared source is smaller than this rebases and prints its modules on one thread:
+/// splitting the work wakes idle rayon workers, which spin for longer than such a chunk takes.
+/// Builds with many small chunks would pay that spin per chunk.
+const PARALLEL_MIN_SOURCE: usize = 256 * 1024;
+
+/// `with_min_len` for per-module work over a chunk of `source_len` bytes and `items` modules.
+pub(super) fn parallel_min_len(source_len: usize, items: usize) -> usize {
+  if source_len < PARALLEL_MIN_SOURCE { items.max(1) } else { 1 }
+}
+
 impl ChunkSourceSpace {
+  pub(super) fn source_len(&self) -> usize {
+    self.text.len()
+  }
+
   pub(super) fn module_idx(&self, pos: usize) -> ModuleIdx {
     self.modules[pos].idx
   }
@@ -295,6 +307,7 @@ pub(super) fn assemble_chunk_with_wrapper<'a>(
   let module_tables: Vec<LineOffsetTables> = asts
     .par_iter_mut()
     .zip(bases.par_iter())
+    .with_min_len(parallel_min_len(text.len(), bases.len()))
     .map(|(ast, base)| {
       let base = *base;
       let tables = if enable_sourcemap {

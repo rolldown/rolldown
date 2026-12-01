@@ -3,7 +3,9 @@ use std::{marker::PhantomPinned, pin::Pin, sync::Arc};
 use oxc::{allocator::Allocator, ast::ast::Program};
 use rolldown_common::{ModuleRenderOutput, ModuleTable, NormalModule, NormalizedBundlerOptions};
 use rolldown_ecmascript::EcmaAst;
-use rolldown_utils::rayon::{IntoParallelIterator as _, ParallelIterator as _};
+use rolldown_utils::rayon::{
+  IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _,
+};
 
 use super::{ChunkAstDceOutput, dce_chunk, global};
 use crate::types::generator::GenerateContext;
@@ -425,6 +427,7 @@ impl PendingChunk {
     let roots = &roots;
     let mut module_sources: Vec<_> = (0..roots.len())
       .into_par_iter()
+      .with_min_len(global::parallel_min_len(space.source_len(), roots.len()))
       .map(|pos| {
         let root = roots.get(pos);
         let module = ctx.module_table[space.module_idx(pos)].as_normal().expect("normal donor");

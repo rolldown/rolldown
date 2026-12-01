@@ -716,7 +716,6 @@ const InputOptionsSchema = v.strictObject({
       ),
       onDemandWrapping: v.optional(v.boolean()),
       incrementalBuild: v.optional(v.boolean()),
-      nativeMagicString: v.optional(v.boolean()),
       chunkOptimization: v.optional(
         v.union([
           v.boolean(),
@@ -728,6 +727,7 @@ const InputOptionsSchema = v.strictObject({
       ),
       lazyBarrel: v.optional(v.boolean()),
       importAttributes: v.optional(v.boolean()),
+      importDefer: v.optional(v.boolean()),
     }),
   ),
   transform: v.optional(TransformOptionsSchema),

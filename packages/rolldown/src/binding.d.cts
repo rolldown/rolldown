@@ -222,9 +222,16 @@ export interface ManglePropertiesOptions {
 }
 
 /**
- * Minify asynchronously.
+ * Minify, asynchronously on a separate thread.
  *
- * Note: This function can be slower than `minifySync` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `minifySync`,
+ * due to the overhead of running on another thread.
+ *
+ * @param filename - Name of the file being minified.
+ * @param sourceText - Source code
+ * @param options - Minification options. See {@link MinifyOptions}.
+ * @returns A `Promise` that resolves to an object containing the minified code, source map,
+ *   and any errors that occurred.
  */
 export declare function minify(filename: string, sourceText: string, options?: MinifyOptions | undefined | null): Promise<MinifyResult>
 
@@ -259,7 +266,14 @@ export interface MinifyResult {
   mangleCache?: Record<string, string | false>
 }
 
-/** Minify synchronously. */
+/**
+ * Minify, synchronously on current thread.
+ *
+ * @param filename - Name of the file being minified.
+ * @param sourceText - Source code
+ * @param options - Minification options. See {@link MinifyOptions}.
+ * @returns An object containing the minified code, source map, and any errors that occurred.
+ */
 export declare function minifySync(filename: string, sourceText: string, options?: MinifyOptions | undefined | null): MinifyResult
 
 export interface TreeShakeOptions {
@@ -385,7 +399,7 @@ export interface ExportImportName {
   end: number | null
 }
 
-export type ExportImportNameKind = 'Name' | 'All' | 'AllButDefault' | 'None'
+export type ExportImportNameKind = 'Name' | 'All' | 'AllButDefault' | 'None' | 'Source'
 
 export interface ExportLocalName {
   kind: ExportLocalNameKind
@@ -403,10 +417,10 @@ export interface ImportName {
   end: number | null
 }
 
-export type ImportNameKind = 'Name' | 'NamespaceObject' | 'Default'
+export type ImportNameKind = 'Name' | 'NamespaceObject' | 'Default' | 'Source'
 
 /**
- * Parse JS/TS source asynchronously on a separate thread.
+ * Parse JS/TS source, asynchronously on a separate thread.
  *
  * Note that not all of the workload can happen on a separate thread.
  * Parsing on Rust side does happen in a separate thread, but deserialization of the AST to JS objects
@@ -415,8 +429,15 @@ export type ImportNameKind = 'Name' | 'NamespaceObject' | 'Default'
  *
  * i.e. the majority of the workload cannot be parallelized by using this method.
  *
- * Generally `parseSync` is preferable to use as it does not have the overhead of spawning a thread.
+ * Generally `parseSync` is preferable to use,
+ * as it does not have the overhead of running on another thread.
  * If you need to parallelize parsing multiple files, it is recommended to use worker threads.
+ *
+ * @param filename - Name of the file being parsed.
+ * @param sourceText - Source code
+ * @param options - Parsing options. See {@link ParserOptions}.
+ * @returns A `Promise` that resolves to an object containing the AST, module information,
+ *   comments, and any errors that occurred during parsing.
  */
 export declare function parse(filename: string, sourceText: string, options?: ParserOptions | undefined | null): Promise<ParseResult>
 
@@ -462,18 +483,28 @@ export interface ParserOptions {
 }
 
 /**
- * Parse JS/TS source synchronously on current thread.
+ * Parse JS/TS source, synchronously on current thread.
  *
  * This is generally preferable over `parse` (async) as it does not have the overhead
- * of spawning a thread, and the majority of the workload cannot be parallelized anyway
+ * of running on another thread, and the majority of the workload cannot be parallelized anyway
  * (see `parse` documentation for details).
  *
  * If you need to parallelize parsing multiple files, it is recommended to use worker threads
  * with `parseSync` rather than using `parse`.
+ *
+ * @param filename - Name of the file being parsed.
+ * @param sourceText - Source code
+ * @param options - Parsing options. See {@link ParserOptions}.
+ * @returns An object containing the AST, module information, comments,
+ *   and any errors that occurred during parsing.
  */
 export declare function parseSync(filename: string, sourceText: string, options?: ParserOptions | undefined | null): ParseResult
 
-/** Returns `true` if raw transfer is supported on this platform. */
+/**
+ * Check if raw transfer is supported on this platform.
+ *
+ * @returns `true` if raw transfer is supported, otherwise `false`.
+ */
 export declare function rawTransferSupported(): boolean
 
 export interface Span {
@@ -1031,9 +1062,16 @@ export interface Helpers {
 }
 
 /**
- * TypeScript Isolated Declarations for Standalone DTS Emit (async)
+ * TypeScript Isolated Declarations for Standalone DTS Emit, asynchronously on a separate thread.
  *
- * Note: This function can be slower than `isolatedDeclarationSync` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `isolatedDeclarationSync`,
+ * due to the overhead of running on another thread.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Isolated declarations options. See {@link IsolatedDeclarationsOptions}.
+ * @returns A `Promise` that resolves to an object containing the declaration code, source map,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function isolatedDeclaration(filename: string, sourceText: string, options?: IsolatedDeclarationsOptions | undefined | null): Promise<IsolatedDeclarationsResult>
 
@@ -1056,7 +1094,15 @@ export interface IsolatedDeclarationsResult {
   errors: Array<OxcError>
 }
 
-/** TypeScript Isolated Declarations for Standalone DTS Emit */
+/**
+ * TypeScript Isolated Declarations for Standalone DTS Emit, synchronously on current thread.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Isolated declarations options. See {@link IsolatedDeclarationsOptions}.
+ * @returns An object containing the declaration code, source map,
+ *   and any errors that occurred during parsing or transformation.
+ */
 export declare function isolatedDeclarationSync(filename: string, sourceText: string, options?: IsolatedDeclarationsOptions | undefined | null): IsolatedDeclarationsResult
 
 /**
@@ -1132,19 +1178,18 @@ export interface JsxOptions {
 }
 
 /**
- * Transform JavaScript code to a Vite Node runnable module.
+ * Transform JavaScript code to a Vite Node runnable module, asynchronously on a separate thread.
  *
- * @param filename The name of the file being transformed.
- * @param sourceText the source code itself
- * @param options The options for the transformation. See {@link
- * ModuleRunnerTransformOptions} for more information.
- *
- * @returns an object containing the transformed code, source maps, and any
- * errors that occurred during parsing or transformation.
- *
- * Note: This function can be slower than `moduleRunnerTransformSync` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `moduleRunnerTransformSync`,
+ * due to the overhead of running on another thread.
  *
  * @deprecated Only works for Vite.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link ModuleRunnerTransformOptions}.
+ * @returns A `Promise` that resolves to an object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function moduleRunnerTransform(filename: string, sourceText: string, options?: ModuleRunnerTransformOptions | undefined | null): Promise<ModuleRunnerTransformResult>
 
@@ -1186,7 +1231,17 @@ export interface ModuleRunnerTransformResult {
   errors: Array<OxcError>
 }
 
-/** @deprecated Only works for Vite. */
+/**
+ * Transform JavaScript code to a Vite Node runnable module, synchronously on current thread.
+ *
+ * @deprecated Only works for Vite.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link ModuleRunnerTransformOptions}.
+ * @returns An object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
+ */
 export declare function moduleRunnerTransformSync(filename: string, sourceText: string, options?: ModuleRunnerTransformOptions | undefined | null): ModuleRunnerTransformResult
 
 export interface PluginsOptions {
@@ -1293,18 +1348,18 @@ export interface StyledComponentsOptions {
 }
 
 /**
- * Transpile a JavaScript or TypeScript into a target ECMAScript version, asynchronously.
+ * Transpile a JavaScript or TypeScript into a target ECMAScript version,
+ * asynchronously on a separate thread.
  *
- * Note: This function can be slower than `transform` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `transformSync`,
+ * due to the overhead of running on another thread.
  *
- * @param filename The name of the file being transformed. If this is a
- * relative path, consider setting the {@link TransformOptions#cwd} option.
- * @param sourceText the source code itself
- * @param options The options for the transformation. See {@link
- * TransformOptions} for more information.
- *
- * @returns a promise that resolves to an object containing the transformed code,
- * source maps, and any errors that occurred during parsing or transformation.
+ * @param filename - Name of the file being transformed.
+ *   If this is a relative path, consider setting the {@link TransformOptions#cwd} option.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link TransformOptions}.
+ * @returns A `Promise` that resolves to an object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function transform(filename: string, sourceText: string, options?: TransformOptions | undefined | null): Promise<TransformResult>
 
@@ -1450,16 +1505,15 @@ export interface TransformResult {
 }
 
 /**
- * Transpile a JavaScript or TypeScript into a target ECMAScript version.
+ * Transpile a JavaScript or TypeScript into a target ECMAScript version,
+ * synchronously on current thread.
  *
- * @param filename The name of the file being transformed. If this is a
- * relative path, consider setting the {@link TransformOptions#cwd} option..
- * @param sourceText the source code itself
- * @param options The options for the transformation. See {@link
- * TransformOptions} for more information.
- *
- * @returns an object containing the transformed code, source maps, and any
- * errors that occurred during parsing or transformation.
+ * @param filename - Name of the file being transformed.
+ *   If this is a relative path, consider setting the {@link TransformOptions#cwd} option.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link TransformOptions}.
+ * @returns An object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function transformSync(filename: string, sourceText: string, options?: TransformOptions | undefined | null): TransformResult
 
@@ -1699,13 +1753,22 @@ export declare class BindingLoadPluginContext {
 
 export declare class BindingMagicString {
   constructor(source: string, options?: BindingMagicStringOptions | undefined | null)
+  /** @group Properties */
   get original(): string
+  /** @group Properties */
   get filename(): string | null
+  /** @internal */
   get indentExclusionRanges(): Array<Array<number>> | Array<number> | null
+  /** @internal */
   get ignoreList(): boolean
-  /** The `hires` option of this instance, or `null` when it is not set. */
+  /**
+   * The `hires` option of this instance, or `null` when it is not set.
+   * @internal
+   */
   get hires(): boolean | 'boundary' | null
+  /** @internal */
   get offset(): number
+  /** @internal */
   set offset(offset: number)
   replace(from: string, to: string): this
   replaceAll(from: string, to: string): this
@@ -1713,34 +1776,93 @@ export declare class BindingMagicString {
    * Returns the UTF-16 offset past the last match, or -1 if no match was found.
    * The JS wrapper uses this to update `lastIndex` on the caller's RegExp.
    * Global/sticky behavior is derived from the regex's own flags.
+   * @internal
    */
   replaceRegex(from: RegExp, to: string): number
+  /** Prepends the string with the specified content. */
   prepend(content: string): this
+  /** Appends the specified content to the end of the string. */
   append(content: string): this
+  /** Same as `s.appendLeft(...)`, except that the inserted content will go before any previous appends or prepends at index */
   prependLeft(index: number, content: string): this
+  /** Same as `s.appendRight(...)`, except that the inserted content will go before any previous appends or prepends at index */
   prependRight(index: number, content: string): this
-  appendLeft(index: number, content: string): this
-  appendRight(index: number, content: string): this
-  overwrite(start: number, end: number, content: string, options?: BindingOverwriteOptions | undefined | null): this
-  toString(): string
-  hasChanged(): boolean
-  length(): number
-  isEmpty(): boolean
-  remove(start: number, end: number): this
-  update(start: number, end: number, content: string, options?: BindingUpdateOptions | undefined | null): this
-  relocate(start: number, end: number, to: number): this
   /**
-   * Alias for `relocate` to match the original magic-string API.
-   * Moves the characters from `start` to `end` to `index`.
-   * Returns `this` for method chaining.
+   * Appends the specified `content` at the `index` in the original string.
+   *
+   * If a range *ending* with `index` is subsequently moved, the insert will be moved with it.
    */
+  appendLeft(index: number, content: string): this
+  /**
+   * Appends the specified `content` at the `index` in the original string.
+   *
+   * If a range *starting* with `index` is subsequently moved, the insert will be moved with it.
+   */
+  appendRight(index: number, content: string): this
+  /**
+   * Replaces the characters from `start` to `end` with content, along with the appended/prepended content in that range.
+   *
+   * The same restrictions as `s.remove()` apply.
+   *
+   * It may be preferred to use `s.update(...)` instead if you wish to avoid overwriting the appended/prepended content.
+   */
+  overwrite(start: number, end: number, content: string, options?: BindingOverwriteOptions | undefined | null): this
+  /** Returns the generated string. */
+  toString(): string
+  /** Indicates if the string has been changed. */
+  hasChanged(): boolean
+  /**
+   * Returns the length of the generated string, counting only content attached to the original characters.
+   *
+   * Content that sits outside the string body is not counted, so `s.length()` and `s.toString().length` can disagree.
+   * `s.prepend()` and `s.append()` always land outside the body, as do inserts made before the first character or after the last one.
+   */
+  length(): number
+  /** Returns `true` if the resulting source is empty (disregarding white space). */
+  isEmpty(): boolean
+  /**
+   * Removes the characters from `start` to `end` (of the original string, not the generated string).
+   *
+   * Content appended or prepended at positions strictly inside the range is removed along with it, while content attached at `start` or `end` is preserved. Use `s.overwrite( start, end, '' )` to remove the range including its edge inserts. Repeated removals and removals with partially overlapping ranges are allowed.
+   */
+  remove(start: number, end: number): this
+  /**
+   * Replaces the characters from `start` to `end` with content.
+   *
+   * The same restrictions as `s.remove()` apply.
+   *
+   * Without `overwrite`, all of that content is kept, no matter how earlier edits have split the range: content attached at start stays in front of the new content, and the rest follows it in its original order.
+   *
+   * `s.update(start, end, content)` is equivalent to `s.overwrite(start, end, content, { contentOnly: true })`.
+   */
+  update(start: number, end: number, content: string, options?: BindingUpdateOptions | undefined | null): this
+  /** @internal */
+  relocate(start: number, end: number, to: number): this
+  /** Moves the characters from `start` to `end` to `index`. */
   move(start: number, end: number, index: number): this
+  /**
+   * Prefixes each line of the string with prefix.
+   *
+   * If prefix is not supplied, the value of `s.getIndentString()` is used.
+   */
   indent(indentor?: string | undefined | null, options?: BindingIndentOptions | undefined | null): this
-  /** Trims whitespace or specified characters from the start and end. */
+  /**
+   * Trims whitespace or specified characters from the start and end.
+   *
+   * @param charType defaults to `\s`
+   */
   trim(charType?: string | undefined | null): this
-  /** Trims whitespace or specified characters from the start. */
+  /**
+   * Trims whitespace or specified characters from the start.
+   *
+   * @param charType defaults to `\s`
+   */
   trimStart(charType?: string | undefined | null): this
-  /** Trims whitespace or specified characters from the end. */
+  /**
+   * Trims whitespace or specified characters from the end.
+   *
+   * @param charType defaults to `\s`
+   */
   trimEnd(charType?: string | undefined | null): this
   /** Trims newlines from the start and end. */
   trimLines(): this
@@ -1749,34 +1871,45 @@ export declare class BindingMagicString {
    * This matches the original magic-string API which deprecated this method.
    */
   insert(index: number, content: string): void
-  /** Returns a clone of the MagicString instance. */
+  /**
+   * Returns an independent copy of the MagicString instance, including edits, intro/outro, sourcemap locations, stored names, indent exclusion ranges, offset, filename and ignoreList.
+   *
+   * Later edits to either string do not affect the other.
+   */
   clone(): BindingMagicString
   /** Returns the last character of the generated string, or an empty string if empty. */
   lastChar(): string
-  /** Returns the content after the last newline in the generated string. */
+  /**
+   * Returns the content after the last newline in the generated string.
+   *
+   * This returns the whole string if there is no newline.
+   */
   lastLine(): string
-  /** Returns the guessed indentation string, or `\t` if none is found. */
+  /**
+   * Returns the guessed indentation string, or `\t` if none is found.
+   *
+   * This is the value `s.indent()` uses when no prefix is supplied.
+   */
   getIndentString(): string
   /** Returns a clone with content outside the specified range removed. */
   snip(start: number, end: number): BindingMagicString
   /**
    * Resets the portion of the string from `start` to `end` to its original content.
+   *
    * This undoes any modifications made to that range.
    * Supports negative indices (counting from the end).
    */
   reset(start: number, end: number): this
   /**
    * Returns the content between the specified UTF-16 code unit positions (JS string indices).
-   * Supports negative indices (counting from the end).
    *
-   * When an index falls in the middle of a surrogate pair, the lone surrogate is
-   * included in the result (matching the original magic-string / JS behavior).
-   * This is done by returning a UTF-16 encoded JS string via `napi_create_string_utf16`.
+   * Supports negative indices (counting from the end).
    */
   slice(start?: number | undefined | null, end?: number | undefined | null): string
   /**
    * Returns the UTF-16 indices in the original source that `addSourcemapLocation()` registers.
    * Each index appears once. The indices are in ascending order.
+   * @internal
    */
   get sourcemapLocations(): Array<number>
   /**
@@ -1793,7 +1926,9 @@ export declare class BindingMagicString {
   generateMap(options?: BindingSourceMapOptions | undefined | null): BindingSourceMap
   /**
    * Generates a decoded source map for the transformations applied to this MagicString.
-   * Returns a BindingDecodedMap object with mappings as an array of arrays.
+   * Returns a BindingDecodedMap object with raw mappings in array form, rather than encoded as a string.
+   *
+   * Useful if you need to manipulate the sourcemap further, but most of the time you will use generateMap instead.
    */
   generateDecodedMap(options?: BindingSourceMapOptions | undefined | null): BindingDecodedMap
 }
@@ -2380,10 +2515,10 @@ export interface BindingExperimentalOptions {
   chunkImportMap?: boolean | BindingChunkImportMap
   onDemandWrapping?: boolean
   incrementalBuild?: boolean
-  nativeMagicString?: boolean
   chunkOptimization?: boolean | BindingChunkOptimizationOptions
   lazyBarrel?: boolean
   importAttributes?: boolean
+  importDefer?: boolean
 }
 
 export interface BindingFilterToken {
@@ -2552,7 +2687,13 @@ export interface BindingHotUpdateArgs {
   modules: Array<string>
 }
 
+/** @inline */
 export interface BindingIndentOptions {
+  /**
+   * An array of [start, end] character ranges to be excluded from the indentation.
+   *
+   * This is useful for (e.g.) multiline strings.
+   */
   exclude?: Array<Array<number>> | Array<number>
 }
 
@@ -2834,7 +2975,9 @@ export interface BindingOutputs {
   mangleCache?: Record<string, string | false>
 }
 
+/** @inline */
 export interface BindingOverwriteOptions {
+  /** Whether only the content is overwritten, or anything that was appended/prepended to the range as well. */
   contentOnly?: boolean
   /** Stores the replaced content in the generated sourcemap's `names` field. */
   storeName?: boolean
@@ -3023,11 +3166,13 @@ export interface BindingResolveOptions {
 
 export type BindingSourcemap = string | BindingJsonSourcemap
 
+/** @inline */
 export interface BindingSourceMapOptions {
   /** The filename for the generated file (goes into `map.file`) */
   file?: string
   /** The filename of the original source (goes into `map.sources`) */
   source?: string
+  /** Whether to include the original content in `map.sourcesContent` array */
   includeContent?: boolean
   /**
    * Accepts boolean or string: true, false, "boundary"
@@ -3114,7 +3259,9 @@ export interface BindingTsconfigResult {
   tsconfigFilePaths: Array<string>
 }
 
+/** @inline */
 export interface BindingUpdateOptions {
+  /** Whether anything that was appended/prepended to the range will be overwritten along with the original content. */
   overwrite?: boolean
   /** Stores the replaced content in the generated sourcemap's `names` field. */
   storeName?: boolean

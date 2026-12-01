@@ -24,22 +24,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
 ) -> anyhow::Result<(StrOrBytes, ModuleType)> {
   let raw_id = resolved_id.id.raw_id();
 
-  let can_skip_load_hooks = !resolved_id.id.as_str().starts_with('\0')
-    && !matches!(asserted_module_type, Some(ModuleType::Asset))
-    && (resolved_id.attributes.module_type().is_some()
-      || !options.module_types.values().any(|ty| matches!(ty, ModuleType::Asset)))
-    && !plugin_driver.matches_any_user_load_hook(&HookLoadArgs {
-      id: &resolved_id.id,
-      raw_id,
-      attributes: &resolved_id.attributes,
-      module_idx,
-      asserted_module_type,
-    });
-
   let (maybe_source, mut maybe_module_type) = if resolved_id.id.is_empty_module() {
     (Some(String::new()), Some(ModuleType::Empty))
-  } else if can_skip_load_hooks {
-    (None, None)
   } else {
     plugin_driver
       .load(&HookLoadArgs {

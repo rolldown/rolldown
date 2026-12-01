@@ -54,7 +54,6 @@ pub struct PluginDriver {
   plugins: IndexPluginable,
   contexts: IndexPluginContext,
   hook_orders: PluginHookOrders,
-  pub(crate) has_user_plugins: bool,
   pub(crate) has_only_builtin_resolve_hooks: bool,
   pub(crate) should_skip_user_plugins_for_lazy_proxy_modules: bool,
   pub(crate) lazy_compilation_plugin_idx: Option<PluginIdx>,
@@ -75,18 +74,6 @@ pub struct PluginDriver {
 
 impl PluginDriver {
   #[inline]
-  pub fn has_no_plugins(&self) -> bool {
-    self.plugins.is_empty()
-  }
-
-  /// True when any non-`builtin:*` plugin is registered (meaning user/framework
-  /// hooks may inspect `PluginContext::get_module_info` or call `this.load`).
-  #[inline]
-  pub fn has_user_plugins(&self) -> bool {
-    self.has_user_plugins
-  }
-
-  #[inline]
   pub fn has_only_builtin_resolve_hooks(&self) -> bool {
     self.has_only_builtin_resolve_hooks
   }
@@ -94,23 +81,6 @@ impl PluginDriver {
   #[inline]
   pub fn has_module_parsed_hooks(&self) -> bool {
     !self.hook_orders.order_by_module_parsed_meta.is_empty()
-  }
-
-  #[inline]
-  pub fn matches_any_user_load_hook(&self, args: &crate::HookLoadArgs<'_>) -> bool {
-    if !self.has_user_plugins {
-      return false;
-    }
-    for (_plugin_idx, plugin, ctx) in
-      self.iter_plugin_with_context_by_order(&self.hook_orders.order_by_load_meta)
-    {
-      if !matches!(plugin.call_name().as_ref(), "builtin:data-url" | "builtin:oxc-runtime")
-        && plugin.call_hook_filter_matches(ctx, HookFilterArgs::Load(args))
-      {
-        return true;
-      }
-    }
-    false
   }
 
   #[inline]
@@ -347,17 +317,11 @@ enum ContextLoadState {
 
 #[derive(Default)]
 pub struct ContextLoadCompletionManager {
-  enabled: std::sync::atomic::AtomicBool,
   states: DashMap<ModuleId, ContextLoadState>,
 }
 
 impl ContextLoadCompletionManager {
-  pub fn new(enabled: bool) -> Self {
-    Self { enabled: std::sync::atomic::AtomicBool::new(enabled), states: DashMap::default() }
-  }
-
   pub async fn wait_for(&self, module_id: ModuleId, progress: ContextLoadProgress) {
-    self.enabled.store(true, std::sync::atomic::Ordering::Release);
     let watch = match self.states.entry(module_id) {
       dashmap::Entry::Vacant(guard) => {
         let watch = ProgressWatch::new(None);
@@ -393,9 +357,6 @@ impl ContextLoadCompletionManager {
   }
 
   pub fn advance(&self, module_id: ModuleId, progress: ContextLoadProgress) {
-    if !self.enabled.load(std::sync::atomic::Ordering::Acquire) {
-      return;
-    }
     match self.states.entry(module_id) {
       dashmap::Entry::Vacant(guard) => {
         guard.insert(ContextLoadState::Reached(progress));
@@ -408,9 +369,6 @@ impl ContextLoadCompletionManager {
   }
 
   pub fn invalidate(&self, module_id: &ModuleId) {
-    if !self.enabled.load(std::sync::atomic::Ordering::Acquire) {
-      return;
-    }
     self.states.remove(module_id);
   }
 

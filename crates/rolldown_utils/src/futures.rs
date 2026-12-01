@@ -91,126 +91,32 @@ mod io_pool {
   };
 
   const IO_SHARDS: usize = 4;
-  const MAX_SPAWN_BATCH: usize = 8;
 
-  pub(super) type Continuation = Box<dyn FnOnce() + Send + 'static>;
-  pub(super) type ReadAndMakeCont = Box<dyn FnOnce() -> Continuation + Send + 'static>;
-
-  pub(super) enum IoCmd {
-    Plain(Continuation),
-    ReadThenSpawn { rt: tokio::runtime::Handle, read_and_make: ReadAndMakeCont },
-  }
-
-  pub(super) struct ShardedIoPool {
-    senders: [mpsc::Sender<IoCmd>; IO_SHARDS],
-    next: AtomicUsize,
-  }
-
-  pub(super) static POOL: LazyLock<ShardedIoPool> = LazyLock::new(|| {
-    let senders = std::array::from_fn(|i| {
-      let (tx, rx) = mpsc::channel::<IoCmd>();
+  type ReadJob = Box<dyn FnOnce() + Send>;
+  static NEXT: AtomicUsize = AtomicUsize::new(0);
+  static WORKERS: LazyLock<[mpsc::Sender<ReadJob>; IO_SHARDS]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+      let (tx, rx) = mpsc::channel::<ReadJob>();
       std::thread::Builder::new()
         .name(format!("rolldown-io-{i}"))
         .spawn(move || {
-          while let Ok(cmd) = rx.recv() {
-            match cmd {
-              IoCmd::Plain(job) => job(),
-              IoCmd::ReadThenSpawn { rt, read_and_make } => {
-                let first_cont = read_and_make();
-                match rx.try_recv() {
-                  Err(_) => {
-                    drop(rt.spawn(async move {
-                      first_cont();
-                    }));
-                  }
-                  Ok(second) => {
-                    let mut batch = Vec::with_capacity(MAX_SPAWN_BATCH);
-                    batch.push(first_cont);
-                    let mut trailing_plain = None;
-                    match second {
-                      IoCmd::ReadThenSpawn { read_and_make: f2, .. } => batch.push(f2()),
-                      IoCmd::Plain(job) => trailing_plain = Some(job),
-                    }
-                    if trailing_plain.is_none() {
-                      while batch.len() < MAX_SPAWN_BATCH {
-                        match rx.try_recv() {
-                          Ok(IoCmd::ReadThenSpawn { read_and_make: fn_i, .. }) => {
-                            batch.push(fn_i());
-                          }
-                          Ok(IoCmd::Plain(job)) => {
-                            trailing_plain = Some(job);
-                            break;
-                          }
-                          Err(_) => break,
-                        }
-                      }
-                    }
-                    drop(rt.spawn(async move {
-                      for cont in batch {
-                        cont();
-                      }
-                    }));
-                    if let Some(job) = trailing_plain {
-                      job();
-                    }
-                  }
-                }
-              }
-            }
+          for read in rx {
+            read();
           }
         })
         .expect("failed to spawn rolldown-io thread");
       tx
-    });
-    ShardedIoPool { senders, next: AtomicUsize::new(0) }
+    })
   });
 
-  #[inline]
-  pub(super) fn send(cmd: IoCmd) {
-    let idx = POOL.next.fetch_add(1, Ordering::Relaxed) % IO_SHARDS;
-    let _ = POOL.senders[idx].send(cmd);
+  pub(super) fn submit(read: ReadJob) {
+    let idx = NEXT.fetch_add(1, Ordering::Relaxed) % IO_SHARDS;
+    let _ = WORKERS[idx].send(read);
   }
 }
 
-/// Enqueues a file-read closure onto the dedicated 4-shard OS reader pool without
-/// allocating a `oneshot` channel (used when the completion itself spawns the continuation).
-#[cfg(not(target_family = "wasm"))]
-#[inline]
-pub fn enqueue_on_io_pool<F>(f: F)
-where
-  F: FnOnce() + Send + 'static,
-{
-  io_pool::send(io_pool::IoCmd::Plain(Box::new(f)));
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[inline]
-pub fn has_active_tokio_runtime() -> bool {
-  tokio::runtime::Handle::try_current().is_ok()
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[inline]
-pub fn enqueue_io_then_spawn<ReadFn, R, FinishFn>(read_fn: ReadFn, finish_fn: FinishFn)
-where
-  ReadFn: FnOnce() -> R + Send + 'static,
-  R: Send + 'static,
-  FinishFn: FnOnce(R) + Send + 'static,
-{
-  let rt = tokio::runtime::Handle::current();
-  io_pool::send(io_pool::IoCmd::ReadThenSpawn {
-    rt,
-    read_and_make: Box::new(move || {
-      let res = read_fn();
-      Box::new(move || finish_fn(res))
-    }),
-  });
-}
-
-/// Runs a synchronous file-read closure on a dedicated 4-shard OS reader pool so
-/// Tokio worker threads (`rolldown-worker`) never block on disk I/O, while keeping
-/// concurrent kernel VFS reads bounded at 4 threads (avoiding APFS vnode lock
-/// collapse at high core counts and avoiding Tokio's single global blocking-pool mutex).
+/// Read on one of four OS threads and resume the waiting module task on completion.
+/// See internal-docs/fs-and-io-scaling/implementation.md.
 #[cfg(not(target_family = "wasm"))]
 pub async fn read_on_io_pool<F, R>(f: F) -> R
 where
@@ -218,8 +124,8 @@ where
   R: Send + 'static,
 {
   let (tx, rx) = futures::channel::oneshot::channel();
-  enqueue_on_io_pool(move || {
+  io_pool::submit(Box::new(move || {
     let _ = tx.send(f());
-  });
+  }));
   rx.await.expect("rolldown-io worker panicked while reading file")
 }

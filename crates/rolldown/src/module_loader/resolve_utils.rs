@@ -106,7 +106,7 @@ pub fn is_builtin_virtual_resolve(specifier: &str, importer: &str) -> bool {
     || importer.starts_with('\0')
 }
 
-pub fn resolve_id_sync<Fs: FileSystem>(
+fn resolve_id_sync<Fs: FileSystem>(
   bundle_options: &NormalizedBundlerOptions,
   resolver: &Resolver<Fs>,
   importer: &ResolvedId,
@@ -219,7 +219,7 @@ pub(super) fn handle_resolved_result(
 }
 
 #[expect(clippy::too_many_arguments)]
-pub fn resolve_single_dependency_sync<Fs: FileSystem>(
+fn resolve_single_dependency_sync<Fs: FileSystem>(
   self_resolved_id: &ResolvedId,
   options: &NormalizedBundlerOptions,
   resolver: &Resolver<Fs>,
@@ -245,6 +245,25 @@ pub fn resolve_single_dependency_sync<Fs: FileSystem>(
     warnings,
     build_errors,
   )
+}
+
+/// Resolve large batches of deferred barrel imports in parallel, keeping diagnostics in record order.
+pub(super) fn resolve_deferred_ids<'a, Fs: FileSystem>(
+  indices: &'a [ImportRecordIdx],
+  record: impl Fn(ImportRecordIdx) -> (&'a str, ImportKind, &'a ImportAttributes) + Sync + Send + 'a,
+  importer: &'a ResolvedId,
+  options: &'a NormalizedBundlerOptions,
+  resolver: &'a Resolver<Fs>,
+) -> impl Iterator<Item = (ImportRecordIdx, Result<ResolvedId, ResolveError>)> + 'a {
+  let resolve = move |&idx: &ImportRecordIdx| {
+    let (specifier, kind, attributes) = record(idx);
+    (idx, resolve_id_sync(options, resolver, importer, specifier, kind, attributes))
+  };
+  if indices.len() >= 256 {
+    itertools::Either::Left(indices.par_iter().map(resolve).collect::<Vec<_>>().into_iter())
+  } else {
+    itertools::Either::Right(indices.iter().map(resolve))
+  }
 }
 
 /// Resolves only non-`ImportKind::Import` records for a deferred lazy-barrel module,
@@ -298,67 +317,49 @@ pub fn resolve_dependencies_sync<Fs: FileSystem>(
     return Ok(IndexVec::default());
   }
 
+  let resolve = |dep: &RawImportRecord| {
+    resolve_id_sync(
+      options,
+      resolver,
+      self_resolved_id,
+      dep.module_request.as_str(),
+      dep.kind,
+      &dep.attributes,
+    )
+  };
   let mut ret = IndexVec::with_capacity(len);
   let mut build_errors = Vec::new();
+  let mut record = |dep: &RawImportRecord, result: &Result<ResolvedId, ResolveError>| {
+    if let Some(id) = handle_resolved_result(
+      self_resolved_id,
+      options,
+      dep.module_request.as_str(),
+      &dep.attributes,
+      dep.meta,
+      dep.state.span,
+      source,
+      result,
+      warnings,
+      &mut build_errors,
+    ) {
+      ret.push(id);
+    }
+  };
 
-  // Fast inline linear-dedup path for typical modules (<= 8 imports): zero HashMap,
-  // zero auxiliary IndexVec, and zero async state-machine allocations.
   if len <= 8 {
-    let mut raw_results: Vec<Result<ResolvedId, ResolveError>> = Vec::with_capacity(len);
-    for (i, dep) in dependencies.iter().enumerate() {
-      let mut dup_idx = None;
-      for (j, prev) in dependencies.raw[..i].iter().enumerate() {
-        if prev.module_request == dep.module_request
-          && prev.kind == dep.kind
-          && prev.attributes == dep.attributes
-        {
-          dup_idx = Some(j);
-          break;
-        }
-      }
-      if let Some(j) = dup_idx {
-        let resolved = handle_resolved_result(
-          self_resolved_id,
-          options,
-          dep.module_request.as_str(),
-          &dep.attributes,
-          dep.meta,
-          dep.state.span,
-          source,
-          &raw_results[j],
-          warnings,
-          &mut build_errors,
-        );
-        // Push placeholder Only on Err path where `build_errors` is non-empty anyway.
-        let r = raw_results[j].clone();
-        raw_results.push(r);
-        if let Some(id) = resolved {
-          ret.push(id);
-        }
+    let mut unique: Vec<(&RawImportRecord, Result<ResolvedId, ResolveError>)> =
+      Vec::with_capacity(len);
+    for dep in dependencies {
+      if let Some((_, result)) = unique.iter().find(|(prior, _)| {
+        prior.module_request == dep.module_request
+          && prior.kind == dep.kind
+          && prior.attributes == dep.attributes
+      }) {
+        record(dep, result);
       } else {
-        let res = resolve_id_sync(
-          options,
-          resolver,
-          self_resolved_id,
-          dep.module_request.as_str(),
-          dep.kind,
-          &dep.attributes,
-        );
-        if let Some(id) = handle_resolved_result(
-          self_resolved_id,
-          options,
-          dep.module_request.as_str(),
-          &dep.attributes,
-          dep.meta,
-          dep.state.span,
-          source,
-          &res,
-          warnings,
-          &mut build_errors,
-        ) {
-          ret.push(id);
-        }
-        raw_results.push(res);
+        let result = resolve(dep);
+        record(dep, &result);
+        unique.push((dep, result));
       }
     }
     return if build_errors.is_empty() { Ok(ret) } else { Err(build_errors.into()) };
@@ -378,53 +379,14 @@ pub fn resolve_dependencies_sync<Fs: FileSystem>(
     dep_to_unique.push(u_idx);
   }
 
-  let unique_results: Vec<Result<ResolvedId, ResolveError>> = if unique_indices.len() >= 32 {
-    unique_indices
-      .par_iter()
-      .map(|&idx| {
-        let item = &dependencies[idx];
-        resolve_id_sync(
-          options,
-          resolver,
-          self_resolved_id,
-          item.module_request.as_str(),
-          item.kind,
-          &item.attributes,
-        )
-      })
-      .collect()
+  let resolve_index = |&idx: &ImportRecordIdx| resolve(&dependencies[idx]);
+  let unique_results: Vec<_> = if unique_indices.len() >= 32 {
+    unique_indices.par_iter().map(resolve_index).collect()
   } else {
-    unique_indices
-      .iter()
-      .map(|&idx| {
-        let item = &dependencies[idx];
-        resolve_id_sync(
-          options,
-          resolver,
-          self_resolved_id,
-          item.module_request.as_str(),
-          item.kind,
-          &item.attributes,
-        )
-      })
-      .collect()
+    unique_indices.iter().map(resolve_index).collect()
   };
-
-  for (dep, &u_idx) in dependencies.iter().zip(&dep_to_unique) {
-    if let Some(id) = handle_resolved_result(
-      self_resolved_id,
-      options,
-      dep.module_request.as_str(),
-      &dep.attributes,
-      dep.meta,
-      dep.state.span,
-      source,
-      &unique_results[u_idx],
-      warnings,
-      &mut build_errors,
-    ) {
-      ret.push(id);
-    }
+  for (dep, &idx) in dependencies.iter().zip(&dep_to_unique) {
+    record(dep, &unique_results[idx]);
   }
 
   if build_errors.is_empty() { Ok(ret) } else { Err(build_errors.into()) }
@@ -492,82 +454,19 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
   let mut ret = IndexVec::with_capacity(dependencies.len());
   let mut build_errors = vec![];
   for (dep, resolved_id) in dependencies.iter().zip(resolved_results) {
-    match resolved_id {
-      Ok(info) => {
-        ret.push(info.clone());
-      }
-      Err(e) => {
-        let specifier = &dep.module_request;
-        match e {
-          ResolveError::NotFound(..) => {
-            // NOTE: IN_TRY_CATCH_BLOCK meta if it is a `require` import
-            // record
-            if !dep.meta.contains(ImportRecordMeta::InTryCatchBlock) {
-              // https://github.com/rollup/rollup/blob/49b57c2b30d55178a7316f23cc9ccc457e1a2ee7/src/ModuleLoader.ts#L643-L646
-              if ecmascript::is_path_like_specifier(specifier) {
-                // Unlike rollup, we also emit errors for absolute path
-                build_errors.push(BuildDiagnostic::resolve_error(
-                  source.clone(),
-                  self_resolved_id.id.as_arc_str().clone(),
-                  diagnosable_importee(dep),
-                  "Module not found.".into(),
-                  EventKind::UnresolvedImport,
-                  None,
-                ));
-              } else {
-                let help = if specifier.starts_with("virtual:") {
-                  Some(r#"The id starts with "virtual:", which by convention denotes a virtual module that is expected to be resolved by a plugin. Make sure the plugin that should provide it is registered and resolves the id in its `resolveId` hook."#.to_string())
-                } else {
-                  matches!(options.platform, rolldown_common::Platform::Neutral).then(|| {
-                    r#"The "main" field here was ignored. Main fields must be configured explicitly when using the "neutral" platform."#.to_string()
-                  })
-                };
-                warnings.push(
-                  BuildDiagnostic::resolve_error(
-                    source.clone(),
-                    self_resolved_id.id.as_arc_str().clone(),
-                    diagnosable_importee(dep),
-                    "Module not found, treating it as an external dependency".into(),
-                    EventKind::UnresolvedImport,
-                    help,
-                  )
-                  .with_severity_warning(),
-                );
-              }
-            }
-            ret.push(
-              ResolvedId {
-                id: ModuleId::new(specifier.as_str()),
-                external: true.into(),
-                attributes: dep.attributes.clone(),
-                ..Default::default()
-              }
-              .finalize_attributes(options.experimental.is_import_attributes_enabled()),
-            );
-          }
-          ResolveError::MatchedAliasNotFound(..) => {
-            build_errors.push(BuildDiagnostic::resolve_error(
-                source.clone(),
-                self_resolved_id.id.as_arc_str().clone(),
-                diagnosable_importee(dep),
-                format!("Matched alias not found for '{specifier}'"),
-                    EventKind::ResolveError,
-                Some("Maybe you expected `resolve.alias` to call other plugins resolveId hook? see the docs https://rolldown.rs/reference/InputOptions.resolve#alias for more details".to_string()),
-              ));
-          }
-          e => {
-            let diagnostic_opts = DiagnosticOptions { cwd: options.cwd.clone() };
-            build_errors.push(BuildDiagnostic::resolve_error(
-              source.clone(),
-              self_resolved_id.id.as_arc_str().clone(),
-              diagnosable_importee(dep),
-              rolldown_error::resolve_error_to_message(e, &diagnostic_opts),
-              EventKind::ResolveError,
-              None,
-            ));
-          }
-        }
-      }
+    if let Some(id) = handle_resolved_result(
+      self_resolved_id,
+      options,
+      dep.module_request.as_str(),
+      &dep.attributes,
+      dep.meta,
+      dep.state.span,
+      &source,
+      resolved_id,
+      warnings,
+      &mut build_errors,
+    ) {
+      ret.push(id);
     }
   }
 
@@ -575,10 +474,6 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
 }
 
 /// The message names `module_request`. The span only underlines the import in source.
-fn diagnosable_importee(dep: &RawImportRecord) -> DiagnosableArcstr {
-  diagnosable_importee_parts(dep.module_request.as_str(), dep.meta, dep.state.span)
-}
-
 fn diagnosable_importee_parts(
   specifier: &str,
   meta: ImportRecordMeta,

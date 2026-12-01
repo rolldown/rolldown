@@ -19,9 +19,6 @@ pub struct TaskContext<Fs: FileSystem> {
   pub meta: TaskContextMeta,
   /// Entries whose module task started before they were resolved.
   pub late_entries: FxDashSet<ModuleId>,
-  /// Whether any consumer (`PluginDriver`, `manualCodeSplitting`, incremental/dev mode)
-  /// ever reads `PluginDriver::module_infos` or `NormalModule::{imported_ids, dynamically_imported_ids}`.
-  pub needs_module_infos: bool,
   /// Whether dependency resolution has no async plugin hooks or async `external` callback.
   pub can_resolve_sync: bool,
 }

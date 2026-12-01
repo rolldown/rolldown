@@ -98,20 +98,8 @@ impl ConflictResolver {
       }
     };
 
-    let mut itoa_buf = itoa::Buffer::new();
-    let mut stack_buf = [0u8; 64];
     loop {
-      let digits = itoa_buf.format(conflict_index);
-      let total_len = base.len() + 1 + digits.len();
-      let candidate = if total_len <= stack_buf.len() {
-        stack_buf[..base.len()].copy_from_slice(base.as_bytes());
-        stack_buf[base.len()] = b'$';
-        stack_buf[base.len() + 1..total_len].copy_from_slice(digits.as_bytes());
-        let s = std::str::from_utf8(&stack_buf[..total_len]).expect("valid utf-8");
-        CompactStr::new(s)
-      } else {
-        concat_string!(base, "$", digits).into()
-      };
+      let candidate = concat_string!(base, "$", itoa::Buffer::new().format(conflict_index)).into();
 
       match self.used.entry(candidate) {
         Entry::Occupied(mut slot) => {

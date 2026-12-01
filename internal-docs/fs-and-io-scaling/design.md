@@ -2,35 +2,30 @@
 
 ## Summary
 
-During module graph scanning, Rolldown concurrently resolves thousands of specifiers and reads thousands of source files while parsing JavaScript/TypeScript on Tokio workers. Unbounded or poorly coordinated VFS calls cause severe kernel lock contention on high-core hosts (such as 36-core Apple Silicon with APFS) and cross-thread async runtime wakeup thrashing. This design bounds concurrent kernel VFS calls, caches directory snapshots per scan, and adaptively batches I/O completions onto Tokio. For the concrete machinery, see [implementation.md](./implementation.md).
+Rolldown reads source files while Tokio workers scan the module graph. The native reader pool limits concurrent reads and keeps blocking file calls off those workers. Oxc caches per-path metadata. [Implementation](./implementation.md)
 
-## Design Principles & Trade-offs
+## Design principles and trade-offs
 
-1. **Keep Tokio workers off blocking filesystem reads without bottlenecking on a single global mutex.**
-   - Blocking `std::fs::read` directly on Tokio worker threads stalls async task polling across all active module tasks. Conversely, Tokio's default `spawn_blocking` funnels bursts of 10k–25k file reads through a single shared queue lock and dynamically spawns/parks threads. Dedicated OS reader shards (`rolldown-io-*`) avoid blocking async workers and shard channel contention.
+Four OS threads provide bounded read concurrency. With warm fixtures on the 36-core M5 Ultra, replacing the four readers with Tokio’s blocking pool added 8.0 ms at 14 workers and 15.0 ms at 36 workers on React 10k. It also added 144 ms and 303 ms of aggregate system CPU, respectively. On the dashboard, the corresponding wall-time increases were 2.3 ms and 4.3 ms. The worker counts refer to each of the Rayon and Tokio pools. Both variants allowed four Tokio blocking threads.
 
-2. **Bound concurrent VFS operations to stay out of kernel vnode/fd spinlock collapse (`IO_SHARDS = 4`, `READDIR_STRIPES = 2`).**
-   - Empirically on 36-core macOS / APFS (`Mac17,15`), concurrent `open`/`read`/`close` and `read_dir` throughput follows a sharp U-curve: fewer than 4 reader shards starves I/O, `4` file-reader shards + `2` `read_dir` stripes achieves minimum wall time, and `>= 5+4` triggers multi-second kernel spinlock contention (`sys` CPU spikes).
-   - **Trade-off (system-specific):** `4 + 2` is tuned for warm local SSDs on macOS/APFS. Cold-cache NVMe on Linux (`ext4`/`xfs`) or high-latency filter-driver / network filesystems (Windows NTFS + Defender, VirtioFS, WSL2, NFS) may benefit from higher I/O queue depth.
+The original macOS tuning sweep also varied directory caching. The four-reader setting still beats the blocking-pool alternative after removing that directory cache. The best reader count for cold storage, other filesystems and other operating systems remains open.
 
-3. **Adaptive burst batching (`MAX_SPAWN_BATCH = 8`) amortizes cross-thread Tokio wakeups.**
-   - Spawning 20,000+ individual tasks from external OS threads onto a 36-worker Tokio runtime hammers Tokio's global injection queue mutex and OS condvar wakeups (`__psynch_cvsignal` on XNU).
-   - Probing `try_recv()` after completing one read gives zero batching latency when the queue is shallow, while draining up to 8 ready reads into one `rt.spawn(...)` cuts cross-thread wakeups by up to 87.5% during wide fanout.
-   - **Trade-off (system-specific):** Reading up to 7 additional queued files before spawning the first continuation assumes individual reads are sub-100 µs (warm local SSD). On high-latency cold disks or multi-megabyte files, synchronous batching can introduce head-of-line delay.
+## Rejected Alternatives
 
-4. **Snapshot directory entries once per scan instead of issuing repeated `stat` probes.**
-   - Module resolution probes multiple extensions, index files, `package.json`, `tsconfig.json`, and `node_modules` ancestors per specifier. Caching sorted `read_dir` entries (`ShardedDirCache`) plus 4-level negative ancestor checks turns repeated `stat` syscalls into in-memory binary searches while falling back to the OS for symlinks and potential case-insensitive matches.
+- **Whole-directory `read_dir` snapshot caching (`ShardedDirCache` in `OsFileSystem`):**
+  - Treating a miss in a cached `read_dir` listing as proof of `NotFound` broke two real behaviors: files written via `node:fs` mid-scan inside a `transform` hook became invisible (`UNRESOLVED_IMPORT`), and non-ASCII filenames that case-fold to ASCII on macOS APFS (such as `K.js` `U+212A` imported as `./K.js`) were rejected.
+  - Falling back to the OS on misses paid a double syscall tax (`read_dir` + `lstat`), making builds 17–32 ms slower than plain `FileSystemOs`.
+  - Removing `ShardedDirCache` completely and relying on `oxc_resolver`'s lock-free per-path `CachedMeta` (`AtomicU8`) keeps OS filename normalization/case-folding rules and keeps newly created files visible whenever that path has not already been probed in the same scan, while reducing peak RSS by 17–30 MiB and improving wall time by 1.7–4.4 ms on `react-10000` (trading only 9–13 ms on extension-probing `react-dashboard` builds on M5 Ultra).
 
 ## Unresolved Questions & Cross-Platform Verification Checklist
 
 Because several constants and fast paths above interact directly with OS kernels, filesystems, and CPU topologies, **carefully verify the following before changing cross-platform defaults**:
 
-- **Linux (`ext4`/`xfs`) and Windows (`NTFS`) concurrency sweeps:** Re-sweep `(IO_SHARDS, READDIR_STRIPES)` on Linux (both warm page cache and cold NVMe) and Windows NTFS (`ci: windows`) to determine whether `IO_SHARDS = 4, READDIR_STRIPES = 2` should become per-OS `#[cfg(target_os = ...)]` constants.
-- **Cold-disk / virtual-FS head-of-line latency in `MAX_SPAWN_BATCH = 8`:** Verify on cold cloud block storage, Docker `overlay2`, VirtioFS, and WSL2 that synchronous batching of 8 reads does not stall initial AST parsing; consider an elapsed-time or byte-size bailout if needed.
-- **Case-insensitive Unicode & Windows path edge cases in `ShardedDirCache`:** Verify NFD/NFC Unicode filenames on macOS APFS, case-folded non-ASCII filenames and trailing dots/spaces on Windows NTFS, and user JS plugins writing files via `node:fs` mid-scan into already-cached directories.
-- **Parallelism thresholds across core counts and NUMA (`ScanStage >= 256`, `build_lookup_table >= 512 KiB`):** Verify on 2–4 vCPU CI runners, 8-core laptops, and multi-CCD / dual-socket x86_64 servers.
+- **Linux (`ext4`/`xfs`) and Windows (`NTFS`) concurrency sweeps:** Re-sweep `IO_SHARDS` on Linux (both warm page cache and cold NVMe) and Windows NTFS (`ci: windows`) to determine whether `IO_SHARDS = 4` should become a per-OS `#[cfg(target_os = ...)]` constant.
+- **Cold and remote storage.** Measure time to first parsed module and overall throughput on cloud block storage, VirtioFS and WSL2.
+- **Deferred barrel resolution.** Check the 256-record parallelism threshold on small CI runners and multi-socket systems.
 
 ## Related
 
 - [implementation.md](./implementation.md) — components, data structures, and invariants
-- [../bundler-data-lifecycle/implementation.md](../bundler-data-lifecycle/implementation.md) — when scan, directory, and resolver caches are cleared and dropped
+- [../bundler-data-lifecycle/implementation.md](../bundler-data-lifecycle/implementation.md) — when scan and resolver caches are cleared and dropped

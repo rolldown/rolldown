@@ -127,85 +127,27 @@ impl<'a> FinalEsmInitMetadataAvailability<'a> {
 /// Inline-first bitset of `SymbolId` indices within one module. Almost all modules declare < 64
 /// symbols, so their declared-symbol sets require zero heap allocations.
 #[derive(Clone, Default)]
-enum SmallSymbolBitSet {
-  #[default]
-  Empty,
-  Inline(u64),
-  Heap(Box<[u64]>),
-}
+struct SmallSymbolBitSet(smallvec::SmallVec<[u64; 1]>);
 
 impl SmallSymbolBitSet {
-  #[inline]
-  fn insert(&mut self, sym_idx: usize) {
-    match self {
-      Self::Empty if sym_idx < 64 => {
-        *self = Self::Inline(1u64 << sym_idx);
-      }
-      Self::Inline(bits) if sym_idx < 64 => {
-        *bits |= 1u64 << sym_idx;
-      }
-      Self::Empty => {
-        let len = (sym_idx >> 6) + 1;
-        let mut words = vec![0u64; len];
-        words[sym_idx >> 6] = 1u64 << (sym_idx & 63);
-        *self = Self::Heap(words.into_boxed_slice());
-      }
-      Self::Inline(bits) => {
-        let prev = *bits;
-        let len = ((sym_idx >> 6) + 1).max(2);
-        let mut words = vec![0u64; len];
-        words[0] = prev;
-        words[sym_idx >> 6] |= 1u64 << (sym_idx & 63);
-        *self = Self::Heap(words.into_boxed_slice());
-      }
-      Self::Heap(words) => {
-        let word_idx = sym_idx >> 6;
-        if word_idx >= words.len() {
-          let mut grown = Vec::with_capacity((word_idx + 1).max(words.len() * 2));
-          grown.extend_from_slice(words);
-          grown.resize(word_idx + 1, 0);
-          grown[word_idx] |= 1u64 << (sym_idx & 63);
-          *self = Self::Heap(grown.into_boxed_slice());
-        } else {
-          words[word_idx] |= 1u64 << (sym_idx & 63);
-        }
-      }
+  fn insert(&mut self, index: usize) {
+    let word = index / 64;
+    if word >= self.0.len() {
+      self.0.resize(word + 1, 0);
     }
+    self.0[word] |= 1 << (index % 64);
   }
 
-  #[inline]
-  fn contains(&self, sym_idx: usize) -> bool {
-    match self {
-      Self::Empty => false,
-      Self::Inline(bits) => sym_idx < 64 && (*bits & (1u64 << sym_idx)) != 0,
-      Self::Heap(words) => {
-        words.get(sym_idx >> 6).is_some_and(|w| (*w & (1u64 << (sym_idx & 63))) != 0)
-      }
-    }
+  fn contains(&self, index: usize) -> bool {
+    self.0.get(index / 64).is_some_and(|bits| bits & (1 << (index % 64)) != 0)
   }
 
-  #[inline]
-  fn for_each_set(&self, mut f: impl FnMut(usize)) {
-    match self {
-      Self::Empty => {}
-      Self::Inline(bits) => {
-        let mut w = *bits;
-        while w != 0 {
-          let bit = w.trailing_zeros() as usize;
-          f(bit);
-          w &= w - 1;
-        }
-      }
-      Self::Heap(words) => {
-        for (word_idx, &word) in words.iter().enumerate() {
-          let mut w = word;
-          let base = word_idx << 6;
-          while w != 0 {
-            let bit = w.trailing_zeros() as usize;
-            f(base + bit);
-            w &= w - 1;
-          }
-        }
+  fn for_each_set(&self, mut visit: impl FnMut(usize)) {
+    for (i, &word) in self.0.iter().enumerate() {
+      let mut bits = word;
+      while bits != 0 {
+        visit(i * 64 + bits.trailing_zeros() as usize);
+        bits &= bits - 1;
       }
     }
   }
@@ -1358,7 +1300,7 @@ impl GenerateStage<'_> {
             });
 
           let module_is_in_this_chunk = chunk_graph.module_to_chunk[module.idx] == Some(chunk_id);
-          let mut local_declared = SmallSymbolBitSet::Empty;
+          let mut local_declared = SmallSymbolBitSet::default();
 
           self.link_output.stmt_infos[module.idx].iter_enumerated().for_each(
             |(stmt_info_idx, stmt_info)| {
@@ -1412,7 +1354,7 @@ impl GenerateStage<'_> {
             },
           );
 
-          if !matches!(local_declared, SmallSymbolBitSet::Empty) {
+          if !local_declared.0.is_empty() {
             local_declared_sets.push((module.idx, local_declared));
           }
 
@@ -1606,7 +1548,7 @@ impl GenerateStage<'_> {
     chunk_symbols: Vec<(Vec<(ModuleIdx, SmallSymbolBitSet)>, Vec<(SymbolRef, ChunkIdx)>)>,
   ) -> SymbolChunkTable {
     let mut declared_in_owner_chunk =
-      index_vec![SmallSymbolBitSet::Empty; self.link_output.module_table.modules.len()];
+      index_vec![SmallSymbolBitSet::default(); self.link_output.module_table.modules.len()];
     let mut overrides = FxHashMap::default();
     for (local_sets, cross_list) in chunk_symbols {
       for (module_idx, set) in local_sets {

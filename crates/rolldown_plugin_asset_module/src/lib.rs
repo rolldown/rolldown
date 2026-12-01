@@ -28,11 +28,6 @@ impl AssetModulePlugin {
     }
     Self { asset_extensions, has_emitted_assets: std::sync::atomic::AtomicBool::new(false) }
   }
-
-  #[inline]
-  pub fn has_asset_extensions(&self) -> bool {
-    !self.asset_extensions.is_empty()
-  }
 }
 
 impl Plugin for AssetModulePlugin {

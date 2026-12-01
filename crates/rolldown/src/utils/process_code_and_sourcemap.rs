@@ -230,47 +230,29 @@ fn set_relative_sources(
   *map = SourceMap::from_parts(parts);
 }
 
-fn escape_str_slice_chunks(items: &[Cow<'static, str>]) -> Vec<Vec<u8>> {
+fn escape_string_chunks<T: Sync>(
+  items: &[T],
+  parallel_threshold: usize,
+  as_str: impl Fn(&T) -> Option<&str> + Sync,
+) -> Vec<Vec<u8>> {
   if items.is_empty() {
     return Vec::new();
   }
-  let encode_chunk = |(chunk_idx, chunk): (usize, &[Cow<'static, str>])| {
-    let raw_bytes: usize = chunk.iter().map(|s| s.len()).sum();
+  let encode_chunk = |(chunk_idx, chunk): (usize, &[T])| {
+    let raw_bytes: usize = chunk.iter().map(|item| as_str(item).map_or(4, str::len)).sum();
     let mut out = Vec::with_capacity(raw_bytes + (raw_bytes >> 3) + chunk.len() * 3 + 1);
     for (i, item) in chunk.iter().enumerate() {
       if chunk_idx > 0 || i > 0 {
         out.push(b',');
       }
-      escape_into(item.as_ref(), &mut out);
-    }
-    out
-  };
-  if items.len() >= 512 {
-    items.par_chunks(256).enumerate().map(encode_chunk).collect()
-  } else {
-    vec![encode_chunk((0, items))]
-  }
-}
-
-fn escape_opt_str_slice_chunks(items: &[Option<Cow<'static, str>>]) -> Vec<Vec<u8>> {
-  if items.is_empty() {
-    return Vec::new();
-  }
-  let encode_chunk = |(chunk_idx, chunk): (usize, &[Option<Cow<'static, str>>])| {
-    let raw_bytes: usize = chunk.iter().map(|opt| opt.as_ref().map_or(4, |s| s.len())).sum();
-    let mut out = Vec::with_capacity(raw_bytes + (raw_bytes >> 3) + chunk.len() * 3 + 1);
-    for (i, item) in chunk.iter().enumerate() {
-      if chunk_idx > 0 || i > 0 {
-        out.push(b',');
-      }
-      match item {
-        Some(s) => escape_into(s.as_ref(), &mut out),
+      match as_str(item) {
+        Some(s) => escape_into(s, &mut out),
         None => out.extend_from_slice(b"null"),
       }
     }
     out
   };
-  if items.len() >= 256 {
+  if items.len() >= parallel_threshold {
     items.par_chunks(256).enumerate().map(encode_chunk).collect()
   } else {
     vec![encode_chunk((0, items))]
@@ -301,13 +283,13 @@ fn encode_sourcemap_to_json_string_fast(map: &mut SourceMap) -> String {
     },
     || {
       join(
-        || escape_str_slice_chunks(&parts.names),
+        || escape_string_chunks(&parts.names, 512, |name| Some(name.as_ref())),
         || {
           join(
-            || escape_opt_str_slice_chunks(&parts.sources),
+            || escape_string_chunks(&parts.sources, 256, Option::as_deref),
             || {
               if has_source_contents {
-                escape_opt_str_slice_chunks(&parts.source_contents)
+                escape_string_chunks(&parts.source_contents, 256, Option::as_deref)
               } else {
                 Vec::new()
               }

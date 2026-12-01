@@ -62,20 +62,18 @@ impl<Fs: FileSystem> ExternalModuleTask<Fs> {
       resolved_id.side_effects,
     )
     .await?;
-    if self.ctx.needs_module_infos {
-      let id = resolved_id.id.clone();
-      self.ctx.plugin_driver.set_module_info(
-        &id.clone(),
-        Arc::new(ModuleInfo::placeholder(
-          id,
-          false,
-          Some(ModuleInfoSideEffects {
-            decided: resolved_id.side_effects.map(HookSideEffects::declared),
-            without_hook: declared_side_effects_without_hook(&self.ctx.options, resolved_id),
-          }),
-        )),
-      );
-    }
+    let id = resolved_id.id.clone();
+    self.ctx.plugin_driver.set_module_info(
+      &id.clone(),
+      Arc::new(ModuleInfo::placeholder(
+        id,
+        false,
+        Some(ModuleInfoSideEffects {
+          decided: resolved_id.side_effects.map(HookSideEffects::declared),
+          without_hook: declared_side_effects_without_hook(&self.ctx.options, resolved_id),
+        }),
+      )),
+    );
 
     let need_renormalize_render_path =
       !matches!(resolved_id.external, ResolvedExternal::Absolute) && resolved_id.id.is_path();

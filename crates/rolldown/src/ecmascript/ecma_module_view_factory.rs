@@ -14,7 +14,7 @@ use rolldown_utils::{ecmascript::legitimize_identifier_name, indexmap::FxIndexSe
 use crate::{
   ast_scanner::{AstScanner, ScanResult},
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
-  utils::parse_to_ecma_ast::{ParseToEcmaAstResult, parse_to_ecma_ast, parse_to_ecma_ast_sync},
+  utils::parse_to_ecma_ast::{ParseToEcmaAstResult, parse_to_ecma_ast},
 };
 
 pub struct CreateEcmaViewReturn {
@@ -28,29 +28,6 @@ pub struct CreateEcmaViewReturn {
   pub repr_name: String,
 }
 
-#[cfg(not(target_family = "wasm"))]
-pub fn create_ecma_view_sync(
-  ctx: &mut CreateModuleContext<'_>,
-  args: CreateModuleViewArgs,
-) -> BuildResult<CreateEcmaViewReturn> {
-  let CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects, declared_module_size } =
-    args;
-  let json_source_len =
-    matches!(ctx.module_type, ModuleType::Json).then(|| source.as_bytes().len());
-  let parsed = parse_to_ecma_ast_sync(ctx, source)?;
-  let (mut view_ret, stmt_infos_check) =
-    build_scanned_ecma_view(ctx, parsed, sourcemap_chain, declared_module_size, json_source_len)?;
-  let side_effects = normalize_side_effects_sync(
-    ctx.options,
-    ctx.resolved_id,
-    Some(&stmt_infos_check),
-    hook_side_effects,
-  );
-  view_ret.ecma_view.side_effects = side_effects;
-  view_ret.ecma_related.stmt_infos = stmt_infos_check;
-  Ok(view_ret)
-}
-
 pub async fn create_ecma_view(
   ctx: &mut CreateModuleContext<'_>,
   args: CreateModuleViewArgs,
@@ -59,29 +36,6 @@ pub async fn create_ecma_view(
     args;
   let json_source_len =
     matches!(ctx.module_type, ModuleType::Json).then(|| source.as_bytes().len());
-  let parsed = parse_to_ecma_ast(ctx, source).await?;
-  let (mut view_ret, stmt_infos_check) =
-    build_scanned_ecma_view(ctx, parsed, sourcemap_chain, declared_module_size, json_source_len)?;
-  let side_effects = normalize_side_effects(
-    ctx.options,
-    &ctx.plugin_driver.module_side_effects_overrides,
-    ctx.resolved_id,
-    Some(&stmt_infos_check),
-    hook_side_effects,
-  )
-  .await?;
-  view_ret.ecma_view.side_effects = side_effects;
-  view_ret.ecma_related.stmt_infos = stmt_infos_check;
-  Ok(view_ret)
-}
-
-fn build_scanned_ecma_view(
-  ctx: &mut CreateModuleContext<'_>,
-  parsed: ParseToEcmaAstResult,
-  sourcemap_chain: Vec<rolldown_common::SourcemapChainElement>,
-  declared_module_size: Option<usize>,
-  json_source_len: Option<usize>,
-) -> BuildResult<(CreateEcmaViewReturn, rolldown_common::StmtInfos)> {
   let ParseToEcmaAstResult {
     mut ast,
     scoping,
@@ -90,7 +44,7 @@ fn build_scanned_ecma_view(
     warnings,
     preserve_jsx,
     enum_member_value_map,
-  } = parsed;
+  } = parse_to_ecma_ast(ctx, source).await?;
   ctx.flat_options.set(FlatOptions::JsxPreserve, preserve_jsx);
   ctx.warnings.extend(warnings);
 
@@ -166,6 +120,15 @@ fn build_scanned_ecma_view(
 
   ctx.warnings.extend(scan_warnings);
 
+  let side_effects = normalize_side_effects(
+    ctx.options,
+    &ctx.plugin_driver.module_side_effects_overrides,
+    ctx.resolved_id,
+    Some(&stmt_infos),
+    hook_side_effects,
+  )
+  .await?;
+
   // TODO: Should we check if there are `check_side_effects_for` returns false but there are side effects in the module?
   let ecma_view = EcmaView {
     source: ast.source().clone(),
@@ -186,9 +149,7 @@ fn build_scanned_ecma_view(
     dynamic_importers_idx: FxIndexSet::default(),
     imported_ids: ModuleIdList::default(),
     dynamically_imported_ids: ModuleIdList::default(),
-    // Placeholder overwritten immediately by `create_ecma_view` / `create_ecma_view_sync`
-    // after `normalize_side_effects` inspects `stmt_infos`.
-    side_effects: DeterminedSideEffects::NoTreeshake,
+    side_effects,
     meta: {
       let mut meta = ecma_view_meta;
       meta.set(EcmaViewMeta::HasLazyExport, has_lazy_export);
@@ -220,64 +181,15 @@ fn build_scanned_ecma_view(
     import_defer_scan,
   };
 
-  let ecma_related = EcmaRelated {
-    ast,
-    symbols,
-    dynamic_import_rec_exports_usage,
-    preserve_jsx,
-    // Populated by `create_ecma_view` / `create_ecma_view_sync` once `side_effects` is computed.
-    stmt_infos: rolldown_common::StmtInfos::new(),
-  };
-  Ok((
-    CreateEcmaViewReturn {
-      ecma_view,
-      ecma_related,
-      raw_import_records,
-      tla_keyword_span,
-      repr_name: repr_name.into_owned(),
-    },
-    stmt_infos,
-  ))
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn normalize_side_effects_sync(
-  options: &SharedNormalizedBundlerOptions,
-  resolved_id: &ResolvedId,
-  stmt_infos: Option<&rolldown_common::StmtInfos>,
-  mut hook_side_effects: Option<HookSideEffects>,
-) -> DeterminedSideEffects {
-  if options.treeshake.is_none() && hook_side_effects == Some(HookSideEffects::True) {
-    hook_side_effects = None;
-  }
-  let is_external = resolved_id.external.is_external();
-  match hook_side_effects {
-    Some(HookSideEffects::False) => DeterminedSideEffects::UserDefined(false),
-    Some(HookSideEffects::NoTreeshake) => DeterminedSideEffects::NoTreeshake,
-    Some(HookSideEffects::True) if is_external => external_side_effects(resolved_id),
-    Some(HookSideEffects::True) => lazy_check_side_effects(stmt_infos),
-    None => {
-      let opt_se = match options.treeshake.as_ref() {
-        None => OptionSideEffects::TreeshakeDisabled,
-        Some(opt) => {
-          debug_assert!(!opt.module_side_effects.is_fn());
-          opt
-            .module_side_effects
-            .native_resolve(resolved_id.id.raw_id(), is_external)
-            .map_or(OptionSideEffects::Undecided, OptionSideEffects::Decided)
-        }
-      };
-      match opt_se {
-        OptionSideEffects::TreeshakeDisabled => DeterminedSideEffects::NoTreeshake,
-        OptionSideEffects::Decided(value) => DeterminedSideEffects::UserDefined(value),
-        OptionSideEffects::Undecided if is_external => external_side_effects(resolved_id),
-        OptionSideEffects::Undecided => match resolved_id.package_json_side_effects() {
-          Some(value) => DeterminedSideEffects::UserDefined(value),
-          None => lazy_check_side_effects(stmt_infos),
-        },
-      }
-    }
-  }
+  let ecma_related =
+    EcmaRelated { ast, symbols, dynamic_import_rec_exports_usage, preserve_jsx, stmt_infos };
+  Ok(CreateEcmaViewReturn {
+    ecma_view,
+    ecma_related,
+    raw_import_records,
+    tla_keyword_span,
+    repr_name: repr_name.into_owned(),
+  })
 }
 
 /// What `treeshake.moduleSideEffects` says about one module.

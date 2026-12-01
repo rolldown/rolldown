@@ -44,9 +44,7 @@ use crate::{SharedOptions, SharedResolver};
 
 use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
-use super::resolve_utils::{
-  handle_resolved_result, refresh_package_json, resolve_id_sync, resolve_single_dependency_sync,
-};
+use super::resolve_utils::{handle_resolved_result, refresh_package_json, resolve_deferred_ids};
 use super::runtime_module_task::RuntimeModuleTask;
 use super::task_context::{TaskContext, TaskContextMeta};
 
@@ -283,7 +281,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
   ) -> BuildResult<Self> {
     plugin_driver.module_side_effects_overrides.start_scan();
-    fs.clear_dir_cache();
     if is_full_scan {
       // Since we may also run a full fetch in hmr mode when multiple files changed at the same time, we need to clear the cache
       // if we are in full scan mode
@@ -334,10 +331,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // the consumer may need the JS thread — pinned by `block_on` — to run
     // plugin hooks first. Keeping the channel unbounded removes that edge.
     let (tx, rx) = futures::channel::mpsc::unbounded();
-    let needs_module_infos = plugin_driver.has_user_plugins()
-      || options.manual_code_splitting.is_some()
-      || options.experimental.is_incremental_build_enabled()
-      || options.experimental.dev_mode.is_some();
     let can_resolve_sync = (plugin_driver.has_no_resolve_hooks()
       || plugin_driver.has_only_builtin_resolve_hooks())
       && !options.external.is_fn();
@@ -349,7 +342,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       plugin_driver,
       meta,
       late_entries: FxDashSet::default(),
-      needs_module_infos,
       can_resolve_sync,
     });
 
@@ -596,6 +588,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       );
     } else {
       let owned_owner = owner.map(|(src, imp, span)| ModuleTaskOwner::from_parts(src, imp, span));
+      let module_id = resolved_id.id.clone();
       let task = ModuleTask::new(
         ctx,
         idx,
@@ -607,21 +600,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         self.magic_string_tx.clone(),
         create_js_module_options,
       );
-      #[cfg(not(target_family = "wasm"))]
-      let fallback_task = task.try_spawn_fast_disk_task().err();
-      #[cfg(target_family = "wasm")]
-      let fallback_task = Some(task);
-      if let Some(task) = fallback_task {
-        let tx = self.shared_context.tx.clone();
-        let plugin_driver = Arc::clone(&self.shared_context.plugin_driver);
-        let module_id = task.module_id_clone();
-        spawn_module_task(
-          task.run().instrument(tracing::info_span!("normal_module_task")),
-          tx,
-          plugin_driver,
-          module_id,
-        );
-      }
+      spawn_module_task(
+        task.run().instrument(tracing::info_span!("normal_module_task")),
+        self.shared_context.tx.clone(),
+        Arc::clone(&self.shared_context.plugin_driver),
+        module_id,
+      );
     }
     self.remaining += 1;
     idx
@@ -888,56 +872,29 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               }
             }
           }
-          if !deferred_needed.is_empty() {
-            if deferred_needed.len() >= 256 {
-              use rolldown_utils::rayon::IntoParallelRefIterator;
-              let raw_results: Vec<_> = deferred_needed
-                .par_iter()
-                .map(|&rec_idx| {
-                  let dep = &raw_import_records[rec_idx];
-                  resolve_id_sync(
-                    &self.shared_context.options,
-                    &self.shared_context.resolver,
-                    &normal_module.originative_resolved_id,
-                    dep.module_request.as_str(),
-                    dep.kind,
-                    &dep.attributes,
-                  )
-                })
-                .collect();
-              for (&rec_idx, res) in deferred_needed.iter().zip(&raw_results) {
-                let dep = &raw_import_records[rec_idx];
-                resolved_deps[rec_idx] = handle_resolved_result(
-                  &normal_module.originative_resolved_id,
-                  &self.shared_context.options,
-                  dep.module_request.as_str(),
-                  &dep.attributes,
-                  dep.meta,
-                  dep.state.span,
-                  &normal_module.ecma_view.source,
-                  res,
-                  &mut warnings,
-                  &mut self.errors,
-                );
-              }
-            } else {
-              for rec_idx in deferred_needed {
-                let dep = &raw_import_records[rec_idx];
-                resolved_deps[rec_idx] = resolve_single_dependency_sync(
-                  &normal_module.originative_resolved_id,
-                  &self.shared_context.options,
-                  &self.shared_context.resolver,
-                  dep.module_request.as_str(),
-                  dep.kind,
-                  &dep.attributes,
-                  dep.meta,
-                  dep.state.span,
-                  &normal_module.ecma_view.source,
-                  &mut warnings,
-                  &mut self.errors,
-                );
-              }
-            }
+          for (rec_idx, res) in resolve_deferred_ids(
+            &deferred_needed,
+            |idx| {
+              let rec = &raw_import_records[idx];
+              (rec.module_request.as_str(), rec.kind, &rec.attributes)
+            },
+            &normal_module.originative_resolved_id,
+            &self.shared_context.options,
+            &self.shared_context.resolver,
+          ) {
+            let dep = &raw_import_records[rec_idx];
+            resolved_deps[rec_idx] = handle_resolved_result(
+              &normal_module.originative_resolved_id,
+              &self.shared_context.options,
+              dep.module_request.as_str(),
+              &dep.attributes,
+              dep.meta,
+              dep.state.span,
+              &normal_module.ecma_view.source,
+              &res,
+              &mut warnings,
+              &mut self.errors,
+            );
           }
 
           if !warnings.is_empty() {
@@ -1267,7 +1224,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     );
 
     let is_dense_index_vec = self.intermediate_normal_modules.modules.is_index_vec();
-    let needs_module_infos = self.shared_context.needs_module_infos;
     let driver = &self.shared_context.plugin_driver;
     // A full non-barrel scan has already published the final exports and outgoing edges.
     // Partial scans and lazy barrels can replace import records after moduleParsed.
@@ -1299,11 +1255,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         // Rollup only exposes incoming edges after all moduleParsed hooks have finished.
         let records = &importers[normal.idx];
         normal.ecma_view.rebuild_importer_sets(records);
-        if needs_module_infos {
-          let is_entry = user_defined_entry_ids.contains(&normal.idx);
-          if !records.is_empty() || is_entry {
-            update_info(normal, is_entry);
-          }
+        let is_entry = user_defined_entry_ids.contains(&normal.idx);
+        if !records.is_empty() || is_entry {
+          update_info(normal, is_entry);
         }
       }
       module
@@ -1320,7 +1274,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // Populate `imported_ids` / `dynamically_imported_ids` for any deferred lazy-barrel module
     // now that all on-demand barrel edges are resolved, so `getModuleInfo(barrel)` in `buildEnd`
     // or `generateBundle` sees the resolved target IDs.
-    if needs_module_infos && !self.cache.barrel_state.barrel_infos.is_empty() {
+    if !self.cache.barrel_state.barrel_infos.is_empty() {
       let barrel_idxs: Vec<ModuleIdx> = self
         .cache
         .barrel_state
@@ -1383,10 +1337,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
     // A partial scan may promote an unchanged module to an entry. Its metadata
     // comes from the last successful scan since it has no task in this one.
-    if needs_module_infos
-      && !is_dense_index_vec
-      && let Some(snapshot) = self.cache.snapshot()
-    {
+    if !is_dense_index_vec && let Some(snapshot) = self.cache.snapshot() {
       for idx in &user_defined_entry_ids {
         if module_table.try_get(*idx).is_none()
           && let Some(module) = snapshot.module_table.modules.get(*idx).and_then(Module::as_normal)
@@ -1671,56 +1622,30 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             }
           };
 
-          if unresolved_needed.len() >= 256 {
-            use rolldown_utils::rayon::IntoParallelRefIterator;
-            let raw_results: Vec<_> = unresolved_needed
-              .par_iter()
-              .map(|&rec_idx| {
-                let rec = &barrel_normal_module.import_records[rec_idx];
-                resolve_id_sync(
-                  &self.shared_context.options,
-                  &self.shared_context.resolver,
-                  &barrel_normal_module.originative_resolved_id,
-                  rec.module_request.as_str(),
-                  rec.kind,
-                  &rec.attributes,
-                )
-              })
-              .collect();
-            for (&rec_idx, res) in unresolved_needed.iter().zip(&raw_results) {
-              let rec = &barrel_normal_module.import_records[rec_idx];
-              let entry = tracked_records.get_mut(&rec_idx).expect("checked above");
-              entry.1 = handle_resolved_result(
-                &barrel_normal_module.originative_resolved_id,
-                &self.shared_context.options,
-                rec.module_request.as_str(),
-                &rec.attributes,
-                rec.meta,
-                entry.0.span,
-                &barrel_normal_module.ecma_view.source,
-                res,
-                &mut resolve_warnings,
-                &mut self.errors,
-              );
-            }
-          } else {
-            for rec_idx in unresolved_needed {
-              let rec = &barrel_normal_module.import_records[rec_idx];
-              let entry = tracked_records.get_mut(&rec_idx).expect("checked above");
-              entry.1 = resolve_single_dependency_sync(
-                &barrel_normal_module.originative_resolved_id,
-                &self.shared_context.options,
-                &self.shared_context.resolver,
-                rec.module_request.as_str(),
-                rec.kind,
-                &rec.attributes,
-                rec.meta,
-                entry.0.span,
-                &barrel_normal_module.ecma_view.source,
-                &mut resolve_warnings,
-                &mut self.errors,
-              );
-            }
+          for (rec_idx, res) in resolve_deferred_ids(
+            &unresolved_needed,
+            |idx| {
+              let rec = &barrel_normal_module.import_records[idx];
+              (rec.module_request.as_str(), rec.kind, &rec.attributes)
+            },
+            &barrel_normal_module.originative_resolved_id,
+            &self.shared_context.options,
+            &self.shared_context.resolver,
+          ) {
+            let rec = &barrel_normal_module.import_records[rec_idx];
+            let entry = tracked_records.get_mut(&rec_idx).expect("checked above");
+            entry.1 = handle_resolved_result(
+              &barrel_normal_module.originative_resolved_id,
+              &self.shared_context.options,
+              rec.module_request.as_str(),
+              &rec.attributes,
+              rec.meta,
+              entry.0.span,
+              &barrel_normal_module.ecma_view.source,
+              &res,
+              &mut resolve_warnings,
+              &mut self.errors,
+            );
           }
           if !resolve_warnings.is_empty() {
             let mod_id = barrel_normal_module.id.clone();
@@ -1874,7 +1799,6 @@ mod tests {
       plugin_driver: bundle.plugin_driver,
       meta: TaskContextMeta { replace_global_define_config: None, define_leaf_needles: Vec::new() },
       late_entries: FxDashSet::default(),
-      needs_module_infos: true,
       can_resolve_sync: true,
     });
 

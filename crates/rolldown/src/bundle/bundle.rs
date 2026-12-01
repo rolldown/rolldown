@@ -225,12 +225,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           }
         }
       }
-      let dir_cache = self.fs.take_dir_cache_for_drop();
       let taken_cache = std::mem::take(&mut self.cache);
       let resolver_for_clear = Arc::clone(&self.resolver);
       crate::utils::defer_drop::spawn_drop(RunOnDrop(Some(move || {
         drop(taken_cache);
-        drop(dir_cache);
         resolver_for_clear.clear_cache();
       })));
     }

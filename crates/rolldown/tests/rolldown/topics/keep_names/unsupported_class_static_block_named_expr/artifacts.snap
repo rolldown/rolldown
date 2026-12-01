@@ -7,11 +7,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // a.js
 var Foo = class {};
-
 // main.js
 const X = /* @__PURE__ */ __name(class Foo$1 {
 	static get() {
@@ -42,7 +40,6 @@ assert.strictEqual(Y.name, "Foo");
 assert.strictEqual(Y.self(), Y);
 assert.strictEqual(make().name, "Foo");
 assert.strictEqual(make().get(), Foo);
-
 export { X, Y, make };
 
 ```

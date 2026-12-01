@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // x.js
 var x_exports = /* @__PURE__ */ __exportAll({
 	count: () => count$1,
@@ -33,10 +32,8 @@ function init_x() {
 		count$1 = 0;
 	}), () => [init_log]))(arguments[0]);
 }
-
 // other.js
 init_log();
-
 // main.js
 const use = (value) => value;
 const same = x_deferred === x_deferred;
@@ -46,7 +43,6 @@ const keys = Object.keys(use(x_deferred));
 const after = [...log];
 (__esmDefer(init_x), inc)();
 const count = use(x_deferred).count;
-
 export { after, before, count, keys, same, tag };
 
 ```

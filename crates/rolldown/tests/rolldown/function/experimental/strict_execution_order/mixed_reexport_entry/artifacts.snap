@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // value.js
 var VALUE;
 function init_value() {
@@ -15,7 +14,6 @@ function init_value() {
 		VALUE = { value: "entry" };
 	})))();
 }
-
 // main.js
 var LOCAL, load;
 function init_main() {
@@ -25,7 +23,6 @@ function init_main() {
 		load = () => import("./shared.js").then((module) => module.FORWARDED);
 	})))();
 }
-
 init_main();
 export { LOCAL, VALUE, load };
 
@@ -43,7 +40,6 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // forwarded.js
 var FORWARDED;
 function init_forwarded() {
@@ -51,14 +47,12 @@ function init_forwarded() {
 		FORWARDED = { value: "dynamic" };
 	})))();
 }
-
 // shared.js
 function init_shared() {
 	return (init_shared = __esmMin((() => {
 		init_forwarded();
 	})))();
 }
-
 init_shared();
 export { FORWARDED };
 
@@ -72,7 +66,6 @@ export { FORWARDED };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // value.js
 var VALUE;
 function init_value() {
@@ -80,7 +73,6 @@ function init_value() {
 		VALUE = { value: "entry" };
 	})))();
 }
-
 // main.js
 var LOCAL, load;
 function init_main() {
@@ -90,7 +82,6 @@ function init_main() {
 		load = () => import("./shared.js").then((module) => module.FORWARDED);
 	})))();
 }
-
 init_main();
 export { LOCAL, VALUE, load };
 
@@ -108,7 +99,6 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // forwarded.js
 var FORWARDED;
 function init_forwarded() {
@@ -116,14 +106,12 @@ function init_forwarded() {
 		FORWARDED = { value: "dynamic" };
 	})))();
 }
-
 // shared.js
 function init_shared() {
 	return (init_shared = __esmMin((() => {
 		init_forwarded();
 	})))();
 }
-
 init_shared();
 export { FORWARDED };
 
@@ -138,11 +126,9 @@ export { FORWARDED };
 ```js
 // value.js
 const VALUE = { value: "entry" };
-
 // main.js
 const LOCAL = "local";
 const load = () => import("./shared.js").then((module) => module.FORWARDED);
-
 export { LOCAL, VALUE, load };
 
 ```
@@ -152,7 +138,6 @@ export { LOCAL, VALUE, load };
 ```js
 // forwarded.js
 const FORWARDED = { value: "dynamic" };
-
 export { FORWARDED };
 
 ```

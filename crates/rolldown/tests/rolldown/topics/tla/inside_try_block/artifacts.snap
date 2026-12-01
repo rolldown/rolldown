@@ -11,7 +11,6 @@ let foo;
 try {
 	foo = await Promise.resolve("foo");
 } catch (_e) {}
-
 export { foo };
 
 ```
@@ -33,14 +32,12 @@ function init_lib() {
 		} catch (_e) {}
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((async () => {
 		await init_lib();
 	})))();
 }
-
 await init_main();
 export { foo };
 
@@ -58,7 +55,6 @@ let foo;
 try {
 	foo = await Promise.resolve("foo");
 } catch (_e) {}
-
 export { foo };
 
 ```

@@ -50,7 +50,6 @@ module.exports = {};
 typeof module === "object" ? module.exports : exports;
 const a = 1;
 const e = 1;
-
 export { a, e };
 
 ```

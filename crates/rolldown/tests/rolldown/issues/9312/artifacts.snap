@@ -14,7 +14,6 @@ let Theme = /* @__PURE__ */ function(Theme) {
 	Theme["Default"] = "Light";
 	return Theme;
 }({});
-
 export { Theme };
 
 ```

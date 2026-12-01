@@ -22,7 +22,6 @@ var foo_default = (/* @__PURE__ */ (() => {
 		return bytes;
 	};
 })())("ZXhwb3J0IGRlZmF1bHQgJ2pzJw==");
-
 // entry.js
 console.log(foo_default);
 

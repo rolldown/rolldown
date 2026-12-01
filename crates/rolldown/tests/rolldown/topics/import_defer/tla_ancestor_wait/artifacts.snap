@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -33,7 +32,6 @@ function init_a() {
 		__esmEnd(init_a);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // d.js
 function init_d() {
 	return (init_d = __esmState((async () => {
@@ -45,7 +43,6 @@ function init_d() {
 		__esmEnd(init_d);
 	}), () => [init_main], 1))(arguments[0]);
 }
-
 // i.js
 var result;
 function init_i() {
@@ -67,7 +64,6 @@ function init_i() {
 		__esmEnd(init_i);
 	}), () => [init_log, init_d], 1))(arguments[0]);
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmState((async () => {
@@ -86,7 +82,6 @@ function init_main() {
 		init_i
 	], 1))(arguments[0]);
 }
-
 await init_main();
 export { log };
 

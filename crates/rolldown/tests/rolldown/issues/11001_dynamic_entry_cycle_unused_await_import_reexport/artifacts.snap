@@ -15,13 +15,11 @@ export {};
 
 ```js
 import { n as setMarker } from "./state.js";
-
 // entry.mjs
 await import("./a.js");
 setMarker(2);
 const { value } = await import("./z.js");
 console.log(value);
-
 export {};
 
 ```
@@ -34,7 +32,6 @@ let marker = 1;
 function setMarker(value) {
 	marker = value;
 }
-
 export { setMarker as n, marker as t };
 
 ```
@@ -43,10 +40,8 @@ export { setMarker as n, marker as t };
 
 ```js
 import { t as marker } from "./state.js";
-
 // s.mjs
 const value = marker;
-
 export { value };
 
 ```

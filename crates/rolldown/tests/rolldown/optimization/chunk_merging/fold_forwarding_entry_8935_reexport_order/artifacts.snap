@@ -7,18 +7,15 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { set, value } from "./state.mjs";
-
 // helper.mjs
 set();
 function helper() {
 	return value;
 }
-
 // index.mjs
 function foo() {
 	return helper();
 }
-
 export { foo as t };
 
 ```
@@ -43,10 +40,8 @@ export { t as foo } from "./fold_forwarding_entry_8935_reexport_order.mjs";
 
 ```js
 import { value } from "./state.mjs";
-
 // snapshot.mjs
 const captured = value;
-
 export { captured };
 
 ```
@@ -59,7 +54,6 @@ let value = 0;
 function set() {
 	value = 1;
 }
-
 export { set, value };
 
 ```

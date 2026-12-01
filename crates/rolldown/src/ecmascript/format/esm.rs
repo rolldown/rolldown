@@ -4,7 +4,7 @@ use rolldown_common::{
   ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
   Specifier, StaticImport, SymbolRef, WrapKind,
 };
-use rolldown_sourcemap::{SourceJoiner, SourceMapSource};
+use rolldown_sourcemap::{Separator, SourceJoiner, SourceMapSource};
 use rolldown_utils::{
   concat_string,
   ecmascript::{escape_non_ascii, to_ecma_string_literal, to_module_import_export_name_with_ascii},
@@ -63,6 +63,10 @@ pub fn render_esm<'code>(
 
   // A chunk optimized on its AST carries the re-printed imports and exports (`chunk_ast_dce`).
   let ast_dce = ctx.chunk_ast_dce.as_ref();
+  if ast_dce.is_some() {
+    source_joiner
+      .set_separator(crate::stages::generate_stage::chunk_ast_dce::code_separator(ctx.options));
+  }
   if let Some(imports) =
     ast_dce.map_or_else(|| render_esm_chunk_imports(ctx), |out| out.imports.clone())
   {
@@ -119,6 +123,7 @@ pub fn render_esm<'code>(
       None => source_joiner.append_source(exports),
     }
   }
+  source_joiner.set_separator(Separator::Newline);
 
   if let Some(outro) = outro {
     source_joiner.append_source(outro);

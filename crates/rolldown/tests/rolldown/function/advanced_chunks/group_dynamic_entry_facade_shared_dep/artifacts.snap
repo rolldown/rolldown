@@ -10,11 +10,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 // header.js
 (globalThis.log ??= []).push("header");
 const header = "header";
-
 // layout.js
 var layout_exports = /* @__PURE__ */ __exportAll({ default: () => layout_default });
 var layout_default = () => header;
-
 export { header as n, layout_exports as t };
 
 ```
@@ -23,7 +21,6 @@ export { header as n, layout_exports as t };
 
 ```js
 import assert from "node:assert";
-
 // main.js
 import("./page.js").then((page) => {
 	assert.strictEqual(page.default(), "header");
@@ -40,11 +37,9 @@ import("./page.js").then((page) => {
 
 ```js
 import { n as header } from "./layout-group.js";
-
 // page.js
 (globalThis.log ??= []).push("page");
 var page_default = () => header;
-
 export { page_default as default };
 
 ```

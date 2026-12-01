@@ -16,11 +16,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // lib.js
 var lib_exports = /* @__PURE__ */ __exportAll({ a: () => 123 });
-
 // entry.js
 function init_entry() {
 	return (init_entry = __esmMin((() => {
@@ -30,7 +28,6 @@ function init_entry() {
 		});
 	})))();
 }
-
 init_entry();
 
 ```
@@ -256,14 +253,12 @@ Object.defineProperty(exports, "__toESM", {
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // lib.js
 var lib_exports = /* @__PURE__ */ __exportAll({ a: () => 123 });
 function init_lib() {
 	return (init_lib = __esmMin((() => {})))();
 }
-
 // entry.js
 function init_entry() {
 	return (init_entry = __esmMin((() => {
@@ -274,7 +269,6 @@ function init_entry() {
 		});
 	})))();
 }
-
 init_entry();
 
 ```

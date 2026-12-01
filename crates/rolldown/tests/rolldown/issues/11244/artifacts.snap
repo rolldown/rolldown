@@ -10,7 +10,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 function hook() {
 	return 1;
 }
-
 export { hook };
 
 ```
@@ -19,10 +18,8 @@ export { hook };
 
 ```js
 import { memo } from "dep";
-
 // other.js
 const other = () => memo();
-
 export { other };
 
 ```
@@ -38,7 +35,6 @@ export { other };
 function hook() {
 	return 1;
 }
-
 export { hook };
 
 ```
@@ -47,10 +43,8 @@ export { hook };
 
 ```js
 import { memo } from "dep";
-
 // other.js
 const other = () => memo();
-
 export { other };
 
 ```

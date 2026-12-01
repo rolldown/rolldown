@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // x.js
 var x_exports = /* @__PURE__ */ __exportAll({
 	foo: () => "foo",
@@ -28,7 +27,6 @@ function init_x() {
 		then = "then";
 	}), () => [init_log]))(arguments[0]);
 }
-
 // main.js
 init_log();
 const use = (value) => value;
@@ -37,7 +35,6 @@ const hasThen = "then" in use(x_deferred);
 const before = [...log];
 const keys = Reflect.ownKeys(use(x_deferred)).map(String);
 const after = [...log];
-
 export { after, before, descriptor, hasThen, keys };
 
 ```

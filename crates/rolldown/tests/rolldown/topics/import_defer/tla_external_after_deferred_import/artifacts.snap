@@ -23,10 +23,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import "./wait.js";
 import "ext";
-
 // main.js
 const read = () => 1;
-
 export { read };
 
 ```
@@ -48,7 +46,6 @@ await Promise.resolve();
 
 ```js
 import "ext";
-
 // HIDDEN [\0rolldown/runtime.js]
 // wait.js
 function init_wait() {
@@ -62,11 +59,9 @@ function init_wait() {
 		__esmEnd(init_wait);
 	}), () => [], 3))(arguments[0]);
 }
-
 // main.js
 __esmGather(init_wait) || await __esmGather();
 const read = () => (__esmDefer(init_wait), 1);
-
 export { read };
 
 ```

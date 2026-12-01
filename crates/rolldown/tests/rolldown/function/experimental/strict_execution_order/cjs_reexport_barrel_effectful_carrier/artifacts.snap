@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { n as init_barrel_cjs_1, t as init_barrel_cjs_0 } from "./outer.js";
-
 // bare.js
 function init_bare() {
 	return (init_bare = __esmMin((() => {
@@ -17,7 +16,6 @@ function init_bare() {
 		globalThis.__events.push("bare");
 	})))();
 }
-
 init_bare();
 
 ```
@@ -27,7 +25,6 @@ init_bare();
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { n as init_barrel_cjs_1, t as init_barrel_cjs_0 } from "./outer.js";
-
 // node_modules/pure-leaves/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -37,7 +34,6 @@ function init_cn() {
 		globalThis.__events.push("cn");
 	})))();
 }
-
 // main.js
 function loadRoute() {
 	return import("./route.js");
@@ -48,7 +44,6 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-
 init_main();
 export { loadRoute };
 
@@ -58,7 +53,6 @@ export { loadRoute };
 
 ```js
 import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
-
 // effect-before.cjs
 var require_effect_before = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("effect-before");
@@ -69,7 +63,6 @@ function init_barrel_cjs_0() {
 		require_effect_before();
 	})))();
 }
-
 // effect-after.cjs
 var require_effect_after = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("effect-after");
@@ -80,7 +73,6 @@ function init_barrel_cjs_1() {
 		require_effect_after();
 	})))();
 }
-
 export { init_barrel_cjs_1 as n, init_barrel_cjs_0 as t };
 
 ```
@@ -98,7 +90,6 @@ export { __esmMin as n, __toESM as r, __commonJSMin as t };
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { n as init_barrel_cjs_1, t as init_barrel_cjs_0 } from "./outer.js";
-
 // node_modules/pure-leaves/stack.js
 var Stack;
 function init_stack() {
@@ -107,7 +98,6 @@ function init_stack() {
 		Stack = class {};
 	})))();
 }
-
 // route.js
 var stack;
 function init_route() {
@@ -117,7 +107,6 @@ function init_route() {
 		stack = new Stack();
 	})))();
 }
-
 init_route();
 export { stack };
 
@@ -132,7 +121,6 @@ export { stack };
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { n as init_barrel_cjs_1, t as init_barrel_cjs_0 } from "./outer.js";
-
 // bare.js
 function init_bare() {
 	return (init_bare = __esmMin((() => {
@@ -141,7 +129,6 @@ function init_bare() {
 		globalThis.__events.push("bare");
 	})))();
 }
-
 init_bare();
 
 ```
@@ -151,7 +138,6 @@ init_bare();
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { n as init_barrel_cjs_1, t as init_barrel_cjs_0 } from "./outer.js";
-
 // node_modules/pure-leaves/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -161,7 +147,6 @@ function init_cn() {
 		globalThis.__events.push("cn");
 	})))();
 }
-
 // main.js
 function loadRoute() {
 	return import("./route.js");
@@ -172,7 +157,6 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-
 init_main();
 export { loadRoute };
 
@@ -182,7 +166,6 @@ export { loadRoute };
 
 ```js
 import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
-
 // effect-before.cjs
 var require_effect_before = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("effect-before");
@@ -193,7 +176,6 @@ function init_barrel_cjs_0() {
 		require_effect_before();
 	})))();
 }
-
 // effect-after.cjs
 var require_effect_after = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("effect-after");
@@ -204,7 +186,6 @@ function init_barrel_cjs_1() {
 		require_effect_after();
 	})))();
 }
-
 export { init_barrel_cjs_1 as n, init_barrel_cjs_0 as t };
 
 ```
@@ -222,7 +203,6 @@ export { __esmMin as n, __toESM as r, __commonJSMin as t };
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { n as init_barrel_cjs_1, t as init_barrel_cjs_0 } from "./outer.js";
-
 // node_modules/pure-leaves/stack.js
 var Stack;
 function init_stack() {
@@ -231,7 +211,6 @@ function init_stack() {
 		Stack = class {};
 	})))();
 }
-
 // route.js
 var stack;
 function init_route() {
@@ -241,7 +220,6 @@ function init_route() {
 		stack = new Stack();
 	})))();
 }
-
 init_route();
 export { stack };
 
@@ -255,7 +233,6 @@ export { stack };
 
 ```js
 import "./outer.js";
-
 // bare.js
 globalThis.__events.push("bare");
 
@@ -265,19 +242,16 @@ globalThis.__events.push("bare");
 
 ```js
 import "./outer.js";
-
 // node_modules/pure-leaves/cn.js
 globalThis.__events.push("cn");
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
 }
-
 // main.js
 globalThis.__events.push(`main:${cn("a", "b")}`);
 function loadRoute() {
 	return import("./route.js");
 }
-
 export { loadRoute };
 
 ```
@@ -291,13 +265,11 @@ var require_effect_before = /* @__PURE__ */ __commonJSMin(((exports, module) => 
 	globalThis.__events.push("effect-before");
 	module.exports = {};
 }));
-
 // effect-after.cjs
 var require_effect_after = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("effect-after");
 	module.exports = {};
 }));
-
 // barrel.js
 require_effect_before();
 require_effect_after();
@@ -308,15 +280,12 @@ require_effect_after();
 
 ```js
 import "./outer.js";
-
 // node_modules/pure-leaves/stack.js
 globalThis.__events.push("stack");
 var Stack = class {};
-
 // route.js
 globalThis.__events.push("route");
 const stack = new Stack();
-
 export { stack };
 
 ```

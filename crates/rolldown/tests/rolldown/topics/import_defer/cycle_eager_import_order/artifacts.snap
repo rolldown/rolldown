@@ -16,14 +16,12 @@ function init_a() {
 		foo = String("foo");
 	}), () => [init_b]))(arguments[0]);
 }
-
 // y.js
 function init_y() {
 	return (init_y = __esmMin((() => {
 		globalThis.order.push("y");
 	})))();
 }
-
 // b.js
 function bar() {
 	return "bar";
@@ -35,14 +33,11 @@ function init_b() {
 		globalThis.order.push("b sees " + foo);
 	}), () => [init_a]))(arguments[0]);
 }
-
 // z.js
 init_b();
 globalThis.order.push("z");
-
 // main.js
 const access = () => (__esmDefer(init_a), foo);
-
 export { access };
 
 ```

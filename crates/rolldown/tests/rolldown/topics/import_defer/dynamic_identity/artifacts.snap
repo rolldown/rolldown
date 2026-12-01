@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // dep.js
 var dep_exports = /* @__PURE__ */ __exportAll({ value: () => "dep" });
 var dep_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_dep), dep_exports), dep_exports);
@@ -26,7 +25,6 @@ function init_dep() {
 		value = "dep";
 	}), () => [init_log]))(arguments[0]);
 }
-
 export { init_log as a, value as i, dep_exports as n, log as o, init_dep as r, dep_deferred as t };
 
 ```
@@ -44,11 +42,9 @@ export { value };
 
 ```js
 import { a as init_log, n as dep_exports, o as log, r as init_dep, t as dep_deferred } from "./dep.js";
-
 // barrel.js
 init_log();
 init_dep();
-
 // main.js
 const deferred4 = await (async (n) => (n = await import("./dep.js"), n.t))();
 const result = [
@@ -57,7 +53,6 @@ const result = [
 	dep_deferred === deferred4,
 	dep_deferred !== dep_exports
 ];
-
 export { log, result };
 
 ```

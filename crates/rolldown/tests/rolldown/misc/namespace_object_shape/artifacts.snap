@@ -25,7 +25,6 @@ let value = 7;
 function increment() {
 	value++;
 }
-
 // names.js
 var names_exports = /* @__PURE__ */ __exportAll({
 	["__proto__"]: () => proto,
@@ -43,10 +42,8 @@ function toString() {
 function valueOf() {
 	return "valueOf export";
 }
-
 // main.js
 const load = () => Promise.resolve().then(() => target_exports);
-
 export { load, names_exports as names, target_exports as namespace };
 
 ```

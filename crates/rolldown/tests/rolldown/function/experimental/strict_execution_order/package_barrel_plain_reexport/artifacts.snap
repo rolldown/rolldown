@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_cyc_b } from "./cb.js";
-
 // cyc-a.js
 function init_cyc_a() {
 	return (init_cyc_a = __esmMin((() => {
@@ -16,7 +15,6 @@ function init_cyc_a() {
 		(globalThis.__events ??= []).push("cyc-a");
 	})))();
 }
-
 export { init_cyc_a as t };
 
 ```
@@ -26,7 +24,6 @@ export { init_cyc_a as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { i as init_checkbox, n as init_radio } from "./comp.js";
-
 // barrel.js
 function init_barrel() {
 	return (init_barrel = __esmMin((() => {
@@ -35,7 +32,6 @@ function init_barrel() {
 		(globalThis.__events ??= []).push("barrel");
 	})))();
 }
-
 export { init_barrel as t };
 
 ```
@@ -45,7 +41,6 @@ export { init_barrel as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_cyc_a } from "./ca.js";
-
 // cyc-b.js
 function init_cyc_b() {
 	return (init_cyc_b = __esmMin((() => {
@@ -53,7 +48,6 @@ function init_cyc_b() {
 		(globalThis.__events ??= []).push("cyc-b");
 	})))();
 }
-
 export { init_cyc_b as t };
 
 ```
@@ -62,7 +56,6 @@ export { init_cyc_b as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // checkbox.js
 function buildComponent$1() {
 	return { name: "Checkbox" };
@@ -73,7 +66,6 @@ function init_checkbox() {
 		Checkbox = /* @__PURE__ */ buildComponent$1();
 	})))();
 }
-
 // radio.js
 function buildComponent() {
 	return { name: "Radio" };
@@ -84,7 +76,6 @@ function init_radio() {
 		Radio = /* @__PURE__ */ buildComponent();
 	})))();
 }
-
 export { init_checkbox as i, init_radio as n, Checkbox as r, Radio as t };
 
 ```
@@ -96,7 +87,6 @@ import { t as __esmMin } from "./rolldown-runtime.js";
 import { r as Checkbox, t as Radio } from "./comp.js";
 import { t as init_barrel } from "./carbon.js";
 import { t as init_cyc_a } from "./ca.js";
-
 // reader.js
 function render() {
 	return `${Checkbox ? Checkbox.name : "NO_CHECKBOX"}|${Radio ? Radio.name : "NO_RADIO"}`;
@@ -108,7 +98,6 @@ function init_reader() {
 		(globalThis.__events ??= []).push("reader");
 	})))();
 }
-
 // dynamic-page.js
 function init_dynamic_page() {
 	return (init_dynamic_page = __esmMin((() => {
@@ -116,7 +105,6 @@ function init_dynamic_page() {
 		(globalThis.__events ??= []).push("dynamic-page");
 	})))();
 }
-
 init_dynamic_page();
 export { render };
 
@@ -126,7 +114,6 @@ export { render };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // main.js
 function loadPage() {
 	return import("./dynamic-page.js");
@@ -136,7 +123,6 @@ function init_main() {
 		(globalThis.__events ??= []).push("main");
 	})))();
 }
-
 init_main();
 export { loadPage };
 
@@ -159,7 +145,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_cyc_b } from "./cb.js";
-
 // cyc-a.js
 function init_cyc_a() {
 	return (init_cyc_a = __esmMin((() => {
@@ -167,7 +152,6 @@ function init_cyc_a() {
 		(globalThis.__events ??= []).push("cyc-a");
 	})))();
 }
-
 export { init_cyc_a as t };
 
 ```
@@ -177,7 +161,6 @@ export { init_cyc_a as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { i as init_checkbox, n as init_radio } from "./comp.js";
-
 // barrel.js
 function init_barrel() {
 	return (init_barrel = __esmMin((() => {
@@ -186,7 +169,6 @@ function init_barrel() {
 		(globalThis.__events ??= []).push("barrel");
 	})))();
 }
-
 export { init_barrel as t };
 
 ```
@@ -196,7 +178,6 @@ export { init_barrel as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_cyc_a } from "./ca.js";
-
 // cyc-b.js
 function init_cyc_b() {
 	return (init_cyc_b = __esmMin((() => {
@@ -204,7 +185,6 @@ function init_cyc_b() {
 		(globalThis.__events ??= []).push("cyc-b");
 	})))();
 }
-
 export { init_cyc_b as t };
 
 ```
@@ -213,7 +193,6 @@ export { init_cyc_b as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // checkbox.js
 function buildComponent$1() {
 	return { name: "Checkbox" };
@@ -224,7 +203,6 @@ function init_checkbox() {
 		Checkbox = /* @__PURE__ */ buildComponent$1();
 	})))();
 }
-
 // radio.js
 function buildComponent() {
 	return { name: "Radio" };
@@ -235,7 +213,6 @@ function init_radio() {
 		Radio = /* @__PURE__ */ buildComponent();
 	})))();
 }
-
 export { init_checkbox as i, init_radio as n, Checkbox as r, Radio as t };
 
 ```
@@ -247,7 +224,6 @@ import { t as __esmMin } from "./rolldown-runtime.js";
 import { r as Checkbox, t as Radio } from "./comp.js";
 import { t as init_barrel } from "./carbon.js";
 import { t as init_cyc_a } from "./ca.js";
-
 // reader.js
 function render() {
 	return `${Checkbox ? Checkbox.name : "NO_CHECKBOX"}|${Radio ? Radio.name : "NO_RADIO"}`;
@@ -259,7 +235,6 @@ function init_reader() {
 		(globalThis.__events ??= []).push("reader");
 	})))();
 }
-
 // dynamic-page.js
 function init_dynamic_page() {
 	return (init_dynamic_page = __esmMin((() => {
@@ -267,7 +242,6 @@ function init_dynamic_page() {
 		(globalThis.__events ??= []).push("dynamic-page");
 	})))();
 }
-
 init_dynamic_page();
 export { render };
 
@@ -281,7 +255,6 @@ export { render };
 function loadPage() {
 	return import("./dynamic-page.js");
 }
-
 export { loadPage };
 
 ```

@@ -9,7 +9,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // main.js
 globalThis.log.push("main");
 const loadDeferred = () => (async (n) => (n = await import("./other2.js"), n.n))();
-
 export { loadDeferred };
 
 ```
@@ -37,7 +36,6 @@ function init_other() {
 		value = "other";
 	})))();
 }
-
 export { value as i, other_deferred as n, other_exports as r, init_other as t };
 
 ```

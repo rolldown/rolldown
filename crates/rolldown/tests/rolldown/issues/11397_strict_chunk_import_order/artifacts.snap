@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // leaf1.mjs
 globalThis.__event("leaf1");
-
 export {};
 
 ```
@@ -24,7 +23,6 @@ globalThis.run = async () => {
 	const { value } = await import("./route0.js");
 	return value;
 };
-
 export {};
 
 ```
@@ -34,14 +32,12 @@ export {};
 ```js
 import "./leaf1.js";
 import { n } from "./route2.js";
-
 // page.mjs
 const rows = [];
 rows.push(["leaf0", n]);
 function read() {
 	return rows;
 }
-
 export { read };
 
 ```
@@ -68,10 +64,8 @@ function bump() {
 	return ++n;
 }
 globalThis.__event("leaf0");
-
 // route2.mjs
 var route2_exports = /* @__PURE__ */ __exportAll({ leafNamespace: () => leaf0_exports });
-
 export { leaf0_exports as leafNamespace, n, route2_exports as t };
 
 ```

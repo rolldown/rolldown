@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // foo.js
 await 1e3;
-
 // main.js
 console.log(123);
 
@@ -28,7 +27,6 @@ function init_foo() {
 		await 1e3;
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((async () => {
@@ -36,7 +34,6 @@ function init_main() {
 		console.log(123);
 	})))();
 }
-
 await init_main();
 
 ```

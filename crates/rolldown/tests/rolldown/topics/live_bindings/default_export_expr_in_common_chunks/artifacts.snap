@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // shared.js
 let count = 0;
 function reset() {
@@ -17,7 +16,6 @@ function inc() {
 	count += 1;
 }
 var shared_default = count;
-
 // async-entry.js
 reset();
 assert.strictEqual(shared_default, 0);

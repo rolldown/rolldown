@@ -26,7 +26,6 @@ try {
 	err2 = e;
 }
 const result = [err1?.someError, err1 === err2];
-
 export { result };
 
 ```
@@ -43,7 +42,6 @@ function init_throws() {
 		throw { someError: "the error from throws" };
 	})))();
 }
-
 export { throws_deferred as n, init_throws as t };
 
 ```

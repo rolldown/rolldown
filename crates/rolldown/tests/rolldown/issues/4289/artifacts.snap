@@ -7,13 +7,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as __commonJSMin } from "./main.js";
-
 // lib.js
 var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.parse = "parse";
 }));
-
 export default require_lib();
 export {};
 
@@ -25,7 +23,6 @@ export {};
 import { createRequire } from "node:module";
 import nodeAssert from "node:assert/strict";
 import nodeAssert$1 from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // non-node-mode.js
 async function main$1() {
@@ -35,7 +32,6 @@ async function main$1() {
 	nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule but no own default export, so default falls back to module.exports (#10360)");
 }
 main$1();
-
 // node-mode-by-mjs-extension.mjs
 async function main() {
 	const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
@@ -44,7 +40,6 @@ async function main() {
 	nodeAssert$1.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
 }
 main();
-
 // main.js
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const nodeAssert = __require("node:assert");
@@ -57,7 +52,6 @@ main();
 	main();
 	module.exports = {};
 })))();
-
 export { __commonJSMin as t };
 
 ```
@@ -161,14 +155,12 @@ exports.__commonJSMin = __commonJSMin;
 import { createRequire } from "node:module";
 import nodeAssert from "node:assert/strict";
 import nodeAssert$1 from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // lib.js
 var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.parse = "parse";
 }));
-
 // non-node-mode.js
 async function main$1() {
 	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib()));
@@ -177,7 +169,6 @@ async function main$1() {
 	nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule but no own default export, so default falls back to module.exports (#10360)");
 }
 main$1();
-
 // node-mode-by-mjs-extension.mjs
 async function main() {
 	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib(), 1));
@@ -186,7 +177,6 @@ async function main() {
 	nodeAssert$1.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
 }
 main();
-
 // main.js
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const nodeAssert = __require("node:assert");
@@ -199,7 +189,6 @@ main();
 	main();
 	module.exports = {};
 })))();
-
 export {};
 
 ```

@@ -24,7 +24,6 @@ function init_a() {
 		a = "a";
 	})))();
 }
-
 export { a, init_a as n, a_exports as t };
 
 ```
@@ -45,7 +44,6 @@ const access = async () => {
 		a.a
 	].join(",");
 };
-
 export { access };
 
 ```
@@ -56,11 +54,9 @@ export { access };
 import "./a.js";
 import "./a.init.js";
 import "./y.js";
-
 // p.js
 globalThis.__initLog.push("p");
 const v = "p";
-
 export { v };
 
 ```
@@ -71,11 +67,9 @@ export { v };
 import "./a.js";
 import "./a.init.js";
 import "./y.js";
-
 // q.js
 globalThis.__initLog.push("q");
 const v = "q";
-
 export { v };
 
 ```
@@ -84,10 +78,8 @@ export { v };
 
 ```js
 import { n as init_a } from "./a.js";
-
 // r.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```

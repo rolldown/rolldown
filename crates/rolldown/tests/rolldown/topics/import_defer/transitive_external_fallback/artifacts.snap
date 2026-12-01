@@ -25,13 +25,10 @@ import "ext-inner";
 import { value } from "ext-lazy";
 import { join } from "node:path";
 import "ext-eager";
-
 // d.js
 const x = [value, join];
-
 // main.js
 const read = () => x;
-
 export { read };
 
 ```

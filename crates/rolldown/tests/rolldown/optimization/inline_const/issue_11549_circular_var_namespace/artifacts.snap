@@ -7,14 +7,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // b.js
 const early = [
 	v,
 	defaultValue,
 	__proto__
 ];
-
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -33,7 +31,6 @@ assert.deepStrictEqual([
 	4,
 	5
 ]);
-
 export { __proto__, defaultValue as default, v };
 
 ```
@@ -46,14 +43,12 @@ export { __proto__, defaultValue as default, v };
 
 ```js
 import assert from "node:assert";
-
 // b.js
 const early = [
 	v,
 	defaultValue,
 	__proto__
 ];
-
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -72,7 +67,6 @@ assert.deepStrictEqual([
 	4,
 	5
 ]);
-
 export { __proto__, defaultValue as default, v };
 
 ```
@@ -165,14 +159,12 @@ exports.v = v;
 
 ```js
 import defaultValue, { __proto__, v } from "./main.js";
-
 // b.js
 const early = [
 	v,
 	defaultValue,
 	__proto__
 ];
-
 export { early };
 
 ```
@@ -182,7 +174,6 @@ export { early };
 ```js
 import assert from "node:assert";
 import { early } from "./b.js";
-
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -201,7 +192,6 @@ assert.deepStrictEqual([
 	4,
 	5
 ]);
-
 export { __proto__, defaultValue as default, v };
 
 ```

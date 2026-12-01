@@ -199,6 +199,19 @@ fn render_chunk_plugin_is_safe(plugin: &rolldown_plugin::Pluginable) -> bool {
   false
 }
 
+/// How the code fragments of a chunk printed from its module ASTs (imports, module segments,
+/// exports) are joined, so the chunk reads like one printed program, as when main minified the
+/// joined chunk text: without whitespace, a fragment continues the previous line; otherwise each
+/// fragment starts on a new line, without a blank line between.
+/// See internal-docs/chunk-ast-minify/implementation.md.
+pub fn code_separator(options: &NormalizedBundlerOptions) -> rolldown_sourcemap::Separator {
+  if matches!(&options.minify, MinifyOptions::Enabled(minify) if minify.remove_whitespace) {
+    rolldown_sourcemap::Separator::None
+  } else {
+    rolldown_sourcemap::Separator::LineBreak
+  }
+}
+
 /// Declaration chunks have no executable program to retain.
 /// Whether the chunk holds generated glue that only the text renderers build. Such a chunk is
 /// rendered as text and its actual text enters the shared optimizer after the render hooks, like

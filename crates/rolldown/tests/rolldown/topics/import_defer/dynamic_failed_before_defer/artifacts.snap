@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { a as __esmDepDone, i as __esmDefer, l as __esmState, n as log, o as __esmEnd, r as __deferNs, s as __esmFail, t as init_log, u as __exportAll } from "./log.js";
-
 // e.js
 function init_e() {
 	return (init_e = __esmState((() => {
@@ -16,7 +15,6 @@ function init_e() {
 		throw new Error("e failed");
 	}), () => [init_log]))(arguments[0]);
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -35,7 +33,6 @@ function init_a() {
 		__esmEnd(init_a);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ value: () => "d" });
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -58,7 +55,6 @@ function init_d() {
 		init_a
 	], 1))(arguments[0]);
 }
-
 export { d_exports as n, init_d as r, d_deferred as t, value };
 
 ```
@@ -74,7 +70,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 export { __esmDepDone as a, __esmGatherDynamic as c, __esmDefer as i, __esmState as l, log as n, __esmEnd as o, __deferNs as r, __esmFail as s, init_log as t, __exportAll as u };
 
 ```
@@ -83,7 +78,6 @@ export { __esmDepDone as a, __esmGatherDynamic as c, __esmDefer as i, __esmState
 
 ```js
 import { c as __esmGatherDynamic, n as log, t as init_log } from "./log.js";
-
 // main.js
 init_log();
 await (async (n) => (n = await import("./d.js"), await n.r(), n.n))().catch((e) => log.push(`import(d) rejects: ${e.message}`));
@@ -95,7 +89,6 @@ try {
 } catch (e) {
 	result = e.message;
 }
-
 export { log, result };
 
 ```

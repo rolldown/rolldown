@@ -22,7 +22,6 @@ export { foo } from "./foo";
 ```js
 // foo.tsx
 const foo = "foo";
-
 export { foo };
 
 ```

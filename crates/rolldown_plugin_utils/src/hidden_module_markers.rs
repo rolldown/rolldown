@@ -63,9 +63,26 @@ impl Plugin for HiddenModuleMarkersPlugin {
       return Ok(None);
     }
     let source_type = chunk_source_type(args.options.format);
-    let Some(code) =
-      protect_hidden_module_markers(&args.code, source_type, self.hide_runtime_module)
-    else {
+    let hidden_codes = args
+      .chunk
+      .modules
+      .values
+      .iter()
+      .filter_map(|module| module.code())
+      .filter(|code| {
+        code
+          .lines()
+          .next()
+          .and_then(|line| line.strip_prefix("// "))
+          .is_some_and(|id| is_hidden_module(id.trim_end(), self.hide_runtime_module))
+      })
+      .collect::<Vec<_>>();
+    let Some(code) = protect_hidden_module_markers(
+      &args.code,
+      source_type,
+      self.hide_runtime_module,
+      &hidden_codes,
+    ) else {
       return Ok(None);
     };
     // Only whole comment lines and blank lines change, so the existing sourcemap stays valid —
@@ -97,10 +114,17 @@ impl Plugin for HiddenModuleMarkersPlugin {
 
 /// Wraps each hidden module of `source` in a disguised `//!#region` pair. Returns `None` when
 /// nothing changes.
+///
+/// `hidden_codes` are the rendered codes of the chunk's hidden modules, each starting with its
+/// marker line. A chunk optimized on its module ASTs joins modules without a blank line (see
+/// internal-docs/chunk-ast-minify/implementation.md). When the code of a hidden module is found
+/// at its marker and no blank line follows it, the end marker goes at the end of the module's last
+/// line instead, so again no line or column moves.
 fn protect_hidden_module_markers(
   source: &str,
   source_type: SourceType,
   hide_runtime_module: bool,
+  hidden_codes: &[String],
 ) -> Option<String> {
   let mut out = String::with_capacity(source.len() + 64);
   let mut changed = false;
@@ -109,10 +133,20 @@ fn protect_hidden_module_markers(
   let tokens = || parsed.get_or_init(|| ChunkTokens::new(source, source_type, hide_runtime_module));
   // Indentation of the hidden module whose end marker is not written yet.
   let mut open_indent: Option<&str> = None;
+  // End offset of the last line of a hidden module that no blank line follows.
+  let mut trailing_end: Option<usize> = None;
   let mut line_start = 0;
   for line in source.split_inclusive('\n') {
     let start = line_start;
     line_start += line.len();
+    if trailing_end.is_some_and(|end| end <= line_start) {
+      let content = line.strip_suffix('\n').unwrap_or(line);
+      out.push_str(content);
+      out.push_str(" //!#endregion");
+      out.push_str(&line[content.len()..]);
+      trailing_end = None;
+      continue;
+    }
     let trimmed = line.trim_start();
     let indent = &line[..line.len() - trimmed.len()];
     if let Some(module_indent) = open_indent
@@ -135,8 +169,17 @@ fn protect_hidden_module_markers(
       out.push_str(indent);
       out.push_str("//!#region ");
       out.push_str(id);
-      open_indent = Some(indent);
       changed = true;
+      let code_end = hidden_codes
+        .iter()
+        .find(|code| {
+          code.contains('\n') && source[start + indent.len()..].starts_with(code.as_str())
+        })
+        .map(|code| start + indent.len() + code.trim_end_matches('\n').len());
+      match code_end {
+        Some(end) if !source[end..].starts_with("\n\n") => trailing_end = Some(end),
+        _ => open_indent = Some(indent),
+      }
       continue;
     }
     out.push_str(line);
@@ -169,23 +212,16 @@ fn restore_region_markers(source: &str, source_type: SourceType) -> String {
     })
     .map(|comment| comment.span.start)
     .collect();
+  // A marker can also trail the last line of a module (`protect_hidden_module_markers`).
   let mut out = String::with_capacity(source.len());
-  let mut line_start = 0;
-  for line in source.split_inclusive('\n') {
-    let trimmed = line.trim_start();
-    let indent = &line[..line.len() - trimmed.len()];
-    let trimmed_start = line_start + indent.len();
-    line_start += line.len();
-    if trimmed.starts_with("//!#")
-      && comment_starts.binary_search(&u32::try_from(trimmed_start).unwrap()).is_ok()
-    {
-      out.push_str(indent);
-      out.push_str("//");
-      out.push_str(&trimmed["//!".len()..]);
-    } else {
-      out.push_str(line);
-    }
+  let mut copied = 0;
+  for start in comment_starts {
+    let start = start as usize;
+    out.push_str(&source[copied..start]);
+    out.push_str("//");
+    copied = start + "//!".len();
   }
+  out.push_str(&source[copied..]);
   out
 }
 
@@ -292,7 +328,7 @@ mod tests {
   #[test]
   fn hidden_modules_get_a_region_pair_without_moving_lines() {
     let source = "// \\0rolldown/runtime.js\nvar __a = 1;\n\n// a.js\nconst s = \"// \\0rolldown/runtime.js\";\nexport { __a };\n\t// \\0@oxc-project+runtime@0.1.0/helpers/x.js\n\tvar x = 1;\n";
-    let protected = protect_hidden_module_markers(source, SourceType::mjs(), true).unwrap();
+    let protected = protect_hidden_module_markers(source, SourceType::mjs(), true, &[]).unwrap();
     assert_eq!(
       protected,
       "//!#region \\0rolldown/runtime.js\nvar __a = 1;\n//!#endregion\n// a.js\nconst s = \"// \\0rolldown/runtime.js\";\nexport { __a };\n\t//!#region \\0@oxc-project+runtime@0.1.0/helpers/x.js\n\tvar x = 1;\n\t//!#endregion\n"
@@ -304,12 +340,30 @@ mod tests {
   }
 
   #[test]
+  fn a_hidden_module_without_a_following_blank_line_ends_on_its_last_line() {
+    let runtime = "// \\0rolldown/runtime.js\nvar __a = `x\n\ny`;\nvar __b = 1;\n".to_string();
+    let source =
+      format!("import {{ x }} from \"./x.js\";\n{runtime}// a.js\nvar a = 1;\nexport {{ __a }};\n");
+    let protected =
+      protect_hidden_module_markers(&source, SourceType::mjs(), true, &[runtime]).unwrap();
+    assert_eq!(
+      protected,
+      "import { x } from \"./x.js\";\n//!#region \\0rolldown/runtime.js\nvar __a = `x\n\ny`;\nvar __b = 1; //!#endregion\n// a.js\nvar a = 1;\nexport { __a };\n"
+    );
+    assert_eq!(
+      restore_region_markers(&protected, SourceType::mjs()),
+      "import { x } from \"./x.js\";\n//#region \\0rolldown/runtime.js\nvar __a = `x\n\ny`;\nvar __b = 1; //#endregion\n// a.js\nvar a = 1;\nexport { __a };\n"
+    );
+  }
+
+  #[test]
   fn shown_runtime_is_left_as_built() {
     assert_eq!(
       protect_hidden_module_markers(
         "// \\0rolldown/runtime.js\nvar __a = 1;\n",
         SourceType::mjs(),
-        false
+        false,
+        &[]
       ),
       None
     );
@@ -319,7 +373,7 @@ mod tests {
   fn blank_lines_inside_a_hidden_module_token_do_not_end_it() {
     let source = "// \\0rolldown/runtime.js\n/* c\n\n*/\nvar t = `a\n\nb`;\n\nexport { t };\n";
     assert_eq!(
-      protect_hidden_module_markers(source, SourceType::mjs(), true).unwrap(),
+      protect_hidden_module_markers(source, SourceType::mjs(), true, &[]).unwrap(),
       "//!#region \\0rolldown/runtime.js\n/* c\n\n*/\nvar t = `a\n\nb`;\n//!#endregion\nexport { t };\n"
     );
   }
@@ -327,7 +381,7 @@ mod tests {
   #[test]
   fn marker_text_inside_a_template_literal_is_left_as_built() {
     let source = "const b = `x\n// \\0rolldown/runtime.js\ny`;\n\nconst c = `x\n//#region literal\n//!#region literal\ny`;\nexport { b, c };\n";
-    assert_eq!(protect_hidden_module_markers(source, SourceType::mjs(), true), None);
+    assert_eq!(protect_hidden_module_markers(source, SourceType::mjs(), true, &[]), None);
     assert_eq!(restore_region_markers(source, SourceType::mjs()), source);
   }
 }

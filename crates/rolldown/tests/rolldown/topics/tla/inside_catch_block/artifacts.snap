@@ -7,10 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as s } from "./shared.js";
-
 // dyn.js
 const d = s.value + 1;
-
 export { d };
 
 ```
@@ -20,7 +18,6 @@ export { d };
 ```js
 import assert from "node:assert";
 import { t as s } from "./shared.js";
-
 // main.js
 let m;
 try {
@@ -37,7 +34,6 @@ assert.deepStrictEqual([s.value, m.d], [1, 2]);
 ```js
 // shared.js
 const s = { value: 1 };
-
 export { s as t };
 
 ```
@@ -51,7 +47,6 @@ export { s as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as s, t as init_shared } from "./shared.js";
-
 // dyn.js
 var d;
 function init_dyn() {
@@ -60,7 +55,6 @@ function init_dyn() {
 		d = s.value + 1;
 	})))();
 }
-
 init_dyn();
 export { d };
 
@@ -72,7 +66,6 @@ export { d };
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
 import { n as s, t as init_shared } from "./shared.js";
-
 // main.js
 var m;
 function init_main() {
@@ -86,7 +79,6 @@ function init_main() {
 		assert.deepStrictEqual([s.value, m.d], [1, 2]);
 	})))();
 }
-
 await init_main();
 
 ```
@@ -103,7 +95,6 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // shared.js
 var s;
 function init_shared() {
@@ -111,7 +102,6 @@ function init_shared() {
 		s = { value: 1 };
 	})))();
 }
-
 export { s as n, init_shared as t };
 
 ```
@@ -124,10 +114,8 @@ export { s as n, init_shared as t };
 
 ```js
 import { t as s } from "./shared.js";
-
 // dyn.js
 const d = s.value + 1;
-
 export { d };
 
 ```
@@ -137,7 +125,6 @@ export { d };
 ```js
 import assert from "node:assert";
 import { t as s } from "./shared.js";
-
 // main.js
 let m;
 try {
@@ -154,7 +141,6 @@ assert.deepStrictEqual([s.value, m.d], [1, 2]);
 ```js
 // shared.js
 const s = { value: 1 };
-
 export { s as t };
 
 ```

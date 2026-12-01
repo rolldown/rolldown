@@ -7,17 +7,14 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // b.js
 function read() {
 	return v;
 }
-
 // main.js
 var v = 3;
 console.log(read(), v);
 assert.deepStrictEqual([read(), v], [3, 3]);
-
 export { v };
 
 ```
@@ -30,17 +27,14 @@ export { v };
 
 ```js
 import assert from "node:assert";
-
 // b.js
 function read() {
 	return v;
 }
-
 // main.js
 var v = 3;
 console.log(read(), v);
 assert.deepStrictEqual([read(), v], [3, 3]);
-
 export { v };
 
 ```
@@ -100,12 +94,10 @@ exports.v = v;
 
 ```js
 import { v } from "./main.js";
-
 // b.js
 function read() {
 	return v;
 }
-
 export { read };
 
 ```
@@ -115,12 +107,10 @@ export { read };
 ```js
 import assert from "node:assert";
 import { read } from "./b.js";
-
 // main.js
 var v = 3;
 console.log(read(), v);
 assert.deepStrictEqual([read(), v], [3, 3]);
-
 export { v };
 
 ```

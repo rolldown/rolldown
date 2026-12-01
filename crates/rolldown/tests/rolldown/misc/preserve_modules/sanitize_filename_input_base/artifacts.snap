@@ -10,7 +10,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 function dep() {
 	return 1;
 }
-
 export { dep };
 
 ```
@@ -19,7 +18,6 @@ export { dep };
 
 ```js
 import { dep } from "./dep.js";
-
 // src+x/main.js
 console.log(dep());
 

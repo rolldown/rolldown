@@ -31,7 +31,6 @@ let c = [
 		}
 	}
 ];
-
 export { a, b, c };
 
 ```

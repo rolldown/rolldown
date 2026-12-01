@@ -13,7 +13,6 @@ function before() {
 function after() {
 	console.log(0);
 }
-
 export { after, before };
 
 ```

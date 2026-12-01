@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { value } from "ext-pure";
-
 // HIDDEN [\0rolldown/runtime.js]
 // d.js
 var x;
@@ -17,11 +16,9 @@ function init_d() {
 		x = value;
 	})))();
 }
-
 // main.js
 (globalThis.__extLog ??= []).push("main");
 const read = () => (init_d(true), x);
-
 export { read };
 
 ```

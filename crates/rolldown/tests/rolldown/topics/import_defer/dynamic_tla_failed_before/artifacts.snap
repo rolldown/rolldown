@@ -15,7 +15,6 @@ await init_a();
 
 ```js
 import { l as __esmState, n as log, s as __esmFail, t as init_log } from "./log.js";
-
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -33,7 +32,6 @@ function init_a() {
 		}
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 export { init_a as t };
 
 ```
@@ -49,7 +47,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 export { __esmDepDone as a, __esmGatherDynamic as c, __esmDefer as i, __esmState as l, log as n, __esmEnd as o, __deferNs as r, __esmFail as s, init_log as t, __exportAll as u };
 
 ```
@@ -58,7 +55,6 @@ export { __esmDepDone as a, __esmGatherDynamic as c, __esmDefer as i, __esmState
 
 ```js
 import { c as __esmGatherDynamic, n as log, t as init_log } from "./log.js";
-
 // main.js
 init_log();
 await import("./a.js").catch(() => log.push("import(a) rejects"));
@@ -70,7 +66,6 @@ try {
 } catch (e) {
 	result = e.message;
 }
-
 export { log, result };
 
 ```
@@ -80,7 +75,6 @@ export { log, result };
 ```js
 import { a as __esmDepDone, i as __esmDefer, l as __esmState, n as log, o as __esmEnd, r as __deferNs, s as __esmFail, t as init_log, u as __exportAll } from "./log.js";
 import { t as init_a } from "./a2.js";
-
 // x.js
 var x_exports = /* @__PURE__ */ __exportAll({ value: () => "x" });
 var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports);
@@ -98,7 +92,6 @@ function init_x() {
 		__esmEnd(init_x);
 	}), () => [init_log, init_a], 1))(arguments[0]);
 }
-
 export { x_deferred as n, x_exports as r, init_x as t, value };
 
 ```

@@ -8,10 +8,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // a.js
 (globalThis.log ??= []).push("a");
-
 // dyn.js
 var dyn_default = () => console.log("dyn");
-
 export { dyn_default as default };
 
 ```
@@ -29,10 +27,8 @@ export { dyn_default as default };
 ```js
 import "./group-a.js";
 import "./group-b.js";
-
 // c1.js
 (globalThis.log ??= []).push("c1");
-
 // c2.js
 (globalThis.log ??= []).push("c2");
 
@@ -43,7 +39,6 @@ import "./group-b.js";
 ```js
 import assert from "node:assert";
 import "./group-c.js";
-
 // main.js
 assert.deepStrictEqual(globalThis.log, [
 	"a",

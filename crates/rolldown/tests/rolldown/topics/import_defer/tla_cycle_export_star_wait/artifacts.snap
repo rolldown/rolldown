@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // m2.js
 function init_m2() {
 	return (init_m2 = __esmState((async () => {
@@ -28,7 +27,6 @@ function init_m2() {
 		__esmEnd(init_m2);
 	}), () => [init_log, init_m3], 1))(arguments[0]);
 }
-
 // m1.js
 function init_m1() {
 	return (init_m1 = __esmState((async () => {
@@ -49,7 +47,6 @@ function init_m1() {
 		init_m5
 	], 1))(arguments[0]);
 }
-
 // m6.js
 function init_m6() {
 	return (init_m6 = __esmState((async () => {
@@ -63,7 +60,6 @@ function init_m6() {
 		__esmEnd(init_m6);
 	}), () => [init_log, init_m1], 1))(arguments[0]);
 }
-
 // m5.js
 function init_m5() {
 	return (init_m5 = __esmState((async () => {
@@ -77,7 +73,6 @@ function init_m5() {
 		__esmEnd(init_m5);
 	}), () => [init_log, init_m6], 1))(arguments[0]);
 }
-
 // m4.js
 function init_m4() {
 	return (init_m4 = __esmState((async () => {
@@ -91,7 +86,6 @@ function init_m4() {
 		__esmEnd(init_m4);
 	}), () => [init_log, init_m5], 1))(arguments[0]);
 }
-
 // m3.js
 function init_m3() {
 	return (init_m3 = __esmState((async () => {
@@ -115,7 +109,6 @@ function init_m3() {
 		init_m4
 	], 3))(arguments[0]);
 }
-
 // m0.js
 function init_m0() {
 	return (init_m0 = __esmState((async () => {
@@ -129,12 +122,10 @@ function init_m0() {
 		__esmEnd(init_m0);
 	}), () => [init_log, init_m3], 1))(arguments[0]);
 }
-
 // main.js
 init_log();
 __esmGather([init_m0, init_m2]) || await __esmGather();
 const read = () => [(__esmDefer(init_m0), 0), (__esmDefer(init_m2), 2)];
-
 export { log, read };
 
 ```

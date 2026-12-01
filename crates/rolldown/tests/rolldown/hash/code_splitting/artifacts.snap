@@ -3,32 +3,29 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
-## a-DB3NqOOx.js
+## a-FPStWFLZ.js
 
 ```js
-import { t as shared } from "./shared-FWsABpxZ.js";
-
+import { t as shared } from "./shared-Bp3FXjT9.js";
 // a.js
 console.log("a", shared);
 
 ```
 
-## b-BgDyoB4s.js
+## b-CdSDPGyX.js
 
 ```js
-import { t as shared } from "./shared-FWsABpxZ.js";
-
+import { t as shared } from "./shared-Bp3FXjT9.js";
 // b.js
 console.log("b", shared);
 
 ```
 
-## shared-FWsABpxZ.js
+## shared-Bp3FXjT9.js
 
 ```js
 // shared.js
 const shared = "shared_value";
-
 export { shared as t };
 
 ```

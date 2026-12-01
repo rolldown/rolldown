@@ -7,14 +7,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as __commonJSMin } from "./rolldown-runtime.js";
-
 // layout.js
 var import_dep = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { dep: "dep" };
 })))();
 var layout_default = () => import_dep.dep;
 const loadPage = () => import("./page.js");
-
 export { layout_default as default, loadPage };
 
 ```
@@ -23,7 +21,6 @@ export { layout_default as default, loadPage };
 
 ```js
 import assert from "node:assert";
-
 // main.js
 import("./layout-group.js").then(async (layout) => {
 	assert.deepStrictEqual(Object.keys(layout), ["default", "loadPage"]);
@@ -38,13 +35,11 @@ import("./layout-group.js").then(async (layout) => {
 
 ```js
 import { t as __commonJSMin } from "./rolldown-runtime.js";
-
 // page.js
 var import_p = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { p: "p" };
 })))();
 var page_default = () => import_p.p;
-
 export { page_default as default };
 
 ```

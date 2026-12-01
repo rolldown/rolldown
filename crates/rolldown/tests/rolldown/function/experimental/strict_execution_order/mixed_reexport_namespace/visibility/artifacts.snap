@@ -28,7 +28,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // ../leaf.js
 var VALUE;
 function init_leaf() {
@@ -36,7 +35,6 @@ function init_leaf() {
 		VALUE = "leaf";
 	})))();
 }
-
 // leaf-default.js
 var leaf_default_default;
 function init_leaf_default() {
@@ -44,7 +42,6 @@ function init_leaf_default() {
 		leaf_default_default = "default";
 	})))();
 }
-
 // lazy.js
 function init_lazy() {
 	return (init_lazy = __esmMin((() => {
@@ -52,7 +49,6 @@ function init_lazy() {
 		init_leaf_default();
 	})))();
 }
-
 init_lazy();
 export { leaf_default_default as DEFAULT, VALUE };
 
@@ -62,7 +58,6 @@ export { leaf_default_default as DEFAULT, VALUE };
 
 ```js
 import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
-
 // ../mixed.js
 var LOCAL;
 function init_mixed() {
@@ -70,7 +65,6 @@ function init_mixed() {
 		LOCAL = "local";
 	})))();
 }
-
 // shadowed.js
 var shadowed_exports = /* @__PURE__ */ __exportAll({
 	LOCAL: () => LOCAL,
@@ -81,7 +75,6 @@ function init_shadowed() {
 		init_mixed();
 	})))();
 }
-
 // other.js
 var OTHER;
 function init_other() {
@@ -89,7 +82,6 @@ function init_other() {
 		OTHER = "other-local";
 	})))();
 }
-
 // ambiguous.js
 var ambiguous_exports = /* @__PURE__ */ __exportAll({
 	LOCAL: () => LOCAL,
@@ -101,7 +93,6 @@ function init_ambiguous() {
 		init_other();
 	})))();
 }
-
 // mixed-default.js
 var LOCAL_DEFAULT;
 function init_mixed_default() {
@@ -109,7 +100,6 @@ function init_mixed_default() {
 		LOCAL_DEFAULT = "local-default";
 	})))();
 }
-
 // defaulted.js
 var defaulted_exports = /* @__PURE__ */ __exportAll({ LOCAL_DEFAULT: () => LOCAL_DEFAULT });
 function init_defaulted() {
@@ -117,7 +107,6 @@ function init_defaulted() {
 		init_mixed_default();
 	})))();
 }
-
 // main.js
 async function read() {
 	return Object.entries(await import("./lazy.js"));
@@ -135,7 +124,6 @@ function init_main() {
 		};
 	})))();
 }
-
 init_main();
 export { entries, read };
 

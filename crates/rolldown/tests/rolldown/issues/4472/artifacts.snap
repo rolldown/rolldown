@@ -9,16 +9,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 export * from "ext-index";
 export * from "ext-file";
 export * from "ext-folder";
-
 // file.js
 const file = {};
-
 // folder.js
 const folder = {};
-
 // main.js
 const index = {};
-
 export { file, folder, index };
 
 ```

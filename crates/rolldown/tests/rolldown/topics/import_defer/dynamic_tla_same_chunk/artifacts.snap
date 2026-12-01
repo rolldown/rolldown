@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // t.js
 function init_t() {
 	return (init_t = __esmState((async () => {
@@ -33,7 +32,6 @@ function init_t() {
 		__esmEnd(init_t);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ value: () => "d" });
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -49,7 +47,6 @@ function init_d() {
 		__esmEnd(init_d);
 	}), () => [init_log, init_t], 1))(arguments[0]);
 }
-
 // main.js
 init_log();
 const promise = (async () => (await 0, __esmGatherDynamic(init_d) || await __esmGatherDynamic(), d_deferred))();
@@ -57,7 +54,6 @@ log.push("after call");
 const ns = await promise;
 log.push("after import");
 const value = ns.value;
-
 export { log, value };
 
 ```

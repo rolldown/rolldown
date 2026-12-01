@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import assert from "node:assert";
 import { count, inc, reset } from "./main.js";
-
 // async-entry.js
 reset();
 assert.strictEqual(count, 0);
@@ -33,10 +32,8 @@ function reset() {
 function inc() {
 	count += 1;
 }
-
 // main.js
 import("./async-entry.js");
-
 export { count, inc, reset };
 
 ```

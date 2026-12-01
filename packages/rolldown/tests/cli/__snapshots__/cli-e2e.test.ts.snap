@@ -696,7 +696,6 @@ exports[`cli options for bundling > should handle negative boolean options 1`] =
 exports[`cli options for bundling > should handle nested options 1`] = `
 "// index.js
 var cli_option_nested_default = defined;
-
 export { cli_option_nested_default as default };
 "
 `;

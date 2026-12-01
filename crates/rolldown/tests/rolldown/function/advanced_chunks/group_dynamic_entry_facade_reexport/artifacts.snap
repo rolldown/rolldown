@@ -8,10 +8,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // header.js
 const header = "header";
-
 // layout.js
 var layout_default = () => header;
-
 export { layout_default as default, header };
 
 ```
@@ -20,7 +18,6 @@ export { layout_default as default, header };
 
 ```js
 import assert from "node:assert";
-
 // main.js
 import("./page.js").then((page) => {
 	assert.strictEqual(page.default(), "header");
@@ -36,10 +33,8 @@ import("./page.js").then((page) => {
 
 ```js
 import { header } from "./layout-group.js";
-
 // page.js
 var page_default = () => header;
-
 export { page_default as default };
 
 ```

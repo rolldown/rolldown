@@ -23,13 +23,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import "./target.js";
 import "./reader.js";
-
 // main.js
 function read() {
 	return 1;
 }
 console.log("main");
-
 export { read };
 
 ```
@@ -38,7 +36,6 @@ export { read };
 
 ```js
 import { read } from "./main.js";
-
 // reader.js
 console.log("reader", read());
 

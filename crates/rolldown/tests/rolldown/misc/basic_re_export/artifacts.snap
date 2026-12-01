@@ -7,10 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // a.js
 const a = "a.js";
-
 // main.js
 assert.equal("index.js", "index.js");
 assert.equal(a, "a.js");

@@ -38,14 +38,12 @@ export { __commonJSMin, __esmMin, __exportAll, __requireESM };
 import { __esmMin, __exportAll } from "./_virtual/_rolldown/runtime.js";
 import { init_left } from "./left.js";
 import { init_right } from "./right.js";
-
 // src/barrel.mjs
 var barrel_exports = /* @__PURE__ */ __exportAll({});
 var init_barrel = __esmMin((() => {
 	init_left();
 	init_right();
 }));
-
 init_barrel();
 export { barrel_exports, init_barrel };
 
@@ -56,12 +54,10 @@ export { barrel_exports, init_barrel };
 ```js
 import { __commonJSMin, __requireESM } from "./_virtual/_rolldown/runtime.js";
 import { barrel_exports, init_barrel } from "./barrel.js";
-
 // src/e1.cjs
 var require_e1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = (init_barrel(), __requireESM(barrel_exports));
 }));
-
 export default require_e1();
 export {};
 
@@ -71,13 +67,11 @@ export {};
 
 ```js
 import { __esmMin } from "./_virtual/_rolldown/runtime.js";
-
 // src/left.mjs
 var x;
 var init_left = __esmMin((() => {
 	x = 1;
 }));
-
 init_left();
 export { init_left, x };
 
@@ -87,10 +81,8 @@ export { init_left, x };
 
 ```js
 import { __esmMin } from "./_virtual/_rolldown/runtime.js";
-
 // src/right.mjs
 var init_right = __esmMin((() => {}));
-
 init_right();
 export { init_right };
 
@@ -100,10 +92,8 @@ export { init_right };
 
 ```js
 import { init_left, x } from "./left.js";
-
 // src/watch.mjs
 init_left();
-
 export { x };
 
 ```

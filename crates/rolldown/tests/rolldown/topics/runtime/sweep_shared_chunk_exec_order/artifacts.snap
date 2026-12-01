@@ -24,10 +24,8 @@ export * from "external";
 
 ```js
 import "./s_ac.js";
-
 // entry_c.js
 const c = "c";
-
 export { c };
 
 ```

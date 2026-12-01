@@ -24,7 +24,6 @@ function init_a() {
 		a = "a";
 	})))();
 }
-
 export { a, init_a as n, a_exports as t };
 
 ```
@@ -36,11 +35,9 @@ import "./x.js";
 import "./a.js";
 import "./a.init.js";
 import "./y.js";
-
 // b.js
 globalThis.__initLog.push("b");
 const v = "b";
-
 export { v };
 
 ```
@@ -60,7 +57,6 @@ const access = async () => {
 		a.a
 	].join(",");
 };
-
 export { access };
 
 ```
@@ -69,10 +65,8 @@ export { access };
 
 ```js
 import { n as init_a } from "./a.js";
-
 // r.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```
@@ -117,7 +111,6 @@ init_a();
 
 ```js
 import { __esmSync, __exportAll } from "./_virtual/_rolldown/runtime.js";
-
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
 var a;
@@ -127,7 +120,6 @@ function init_a() {
 		a = "a";
 	})))();
 }
-
 export { a, a_exports, init_a };
 
 ```
@@ -139,11 +131,9 @@ import "./x.js";
 import "./a.js";
 import "./_virtual/a.init.js";
 import "./y.js";
-
 // b.js
 globalThis.__initLog.push("b");
 const v = "b";
-
 export { v };
 
 ```
@@ -163,7 +153,6 @@ const access = async () => {
 		a.a
 	].join(",");
 };
-
 export { access };
 
 ```
@@ -172,10 +161,8 @@ export { access };
 
 ```js
 import { init_a } from "./a.js";
-
 // r.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```

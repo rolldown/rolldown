@@ -26,7 +26,6 @@ import("./shared.js").then(({ func }) => {
 function func() {
 	return "This is a shared function";
 }
-
 export { func };
 
 ```

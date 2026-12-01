@@ -8,17 +8,14 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_foo } from "./test.js";
-
 // setup.js
 globalThis.globalValue = "foo";
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
 		init_foo();
 	})))();
 }
-
 init_main();
 
 ```
@@ -36,7 +33,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
-
 // foo_inner.js
 var foo_inner_default;
 function init_foo_inner() {
@@ -44,7 +40,6 @@ function init_foo_inner() {
 		foo_inner_default = { foo: /* #__PURE__ */ (() => globalValue)() };
 	})))();
 }
-
 // foo.js
 function init_foo() {
 	return (init_foo = __esmMin((() => {
@@ -52,7 +47,6 @@ function init_foo() {
 		assert.strictEqual(foo_inner_default.foo, "foo");
 	})))();
 }
-
 export { init_foo as t };
 
 ```
@@ -66,14 +60,12 @@ export { init_foo as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_foo } from "./test.js";
-
 // setup.js
 function init_setup() {
 	return (init_setup = __esmMin((() => {
 		globalThis.globalValue = "foo";
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -81,7 +73,6 @@ function init_main() {
 		init_foo();
 	})))();
 }
-
 init_main();
 
 ```
@@ -99,7 +90,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
-
 // foo_inner.js
 var foo_inner_default;
 function init_foo_inner() {
@@ -107,7 +97,6 @@ function init_foo_inner() {
 		foo_inner_default = { foo: /* #__PURE__ */ (() => globalValue)() };
 	})))();
 }
-
 // foo.js
 function init_foo() {
 	return (init_foo = __esmMin((() => {
@@ -115,7 +104,6 @@ function init_foo() {
 		assert.strictEqual(foo_inner_default.foo, "foo");
 	})))();
 }
-
 export { init_foo as t };
 
 ```

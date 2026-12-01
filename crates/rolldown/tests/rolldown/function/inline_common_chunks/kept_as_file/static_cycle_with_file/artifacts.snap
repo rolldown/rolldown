@@ -9,7 +9,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as r, t as init_r } from "./r.js";
 import { n as init_g, r as readR } from "./grp.js";
-
 // a.js
 function init_a() {
 	return (init_a = __esmMin((() => {
@@ -18,7 +17,6 @@ function init_a() {
 		globalThis.events.push("A " + readR() + r);
 	})))();
 }
-
 init_a();
 
 ```
@@ -28,7 +26,6 @@ init_a();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as r, t as init_r } from "./r.js";
-
 // b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
@@ -36,7 +33,6 @@ function init_b() {
 		globalThis.events.push("B " + r);
 	})))();
 }
-
 init_b();
 
 ```
@@ -46,7 +42,6 @@ init_b();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as r, t as init_r } from "./r.js";
-
 // g.js
 function readR() {
 	return r;
@@ -58,7 +53,6 @@ function init_g() {
 		g = String(globalThis.__g ?? "g");
 	})))();
 }
-
 export { init_g as n, readR as r, g as t };
 
 ```
@@ -68,7 +62,6 @@ export { init_g as n, readR as r, g as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_g, t as g } from "./grp.js";
-
 // r.js
 var r;
 function init_r() {
@@ -77,7 +70,6 @@ function init_r() {
 		r = "r" + g;
 	})))();
 }
-
 export { r as n, init_r as t };
 
 ```

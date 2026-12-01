@@ -9,7 +9,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // arguments.js
 const value = "expected";
 const other = ":other";
-
 export { other, value };
 
 ```
@@ -20,7 +19,6 @@ export { other, value };
 // arrow-rest.js
 const value = "expected";
 const other = ":other";
-
 export { other, value };
 
 ```
@@ -31,7 +29,6 @@ export { other, value };
 // destructured-rest.js
 const value = "expected";
 const other = ":other";
-
 export { other, value };
 
 ```
@@ -42,7 +39,6 @@ export { other, value };
 // function-rest.js
 const value = "expected";
 const other = ":other";
-
 export { other, value };
 
 ```
@@ -88,7 +84,6 @@ const rejectionArguments = () => import("./rejection-arguments.js").then(functio
 }, function() {
 	return arguments[0];
 });
-
 export { arrowRest, destructuredRest, functionArguments, functionRest, inheritedArguments, namedArguments, nestedArrow, rejectionArguments, trailingRest, unusedArguments, unusedRest };
 
 ```
@@ -99,7 +94,6 @@ export { arrowRest, destructuredRest, functionArguments, functionRest, inherited
 // named-arguments.js
 const value = "expected";
 const other = ":other";
-
 export { other, value };
 
 ```
@@ -110,7 +104,6 @@ export { other, value };
 // nested-arrow.js
 const value = "expected";
 const other = ":other";
-
 export { other, value };
 
 ```
@@ -126,7 +119,6 @@ export { other, value };
 ```js
 // trailing-rest.js
 const value = "expected";
-
 export { value };
 
 ```

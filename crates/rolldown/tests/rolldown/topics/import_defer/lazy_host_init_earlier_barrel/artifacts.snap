@@ -31,14 +31,12 @@ init_z();
 
 ```js
 import { __esmSync } from "./_virtual/_rolldown/runtime.js";
-
 // a.js
 function init_a() {
 	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
-
 export { init_a };
 
 ```
@@ -51,7 +49,6 @@ import "./_virtual/z.init.js";
 import "./a.js";
 import "./_virtual/a.init.js";
 import "./y.js";
-
 // b.js
 globalThis.__initLog.push("b:1");
 
@@ -63,11 +60,9 @@ globalThis.__initLog.push("b:1");
 import "./b.js";
 import { init_a } from "./a.js";
 import { init_z } from "./z.js";
-
 // main.js
 const read = () => (init_a(true), "a");
 const readZ = () => (init_z(true), 1);
-
 export { read, readZ };
 
 ```
@@ -84,14 +79,12 @@ globalThis.__yRan = true;
 
 ```js
 import { __esmSync } from "./_virtual/_rolldown/runtime.js";
-
 // z.js
 function init_z() {
 	return (init_z = __esmSync((() => {
 		globalThis.__initLog.push("z");
 	})))();
 }
-
 export { init_z };
 
 ```

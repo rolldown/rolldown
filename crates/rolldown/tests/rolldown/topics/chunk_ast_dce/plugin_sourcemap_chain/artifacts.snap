@@ -18,7 +18,6 @@ const ShaderChunk = {
 		make: () => /* @__PURE__ */ Symbol("helper")
 	}
 };
-
 export { ShaderChunk };
 
 //# sourceMappingURL=entry.js.map

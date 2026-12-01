@@ -7,13 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { sep } from "node:path";
-
 // dep.js
 globalThis.__depRan = true;
-
 // main.js
 const out = `dep:${sep.length > 0}`;
-
 export { out };
 
 ```
@@ -26,7 +23,6 @@ export { out };
 
 ```js
 import { sep } from "node:path";
-
 // HIDDEN [\0rolldown/runtime.js]
 // dep.js
 var marker;
@@ -36,7 +32,6 @@ function init_dep() {
 		marker = `dep:${sep.length > 0}`;
 	})))();
 }
-
 // main.js
 var out;
 function init_main() {
@@ -45,7 +40,6 @@ function init_main() {
 		out = marker;
 	})))();
 }
-
 init_main();
 export { out };
 
@@ -59,13 +53,10 @@ export { out };
 
 ```js
 import { sep } from "node:path";
-
 // dep.js
 globalThis.__depRan = true;
-
 // main.js
 const out = `dep:${sep.length > 0}`;
-
 export { out };
 
 ```

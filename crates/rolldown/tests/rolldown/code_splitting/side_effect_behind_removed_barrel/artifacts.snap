@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import "./foo.js";
-
 // entry1.js
 globalThis.entry1Foo = "foo";
 
@@ -17,7 +16,6 @@ globalThis.entry1Foo = "foo";
 
 ```js
 import "./foo.js";
-
 // entry2.js
 globalThis.entry2Foo = "foo";
 

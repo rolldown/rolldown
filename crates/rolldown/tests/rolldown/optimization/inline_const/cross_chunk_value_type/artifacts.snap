@@ -12,6 +12,5 @@ import"./test.js";
 ## test.js
 
 ```js
-const e=`bE d d%b%lD b/DbE%n&%b/b& m`;
-export{e as $walks};
+const e=`bE d d%b%lD b/DbE%n&%b/b& m`;export{e as $walks};
 ```

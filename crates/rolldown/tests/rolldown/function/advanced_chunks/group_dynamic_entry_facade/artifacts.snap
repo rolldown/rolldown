@@ -8,10 +8,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // header.js
 const header = "header";
-
 // layout.js
 var layout_default = () => console.log(header);
-
 export { layout_default as default };
 
 ```

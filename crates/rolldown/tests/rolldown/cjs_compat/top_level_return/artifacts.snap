@@ -12,7 +12,6 @@ var require_main = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.before = "before return";
 	return "foo";
 }));
-
 export default require_main();
 
 ```

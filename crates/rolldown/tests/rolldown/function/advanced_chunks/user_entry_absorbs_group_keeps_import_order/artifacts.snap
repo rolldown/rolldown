@@ -17,11 +17,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 import { t as require_h } from "./group-h.js";
 import "./other.js";
 import "./group-b.js";
-
 // c1.js
 require_h();
 (globalThis.log ??= []).push("c1");
-
 // c2.js
 (globalThis.log ??= []).push("c2");
 
@@ -35,7 +33,6 @@ require_h();
 var require_h = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1;
 }));
-
 export { require_h as t };
 
 ```
@@ -45,7 +42,6 @@ export { require_h as t };
 ```js
 import assert from "node:assert";
 import "./group-c.js";
-
 // main.js
 assert.deepStrictEqual(globalThis.log, [
 	"a",
@@ -61,7 +57,6 @@ assert.deepStrictEqual(globalThis.log, [
 ```js
 // a.js
 (globalThis.log ??= []).push("a");
-
 // other.js
 console.log("other");
 

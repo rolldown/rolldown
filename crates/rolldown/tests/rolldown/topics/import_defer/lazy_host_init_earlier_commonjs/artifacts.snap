@@ -23,14 +23,12 @@ init_a();
 
 ```js
 import { __esmSync } from "./_virtual/_rolldown/runtime.js";
-
 // a.js
 function init_a() {
 	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
-
 export { init_a };
 
 ```
@@ -43,7 +41,6 @@ import { require_x } from "./x.js";
 import "./a.js";
 import "./_virtual/a.init.js";
 import "./y.js";
-
 // b.js
 require_x();
 globalThis.__initLog.push("b:1");
@@ -55,10 +52,8 @@ globalThis.__initLog.push("b:1");
 ```js
 import "./b.js";
 import { init_a } from "./a.js";
-
 // main.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```
@@ -67,13 +62,11 @@ export { read };
 
 ```js
 import { __commonJSMin } from "./_virtual/_rolldown/runtime.js";
-
 // x.cjs
 var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
 	globalThis.__initLog.push("x");
 	exports.p = 1;
 }));
-
 export default require_x();
 export { require_x };
 

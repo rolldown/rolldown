@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import nodeAssert from "node:assert";
-
 // main.js
 nodeAssert.equal(globalThis.value, void 0, "Unused no side effect module should be removed");
 
@@ -21,7 +20,6 @@ nodeAssert.equal(globalThis.value, void 0, "Unused no side effect module should 
 
 ```js
 import nodeAssert from "node:assert";
-
 // main.js
 nodeAssert.equal(globalThis.value, void 0, "Unused no side effect module should be removed");
 
@@ -35,7 +33,6 @@ nodeAssert.equal(globalThis.value, void 0, "Unused no side effect module should 
 
 ```js
 import nodeAssert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
 function init_main() {
@@ -43,7 +40,6 @@ function init_main() {
 		nodeAssert.equal(globalThis.value, void 0, "Unused no side effect module should be removed");
 	})))();
 }
-
 init_main();
 
 ```

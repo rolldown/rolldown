@@ -15,7 +15,6 @@ function inc() {
 	count += 1;
 }
 var main_default = count;
-
 export { main_default as default, inc, reset };
 
 ```

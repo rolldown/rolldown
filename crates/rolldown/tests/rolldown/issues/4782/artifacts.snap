@@ -22,7 +22,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 	"use strict";
 	t.L.Toolbar = L.foo;
 })(global);
-
 // lib.js
 console.log("hello", !!L);
 

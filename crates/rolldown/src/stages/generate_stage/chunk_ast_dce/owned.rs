@@ -428,6 +428,7 @@ impl PendingChunk {
     if !self.prefix.is_empty() {
       joiner.append_source(self.prefix);
     }
+    joiner.set_separator(super::code_separator(ctx.options));
     if let Some(code) = output.imports {
       if let Some(map) = output.imports_map {
         joiner.append_source(rolldown_sourcemap::SourceMapSource::new(code, map));
@@ -449,6 +450,7 @@ impl PendingChunk {
         joiner.append_source(code);
       }
     }
+    joiner.set_separator(rolldown_sourcemap::Separator::Newline);
     if !self.suffix.is_empty() {
       joiner.append_source(self.suffix);
     }

@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // a.js
 const a = "a";
-
 export { a };
 
 ```
@@ -18,7 +17,6 @@ export { a };
 ```js
 // b.js
 const b = "b";
-
 export { b };
 
 ```

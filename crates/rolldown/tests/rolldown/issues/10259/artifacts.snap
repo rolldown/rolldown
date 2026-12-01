@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_app_admin } from "./apps~personal~admin~theming.js";
-
 // admin.js
 function init_admin() {
 	return (init_admin = __esmMin((() => {
@@ -16,7 +15,6 @@ function init_admin() {
 		(globalThis.sideEffectLog ??= []).push("admin");
 	})))();
 }
-
 init_admin();
 
 ```
@@ -26,7 +24,6 @@ init_admin();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as PaletteIcon, r as init_palette_icon } from "./personal2.js";
-
 // app-personal.js
 function init_app_personal() {
 	return (init_app_personal = __esmMin((() => {
@@ -34,21 +31,18 @@ function init_app_personal() {
 		(globalThis.sideEffectLog ??= []).push(`app-personal:${PaletteIcon}`);
 	})))();
 }
-
 // app-admin.js
 function init_app_admin() {
 	return (init_app_admin = __esmMin((() => {
 		(globalThis.sideEffectLog ??= []).push("app-admin");
 	})))();
 }
-
 // app-theming.js
 function init_app_theming() {
 	return (init_app_theming = __esmMin((() => {
 		(globalThis.sideEffectLog ??= []).push("app-theming");
 	})))();
 }
-
 export { init_app_admin as n, init_app_personal as r, init_app_theming as t };
 
 ```
@@ -67,7 +61,6 @@ init_personal();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { r as init_app_personal } from "./apps~personal~admin~theming.js";
-
 // palette-icon.js
 var PaletteIcon;
 function init_palette_icon() {
@@ -76,7 +69,6 @@ function init_palette_icon() {
 		PaletteIcon = "PaletteIcon";
 	})))();
 }
-
 // personal.js
 function init_personal() {
 	return (init_personal = __esmMin((() => {
@@ -84,7 +76,6 @@ function init_personal() {
 		(globalThis.sideEffectLog ??= []).push("personal");
 	})))();
 }
-
 export { PaletteIcon as n, init_palette_icon as r, init_personal as t };
 
 ```
@@ -102,7 +93,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_app_theming } from "./apps~personal~admin~theming.js";
-
 // theming.js
 function init_theming() {
 	return (init_theming = __esmMin((() => {
@@ -110,7 +100,6 @@ function init_theming() {
 		(globalThis.sideEffectLog ??= []).push("theming");
 	})))();
 }
-
 init_theming();
 
 ```
@@ -124,7 +113,6 @@ init_theming();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_app_admin } from "./apps~personal~admin~theming.js";
-
 // admin.js
 function init_admin() {
 	return (init_admin = __esmMin((() => {
@@ -132,7 +120,6 @@ function init_admin() {
 		(globalThis.sideEffectLog ??= []).push("admin");
 	})))();
 }
-
 init_admin();
 
 ```
@@ -142,7 +129,6 @@ init_admin();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as PaletteIcon, r as init_palette_icon } from "./personal2.js";
-
 // app-personal.js
 function init_app_personal() {
 	return (init_app_personal = __esmMin((() => {
@@ -150,21 +136,18 @@ function init_app_personal() {
 		(globalThis.sideEffectLog ??= []).push(`app-personal:${PaletteIcon}`);
 	})))();
 }
-
 // app-admin.js
 function init_app_admin() {
 	return (init_app_admin = __esmMin((() => {
 		(globalThis.sideEffectLog ??= []).push("app-admin");
 	})))();
 }
-
 // app-theming.js
 function init_app_theming() {
 	return (init_app_theming = __esmMin((() => {
 		(globalThis.sideEffectLog ??= []).push("app-theming");
 	})))();
 }
-
 export { init_app_admin as n, init_app_personal as r, init_app_theming as t };
 
 ```
@@ -183,7 +166,6 @@ init_personal();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { r as init_app_personal } from "./apps~personal~admin~theming.js";
-
 // palette-icon.js
 var PaletteIcon;
 function init_palette_icon() {
@@ -192,7 +174,6 @@ function init_palette_icon() {
 		PaletteIcon = "PaletteIcon";
 	})))();
 }
-
 // personal.js
 function init_personal() {
 	return (init_personal = __esmMin((() => {
@@ -200,7 +181,6 @@ function init_personal() {
 		(globalThis.sideEffectLog ??= []).push("personal");
 	})))();
 }
-
 export { PaletteIcon as n, init_palette_icon as r, init_personal as t };
 
 ```
@@ -218,7 +198,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_app_theming } from "./apps~personal~admin~theming.js";
-
 // theming.js
 function init_theming() {
 	return (init_theming = __esmMin((() => {
@@ -226,7 +205,6 @@ function init_theming() {
 		(globalThis.sideEffectLog ??= []).push("theming");
 	})))();
 }
-
 init_theming();
 
 ```

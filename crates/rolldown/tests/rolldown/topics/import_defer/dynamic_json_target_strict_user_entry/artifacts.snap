@@ -16,7 +16,6 @@ export { a, b, data_default as default };
 
 ```js
 import { n as __esmMin, r as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
-
 // data.json
 var data_exports = /* @__PURE__ */ __exportAll({
 	a: () => a,
@@ -35,7 +34,6 @@ function init_data() {
 		};
 	})))();
 }
-
 export { data_exports as a, data_deferred as i, b as n, init_data as o, data_default as r, a as t };
 
 ```
@@ -44,7 +42,6 @@ export { data_exports as a, data_deferred as i, b as n, init_data as o, data_def
 
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
-
 // main.js
 async function run() {
 	const eager = await import("./data2.js").then((n) => (n.o(), n.a));
@@ -64,7 +61,6 @@ function init_main() {
 		entries = (ns) => Object.keys(ns).map((key) => [key, ns[key]]);
 	})))();
 }
-
 init_main();
 export { run };
 

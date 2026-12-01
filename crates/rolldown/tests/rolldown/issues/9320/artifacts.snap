@@ -18,7 +18,6 @@ function formImpl() {
 function callActionFromForm() {
 	return actionImpl();
 }
-
 // action.js
 var action_exports = /* @__PURE__ */ __exportAll({
 	actionImpl: () => actionImpl,
@@ -30,7 +29,6 @@ function actionImpl() {
 function callFormFromAction() {
 	return formImpl();
 }
-
 export { form_exports as n, action_exports as t };
 
 ```

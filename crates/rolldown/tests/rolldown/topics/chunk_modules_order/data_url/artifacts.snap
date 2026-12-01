@@ -7,13 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // first.js
 globalThis.order = ["first"];
-
 // \0rolldown/data-url:sBFoyuUVkTzFM3n61xmigw
 globalThis.order.push("second");
-
 // main.js
 assert.deepStrictEqual(globalThis.order, ["first", "second"]);
 

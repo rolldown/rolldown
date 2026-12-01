@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // tla.js
 function init_tla() {
 	return (init_tla = __esmState((async () => {
@@ -33,7 +32,6 @@ function init_tla() {
 		__esmEnd(init_tla);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // imports-tla.js
 function init_imports_tla() {
 	return (init_imports_tla = __esmState((async () => {
@@ -47,14 +45,12 @@ function init_imports_tla() {
 		__esmEnd(init_imports_tla);
 	}), () => [init_log, init_tla], 1))(arguments[0]);
 }
-
 // main.js
 init_log();
 __esmGather(init_imports_tla) || await __esmGather();
 const before = [...log];
 const x = (__esmDefer(init_imports_tla), 1);
 const after = [...log];
-
 export { after, before, x };
 
 ```

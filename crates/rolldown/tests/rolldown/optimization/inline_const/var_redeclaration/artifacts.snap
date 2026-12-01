@@ -7,26 +7,22 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // flag.js
 const reads = [];
 var flag = false;
 reads.push(flag);
 var flag = true;
 reads.push(flag);
-
 // run.js
 const calls = [];
 var run = () => {};
 var run = () => {
 	calls.push("second");
 };
-
 // derived.js
 var base = 1;
 for (var base of [2]);
 const derived = base;
-
 // main.js
 assert.deepStrictEqual(reads, [false, true]);
 run();
@@ -43,26 +39,22 @@ assert.strictEqual(derived, 2);
 
 ```js
 import assert from "node:assert";
-
 // flag.js
 const reads = [];
 var flag = false;
 reads.push(flag);
 var flag = true;
 reads.push(flag);
-
 // run.js
 const calls = [];
 var run = () => {};
 var run = () => {
 	calls.push("second");
 };
-
 // derived.js
 var base = 1;
 for (var base of [2]);
 const derived = base;
-
 // main.js
 assert.deepStrictEqual(reads, [false, true]);
 run();

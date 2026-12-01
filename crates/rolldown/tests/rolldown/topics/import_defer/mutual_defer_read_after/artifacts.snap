@@ -22,7 +22,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // b.js
 function init_b() {
 	return (init_b = __esmState((() => {
@@ -31,7 +30,6 @@ function init_b() {
 		log.push("b reads a: " + read(() => (__esmDefer(init_a), 1)));
 	}), () => [init_a, init_log]))(arguments[0]);
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmState((() => {
@@ -39,12 +37,10 @@ function init_a() {
 		log.push("a");
 	}), () => [init_b, init_log]))(arguments[0]);
 }
-
 // main.js
 init_log();
 init_a();
 log.push("main reads b: " + read(() => (__esmDefer(init_b), 2)));
-
 export { log };
 
 ```

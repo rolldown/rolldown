@@ -15,7 +15,6 @@ function init_i() {
 		tag = Object.prototype.toString.call(d_deferred);
 	}), () => [init_d]))(arguments[0]);
 }
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({
 	seen: () => seen,
@@ -30,12 +29,10 @@ function init_d() {
 		seen = tag;
 	}), () => [init_i]))(arguments[0]);
 }
-
 // main.js
 init_d();
 init_i();
 const later = ns.value;
-
 export { later, seen, value };
 
 ```

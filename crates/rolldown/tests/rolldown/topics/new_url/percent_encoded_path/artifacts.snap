@@ -13,7 +13,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // main.js
 const spaced = new URL("assets/my file-YOFJeqs9.txt", import.meta.url).href;
 const unicode = new URL("assets/✓-DcM-qmmG.txt", import.meta.url).href;
-
 export { spaced, unicode };
 
 ```

@@ -28,7 +28,6 @@ var dep_exports = /* @__PURE__ */ __exportAll({ a: () => 1 });
 function init_dep() {
 	return (init_dep = __esmMin((() => {})))();
 }
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ keys: () => keys });
 var d_deferred = /* @__PURE__ */ __deferNs(() => (init_d(true), d_exports), d_exports);
@@ -39,7 +38,6 @@ function init_d() {
 		keys = Object.keys(dep_exports);
 	})))();
 }
-
 // data.json
 var data_exports = /* @__PURE__ */ __exportAll({
 	a: () => a,
@@ -48,18 +46,15 @@ var data_exports = /* @__PURE__ */ __exportAll({
 var data_deferred = /* @__PURE__ */ __deferNs(() => data_exports, data_exports);
 var a = 1;
 var data_default = { a };
-
 // c.js
 const early = [];
 const p = (async () => d_deferred)();
 const pj = (async () => data_deferred)();
 p.then((ns) => early.push(["d", ns.keys]));
 pj.then((ns) => early.push(["data", ns.a]));
-
 // pause.js
 await new Promise((resolve) => setTimeout(resolve, 10));
 const seenAfterPause = early.length;
-
 export { init_d as a, early as c, d_deferred as i, p as l, data_default as n, keys as o, data_deferred as r, seenAfterPause as s, a as t, pj as u };
 
 ```
@@ -84,7 +79,6 @@ export { t as a, n as default } from "./all.js";
 
 ```js
 import { c as early, i as d_deferred, l as p, r as data_deferred, s as seenAfterPause, u as pj } from "./all.js";
-
 // main.js
 const tag = (value) => Object.prototype.toString.call(value);
 async function run() {
@@ -97,7 +91,6 @@ async function run() {
 		jsonTag: tag(json)
 	};
 }
-
 export { early, run, seenAfterPause };
 
 ```

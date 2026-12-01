@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { a as __esmState, i as __esmDefer, n as log, o as __exportAll, r as __deferNs, t as init_log } from "./log.js";
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({});
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -18,7 +17,6 @@ function init_d() {
 		throw new Error("d failed");
 	}), () => [init_log]))(arguments[0]);
 }
-
 export { d_exports as n, init_d as r, d_deferred as t };
 
 ```
@@ -41,7 +39,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 export { __esmState as a, __esmDefer as i, log as n, __exportAll as o, __deferNs as r, init_log as t };
 
 ```
@@ -50,7 +47,6 @@ export { __esmState as a, __esmDefer as i, log as n, __exportAll as o, __deferNs
 
 ```js
 import { n as log, t as init_log } from "./log.js";
-
 // main.js
 init_log();
 const result = (async () => {
@@ -67,7 +63,6 @@ const result = (async () => {
 	}
 	return [err1?.message, err1 === err2];
 })();
-
 export { log, result };
 
 ```
@@ -81,7 +76,6 @@ export { log, result };
 ```js
 import { a as __exportAll, i as __esmState, n as __esmDefer, t as __deferNs } from "./rolldown-runtime.js";
 import { n as log, t as init_log } from "./log.js";
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({});
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -92,7 +86,6 @@ function init_d() {
 		throw new Error("d failed");
 	}), () => [init_log]))(arguments[0]);
 }
-
 export { d_exports as n, init_d as r, d_deferred as t };
 
 ```
@@ -102,12 +95,10 @@ export { d_exports as n, init_d as r, d_deferred as t };
 ```js
 import { r as __esmMin } from "./rolldown-runtime.js";
 export { t as ns } from "./d.js";
-
 // importer.js
 function init_importer() {
 	return (init_importer = __esmMin((() => {})))();
 }
-
 init_importer();
 
 ```
@@ -116,7 +107,6 @@ init_importer();
 
 ```js
 import { i as __esmState } from "./rolldown-runtime.js";
-
 // log.js
 var log;
 function init_log() {
@@ -124,7 +114,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 export { log as n, init_log as t };
 
 ```
@@ -134,7 +123,6 @@ export { log as n, init_log as t };
 ```js
 import { r as __esmMin } from "./rolldown-runtime.js";
 import { n as log, t as init_log } from "./log.js";
-
 // main.js
 var result;
 function init_main() {
@@ -156,7 +144,6 @@ function init_main() {
 		})();
 	})))();
 }
-
 init_main();
 export { log, result };
 

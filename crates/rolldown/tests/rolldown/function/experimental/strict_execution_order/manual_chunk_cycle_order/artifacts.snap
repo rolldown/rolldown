@@ -26,7 +26,6 @@ init_m1();
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_m0 } from "./m0.js";
 import { t as init_m3 } from "./m3.js";
-
 // m2.js
 function init_m2() {
 	return (init_m2 = __esmMin((() => {
@@ -35,7 +34,6 @@ function init_m2() {
 		globalThis.logs.push("m2");
 	})))();
 }
-
 // m1.js
 function init_m1() {
 	return (init_m1 = __esmMin((() => {
@@ -43,7 +41,6 @@ function init_m1() {
 		globalThis.logs.push("m1");
 	})))();
 }
-
 export { init_m2 as n, init_m1 as t };
 
 ```
@@ -52,14 +49,12 @@ export { init_m2 as n, init_m1 as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // m0.js
 function init_m0() {
 	return (init_m0 = __esmMin((() => {
 		globalThis.logs.push("m0");
 	})))();
 }
-
 export { init_m0 as t };
 
 ```
@@ -69,7 +64,6 @@ export { init_m0 as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_m2 } from "./g.js";
-
 // m3.js
 function init_m3() {
 	return (init_m3 = __esmMin((() => {
@@ -77,7 +71,6 @@ function init_m3() {
 		globalThis.logs.push("m3");
 	})))();
 }
-
 export { init_m3 as t };
 
 ```
@@ -94,7 +87,6 @@ var __esmMin = (fn, res, err) => () => {
 		throw err = [e], e;
 	}
 };
-
 export { __esmMin as t };
 
 ```
@@ -126,7 +118,6 @@ init_m1();
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_m0 } from "./m0.js";
 import { t as init_m3 } from "./m3.js";
-
 // m2.js
 function init_m2() {
 	return (init_m2 = __esmMin((() => {
@@ -135,7 +126,6 @@ function init_m2() {
 		globalThis.logs.push("m2");
 	})))();
 }
-
 // m1.js
 function init_m1() {
 	return (init_m1 = __esmMin((() => {
@@ -143,7 +133,6 @@ function init_m1() {
 		globalThis.logs.push("m1");
 	})))();
 }
-
 export { init_m2 as n, init_m1 as t };
 
 ```
@@ -152,14 +141,12 @@ export { init_m2 as n, init_m1 as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // m0.js
 function init_m0() {
 	return (init_m0 = __esmMin((() => {
 		globalThis.logs.push("m0");
 	})))();
 }
-
 export { init_m0 as t };
 
 ```
@@ -169,7 +156,6 @@ export { init_m0 as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_m2 } from "./g.js";
-
 // m3.js
 function init_m3() {
 	return (init_m3 = __esmMin((() => {
@@ -177,7 +163,6 @@ function init_m3() {
 		globalThis.logs.push("m3");
 	})))();
 }
-
 export { init_m3 as t };
 
 ```
@@ -194,7 +179,6 @@ var __esmMin = (fn, res, err) => () => {
 		throw err = [e], e;
 	}
 };
-
 export { __esmMin as t };
 
 ```

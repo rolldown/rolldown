@@ -38,7 +38,6 @@ function init_barrel_cjs_0() {
 		import_dep = require_dep();
 	})))();
 }
-
 // consumer.js
 var consumer_exports = /* @__PURE__ */ __exportAll({ out: () => out });
 var out;
@@ -46,14 +45,12 @@ var init_consumer = __esmMin((() => {
 	init_barrel_cjs_0();
 	out = import_dep.x;
 }));
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
 		globalThis.out = (init_consumer(), __requireESM(consumer_exports)).out;
 	})))();
 }
-
 init_main();
 
 ```

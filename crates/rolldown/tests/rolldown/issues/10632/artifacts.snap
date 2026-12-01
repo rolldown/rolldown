@@ -18,7 +18,6 @@ function init_example2() {
 		globalThis.example2Runs = (globalThis.example2Runs ?? 0) + 1;
 	})))();
 }
-
 // example1.js
 const value = await Promise.resolve().then(() => (init_example2(), example2_exports));
 const again = await Promise.resolve().then(() => (init_example2(), example2_exports));
@@ -26,7 +25,6 @@ if (!value.example2 || !again.example2 || value !== again || globalThis.example2
 async function example1() {
 	console.log("example1");
 }
-
 // index.js
 example1();
 

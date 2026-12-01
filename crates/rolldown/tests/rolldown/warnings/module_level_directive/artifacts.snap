@@ -45,7 +45,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 function nested() {
 	"nested directive";
 }
-
 export { nested as default };
 
 ```

@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import "./rolldown-runtime.js";
 import { t as require_foo } from "./foo.js";
-
 // bare.js
 require_foo();
 
@@ -18,12 +17,10 @@ require_foo();
 
 ```js
 import { t as __commonJSMin } from "./rolldown-runtime.js";
-
 // foo.js
 var require_foo = /* @__PURE__ */ __commonJSMin((() => {
 	console.log("no exports here");
 }));
-
 export { require_foo as t };
 
 ```
@@ -32,7 +29,6 @@ export { require_foo as t };
 
 ```js
 import { n as __toESM } from "./rolldown-runtime.js";
-
 // import.js
 console.log(import("./foo.js").then((n) => /* @__PURE__ */ __toESM(n.t())));
 
@@ -43,7 +39,6 @@ console.log(import("./foo.js").then((n) => /* @__PURE__ */ __toESM(n.t())));
 ```js
 import { n as __toESM } from "./rolldown-runtime.js";
 import { t as require_foo } from "./foo.js";
-
 // named.js
 var import_foo = /* @__PURE__ */ __toESM(require_foo());
 console.log((0, import_foo.default)(import_foo.x, import_foo.y));
@@ -54,7 +49,6 @@ console.log((0, import_foo.default)(import_foo.x, import_foo.y));
 
 ```js
 import { t as require_foo } from "./foo.js";
-
 // require.js
 console.log(require_foo());
 
@@ -73,7 +67,6 @@ export { __toESM as n, __commonJSMin as t };
 ```js
 import { n as __toESM } from "./rolldown-runtime.js";
 import { t as require_foo } from "./foo.js";
-
 // star-capture.js
 var import_foo = /* @__PURE__ */ __toESM(require_foo());
 console.log(import_foo);
@@ -85,7 +78,6 @@ console.log(import_foo);
 ```js
 import { n as __toESM } from "./rolldown-runtime.js";
 import { t as require_foo } from "./foo.js";
-
 // star.js
 var import_foo = /* @__PURE__ */ __toESM(require_foo());
 console.log(import_foo.default(import_foo.x, import_foo.y));

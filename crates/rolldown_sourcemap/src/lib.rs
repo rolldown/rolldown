@@ -8,7 +8,7 @@ use oxc_sourcemap::{LookupCursor, SourceMapParts, Token};
 
 pub use oxc_sourcemap::{JSONSourceMap, OwnedSourceMap, SourceMapBuilder, SourcemapVisualizer};
 pub use resolve_sources::{resolve_sources_against_module, source_names_module};
-pub use source_joiner::SourceJoiner;
+pub use source_joiner::{Separator, SourceJoiner};
 
 /// Rolldown always stores and produces owned sourcemaps, so we alias the
 /// lifetime-parameterized `oxc_sourcemap::SourceMap` to its `'static` form.

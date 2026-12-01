@@ -15,7 +15,6 @@ export { t as instance } from "./dep2.js";
 ```js
 // dep.js
 const instance = {};
-
 export { instance as t };
 
 ```
@@ -25,7 +24,6 @@ export { instance as t };
 ```js
 // dep.js with { kind: "x" }
 const instance = {};
-
 export { instance };
 
 ```
@@ -35,7 +33,6 @@ export { instance };
 ```js
 import assert from "node:assert";
 import { t as instance } from "./dep2.js";
-
 // main.js
 const tagged = await import("./dep3.js");
 const same = await import("./dep3.js");

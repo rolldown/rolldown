@@ -8,12 +8,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // ui/button.css.js
 (globalThis.log ??= []).push("css");
-
 // ui/button.js
 const state = globalThis.state ??= {};
 state.ready = true;
 if (!globalThis.state.ready) throw new Error("button.js ran only in part");
-
 // main.js
 (globalThis.log ??= []).push("main:md");
 
@@ -33,7 +31,6 @@ function init_button_css() {
 		(globalThis.log ??= []).push("css");
 	})))();
 }
-
 // ui/button.js
 var state;
 function init_button() {
@@ -44,7 +41,6 @@ function init_button() {
 		if (!globalThis.state.ready) throw new Error("button.js ran only in part");
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -52,7 +48,6 @@ function init_main() {
 		(globalThis.log ??= []).push("main:md");
 	})))();
 }
-
 init_main();
 
 ```
@@ -65,7 +60,6 @@ init_main();
 
 ```js
 import "./ui/button.js";
-
 // main.js
 (globalThis.log ??= []).push("main:md");
 
@@ -83,7 +77,6 @@ import "./ui/button.js";
 
 ```js
 import "./button.css.js";
-
 // ui/button.js
 const state = globalThis.state ??= {};
 state.ready = true;

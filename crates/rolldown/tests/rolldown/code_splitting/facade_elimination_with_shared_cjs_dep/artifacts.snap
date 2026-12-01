@@ -15,20 +15,17 @@ var require_common = /* @__PURE__ */ __commonJSMin(((exports) => {
 		monthBeforeYear: true
 	};
 }));
-
 // vendor/rc-picker/locale/ar_EG.js
 var import_common = require_common();
 var locale$1 = Object.assign({}, import_common.commonLocale, {
 	locale: "ar",
 	today: "اليوم"
 });
-
 // vendor/antd/locale/ar_EG.js
 var ar_EG_exports = /* @__PURE__ */ __exportAll({
 	DatePicker: () => locale$1,
 	locale: () => "ar"
 });
-
 export { require_common as n, ar_EG_exports as t };
 
 ```
@@ -37,17 +34,14 @@ export { require_common as n, ar_EG_exports as t };
 
 ```js
 import { n as require_common } from "./i18n-ar.js";
-
 // vendor/rc-picker/locale/en_US.js
 var import_common = require_common();
 var locale = Object.assign({}, import_common.commonLocale, {
 	locale: "en_US",
 	today: "Today"
 });
-
 // vendor/antd/locale/en_US.js
 const locale$1 = "en";
-
 export { locale as DatePicker, locale$1 as locale };
 
 ```
@@ -56,7 +50,6 @@ export { locale as DatePicker, locale$1 as locale };
 
 ```js
 import assert from "node:assert";
-
 // main.js
 const loaders = {
 	ar: () => import("./i18n-ar.js").then((n) => n.t),

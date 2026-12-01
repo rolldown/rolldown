@@ -10,7 +10,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // main.js
 const url = new URL("assets/file-Br93rtKC.txt", import.meta.url);
-
 export { url };
 
 ```

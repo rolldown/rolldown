@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 //! User-defined Entry: [Entry-Module-Id: main.js] [Name: main]
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // main.js
 var loaded;
 function init_main() {
@@ -16,7 +15,6 @@ function init_main() {
 		loaded = import("./target2.js").then((namespace) => namespace);
 	})))();
 }
-
 init_main();
 export { loaded };
 
@@ -28,7 +26,6 @@ export { loaded };
 //! ManualCodeSplitting: [Group-Name: reader]
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_target } from "./target.js";
-
 // reader.js
 function read() {
 	globalThis.__externalStarLog.push(`reader:1`);
@@ -38,7 +35,6 @@ function init_reader() {
 		init_target();
 	})))();
 }
-
 export { read as n, init_reader as t };
 
 ```
@@ -56,7 +52,6 @@ var __esmMin = (fn, res, err) => () => {
 		throw err = [e], e;
 	}
 };
-
 export { __esmMin as t };
 
 ```
@@ -68,7 +63,6 @@ export { __esmMin as t };
 //! Common Chunk: [Shared-By: target.js]
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as read, t as init_reader } from "./reader.js";
-
 // target.js
 var x;
 function init_target() {
@@ -79,7 +73,6 @@ function init_target() {
 		read();
 	})))();
 }
-
 export { x as n, init_target as t };
 
 ```

@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // in_if.cjs
 var require_in_if = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -16,7 +15,6 @@ var require_in_if = /* @__PURE__ */ __commonJSMin(((exports) => {
 		globalThis.effectInIf = true;
 	}
 }));
-
 // return_in_if.cjs
 var require_return_in_if = /* @__PURE__ */ __commonJSMin(((exports) => {
 	if (typeof process !== "undefined") {
@@ -25,7 +23,6 @@ var require_return_in_if = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	globalThis.afterReturn = true;
 }));
-
 // main.js
 require_in_if();
 require_return_in_if();

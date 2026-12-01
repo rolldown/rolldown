@@ -13,7 +13,6 @@ let foo = class Foo {
 console.log(foo);
 var Bar = class {};
 let bar = 123;
-
 export { Bar, bar };
 
 ```

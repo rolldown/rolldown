@@ -11,13 +11,11 @@ function getFooUtilityClass(slot) {
 	return "MuiFoo-" + slot;
 }
 const fooClasses = { root: "MuiFoo-root" };
-
 // components/Foo/Foo.js
 const Foo = {
 	name: "Foo",
 	root: fooClasses.root
 };
-
 export { Foo, fooClasses, getFooUtilityClass };
 
 ```
@@ -40,7 +38,6 @@ function init_fooClasses() {
 		fooClasses = { root: "MuiFoo-root" };
 	})))();
 }
-
 // components/Foo/Foo.js
 var Foo;
 function init_Foo() {
@@ -52,7 +49,6 @@ function init_Foo() {
 		};
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -60,7 +56,6 @@ function init_main() {
 		init_fooClasses();
 	})))();
 }
-
 init_main();
 export { Foo, fooClasses, getFooUtilityClass };
 

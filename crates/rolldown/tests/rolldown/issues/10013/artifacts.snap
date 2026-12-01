@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as other } from "./helper.js";
-
 // entry-a.js
 console.log(other);
 
@@ -17,7 +16,6 @@ console.log(other);
 
 ```js
 import { t as other } from "./helper.js";
-
 // entry-b.js
 console.log(other);
 
@@ -28,7 +26,6 @@ console.log(other);
 ```js
 // helper.js
 const other = "other";
-
 export { other as t };
 
 ```
@@ -42,7 +39,6 @@ export { other as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as other, t as init_helper } from "./helper.js";
-
 // entry-a.js
 function init_entry_a() {
 	return (init_entry_a = __esmMin((() => {
@@ -50,7 +46,6 @@ function init_entry_a() {
 		console.log(other);
 	})))();
 }
-
 init_entry_a();
 
 ```
@@ -60,7 +55,6 @@ init_entry_a();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as other, t as init_helper } from "./helper.js";
-
 // entry-b.js
 function init_entry_b() {
 	return (init_entry_b = __esmMin((() => {
@@ -68,7 +62,6 @@ function init_entry_b() {
 		console.log(other);
 	})))();
 }
-
 init_entry_b();
 
 ```
@@ -77,7 +70,6 @@ init_entry_b();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // helper.js
 var other;
 function init_helper() {
@@ -85,7 +77,6 @@ function init_helper() {
 		other = "other";
 	})))();
 }
-
 export { other as n, init_helper as t };
 
 ```

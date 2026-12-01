@@ -30,7 +30,6 @@ function f(y) {
 }
 onlyKeepThisIdentifier;
 x(/* @__PURE__ */ f("keepThisCall"));
-
 export { f as default };
 
 ```

@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import nodeAssert from "node:assert";
 import { t as foo } from "./vendor.js";
-
 // main.js
 nodeAssert.strictEqual(foo, "foo bar");
 
@@ -19,7 +18,6 @@ nodeAssert.strictEqual(foo, "foo bar");
 ```js
 // foo.js
 const foo = "foo bar";
-
 export { foo as t };
 
 ```
@@ -34,7 +32,6 @@ export { foo as t };
 import { t as __esmMin } from "./rolldown-runtime.js";
 import nodeAssert from "node:assert";
 import { n as init_foo, t as foo } from "./vendor.js";
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -42,7 +39,6 @@ function init_main() {
 		nodeAssert.strictEqual(foo, "foo bar");
 	})))();
 }
-
 init_main();
 
 ```
@@ -59,7 +55,6 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // foo.js
 var foo;
 function init_foo() {
@@ -67,7 +62,6 @@ function init_foo() {
 		foo = "foo bar";
 	})))();
 }
-
 export { init_foo as n, foo as t };
 
 ```

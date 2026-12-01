@@ -11,7 +11,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_file = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { "foo": "bar" };
 }));
-
 export { __toESM as n, require_file as t };
 
 ```
@@ -29,7 +28,6 @@ export default require_file();
 ```js
 import assert from "node:assert";
 import { n as __toESM, t as require_file } from "./file.js";
-
 // main.js
 const required = require_file();
 const dynamicRes = await import("./file2.js").then((m) => /* @__PURE__ */ __toESM(m.default));

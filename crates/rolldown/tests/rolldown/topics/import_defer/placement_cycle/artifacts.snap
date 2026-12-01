@@ -15,7 +15,6 @@ function init_d() {
 		value$1 = `d:a`;
 	}), () => [init_a]))(arguments[0]);
 }
-
 // a.js
 function read() {
 	return __esmDefer(init_d), value$1;
@@ -23,11 +22,9 @@ function read() {
 function init_a() {
 	return (init_a = __esmState((() => {}), () => [init_d]))(arguments[0]);
 }
-
 // main.js
 init_a();
 const value = read();
-
 export { value };
 
 ```

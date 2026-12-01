@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import "./shared.js";
-
 // a.js
 console.log(1);
 
@@ -17,7 +16,6 @@ console.log(1);
 
 ```js
 import "./shared.js";
-
 // b.js
 console.log(2);
 

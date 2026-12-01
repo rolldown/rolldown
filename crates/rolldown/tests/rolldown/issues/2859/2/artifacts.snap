@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "assert";
-
 // main.js
 const foo = "foo";
 let bar = "";
@@ -18,7 +17,6 @@ import("./main.js").then((exports) => assert.deepStrictEqual({ ...exports }, {
 	bar: "bar",
 	default: "default"
 }));
-
 export { bar, main_default as default, foo };
 
 ```

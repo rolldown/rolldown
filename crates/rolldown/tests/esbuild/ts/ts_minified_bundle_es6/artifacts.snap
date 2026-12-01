@@ -10,7 +10,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 function foo() {
 	return 123;
 }
-
 // entry.ts
 console.log(foo());
 

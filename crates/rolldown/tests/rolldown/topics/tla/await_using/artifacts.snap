@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // log.js
 const log = [];
-
 // main.js
 {
 	await using _ = { async [Symbol.asyncDispose]() {
@@ -17,7 +16,6 @@ const log = [];
 	} };
 	log.push("body");
 }
-
 export { log };
 
 ```
@@ -37,7 +35,6 @@ function init_log() {
 		log = [];
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((async () => {
@@ -51,7 +48,6 @@ function init_main() {
 		}
 	})))();
 }
-
 await init_main();
 export { log };
 
@@ -66,7 +62,6 @@ export { log };
 ```js
 // log.js
 const log = [];
-
 // main.js
 {
 	await using _ = { async [Symbol.asyncDispose]() {
@@ -75,7 +70,6 @@ const log = [];
 	} };
 	log.push("body");
 }
-
 export { log };
 
 ```

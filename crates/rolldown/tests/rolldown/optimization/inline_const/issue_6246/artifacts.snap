@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // token.js
 var character = 0;
 function next() {
@@ -16,7 +15,6 @@ function next() {
 }
 let mutable_let = "mutable_let";
 mutable_let = "mutable_let1";
-
 // main.js
 console.log(character);
 assert.strictEqual(character, 0);
@@ -35,7 +33,6 @@ assert.strictEqual(mutable_let, "mutable_let1");
 
 ```js
 import assert from "node:assert";
-
 // token.js
 var character = 0;
 function next() {
@@ -44,7 +41,6 @@ function next() {
 }
 let mutable_let = "mutable_let";
 mutable_let = "mutable_let1";
-
 // main.js
 console.log(character);
 assert.strictEqual(character, 0);

@@ -22,7 +22,6 @@ function init_b() {
 		reexported = /* #__NO_SIDE_EFFECTS__ */ () => {};
 	})))();
 }
-
 // main.js
 function hoisted() {}
 var local;
@@ -33,7 +32,6 @@ function init_main() {
 		local = /* #__NO_SIDE_EFFECTS__ */ () => {};
 	})))();
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmMin((() => {
@@ -50,7 +48,6 @@ function init_a() {
 		}
 	})))();
 }
-
 export { init_b as a, local as i, hoisted as n, reexported as o, init_main as r, init_a as t };
 
 ```

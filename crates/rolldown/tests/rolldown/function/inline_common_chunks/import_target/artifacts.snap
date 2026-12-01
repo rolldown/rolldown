@@ -113,7 +113,6 @@ let count = 0;
 function inc() {
 	return ++count;
 }
-
 export { inc as n, m_exports as r, count as t };
 
 ```
@@ -122,7 +121,6 @@ export { inc as n, m_exports as r, count as t };
 
 ```js
 import { n as inc, t as count } from "./m.js";
-
 // x.js
 inc();
 globalThis.events.push("X " + count);

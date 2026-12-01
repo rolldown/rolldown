@@ -7,14 +7,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as init_a } from "./w.js";
-
 // b.js
 init_a();
 globalThis.log.push("b");
-
 // main.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```
@@ -23,7 +20,6 @@ export { read };
 
 ```js
 import { t as init_a } from "./w.js";
-
 // other.js
 init_a();
 globalThis.log.push("other");
@@ -41,12 +37,10 @@ function init_a() {
 	})))();
 }
 init_a();
-
 // w.js
 globalThis.log.push("w-start");
 await 0;
 globalThis.log.push("w");
-
 export { init_a as t };
 
 ```

@@ -21,7 +21,6 @@ function foo() {
 		return Foo;
 	}({});
 }
-
 export { foo };
 
 ```

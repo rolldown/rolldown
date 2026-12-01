@@ -23,7 +23,6 @@ function init_a() {
 		console.log("a");
 	})))();
 }
-
 export { init_a as n, a_deferred as t };
 
 ```
@@ -41,7 +40,6 @@ console.log("last");
 ```js
 import "./last.js";
 import { t as a_deferred } from "./a.js";
-
 // main.js
 console.log("main", typeof a_deferred);
 
@@ -53,7 +51,6 @@ console.log("main", typeof a_deferred);
 import "./a.js";
 import "./a.init.js";
 import "./last.js";
-
 // other.js
 console.log("other");
 

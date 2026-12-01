@@ -30,7 +30,6 @@ var entry_default = [
 		};
 	}
 ];
-
 export { entry_default as default };
 
 ```

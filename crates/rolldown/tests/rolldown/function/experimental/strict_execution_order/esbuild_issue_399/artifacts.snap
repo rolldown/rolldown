@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import "./run-dep.js";
-
 // init-dep-1.js
 global.foo = { log: () => console.log("foo.log() (from entry 1) called") };
 
@@ -17,7 +16,6 @@ global.foo = { log: () => console.log("foo.log() (from entry 1) called") };
 
 ```js
 import "./run-dep.js";
-
 // init-dep-2.js
 global.foo = { log: () => console.log("foo.log() (from entry 2) called") };
 
@@ -40,14 +38,12 @@ global.foo.log();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_run_dep } from "./run-dep.js";
-
 // init-dep-1.js
 function init_init_dep_1() {
 	return (init_init_dep_1 = __esmMin((() => {
 		global.foo = { log: () => console.log("foo.log() (from entry 1) called") };
 	})))();
 }
-
 // entry1.js
 function init_entry1() {
 	return (init_entry1 = __esmMin((() => {
@@ -55,7 +51,6 @@ function init_entry1() {
 		init_run_dep();
 	})))();
 }
-
 init_entry1();
 
 ```
@@ -65,14 +60,12 @@ init_entry1();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_run_dep } from "./run-dep.js";
-
 // init-dep-2.js
 function init_init_dep_2() {
 	return (init_init_dep_2 = __esmMin((() => {
 		global.foo = { log: () => console.log("foo.log() (from entry 2) called") };
 	})))();
 }
-
 // entry2.js
 function init_entry2() {
 	return (init_entry2 = __esmMin((() => {
@@ -80,7 +73,6 @@ function init_entry2() {
 		init_run_dep();
 	})))();
 }
-
 init_entry2();
 
 ```
@@ -97,14 +89,12 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // run-dep.js
 function init_run_dep() {
 	return (init_run_dep = __esmMin((() => {
 		global.foo.log();
 	})))();
 }
-
 export { init_run_dep as t };
 
 ```
@@ -118,17 +108,14 @@ export { init_run_dep as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_run_dep } from "./run-dep.js";
-
 // init-dep-1.js
 global.foo = { log: () => console.log("foo.log() (from entry 1) called") };
-
 // entry1.js
 function init_entry1() {
 	return (init_entry1 = __esmMin((() => {
 		init_run_dep();
 	})))();
 }
-
 init_entry1();
 
 ```
@@ -138,17 +125,14 @@ init_entry1();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_run_dep } from "./run-dep.js";
-
 // init-dep-2.js
 global.foo = { log: () => console.log("foo.log() (from entry 2) called") };
-
 // entry2.js
 function init_entry2() {
 	return (init_entry2 = __esmMin((() => {
 		init_run_dep();
 	})))();
 }
-
 init_entry2();
 
 ```
@@ -165,14 +149,12 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // run-dep.js
 function init_run_dep() {
 	return (init_run_dep = __esmMin((() => {
 		global.foo.log();
 	})))();
 }
-
 export { init_run_dep as t };
 
 ```

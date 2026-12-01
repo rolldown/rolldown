@@ -9,12 +9,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 foo
 ```
 
-## chunks/dep-BlY-z_qJ.js
+## chunks/dep-BrNEOz6y.js
 
 ```js
 // dep.js
 const url = new URL("../assets/foo-CKfX4HZF.txt", import.meta.url);
-
 export { url };
 
 ```
@@ -24,8 +23,7 @@ export { url };
 ```js
 // main.js
 const url = new URL("assets/foo-CKfX4HZF.txt", import.meta.url);
-const dep = import("./chunks/dep-BlY-z_qJ.js");
-
+const dep = import("./chunks/dep-BrNEOz6y.js");
 export { dep, url };
 
 ```

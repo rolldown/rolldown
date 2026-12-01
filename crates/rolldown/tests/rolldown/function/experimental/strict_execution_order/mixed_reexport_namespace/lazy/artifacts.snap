@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_mixed, t as LOCAL } from "./mixed.js";
-
 // ../leaf.js
 var VALUE;
 function init_leaf() {
@@ -16,7 +15,6 @@ function init_leaf() {
 		VALUE = "leaf";
 	})))();
 }
-
 // lazy.js
 function init_lazy() {
 	return (init_lazy = __esmMin((() => {
@@ -24,7 +22,6 @@ function init_lazy() {
 		init_mixed();
 	})))();
 }
-
 init_lazy();
 export { LOCAL, VALUE };
 
@@ -35,7 +32,6 @@ export { LOCAL, VALUE };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_mixed, t as LOCAL } from "./mixed.js";
-
 // main.js
 async function read() {
 	return Object.entries(await import("./lazy.js"));
@@ -47,7 +43,6 @@ function init_main() {
 		result = LOCAL;
 	})))();
 }
-
 init_main();
 export { read, result };
 
@@ -57,7 +52,6 @@ export { read, result };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // ../mixed.js
 var LOCAL;
 function init_mixed() {
@@ -65,7 +59,6 @@ function init_mixed() {
 		LOCAL = "local";
 	})))();
 }
-
 export { init_mixed as n, LOCAL as t };
 
 ```

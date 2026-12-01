@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // helper.js
 function init_helper() {
 	return (init_helper = __esmState((() => {
@@ -22,7 +21,6 @@ function init_helper() {
 		log.push("helper");
 	}), () => [init_log]))(arguments[0]);
 }
-
 // inner.js
 var value;
 function init_inner() {
@@ -32,7 +30,6 @@ function init_inner() {
 		value = "inner";
 	}), () => [init_log]))(arguments[0]);
 }
-
 // root.js
 function read() {
 	return ["h", (__esmDefer(init_inner), value)];
@@ -48,7 +45,6 @@ function init_root() {
 		init_inner
 	]))(arguments[0]);
 }
-
 // main.js
 init_log();
 function run() {
@@ -59,7 +55,6 @@ function run() {
 		after: log
 	};
 }
-
 export { run };
 
 ```

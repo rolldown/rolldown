@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "assert";
-
 // main.js
 assert.strictEqual({ foo: "foo" }.foo, "foo");
 
@@ -18,12 +17,12 @@ assert.strictEqual({ foo: "foo" }.foo, "foo");
 
 ```
 - ../main.js
-(5:0) "assert." --> (3:0) "assert."
-(5:7) "strictEqual(" --> (3:7) "strictEqual("
-(5:19) "value.foo, 'foo');\n" --> (3:19) "{ "
-(3:16) "foo };\n" --> (3:21) "foo: \"foo\" "
-(5:23) "e." --> (3:32) "}."
-(5:25) "foo, " --> (3:34) "foo, "
-(5:30) "'foo'" --> (3:39) "\"foo\""
-(5:35) ");\n" --> (3:44) ");\n"
+(5:0) "assert." --> (2:0) "assert."
+(5:7) "strictEqual(" --> (2:7) "strictEqual("
+(5:19) "value.foo, 'foo');\n" --> (2:19) "{ "
+(3:16) "foo };\n" --> (2:21) "foo: \"foo\" "
+(5:23) "e." --> (2:32) "}."
+(5:25) "foo, " --> (2:34) "foo, "
+(5:30) "'foo'" --> (2:39) "\"foo\""
+(5:35) ");\n" --> (2:44) ");\n"
 ```

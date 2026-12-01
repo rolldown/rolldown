@@ -8,19 +8,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_facade, t as getPref } from "./pref.js";
-
 // first.js
 function init_first() {
 	return (init_first = __esmMin((() => {
 		(globalThis.__events ??= []).push("first");
 	})))();
 }
-
 // node_modules/pref-pkg/index.js
 function tag(value) {
 	return `tag:${value}`;
 }
-
 // main.js
 function boot() {
 	return tag(getPref());
@@ -37,7 +34,6 @@ function init_main() {
 		globalThis.__ready = initApplication();
 	})))();
 }
-
 init_main();
 
 ```
@@ -46,7 +42,6 @@ init_main();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // node_modules/pref-pkg/manager.js
 function makePref() {
 	return () => "PREF_OK";
@@ -56,7 +51,6 @@ function init_manager() {
 		(globalThis.__events ??= []).push("manager");
 	})))();
 }
-
 // node_modules/pref-pkg/facade.js
 var getPref;
 function init_facade() {
@@ -65,7 +59,6 @@ function init_facade() {
 		getPref = makePref();
 	})))();
 }
-
 export { init_facade as n, getPref as t };
 
 ```
@@ -87,15 +80,12 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_facade, t as getPref } from "./pref.js";
-
 // first.js
 (globalThis.__events ??= []).push("first");
-
 // node_modules/pref-pkg/index.js
 function tag(value) {
 	return `tag:${value}`;
 }
-
 // main.js
 function boot() {
 	return tag(getPref());
@@ -111,7 +101,6 @@ function init_main() {
 		globalThis.__ready = initApplication();
 	})))();
 }
-
 init_main();
 
 ```
@@ -120,7 +109,6 @@ init_main();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // node_modules/pref-pkg/manager.js
 function makePref() {
 	return () => "PREF_OK";
@@ -130,7 +118,6 @@ function init_manager() {
 		(globalThis.__events ??= []).push("manager");
 	})))();
 }
-
 // node_modules/pref-pkg/facade.js
 var getPref;
 function init_facade() {
@@ -139,7 +126,6 @@ function init_facade() {
 		getPref = makePref();
 	})))();
 }
-
 export { init_facade as n, getPref as t };
 
 ```

@@ -104,7 +104,6 @@ export { __share_require as i, __share as n, __share_export as r, __esmMin as t 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as s1, t as init_s1 } from "./s1.js";
-
 // a.js
 var helper;
 function init_a() {
@@ -115,7 +114,6 @@ function init_a() {
 		globalThis.events.push("A " + helper + " " + s1);
 	})))();
 }
-
 init_a();
 
 ```
@@ -125,7 +123,6 @@ init_a();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as s1, t as init_s1 } from "./s1.js";
-
 // b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
@@ -133,7 +130,6 @@ function init_b() {
 		globalThis.events.push("B " + s1);
 	})))();
 }
-
 init_b();
 
 ```
@@ -150,7 +146,6 @@ init_c();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // c.js
 var helper;
 function init_c() {
@@ -159,7 +154,6 @@ function init_c() {
 		globalThis.events.push("C body");
 	})))();
 }
-
 export { init_c as n, helper as t };
 
 ```
@@ -177,7 +171,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_c, t as helper } from "./c2.js";
-
 // s1.js
 var s1;
 function init_s1() {
@@ -186,7 +179,6 @@ function init_s1() {
 		s1 = helper + "!";
 	})))();
 }
-
 export { s1 as n, init_s1 as t };
 
 ```

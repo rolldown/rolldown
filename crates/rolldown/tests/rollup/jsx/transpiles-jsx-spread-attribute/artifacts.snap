@@ -8,14 +8,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // dep1.js
 console.log({ value1: true });
-
 // dep2.js
 const obj$1 = { value2: true };
 console.log(obj$1);
-
 // dep3.js
 console.log({ value3: true });
-
 // main.js
 const Foo = () => {};
 const result1 = /* @__PURE__ */ React.createElement(Foo, obj$1);
@@ -29,7 +26,6 @@ const result3 = /* @__PURE__ */ React.createElement(Foo, {
 	...obj$1,
 	...obj$1
 });
-
 export { result1, result2, result3 };
 
 ```

@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // m.js
 var m_exports = /* @__PURE__ */ __exportAll({
@@ -27,7 +26,6 @@ var init_m = __esmMin((() => {
 		for (k in { z: 1 });
 	}
 }));
-
 // main.js
 const m = await Promise.resolve().then(() => (init_m(), m_exports));
 assert.deepStrictEqual([

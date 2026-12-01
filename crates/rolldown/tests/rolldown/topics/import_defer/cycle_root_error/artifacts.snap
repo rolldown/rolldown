@@ -17,14 +17,12 @@ function read(access) {
 		return error instanceof TypeError ? "TypeError" : `${error.constructor.name}: ${error.message}`;
 	}
 }
-
 // b.js
 function init_b() {
 	return (init_b = __esmState((() => {
 		init_a(init_b);
 	}), () => [init_a]))(arguments[0]);
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmState((() => {
@@ -32,11 +30,9 @@ function init_a() {
 		throw new Error("A failed");
 	}), () => [init_b]))(arguments[0]);
 }
-
 // main.js
 log.push("a: " + read(() => (__esmDefer(init_a), 1)));
 log.push("b: " + read(() => (__esmDefer(init_b), 2)));
-
 export { log };
 
 ```

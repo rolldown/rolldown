@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // x.js
 function init_x() {
 	return (init_x = __esmState((() => {
@@ -22,7 +21,6 @@ function init_x() {
 		log.push("x");
 	}), () => [init_log]))(arguments[0]);
 }
-
 // y.js
 var obj;
 function init_y() {
@@ -32,7 +30,6 @@ function init_y() {
 		obj = { inner: "inner" };
 	}), () => [init_log]))(arguments[0]);
 }
-
 // main.js
 init_log();
 const before = [...log];
@@ -47,7 +44,6 @@ const plainThen = void 0;
 const afterPlainThen = [...log];
 const inner = (__esmDefer(init_y), obj.inner);
 const afterInner = [...log];
-
 export { afterInner, afterPlainThen, afterRead, afterThen, before, fooIn, inner, plainThen, thenIn, thenValue, value };
 
 ```

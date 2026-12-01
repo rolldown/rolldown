@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import "./g.js";
-
 // p.js
 (globalThis.log ??= []).push("p");
 
@@ -17,10 +16,8 @@ import "./g.js";
 
 ```js
 import "./e.js";
-
 // s.js
 (globalThis.log ??= []).push("s");
-
 // e.js
 (globalThis.log ??= []).push("e");
 
@@ -32,7 +29,6 @@ import "./e.js";
 import assert from "node:assert";
 import "./g.js";
 import "./e.js";
-
 // main.js
 assert.deepStrictEqual(globalThis.log, [
 	"p",

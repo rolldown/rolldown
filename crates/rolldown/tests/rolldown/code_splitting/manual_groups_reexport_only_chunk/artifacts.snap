@@ -8,11 +8,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // c.js
 const C = "ccccc";
-
 // a.js
 const A = "aaaaa";
 console.log(C);
-
 export { C as n, A as t };
 
 ```
@@ -22,7 +20,6 @@ export { C as n, A as t };
 ```js
 // b.js
 const B = "bbbbb";
-
 export { B as t };
 
 ```
@@ -32,7 +29,6 @@ export { B as t };
 ```js
 import { n as C, t as A } from "./bundle-a.js";
 import { t as B } from "./bundle-b.js";
-
 // index-1.ts
 console.log(B);
 console.log(A);
@@ -44,7 +40,6 @@ console.log(C);
 
 ```js
 import { n as C, t as A } from "./bundle-a.js";
-
 // index.ts
 console.log(A);
 console.log(C, 111);

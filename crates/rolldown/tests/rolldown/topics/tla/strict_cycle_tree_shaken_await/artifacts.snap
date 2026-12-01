@@ -14,7 +14,6 @@ function init_b() {
 		(globalThis.tlaOrder ??= []).push("b");
 	})))();
 }
-
 // c.js
 function init_c() {
 	return (init_c = __esmMin((async () => {
@@ -22,7 +21,6 @@ function init_c() {
 		(globalThis.tlaOrder ??= []).push("c");
 	})))();
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmMin((async () => {
@@ -31,7 +29,6 @@ function init_a() {
 		(globalThis.tlaOrder ??= []).push("a");
 	})))();
 }
-
 await init_a();
 
 ```

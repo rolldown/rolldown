@@ -7,10 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { marker } from "../_/ext.mjs";
-
 // entry/main.js
 const value = marker;
-
 export { value };
 
 ```

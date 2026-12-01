@@ -9,7 +9,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // a.init.js
 globalThis.__initLog.push("a.init source");
 const tag = "source";
-
 export { tag };
 
 ```
@@ -27,7 +26,6 @@ function init_a() {
 		a = "a";
 	})))();
 }
-
 export { a, init_a as n, a_exports as t };
 
 ```
@@ -46,11 +44,9 @@ init_a();
 import "./a.js";
 import "./a2.init.js";
 import "./y.js";
-
 // b.js
 globalThis.__initLog.push("b");
 const v = "b";
-
 export { v };
 
 ```
@@ -72,7 +68,6 @@ const access = async () => {
 		a.a
 	].join(",");
 };
-
 export { access };
 
 ```
@@ -81,10 +76,8 @@ export { access };
 
 ```js
 import { n as init_a } from "./a.js";
-
 // r.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```

@@ -12,7 +12,6 @@ var require_dynamic = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1e3;
 	globalThis.a = 1e3;
 }));
-
 export default require_dynamic();
 export { require_dynamic as t };
 
@@ -23,15 +22,12 @@ export { require_dynamic as t };
 ```js
 import { strictEqual } from "node:assert";
 import { t as require_dynamic } from "./dynamic.js";
-
 // sideeffects.js
 require_dynamic();
 globalThis.a = 2;
-
 // main.js
 const a = globalThis.a;
 strictEqual(a, 2);
-
 export { a };
 
 ```

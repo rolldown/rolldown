@@ -11,11 +11,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 var second_exports = /* @__PURE__ */ __exportAll({}, 2);
 import * as import_external from "external";
 __reExport(second_exports, import_external);
-
 // first.js
 var first_exports = /* @__PURE__ */ __exportAll({}, 2);
 __reExport(first_exports, second_exports);
-
 var foo = first_exports.foo;
 export { foo };
 

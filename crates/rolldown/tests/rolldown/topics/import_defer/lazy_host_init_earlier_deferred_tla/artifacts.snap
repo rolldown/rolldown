@@ -45,7 +45,6 @@ globalThis.__initLog.push("a");
 import "./wait.js";
 import "./a.js";
 import "./y.js";
-
 // b.js
 globalThis.__initLog.push("b");
 
@@ -56,10 +55,8 @@ globalThis.__initLog.push("b");
 ```js
 import "./b.js";
 import "./a.js";
-
 // main.js
 const read = () => "a";
-
 export { read };
 
 ```

@@ -10,7 +10,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // entry.ts
 let Foo = class Foo {};
 Foo = __decorate([decoratorMustComeAfterName], Foo);
-
 export { Foo };
 
 ```

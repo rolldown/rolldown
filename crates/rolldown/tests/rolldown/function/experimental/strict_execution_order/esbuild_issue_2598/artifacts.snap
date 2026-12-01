@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as foo } from "./main.js";
-
 // lazy-chunk.js
 foo();
 
@@ -18,16 +17,13 @@ foo();
 ```js
 // polyfill.js
 Object.somePolyfilledFunction = () => {};
-
 // user-lib.js
 Object.somePolyfilledFunction();
 async function foo() {
 	return import("./lazy-chunk.js");
 }
-
 // main.js
 foo();
-
 export { foo as t };
 
 ```
@@ -41,7 +37,6 @@ export { foo as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as foo, r as init_user_lib } from "./main2.js";
-
 // lazy-chunk.js
 function init_lazy_chunk() {
 	return (init_lazy_chunk = __esmMin((() => {
@@ -49,7 +44,6 @@ function init_lazy_chunk() {
 		foo();
 	})))();
 }
-
 init_lazy_chunk();
 
 ```
@@ -66,14 +60,12 @@ init_main();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // polyfill.js
 function init_polyfill() {
 	return (init_polyfill = __esmMin((() => {
 		Object.somePolyfilledFunction = () => {};
 	})))();
 }
-
 // user-lib.js
 async function foo() {
 	return import("./lazy-chunk.js");
@@ -83,7 +75,6 @@ function init_user_lib() {
 		Object.somePolyfilledFunction();
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -92,7 +83,6 @@ function init_main() {
 		foo();
 	})))();
 }
-
 export { init_polyfill as i, foo as n, init_user_lib as r, init_main as t };
 
 ```
@@ -114,7 +104,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as foo, r as init_user_lib } from "./main2.js";
-
 // lazy-chunk.js
 function init_lazy_chunk() {
 	return (init_lazy_chunk = __esmMin((() => {
@@ -122,7 +111,6 @@ function init_lazy_chunk() {
 		foo();
 	})))();
 }
-
 init_lazy_chunk();
 
 ```
@@ -139,14 +127,12 @@ init_main();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // polyfill.js
 function init_polyfill() {
 	return (init_polyfill = __esmMin((() => {
 		Object.somePolyfilledFunction = () => {};
 	})))();
 }
-
 // user-lib.js
 async function foo() {
 	return import("./lazy-chunk.js");
@@ -156,7 +142,6 @@ function init_user_lib() {
 		Object.somePolyfilledFunction();
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -165,7 +150,6 @@ function init_main() {
 		foo();
 	})))();
 }
-
 export { init_polyfill as i, foo as n, init_user_lib as r, init_main as t };
 
 ```

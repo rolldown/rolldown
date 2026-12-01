@@ -8,17 +8,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // dep1.js
 console.log("element 1");
-
 // dep2.js
 console.log("element 2");
-
 // dep3.js
 console.log("element 3");
-
 // main.js
 const Foo = () => {};
 const result = <Foo>{"testelement 2"}</Foo>;
-
 export { result };
 
 ```

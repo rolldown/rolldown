@@ -10,7 +10,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 async function complete() {
 	return (await import("./daemon.js").then((n) => n.t)).start();
 }
-
 export { complete };
 
 ```
@@ -26,10 +25,8 @@ function start() {
 function stop() {
 	return "stop";
 }
-
 // daemon.js
 var daemon_exports = /* @__PURE__ */ __exportAll({ start: () => start });
-
 export { __commonJSMin as i, start as n, stop as r, daemon_exports as t };
 
 ```
@@ -38,7 +35,6 @@ export { __commonJSMin as i, start as n, stop as r, daemon_exports as t };
 
 ```js
 import { i as __commonJSMin, n as start, r as stop } from "./daemon.js";
-
 // gateway.js
 var import_cjs_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.helper = function() {
@@ -48,12 +44,10 @@ var import_cjs_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
 function gateway() {
 	return start() + stop();
 }
-
 // entry.js
 function main() {
 	return (0, import_cjs_dep.helper)() + gateway();
 }
-
 export { main };
 
 ```

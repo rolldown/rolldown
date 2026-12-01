@@ -16,7 +16,6 @@ export { __deferNs, __esmDefer, __esmState, __exportAll };
 ```js
 import { __esmState } from "./_virtual/_rolldown/runtime.js";
 import { init_log, log } from "./log.js";
-
 // d.js
 function init_d() {
 	return (init_d = __esmState((() => {
@@ -24,7 +23,6 @@ function init_d() {
 		log.push("d");
 	}), () => [init_log]))(arguments[0]);
 }
-
 export { init_d };
 
 ```
@@ -34,7 +32,6 @@ export { init_d };
 ```js
 import { __deferNs, __esmDefer, __esmState, __exportAll } from "./_virtual/_rolldown/runtime.js";
 import { init_log, log } from "./log.js";
-
 // e.js
 var e_exports = /* @__PURE__ */ __exportAll({ value: () => "e" });
 var e_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_e), e_exports), e_exports);
@@ -46,7 +43,6 @@ function init_e() {
 		value = "e";
 	}), () => [init_log]))(arguments[0]);
 }
-
 export { e_deferred, e_exports, init_e, value };
 
 ```
@@ -55,7 +51,6 @@ export { e_deferred, e_exports, init_e, value };
 
 ```js
 import { __esmState } from "./_virtual/_rolldown/runtime.js";
-
 // log.js
 var log;
 function init_log() {
@@ -63,7 +58,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 export { init_log, log };
 
 ```
@@ -74,14 +68,12 @@ export { init_log, log };
 import { __esmDefer } from "./_virtual/_rolldown/runtime.js";
 import { init_log, log } from "./log.js";
 import { init_d } from "./d.js";
-
 // main.js
 init_log();
 log.push("main");
 const e = await (async (n) => (n = await import("./e.js"), n.e_deferred))();
 log.push("after import.defer");
 const values = [(__esmDefer(init_d), "d"), e.value];
-
 export { log, values };
 
 ```

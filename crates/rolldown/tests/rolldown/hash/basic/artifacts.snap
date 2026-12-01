@@ -3,12 +3,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
-## main-Vs9S1OuG.js
+## main-BIwzFnSG.js
 
 ```js
 // main.js
 const foo = "bar";
-
 export { foo };
 
 ```

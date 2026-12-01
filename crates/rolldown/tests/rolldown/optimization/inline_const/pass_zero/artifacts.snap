@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as flag } from "./shared.js";
-
 // pagea.js
 console.log("page-a", flag);
 
@@ -17,7 +16,6 @@ console.log("page-a", flag);
 
 ```js
 import { t as flag } from "./shared.js";
-
 // pageb.js
 console.log("page-b", flag);
 
@@ -28,7 +26,6 @@ console.log("page-b", flag);
 ```js
 // shared.js
 const flag = false;
-
 export { flag as t };
 
 ```

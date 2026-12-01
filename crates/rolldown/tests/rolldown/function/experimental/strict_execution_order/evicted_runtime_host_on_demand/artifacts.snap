@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as __exportAll } from "./rolldown-runtime.js";
-
 // a.js
 console.log("A", Object.keys(/* @__PURE__ */ __exportAll({ c: () => 1 })).join());
 
@@ -20,7 +19,6 @@ import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as p, t as init_b } from "./group-b.js";
 import "./a.js";
 import { n as init_q } from "./z2.js";
-
 // e0.js
 function init_e0() {
 	return (init_e0 = __esmMin((() => {
@@ -29,7 +27,6 @@ function init_e0() {
 		console.log("E0", Object.keys(p).join());
 	})))();
 }
-
 init_e0();
 
 ```
@@ -38,7 +35,6 @@ init_e0();
 
 ```js
 import "./a.js";
-
 // e1.js
 console.log("E1");
 
@@ -48,17 +44,14 @@ console.log("E1");
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // p.js
 const p = {};
-
 // b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
 		console.log("B");
 	})))();
 }
-
 export { p as n, init_b as t };
 
 ```
@@ -85,7 +78,6 @@ var __exportAll = (all, flags) => {
 	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
 	return flags & 2 ? target : Object.preventExtensions(target);
 };
-
 export { __exportAll as n, __esmMin as t };
 
 ```
@@ -102,21 +94,18 @@ init_z();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // q.js
 function init_q() {
 	return (init_q = __esmMin((() => {
 		console.log("Q");
 	})))();
 }
-
 // z.js
 function init_z() {
 	return (init_z = __esmMin((() => {
 		console.log("Z");
 	})))();
 }
-
 export { init_q as n, init_z as t };
 
 ```

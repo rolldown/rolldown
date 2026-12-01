@@ -13,7 +13,6 @@ function value() {
 function loop() {
 	return import("./z.js");
 }
-
 export { loop, value };
 
 ```
@@ -22,10 +21,8 @@ export { loop, value };
 
 ```js
 import { t as eager } from "./z2.js";
-
 // entry.mjs
 console.log(eager(), (await (await import("./z.js")).load()).value());
-
 export {};
 
 ```
@@ -47,7 +44,6 @@ function eager() {
 function load() {
 	return import("./a.js");
 }
-
 export { load as n, eager as t };
 
 ```

@@ -140,10 +140,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // foo.json with { type: "json" }
 var foo_default$1 = {};
-
 // foo.copy with { type: "json" }
 var foo_default = {};
-
 export { foo_default$1 as n, foo_default as t };
 
 ```
@@ -152,10 +150,8 @@ export { foo_default$1 as n, foo_default as t };
 
 ```js
 import { n as foo_default, t as foo_default$1 } from "./foo.js";
-
 // js-entry.js
 use(foo_default, foo_default$1, foo_default, void 0);
-
 export { foo_default as default };
 
 ```
@@ -164,10 +160,8 @@ export { foo_default as default };
 
 ```js
 import { n as foo_default, t as foo_default$1 } from "./foo.js";
-
 // ts-entry.ts
 use(foo_default, foo_default$1, foo_default, void 0);
-
 export { foo_default as default };
 
 ```

@@ -7,7 +7,6 @@ var _rolldown_dynamic_import_helper_default = (glob, path, segments) => {
 		(typeof queueMicrotask === "function" ? queueMicrotask : setTimeout)(reject.bind(null, /* @__PURE__ */ new Error("Unknown variable dynamic import: " + path + (path.split("/").length !== segments ? ". Note that variables only represent file names one level deep." : ""))));
 	});
 };
-
 // main.js
 function multiByteAfterLineBreak(name) {
 	return _rolldown_dynamic_import_helper_default(import.meta.glob("./dir/\né*.js"), `./dir/
@@ -17,5 +16,4 @@ function asciiAfterLineBreak(name) {
 	return _rolldown_dynamic_import_helper_default(import.meta.glob("./dir/\nx/*.js"), `./dir/
 x/${name}.js`, 4);
 }
-
 export { asciiAfterLineBreak, multiByteAfterLineBreak };

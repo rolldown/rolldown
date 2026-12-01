@@ -27,7 +27,6 @@ var entry_default = [
 	/* @__PURE__ */ React.createElement("KEEP:THIS_", null),
 	/* @__PURE__ */ React.createElement("foo", { "KEEP:THIS_": true })
 ];
-
 export { entry_default as default };
 
 ```

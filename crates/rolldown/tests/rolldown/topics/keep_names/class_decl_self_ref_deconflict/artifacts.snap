@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // a.js
 var Foo$1 = class Foo$1 {
@@ -16,7 +15,6 @@ var Foo$1 = class Foo$1 {
 	}
 	static self = Foo$1;
 };
-
 // main.js
 var Foo = class Foo {
 	static self = Foo;

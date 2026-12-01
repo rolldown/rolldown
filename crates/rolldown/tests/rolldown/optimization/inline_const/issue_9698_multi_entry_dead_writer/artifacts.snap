@@ -18,7 +18,6 @@ console.log(false);
 function mount(...args) {
 	throw new Error("server");
 }
-
 export { mount };
 
 ```

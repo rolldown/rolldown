@@ -7,13 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as a } from "./entry.js";
-
 // w.js
 const q = "value-q";
-
 // y.js
 (globalThis.entryLog ??= []).push(`y:${a}`);
-
 // d.js
 (globalThis.entryLog ??= []).push(`d:${q}`);
 
@@ -24,11 +21,9 @@ const q = "value-q";
 ```js
 // x.js
 const a = "value-a";
-
 // entry.js
 (globalThis.entryLog ??= []).push(`entry:${a}`);
 globalThis.loadD = () => import("./d.js");
-
 export { a as t };
 
 ```

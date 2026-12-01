@@ -7,11 +7,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as q } from "./w.js";
-
 // d.js
 globalThis.entryLog.push(`d runs ${q()}`);
 const d = 1;
-
 export { d };
 
 ```
@@ -20,7 +18,6 @@ export { d };
 
 ```js
 export { t as q } from "./w.js";
-
 // main.js
 (globalThis.entryLog ??= []).push("entry runs");
 globalThis.loadD = () => import("./d.js");
@@ -34,7 +31,6 @@ globalThis.loadD = () => import("./d.js");
 function q() {
 	return "q";
 }
-
 export { q as t };
 
 ```
@@ -50,11 +46,9 @@ export { q as t };
 function q() {
 	return "q";
 }
-
 // d.js
 globalThis.entryLog.push(`d runs ${q()}`);
 const d = 1;
-
 export { d };
 
 ```
@@ -76,11 +70,9 @@ globalThis.loadD = () => import("./d.js");
 
 ```js
 import { q } from "./main.js";
-
 // d.js
 globalThis.entryLog.push(`d runs ${q()}`);
 const d = 1;
-
 export { d };
 
 ```
@@ -92,11 +84,9 @@ export { d };
 function q() {
 	return "q";
 }
-
 // main.js
 (globalThis.entryLog ??= []).push("entry runs");
 globalThis.loadD = () => import("./d.js");
-
 export { q };
 
 ```
@@ -109,11 +99,9 @@ export { q };
 
 ```js
 import { t as q } from "./w.js";
-
 // d.js
 globalThis.entryLog.push(`d runs ${q()}`);
 const d = 1;
-
 export { d };
 
 ```
@@ -122,7 +110,6 @@ export { d };
 
 ```js
 export { t as q } from "./w.js";
-
 // main.js
 (globalThis.entryLog ??= []).push("entry runs");
 globalThis.loadD = () => import("./d.js");
@@ -136,7 +123,6 @@ globalThis.loadD = () => import("./d.js");
 function q() {
 	return "q";
 }
-
 export { q as t };
 
 ```

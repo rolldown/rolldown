@@ -14,13 +14,11 @@ function init_a() {
 		a = { value: 1 };
 	})))();
 }
-
 // empty.js
 function f() {}
 function init_empty() {
 	return (init_empty = __esmState((() => {}), () => [init_route]))(arguments[0]);
 }
-
 // barrel.js
 function init_barrel() {
 	return (init_barrel = __esmState((() => {
@@ -28,7 +26,6 @@ function init_barrel() {
 		init_empty(init_barrel);
 	}), () => [init_empty]))(arguments[0]);
 }
-
 // route.js
 function read() {
 	return result;
@@ -44,12 +41,10 @@ function init_route() {
 		}
 	}), () => [init_barrel, init_empty]))(arguments[0]);
 }
-
 // main.js
 function run() {
 	return (__esmDefer(init_route), read)();
 }
-
 export { run };
 
 ```

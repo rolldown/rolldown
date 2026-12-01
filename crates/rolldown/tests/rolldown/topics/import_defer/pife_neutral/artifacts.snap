@@ -15,7 +15,6 @@ function init_lazy() {
 		value$1 = "lazy";
 	})))();
 }
-
 // required.js
 var required_exports = /* @__PURE__ */ __exportAll({ value: () => value });
 var value;
@@ -23,12 +22,10 @@ var init_required = __esmMin(() => {
 	globalThis.events.push("required");
 	value = "required";
 });
-
 // main.js
 function run() {
 	return [(init_lazy(true), value$1), (init_required(), __requireESM(required_exports)).value];
 }
-
 export { run };
 
 ```
@@ -49,7 +46,6 @@ function init_lazy() {
 		value$1 = "lazy";
 	}))();
 }
-
 // required.js
 var required_exports = /* @__PURE__ */ __exportAll({ value: () => value });
 var value;
@@ -57,12 +53,10 @@ var init_required = __esmMin(() => {
 	globalThis.events.push("required");
 	value = "required";
 });
-
 // main.js
 function run() {
 	return [(init_lazy(true), value$1), (init_required(), __requireESM(required_exports)).value];
 }
-
 export { run };
 
 ```

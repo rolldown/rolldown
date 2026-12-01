@@ -15,7 +15,6 @@ init_main();
 
 ```js
 import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
-
 // a.js
 var a;
 function init_a() {
@@ -23,7 +22,6 @@ function init_a() {
 		a = typeof import.meta.url;
 	})))();
 }
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ d: () => "d" });
 function init_d() {
@@ -31,7 +29,6 @@ function init_d() {
 		globalThis.events.push("d");
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -41,7 +38,6 @@ function init_main() {
 		globalThis.loadQ = () => import("./q.js");
 	})))();
 }
-
 export { init_a as a, a as i, d_exports as n, init_d as r, init_main as t };
 
 ```
@@ -51,7 +47,6 @@ export { init_a as a, a as i, d_exports as n, init_d as r, init_main as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { a as init_a, i as a } from "./main2.js";
-
 // q.js
 var q;
 function init_q() {
@@ -61,7 +56,6 @@ function init_q() {
 		globalThis.loadD = () => import("./main2.js").then((n) => (n.r(), n.n));
 	})))();
 }
-
 init_q();
 export { q };
 

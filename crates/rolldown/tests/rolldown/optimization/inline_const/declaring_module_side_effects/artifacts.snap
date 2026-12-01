@@ -7,13 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // ui/button.css.js
 globalThis.styleLoaded = true;
-
 // ui/theme.js
 globalThis.themeApplied = true;
-
 // main.js
 assert.strictEqual("md", "md");
 assert.strictEqual(1, 1);

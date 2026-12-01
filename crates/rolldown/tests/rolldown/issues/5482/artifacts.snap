@@ -24,7 +24,6 @@ var main_default = "foobar";
 /*!
 * INDEX.TS (BELOW EXPORT)
 */
-
 export { main_default as default };
 
 ```

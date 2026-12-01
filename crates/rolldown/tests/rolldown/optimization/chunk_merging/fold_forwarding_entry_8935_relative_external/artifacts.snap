@@ -21,15 +21,12 @@ export { t as foo } from "../shared/fold_forwarding_entry_8935_relative_external
 
 ```js
 import value from "./sidecar.mjs";
-
 // is-odd.mjs
 function isOdd(value) {
 	return value % 2 !== 0;
 }
-
 // index.mjs
 const foo = isOdd(value);
-
 export { foo as t };
 
 ```

@@ -167,7 +167,6 @@ export { __share_require as i, __share as n, __share_export as r, __esmMin as t 
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_s3, t as base } from "./s3.js";
 import { i as tagged, n as init_s1, r as one, t as C } from "./s1.js";
-
 // a.js
 function init_a() {
 	return (init_a = __esmMin((() => {
@@ -176,7 +175,6 @@ function init_a() {
 		globalThis.events.push("A " + one + " " + tagged + " " + new C().k + " " + base.n);
 	})))();
 }
-
 init_a();
 
 ```
@@ -187,7 +185,6 @@ init_a();
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_s3, r as tag } from "./s3.js";
 import { i as tagged, n as init_s1, r as one, t as C } from "./s1.js";
-
 // b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
@@ -196,7 +193,6 @@ function init_b() {
 		globalThis.events.push("B " + one + " " + tag`b${one}` + " " + tagged + " " + new C().k);
 	})))();
 }
-
 init_b();
 
 ```
@@ -206,7 +202,6 @@ init_b();
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_s3, r as tag, t as base } from "./s3.js";
-
 // c.js
 function init_c() {
 	return (init_c = __esmMin((() => {
@@ -214,7 +209,6 @@ function init_c() {
 		globalThis.events.push("C " + base.n + " " + tag`c`);
 	})))();
 }
-
 init_c();
 
 ```
@@ -232,7 +226,6 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_s3, r as tag, t as base } from "./s3.js";
-
 // s1.js
 var one, tagged, C;
 function init_s1() {
@@ -248,7 +241,6 @@ function init_s1() {
 		};
 	})))();
 }
-
 export { tagged as i, init_s1 as n, one as r, C as t };
 
 ```
@@ -257,7 +249,6 @@ export { tagged as i, init_s1 as n, one as r, C as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // s3.js
 function tag(strings, ...values) {
 	return (this === void 0 ? "U" : "B") + strings.join("|") + values.join(",");
@@ -269,7 +260,6 @@ function init_s3() {
 		base = { n: 3 };
 	})))();
 }
-
 export { init_s3 as n, tag as r, base as t };
 
 ```

@@ -7,10 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
-
 // dep.js
 var value;
-
 __esmMin((() => {
 	value = "dep";
 }))();
@@ -22,7 +20,6 @@ export { value };
 
 ```js
 import { r as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
-
 // main.js
 var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const Promise$1 = { tag: "root-local" };
@@ -34,7 +31,6 @@ var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exp
 		load: () => import("./dep.js")
 	};
 })))())).default.read({ tag: "param" });
-
 export { main_default as default };
 
 ```

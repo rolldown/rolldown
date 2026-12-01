@@ -23,17 +23,14 @@ import("./three-mesh-bvh.js").then((n) => n.n).then((res) => {
 // three-mesh-bvh/extra.js
 var extra_exports = /* @__PURE__ */ __exportAll({ extra: () => extra });
 const extra = "extra";
-
 // three-mesh-bvh/core/MeshBVH.js
 var MeshBVH = class {
 	constructor() {
 		this.name = "MeshBVH";
 	}
 };
-
 // three-mesh-bvh/index.js
 var three_mesh_bvh_exports = /* @__PURE__ */ __exportAll({ MeshBVH: () => MeshBVH });
-
 export { extra_exports as n, three_mesh_bvh_exports as t };
 
 ```

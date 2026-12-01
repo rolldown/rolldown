@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // lib.js
 const value = await Promise.resolve("tla") + "+lib";
-
 export { value };
 
 ```
@@ -28,7 +27,6 @@ function init_tla() {
 		value$1 = await Promise.resolve("tla");
 	})))();
 }
-
 // lib.js
 var value;
 function init_lib() {
@@ -37,14 +35,12 @@ function init_lib() {
 		value = value$1 + "+lib";
 	})))();
 }
-
 // main.js
 function init_main() {
 	return (init_main = __esmMin((async () => {
 		await init_lib();
 	})))();
 }
-
 await init_main();
 export { value };
 
@@ -59,7 +55,6 @@ export { value };
 ```js
 // lib.js
 const value = await Promise.resolve("tla") + "+lib";
-
 export { value };
 
 ```

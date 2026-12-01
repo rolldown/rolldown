@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // main.js
 (class Example {
 	static {
@@ -29,7 +28,6 @@ import assert from "node:assert";
 
 ```js
 import assert from "node:assert";
-
 // main.js
 (class Example {
 	static {

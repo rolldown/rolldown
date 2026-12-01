@@ -23,7 +23,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ x: () => 1 });
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -35,11 +34,9 @@ function init_d() {
 		x = 1;
 	}), () => [init_log]))(arguments[0]);
 }
-
 // c.js
 const value = await (async () => d_deferred)();
 init_log();
-
 export { log as a, init_log as i, init_d as n, value as o, x as r, d_deferred as t };
 
 ```
@@ -57,14 +54,12 @@ export { x };
 
 ```js
 import { a as log, i as init_log, o as value, t as d_deferred } from "./all.js";
-
 // main.js
 init_log();
 const same = value === d_deferred;
 const tag = Object.prototype.toString.call(value);
 const before = [...log];
 const x = value.x;
-
 export { before, log, same, tag, x };
 
 ```

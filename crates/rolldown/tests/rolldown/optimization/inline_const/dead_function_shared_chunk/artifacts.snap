@@ -55,18 +55,13 @@ export { b };
 ### a.js
 
 ```js
-function e(e){throw Error(`https://example.com/oops`)}
-function t(){return`production`}
-function n(t){return t||e({name:`a`}),t}
-export{n as a,t as forms};
+function e(e){throw Error(`https://example.com/oops`)}function t(){return`production`}function n(t){return t||e({name:`a`}),t}export{n as a,t as forms};
 ```
 
 ### b.js
 
 ```js
-function e(e){console.warn(`https://example.com/careful`)}
-function t(t){return t||e({name:`b`}),t}
-export{t as b};
+function e(e){console.warn(`https://example.com/careful`)}function t(t){return t||e({name:`b`}),t}export{t as b};
 ```
 
 # Variant: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 1 })]

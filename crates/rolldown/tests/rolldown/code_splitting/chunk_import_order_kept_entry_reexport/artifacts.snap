@@ -8,12 +8,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { n as value } from "./lib.js";
 import "./init.js";
-
 // early.js
 function first() {
 	return value;
 }
-
 export { first };
 
 ```
@@ -38,10 +36,8 @@ globalThis.rolldownReproValue = {};
 ```js
 import "./init.js";
 import { n as value, t as dummy } from "./lib.js";
-
 // later.js
 const result = [value, dummy()];
-
 export { result };
 
 ```
@@ -51,12 +47,10 @@ export { result };
 ```js
 // lib/read.js
 const value = typeof rolldownReproValue === "object" ? "ready" : "unset";
-
 // lib/index.js
 function dummy() {
 	return "dummy";
 }
-
 export { value as n, dummy as t };
 
 ```

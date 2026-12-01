@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { i as __esmFail, n as __esmDepDone, o as __esmState, r as __esmEnd } from "./rolldown-runtime.js";
-
 // log.js
 var log;
 function init_log() {
@@ -15,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // t.js
 function init_t() {
 	return (init_t = __esmState((async () => {
@@ -33,7 +31,6 @@ function init_t() {
 		__esmEnd(init_t);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // d.js
 var value;
 function init_d() {
@@ -49,7 +46,6 @@ function init_d() {
 		__esmEnd(init_d);
 	}), () => [init_log, init_t], 1))(arguments[0]);
 }
-
 export { log as i, value as n, init_log as r, init_d as t };
 
 ```
@@ -59,13 +55,11 @@ export { log as i, value as n, init_log as r, init_d as t };
 ```js
 import { a as __esmGather, t as __esmDefer } from "./rolldown-runtime.js";
 import { i as log, n as value$1, r as init_log, t as init_d } from "./deferred.js";
-
 // main.js
 init_log();
 __esmGather(init_d) || await __esmGather();
 log.push("main");
 const value = (__esmDefer(init_d), value$1);
-
 export { log, value };
 
 ```

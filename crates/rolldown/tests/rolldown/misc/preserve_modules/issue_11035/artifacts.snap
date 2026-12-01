@@ -7,10 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { AnnotationQuery as AnnotationQuery$1 } from "ext-schema";
-
 // annotations.js
 var AnnotationQuery = class extends AnnotationQuery$1 {};
-
 export { AnnotationQuery };
 
 ```

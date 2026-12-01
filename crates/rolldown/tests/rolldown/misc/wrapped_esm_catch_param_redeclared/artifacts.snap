@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // m.js
 var m_exports = /* @__PURE__ */ __exportAll({
@@ -40,7 +39,6 @@ var init_m = __esmMin((() => {
 		}
 	}
 }));
-
 // main.js
 const e = "main";
 const f = "main";

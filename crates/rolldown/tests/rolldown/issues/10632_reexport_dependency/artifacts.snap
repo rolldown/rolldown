@@ -10,10 +10,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 globalThis.value = 42;
 const ns = await import("./target.js");
 console.log(ns.x);
-
 // leaf.js
 let x = globalThis.value;
-
 export { x as t };
 
 ```

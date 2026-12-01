@@ -21,7 +21,6 @@ function init_a() {
 		globalThis.__initLog.push("a");
 	})))();
 }
-
 export { init_a as t };
 
 ```
@@ -32,10 +31,8 @@ export { init_a as t };
 import "./a.js";
 import "./a.init.js";
 import { seen } from "./y.js";
-
 // b.js
 const value = seen;
-
 export { value };
 
 ```
@@ -50,7 +47,6 @@ const access = async () => {
 	await import("./y.js");
 	return [b.value, r.read()];
 };
-
 export { access };
 
 ```
@@ -59,10 +55,8 @@ export { access };
 
 ```js
 import { t as init_a } from "./a.js";
-
 // r.js
 const read = () => (init_a(true), "a");
-
 export { read };
 
 ```
@@ -73,7 +67,6 @@ export { read };
 // y.js
 globalThis.__initLog.push("y");
 const seen = globalThis.__initLog.includes("a");
-
 export { seen };
 
 ```

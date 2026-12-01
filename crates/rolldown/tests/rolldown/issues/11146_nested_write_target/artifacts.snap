@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // dep.js
 const obj = {};
 const returned = {};
@@ -20,7 +19,6 @@ var C = class {
 	}
 };
 const inst = new C();
-
 // main.js
 function setKey(key) {
 	obj[key] = 1;

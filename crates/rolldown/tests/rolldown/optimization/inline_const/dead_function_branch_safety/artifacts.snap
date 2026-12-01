@@ -115,26 +115,19 @@ export { enable as a, object as i, live as n, mutable as o, mutableHelper as r, 
 ### a.js
 
 ```js
-import{a as e,i as t,n,o as r,r as i}from"./internal.js";
-globalThis.branchEffects.push(`import`);
-function a(){return globalThis.branchEffects.push(`test`),globalThis.branchEffects.push(`live branch`),globalThis.branchEffects.push(`nullish`),globalThis.branchEffects.push(`ternary`),r?i():n()}function o(){if(0)var e;return e}function s(e){return e?n():`shadowed`}function c(){return(t.method||!1)()}function l(){return(0,t.method)()}function u(){(()=>{throw Error(`condition`)})()}function d(e){return e?`nested`:`neither`}function f(){return globalThis.branchEffects.push(`inner`),`outer`}
-export{a,e as enable,o as hoisted,l as indirectConditional,c as indirectLogical,f as lexical,d as nested,s as shadowed,u as throwingCondition};
+import{a as e,i as t,n,o as r,r as i}from"./internal.js";globalThis.branchEffects.push(`import`);function a(){return globalThis.branchEffects.push(`test`),globalThis.branchEffects.push(`live branch`),globalThis.branchEffects.push(`nullish`),globalThis.branchEffects.push(`ternary`),r?i():n()}function o(){if(0)var e;return e}function s(e){return e?n():`shadowed`}function c(){return(t.method||!1)()}function l(){return(0,t.method)()}function u(){(()=>{throw Error(`condition`)})()}function d(e){return e?`nested`:`neither`}function f(){return globalThis.branchEffects.push(`inner`),`outer`}export{a,e as enable,o as hoisted,l as indirectConditional,c as indirectLogical,f as lexical,d as nested,s as shadowed,u as throwingCondition};
 ```
 
 ### b.js
 
 ```js
-import{n as e}from"./internal.js";
-function t(){return e()}
-export{t as b};
+import{n as e}from"./internal.js";function t(){return e()}export{t as b};
 ```
 
 ### internal.js
 
 ```js
-let e=!1;function t(){e=!0}
-function n(){throw Error(`dead helper retained`)}function r(){return`live`}function i(){return`mutable`}const a={method(){return this}};
-export{t as a,a as i,r as n,e as o,i as r,n as t};
+let e=!1;function t(){e=!0}function n(){throw Error(`dead helper retained`)}function r(){return`live`}function i(){return`mutable`}const a={method(){return this}};export{t as a,a as i,r as n,e as o,i as r,n as t};
 ```
 
 # Variant: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 1 })]

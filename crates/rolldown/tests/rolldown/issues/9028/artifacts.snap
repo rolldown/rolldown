@@ -25,7 +25,6 @@ function init_main() {
 		console.log(42);
 	})))();
 }
-
 init_main();
 
 ```

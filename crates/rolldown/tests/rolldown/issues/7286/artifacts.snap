@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // main.js
 const A = { A: "A" };
 const { [A.A]: foo } = { A: "foo" };
@@ -23,7 +22,6 @@ assert.strictEqual(foo, "foo");
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
 var A, foo;
@@ -34,7 +32,6 @@ function init_main() {
 		assert.strictEqual(foo, "foo");
 	})))();
 }
-
 init_main();
 
 ```

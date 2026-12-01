@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // main.js
 const reads = [flag];
 const errors = [];
@@ -20,7 +19,6 @@ var flag = true;
 var run = () => {};
 assert.deepStrictEqual(reads, [void 0]);
 assert.deepStrictEqual(errors, ["TypeError"]);
-
 export { flag, run };
 
 ```
@@ -33,7 +31,6 @@ export { flag, run };
 
 ```js
 import assert from "node:assert";
-
 // main.js
 const reads = [flag];
 const errors = [];
@@ -46,7 +43,6 @@ var flag = true;
 var run = () => {};
 assert.deepStrictEqual(reads, [void 0]);
 assert.deepStrictEqual(errors, ["TypeError"]);
-
 export { flag, run };
 
 ```

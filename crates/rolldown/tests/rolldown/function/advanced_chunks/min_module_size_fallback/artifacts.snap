@@ -15,7 +15,6 @@ console.log(0x499602d2);
 
 ```js
 import "./bigger-than-20.js";
-
 // size-14.js
 console.log(0);
 

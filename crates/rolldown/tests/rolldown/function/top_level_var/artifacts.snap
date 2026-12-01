@@ -25,7 +25,6 @@ function second_level() {
 	console.log(secondLevelLet, secondLevelVar, secondLevelConst, new SecondLevelClass());
 }
 second_level();
-
 export { ExportedClass, exportedConst, exportedFunction, exportedLet };
 
 ```
@@ -56,7 +55,6 @@ function second_level() {
 	console.log(secondLevelLet, secondLevelVar, secondLevelConst, new SecondLevelClass());
 }
 second_level();
-
 export { ExportedClass, exportedConst, exportedFunction, exportedLet };
 
 ```

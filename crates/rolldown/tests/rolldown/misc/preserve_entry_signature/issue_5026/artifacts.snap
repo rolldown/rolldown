@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as createRouter } from "./router.js";
-
 // main.js
 await createRouter(() => import("./page.js")).isReady;
 globalThis.result.push("ready");
@@ -34,7 +33,6 @@ const createRouter = (page) => {
 	page().then(() => readyResolve());
 	return { isReady };
 };
-
 export { createRouter as t };
 
 ```

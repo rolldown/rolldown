@@ -11,7 +11,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
 }));
-
 // t.cjs
 var require_t = /* @__PURE__ */ __commonJSMin(((exports) => {
 	require_log().push("t");
@@ -24,7 +23,6 @@ var require_t = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.obj = { value: 1 };
 	exports.foo = "foo";
 }));
-
 // main.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_t, t_deferred = /* @__PURE__ */ __deferNs(() => import_t || (import_t = /* @__PURE__ */ __toESM(require_t())));
@@ -54,7 +52,6 @@ const calls = [
 	isNamespace((import_t || (import_t = /* @__PURE__ */ __toESM(require_t()))).self()),
 	isNamespace((import_t || (import_t = /* @__PURE__ */ __toESM(require_t()))).tag`x`)
 ];
-
 export { afterDelete, afterSet, calls, deleteThrows, objValue, setThrows };
 
 ```

@@ -7,11 +7,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as value, t as init_other } from "./other2.js";
-
 // main.js
 globalThis.log.push("main");
 const read = () => (init_other(true), value);
-
 export { read };
 
 ```
@@ -37,7 +35,6 @@ function init_other() {
 		value = "other";
 	})))();
 }
-
 export { value as n, init_other as t };
 
 ```
@@ -51,7 +48,6 @@ export { value as n, init_other as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as value, t as init_other } from "./other2.js";
-
 // main.js
 var read;
 function init_main() {
@@ -60,7 +56,6 @@ function init_main() {
 		read = () => (init_other(true), value);
 	})))();
 }
-
 init_main();
 export { read };
 
@@ -79,7 +74,6 @@ export { value };
 
 ```js
 import { n as __esmSync } from "./rolldown-runtime.js";
-
 // other.js
 var value;
 function init_other() {
@@ -88,7 +82,6 @@ function init_other() {
 		value = "other";
 	})))();
 }
-
 export { value as n, init_other as t };
 
 ```

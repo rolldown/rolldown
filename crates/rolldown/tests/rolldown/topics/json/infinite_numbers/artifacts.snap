@@ -7,11 +7,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert/strict";
-
 // data.json
 var pos = 1e400;
 var neg = -1e400;
-
 // main.js
 const Infinity$1 = Date.now();
 assert.equal(typeof Infinity$1, "number");

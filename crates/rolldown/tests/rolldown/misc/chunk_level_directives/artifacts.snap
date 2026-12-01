@@ -71,7 +71,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 'use entry2';
 
 import { t as a } from "./shared.js";
-
 // entry2.js
 console.log(`a: `, a);
 
@@ -83,7 +82,6 @@ console.log(`a: `, a);
 'use entry';
 
 import { t as a } from "./shared.js";
-
 // entry1.js
 console.log(`a: `, a);
 
@@ -94,7 +92,6 @@ console.log(`a: `, a);
 ```js
 // shared.js
 const a = "shared.js";
-
 export { a as t };
 
 ```

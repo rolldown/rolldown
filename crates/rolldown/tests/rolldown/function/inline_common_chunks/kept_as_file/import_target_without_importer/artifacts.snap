@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
-
 // impl.js
 function inc() {
 	return ++count;
@@ -18,7 +17,6 @@ function init_impl() {
 		count = 0;
 	})))();
 }
-
 // m.js
 var m_exports = /* @__PURE__ */ __exportAll({
 	count: () => count,
@@ -29,7 +27,6 @@ function init_m() {
 		init_impl();
 	})))();
 }
-
 export { m_exports as n, init_m as t };
 
 ```
@@ -46,14 +43,12 @@ export { __exportAll as n, __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // x.js
 function init_x() {
 	return (init_x = __esmMin((() => {
 		globalThis.events.push("X");
 	})))();
 }
-
 init_x();
 
 ```
@@ -62,14 +57,12 @@ init_x();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // y.js
 function init_y() {
 	return (init_y = __esmMin((() => {
 		globalThis.loadM = () => import("./m.js").then((n) => (n.t(), n.n));
 	})))();
 }
-
 init_y();
 
 ```

@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as init_x } from "./x.js";
-
 // j.js
 init_x();
 
@@ -17,7 +16,6 @@ init_x();
 
 ```js
 import { n as __esmDefer, t as init_x } from "./x.js";
-
 // log.js
 const log = [];
 function read(access) {
@@ -28,11 +26,9 @@ function read(access) {
 		return error instanceof TypeError ? "TypeError" : `${error.constructor.name}: ${error.message}`;
 	}
 }
-
 // main.js
 log.push("main: " + read(() => (__esmDefer(init_x), 1)));
 const done = import("./j.js").then(() => log.push("j runs"), (error) => log.push("j throws: " + error.message));
-
 export { done, log };
 
 ```
@@ -47,7 +43,6 @@ function init_x() {
 		throw new Error("X failed");
 	}), () => [init_x]))(arguments[0]);
 }
-
 export { __esmDefer as n, init_x as t };
 
 ```

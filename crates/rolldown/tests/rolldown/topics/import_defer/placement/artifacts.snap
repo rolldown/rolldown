@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // d.js
 function init_d() {
 	return (init_d = __esmState((() => {
@@ -22,18 +21,15 @@ function init_d() {
 		log.push("d");
 	}), () => [init_log]))(arguments[0]);
 }
-
 // a.js
 init_log();
 function read() {
 	return __esmDefer(init_d), "d";
 }
-
 // main.js
 init_d();
 const order = [...log];
 const value = read();
-
 export { order, value };
 
 ```

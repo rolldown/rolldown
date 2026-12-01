@@ -12,7 +12,6 @@ var require_aligner = /* @__PURE__ */ __commonJSMin((() => {
 	var Aligner = function() {};
 	Aligner.prototype.align = function() {};
 }));
-
 // default_aligner.js
 var require_default_aligner = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	var Aligner = require_aligner();
@@ -20,7 +19,6 @@ var require_default_aligner = /* @__PURE__ */ __commonJSMin(((exports, module) =
 	DefaultAligner.prototype = Object.create(Aligner);
 	module.exports = DefaultAligner;
 }));
-
 // main.js
 require_aligner();
 var import_default_aligner = /* @__PURE__ */ __toESM(require_default_aligner());

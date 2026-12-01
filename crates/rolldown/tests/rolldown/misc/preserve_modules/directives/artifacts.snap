@@ -41,7 +41,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 'use client';
 
 import { MyPage } from "./mod.js";
-
 // main.js
 console.log(MyPage);
 
@@ -56,7 +55,6 @@ console.log(MyPage);
 function MyPage() {
 	return null;
 }
-
 export { MyPage };
 
 ```

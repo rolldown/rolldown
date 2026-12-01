@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -32,7 +31,6 @@ function init_a() {
 		__esmEnd(init_a);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // m.js
 function init_m() {
 	return (init_m = __esmState((async () => {
@@ -51,7 +49,6 @@ function init_m() {
 		init_a
 	], 1))(arguments[0]);
 }
-
 // d.js
 function init_d() {
 	return (init_d = __esmState((async () => {
@@ -65,7 +62,6 @@ function init_d() {
 		__esmEnd(init_d);
 	}), () => [init_log, init_m], 1))(arguments[0]);
 }
-
 // main.js
 init_log();
 __esmGather(init_d) || await __esmGather();
@@ -73,7 +69,6 @@ Promise.resolve().then(() => log.push("microtask"));
 log.push("before read");
 const value = (__esmDefer(init_d), "d");
 log.push("after read");
-
 export { log, value };
 
 ```

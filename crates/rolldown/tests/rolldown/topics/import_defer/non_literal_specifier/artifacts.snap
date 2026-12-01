@@ -22,7 +22,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // main.js
 globalThis.__nonLiteralSpecifier = "node:path";
 const ns = await import(globalThis.__nonLiteralSpecifier);

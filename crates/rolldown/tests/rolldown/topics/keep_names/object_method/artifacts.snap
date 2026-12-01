@@ -7,11 +7,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // a.js
 const foo = {};
-
 // main.js
 const obj = { method() {
 	return /* @__PURE__ */ __name(function foo$1() {
@@ -19,7 +17,6 @@ const obj = { method() {
 	}, "foo");
 } };
 assert.strictEqual(obj.method().name, "foo");
-
 export { obj };
 
 ```

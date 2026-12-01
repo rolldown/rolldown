@@ -17,7 +17,6 @@ function app() {
 	globalThis.side = 1;
 	return 42;
 }
-
 // main.js
 globalThis.h = import_dep.hello;
 globalThis.a = app;
@@ -29,29 +28,29 @@ globalThis.a = app;
 
 ```
 - ../dep.cjs
-(0:0) "module." --> (5:1) "module."
-(0:7) "exports." --> (5:8) "exports."
-(0:15) "hello = " --> (5:16) "hello = "
-(0:23) "function () " --> (5:24) "function() "
-(0:35) "{\n" --> (5:35) "{\n"
-(1:2) "return " --> (6:2) "return "
-(1:9) "'hi';\n" --> (6:9) "\"hi\";\n"
-(2:0) "};\n" --> (7:1) "};\n"
+(0:0) "module." --> (4:1) "module."
+(0:7) "exports." --> (4:8) "exports."
+(0:15) "hello = " --> (4:16) "hello = "
+(0:23) "function () " --> (4:24) "function() "
+(0:35) "{\n" --> (4:35) "{\n"
+(1:2) "return " --> (5:2) "return "
+(1:9) "'hi';\n" --> (5:9) "\"hi\";\n"
+(2:0) "};\n" --> (6:1) "};\n"
 - ../app.js
-(0:0) "export function " --> (9:0) "function "
-(0:16) "app() " --> (9:9) "app() "
-(0:22) "{\n" --> (9:15) "{\n"
-(1:2) "globalThis." --> (10:1) "globalThis."
-(1:13) "side = " --> (10:12) "side = "
-(1:20) "1;\n" --> (10:19) "1;\n"
-(2:2) "return " --> (11:1) "return "
-(2:9) "42;\n" --> (11:8) "42;\n"
-(3:0) "}\n" --> (12:0) "}\n"
+(0:0) "export function " --> (8:0) "function "
+(0:16) "app() " --> (8:9) "app() "
+(0:22) "{\n" --> (8:15) "{\n"
+(1:2) "globalThis." --> (9:1) "globalThis."
+(1:13) "side = " --> (9:12) "side = "
+(1:20) "1;\n" --> (9:19) "1;\n"
+(2:2) "return " --> (10:1) "return "
+(2:9) "42;\n" --> (10:8) "42;\n"
+(3:0) "}\n" --> (11:0) "}\n"
 - ../main.js
-(2:0) "globalThis." --> (15:0) "globalThis."
-(2:11) "h = " --> (15:11) "h = "
-(2:15) "hello;\n" --> (15:15) "import_dep.hello;\n"
-(3:0) "globalThis." --> (16:0) "globalThis."
-(3:11) "a = " --> (16:11) "a = "
-(3:15) "app;\n" --> (16:15) "app;\n"
+(2:0) "globalThis." --> (13:0) "globalThis."
+(2:11) "h = " --> (13:11) "h = "
+(2:15) "hello;\n" --> (13:15) "import_dep.hello;\n"
+(3:0) "globalThis." --> (14:0) "globalThis."
+(3:11) "a = " --> (14:11) "a = "
+(3:15) "app;\n" --> (14:15) "app;\n"
 ```

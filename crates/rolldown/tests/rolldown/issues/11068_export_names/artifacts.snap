@@ -9,7 +9,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // HIDDEN [\0rolldown/runtime.js]
 // name.js
 const NAME = "layers";
-
 // barrel.js
 var barrel_exports = /* @__PURE__ */ __exportAll({
 	NAME: () => NAME,
@@ -17,7 +16,6 @@ var barrel_exports = /* @__PURE__ */ __exportAll({
 	again: () => NAME,
 	default: () => NAME
 });
-
 export { NAME as n, barrel_exports as t };
 
 ```
@@ -39,13 +37,10 @@ globalThis.load = [() => import("./barrel.js").then((n) => n.t).then((m) => [
 
 ```js
 import { n as NAME } from "./barrel.js";
-
 // helpers.js
 const shout = (s) => s.toUpperCase();
-
 // page.js
 const TITLE = shout(NAME);
-
 export { TITLE };
 
 ```

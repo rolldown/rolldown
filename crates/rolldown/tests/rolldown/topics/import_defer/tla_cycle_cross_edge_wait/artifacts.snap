@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // t.js
 var v$4;
 function init_t() {
@@ -35,7 +34,6 @@ function init_t() {
 		__esmEnd(init_t);
 	}), () => [init_log], 3))(arguments[0]);
 }
-
 // c.js
 var v$3;
 function init_c() {
@@ -57,7 +55,6 @@ function init_c() {
 		init_t
 	], 1))(arguments[0]);
 }
-
 // p.js
 var v$2;
 function init_p() {
@@ -74,7 +71,6 @@ function init_p() {
 		__esmEnd(init_p);
 	}), () => [init_log, init_c], 1))(arguments[0]);
 }
-
 // x.js
 var v$1;
 function init_x() {
@@ -91,7 +87,6 @@ function init_x() {
 		__esmEnd(init_x);
 	}), () => [init_log, init_c], 1))(arguments[0]);
 }
-
 // r.js
 var v;
 function init_r() {
@@ -113,13 +108,11 @@ function init_r() {
 		init_x
 	], 1))(arguments[0]);
 }
-
 // main.js
 init_log();
 await init_r();
 __esmGather(init_c) || await __esmGather();
 log.push("main sees ns.v=" + (__esmDefer(init_c), v$3));
-
 export { log };
 
 ```

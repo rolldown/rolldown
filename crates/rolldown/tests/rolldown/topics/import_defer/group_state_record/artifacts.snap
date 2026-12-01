@@ -14,7 +14,6 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-
 // t.js
 var value$1;
 function init_t() {
@@ -25,7 +24,6 @@ function init_t() {
 		value$1 = "ta";
 	}), () => [init_log, init_a]))(arguments[0]);
 }
-
 // a.js
 function readT() {
 	return __esmDefer(init_t), value$1;
@@ -36,7 +34,6 @@ function init_a() {
 		log.push("a");
 	}), () => [init_log, init_t]))(arguments[0]);
 }
-
 // helper.js
 function init_helper() {
 	return (init_helper = __esmState((() => {
@@ -44,7 +41,6 @@ function init_helper() {
 		log.push("helper");
 	}), () => [init_log]))(arguments[0]);
 }
-
 // root.js
 var value;
 function init_root() {
@@ -60,7 +56,6 @@ function init_root() {
 		init_helper
 	]))(arguments[0]);
 }
-
 // main.js
 init_log();
 function run() {
@@ -70,7 +65,6 @@ function run() {
 		...log
 	];
 }
-
 export { run };
 
 ```

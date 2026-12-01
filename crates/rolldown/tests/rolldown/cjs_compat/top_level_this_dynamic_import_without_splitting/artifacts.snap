@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // dep.js
 var require_dep = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
@@ -15,7 +14,6 @@ var require_dep = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
 		global.Thing = "thing";
 	})(this$1);
 }));
-
 // main.js
 const { default: dep } = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_dep()));
 assert.strictEqual(dep.Thing, "thing");

@@ -29,14 +29,12 @@ function init_a() {
 		globalThis.__initLog.push("a");
 	})))();
 }
-
 // a2.js
 function init_a2() {
 	return (init_a2 = __esmSync((() => {
 		globalThis.__initLog.push("a2");
 	})))();
 }
-
 export { init_a as n, init_a2 as t };
 
 ```
@@ -49,10 +47,8 @@ import "./a.init.js";
 import { t as wLog } from "./w.js";
 import "./a2.init.js";
 import { yLog } from "./y.js";
-
 // b.js
 const value = [wLog, yLog];
-
 export { value };
 
 ```
@@ -67,7 +63,6 @@ const access = async () => {
 	await import("./y.js");
 	return [b.value, r.read()];
 };
-
 export { access };
 
 ```
@@ -77,10 +72,8 @@ export { access };
 ```js
 import "./w.js";
 import { n as init_a, t as init_a2 } from "./a2.js";
-
 // r.js
 const read = () => (init_a(true), "a") + (init_a2(true), "a2");
-
 export { read };
 
 ```
@@ -91,7 +84,6 @@ export { read };
 // w.js
 globalThis.__initLog.push("w");
 const wLog = globalThis.__initLog.join(",");
-
 export { wLog as t };
 
 ```
@@ -102,7 +94,6 @@ export { wLog as t };
 // y.js
 globalThis.__initLog.push("y");
 const yLog = globalThis.__initLog.join(",");
-
 export { yLog };
 
 ```

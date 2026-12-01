@@ -13,7 +13,6 @@ function init_w() {
 		globalThis.order.push("w");
 	}), () => []))(arguments[0]);
 }
-
 // d.js
 var value;
 function init_d() {
@@ -23,17 +22,14 @@ function init_d() {
 		value = String("d");
 	}), () => [init_w]))(arguments[0]);
 }
-
 // a.js
 init_w();
 globalThis.order.push("a");
 function read() {
 	return __esmDefer(init_d), value;
 }
-
 // main.js
 init_d();
-
 export { read };
 
 ```

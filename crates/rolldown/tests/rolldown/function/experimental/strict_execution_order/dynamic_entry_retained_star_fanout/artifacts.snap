@@ -19,7 +19,6 @@ console.log(pageA.commonA, pageA.commonB);
 import { t as __esmMin } from "./rolldown-runtime.js";
 import "./page-b.js";
 import assert from "node:assert";
-
 // common-a.js
 function init$1() {
 	globalThis.valueA = typeof globalThis.valueA === "number" ? globalThis.valueA + 1 : 0;
@@ -30,7 +29,6 @@ function init_common_a() {
 		commonA = /* @__PURE__ */ init$1();
 	})))();
 }
-
 // common-b.js
 function init() {
 	globalThis.valueB = typeof globalThis.valueB === "number" ? globalThis.valueB + 1 : 0;
@@ -41,7 +39,6 @@ function init_common_b() {
 		commonB = /* @__PURE__ */ init();
 	})))();
 }
-
 // page-a.js
 function init_page_a() {
 	return (init_page_a = __esmMin((() => {
@@ -51,7 +48,6 @@ function init_page_a() {
 		assert.strictEqual(globalThis.valueB, 0);
 	})))();
 }
-
 init_page_a();
 export { commonA, commonB };
 
@@ -62,12 +58,10 @@ export { commonA, commonB };
 ```js
 import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
-
 // bridge.js
 function x() {
 	return 1;
 }
-
 // page-b.js
 var page_b_exports = /* @__PURE__ */ __exportAll({});
 function init_page_b() {
@@ -76,7 +70,6 @@ function init_page_b() {
 		assert.strictEqual(globalThis.valueB, void 0);
 	})))();
 }
-
 export { page_b_exports as n, x as r, init_page_b as t };
 
 ```
@@ -97,7 +90,6 @@ export { __exportAll as n, __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-
 // main.js
 var pageA;
 function init_main() {
@@ -107,7 +99,6 @@ function init_main() {
 		console.log(pageA.commonA, pageA.commonB);
 	})))();
 }
-
 await init_main();
 
 ```
@@ -118,7 +109,6 @@ await init_main();
 import { t as __esmMin } from "./rolldown-runtime.js";
 import "./page-b.js";
 import assert from "node:assert";
-
 // common-a.js
 function init$1() {
 	globalThis.valueA = typeof globalThis.valueA === "number" ? globalThis.valueA + 1 : 0;
@@ -129,7 +119,6 @@ function init_common_a() {
 		commonA = /* @__PURE__ */ init$1();
 	})))();
 }
-
 // common-b.js
 function init() {
 	globalThis.valueB = typeof globalThis.valueB === "number" ? globalThis.valueB + 1 : 0;
@@ -140,7 +129,6 @@ function init_common_b() {
 		commonB = /* @__PURE__ */ init();
 	})))();
 }
-
 // page-a.js
 function init_page_a() {
 	return (init_page_a = __esmMin((() => {
@@ -150,7 +138,6 @@ function init_page_a() {
 		assert.strictEqual(globalThis.valueB, 0);
 	})))();
 }
-
 init_page_a();
 export { commonA, commonB };
 
@@ -161,7 +148,6 @@ export { commonA, commonB };
 ```js
 import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
-
 // bridge.js
 function x() {
 	return 1;
@@ -169,7 +155,6 @@ function x() {
 function init_bridge() {
 	return (init_bridge = __esmMin((() => {})))();
 }
-
 // page-b.js
 var page_b_exports = /* @__PURE__ */ __exportAll({});
 function init_page_b() {
@@ -178,7 +163,6 @@ function init_page_b() {
 		assert.strictEqual(globalThis.valueB, void 0);
 	})))();
 }
-
 export { x as i, page_b_exports as n, init_bridge as r, init_page_b as t };
 
 ```

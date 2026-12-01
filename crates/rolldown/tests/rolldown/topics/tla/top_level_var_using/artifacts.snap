@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // log.js
 const log = [];
-
 // main.js
 using syncResource = { [Symbol.dispose]() {
 	log.push("sync disposed");
@@ -18,7 +17,6 @@ await using asyncResource = { async [Symbol.asyncDispose]() {
 	log.push("async disposed");
 } };
 log.push("body", typeof syncResource, typeof asyncResource);
-
 export { log };
 
 ```
@@ -43,7 +41,6 @@ await using asyncResource = {
 };
 const getSync = () => syncResource;
 const getAsync = () => asyncResource;
-
 export { getAsync, getSync, log };
 
 ```
@@ -57,7 +54,6 @@ export { getAsync, getSync, log };
 ```js
 // log.js
 var log = [];
-
 // main.js
 using syncResource = { [Symbol.dispose]() {
 	log.push("sync disposed");
@@ -67,7 +63,6 @@ await using asyncResource = { async [Symbol.asyncDispose]() {
 	log.push("async disposed");
 } };
 log.push("body", typeof syncResource, typeof asyncResource);
-
 export { log };
 
 ```
@@ -92,7 +87,6 @@ await using asyncResource = {
 };
 var getSync = () => syncResource;
 var getAsync = () => asyncResource;
-
 export { getAsync, getSync, log };
 
 ```

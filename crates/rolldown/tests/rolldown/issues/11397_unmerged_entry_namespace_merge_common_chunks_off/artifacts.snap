@@ -16,7 +16,6 @@ export { t as NAME } from "./barrel2.js";
 ```js
 // barrel.js
 const NAME = "layers";
-
 export { NAME as t };
 
 ```
@@ -33,15 +32,12 @@ globalThis.load = [() => import("./barrel.js").then((m) => m.NAME), () => import
 
 ```js
 import { t as NAME } from "./barrel2.js";
-
 // HIDDEN [\0rolldown/runtime.js]
 // helpers.js
 const shout = (s) => s.toUpperCase();
-
 // page.js
 var page_exports = /* @__PURE__ */ __exportAll({ TITLE: () => TITLE });
 const TITLE = shout(NAME);
-
 export { TITLE, shout as n, page_exports as t };
 
 ```

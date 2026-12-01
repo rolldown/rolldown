@@ -12,32 +12,26 @@ let relative = (s) => s;
 function clean(s) {
 	return relative(s);
 }
-
 // fetch.js
 (globalThis.tlaOrder ??= []).push("fetch");
-
 // page.js
 (globalThis.tlaOrder ??= []).push("page");
 function render_page() {
 	return clean("page");
 }
-
 // respond.js
 (globalThis.tlaOrder ??= []).push("respond");
 function respond() {
 	return clean(render_page());
 }
-
 // server.js
 var Server = class {
 	respond() {
 		return respond();
 	}
 };
-
 // main.js
 const result = new Server().respond();
-
 export { result };
 
 ```
@@ -61,7 +55,6 @@ function init_utils() {
 		(globalThis.tlaOrder ??= []).push("utils");
 	})))();
 }
-
 // fetch.js
 function init_fetch() {
 	return (init_fetch = __esmMin((() => {
@@ -69,7 +62,6 @@ function init_fetch() {
 		(globalThis.tlaOrder ??= []).push("fetch");
 	})))();
 }
-
 // page.js
 function render_page() {
 	return clean("page");
@@ -81,7 +73,6 @@ function init_page() {
 		(globalThis.tlaOrder ??= []).push("page");
 	})))();
 }
-
 // respond.js
 function respond() {
 	return clean(render_page());
@@ -93,7 +84,6 @@ function init_respond() {
 		(globalThis.tlaOrder ??= []).push("respond");
 	})))();
 }
-
 // server.js
 var Server;
 function init_server() {
@@ -106,7 +96,6 @@ function init_server() {
 		};
 	})))();
 }
-
 // main.js
 var result;
 function init_main() {
@@ -115,7 +104,6 @@ function init_main() {
 		result = new Server().respond();
 	})))();
 }
-
 init_main();
 export { result };
 
@@ -134,32 +122,26 @@ let relative = (s) => s;
 function clean(s) {
 	return relative(s);
 }
-
 // fetch.js
 (globalThis.tlaOrder ??= []).push("fetch");
-
 // page.js
 (globalThis.tlaOrder ??= []).push("page");
 function render_page() {
 	return clean("page");
 }
-
 // respond.js
 (globalThis.tlaOrder ??= []).push("respond");
 function respond() {
 	return clean(render_page());
 }
-
 // server.js
 var Server = class {
 	respond() {
 		return respond();
 	}
 };
-
 // main.js
 const result = new Server().respond();
-
 export { result };
 
 ```

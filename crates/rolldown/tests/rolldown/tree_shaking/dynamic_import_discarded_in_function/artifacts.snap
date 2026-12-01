@@ -17,7 +17,6 @@ globalThis.resolveA("a ran");
 // b.js
 const b1 = "b1";
 const b2 = "b2";
-
 export { b1, b2 };
 
 ```
@@ -28,7 +27,6 @@ export { b1, b2 };
 // c.js
 const c1 = "c1";
 const c2 = "c2";
-
 export { c1, c2 };
 
 ```
@@ -42,7 +40,6 @@ function then(resolve) {
 	globalThis.resolveD(this.d1);
 	resolve({});
 }
-
 export { d1, then };
 
 ```
@@ -71,7 +68,6 @@ function loadD() {
 	import("./d.js");
 }
 loadD();
-
 export { loadB, loadC };
 
 ```

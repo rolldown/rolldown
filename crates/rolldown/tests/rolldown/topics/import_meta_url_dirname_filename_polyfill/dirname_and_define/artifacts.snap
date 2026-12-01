@@ -18,7 +18,6 @@ const result = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports
 		amd: typeof define
 	};
 })))())).default;
-
 export { result };
 
 ```

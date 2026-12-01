@@ -11,7 +11,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
 }));
-
 // cjs.js
 var require_cjs = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().push("cjs");
@@ -20,14 +19,11 @@ var require_cjs = /* @__PURE__ */ __commonJSShared(((exports) => {
 	exports.then = "then";
 	exports.hidden = "hidden";
 }), 2);
-
 // barrel.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_cjs$1, cjs_deferred = /* @__PURE__ */ __deferCJS(import_cjs$1 || (import_cjs$1 = /* @__PURE__ */ __cjsNamespace(2, () => require_cjs())));
-
 // user.js
 const readFoo = () => cjs_deferred.foo;
-
 // wrapped.js
 var import_cjs, cjs_deferred$1, get;
 function init_wrapped() {
@@ -36,7 +32,6 @@ function init_wrapped() {
 		get = () => cjs_deferred$1;
 	})))();
 }
-
 // main.js
 const o = cjs_deferred;
 const isObject = typeof o === "object" && o !== null;
@@ -55,7 +50,6 @@ try {
 }
 const local = ((import_cjs$1 || (import_cjs$1 = /* @__PURE__ */ __cjsNamespace(2, () => require_cjs())))(), "bar");
 const wrappedBar = (init_wrapped(true), get)().bar;
-
 export { after, before, dynamicRead, cjs_deferred as exported, foo, isObject, keys, local, tag, thenInO, wrappedBar, writeError };
 
 ```

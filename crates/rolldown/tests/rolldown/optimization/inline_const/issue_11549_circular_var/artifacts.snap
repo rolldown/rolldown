@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // b.js
 const same$1 = "local";
 const early = v;
@@ -17,7 +16,6 @@ const names = [
 	same,
 	same$1
 ];
-
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -31,7 +29,6 @@ assert.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
-
 export { __proto__, defaultValue as default, same, v };
 
 ```
@@ -44,7 +41,6 @@ export { __proto__, defaultValue as default, same, v };
 
 ```js
 import assert from "node:assert";
-
 // b.js
 const same$1 = "local";
 const early = v;
@@ -54,7 +50,6 @@ const names = [
 	same,
 	same$1
 ];
-
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -68,7 +63,6 @@ assert.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
-
 export { __proto__, defaultValue as default, same, v };
 
 ```
@@ -160,7 +154,6 @@ exports.v = v;
 
 ```js
 import defaultValue, { __proto__, same as same$1, v } from "./main.js";
-
 // b.js
 const same = "local";
 const early = v;
@@ -170,7 +163,6 @@ const names = [
 	same$1,
 	same
 ];
-
 export { early, names };
 
 ```
@@ -180,7 +172,6 @@ export { early, names };
 ```js
 import assert from "node:assert";
 import { early, names } from "./b.js";
-
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -194,7 +185,6 @@ assert.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
-
 export { __proto__, defaultValue as default, same, v };
 
 ```

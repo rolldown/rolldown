@@ -11,13 +11,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
 }));
-
 // cjs.js
 var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
 	require_log().push("cjs");
 	exports.foo = "foo";
 }));
-
 // main.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_cjs;
@@ -37,7 +35,6 @@ const keys = Object.keys(o);
 const after = [...import_log.default];
 const defineThenAfter = Reflect.defineProperty(o, "then", { value: () => "then" });
 const setProtoAfter = Reflect.setPrototypeOf(o, {});
-
 export { after, before, defineSymbol, defineThen, defineThenAfter, keys, otherTag, protoIsNull, sameTag, setProto, setProtoAfter, setProtoNull, symbolInO, thenType };
 
 ```

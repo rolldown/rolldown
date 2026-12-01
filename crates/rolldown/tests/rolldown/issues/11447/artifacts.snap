@@ -7,10 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as value } from "./common2.js";
-
 // one.js
 const one = [value];
-
 export { one };
 
 ```
@@ -20,7 +18,6 @@ export { one };
 ```js
 // lib/common.js
 const value = [];
-
 export { value as t };
 
 ```
@@ -35,10 +32,8 @@ export { value as t };
 
 ```js
 import { t as value } from "./common2.js";
-
 // two.js
 const two = [value];
-
 export { two };
 
 ```

@@ -7,7 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
-
 // HIDDEN [\0rolldown/runtime.js]
 // data.json
 var data_exports = /* @__PURE__ */ __exportAll({
@@ -22,7 +21,6 @@ var data_default = {
 	a,
 	b
 };
-
 // main.js
 assert.strictEqual(Object.prototype.toString.call(data_deferred), "[object Deferred Module]");
 assert.deepStrictEqual(Object.keys(data_deferred), [

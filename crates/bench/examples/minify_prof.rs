@@ -11,8 +11,15 @@ use rolldown::{
   },
 };
 
+// `--features tracking_allocator` reports the build's peak live Rust heap; process RSS is too
+// noisy to compare builds (see scripts/misc/chunk-ast-bench/README.md).
+#[cfg(not(feature = "tracking_allocator"))]
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
+#[cfg(feature = "tracking_allocator")]
+#[global_allocator]
+static GLOBAL: rolldown_tracking_allocator::TrackingAllocator =
+  rolldown_tracking_allocator::TrackingAllocator;
 
 #[derive(Debug)]
 struct RenderChunkBenchmark {
@@ -220,6 +227,8 @@ fn main() {
   let out = args.get(4).cloned();
   let mut ctx = create_bench_context_with_plugins(&opts, plugins);
   let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+  #[cfg(feature = "tracking_allocator")]
+  rolldown_tracking_allocator::reset();
   let p0 = process_cpu_ns();
   let w0 = std::time::Instant::now();
   for i in 0..iters {
@@ -236,6 +245,11 @@ fn main() {
       }
     }
   }
+  #[cfg(feature = "tracking_allocator")]
+  println!(
+    "peak_heap={:.3}MiB",
+    rolldown_tracking_allocator::stats().peak_bytes as f64 / 1_048_576.0
+  );
   let wall = w0.elapsed().as_secs_f64() * 1e3;
   let proc_cpu = (process_cpu_ns() - p0) as f64 / 1e6;
   println!(

@@ -46,18 +46,20 @@ pub async fn finalize_assets(
 ) -> BuildResult<AssetVec> {
   // Prepare maps once, before hashing comments that contain map data or a map content hash.
   // Final chunk names are substituted below. See internal-docs/chunk-hash/implementation.md.
-  try_join_all(index_instantiated_chunks.iter_mut().map(async |chunk| {
-    if let Some(map) = &mut chunk.map {
+  // Static options finish on Rayon. Submit callback futures to the caller in chunk order.
+  let maps = index_instantiated_chunks
+    .par_iter_mut()
+    .filter_map(|chunk| {
+      let map = chunk.map.as_mut()?;
       let ecma_meta = &mut chunk.ecma_meta;
       let filename = chunk.preliminary_filename.as_str();
       let file_path = options.cwd.join(&options.out_dir).join(filename);
       ecma_meta.file_dir =
         file_path.parent().expect("chunk file name should have a parent").to_path_buf();
-      prepare_sourcemap(options, map, &ecma_meta.file_dir, filename).await?;
-    }
-    Ok::<(), anyhow::Error>(())
-  }))
-  .await?;
+      Some(prepare_sourcemap(options, map, &ecma_meta.file_dir, filename))
+    })
+    .collect::<Vec<_>>();
+  try_join_all(maps).await?;
 
   let ins_chunk_idx_by_placeholder = index_instantiated_chunks
     .iter_enumerated()
@@ -346,62 +348,55 @@ fn finalize_sourcemaps(
     get_sourcemap_hashes_by_placeholder(&sourcemap_final_hashes, index_sourcemap_hash_placeholders)
       .collect::<FxHashMap<_, _>>();
 
-  assets.par_iter_mut().for_each(|asset| {
-    if let InstantiationKind::Ecma(ecma_meta) = &mut asset.meta
-      && let Some(sourcemap_filename) = &mut ecma_meta.sourcemap_filename
-      && let Cow::Owned(replaced) = replace_placeholder_with_hash(
-        sourcemap_filename,
-        &sourcemap_hashes_by_placeholder,
-        &HASH_PLACEHOLDER_LEFT_FINDER,
-      )
-    {
-      *sourcemap_filename = replaced;
-    }
-  });
-
-  let mut derived_assets = Vec::new();
-  for asset in assets.iter_mut() {
-    match &mut asset.meta {
-      InstantiationKind::Ecma(ecma_meta) => {
-        let asset_code = mem::take(&mut asset.content);
-        let mut code = asset_code.try_into_string()?;
-        if let Some(map) = asset.map.as_mut() {
-          let map_filename = ecma_meta
-            .sourcemap_filename
-            .clone()
-            .unwrap_or_else(|| concat_string!(asset.filename, ".map"));
-          if let Some(sourcemap_asset) =
-            emit_sourcemap(options, &mut code, map, &map_filename, ecma_meta.debug_id)?
-          {
-            derived_assets.push(Asset {
-              originate_from: None,
-              content: sourcemap_asset.source,
-              filename: sourcemap_asset.filename.clone(),
-              map: None,
-              meta: InstantiationKind::Sourcemap(Box::new(rolldown_common::SourcemapAssetMeta {
-                names: sourcemap_asset.names,
-                original_file_names: sourcemap_asset.original_file_names,
-              })),
-            });
-            if ecma_meta.sourcemap_filename.is_none() {
-              let sourcemap_filename =
-                if matches!(options.sourcemap, Some(SourceMapType::Inline) | None) {
-                  None
-                } else {
-                  Some(sourcemap_asset.filename.to_string())
-                };
-              ecma_meta.sourcemap_filename = sourcemap_filename;
-            }
-          }
-        }
-        asset.content = code.into();
+  let derived = assets
+    .par_iter_mut()
+    .map(|asset| -> BuildResult<_> {
+      let InstantiationKind::Ecma(meta) = &mut asset.meta else {
+        return Ok(None);
+      };
+      if let Some(filename) = &mut meta.sourcemap_filename
+        && let Cow::Owned(replaced) = replace_placeholder_with_hash(
+          filename,
+          &sourcemap_hashes_by_placeholder,
+          &HASH_PLACEHOLDER_LEFT_FINDER,
+        )
+      {
+        *filename = replaced;
       }
-      InstantiationKind::Sourcemap(_) => {}
-    }
+
+      let mut code = mem::take(&mut asset.content).try_into_string()?;
+      let emitted = if let Some(map) = &mut asset.map {
+        let filename = meta
+          .sourcemap_filename
+          .as_deref()
+          .map_or_else(|| Cow::Owned(concat_string!(asset.filename, ".map")), Cow::Borrowed);
+        emit_sourcemap(options, &mut code, map, &filename, meta.debug_id)?
+      } else {
+        None
+      };
+      asset.content = code.into();
+      Ok(emitted.map(|map| {
+        if meta.sourcemap_filename.is_none() {
+          meta.sourcemap_filename = Some(map.filename.to_string());
+        }
+        Asset {
+          originate_from: None,
+          filename: map.filename,
+          content: map.source,
+          map: None,
+          meta: InstantiationKind::Sourcemap(Box::new(rolldown_common::SourcemapAssetMeta {
+            names: map.names,
+            original_file_names: map.original_file_names,
+          })),
+        }
+      }))
+    })
+    .collect::<Vec<_>>();
+
+  // Keep emitted assets and the first reported error in chunk order.
+  for map in derived {
+    assets.extend(map?);
   }
-
-  assets.extend(derived_assets);
-
   Ok(())
 }
 

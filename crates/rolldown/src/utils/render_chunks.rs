@@ -155,7 +155,7 @@ impl MinifyJob {
 /// where it fails the build as any other panic does: the pool has no panic handler, so a panic in
 /// a spawned job would abort the process.
 #[cfg(not(target_family = "wasm"))]
-fn spawn_on_rayon<T: Send + 'static>(
+pub fn spawn_on_rayon<T: Send + 'static>(
   f: impl FnOnce() -> T + Send + 'static,
 ) -> impl Future<Output = T> {
   let (sender, receiver) = futures::channel::oneshot::channel();

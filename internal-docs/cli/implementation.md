@@ -277,3 +277,7 @@ The previous implementation used Node.js's built-in `parseArgs` with 16 hand-rol
 The three `reverse: true` options (`treeshake`, `externalLiveBindings`, `preserveEntrySignatures`) had `default` values that were dead code on main — the token loop only used `default` for `string`/`union` types passed without a value, and these are all `boolean`/`reverse` options. With `ignoreOptionDefaultValue()`, cac never applies defaults either.
 
 </details>
+
+### Output sizes
+
+The CLI prints the byte length of each final output after plugin edits. Native output objects expose their UTF-8 or binary byte length so reporting can leave chunk code, assets and source maps in Rust. Reading their JavaScript getters would copy the output solely to count its bytes.

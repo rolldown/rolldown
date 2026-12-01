@@ -693,8 +693,6 @@ impl<'a> GenerateStage<'a> {
           order_wrap_state: order_state,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          module_id_to_codegen_ret: Vec::new(),
-          group_body_codegen_rets: FxHashMap::default(),
           render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),

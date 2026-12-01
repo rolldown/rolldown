@@ -21,6 +21,8 @@ use rolldown_utils::concat_string;
 pub struct RenderEcmaModuleOutput {
   pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
   pub warnings: Vec<BuildDiagnostic>,
+  /// Number of declaration sources when a deferred group body follows them.
+  pub group_split: Option<usize>,
 }
 
 /// Prints `ast` and collapses the module sourcemap chain against the
@@ -160,11 +162,15 @@ pub fn render_ecma_module(
     // Match Rollup: `SOURCEMAP_BROKEN` is reported only for modules whose
     // code actually reaches a chunk. A module rewritten to imports only
     // prints an empty body and must not warn.
-    return RenderEcmaModuleOutput { sources: None, warnings: vec![] };
+    return RenderEcmaModuleOutput { sources: None, warnings: vec![], group_split: None };
   }
   let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(6);
   let warnings = push_module_sources(module, options, render_output, true, &mut sources);
-  RenderEcmaModuleOutput { sources: Some(Arc::from(sources.into_boxed_slice())), warnings }
+  RenderEcmaModuleOutput {
+    sources: Some(Arc::from(sources.into_boxed_slice())),
+    warnings,
+    group_split: None,
+  }
 }
 
 /// Renders a root or a member of a deferred group in two parts: its top-level declarations, and
@@ -177,7 +183,7 @@ pub fn render_grouped_ecma_module(
   options: &NormalizedBundlerOptions,
   declarations: ModuleRenderOutput,
   body: Option<ModuleRenderOutput>,
-) -> (RenderEcmaModuleOutput, usize) {
+) -> RenderEcmaModuleOutput {
   let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(6);
   let mut warnings = vec![];
   let declarations = without_end_newline(declarations);
@@ -196,7 +202,7 @@ pub fn render_grouped_ecma_module(
     }
   }
   let sources = (!sources.is_empty()).then(|| Arc::from(sources.into_boxed_slice()));
-  (RenderEcmaModuleOutput { sources, warnings }, declarations_len)
+  RenderEcmaModuleOutput { sources, warnings, group_split: Some(declarations_len) }
 }
 
 /// The source joiner adds a newline between two sources.

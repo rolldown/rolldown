@@ -4,7 +4,7 @@ use oxc::span::Span;
 use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, EcmaRelated, EcmaView, EcmaViewMeta, FlatOptions, ImportRecordIdx, ModuleId,
-  ModuleSideEffectsOverrides, ModuleType, RawImportRecord, ResolvedId,
+  ModuleIdList, ModuleSideEffectsOverrides, ModuleType, RawImportRecord, ResolvedId,
   SharedNormalizedBundlerOptions, SideEffectsWithoutHook, StmtEvalFlags,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
@@ -142,12 +142,12 @@ pub async fn create_ecma_view(
     def_format: ctx.resolved_id.module_def_format,
     sourcemap_chain: Arc::new(sourcemap_chain),
     import_records: IndexVec::default(),
-    importers: FxIndexSet::default(),
+    importers: ModuleIdList::default(),
     importers_idx: FxIndexSet::default(),
-    dynamic_importers: FxIndexSet::default(),
+    dynamic_importers: ModuleIdList::default(),
     dynamic_importers_idx: FxIndexSet::default(),
-    imported_ids: FxIndexSet::default(),
-    dynamically_imported_ids: FxIndexSet::default(),
+    imported_ids: ModuleIdList::default(),
+    dynamically_imported_ids: ModuleIdList::default(),
     side_effects,
     meta: {
       let mut meta = ecma_view_meta;

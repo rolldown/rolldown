@@ -4,6 +4,8 @@ import { version } from '../../../package.json';
 import type { RolldownOptions, RolldownOutput } from '../..';
 import { rolldown } from '../../api/rolldown';
 import { watch as rolldownWatch } from '../../api/watch';
+import { OutputAssetImpl } from '../../types/output-asset-impl';
+import { OutputChunkImpl } from '../../types/output-chunk-impl';
 import { getClearScreenFunction } from '../../utils/clear-screen';
 import { loadConfig } from '../../utils/load-config';
 import { arraify } from '../../utils/misc';
@@ -208,7 +210,11 @@ function collectOutputEntries(output: RolldownOutput['output']): OutputEntry[] {
   return output.map((chunk) => ({
     type: chunk.type,
     fileName: chunk.fileName,
-    size: chunk.type === 'chunk' ? Buffer.byteLength(chunk.code) : Buffer.byteLength(chunk.source),
+    // Fetching code or source here copies the entire output into JS. See internal-docs/cli/implementation.md.
+    size:
+      chunk instanceof OutputChunkImpl || chunk instanceof OutputAssetImpl
+        ? chunk.getContentByteLength()
+        : Buffer.byteLength(chunk.type === 'chunk' ? chunk.code : chunk.source),
   }));
 }
 

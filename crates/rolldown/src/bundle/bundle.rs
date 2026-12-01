@@ -558,6 +558,18 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
   fn merge_immutable_fields_for_cache(&mut self, symbol_db: SymbolRefDb) {
     if !self.options.experimental.is_incremental_build_enabled() {
+      #[cfg(not(target_family = "wasm"))]
+      {
+        use rolldown_utils::rayon::{
+          IndexedParallelIterator, IntoParallelIterator, ParallelIterator,
+        };
+        // Release the per-module scopes before the output hooks. Large builds can free
+        // independent symbol tables concurrently without extending their lifetime.
+        const MODULES_PER_BATCH: usize = 64;
+        if symbol_db.inner().len() >= 2 * MODULES_PER_BATCH {
+          symbol_db.into_inner().raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop);
+        }
+      }
       return;
     }
     let snapshot = self.cache.get_snapshot_mut();

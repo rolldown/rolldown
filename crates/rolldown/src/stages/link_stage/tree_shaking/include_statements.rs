@@ -276,7 +276,8 @@ impl LinkStage<'_> {
         m.as_normal().map_or(IndexBitSet::default(), |_| IndexBitSet::new(stmt_infos.len()))
       })
       .collect::<IndexVec<ModuleIdx, _>>();
-    let mut used_symbol_refs_builder = UsedSymbolRefsBuilder::default();
+    let mut used_symbol_refs_builder =
+      UsedSymbolRefsBuilder::with_module_count(self.module_table.modules.len());
     let mut used_external_symbols = UsedExternalSymbols::default();
     let mut is_module_included_vec: ModuleInclusionVec =
       IndexBitSet::new(self.module_table.modules.len());
@@ -994,11 +995,8 @@ fn include_property_write_referencing_stmts(ctx: &mut IncludeContext, symbol_ref
     ctx.options.treeshake.property_write_side_effects(),
     rolldown_common::PropertyWriteSideEffects::False
   ) {
-    let stmt_ids: &[StmtInfoIdx] = ctx.stmt_infos[symbol_ref.owner]
-      .symbol_ref_to_referenced_stmt_idx()
-      .get(&symbol_ref)
-      .map(Vec::as_slice)
-      .unwrap_or(&[]);
+    let stmt_ids: &[StmtInfoIdx] =
+      ctx.stmt_infos[symbol_ref.owner].referenced_stmts_by_symbol(&symbol_ref);
     if ctx.modules[symbol_ref.owner].as_normal().is_some() {
       for stmt_info_id in stmt_ids.iter().copied() {
         ctx.pending.push(WorkItem::Statement(symbol_ref.owner, stmt_info_id));

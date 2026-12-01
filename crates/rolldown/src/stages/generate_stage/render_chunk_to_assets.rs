@@ -4,8 +4,9 @@ use futures::future::try_join_all;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Asset, ChunkIdx, EmittedChunkInfo, InstantiationKind, ModuleIdx, ModuleRenderOutput, Output,
-  OutputAsset, OutputChunk, SharedFileEmitter, SymbolRef, UsedSymbolRefs,
+  Asset, ChunkIdx, ConcatenateWrappedModuleKind, EmittedChunkInfo, InstantiationKind, ModuleIdx,
+  ModuleRenderOutput, Output, OutputAsset, OutputChunk, SharedFileEmitter, SymbolRef,
+  UsedSymbolRefs,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildResult, Diagnostics};
@@ -26,12 +27,54 @@ use crate::{
     augment_chunk_hash::augment_chunk_hash,
     chunk::{finalize_chunks::finalize_assets, render_chunk_exports::get_export_items},
     render_chunks::render_chunks,
+    render_ecma_module::{
+      RenderEcmaModuleOutput, render_ecma_module, render_grouped_ecma_module, render_normal_module,
+    },
   },
 };
 
 use super::{CarriedRender, GenerateStage, minify_chunks::ChunkMinifier};
 
 impl GenerateStage<'_> {
+  /// Once chunks own the rendered modules, output hooks and minification only need the
+  /// module table. Overlap freeing the link tables with that work. Incremental builds
+  /// still need their symbol scopes to restore the scan cache, including on a render error.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md.
+  #[cfg(not(target_family = "wasm"))]
+  fn release_link_tables(&mut self) -> Option<impl Future<Output = ()> + use<>> {
+    use rolldown_utils::rayon::IndexedParallelIterator;
+
+    // Leave small tables to the normal link-output drop instead of scheduling a job.
+    const MODULES_PER_BATCH: usize = 256;
+    if self.link_output.metas.len() < 2 * MODULES_PER_BATCH {
+      return None;
+    }
+    let metas = std::mem::take(&mut self.link_output.metas);
+    let statements = std::mem::take(&mut self.link_output.stmt_infos);
+    let symbols = (!self.options.experimental.is_incremental_build_enabled())
+      .then(|| std::mem::take(&mut self.link_output.symbol_db));
+    Some(crate::utils::render_chunks::spawn_on_rayon(move || {
+      rayon::join(
+        || metas.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
+        || {
+          rayon::join(
+            || statements.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
+            || {
+              if let Some(symbols) = symbols {
+                symbols
+                  .into_inner()
+                  .raw
+                  .into_par_iter()
+                  .with_min_len(MODULES_PER_BATCH)
+                  .for_each(drop);
+              }
+            },
+          );
+        },
+      );
+    }))
+  }
+
   pub async fn render_chunk_to_assets(
     &mut self,
     chunk_graph: &ChunkGraph,
@@ -46,7 +89,7 @@ impl GenerateStage<'_> {
     // fates finally diverge (errors -> `Err`, warnings -> `BundleOutput`).
     let mut diagnostics = std::mem::take(&mut self.link_output.diagnostics);
     let inline_renders = std::mem::take(&mut self.inline_renders);
-    // `ast_table` is threaded by value into `create_chunk_to_codegen_ret_map`
+    // `ast_table` is threaded by value into `render_chunk_modules`
     // (the last reader), which frees each module's AST as soon as it is printed
     // and drops the rest at scope exit — releasing the per-module bumpalo arenas
     // before minification (in `render_chunks`) and `finalize_assets` allocate.
@@ -67,17 +110,21 @@ impl GenerateStage<'_> {
     // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
     let minifier = ChunkMinifier::new(self.options, &instantiated_chunks)?.map(Arc::new);
-    diagnostics.extend(
-      render_chunks(
-        self.plugin_driver,
-        &mut instantiated_chunks,
-        self.options,
-        &chunk_graph.chunk_table,
-        &self.link_output.module_table,
-        minifier.as_ref(),
-      )
-      .await?,
+    #[cfg(not(target_family = "wasm"))]
+    let release = self.release_link_tables();
+    let render = render_chunks(
+      self.plugin_driver,
+      &mut instantiated_chunks,
+      self.options,
+      &chunk_graph.chunk_table,
+      &self.link_output.module_table,
+      minifier.as_ref(),
     );
+    #[cfg(not(target_family = "wasm"))]
+    let (result, _) = futures::join!(render, futures::future::OptionFuture::from(release));
+    #[cfg(target_family = "wasm")]
+    let result = render.await;
+    diagnostics.extend(result?);
 
     augment_chunk_hash(self.plugin_driver, &mut instantiated_chunks).await?;
 
@@ -173,9 +220,7 @@ impl GenerateStage<'_> {
       index_vec![None; chunk_graph.chunk_table.len()];
     let mut index_instantiated_chunks: IndexInstantiatedChunks =
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
-    let mut ast_table = ast_table;
-    let group_bodies_by_chunk = self.print_deferred_group_bodies(chunk_graph, &mut ast_table);
-    let chunk_index_to_codegen_rets = self.create_chunk_to_codegen_ret_map(chunk_graph, ast_table);
+    let rendered_modules_by_chunk = self.render_chunk_modules(chunk_graph, ast_table);
     let render_export_items_index_vec = &chunk_graph
       .chunk_table
       .chunks
@@ -189,65 +234,59 @@ impl GenerateStage<'_> {
       })
       .collect();
 
-    try_join_all(
-      chunk_index_to_codegen_rets
-        .into_iter()
-        .zip(group_bodies_by_chunk)
-        .enumerate()
-        .filter_map(|(idx, (module_id_to_codegen_ret, group_body_codegen_rets))| {
-          let chunk_idx =
-            ChunkIdx::from_raw(u32::try_from(idx).expect("chunk index should fit in u32"));
-          // A record is no file; its modules are printed by the files that carry it.
-          if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
-            || self.inline_state.is_record(chunk_idx)
-          {
-            return None;
-          }
-          let chunk = chunk_graph.chunk_table.get(chunk_idx)?;
-          let carried_renders = inline_renders.remove(&chunk_idx).unwrap_or_default();
-          Some((
-            chunk_idx,
-            chunk,
-            module_id_to_codegen_ret,
-            group_body_codegen_rets,
-            carried_renders,
-          ))
-        })
-        .map(
-          |(
-            chunk_idx,
-            chunk,
-            module_id_to_codegen_ret,
-            group_body_codegen_rets,
-            carried_renders,
-          )| {
-            let resolved_paths = self.resolved_paths.as_ref();
-            async move {
-              let mut ecma_ctx = GenerateContext {
-                chunk_idx,
-                chunk,
-                options: self.options,
-                link_output: self.link_output,
-                used_symbol_refs,
-                order_wrap_state: order_state,
-                chunk_graph,
-                plugin_driver: self.plugin_driver,
-                module_id_to_codegen_ret,
-                group_body_codegen_rets,
-                render_export_items_index_vec,
-                resolved_paths,
-                inline_state: &self.inline_state,
-                carried_renders,
-                hoisted_keep_names: &self.hoisted_keep_names,
-              };
-              EcmaGenerator::instantiate_chunk(&mut ecma_ctx).await
-            }
-          },
-        ),
-    )
-    .await?
-    .into_iter()
-    .for_each(|result| match result {
+    let chunks = rendered_modules_by_chunk
+      .into_iter()
+      .enumerate()
+      .filter_map(|(idx, rendered_modules)| {
+        let chunk_idx = ChunkIdx::from(idx);
+        // A record is no file; its modules are printed by the files that carry it.
+        if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+          || self.inline_state.is_record(chunk_idx)
+        {
+          return None;
+        }
+        let ctx = GenerateContext {
+          chunk_idx,
+          chunk: chunk_graph.chunk_table.get(chunk_idx)?,
+          options: self.options,
+          link_output: self.link_output,
+          used_symbol_refs,
+          order_wrap_state: order_state,
+          hoisted_keep_names: &self.hoisted_keep_names,
+          chunk_graph,
+          plugin_driver: self.plugin_driver,
+          render_export_items_index_vec,
+          resolved_paths: self.resolved_paths.as_ref(),
+          inline_state: &self.inline_state,
+          carried_renders: inline_renders.remove(&chunk_idx).unwrap_or_default(),
+        };
+        Some((ctx, rendered_modules))
+      })
+      .collect::<Vec<_>>();
+
+    // Build plugin-visible module metadata in parallel, then run hooks in chunk order.
+    let generators = chunks
+      .into_par_iter()
+      .map(|(ctx, modules)| EcmaGenerator::new(ctx, modules))
+      .collect::<Vec<_>>();
+    let outputs = if matches!(
+      self.options.format,
+      rolldown_common::OutputFormat::Esm | rolldown_common::OutputFormat::Cjs
+    ) {
+      let chunks = try_join_all(generators.into_iter().map(|mut generator| async move {
+        let addons = generator.addons().await?;
+        Ok::<_, anyhow::Error>((generator, addons))
+      }))
+      .await?;
+      chunks
+        .into_par_iter()
+        .map(|(generator, addons)| Ok(generator.assemble_module(addons)))
+        .collect()
+    } else {
+      // IIFE and UMD rendering can call the asynchronous globals option.
+      try_join_all(generators.into_iter().map(EcmaGenerator::instantiate_wrapped)).await?
+    };
+    outputs.into_iter().for_each(|result| match result {
       Ok(generate_output) => {
         let base_chunk_idx = generate_output.chunk.originate_from;
         let ins_chunk_idx = index_instantiated_chunks.push(generate_output.chunk);
@@ -262,7 +301,7 @@ impl GenerateStage<'_> {
 
   /// Prints the body of each root and member of a deferred group on its own, and removes it from
   /// the AST of the module (`render_normal_module_group_body`). The AST keeps the top-level
-  /// declarations, and `create_chunk_to_codegen_ret_map` prints them. Returns the printed bodies
+  /// declarations, and `render_chunk_modules` prints them. Returns the printed bodies
   /// of each chunk.
   /// See internal-docs/import-defer/implementation.md ("Rendering").
   fn print_deferred_group_bodies(
@@ -308,29 +347,24 @@ impl GenerateStage<'_> {
     bodies_by_chunk
   }
 
-  /// Create a IndexVecMap from chunk index to related modules codegen return list.
-  /// e.g.
-  /// modules of chunk1: [ecma1, ecma2, external1]
-  /// modules of chunk2: [ecma3, external2]
-  /// ret: [
-  ///   [Some(ecma1_codegen), Some(ecma2_codegen), None],
-  ///   [Some(ecma3_codegen), None],
-  /// ]
+  /// Print modules and prepare their sources in the same parallel pass. Entering the pool
+  /// again for each chunk makes small chunks pay for a separate synchronization point.
   ///
   /// This is the last reader of `ast_table`. Each module's AST moves into the work list of the
   /// chunk that prints it and is dropped as soon as that module is printed, so the per-module
   /// arenas are released while the other chunks are still rendering. Holding every AST until
   /// the last chunk is printed would stack the whole AST table on top of all the codegen output.
   /// A module printed by more than one chunk keeps its AST in `ast_table` until the end.
-  fn create_chunk_to_codegen_ret_map(
+  fn render_chunk_modules(
     &self,
     chunk_graph: &ChunkGraph,
     mut ast_table: IndexEcmaAst,
-  ) -> Vec<Vec<Option<ModuleRenderOutput>>> {
+  ) -> Vec<Vec<Option<RenderEcmaModuleOutput>>> {
     let needs_extra_indent = matches!(
       self.options.format,
       rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
     );
+    let group_bodies_by_chunk = self.print_deferred_group_bodies(chunk_graph, &mut ast_table);
     let mut print_count: IndexVec<ModuleIdx, u32> = index_vec![0; ast_table.len()];
     for (chunk_idx, item) in chunk_graph.chunk_table.iter_enumerated() {
       // A record's modules were finalized and printed per carrier; its own ASTs stay untouched.
@@ -344,7 +378,8 @@ impl GenerateStage<'_> {
     let work = chunk_graph
       .chunk_table
       .iter_enumerated()
-      .map(|(chunk_idx, item)| {
+      .zip(group_bodies_by_chunk)
+      .map(|((chunk_idx, item), mut group_bodies)| {
         if self.inline_state.is_record(chunk_idx) {
           return vec![];
         }
@@ -354,7 +389,9 @@ impl GenerateStage<'_> {
           .map(|&module_idx| {
             let owned_ast =
               if print_count[module_idx] == 1 { ast_table[module_idx].take() } else { None };
-            (module_idx, owned_ast)
+            // Keep the work item small for ordinary modules, which have no deferred group body.
+            let group_body = group_bodies.remove(&module_idx).map(Box::new);
+            (module_idx, owned_ast, group_body)
           })
           .collect::<Vec<_>>()
       })
@@ -365,21 +402,27 @@ impl GenerateStage<'_> {
       .map(|modules| {
         modules
           .into_par_iter()
-          .map(|(module_idx, owned_ast)| {
+          .map(|(module_idx, owned_ast, group_body)| {
             let module = self.link_output.module_table[module_idx].as_normal()?;
             let ast = owned_ast
               .as_ref()
               .or(shared_ast_table[module_idx].as_ref())
               .expect("should have ast");
-            // For a root or a member of a deferred group, the AST has only its declarations
-            // here (`print_deferred_group_bodies`).
-            let initial_indent = u32::from(needs_extra_indent);
-            Some(crate::utils::render_ecma_module::render_normal_module(
-              module,
-              self.options,
-              ast,
-              initial_indent,
-            ))
+            let printed =
+              render_normal_module(module, self.options, ast, u32::from(needs_extra_indent));
+            if matches!(
+              self.link_output.metas[module_idx].concatenated_wrapped_module_kind,
+              ConcatenateWrappedModuleKind::None
+            ) {
+              Some(render_ecma_module(module, self.options, printed))
+            } else {
+              Some(render_grouped_ecma_module(
+                module,
+                self.options,
+                printed,
+                group_body.map(|b| *b),
+              ))
+            }
             // `owned_ast` is dropped here, releasing this module's arena.
           })
           .collect::<Vec<_>>()

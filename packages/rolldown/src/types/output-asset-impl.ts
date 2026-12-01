@@ -46,4 +46,8 @@ export class OutputAssetImpl extends PlainObjectLike implements OutputAsset {
   get source(): AssetSource {
     return transformAssetSource(this.bindingAsset.getSource());
   }
+
+  getContentByteLength(): number {
+    return this.bindingAsset.getContentByteLength();
+  }
 }

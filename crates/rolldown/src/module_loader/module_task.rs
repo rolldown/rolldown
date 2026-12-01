@@ -13,6 +13,7 @@ use rolldown_error::{
   ExternalModuleConflictImporter, UnloadableDependencyContext, downcast_napi_error_diagnostics,
 };
 use rolldown_utils::ecmascript::legitimize_identifier_name;
+use rolldown_utils::indexmap::FxIndexSet;
 
 use rolldown_fs::FileSystem;
 use rolldown_plugin::ContextLoadProgress;
@@ -216,13 +217,15 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     )
     .await?;
 
+    let mut static_ids = FxIndexSet::default();
+    let mut dynamic_ids = FxIndexSet::default();
     for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
       match record.kind {
         ImportKind::Import | ImportKind::Require | ImportKind::NewUrl => {
-          module.ecma_view.imported_ids.insert(info.id.clone());
+          static_ids.insert(info.id.clone());
         }
         ImportKind::DynamicImport => {
-          module.ecma_view.dynamically_imported_ids.insert(info.id.clone());
+          dynamic_ids.insert(info.id.clone());
         }
         ImportKind::HotAccept => {
           module.ecma_view.hmr_info.deps.insert(info.id.clone());
@@ -231,6 +234,9 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),
       }
     }
+
+    module.ecma_view.imported_ids = static_ids.into_iter().collect();
+    module.ecma_view.dynamically_imported_ids = dynamic_ids.into_iter().collect();
 
     // Build lazy barrel info if the experimental flag is enabled
     let barrel_info = if self.flat_options.is_lazy_barrel_enabled() {
@@ -268,14 +274,30 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       }
     }
 
-    let module_info = self.ctx.set_module_info(module.to_module_info(
-      Some(&raw_import_records),
-      self.is_user_defined_entry,
-      Some(ModuleInfoSideEffects {
-        decided: hook_side_effects.map(HookSideEffects::declared),
-        without_hook: side_effects_without_hook,
-      }),
-    ));
+    // Resolution fills in the outgoing edges of the snapshot published just after parsing.
+    // See internal-docs/bundler-data-lifecycle/implementation.md.
+    let side_effects = Some(ModuleInfoSideEffects {
+      decided: hook_side_effects.map(HookSideEffects::declared),
+      without_hook: side_effects_without_hook,
+    });
+    let module_info = {
+      let mut entry =
+        self.ctx.plugin_driver.module_infos.entry(module.id.as_arc_str().clone()).or_insert_with(
+          || {
+            Arc::new(module.to_module_info(
+              Some(&raw_import_records),
+              self.is_user_defined_entry,
+              side_effects,
+            ))
+          },
+        );
+      let info = Arc::make_mut(entry.value_mut());
+      info.is_entry |= self.ctx.late_entries.contains(&module.id);
+      info.side_effects = side_effects;
+      info.imported_ids = module.ecma_view.imported_ids.clone();
+      info.dynamically_imported_ids = module.ecma_view.dynamically_imported_ids.clone();
+      Arc::clone(entry.value())
+    };
     self.ctx.plugin_driver.module_parsed(module_info, &module).await?;
     self
       .ctx

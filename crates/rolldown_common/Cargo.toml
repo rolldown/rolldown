@@ -17,7 +17,7 @@ workspace = true
 anyhow = { workspace = true }
 arcstr = { workspace = true }
 bitflags = { workspace = true }
-dashmap = { workspace = true }
+dashmap = { workspace = true, features = ["raw-api"] }
 derive_more = { workspace = true }
 fast-glob = { workspace = true }
 futures = { workspace = true }

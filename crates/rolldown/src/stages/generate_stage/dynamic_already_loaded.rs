@@ -25,7 +25,8 @@ use super::{
 struct ChunkAtom {
   modules: Vec<ModuleIdx>,
   dependent_entries: BitSet,
-  /// The planned manual group chunk that takes the atom's modules (see `ManualGroupPlan`).
+  /// The planned manual group chunk that takes the atom's modules (see `ManualGroupPlan`), or the
+  /// runtime chunk (see `split_atoms_for_plan`).
   manual_group: Option<usize>,
 }
 
@@ -1176,6 +1177,9 @@ impl GenerateStage<'_> {
   /// outside every group chunk keeps the place of the atom, because a move can need an earlier
   /// move to stay acyclic. A part in a group chunk gets the bits that the plan saw, and the other
   /// part tries the same move. Only the split atoms and the atoms that import them get new edges.
+  /// The runtime module is split off the same way, since it gets a chunk of its own before the
+  /// groups (`extract_standalone_runtime_chunk`). In the node of its bits, it would add edges that
+  /// the output does not have, and a group chunk that uses the runtime would then reject moves.
   fn split_atoms_for_plan(
     &self,
     fold: FoldWithoutGroups,
@@ -1184,7 +1188,11 @@ impl GenerateStage<'_> {
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
   ) -> PreparedFold {
     let FoldWithoutGroups { mut prepared, moved } = fold;
-    let chunk_by_module = plan.chunk_by_module(self.link_output.module_table.modules.len());
+    let mut chunk_by_module = plan.chunk_by_module(self.link_output.module_table.modules.len());
+    let runtime_module_idx = self.link_output.runtime.id();
+    if self.modules_assigned_before_manual_groups().has_bit(runtime_module_idx) {
+      chunk_by_module[runtime_module_idx] = Some(plan.chunk_count());
+    }
     let atom_count = prepared.atoms.len();
     let mut origin: Vec<usize> = (0..atom_count).collect();
     let mut split = FxHashSet::default();

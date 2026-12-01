@@ -99,6 +99,10 @@ impl ManualGroupPlan {
     }
     chunk_by_module
   }
+
+  pub(super) fn chunk_count(&self) -> usize {
+    self.groups.len()
+  }
 }
 
 /// The included normal modules that `keep` keeps, sorted by `stable_id` so that user-supplied
@@ -578,7 +582,7 @@ impl GroupEmitter<'_> {
 impl GenerateStage<'_> {
   /// `extract_standalone_runtime_chunk` places the runtime module before the groups, and nothing
   /// else.
-  fn modules_assigned_before_manual_groups(&self) -> IndexBitSet<ModuleIdx> {
+  pub(super) fn modules_assigned_before_manual_groups(&self) -> IndexBitSet<ModuleIdx> {
     let mut module_to_assigned = IndexBitSet::new(self.link_output.module_table.modules.len());
     let runtime_module_idx = self.link_output.runtime.id();
     if !self.options.code_splitting.is_disabled()

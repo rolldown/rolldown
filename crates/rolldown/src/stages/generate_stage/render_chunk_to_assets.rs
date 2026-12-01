@@ -12,7 +12,7 @@ use rolldown_error::{BuildResult, Diagnostics};
 use rolldown_utils::{
   index_vec_ext::IndexVecExt as _,
   indexmap::FxIndexMap,
-  rayon::{IntoParallelIterator, ParallelIterator},
+  rayon::{IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -68,6 +68,18 @@ impl GenerateStage<'_> {
     // (the last reader), which frees each module's AST as soon as it is printed
     // and drops the rest at scope exit — releasing the per-module bumpalo arenas
     // before minification (in `render_chunks`) and `finalize_assets` allocate.
+    let render_export_items_index_vec: &IndexVec<ChunkIdx, _> = &chunk_graph
+      .chunk_table
+      .chunks
+      .iter()
+      .map(|item| {
+        let mut map: FxIndexMap<SymbolRef, Vec<CompactStr>> = FxIndexMap::default();
+        get_export_items(item).into_iter().for_each(|(k, v)| {
+          map.entry(v).or_default().push(k);
+        });
+        map
+      })
+      .collect();
     let InstantiatedChunks {
       chunks: mut instantiated_chunks,
       instance: index_chunk_to_instance,
@@ -83,6 +95,7 @@ impl GenerateStage<'_> {
         used_symbol_refs,
         order_state,
         inline_renders,
+        render_export_items_index_vec,
       )
       .await?;
 
@@ -103,7 +116,35 @@ impl GenerateStage<'_> {
     for idx in pending_ast.keys().filter(|idx| text_replaced.contains(idx)) {
       final_text.insert(*idx, FinalTextSource::Hook);
     }
+    // A chunk whose code a hook replaced drops its retained ASTs unassembled; the others are
+    // assembled now, in parallel across chunks. See internal-docs/chunk-ast-minify/implementation.md.
     pending_ast.retain(|idx, _| !text_replaced.contains(idx));
+    if !pending_ast.is_empty() {
+      let this = &*self;
+      let make_ctx = |chunk_idx: ChunkIdx| GenerateContext {
+        chunk_idx,
+        chunk: &chunk_graph.chunk_table[chunk_idx],
+        options: this.options,
+        link_output: this.link_output,
+        used_symbol_refs,
+        order_wrap_state: order_state,
+        chunk_graph,
+        plugin_driver: this.plugin_driver,
+        module_id_to_codegen_ret: vec![],
+        group_body_codegen_rets: FxHashMap::default(),
+        render_export_items_index_vec,
+        resolved_paths: this.resolved_paths.as_ref(),
+        inline_state: &this.inline_state,
+        carried_renders: vec![],
+        hoisted_keep_names: &this.hoisted_keep_names,
+        chunk_ast_dce: None,
+        defer_ast: false,
+      };
+      pending_ast
+        .par_iter_mut()
+        .map(|(chunk_idx, owner)| owner.assemble(&make_ctx(*chunk_idx)))
+        .collect::<BuildResult<Vec<()>>>()?;
+    }
 
     augment_chunk_hash(self.plugin_driver, &mut instantiated_chunks).await?;
 
@@ -191,6 +232,10 @@ impl GenerateStage<'_> {
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(
+    clippy::too_many_arguments,
+    reason = "the export items are shared with post-hook assembly of deferred chunks"
+  )]
   async fn instantiate_chunks(
     &self,
     chunk_graph: &ChunkGraph,
@@ -199,6 +244,7 @@ impl GenerateStage<'_> {
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
     mut inline_renders: FxHashMap<ChunkIdx, Vec<CarriedRender>>,
+    render_export_items_index_vec: &IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>,
   ) -> BuildResult<InstantiatedChunks> {
     let mut index_chunk_to_instance: IndexChunkToInstance =
       index_vec![None; chunk_graph.chunk_table.len()];
@@ -206,18 +252,6 @@ impl GenerateStage<'_> {
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
     let mut ast_table = ast_table;
     let group_bodies_by_chunk = self.print_deferred_group_bodies(chunk_graph, &mut ast_table);
-    let render_export_items_index_vec = &chunk_graph
-      .chunk_table
-      .chunks
-      .iter()
-      .map(|item| {
-        let mut map: FxIndexMap<SymbolRef, Vec<CompactStr>> = FxIndexMap::default();
-        get_export_items(item).into_iter().for_each(|(k, v)| {
-          map.entry(v).or_default().push(k);
-        });
-        map
-      })
-      .collect();
     let (chunk_index_to_codegen_rets, mut prepared_chunks) = self.create_chunk_to_codegen_ret_map(
       chunk_graph,
       ast_table,
@@ -463,25 +497,6 @@ impl GenerateStage<'_> {
       self.options.format,
       rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
     );
-    let make_ctx = |chunk_idx: ChunkIdx| GenerateContext {
-      chunk_idx,
-      chunk: &chunk_graph.chunk_table[chunk_idx],
-      options: self.options,
-      link_output: self.link_output,
-      used_symbol_refs,
-      order_wrap_state: order_state,
-      chunk_graph,
-      plugin_driver: self.plugin_driver,
-      module_id_to_codegen_ret: vec![],
-      group_body_codegen_rets: FxHashMap::default(),
-      render_export_items_index_vec,
-      resolved_paths: self.resolved_paths.as_ref(),
-      inline_state: &self.inline_state,
-      carried_renders: vec![],
-      hoisted_keep_names: &self.hoisted_keep_names,
-      chunk_ast_dce: None,
-      defer_ast: false,
-    };
     let mut print_count: IndexVec<ModuleIdx, u32> = index_vec![0; ast_table.len()];
     for (chunk_idx, item) in chunk_graph.chunk_table.iter_enumerated() {
       // A record's modules were finalized and printed per carrier; its own ASTs stay untouched.
@@ -562,9 +577,7 @@ impl GenerateStage<'_> {
             // `owned_ast` is dropped here, releasing this module's arena.
           })
           .collect::<Vec<_>>();
-        // Readers have joined: assembly may now rebase spans and consume module bodies.
-        let prepared =
-          prepared.map(|prepared| prepared.assemble_deferred(&make_ctx(chunk_idx))).transpose()?;
+        // Deferred chunks are assembled after the render hooks (`PendingChunk::assemble`).
         Ok((codegen, prepared.map(|prepared| (chunk_idx, prepared))))
       })
       .collect::<BuildResult<Vec<_>>>()?;

@@ -1,7 +1,6 @@
 use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
 
 use oxc::{
-  allocator::Allocator,
   codegen::{self, CodegenOptions, CommentOptions},
   minifier::{ManglePropertyCache, MinifierOptions as OxcMinifierOptions},
   span::SourceType,
@@ -29,7 +28,6 @@ pub struct ChunkMinifier {
   codegen_options: CodegenOptions,
   source_type: SourceType,
   allocator_pool: AllocatorPool,
-  single_minifiable_chunk: bool,
   property_mangle_cache: OnceLock<ManglePropertyCache>,
 }
 
@@ -44,9 +42,9 @@ impl ChunkMinifier {
     else {
       return Ok(None);
     };
-    let minifiable_up_to_two =
-      chunks.iter().filter(|chunk| is_minifiable_ecma_chunk(chunk)).take(2).count();
-    if minify_options.mangle_properties.is_some() && minifiable_up_to_two > 1 {
+    if minify_options.mangle_properties.is_some()
+      && chunks.iter().filter(|chunk| is_minifiable_ecma_chunk(chunk)).take(2).count() > 1
+    {
       return Err(
         BuildDiagnostic::invalid_option(InvalidOptionType::ManglePropertiesWithMultipleChunks)
           .into(),
@@ -73,7 +71,6 @@ impl ChunkMinifier {
       codegen_options,
       source_type: options.format.source_type().with_jsx(true),
       allocator_pool: AllocatorPool::new(current_num_threads()),
-      single_minifiable_chunk: minifiable_up_to_two == 1,
       property_mangle_cache: OnceLock::new(),
     }))
   }
@@ -91,18 +88,11 @@ impl ChunkMinifier {
     filename: &str,
   ) -> BuildResult<(String, Option<SourceMap>)> {
     let has_map = map.is_some();
-    let presized_allocator = (self.single_minifiable_chunk && content.len() >= 256 * 1024)
-      .then(|| Allocator::with_capacity(content.len().saturating_mul(4)));
-    let pooled_allocator = presized_allocator.is_none().then(|| self.allocator_pool.get());
-    let allocator: &Allocator = match (&presized_allocator, &pooled_allocator) {
-      (Some(alloc), _) => alloc,
-      (None, Some(guard)) => guard,
-      (None, None) => unreachable!(),
-    };
+    let allocator_guard = self.allocator_pool.get();
     let (minified_content, detached_new_map, chunk_property_mangle_cache) = {
       // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
       let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
-        allocator,
+        &allocator_guard,
         &content,
         self.source_type,
         has_map,
@@ -119,8 +109,7 @@ impl ChunkMinifier {
       (minified_content, detached, chunk_property_mangle_cache)
     };
     // Release the Oxc AST arena and unminified chunk string before sourcemap composition allocates.
-    drop(presized_allocator);
-    drop(pooled_allocator);
+    drop(allocator_guard);
     drop(content);
 
     if let Some(cache) = chunk_property_mangle_cache {

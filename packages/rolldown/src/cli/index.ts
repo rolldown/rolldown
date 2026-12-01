@@ -1,6 +1,7 @@
 import process from 'node:process';
 import { version } from '../../package.json';
 import { parseCliArguments } from './arguments';
+import { showHelp } from './commands/help';
 import { logger } from './logger';
 import { checkNodeVersion } from './version-check';
 
@@ -29,7 +30,6 @@ async function main() {
   }
 
   if (cliOptions.help) {
-    const { showHelp } = await import('./commands/help');
     showHelp();
     return;
   }
@@ -53,7 +53,6 @@ async function main() {
     return;
   }
 
-  const { showHelp } = await import('./commands/help');
   showHelp();
 }
 

@@ -291,26 +291,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
     let flat_options = FlatOptions::from_shared_options(&options);
     let symbol_ref_db = SymbolRefDb::new();
-    let define_leaf_needles = if options.define.is_empty() {
-      Vec::new()
-    } else {
-      let mut needles = Vec::with_capacity(options.define.len());
-      let mut all_valid = true;
-      for (k, _) in &options.define {
-        let seg = k.rsplit('.').next().unwrap_or("").trim();
-        let valid = !seg.is_empty()
-          && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$');
-        if valid {
-          if !needles.iter().any(|existing: &String| existing == seg) {
-            needles.push(seg.to_string());
-          }
-        } else {
-          all_valid = false;
-          break;
-        }
-      }
-      if all_valid { needles } else { Vec::new() }
-    };
     let meta = TaskContextMeta {
       replace_global_define_config: if options.define.is_empty() {
         None
@@ -322,7 +302,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             .collect::<Vec<BuildDiagnostic>>()
         })?
       },
-      define_leaf_needles,
     };
 
     // Unbounded as defense in depth. If any sender ends up driven from a sync
@@ -1797,7 +1776,7 @@ mod tests {
       resolver: bundle.resolver,
       fs: bundle.fs,
       plugin_driver: bundle.plugin_driver,
-      meta: TaskContextMeta { replace_global_define_config: None, define_leaf_needles: Vec::new() },
+      meta: TaskContextMeta { replace_global_define_config: None },
       late_entries: FxDashSet::default(),
       can_resolve_sync: true,
     });

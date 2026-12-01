@@ -39,8 +39,8 @@ bin/cli.mjs
 
 | File                              | Role                                                                              |
 | --------------------------------- | --------------------------------------------------------------------------------- |
-| `cli/index.ts`                    | Entry point — calls `parseCliArguments()` and dispatches the command              |
-| `cli/arguments/index.ts`          | Synchronous parsing + `options` export consumed by `help.ts`                      |
+| `cli/index.ts`                    | Entry point — orchestrates the pipeline                                           |
+| `cli/arguments/index.ts`          | Core parsing — cac setup, option registration, post-processing                    |
 | `cli/arguments/normalize.ts`      | Splits flat options into `input`/`output`, validates with valibot                 |
 | `cli/arguments/alias.ts`          | Short flags, `reverse`, `requireValue`, `hint` config                             |
 | `cli/arguments/utils.ts`          | `setNestedProperty`, `camelCaseToKebabCase`                                       |

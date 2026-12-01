@@ -12,6 +12,7 @@ use rolldown_error::{
   BuildDiagnostic, BuildResult, DiagnosticOptions, EventKindSwitcher,
   ExternalModuleConflictImporter, UnloadableDependencyContext, downcast_napi_error_diagnostics,
 };
+use rolldown_utils::ecmascript::legitimize_identifier_name;
 use rolldown_utils::indexmap::FxIndexSet;
 
 use rolldown_fs::FileSystem;
@@ -157,28 +158,25 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
 
     let mut warnings = vec![];
 
-    let CreateEcmaViewReturn {
-      ecma_view,
-      ecma_related,
-      raw_import_records,
-      tla_keyword_span,
-      repr_name,
-    } = create_ecma_view(
-      &mut CreateModuleContext {
-        stable_id: &stable_id,
-        module_idx: self.module_idx,
-        plugin_driver: &self.ctx.plugin_driver,
-        resolved_id: &self.resolved_id,
-        options: &self.ctx.options,
-        warnings: &mut warnings,
-        module_type: module_type.clone(),
-        replace_global_define_config: self.ctx.meta.replace_global_define_config.clone(),
-        define_leaf_needles: &self.ctx.meta.define_leaf_needles,
-        flat_options: self.flat_options,
-      },
-      CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects, declared_module_size },
-    )
-    .await?;
+    let CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span } =
+      create_ecma_view(
+        &mut CreateModuleContext {
+          stable_id: &stable_id,
+          module_idx: self.module_idx,
+          plugin_driver: &self.ctx.plugin_driver,
+          resolved_id: &self.resolved_id,
+          options: &self.ctx.options,
+          warnings: &mut warnings,
+          module_type: module_type.clone(),
+          replace_global_define_config: self.ctx.meta.replace_global_define_config.clone(),
+          flat_options: self.flat_options,
+        },
+        CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects, declared_module_size },
+      )
+      .await?;
+
+    let repr_name = self.resolved_id.id.representative_name();
+    let repr_name = legitimize_identifier_name(&repr_name).into_owned();
 
     let mut module = NormalModule {
       repr_name,

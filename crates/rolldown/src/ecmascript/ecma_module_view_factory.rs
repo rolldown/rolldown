@@ -25,7 +25,6 @@ pub struct CreateEcmaViewReturn {
   /// the task result into a centralized map on the link stage so it doesn't
   /// need to live on every `EcmaView`.
   pub tla_keyword_span: Option<Span>,
-  pub repr_name: String,
 }
 
 pub async fn create_ecma_view(
@@ -183,13 +182,7 @@ pub async fn create_ecma_view(
 
   let ecma_related =
     EcmaRelated { ast, symbols, dynamic_import_rec_exports_usage, preserve_jsx, stmt_infos };
-  Ok(CreateEcmaViewReturn {
-    ecma_view,
-    ecma_related,
-    raw_import_records,
-    tla_keyword_span,
-    repr_name: repr_name.into_owned(),
-  })
+  Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })
 }
 
 /// What `treeshake.moduleSideEffects` says about one module.

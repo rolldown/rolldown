@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // index.js
 const plugin = { rules: { "test-rule": require("./rule.js") } };
+
 module.exports = plugin;
 
 ```
@@ -17,6 +18,7 @@ module.exports = plugin;
 ```js
 // rule.js
 const rule = { name: "test" };
+
 module.exports = rule;
 
 ```
@@ -30,6 +32,7 @@ module.exports = rule;
 ```js
 // index.js
 const plugin = { rules: { "test-rule": require("./rule.js") } };
+
 module.exports = plugin;
 
 ```
@@ -39,6 +42,7 @@ module.exports = plugin;
 ```js
 // rule.js
 const rule = { name: "test" };
+
 module.exports = rule;
 
 ```

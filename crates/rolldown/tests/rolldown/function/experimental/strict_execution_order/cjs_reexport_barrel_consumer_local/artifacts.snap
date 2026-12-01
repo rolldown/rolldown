@@ -16,6 +16,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { i as __toESM, n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -29,6 +30,7 @@ function init_stack() {
 		};
 	})))();
 }
+
 // node_modules/pure-barrel/clone-deep.cjs
 var require_clone_deep = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("clone-deep");
@@ -42,6 +44,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
+
 export { init_stack as i, init_pure_barrel_cjs_0 as n, Stack as r, import_clone_deep as t };
 
 ```
@@ -60,6 +63,7 @@ export { loadNamespace, loadRoute };
 ```js
 import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
 import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+
 // node_modules/pure-barrel/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -69,6 +73,7 @@ function init_cn() {
 		globalThis.__events.push("cn");
 	})))();
 }
+
 // node_modules/pure-barrel/index.js
 var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 	Stack: () => Stack,
@@ -78,6 +83,7 @@ var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 function init_pure_barrel() {
 	return (init_pure_barrel = __esmMin((() => {})))();
 }
+
 // main.js
 function loadRoute() {
 	return import("./route.js");
@@ -91,6 +97,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
+
 export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as t };
 
 ```
@@ -109,6 +116,7 @@ export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
 import { n as __esmMin } from "./rolldown-runtime.js";
 import "./main2.js";
 import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+
 // route.js
 var stack, value;
 function init_route() {
@@ -120,6 +128,7 @@ function init_route() {
 		value = stack.items[0];
 	})))();
 }
+
 init_route();
 export { value };
 
@@ -142,6 +151,7 @@ export { value };
 
 ```js
 import { i as __toESM, n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -155,6 +165,7 @@ function init_stack() {
 		};
 	})))();
 }
+
 // node_modules/pure-barrel/clone-deep.cjs
 var require_clone_deep = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("clone-deep");
@@ -168,6 +179,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
+
 export { init_stack as i, init_pure_barrel_cjs_0 as n, Stack as r, import_clone_deep as t };
 
 ```
@@ -186,11 +198,13 @@ export { loadNamespace, loadRoute };
 ```js
 import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
 import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+
 // node_modules/pure-barrel/cn.js
 globalThis.__events.push("cn");
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
 }
+
 // node_modules/pure-barrel/index.js
 var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 	Stack: () => Stack,
@@ -200,6 +214,7 @@ var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 function init_pure_barrel() {
 	return (init_pure_barrel = __esmMin((() => {})))();
 }
+
 // main.js
 function loadRoute() {
 	return import("./route.js");
@@ -212,6 +227,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
+
 export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as t };
 
 ```
@@ -230,6 +246,7 @@ export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
 import { n as __esmMin } from "./rolldown-runtime.js";
 import "./main2.js";
 import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+
 // route.js
 var stack, value;
 function init_route() {
@@ -241,6 +258,7 @@ function init_route() {
 		value = stack.items[0];
 	})))();
 }
+
 init_route();
 export { value };
 
@@ -265,6 +283,7 @@ import { __esmMin, __exportAll } from "./_rolldown/runtime.js";
 import { cn } from "../node_modules/pure-barrel/cn.js";
 import { Stack, init_stack } from "../node_modules/pure-barrel/stack.js";
 import { import_clone_deep, init_pure_barrel_cjs_0 } from "../node_modules/pure-barrel/clone-deep.js";
+
 // node_modules/pure-barrel/index.js
 var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 	Stack: () => Stack,
@@ -274,6 +293,7 @@ var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 function init_pure_barrel() {
 	return (init_pure_barrel = __esmMin((() => {})))();
 }
+
 export { init_pure_barrel, init_pure_barrel_cjs_0, init_stack, pure_barrel_exports };
 
 ```
@@ -283,6 +303,7 @@ export { init_pure_barrel, init_pure_barrel_cjs_0, init_stack, pure_barrel_expor
 ```js
 import { __esmMin } from "./_virtual/_rolldown/runtime.js";
 import { cn } from "./node_modules/pure-barrel/cn.js";
+
 // main.js
 function loadRoute() {
 	return import("./route.js");
@@ -295,6 +316,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
+
 init_main();
 export { loadNamespace, loadRoute };
 
@@ -304,6 +326,7 @@ export { loadNamespace, loadRoute };
 
 ```js
 import { __commonJSMin, __esmMin, __toESM } from "../../_virtual/_rolldown/runtime.js";
+
 // node_modules/pure-barrel/clone-deep.cjs
 var require_clone_deep = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("clone-deep");
@@ -317,6 +340,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
+
 export default require_clone_deep();
 export { import_clone_deep, init_pure_barrel_cjs_0 };
 
@@ -330,6 +354,7 @@ globalThis.__events.push("cn");
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
 }
+
 export { cn };
 
 ```
@@ -338,6 +363,7 @@ export { cn };
 
 ```js
 import { __esmMin } from "../../_virtual/_rolldown/runtime.js";
+
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -351,6 +377,7 @@ function init_stack() {
 		};
 	})))();
 }
+
 init_stack();
 export { Stack, init_stack };
 
@@ -363,6 +390,7 @@ import { __esmMin } from "./_virtual/_rolldown/runtime.js";
 import { Stack, init_stack } from "./node_modules/pure-barrel/stack.js";
 import { import_clone_deep, init_pure_barrel_cjs_0 } from "./node_modules/pure-barrel/clone-deep.js";
 import "./_virtual/pure-barrel.js";
+
 // route.js
 var stack, value;
 function init_route() {
@@ -374,6 +402,7 @@ function init_route() {
 		value = stack.items[0];
 	})))();
 }
+
 init_route();
 export { value };
 
@@ -396,6 +425,7 @@ export { value };
 
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -409,6 +439,7 @@ function init_stack() {
 		};
 	})))();
 }
+
 // node_modules/pure-barrel/clone-deep.cjs
 var require_clone_deep = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports, module) => {
 	globalThis.__events.push("clone-deep");
@@ -422,6 +453,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_clone_deep(), 1);
 	})))();
 }
+
 Object.defineProperty(exports, "Stack", {
 	enumerable: true,
 	get: function() {
@@ -465,6 +497,7 @@ exports.loadRoute = require_main.loadRoute;
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 const require_clone_deep = require("./clone-deep.js");
+
 // node_modules/pure-barrel/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -474,6 +507,7 @@ function init_cn() {
 		globalThis.__events.push("cn");
 	})))();
 }
+
 // node_modules/pure-barrel/index.js
 var pure_barrel_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 	Stack: () => require_clone_deep.Stack,
@@ -483,6 +517,7 @@ var pure_barrel_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 function init_pure_barrel() {
 	return (init_pure_barrel = require_rolldown_runtime.__esmMin((() => {})))();
 }
+
 // main.js
 function loadRoute() {
 	return Promise.resolve().then(() => require("./route.js"));
@@ -496,6 +531,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
+
 Object.defineProperty(exports, "init_main", {
 	enumerable: true,
 	get: function() {
@@ -526,7 +562,46 @@ Object.defineProperty(exports, "loadRoute", {
 ### rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esmMin = (fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+};
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
 	get: function() {
@@ -560,6 +635,7 @@ Object.defineProperty(exports, "__toESM", {
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 require("./main2.js");
 const require_clone_deep = require("./clone-deep.js");
+
 // route.js
 var stack, value;
 function init_route() {
@@ -571,6 +647,7 @@ function init_route() {
 		value = stack.items[0];
 	})))();
 }
+
 init_route();
 exports.value = value;
 
@@ -602,6 +679,7 @@ export { loadNamespace, loadRoute };
 
 ```js
 import { i as __toESM, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
+
 // node_modules/pure-barrel/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -611,6 +689,7 @@ function init_cn() {
 		globalThis.__events.push("cn");
 	})))();
 }
+
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -624,6 +703,7 @@ function init_stack() {
 		};
 	})))();
 }
+
 // node_modules/pure-barrel/clone-deep.cjs
 var require_clone_deep = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events.push("clone-deep");
@@ -631,6 +711,7 @@ var require_clone_deep = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		return JSON.parse(JSON.stringify(value));
 	};
 }));
+
 // node_modules/pure-barrel/index.js
 var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 	Stack: () => Stack,
@@ -645,6 +726,7 @@ function init_pure_barrel() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
+
 // main.js
 function loadRoute() {
 	return import("./route.js");
@@ -658,6 +740,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
+
 export { init_pure_barrel as a, import_clone_deep as i, loadNamespace as n, Stack as o, loadRoute as r, init_stack as s, init_main as t };
 
 ```
@@ -675,6 +758,7 @@ export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { a as init_pure_barrel, i as import_clone_deep, o as Stack } from "./main2.js";
+
 // route.js
 var stack, value;
 function init_route() {
@@ -686,6 +770,7 @@ function init_route() {
 		value = stack.items[0];
 	})))();
 }
+
 init_route();
 export { value };
 

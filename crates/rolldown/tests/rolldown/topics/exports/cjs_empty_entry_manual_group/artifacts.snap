@@ -15,6 +15,7 @@ require("./group.js");
 ```js
 // other.mjs
 const n = 19;
+
 Object.defineProperty(exports, "n", {
 	enumerable: true,
 	get: function() {

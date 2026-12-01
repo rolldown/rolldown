@@ -7,22 +7,26 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // a.js
-const a = require("./b-BK-U6TSe.cjs").import_value.x;
+const a = require("./b-BWD3_19V.cjs").import_value.x;
+
 exports.a = a;
 
 ```
 
-## b-BK-U6TSe.cjs
+## b-BWD3_19V.cjs
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+
 // b.js
 var import_value = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.x = 1;
 	exports.y = 2;
 })))();
 const b = import_value.y;
+
 Object.defineProperty(exports, "b", {
 	enumerable: true,
 	get: function() {
@@ -42,7 +46,7 @@ Object.defineProperty(exports, "import_value", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_b = require("./b-BK-U6TSe.cjs");
+const require_b = require("./b-BWD3_19V.cjs");
 exports.b = require_b.b;
 Object.defineProperty(exports, "x", {
 	enumerable: true,

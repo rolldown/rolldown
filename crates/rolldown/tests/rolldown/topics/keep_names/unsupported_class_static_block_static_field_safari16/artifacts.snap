@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
+
 // HIDDEN [\0rolldown/runtime.js]
 // a.js
 var Foo$1 = class Foo$1 {
@@ -22,8 +23,10 @@ var a_default = class {
 	static #_ = __name(this, "default");
 	static tag = this.name;
 };
+
 // c.js
 var Baz = class {};
+
 // b.js
 var Qux$1 = class Qux$1 {
 	static #_2 = __name(this, "Qux");
@@ -48,6 +51,7 @@ var Holder = class Holder {
 		};
 	}
 };
+
 // main.js
 var Foo = class {};
 const Bar = class {};
@@ -66,6 +70,7 @@ const Made = Holder.make();
 assert.strictEqual(Made.name, "Baz");
 assert.strictEqual(Made.tag, "Baz");
 assert.strictEqual(Made.read(), "holder");
+
 export { Bar, Foo, Qux };
 
 ```

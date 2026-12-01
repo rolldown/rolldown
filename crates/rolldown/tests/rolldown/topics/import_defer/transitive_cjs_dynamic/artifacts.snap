@@ -6,7 +6,69 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## d.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __deferNs = (init, ns, cjs) => {
+	var makeTarget = () => __defProp(Object.setPrototypeOf({}, null), Symbol.toStringTag, { value: "Deferred Module" }), target = makeTarget(), shape = target, seal = () => {
+		for (var key of __getOwnPropNames(ns).sort()) key === "then" || __defProp(shape, key, {
+			value: void 0,
+			writable: true,
+			enumerable: true
+		});
+		Object.preventExtensions(shape);
+	}, load = () => {
+		if (ns && shape === target) init();
+		else {
+			ns = init();
+			shape = cjs && !cjs.ready ? makeTarget() : target;
+			seal();
+		}
+	}, deferred = (key) => typeof key === "string" && key !== "then", own = (key) => __hasOwnProp.call(shape, key);
+	ns && seal();
+	return new Proxy(target, {
+		get: (t, key) => deferred(key) ? (load(), own(key) ? ns[key] : void 0) : t[key],
+		has: (t, key) => deferred(key) ? (load(), own(key)) : key in t,
+		getOwnPropertyDescriptor: (t, key) => deferred(key) ? (load(), own(key) ? {
+			value: ns[key],
+			writable: true,
+			enumerable: true,
+			configurable: shape !== target
+		} : void 0) : __getOwnPropDesc(t, key),
+		defineProperty: (t, key, desc) => deferred(key) ? (load(), shape === target && own(key) && !desc.configurable && desc.enumerable !== false && !("get" in desc || "set" in desc) && desc.writable !== false && (!("value" in desc) || Object.is(desc.value, ns[key]))) : own(key) && Reflect.defineProperty(t, key, desc),
+		deleteProperty: (t, key) => deferred(key) ? (load(), !own(key)) : Reflect.deleteProperty(t, key),
+		ownKeys: () => (load(), Reflect.ownKeys(shape)),
+		set: () => false,
+		setPrototypeOf: (t, proto) => proto === null
+	});
+};
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
+
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ x: () => x });
 var d_deferred = /* @__PURE__ */ __deferNs(() => (init_d(true), d_exports), d_exports);
@@ -17,6 +79,7 @@ function init_d() {
 		x = import_ext_dyn.value;
 	})))();
 }
+
 Object.defineProperty(exports, "d_deferred", {
 	enumerable: true,
 	get: function() {
@@ -48,9 +111,11 @@ Object.defineProperty(exports, "x", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // main.js
 (globalThis.__extLog ??= []).push("main");
 const load = () => (async (n) => (n = (await 0, require("./d.js")), n.d_deferred))();
+
 exports.load = load;
 
 ```

@@ -7,12 +7,15 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "assert";
+
 // HIDDEN [\0rolldown/runtime.js]
 // lib.js
 var lib_exports = /* @__PURE__ */ __exportAll({ a: () => a });
 const a = 1e3;
+
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({ ns: () => lib_exports });
+
 // main.js
 assert.deepStrictEqual(Object.getOwnPropertyNames(a_exports), ["ns"]);
 assert.deepStrictEqual(Object.getOwnPropertyNames(lib_exports), ["a"]);
@@ -28,14 +31,47 @@ assert.equal(Object.prototype.toString.call(lib_exports), "[object Module]");
 ### main.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let assert = require("assert");
 assert = __toESM(assert);
+
 // lib.js
 var lib_exports = /* @__PURE__ */ __exportAll({ a: () => a });
 const a = 1e3;
+
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({ ns: () => lib_exports });
+
 // main.js
 assert.default.deepStrictEqual(Object.getOwnPropertyNames(a_exports), ["ns"]);
 assert.default.deepStrictEqual(Object.getOwnPropertyNames(lib_exports), ["a"]);

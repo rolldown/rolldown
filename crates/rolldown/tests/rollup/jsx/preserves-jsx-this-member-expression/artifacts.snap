@@ -22,6 +22,7 @@ const view = {
 	}
 }.view;
 const render = () => <this.Comp />;
+
 export { Component, render, view };
 
 ```

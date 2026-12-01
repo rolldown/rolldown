@@ -13,6 +13,7 @@ function init_setup() {
 		globalThis.globalValue = "foo";
 	})))();
 }
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -20,6 +21,7 @@ function init_main() {
 		console.log("main");
 	})))();
 }
+
 init_main();
 
 ```
@@ -38,6 +40,7 @@ function init_setup() {
 		globalThis.globalValue = "foo";
 	}) }))();
 }
+
 // main.js
 function init_main() {
 	return (init_main = __esm({ "main.js": (() => {
@@ -45,6 +48,7 @@ function init_main() {
 		console.log("main");
 	}) }))();
 }
+
 init_main();
 
 ```
@@ -63,6 +67,7 @@ function init_setup() {
 		globalThis.globalValue = "foo";
 	}))();
 }
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin(() => {
@@ -70,6 +75,7 @@ function init_main() {
 		console.log("main");
 	}))();
 }
+
 init_main();
 
 ```

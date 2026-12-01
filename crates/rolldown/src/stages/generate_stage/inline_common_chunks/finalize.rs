@@ -19,7 +19,14 @@ use crate::{
 pub struct CarriedRender {
   pub record: ChunkIdx,
   /// One entry per module of the record, in the record's module order.
-  pub modules: Vec<ModuleRenderOutput>,
+  pub modules: Vec<CarriedModule>,
+}
+
+#[derive(Debug)]
+pub struct CarriedModule {
+  /// Retained until the carrier consumes it into its complete program, or uses the text path.
+  pub ast: Option<rolldown_ecmascript::EcmaAst>,
+  pub rendered: ModuleRenderOutput,
 }
 
 impl GenerateStage<'_> {
@@ -68,6 +75,8 @@ impl GenerateStage<'_> {
         first_carrier_of.entry(record).or_insert(file);
       }
     }
+    let retain_asts =
+      super::super::chunk_ast_dce::retain_inline_asts(self.options, self.plugin_driver);
     let has_enum_inlining = self.link_output.has_enum_inlining;
     let wrapper_refs = self.wrapper_refs(order_state);
 
@@ -79,7 +88,7 @@ impl GenerateStage<'_> {
         &wrapper_refs,
         &self.link_output.symbol_db,
       );
-      let modules: Vec<ModuleRenderOutput> = chunk_graph.chunk_table[record]
+      let modules: Vec<CarriedModule> = chunk_graph.chunk_table[record]
         .modules
         .iter()
         .map(|&module_idx| {
@@ -130,7 +139,9 @@ impl GenerateStage<'_> {
           }
           diagnostics.extend(bare_bridge_callee(ast.program(), &callees, &module.stable_id));
           // A factory body sits one level inside the `__share` arrow function.
-          crate::utils::render_ecma_module::render_normal_module(module, self.options, &ast, 1)
+          let rendered =
+            crate::utils::render_ecma_module::render_normal_module(module, self.options, &ast, 1);
+          CarriedModule { ast: retain_asts.then_some(ast), rendered }
         })
         .collect();
       (modules, diagnostics)

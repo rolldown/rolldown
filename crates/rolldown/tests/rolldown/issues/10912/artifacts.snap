@@ -11,6 +11,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 const Tag = "div";
 const Ns = 1;
 const Derived = "p";
+
 // main.jsx
 var Import_cjs = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.CjsTag = "div";
@@ -21,6 +22,7 @@ const b = <Ns.x />;
 const c = <Local>text</Local>;
 const d = <Derived />;
 const e = <Import_cjs.CjsTag />;
+
 export { Local, a, b, c, d, e };
 
 ```
@@ -37,6 +39,7 @@ export { Local, a, b, c, d, e };
 const Tag = "div";
 const Ns = 1;
 const Derived = "p";
+
 // main.jsx
 var Import_cjs = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.CjsTag = "div";
@@ -47,6 +50,7 @@ const b = <Ns.x />;
 const c = <Local>text</Local>;
 const d = <Derived />;
 const e = <Import_cjs.CjsTag />;
+
 export { Local, a, b, c, d, e };
 
 ```

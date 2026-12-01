@@ -22,8 +22,10 @@ Object.keys(node_path).forEach(function(k) {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // entry.js
 const seen = require("./mid.js").default.name;
+
 exports.seen = seen;
 
 ```
@@ -33,6 +35,7 @@ exports.seen = seen;
 ```js
 // mid.js
 var mid_default = { name: "value" };
+
 exports.default = mid_default;
 var node_path = require("node:path");
 Object.keys(node_path).forEach(function(k) {

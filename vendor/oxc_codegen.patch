@@ -1,0 +1,604 @@
+diff -ru -U0 a/src/binary_expr_visitor.rs b/src/binary_expr_visitor.rs
+--- a/src/binary_expr_visitor.rs	2026-12-01 02:42:49.881592948 +0000
++++ b/src/binary_expr_visitor.rs	2026-12-01 02:42:49.883610144 +0000
+@@ -105,6 +105,7 @@
+     pub operator: BinaryishOperator,
+     pub wrap: bool,
+     pub right_precedence: Precedence,
++    pub output_claimed: bool,
+ }
+ 
+ impl<'a> BinaryExpressionVisitor<'a> {
+@@ -140,6 +141,7 @@
+                 operator: v.operator,
+                 wrap: false,
+                 right_precedence: Precedence::Lowest,
++                output_claimed: false,
+             };
+         }
+ 
+@@ -155,6 +157,11 @@
+ 
+     pub fn check_and_prepare(&mut self, p: &mut Codegen) -> bool {
+         let e = self.e;
++        let span = match e {
++            Binaryish::Binary(e) => e.span,
++            Binaryish::Logical(e) => e.span,
++        };
++        self.output_claimed = p.begin_output_fragment(span);
+ 
+         // We don't need to print parentheses if both sides use the same logical operator
+         // For example: `(a     &&     b)         && c` should be printed as `a && b && c`
+@@ -252,5 +259,6 @@
+         if self.wrap {
+             p.print_ascii_byte(b')');
+         }
++        p.end_output_fragment(self.output_claimed);
+     }
+ }
+diff -ru -U0 a/src/cjs_module_lexer.rs b/src/cjs_module_lexer.rs
+--- a/src/cjs_module_lexer.rs	2026-12-01 02:42:49.881612402 +0000
++++ b/src/cjs_module_lexer.rs	2026-12-01 02:42:49.883625113 +0000
+@@ -54,7 +54,9 @@
+         return false;
+     };
+     p.print_ascii_byte(b'(');
++    let claimed = p.begin_output_fragment(str_lit.span);
+     p.print_string_literal(str_lit, false);
++    p.end_output_fragment(claimed);
+     p.add_source_mapping_end(call.span);
+     p.print_ascii_byte(b')');
+     true
+@@ -88,7 +90,9 @@
+             p.print_soft_space();
+         }
+         if i == 1 {
++            let claimed = p.begin_output_fragment(name.span);
+             p.print_string_literal(name, false);
++            p.end_output_fragment(claimed);
+         } else {
+             arg.print(p, ctx);
+         }
+@@ -125,7 +129,9 @@
+         p.print_str("?.");
+     }
+     p.print_ascii_byte(b'[');
++    let claimed = p.begin_output_fragment(key.span);
+     p.print_string_literal(key, false);
++    p.end_output_fragment(claimed);
+     p.print_ascii_byte(b']');
+     true
+ }
+@@ -161,6 +167,8 @@
+     if !matches!(str_lit.value.as_str(), Some("default" | "__esModule")) {
+         return false;
+     }
++    let claimed = p.begin_output_fragment(str_lit.span);
+     p.print_string_literal(str_lit, false);
++    p.end_output_fragment(claimed);
+     true
+ }
+diff -ru -U0 a/src/comment.rs b/src/comment.rs
+--- a/src/comment.rs	2026-12-01 02:42:49.881628929 +0000
++++ b/src/comment.rs	2026-12-01 02:42:49.883640423 +0000
+@@ -392,16 +392,20 @@
+         let Some(comments) = self.comments.remove(&start) else { return false };
+ 
+         for comment in &comments {
++            let claimed = self.begin_output_fragment(comment.span);
+             self.print_hard_newline();
+             self.print_indent();
+             self.print_comment(comment);
++            self.end_output_fragment(claimed);
+         }
+ 
+-        if comments.is_empty() {
+-            false
+-        } else {
++        if let Some(last) = comments.last() {
++            let claimed = self.begin_output_fragment(last.span);
+             self.print_hard_newline();
++            self.end_output_fragment(claimed);
+             true
++        } else {
++            false
+         }
+     }
+ 
+@@ -410,6 +414,7 @@
+             return;
+         };
+ 
++        let claimed = self.begin_output_fragment(first.span);
+         if first.preceded_by_newline() || would_strand_comments(comments) {
+             // Skip printing newline if this comment is already on a newline.
+             if let Some(b) = self.last_byte() {
+@@ -433,7 +438,11 @@
+         self.print_comment(first);
+ 
+         let mut prev = first;
+-        for comment in rest {
++        // rolldown patch: each later comment owns its separator; the last one also owns the
++        // trailing line break.
++        let mut last_claimed = None;
++        for (i, comment) in rest.iter().enumerate() {
++            let comment_claimed = self.begin_output_fragment(comment.span);
+             if breaks_line_between(prev, comment) {
+                 self.print_hard_newline();
+                 self.print_indent();
+@@ -442,18 +451,28 @@
+             }
+             self.print_comment(comment);
+             prev = comment;
++            if i + 1 == rest.len() {
++                last_claimed = Some(comment_claimed);
++            } else {
++                self.end_output_fragment(comment_claimed);
++            }
+         }
+         if breaks_line_after(prev) {
+             self.print_hard_newline();
+         } else {
+             self.print_next_indent_as_space = true;
+         }
++        if let Some(comment_claimed) = last_claimed {
++            self.end_output_fragment(comment_claimed);
++        }
++        self.end_output_fragment(claimed);
+     }
+ 
+     fn print_comment(&mut self, comment: &Comment) {
+         let Some(source_text) = self.source_text else {
+             return;
+         };
++        let claimed = self.begin_output_fragment(comment.span);
+         let comment_source = comment.span.source_text(source_text);
+         match comment.kind {
+             CommentKind::Line | CommentKind::HtmlOpen | CommentKind::SingleLineBlock => {
+@@ -488,6 +507,7 @@
+                 }
+             }
+         }
++        self.end_output_fragment(claimed);
+     }
+ 
+     /// Handle Eof / Linked / External Comments.
+diff -ru -U0 a/src/gen.rs b/src/gen.rs
+--- a/src/gen.rs	2026-12-01 02:42:49.881663415 +0000
++++ b/src/gen.rs	2026-12-01 02:42:49.883673836 +0000
+@@ -105,6 +105,7 @@
+ 
+ impl Gen for Statement<'_> {
+     fn r#gen(&self, p: &mut Codegen, ctx: Context) {
++        let claimed = p.begin_output_fragment(self.span());
+         match self {
+             // Most common statements first (based on parser order and frequency)
+             Self::BlockStatement(stmt) => {
+@@ -206,6 +207,7 @@
+                 p.print_semicolon_after_statement();
+             }
+         }
++        p.end_output_fragment(claimed);
+     }
+ }
+ 
+@@ -1308,6 +1310,7 @@
+ 
+ impl GenExpr for Expression<'_> {
+     fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
++        let claimed = p.begin_output_fragment(self.span());
+         match self {
+             // Most common expressions first (identifiers, member access, calls)
+             Self::Identifier(ident) => ident.print(p, ctx),
+@@ -1393,6 +1396,7 @@
+             // V8 intrinsics (rare)
+             Self::V8IntrinsicExpression(e) => e.print_expr(p, precedence, ctx),
+         }
++        p.end_output_fragment(claimed);
+     }
+ }
+ 
+@@ -2054,6 +2058,7 @@
+ impl GenExpr for BinaryExpression<'_> {
+     fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
+         let v = BinaryExpressionVisitor {
++            output_claimed: false,
+             // SAFETY:
+             // The pointer is stored on the heap and all will be consumed in the binary expression visitor.
+             e: Binaryish::Binary(unsafe {
+@@ -2084,6 +2089,7 @@
+ impl GenExpr for LogicalExpression<'_> {
+     fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
+         let v = BinaryExpressionVisitor {
++            output_claimed: false,
+             // SAFETY:
+             // The pointer is stored on the heap and all will be consumed in the binary expression visitor.
+             e: Binaryish::Logical(unsafe {
+diff -ru -U0 a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs	2026-12-01 02:42:49.881719791 +0000
++++ b/src/lib.rs	2026-12-01 02:42:49.883728249 +0000
+@@ -32,10 +32,15 @@
+ #[cfg(feature = "sourcemap")]
+ mod sourcemap_builder;
+ mod str;
++#[cfg(all(test, feature = "sourcemap"))]
++mod synthesized_sourcemap_tests;
+ 
+ use binary_expr_visitor::BinaryExpressionVisitor;
+ use comment::CommentsMap;
+ use operator::Operator;
++/// rolldown patch: re-exported so callers can share line tables across prints.
++#[cfg(feature = "sourcemap")]
++pub use sourcemap_builder::LineOffsetTables;
+ #[cfg(feature = "sourcemap")]
+ use sourcemap_builder::SourcemapBuilder;
+ use str::{Quote, cold_branch, is_script_close_tag};
+@@ -80,12 +85,18 @@
+     Align128(slots)
+ };
+ 
++mod output_ranges;
++pub use output_ranges::{OutputRange, OutputRangeOwner};
++
+ /// Output from [`Codegen::build`]
+ #[non_exhaustive]
+ pub struct CodegenReturn<'a> {
+     /// The generated source code.
+     pub code: String,
+ 
++    /// Opt-in actual emitted fragment ranges (independent of sourcemaps).
++    pub output_ranges: Vec<OutputRange>,
++
+     /// The source map from the input source code to the generated source code.
+     ///
+     /// You must set [`CodegenOptions::source_map_path`] for this to be [`Some`].
+@@ -123,13 +134,19 @@
+     /// Original source code of the AST
+     source_text: Option<&'a str>,
+ 
+-    scoping: Option<Scoping>,
++    /// rolldown patch: see [`Codegen::with_line_offset_tables`].
++    #[cfg(feature = "sourcemap")]
++    line_offset_tables: Option<std::sync::Arc<sourcemap_builder::LineOffsetTables>>,
++
++    scoping: Option<std::sync::Arc<Scoping>>,
+ 
+     /// Private member name mappings for mangling
+-    private_member_mappings: Option<IndexVec<ClassId, FxHashMap<String, CompactStr>>>,
++    private_member_mappings:
++        Option<std::sync::Arc<IndexVec<ClassId, FxHashMap<String, CompactStr>>>>,
+ 
+     /// Output Code
+     code: CodeBuffer,
++    output_ranges: Option<output_ranges::OutputRanges>,
+ 
+     // states
+     prev_op_end: usize,
+@@ -228,9 +245,12 @@
+         Self {
+             options,
+             source_text: None,
++            #[cfg(feature = "sourcemap")]
++            line_offset_tables: None,
+             scoping: None,
+             private_member_mappings: None,
+             code: CodeBuffer::default(),
++            output_ranges: None,
+             needs_semicolon: false,
+             need_space_before_dot: 0,
+             print_next_indent_as_space: false,
+@@ -271,6 +291,19 @@
+         self
+     }
+ 
++    /// rolldown patch: print against a shared source text (e.g. many programs whose spans index
++    /// one concatenated text), reusing its line tables instead of building them per print. Also
++    /// skips reserving the output for the whole source text.
++    #[cfg(feature = "sourcemap")]
++    #[must_use]
++    pub fn with_line_offset_tables(
++        mut self,
++        tables: std::sync::Arc<sourcemap_builder::LineOffsetTables>,
++    ) -> Self {
++        self.line_offset_tables = Some(tables);
++        self
++    }
++
+     /// Sets the source type for code fragments printed without a [`Program`].
+     #[must_use]
+     pub fn with_source_type(mut self, source_type: SourceType) -> Self {
+@@ -284,6 +317,13 @@
+     /// built `scoping`.
+     #[must_use]
+     pub fn with_scoping(mut self, scoping: Option<Scoping>) -> Self {
++        self.scoping = scoping.map(std::sync::Arc::new);
++        self
++    }
++
++    /// Share a chunk's symbol table across code generation of its individual modules.
++    #[must_use]
++    pub fn with_shared_scoping(mut self, scoping: Option<std::sync::Arc<Scoping>>) -> Self {
+         self.scoping = scoping;
+         self
+     }
+@@ -297,10 +337,27 @@
+         mut self,
+         mappings: Option<IndexVec<ClassId, FxHashMap<String, CompactStr>>>,
+     ) -> Self {
++        self.private_member_mappings = mappings.map(std::sync::Arc::new);
++        self
++    }
++
++    /// Share a chunk's private member mappings across code generation of its individual modules.
++    #[must_use]
++    pub fn with_shared_private_member_mappings(
++        mut self,
++        mappings: Option<std::sync::Arc<IndexVec<ClassId, FxHashMap<String, CompactStr>>>>,
++    ) -> Self {
+         self.private_member_mappings = mappings;
+         self
+     }
+ 
++    /// Continue the chunk-wide class numbering when printing one module at a time.
++    #[must_use]
++    pub fn with_class_id_offset(mut self, offset: usize) -> Self {
++        self.next_class_id = ClassId::from_usize(offset);
++        self
++    }
++
+     /// Print a [`Program`] into a string of source code.
+     ///
+     /// A source map will be generated if [`CodegenOptions::source_map_path`] is set.
+@@ -309,19 +366,32 @@
+         self.quote = if self.options.single_quote { Quote::Single } else { Quote::Double };
+         self.source_text = Some(program.source_text);
+         self.indent = self.options.initial_indent;
+-        self.code.reserve(program.source_text.len());
++        #[cfg(feature = "sourcemap")]
++        let shared_source = self.line_offset_tables.is_some();
++        #[cfg(not(feature = "sourcemap"))]
++        let shared_source = false;
++        if !shared_source {
++            self.code.reserve(program.source_text.len());
++        }
+         self.build_comments(&program.comments);
+         #[cfg(feature = "sourcemap")]
+         if let Some(path) = &self.options.source_map_path {
+-            self.sourcemap_builder = Some(SourcemapBuilder::new(path, program.source_text));
++            self.sourcemap_builder = Some(match self.line_offset_tables.take() {
++                Some(tables) => {
++                    SourcemapBuilder::new_with_line_offset_tables(path, program.source_text, tables)
++                }
++                None => SourcemapBuilder::new(path, program.source_text),
++            });
+         }
+         program.print(&mut self, Context::default());
+         let legal_comments = self.handle_eof_linked_or_external_comments(program);
++        let output_ranges = self.finish_output_ranges();
+         let code = self.code.into_string();
+         #[cfg(feature = "sourcemap")]
+         let map = self.sourcemap_builder.map(SourcemapBuilder::into_sourcemap);
+         CodegenReturn {
+             code,
++            output_ranges,
+             #[cfg(feature = "sourcemap")]
+             map,
+             #[cfg(not(feature = "sourcemap"))]
+@@ -809,6 +879,7 @@
+     fn print_semicolon_after_statement(&mut self) {
+         if self.options.minify {
+             self.needs_semicolon = true;
++            self.defer_output_semicolon();
+         } else {
+             self.print_str(";\n");
+         }
+@@ -817,7 +888,9 @@
+     #[inline]
+     fn print_semicolon_if_needed(&mut self) {
+         if self.needs_semicolon {
++            let previous = self.begin_output_semicolon();
+             self.print_semicolon();
++            self.end_output_semicolon(previous);
+             self.needs_semicolon = false;
+         }
+     }
+@@ -849,7 +922,7 @@
+             self.dedent();
+             self.print_indent();
+         }
+-        self.add_source_mapping_end(span);
++        self.add_source_mapping_block_end(span);
+         self.print_ascii_byte(b'}');
+     }
+ 
+@@ -863,11 +936,12 @@
+     fn print_block_end(&mut self, span: Span) {
+         self.dedent();
+         self.print_indent();
+-        self.add_source_mapping_end(span);
++        self.add_source_mapping_block_end(span);
+         self.print_ascii_byte(b'}');
+     }
+ 
+     fn print_body(&mut self, stmt: &Statement<'_>, ctx: Context) {
++        let claimed = self.begin_output_fragment(stmt.span());
+         match stmt {
+             Statement::BlockStatement(stmt) => {
+                 self.print_soft_space();
+@@ -887,6 +961,7 @@
+                 stmt.print(self, ctx);
+             }
+         }
++        self.end_output_fragment(claimed);
+     }
+ 
+     fn print_block_statement(&mut self, stmt: &BlockStatement<'_>, ctx: Context) {
+@@ -951,6 +1026,7 @@
+             && let Expression::StringLiteral(string) = expr
+         {
+             // Mirror `ExpressionStatement`'s printer, which this path stands in for
++            let claimed = self.begin_output_fragment(stmt.span);
+             self.print_comments_at(stmt.span.start);
+             if self.indent > 0 || self.print_next_indent_as_space {
+                 self.print_indent();
+@@ -964,6 +1040,7 @@
+                 self.print_ascii_byte(b')');
+             }
+             self.print_semicolon_after_statement();
++            self.end_output_fragment(claimed);
+         } else {
+             first.print(self, ctx);
+         }
+@@ -1167,6 +1244,18 @@
+     #[expect(clippy::needless_pass_by_ref_mut, clippy::unused_self)]
+     fn add_source_mapping(&mut self, _span: Span) {}
+ 
++    fn add_source_mapping_block_end(&mut self, span: Span) {
++        #[cfg(feature = "sourcemap")]
++        if span.is_empty()
++            && let Some(builder) = self.sourcemap_builder.as_mut()
++        {
++            // A generated block wrapper must not inherit its last real child's mapping.
++            builder.add_unmapped(self.code.as_bytes());
++            return;
++        }
++        self.add_source_mapping_end(span);
++    }
++
+     #[cfg(feature = "sourcemap")]
+     fn add_source_mapping_end(&mut self, span: Span) {
+         if let Some(sourcemap_builder) = self.sourcemap_builder.as_mut()
+Only in b/src: output_ranges.rs
+diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
+--- a/src/sourcemap_builder.rs	2026-12-01 02:42:49.881774653 +0000
++++ b/src/sourcemap_builder.rs	2026-12-01 02:42:49.883779496 +0000
+@@ -1,4 +1,4 @@
+-use std::{borrow::Cow, collections::hash_map::Entry, path::Path};
++use std::{borrow::Cow, collections::hash_map::Entry, path::Path, sync::Arc};
+ 
+ use oxc_index::{IndexVec, define_nonmax_u32_index_type};
+ use oxc_span::Span;
+@@ -56,6 +56,42 @@
+     columns: Vec<u32>,
+ }
+ 
++impl LineOffsetTables {
++    /// rolldown patch: build the tables for `source_text`.
++    pub fn new(source_text: &str) -> Self {
++        SourcemapBuilder::generate_line_offset_tables(source_text)
++    }
++
++    /// rolldown patch: tables of a text made of `parts`, each `(byte offset of the part in the
++    /// text, tables of the part)`, in increasing offset order. Lets callers build the parts'
++    /// tables in parallel. A part's lines keep their own boundaries, so a separator between
++    /// parts that would merge with a trailing `\r` into one `\r\n` break adds an empty line
++    /// instead; lines *within* each part are exact.
++    pub fn concat(parts: impl IntoIterator<Item = (u32, LineOffsetTables)>) -> Self {
++        let mut out = LineOffsetTables::default();
++        for (base, part) in parts {
++            let column_base = out.column_offsets.len();
++            out.lines.extend(part.lines.into_iter().map(|line| Line {
++                byte_offset_to_start_of_line: line.byte_offset_to_start_of_line + base,
++                column_offsets_id: line
++                    .column_offsets_id
++                    .map(|id| ColumnOffsetsId::from_usize(id.index() + column_base)),
++            }));
++            // `ColumnOffsets` are relative to their line's start, so they move as they are.
++            out.column_offsets.extend(part.column_offsets);
++        }
++        out
++    }
++
++    /// rolldown patch: index of the line that contains byte offset `position`.
++    pub fn line_index_of(&self, position: u32) -> u32 {
++        let idx = self.lines.partition_point(|line| line.byte_offset_to_start_of_line <= position);
++        #[expect(clippy::cast_possible_truncation)]
++        let idx = idx.saturating_sub(1) as u32;
++        idx
++    }
++}
++
+ #[derive(Debug)]
+ pub struct Line {
+     byte_offset_to_start_of_line: u32,
+@@ -77,7 +113,9 @@
+     last_generated_update: usize,
+     last_position: Option<u32>,
+     last_token_has_name: bool,
+-    line_offset_tables: LineOffsetTables,
++    // rolldown patch: shareable, so callers printing many programs against one big source text
++    // build the tables once.
++    line_offset_tables: Arc<LineOffsetTables>,
+     generated_line: u32,
+     generated_column: u32,
+     /// Tracks the last accessed line index to optimize sequential lookups in `search_original_line_and_column`.
+@@ -88,9 +126,19 @@
+ 
+ impl<'a> SourcemapBuilder<'a> {
+     pub fn new(path: &Path, source_text: &'a str) -> Self {
+-        let line_offset_tables = Self::generate_line_offset_tables(source_text);
++        let line_offset_tables = Arc::new(Self::generate_line_offset_tables(source_text));
++        Self::new_with_line_offset_tables(path, source_text, line_offset_tables)
++    }
++
++    /// rolldown patch: like [`Self::new`], with tables built by [`LineOffsetTables::new`] for
++    /// `source_text`.
++    pub fn new_with_line_offset_tables(
++        path: &Path,
++        source_text: &'a str,
++        line_offset_tables: Arc<LineOffsetTables>,
++    ) -> Self {
+         // Estimate mapping and name counts from source length to reduce reallocations.
+-        let source_len = source_text.len();
++        let source_len = source_text.len().min(1 << 20);
+         Self {
+             source_name: path.to_string_lossy().into_owned(),
+             original_source: source_text,
+@@ -203,6 +251,22 @@
+         self.last_token_has_name = name_id.is_some();
+     }
+ 
++    /// End mapped child coverage before a synthesized closing delimiter.
++    pub fn add_unmapped(&mut self, output: &[u8]) {
++        if self.last_position.take().is_none() {
++            return;
++        }
++        self.update_generated_line_and_column(output);
++        self.tokens.push(oxc_sourcemap::Token::new(
++            self.generated_line,
++            self.generated_column,
++            0,
++            0,
++            None,
++            None,
++        ));
++    }
++
+     fn add_name(&mut self, name: &'a str) -> u32 {
+         match self.names_map.entry(name) {
+             Entry::Occupied(entry) => *entry.get(),
+@@ -847,6 +911,23 @@
+     }
+ 
+     #[test]
++    fn unmapped_boundary_resumes_same_original_position() {
++        let mut builder = SourcemapBuilder::new(Path::new("x.js"), "a");
++        builder.add_unmapped(b"");
++        builder.add_source_mapping(b"", 0, None);
++        builder.add_unmapped(b"a");
++        builder.add_unmapped(b"a)");
++        builder.add_source_mapping(b"a) ", 0, None);
++        let map = builder.into_sourcemap();
++        assert_eq!(map.get_tokens().len(), 3);
++        let lookup = map.generate_lookup_table();
++        assert!(map.lookup_source_view_token(&lookup, 0, 0).unwrap().get_source_id().is_some());
++        assert!(map.lookup_source_view_token(&lookup, 0, 1).unwrap().get_source_id().is_none());
++        assert!(map.lookup_source_view_token(&lookup, 0, 2).unwrap().get_source_id().is_none());
++        assert!(map.lookup_source_view_token(&lookup, 0, 3).unwrap().get_source_id().is_some());
++    }
++
++    #[test]
+     fn generated_line_and_column_ascii_tails() {
+         for prefix_len in 0..=24 {
+             for (suffix, expected_line, expected_column) in [
+Only in b/src: synthesized_sourcemap_tests.rs

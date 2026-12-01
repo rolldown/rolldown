@@ -4,7 +4,7 @@ use rolldown_common::{
   ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
   Specifier, StaticImport, SymbolRef, WrapKind,
 };
-use rolldown_sourcemap::SourceJoiner;
+use rolldown_sourcemap::{SourceJoiner, SourceMapSource};
 use rolldown_utils::{
   concat_string,
   ecmascript::{escape_non_ascii, to_ecma_string_literal, to_module_import_export_name_with_ascii},
@@ -61,8 +61,15 @@ pub fn render_esm<'code>(
     source_joiner.append_source(intro);
   }
 
-  if let Some(imports) = render_esm_chunk_imports(ctx) {
-    source_joiner.append_source(imports);
+  // A chunk optimized on its AST carries the re-printed imports and exports (`chunk_ast_dce`).
+  let ast_dce = ctx.chunk_ast_dce.as_ref();
+  if let Some(imports) =
+    ast_dce.map_or_else(|| render_esm_chunk_imports(ctx), |out| out.imports.clone())
+  {
+    match ast_dce.and_then(|out| out.imports_map.clone()) {
+      Some(map) => source_joiner.append_source(SourceMapSource::new(imports, map)),
+      None => source_joiner.append_source(imports),
+    }
   }
   if !ctx.chunk_graph.async_consumer_layers.contains_key(&ctx.chunk_idx)
     && module_sources.first().is_none_or(|m| m.module_idx != ctx.link_output.runtime.id())
@@ -84,39 +91,33 @@ pub fn render_esm<'code>(
   // Register inline common chunk records and initialize their bridges before this file's module bodies run.
   render_inline_records(ctx, &mut source_joiner, carried_sources);
 
-  if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
-    if matches!(entry_module.exports_kind, ExportsKind::Esm) {
-      for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        let importee = &ctx.link_output.module_table[importee_idx];
-        if let Some(m) = importee.as_external() {
-          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // The attributes are part of the external module in both modes, so every import and
-          // re-export of it carries them.
-          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
-          source_joiner.append_source(concat_string!(
-            "export * from ",
-            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
-            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
-            "\n"
-          ));
-        }
-      }
-    }
+  if ast_dce.is_none()
+    && let Some(exports) = render_esm_external_star_exports(ctx)
+  {
+    source_joiner.append_source(exports);
   }
 
   // chunk content
   render_chunk_content(ctx, module_sources, &mut source_joiner);
 
-  if let Some(source) = render_wrapped_entry_chunk(ctx, None) {
+  if ast_dce.is_none()
+    && let Some(source) = render_wrapped_entry_chunk(ctx, None)
+  {
     source_joiner.append_source(source);
   }
 
+  // Chunks with a lazy host init call take the final-text route (`chunk_ast_dce::needs_text_route`).
   if let Some(source) = render_lazy_host_init_call(ctx) {
     source_joiner.append_source(source);
   }
 
-  if let Some(exports) = render_chunk_exports(ctx, None) {
-    source_joiner.append_source(exports);
+  if let Some(exports) =
+    ast_dce.map_or_else(|| render_chunk_exports(ctx, None), |out| out.exports.clone())
+  {
+    match ast_dce.and_then(|out| out.exports_map.clone()) {
+      Some(map) => source_joiner.append_source(SourceMapSource::new(exports, map)),
+      None => source_joiner.append_source(exports),
+    }
   }
 
   if let Some(outro) = outro {
@@ -130,7 +131,31 @@ pub fn render_esm<'code>(
   source_joiner
 }
 
-fn render_chunk_content<'code>(
+pub fn render_esm_external_star_exports(ctx: &GenerateContext<'_>) -> Option<String> {
+  let mut code = String::new();
+  if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
+    if matches!(entry_module.exports_kind, ExportsKind::Esm) {
+      for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
+        let importee = &ctx.link_output.module_table[importee_idx];
+        if let Some(m) = importee.as_external() {
+          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
+          // The attributes are part of the external module in both modes, so every import and
+          // re-export of it carries them.
+          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
+          code.push_str(&concat_string!(
+            "export * from ",
+            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
+            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+            "\n"
+          ));
+        }
+      }
+    }
+  }
+  (!code.is_empty()).then_some(code)
+}
+
+pub(super) fn render_chunk_content<'code>(
   ctx: &GenerateContext<'_>,
   module_sources: &'code [RenderedModuleSource],
   source_joiner: &mut SourceJoiner<'code>,
@@ -453,7 +478,7 @@ fn group_steps_to_write<'ctx>(
     .collect()
 }
 
-fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
+pub fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
   let mut s = String::new();
   let ascii_only = ctx.options.charset.is_ascii();
   let require_import = ctx.chunk.node_require_import();

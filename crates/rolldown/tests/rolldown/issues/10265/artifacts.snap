@@ -14,16 +14,20 @@ function getB() {
 var init_b = __esmMin((() => {
 	init_a();
 }));
+
 // leaf.js
 function leaf() {
 	return "leaf";
 }
+
+// a.js
 function getA() {
 	return getB && leaf ? "a" : "unreachable";
 }
 var init_a = __esmMin((() => {
 	init_b();
 }));
+
 // main.js
 var result;
 function init_main() {
@@ -33,6 +37,7 @@ function init_main() {
 		result = getA();
 	})))();
 }
+
 init_main();
 export { result };
 
@@ -53,20 +58,25 @@ function getB() {
 var init_b = __esmMin((() => {
 	init_a();
 }));
+
 // leaf.js
 function leaf() {
 	return "leaf";
 }
+
+// a.js
 function getA() {
 	return getB && leaf ? "a" : "unreachable";
 }
 var init_a = __esmMin((() => {
 	init_b();
 }));
+
 // main.js
 init_a();
 init_a();
 const result = getA();
+
 export { result };
 
 ```

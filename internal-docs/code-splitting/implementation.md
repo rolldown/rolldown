@@ -613,7 +613,7 @@ Iterative DFS from the chunk's roots. Only follows `ImportKind::Import` edges �
 These maps are stored on each `Chunk` and consumed during module finalization:
 
 - **`remove_map`** — Read in `finalizer_context.rs`. The `ScopeHoistingFinalizer` checks whether any of the current module's import records should have their init calls suppressed (the init call is being moved elsewhere).
-- **`insert_map`** — Read in `finalize_modules.rs`. For each target module, the rendered init call strings from the original locations are prepended to the module's output via `PrependRenderedImport` mutations.
+- **`insert_map`** — Read in `finalize_modules.rs`. The donor finalizer captures each finalized init statement in an owned AST fragment with cleared semantic IDs and synthetic spans. After all finalizers finish, these statements are cloned into the target allocator and prepended in `insert_map` order. The recipient finalizer is not re-run. See [ast-mutation](../ast-mutation/implementation.md#transferred-finalized-imports).
 
 ```rust
 // On Chunk (in rolldown_common::chunk)

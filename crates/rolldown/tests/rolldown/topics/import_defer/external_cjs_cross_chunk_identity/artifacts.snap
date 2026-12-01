@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // d.js
 var import_ext_ns;
 function init_d() {
@@ -15,8 +16,10 @@ function init_d() {
 		import_ext_ns = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-ns", require("ext-ns"));
 	})))();
 }
+
 // main.js
 const lazyNamespace = () => (init_d(true), import_ext_ns);
+
 exports.lazyNamespace = lazyNamespace;
 
 ```
@@ -40,7 +43,50 @@ Object.defineProperty(exports, "c", {
 ## rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+var __toESMCache = [];
+var __toESMCached = (key, mod, isNodeMode, cache, ns) => {
+	cache = __toESMCache[isNodeMode ? 1 : 0] || (__toESMCache[isNodeMode ? 1 : 0] = /* @__PURE__ */ new Map());
+	if (!(ns = cache.get(key))) cache.set(key, ns = __toESM(mod, isNodeMode));
+	return ns;
+};
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
 Object.defineProperty(exports, "__esmSync", {
 	enumerable: true,
 	get: function() {

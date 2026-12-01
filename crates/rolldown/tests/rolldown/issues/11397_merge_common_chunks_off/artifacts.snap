@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as __exportAll } from "./rolldown-runtime.js";
+
 // form.js
 var form_exports = /* @__PURE__ */ __exportAll({
 	count: () => 1,
@@ -14,6 +15,7 @@ var form_exports = /* @__PURE__ */ __exportAll({
 });
 const count = 1;
 const loadPage = () => import("./page.js");
+
 export { count, loadPage, form_exports as t };
 
 ```
@@ -22,10 +24,13 @@ export { count, loadPage, form_exports as t };
 
 ```js
 import { r as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
+
+// main.js
 const value = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { value: 1 };
 })))())).default.value;
 const loadForm = () => import("./form.js").then((n) => n.t);
+
 export { loadForm, value };
 
 ```
@@ -34,8 +39,10 @@ export { loadForm, value };
 
 ```js
 import { t as form_exports } from "./form.js";
+
 // page.js
 var page_default = () => form_exports;
+
 export { page_default as default };
 
 ```

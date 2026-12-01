@@ -120,6 +120,7 @@ use crate::{
 };
 
 mod async_fallback_chunks;
+pub mod chunk_ast_dce;
 mod chunk_ext;
 mod chunk_optimizer;
 mod code_splitting;
@@ -701,6 +702,8 @@ impl<'a> GenerateStage<'a> {
           inline_state: &self.inline_state,
           carried_renders: vec![],
           hoisted_keep_names: &self.hoisted_keep_names,
+          chunk_ast_dce: None,
+          defer_ast: false,
         },
         entry_module,
         &export_names,

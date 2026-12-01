@@ -50,6 +50,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
 // b.js
 function init_b() {
 	return (init_b = __esmState((() => {
@@ -58,17 +59,21 @@ function init_b() {
 		throw new Error("B failed");
 	}), () => [init_a, init_log]))(arguments[0]);
 }
+
+// a.js
 function init_a() {
 	return (init_a = __esmState((() => {
 		init_log(init_a);
 		log.push("a");
 	}), () => [init_b, init_log]))(arguments[0]);
 }
+
 // main.js
 init_log();
 init_a();
 log.push("b: " + read(() => (__esmDefer(init_b), void 0)));
 log.push("a: " + read(() => (__esmDefer(init_a), 1)));
+
 export { log };
 
 ```

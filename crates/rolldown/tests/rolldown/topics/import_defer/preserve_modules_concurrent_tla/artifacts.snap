@@ -15,6 +15,7 @@ export { __esmDefer, __esmDepDone, __esmEnd, __esmFail, __esmGather, __esmState 
 
 ```js
 import { __esmEnd, __esmFail, __esmState } from "./_virtual/_rolldown/runtime.js";
+
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -28,6 +29,7 @@ function init_a() {
 		__esmEnd(init_a);
 	}), () => [], 3))(arguments[0]);
 }
+
 export { init_a };
 
 ```
@@ -36,6 +38,7 @@ export { init_a };
 
 ```js
 import { __esmEnd, __esmFail, __esmState } from "./_virtual/_rolldown/runtime.js";
+
 // b.js
 function init_b() {
 	return (init_b = __esmState((async () => {
@@ -51,6 +54,7 @@ function init_b() {
 		__esmEnd(init_b);
 	}), () => [], 3))(arguments[0]);
 }
+
 export { init_b };
 
 ```
@@ -60,6 +64,7 @@ export { init_b };
 ```js
 import { __esmDefer, __esmGather } from "./_virtual/_rolldown/runtime.js";
 import { init_target } from "./target.js";
+
 // main.js
 __esmGather(init_target) || await __esmGather();
 console.log("main", (__esmDefer(init_target), 1));
@@ -72,6 +77,8 @@ console.log("main", (__esmDefer(init_target), 1));
 import { __esmDepDone, __esmEnd, __esmFail, __esmState } from "./_virtual/_rolldown/runtime.js";
 import { init_a } from "./a.js";
 import { init_b } from "./b.js";
+
+// target.js
 function init_target() {
 	return (init_target = __esmState((async () => {
 		try {
@@ -84,6 +91,7 @@ function init_target() {
 		__esmEnd(init_target);
 	}), () => [init_a, init_b], 1))(arguments[0]);
 }
+
 export { init_target };
 
 ```

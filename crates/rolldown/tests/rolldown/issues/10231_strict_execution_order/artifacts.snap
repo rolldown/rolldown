@@ -6,7 +6,37 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## _virtual/_rolldown/runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esmMin = (fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+};
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 exports.__commonJSMin = __commonJSMin;
 exports.__esmMin = __esmMin;
 exports.__toESM = __toESM;
@@ -17,6 +47,7 @@ exports.__toESM = __toESM;
 
 ```js
 const require_runtime = require("../_virtual/_rolldown/runtime.js");
+
 // barrel/clone-deep.cjs
 var require_clone_deep = /* @__PURE__ */ require_runtime.__commonJSMin(((exports, module) => {
 	module.exports = function cloneDeep(value) {
@@ -29,6 +60,7 @@ function init_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ require_runtime.__toESM(require_clone_deep());
 	})))();
 }
+
 Object.defineProperty(exports, "default", {
 	enumerable: true,
 	get: function() {
@@ -57,6 +89,7 @@ Object.defineProperty(exports, "init_barrel_cjs_0", {
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
 }
+
 exports.cn = cn;
 
 ```
@@ -68,10 +101,12 @@ const require_runtime = require("../_virtual/_rolldown/runtime.js");
 const require_cn = require("./cn.js");
 const require_stack = require("./stack.js");
 const require_clone_deep = require("./clone-deep.js");
+
 // barrel/index.js
 function init_barrel() {
 	return (init_barrel = require_runtime.__esmMin((() => {})))();
 }
+
 require_clone_deep.init_barrel_cjs_0();
 exports.Stack = require_stack.Stack;
 exports.cn = require_cn.cn;
@@ -94,6 +129,7 @@ var Stack = class {
 		this.items.push(value);
 	}
 };
+
 exports.Stack = Stack;
 
 ```
@@ -108,6 +144,7 @@ const require_clone_deep = require("./barrel/clone-deep.js");
 let node_assert = require("node:assert");
 require("./barrel/index.js");
 node_assert = require_runtime.__toESM(node_assert);
+
 // main.js
 var ready;
 function init_main() {
@@ -119,6 +156,7 @@ function init_main() {
 		});
 	})))();
 }
+
 init_main();
 exports.ready = ready;
 
@@ -131,6 +169,7 @@ const require_runtime = require("./_virtual/_rolldown/runtime.js");
 const require_stack = require("./barrel/stack.js");
 const require_clone_deep = require("./barrel/clone-deep.js");
 require("./barrel/index.js");
+
 // route.js
 var stack, value;
 function init_route() {
@@ -141,6 +180,7 @@ function init_route() {
 		value = stack.items[0];
 	})))();
 }
+
 init_route();
 exports.value = value;
 

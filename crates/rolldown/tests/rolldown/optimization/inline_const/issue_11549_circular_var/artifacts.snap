@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
+
 // b.js
 const same$1 = "local";
 const early = v;
@@ -16,6 +17,7 @@ const names = [
 	same,
 	same$1
 ];
+
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -29,6 +31,7 @@ assert.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
+
 export { __proto__, defaultValue as default, same, v };
 
 ```
@@ -41,6 +44,7 @@ export { __proto__, defaultValue as default, same, v };
 
 ```js
 import assert from "node:assert";
+
 // b.js
 const same$1 = "local";
 const early = v;
@@ -50,6 +54,7 @@ const names = [
 	same,
 	same$1
 ];
+
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -63,6 +68,7 @@ assert.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
+
 export { __proto__, defaultValue as default, same, v };
 
 ```
@@ -87,9 +93,31 @@ Object.defineProperties(exports, {
 	__esModule: { value: true },
 	[Symbol.toStringTag]: { value: "Module" }
 });
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let node_assert = require("node:assert");
 node_assert = __toESM(node_assert);
+
 // b.js
 const same$1 = "local";
 const early = v;
@@ -99,6 +127,7 @@ const names = [
 	same,
 	same$1
 ];
+
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -112,6 +141,7 @@ node_assert.default.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
+
 Object.defineProperty(exports, "__proto__", {
 	enumerable: true,
 	value: __proto__
@@ -130,6 +160,7 @@ exports.v = v;
 
 ```js
 import defaultValue, { __proto__, same as same$1, v } from "./main.js";
+
 // b.js
 const same = "local";
 const early = v;
@@ -139,6 +170,7 @@ const names = [
 	same$1,
 	same
 ];
+
 export { early, names };
 
 ```
@@ -148,6 +180,7 @@ export { early, names };
 ```js
 import assert from "node:assert";
 import { early, names } from "./b.js";
+
 // main.js
 var v = 3;
 var defaultValue = 4;
@@ -161,6 +194,7 @@ assert.deepStrictEqual(names, [
 	void 0,
 	"local"
 ]);
+
 export { __proto__, defaultValue as default, same, v };
 
 ```

@@ -15,11 +15,13 @@ export default require_dynamic();
 
 ```js
 import { t as __commonJSMin } from "./rolldown-runtime.js";
+
 // dynamic.js
 var require_dynamic = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1e3;
 	globalThis.a = 1e3;
 }));
+
 export { require_dynamic as t };
 
 ```
@@ -30,12 +32,14 @@ export { require_dynamic as t };
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { strictEqual } from "node:assert";
 import { t as require_dynamic } from "./dynamic2.js";
+
 // sideeffects.js
 function init_sideeffects() {
 	return (init_sideeffects = __esmMin((() => {
 		globalThis.a = 2;
 	})))();
 }
+
 // esm.js
 var a;
 function init_esm() {
@@ -46,6 +50,7 @@ function init_esm() {
 		strictEqual(a, 2);
 	})))();
 }
+
 // cjs.js
 function foo() {
 	return 100;
@@ -55,6 +60,7 @@ function init_cjs() {
 		init_esm();
 	})))();
 }
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -62,6 +68,7 @@ function init_main() {
 		console.log(`mod.foo: `, foo);
 	})))();
 }
+
 init_main();
 
 ```
@@ -90,11 +97,13 @@ export default require_dynamic();
 
 ```js
 import { t as __commonJSMin } from "./rolldown-runtime.js";
+
 // dynamic.js
 var require_dynamic = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1e3;
 	globalThis.a = 1e3;
 }));
+
 export { require_dynamic as t };
 
 ```
@@ -105,12 +114,14 @@ export { require_dynamic as t };
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { strictEqual } from "node:assert";
 import { t as require_dynamic } from "./dynamic2.js";
+
 // sideeffects.js
 function init_sideeffects() {
 	return (init_sideeffects = __esmMin((() => {
 		globalThis.a = 2;
 	})))();
 }
+
 // esm.js
 var a;
 function init_esm() {
@@ -121,6 +132,7 @@ function init_esm() {
 		strictEqual(a, 2);
 	})))();
 }
+
 // cjs.js
 function foo() {
 	return 100;
@@ -130,6 +142,7 @@ function init_cjs() {
 		init_esm();
 	})))();
 }
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -137,6 +150,7 @@ function init_main() {
 		console.log(`mod.foo: `, foo);
 	})))();
 }
+
 init_main();
 
 ```

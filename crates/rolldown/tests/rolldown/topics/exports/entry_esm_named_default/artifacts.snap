@@ -10,9 +10,11 @@ Object.defineProperties(exports, {
 	__esModule: { value: true },
 	[Symbol.toStringTag]: { value: "Module" }
 });
+
 // lib.js
 var lib_default = { value: 42 };
 const named = "named_value";
+
 exports.default = lib_default;
 exports.named = named;
 
@@ -22,12 +24,35 @@ exports.named = named;
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let node_assert = require("node:assert");
 const require_lib = require("./lib.js");
 node_assert = __toESM(node_assert);
+
 // main.js
 node_assert.default.strictEqual(require_lib.default.value, 42);
+
 exports.lib = require_lib.default;
 
 ```
@@ -54,6 +79,7 @@ exports.named = require_lib.named;
 
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // lib.js
 var lib_default, named;
 function init_lib() {
@@ -62,6 +88,7 @@ function init_lib() {
 		named = "named_value";
 	})))();
 }
+
 Object.defineProperty(exports, "init_lib", {
 	enumerable: true,
 	get: function() {
@@ -91,6 +118,7 @@ const require_rolldown_runtime = require("./rolldown-runtime.js");
 let node_assert = require("node:assert");
 const require_lib = require("./lib2.js");
 node_assert = require_rolldown_runtime.__toESM(node_assert);
+
 // main.js
 function init_main() {
 	return (init_main = require_rolldown_runtime.__esmMin((() => {
@@ -98,6 +126,7 @@ function init_main() {
 		node_assert.default.strictEqual(require_lib.lib_default.value, 42);
 	})))();
 }
+
 init_main();
 exports.lib = require_lib.lib_default;
 
@@ -106,7 +135,36 @@ exports.lib = require_lib.lib_default;
 ### rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esmMin = (fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
 	get: function() {

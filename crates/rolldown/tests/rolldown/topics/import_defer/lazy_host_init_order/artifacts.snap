@@ -23,11 +23,14 @@ init_a();
 
 ```js
 import { __esmSync } from "./_virtual/_rolldown/runtime.js";
+
+// a.js
 function init_a() {
 	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
+
 export { init_a };
 
 ```
@@ -38,6 +41,7 @@ export { init_a };
 import "./a.js";
 import "./_virtual/a.init.js";
 import "./y.js";
+
 // b.js
 globalThis.__initLog.push("b");
 
@@ -48,8 +52,10 @@ globalThis.__initLog.push("b");
 ```js
 import "./b.js";
 import { init_a } from "./a.js";
+
 // main.js
 const read = () => (init_a(true), "a");
+
 export { read };
 
 ```
@@ -69,7 +75,22 @@ globalThis.__initLog.push("y");
 ### _virtual/_rolldown/runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
 exports.__esmSync = __esmSync;
 
 ```
@@ -78,11 +99,14 @@ exports.__esmSync = __esmSync;
 
 ```js
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
+
+// a.js
 function init_a() {
 	return (init_a = require_runtime.__esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
+
 Object.defineProperty(exports, "init_a", {
 	enumerable: true,
 	get: function() {
@@ -97,6 +121,7 @@ Object.defineProperty(exports, "init_a", {
 ```js
 require("./a.js").init_a();
 require("./y.js");
+
 // b.js
 globalThis.__initLog.push("b");
 
@@ -108,8 +133,10 @@ globalThis.__initLog.push("b");
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./b.js");
 const require_a = require("./a.js");
+
 // main.js
 const read = () => (require_a.init_a(true), "a");
+
 exports.read = read;
 
 ```

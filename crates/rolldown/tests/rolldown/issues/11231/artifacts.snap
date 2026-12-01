@@ -17,12 +17,14 @@ var init_base = __esmMin((() => {
 		}
 	};
 }));
+
 // child.ts
 var Child;
 var init_child = __esmMin((() => {
 	init_base();
 	Child = class extends Base {};
 }));
+
 // app.ts
 var App;
 var init_app = __esmMin((() => {
@@ -33,6 +35,7 @@ var init_app = __esmMin((() => {
 		}
 	};
 }));
+
 export { Base as a, __esmMin as c, init_child as i, __exportAll as l, init_app as n, init_base as o, Child as r, __commonJSMin as s, App as t, __toCommonJS as u };
 
 ```
@@ -42,11 +45,13 @@ export { Base as a, __esmMin as c, init_child as i, __exportAll as l, init_app a
 ```js
 import { s as __commonJSMin, u as __toCommonJS } from "./app.js";
 import { n as lib_exports, t as init_lib } from "./lib2.js";
+
 // consumer.cts
 var require_consumer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	const lib = (init_lib(), __toCommonJS(lib_exports));
 	exports.create = () => lib.App.create();
 }));
+
 export default require_consumer();
 
 ```
@@ -64,6 +69,7 @@ init_lib();
 
 ```js
 import { a as Base, c as __esmMin, i as init_child, l as __exportAll, n as init_app, o as init_base, r as Child, t as App } from "./app.js";
+
 // lib.ts
 var lib_exports = /* @__PURE__ */ __exportAll({
 	App: () => App,
@@ -75,6 +81,7 @@ var init_lib = __esmMin((() => {
 	init_base();
 	init_child();
 }));
+
 export { lib_exports as n, init_lib as t };
 
 ```
@@ -83,9 +90,11 @@ export { lib_exports as n, init_lib as t };
 
 ```js
 import { a as Base, o as init_base } from "./app.js";
+
 // other.ts
 init_base();
 const other = () => Base;
+
 export { other };
 
 ```
@@ -98,6 +107,7 @@ export { other };
 
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
+
 // base.ts
 var Base;
 var init_base = __esmMin((() => {
@@ -108,12 +118,14 @@ var init_base = __esmMin((() => {
 		}
 	};
 }));
+
 // child.ts
 var Child;
 var init_child = __esmMin((() => {
 	init_base();
 	Child = class extends Base {};
 }));
+
 // app.ts
 var App;
 var init_app = __esmMin((() => {
@@ -124,6 +136,7 @@ var init_app = __esmMin((() => {
 		}
 	};
 }));
+
 export { Base as a, init_child as i, init_app as n, init_base as o, Child as r, App as t };
 
 ```
@@ -133,11 +146,13 @@ export { Base as a, init_child as i, init_app as n, init_base as o, Child as r, 
 ```js
 import { i as __toCommonJS, t as __commonJSMin } from "./rolldown-runtime.js";
 import { n as lib_exports, t as init_lib } from "./lib2.js";
+
 // consumer.cts
 var require_consumer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	const lib = (init_lib(), __toCommonJS(lib_exports));
 	exports.create = () => lib.App.create();
 }));
+
 export default require_consumer();
 
 ```
@@ -156,6 +171,7 @@ init_lib();
 ```js
 import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
 import { a as Base, i as init_child, n as init_app, o as init_base, r as Child, t as App } from "./app.js";
+
 // lib.ts
 var lib_exports = /* @__PURE__ */ __exportAll({
 	App: () => App,
@@ -167,6 +183,7 @@ var init_lib = __esmMin((() => {
 	init_base();
 	init_child();
 }));
+
 export { lib_exports as n, init_lib as t };
 
 ```
@@ -176,6 +193,7 @@ export { lib_exports as n, init_lib as t };
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
 import { a as Base, o as init_base } from "./app.js";
+
 // other.ts
 var other;
 function init_other() {
@@ -184,6 +202,7 @@ function init_other() {
 		other = () => Base;
 	})))();
 }
+
 init_other();
 export { other };
 

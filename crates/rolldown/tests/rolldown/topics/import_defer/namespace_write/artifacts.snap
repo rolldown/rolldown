@@ -14,6 +14,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
 // x.js
 var x_exports = /* @__PURE__ */ __exportAll({ value: () => 1 });
 var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports);
@@ -23,6 +24,7 @@ function init_x() {
 		log.push("x");
 	}), () => [init_log]))(arguments[0]);
 }
+
 // main.js
 init_log();
 const errorName = (fn) => {
@@ -45,6 +47,7 @@ const deleteError = errorName(() => {
 	delete x_deferred.value;
 });
 const value = (__esmDefer(init_x), 1);
+
 export { afterSet, afterUpdate, deleteError, setError, updateError, value };
 
 ```

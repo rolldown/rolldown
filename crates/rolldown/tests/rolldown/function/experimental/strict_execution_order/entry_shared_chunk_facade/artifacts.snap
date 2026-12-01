@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_shared, r as s } from "./e2.js";
+
 // b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
@@ -15,6 +16,7 @@ function init_b() {
 		globalThis.events.push("B body " + s);
 	})))();
 }
+
 init_b();
 
 ```
@@ -31,6 +33,7 @@ init_e();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // shared.js
 var s;
 function init_shared() {
@@ -39,12 +42,14 @@ function init_shared() {
 		s = String(globalThis.__s ?? "S");
 	})))();
 }
+
 // e.js
 function init_e() {
 	return (init_e = __esmMin((() => {
 		globalThis.events.push("E body");
 	})))();
 }
+
 export { init_shared as n, s as r, init_e as t };
 
 ```
@@ -66,6 +71,7 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as init_shared, r as s } from "./e2.js";
+
 // b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
@@ -73,6 +79,7 @@ function init_b() {
 		globalThis.events.push("B body " + s);
 	})))();
 }
+
 init_b();
 
 ```
@@ -89,6 +96,7 @@ init_e();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // shared.js
 var s;
 function init_shared() {
@@ -97,12 +105,14 @@ function init_shared() {
 		s = String(globalThis.__s ?? "S");
 	})))();
 }
+
 // e.js
 function init_e() {
 	return (init_e = __esmMin((() => {
 		globalThis.events.push("E body");
 	})))();
 }
+
 export { init_shared as n, s as r, init_e as t };
 
 ```

@@ -9,6 +9,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 let ext = require("ext");
 const require_shared$1 = require("./shared.js");
 ext = require_shared$1.__toESM(ext);
+
 // a.js
 var import_shared = /* @__PURE__ */ require_shared$1.__toESM(require_shared$1.require_shared());
 globalThis.values = [ext.default.value, import_shared.default.value];
@@ -19,6 +20,7 @@ globalThis.values = [ext.default.value, import_shared.default.value];
 
 ```js
 const require_shared$1 = require("./shared.js");
+
 // b.js
 var import_shared = /* @__PURE__ */ require_shared$1.__toESM(require_shared$1.require_shared());
 globalThis.values = [import_shared.default.value];
@@ -28,12 +30,36 @@ globalThis.values = [import_shared.default.value];
 ## shared.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+
 // shared.cjs
 var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	(globalThis.externalOrder ??= []).push("shared");
 	module.exports = { value: "shared" };
 }));
+
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
 	get: function() {

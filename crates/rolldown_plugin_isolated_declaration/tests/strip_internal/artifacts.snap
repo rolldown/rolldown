@@ -21,6 +21,7 @@ var A = class {
 	/** @internal */
 	bar = 2;
 };
+
 export { A };
 
 ```

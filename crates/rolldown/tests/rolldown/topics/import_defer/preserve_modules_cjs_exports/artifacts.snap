@@ -6,7 +6,75 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## _virtual/_rolldown/runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __esmStack = [];
+var __esmState = (body, deps, flags, rec) => (rec = {
+	d: deps,
+	t: flags & 2
+}, rec.f = (caller) => {
+	if (caller === __esmState) return rec;
+	var from = caller && caller(__esmState), x;
+	if (rec.s) {
+		if (rec.s === 1 && from && rec.a < from.a) from.a = rec.a;
+		if (x = __esmError(rec)) {
+			if (flags & 1) {
+				rec.p.catch(() => {});
+				return (async () => {
+					throw x[0];
+				})();
+			}
+			throw x[0];
+		}
+		return rec.p;
+	}
+	rec.s = 1;
+	rec.c = from;
+	rec.i = rec.a = __esmStack.length;
+	__esmStack.push(rec);
+	if (flags & 1) {
+		rec.p = body();
+		if (rec.s === 3) return rec.p;
+	} else {
+		try {
+			rec.p = body();
+		} catch (e) {
+			throw __esmFail(rec.f, e);
+		}
+		rec.b = 1;
+	}
+	if (rec.a === rec.i) do
+		(x = __esmStack.pop()).r = rec, x.s = x.b ? 2 : 4;
+	while (x !== rec);
+	else if (from && rec.a < from.a) from.a = rec.a;
+	return rec.p;
+});
+var __esmFail = (init, e, dependency, rec, x) => {
+	rec = init(__esmState);
+	if (rec.s === 1 && rec.t && !dependency) (async () => {
+		await 0;
+		rec.s = 3;
+		rec.e = e;
+	})();
+	else if (rec.s === 1) do
+		(x = __esmStack.pop()).s = 3, x.e = e;
+	while (x !== rec);
+	else rec.s = 3, rec.e = e;
+	return e;
+};
+var __esmError = (m) => m.s === 3 ? [m.e] : m.r && m.r.s === 3 ? [m.r.e] : void 0;
+var __esmComplete = (m) => m.s === 3 || !!m.r && (m.r.s === 2 || m.r.s === 3);
+var __esmDefer = (init) => {
+	var m = init(__esmState), seen, ready = (m) => seen.has(m) || (seen.add(m), __esmComplete(m) || m.s !== 1 && m.s !== 4 && !m.t && m.d().map((f) => f(__esmState)).every(ready)), p, x;
+	if (!__esmComplete(m)) {
+		seen = /* @__PURE__ */ new Set();
+		if (!ready(m)) throw new TypeError("A deferred module or a module that it imports is evaluating");
+		p = m.f();
+	}
+	if (x = __esmError(m)) {
+		(p || m.p) && (p || m.p).catch && (p || m.p).catch(() => {});
+		throw x[0];
+	}
+	if (!__esmComplete(m)) throw new TypeError("A deferred module did not finish synchronously");
+};
 exports.__esmDefer = __esmDefer;
 exports.__esmState = __esmState;
 
@@ -17,6 +85,7 @@ exports.__esmState = __esmState;
 ```js
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
 const require_log = require("./log.js");
+
 // a.js
 function read() {
 	return value;
@@ -32,6 +101,7 @@ function init_a() {
 		Klass = class {};
 	}), () => [require_log.init_log]))(arguments[0]);
 }
+
 Object.defineProperty(exports, "Klass", {
 	enumerable: true,
 	get: function() {
@@ -69,6 +139,7 @@ Object.defineProperty(exports, "value", {
 
 ```js
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
+
 // log.js
 var log;
 function init_log() {
@@ -76,6 +147,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
 Object.defineProperty(exports, "init_log", {
 	enumerable: true,
 	get: function() {
@@ -98,6 +170,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
 const require_log = require("./log.js");
 const require_a = require("./a.js");
+
 // main.js
 require_log.init_log();
 require_log.log.push("main");
@@ -108,6 +181,7 @@ const values = [
 	typeof (require_runtime.__esmDefer(require_a.init_a), require_a.Klass),
 	(require_runtime.__esmDefer(require_a.init_a), require_a.read)()
 ];
+
 exports.before = before;
 exports.log = require_log.log;
 exports.values = values;

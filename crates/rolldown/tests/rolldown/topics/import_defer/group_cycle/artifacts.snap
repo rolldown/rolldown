@@ -14,6 +14,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
 // s.js
 function init_s() {
 	return (init_s = __esmState((() => {
@@ -22,6 +23,7 @@ function init_s() {
 		log.push("s");
 	}), () => [init_log, init_x]))(arguments[0]);
 }
+
 // a.js
 function init_a() {
 	return (init_a = __esmState((() => {
@@ -30,6 +32,7 @@ function init_a() {
 		log.push("a");
 	}), () => [init_log, init_s]))(arguments[0]);
 }
+
 // x.js
 function init_x() {
 	return (init_x = __esmState((() => {
@@ -38,6 +41,7 @@ function init_x() {
 		log.push("x");
 	}), () => [init_log, init_a]))(arguments[0]);
 }
+
 // q.js
 function init_q() {
 	return (init_q = __esmState((() => {
@@ -46,6 +50,7 @@ function init_q() {
 		log.push("q");
 	}), () => [init_log, init_p]))(arguments[0]);
 }
+
 // p.js
 function init_p() {
 	return (init_p = __esmState((() => {
@@ -54,6 +59,8 @@ function init_p() {
 		log.push("p");
 	}), () => [init_log, init_q]))(arguments[0]);
 }
+
+// r1.js
 function init_r1() {
 	return (init_r1 = __esmState((() => {
 		init_log(init_r1);
@@ -66,6 +73,8 @@ function init_r1() {
 		init_p
 	]))(arguments[0]);
 }
+
+// r2.js
 function init_r2() {
 	return (init_r2 = __esmState((() => {
 		init_log(init_r2);
@@ -78,6 +87,7 @@ function init_r2() {
 		init_s
 	]))(arguments[0]);
 }
+
 // main.js
 init_log();
 function run() {
@@ -87,6 +97,7 @@ function run() {
 		...log
 	];
 }
+
 export { run };
 
 ```

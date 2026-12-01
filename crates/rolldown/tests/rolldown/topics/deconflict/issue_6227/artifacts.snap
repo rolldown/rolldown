@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // init.js
 globalThis.array = [];
+
 // foo.js
 {
 	const foo = "foo" + globalThis.foo;
@@ -15,11 +16,13 @@ globalThis.array = [];
 		globalThis.array.push(foo);
 	}, 100);
 }
+
 // bar.js
 {
 	const foo = "bar" + globalThis.bar;
 	globalThis.array.push(foo);
 }
+
 // main.js
 console.log(globalThis.array);
 
@@ -39,6 +42,7 @@ function init_init() {
 		globalThis.array = [];
 	})))();
 }
+
 // foo.js
 function init_foo() {
 	return (init_foo = __esmMin((() => {
@@ -50,6 +54,7 @@ function init_foo() {
 		}
 	})))();
 }
+
 // bar.js
 function init_bar() {
 	return (init_bar = __esmMin((() => {
@@ -59,6 +64,7 @@ function init_bar() {
 		}
 	})))();
 }
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
@@ -68,6 +74,7 @@ function init_main() {
 		console.log(globalThis.array);
 	})))();
 }
+
 init_main();
 
 ```

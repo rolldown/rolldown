@@ -23,8 +23,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import "./a.js";
+
 // x.js
 const x = "a";
+
 export { x };
 
 ```
@@ -33,8 +35,10 @@ export { x };
 
 ```js
 import "./b.js";
+
 // y.js
 const y = "b";
+
 export { y };
 
 ```
@@ -44,8 +48,10 @@ export { y };
 ```js
 import "./a.js";
 import "./b.js";
+
 // z.js
 const z = ["b", "a"];
+
 export { z };
 
 ```

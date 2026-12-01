@@ -16,6 +16,7 @@ function init_a() {
 		a = String("a");
 	}), () => [init_b]))(arguments[0]);
 }
+
 // b.js
 var access;
 function init_b() {
@@ -24,12 +25,15 @@ function init_b() {
 		access = () => (__esmDefer(init_a), a);
 	}), () => [init_a]))(arguments[0]);
 }
+
 // n.js
 init_b();
 globalThis.order.push("n");
+
 // x.js
 init_a();
 globalThis.order.push("x");
+
 export { access };
 
 ```

@@ -16,6 +16,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // first.json
 var first_exports = /* @__PURE__ */ __exportAll({
 	a: () => a,
@@ -29,6 +30,7 @@ var first_default = {
 	a,
 	b
 };
+
 export { a, b, first_default as default, first_exports as n, first_deferred as t };
 
 ```
@@ -37,6 +39,7 @@ export { a, b, first_default as default, first_exports as n, first_deferred as t
 
 ```js
 import { n as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // local.json
 var local_exports = /* @__PURE__ */ __exportAll({
 	d: () => d,
@@ -45,6 +48,7 @@ var local_exports = /* @__PURE__ */ __exportAll({
 var local_deferred = /* @__PURE__ */ __deferNs(() => local_exports, local_exports);
 var d = true;
 var local_default = { d };
+
 // main.js
 const entries = (ns) => Object.keys(ns).map((key) => [key, ns[key]]);
 const compare = (eager, deferred, eagerAgain) => ({
@@ -72,6 +76,7 @@ async function run() {
 		}
 	};
 }
+
 export { run };
 
 ```
@@ -88,6 +93,7 @@ export { __exportAll as n, __deferNs as t };
 
 ```js
 import { n as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // second.json
 var second_exports = /* @__PURE__ */ __exportAll({
 	c: () => c,
@@ -96,6 +102,7 @@ var second_exports = /* @__PURE__ */ __exportAll({
 var second_deferred = /* @__PURE__ */ __deferNs(() => second_exports, second_exports);
 var c = [2];
 var second_default = { c };
+
 export { c, second_default as default, second_exports as n, second_deferred as t };
 
 ```
@@ -117,6 +124,7 @@ export { c, second_default as default, second_exports as n, second_deferred as t
 
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // first.json
 var first_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 	a: () => a,
@@ -130,6 +138,7 @@ var first_default = {
 	a,
 	b
 };
+
 Object.defineProperty(exports, "a", {
 	enumerable: true,
 	get: function() {
@@ -168,6 +177,7 @@ Object.defineProperty(exports, "first_exports", {
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // local.json
 var local_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 	d: () => d,
@@ -176,6 +186,7 @@ var local_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 var local_deferred = /* @__PURE__ */ require_rolldown_runtime.__deferNs(() => local_exports, local_exports);
 var d = true;
 var local_default = { d };
+
 // main.js
 const entries = (ns) => Object.keys(ns).map((key) => [key, ns[key]]);
 const compare = (eager, deferred, eagerAgain) => ({
@@ -203,6 +214,7 @@ async function run() {
 		}
 	};
 }
+
 exports.run = run;
 
 ```
@@ -210,7 +222,52 @@ exports.run = run;
 ### rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __deferNs = (init, ns, cjs) => {
+	var makeTarget = () => __defProp(Object.setPrototypeOf({}, null), Symbol.toStringTag, { value: "Deferred Module" }), target = makeTarget(), shape = target, seal = () => {
+		for (var key of __getOwnPropNames(ns).sort()) key === "then" || __defProp(shape, key, {
+			value: void 0,
+			writable: true,
+			enumerable: true
+		});
+		Object.preventExtensions(shape);
+	}, load = () => {
+		if (ns && shape === target) init();
+		else {
+			ns = init();
+			shape = cjs && !cjs.ready ? makeTarget() : target;
+			seal();
+		}
+	}, deferred = (key) => typeof key === "string" && key !== "then", own = (key) => __hasOwnProp.call(shape, key);
+	ns && seal();
+	return new Proxy(target, {
+		get: (t, key) => deferred(key) ? (load(), own(key) ? ns[key] : void 0) : t[key],
+		has: (t, key) => deferred(key) ? (load(), own(key)) : key in t,
+		getOwnPropertyDescriptor: (t, key) => deferred(key) ? (load(), own(key) ? {
+			value: ns[key],
+			writable: true,
+			enumerable: true,
+			configurable: shape !== target
+		} : void 0) : __getOwnPropDesc(t, key),
+		defineProperty: (t, key, desc) => deferred(key) ? (load(), shape === target && own(key) && !desc.configurable && desc.enumerable !== false && !("get" in desc || "set" in desc) && desc.writable !== false && (!("value" in desc) || Object.is(desc.value, ns[key]))) : own(key) && Reflect.defineProperty(t, key, desc),
+		deleteProperty: (t, key) => deferred(key) ? (load(), !own(key)) : Reflect.deleteProperty(t, key),
+		ownKeys: () => (load(), Reflect.ownKeys(shape)),
+		set: () => false,
+		setPrototypeOf: (t, proto) => proto === null
+	});
+};
 Object.defineProperty(exports, "__deferNs", {
 	enumerable: true,
 	get: function() {
@@ -230,6 +287,7 @@ Object.defineProperty(exports, "__exportAll", {
 
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // second.json
 var second_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 	c: () => c,
@@ -238,6 +296,7 @@ var second_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 var second_deferred = /* @__PURE__ */ require_rolldown_runtime.__deferNs(() => second_exports, second_exports);
 var c = [2];
 var second_default = { c };
+
 Object.defineProperty(exports, "c", {
 	enumerable: true,
 	get: function() {
@@ -282,6 +341,7 @@ Object.defineProperty(exports, "second_exports", {
 
 ```js
 import { n as __esmMin, r as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // first.json
 var first_exports = /* @__PURE__ */ __exportAll({
 	a: () => a,
@@ -300,6 +360,7 @@ function init_first() {
 		};
 	})))();
 }
+
 init_first();
 export { a, b, first_default as default, first_exports as n, init_first as r, first_deferred as t };
 
@@ -309,6 +370,7 @@ export { a, b, first_default as default, first_exports as n, init_first as r, fi
 
 ```js
 import { n as __esmMin, r as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // local.json
 var local_exports = /* @__PURE__ */ __exportAll({
 	d: () => d,
@@ -322,6 +384,7 @@ function init_local() {
 		local_default = { d };
 	})))();
 }
+
 // main.js
 async function run() {
 	const firstEager = await import("./first.js").then((n) => (n.r(), n.n));
@@ -354,6 +417,7 @@ function init_main() {
 		});
 	})))();
 }
+
 init_main();
 export { run };
 
@@ -371,6 +435,7 @@ export { __esmMin as n, __exportAll as r, __deferNs as t };
 
 ```js
 import { n as __esmMin, r as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // second.json
 var second_exports = /* @__PURE__ */ __exportAll({
 	c: () => c,
@@ -384,6 +449,7 @@ function init_second() {
 		second_default = { c };
 	})))();
 }
+
 init_second();
 export { c, second_default as default, second_deferred as n, second_exports as r, init_second as t };
 

@@ -7,8 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // main.js
 const a = 1;
+
 exports.a = a;
 
 ```
@@ -22,6 +24,7 @@ exports.a = a;
 ```js
 // main.js
 const a = 1;
+
 export { a };
 
 ```

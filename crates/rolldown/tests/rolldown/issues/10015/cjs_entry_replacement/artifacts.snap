@@ -7,10 +7,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 const require_shared$1 = require("./shared.js");
+
 // dynamic.cjs
 var require_dynamic = /* @__PURE__ */ require_shared$1.__commonJSMin(((exports, module) => {
 	module.exports = require_shared$1.require_shared();
 }));
+
 Object.defineProperty(exports, "default", {
 	enumerable: true,
 	get: function() {
@@ -24,6 +26,7 @@ Object.defineProperty(exports, "default", {
 
 ```js
 const require_shared$1 = require("./shared.js");
+
 // main.cjs
 const shared = require_shared$1.require_shared();
 module.exports = { POST: async () => (await Promise.resolve().then(() => /* @__PURE__ */ require_shared$1.__toESM(require("./dynamic.js").default, 1))).default === shared };
@@ -33,12 +36,36 @@ module.exports = { POST: async () => (await Promise.resolve().then(() => /* @__P
 ## shared.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+
 // shared.cjs
 var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.sharedInitializations = (globalThis.sharedInitializations ?? 0) + 1;
 	module.exports = { tag: "shared" };
 }));
+
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
 	get: function() {

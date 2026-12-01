@@ -6,10 +6,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## constants.js
 
 ```js
+// constants.js
 function mark() {
 	globalThis.inlineNamespaceValue = 0;
 }
 const y = /* @__PURE__ */ mark();
+
 export { y as t };
 
 ```
@@ -28,11 +30,13 @@ await import("./page-a.js").then(console.log);
 ```js
 import assert from "node:assert";
 import { t as y } from "./constants.js";
+
 // page-a.js
 assert.strictEqual(globalThis.inlineNamespaceValue, 0);
 function render() {
 	console.log(1, y);
 }
+
 export { render };
 
 ```
@@ -41,10 +45,12 @@ export { render };
 
 ```js
 import assert from "node:assert";
+
 // page-b.js
 assert.strictEqual(1, 1);
 assert.strictEqual(globalThis.inlineNamespaceValue, void 0, "inlined namespace member must not initialize its dead re-export before page-b");
 function render() {}
+
 export { render };
 
 ```
@@ -57,6 +63,7 @@ export { render };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // constants.js
 function mark() {
 	globalThis.inlineNamespaceValue = 0;
@@ -67,6 +74,7 @@ function init_constants() {
 		y = /* @__PURE__ */ mark();
 	})))();
 }
+
 export { y as n, init_constants as t };
 
 ```
@@ -86,6 +94,7 @@ await import("./page-a.js").then(console.log);
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
 import { n as y, t as init_constants } from "./constants.js";
+
 // page-a.js
 function render() {
 	console.log(1, y);
@@ -96,6 +105,7 @@ function init_page_a() {
 		assert.strictEqual(globalThis.inlineNamespaceValue, 0);
 	})))();
 }
+
 init_page_a();
 export { render };
 
@@ -107,6 +117,7 @@ export { render };
 import { t as __esmMin } from "./rolldown-runtime.js";
 import "./constants.js";
 import assert from "node:assert";
+
 // page-b.js
 function render() {}
 function init_page_b() {
@@ -115,6 +126,7 @@ function init_page_b() {
 		assert.strictEqual(globalThis.inlineNamespaceValue, void 0, "inlined namespace member must not initialize its dead re-export before page-b");
 	})))();
 }
+
 init_page_b();
 export { render };
 
@@ -136,6 +148,7 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // constants.js
 function mark() {
 	globalThis.inlineNamespaceValue = 0;
@@ -146,6 +159,7 @@ function init_constants() {
 		y = /* @__PURE__ */ mark();
 	})))();
 }
+
 export { y as n, init_constants as t };
 
 ```
@@ -154,6 +168,7 @@ export { y as n, init_constants as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin((async () => {
@@ -161,6 +176,7 @@ function init_main() {
 		await import("./page-a.js").then(console.log);
 	})))();
 }
+
 await init_main();
 
 ```
@@ -171,6 +187,7 @@ await init_main();
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
 import { n as y, t as init_constants } from "./constants.js";
+
 // page-a.js
 function render() {
 	console.log(1, y);
@@ -181,6 +198,7 @@ function init_page_a() {
 		assert.strictEqual(globalThis.inlineNamespaceValue, 0);
 	})))();
 }
+
 init_page_a();
 export { render };
 
@@ -192,6 +210,7 @@ export { render };
 import { t as __esmMin } from "./rolldown-runtime.js";
 import "./constants.js";
 import assert from "node:assert";
+
 // page-b.js
 function render() {}
 function init_page_b() {
@@ -200,6 +219,7 @@ function init_page_b() {
 		assert.strictEqual(globalThis.inlineNamespaceValue, void 0, "inlined namespace member must not initialize its dead re-export before page-b");
 	})))();
 }
+
 init_page_b();
 export { render };
 

@@ -8,8 +8,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // color.js
 const setOpacity = (color, opacity) => `${color}:${opacity}`;
+
 // css.js
 globalThis.cssLoaded = true;
+
 export { setOpacity as t };
 
 ```
@@ -19,8 +21,10 @@ export { setOpacity as t };
 ```js
 import assert from "node:assert";
 import { t as setOpacity } from "./css.js";
+
 // theme.js
 const theme = setOpacity("red", .5);
+
 // first.js
 assert.strictEqual(theme, "red:0.5");
 
@@ -40,6 +44,7 @@ await import("./second.js");
 ```js
 import assert from "node:assert";
 import { t as setOpacity } from "./css.js";
+
 // second.js
 assert.strictEqual(setOpacity("blue", .2), "blue:0.2");
 
@@ -53,6 +58,7 @@ assert.strictEqual(setOpacity("blue", .2), "blue:0.2");
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // color.js
 var setOpacity;
 function init_color() {
@@ -60,6 +66,7 @@ function init_color() {
 		setOpacity = (color, opacity) => `${color}:${opacity}`;
 	})))();
 }
+
 // css.js
 function init_css() {
 	return (init_css = __esmMin((() => {
@@ -67,6 +74,7 @@ function init_css() {
 		globalThis.cssLoaded = true;
 	})))();
 }
+
 export { init_color as n, setOpacity as r, init_css as t };
 
 ```
@@ -77,6 +85,7 @@ export { init_color as n, setOpacity as r, init_css as t };
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
 import { r as setOpacity, t as init_css } from "./css.js";
+
 // theme.js
 var theme;
 function init_theme() {
@@ -85,6 +94,7 @@ function init_theme() {
 		theme = setOpacity("red", .5);
 	})))();
 }
+
 // first.js
 function init_first() {
 	return (init_first = __esmMin((() => {
@@ -92,6 +102,7 @@ function init_first() {
 		assert.strictEqual(theme, "red:0.5");
 	})))();
 }
+
 init_first();
 
 ```
@@ -100,6 +111,7 @@ init_first();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // main.js
 function init_main() {
 	return (init_main = __esmMin((async () => {
@@ -107,6 +119,7 @@ function init_main() {
 		await import("./second.js");
 	})))();
 }
+
 await init_main();
 
 ```
@@ -125,6 +138,7 @@ export { __esmMin as t };
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
 import { r as setOpacity, t as init_css } from "./css.js";
+
 // second.js
 function init_second() {
 	return (init_second = __esmMin((() => {
@@ -132,6 +146,7 @@ function init_second() {
 		assert.strictEqual(setOpacity("blue", .2), "blue:0.2");
 	})))();
 }
+
 init_second();
 
 ```

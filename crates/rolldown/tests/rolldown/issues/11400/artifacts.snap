@@ -7,8 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { title } from "./card.json.js";
+
 // card.js
 const card = title;
+
 export { card };
 
 ```
@@ -18,6 +20,7 @@ export { card };
 ```js
 // card.json
 var title = "card";
+
 export { title };
 
 ```
@@ -36,6 +39,7 @@ export { card, note };
 ```js
 // note.ts
 const note = "ts";
+
 export { note };
 
 ```

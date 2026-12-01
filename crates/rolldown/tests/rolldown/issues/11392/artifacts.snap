@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // data.json
 var data_default = { k: 1 };
+
 export { data_default as default };
 
 ```
@@ -16,6 +17,7 @@ export { data_default as default };
 
 ```js
 import assert from "node:assert";
+
 // main.js
 const ns = await import("./data.js");
 assert.strictEqual(ns.default.k, 1);
@@ -30,6 +32,7 @@ assert.strictEqual(ns.default.k, 1);
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // data.json
 var data_default;
 function init_data() {
@@ -37,6 +40,7 @@ function init_data() {
 		data_default = { k: 1 };
 	})))();
 }
+
 init_data();
 export { data_default as default };
 
@@ -47,6 +51,7 @@ export { data_default as default };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
+
 // main.js
 var ns;
 function init_main() {
@@ -55,6 +60,7 @@ function init_main() {
 		assert.strictEqual(ns.default.k, 1);
 	})))();
 }
+
 await init_main();
 
 ```

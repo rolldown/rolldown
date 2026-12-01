@@ -14,6 +14,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ value: () => "d" });
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -23,6 +24,7 @@ function init_d() {
 		log.push("d");
 	}), () => [init_log]))(arguments[0]);
 }
+
 // main.js
 init_log();
 const ns = await (async () => d_deferred)();
@@ -31,6 +33,7 @@ const keys = Object.keys(ns);
 log.push("after keys");
 const value = ns.value;
 const then = "then" in ns;
+
 export { keys, log, then, value };
 
 ```

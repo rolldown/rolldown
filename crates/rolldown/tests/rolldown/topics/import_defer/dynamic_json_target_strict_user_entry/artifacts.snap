@@ -16,6 +16,7 @@ export { a, b, data_default as default };
 
 ```js
 import { n as __esmMin, r as __exportAll, t as __deferNs } from "./rolldown-runtime.js";
+
 // data.json
 var data_exports = /* @__PURE__ */ __exportAll({
 	a: () => a,
@@ -34,6 +35,7 @@ function init_data() {
 		};
 	})))();
 }
+
 export { data_exports as a, data_deferred as i, b as n, init_data as o, data_default as r, a as t };
 
 ```
@@ -42,6 +44,7 @@ export { data_exports as a, data_deferred as i, b as n, init_data as o, data_def
 
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
+
 // main.js
 async function run() {
 	const eager = await import("./data2.js").then((n) => (n.o(), n.a));
@@ -61,6 +64,7 @@ function init_main() {
 		entries = (ns) => Object.keys(ns).map((key) => [key, ns[key]]);
 	})))();
 }
+
 init_main();
 export { run };
 
@@ -121,6 +125,7 @@ Object.defineProperty(exports, "default", {
 
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // data.json
 var data_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 	a: () => a,
@@ -139,6 +144,7 @@ function init_data() {
 		};
 	})))();
 }
+
 Object.defineProperty(exports, "a", {
 	enumerable: true,
 	get: function() {
@@ -183,6 +189,7 @@ Object.defineProperty(exports, "init_data", {
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // main.js
 async function run() {
 	const eager = await Promise.resolve().then(() => require("./data2.js")).then((n) => (n.init_data(), n.data_exports));
@@ -202,6 +209,7 @@ function init_main() {
 		entries = (ns) => Object.keys(ns).map((key) => [key, ns[key]]);
 	})))();
 }
+
 init_main();
 exports.run = run;
 
@@ -210,7 +218,60 @@ exports.run = run;
 ### rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esmMin = (fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+};
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __deferNs = (init, ns, cjs) => {
+	var makeTarget = () => __defProp(Object.setPrototypeOf({}, null), Symbol.toStringTag, { value: "Deferred Module" }), target = makeTarget(), shape = target, seal = () => {
+		for (var key of __getOwnPropNames(ns).sort()) key === "then" || __defProp(shape, key, {
+			value: void 0,
+			writable: true,
+			enumerable: true
+		});
+		Object.preventExtensions(shape);
+	}, load = () => {
+		if (ns && shape === target) init();
+		else {
+			ns = init();
+			shape = cjs && !cjs.ready ? makeTarget() : target;
+			seal();
+		}
+	}, deferred = (key) => typeof key === "string" && key !== "then", own = (key) => __hasOwnProp.call(shape, key);
+	ns && seal();
+	return new Proxy(target, {
+		get: (t, key) => deferred(key) ? (load(), own(key) ? ns[key] : void 0) : t[key],
+		has: (t, key) => deferred(key) ? (load(), own(key)) : key in t,
+		getOwnPropertyDescriptor: (t, key) => deferred(key) ? (load(), own(key) ? {
+			value: ns[key],
+			writable: true,
+			enumerable: true,
+			configurable: shape !== target
+		} : void 0) : __getOwnPropDesc(t, key),
+		defineProperty: (t, key, desc) => deferred(key) ? (load(), shape === target && own(key) && !desc.configurable && desc.enumerable !== false && !("get" in desc || "set" in desc) && desc.writable !== false && (!("value" in desc) || Object.is(desc.value, ns[key]))) : own(key) && Reflect.defineProperty(t, key, desc),
+		deleteProperty: (t, key) => deferred(key) ? (load(), !own(key)) : Reflect.deleteProperty(t, key),
+		ownKeys: () => (load(), Reflect.ownKeys(shape)),
+		set: () => false,
+		setPrototypeOf: (t, proto) => proto === null
+	});
+};
 Object.defineProperty(exports, "__deferNs", {
 	enumerable: true,
 	get: function() {

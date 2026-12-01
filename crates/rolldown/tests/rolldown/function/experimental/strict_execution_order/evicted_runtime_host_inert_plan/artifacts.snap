@@ -17,6 +17,7 @@ var __exportAll = (all, flags) => {
 	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
 	return flags & 2 ? target : Object.preventExtensions(target);
 };
+
 // a.js
 console.log("A", Object.keys(/* @__PURE__ */ __exportAll({ c: () => 1 })).join());
 
@@ -27,8 +28,10 @@ console.log("A", Object.keys(/* @__PURE__ */ __exportAll({ c: () => 1 })).join()
 ```js
 import { t as p } from "./group-b.js";
 import "./a.js";
+
 // q.js
 console.log("Q");
+
 // e0.js
 console.log("E0", Object.keys(p).join());
 
@@ -38,6 +41,7 @@ console.log("E0", Object.keys(p).join());
 
 ```js
 import "./a.js";
+
 // e1.js
 console.log("E1");
 
@@ -48,8 +52,10 @@ console.log("E1");
 ```js
 // p.js
 const p = {};
+
 // b.js
 console.log("B");
+
 export { p as t };
 
 ```
@@ -79,8 +85,10 @@ console.log("A", Object.keys(/* @__PURE__ */ require("./rolldown-runtime.js").__
 ```js
 const require_group_b = require("./group-b.js");
 require("./a.js");
+
 // q.js
 console.log("Q");
+
 // e0.js
 console.log("E0", Object.keys(require_group_b.p).join());
 
@@ -90,6 +98,7 @@ console.log("E0", Object.keys(require_group_b.p).join());
 
 ```js
 require("./a.js");
+
 // e1.js
 console.log("E1");
 
@@ -100,8 +109,10 @@ console.log("E1");
 ```js
 // p.js
 const p = {};
+
 // b.js
 console.log("B");
+
 Object.defineProperty(exports, "p", {
 	enumerable: true,
 	get: function() {
@@ -114,7 +125,6 @@ Object.defineProperty(exports, "p", {
 ### rolldown-runtime.js
 
 ```js
-// \0rolldown/runtime.js
 var __defProp = Object.defineProperty;
 var __exportAll = (all, flags) => {
 	let target = Object.setPrototypeOf({}, null);

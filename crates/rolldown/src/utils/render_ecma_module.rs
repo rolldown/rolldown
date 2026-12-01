@@ -9,7 +9,7 @@ use oxc::{
   span::GetSpan,
 };
 use rolldown_common::{
-  AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions,
+  AttachDebugInfo, MinifyOptions, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions,
   SourcemapChainElement,
 };
 use rolldown_error::BuildDiagnostic;
@@ -106,7 +106,7 @@ fn render_program(
   } else {
     None
   };
-  ModuleRenderOutput { code: printed.code, map, warnings }
+  ModuleRenderOutput { code: printed.code, map, warnings, map_is_final: true }
 }
 
 /// Takes from `program` the comments that a print of the whole program puts in its statements
@@ -219,12 +219,21 @@ fn push_module_sources(
     sources.push(Box::new(comment));
   }
 
-  let enable_sourcemap = options.sourcemap.is_some() && !module.is_virtual();
-  // Chain collapse (and its `SOURCEMAP_BROKEN` warnings) already ran in
-  // `render_normal_module` while the codegen map was still borrowed.
-  let ModuleRenderOutput { code, map, warnings } = render_output;
+  // The chunk AST minifier can move real source into a virtual module. Its codegen map then
+  // carries mappings back to those real sources, so do not discard it just because the owner is
+  // virtual.
+  let enable_sourcemap =
+    options.sourcemap.is_some() && (!module.is_virtual() || render_output.map.is_some());
+  // `render_normal_module` and the chunk AST printer return maps already composed with the
+  // module's sourcemap chain (`map_is_final`); only a raw codegen map still needs the collapse.
+  let ModuleRenderOutput { code, map, mut warnings, map_is_final } = render_output;
 
   if enable_sourcemap {
+    let map = if map_is_final {
+      map
+    } else {
+      collapse_module_sourcemap(&module.sourcemap_chain, map, module.id.as_str(), &mut warnings)
+    };
     if let Some(sourcemap) = map {
       sources.push(Box::new(
         SourceMapSource::new(code, sourcemap)
@@ -245,11 +254,30 @@ pub fn module_debug_comment(
   module: &NormalModule,
   options: &NormalizedBundlerOptions,
 ) -> Option<String> {
-  matches!(
-    options.experimental.attach_debug_info,
-    Some(AttachDebugInfo::Simple | AttachDebugInfo::Full)
-  )
+  // Debug markers follow whitespace removal, not compression or mangling.
+  (!matches!(&options.minify, MinifyOptions::Enabled(minify) if minify.remove_whitespace)
+    && matches!(
+      options.experimental.attach_debug_info,
+      Some(AttachDebugInfo::Simple | AttachDebugInfo::Full)
+    ))
   .then(|| concat_string!("// ", module.debug_id))
+}
+
+/// The `SOURCEMAP_BROKEN` warnings `collapse_module_sourcemap` would push, for a map that is
+/// already final (PoC `chunk_ast_dce` global mode).
+pub fn push_sourcemap_broken_warnings(
+  sourcemap_chain: &[SourcemapChainElement],
+  module_id: &str,
+  warnings: &mut Vec<BuildDiagnostic>,
+) {
+  for element in sourcemap_chain {
+    if let SourcemapChainElement::Omitted { plugin_name, .. } = element {
+      warnings.push(
+        BuildDiagnostic::sourcemap_broken(plugin_name.to_string(), Some(module_id.to_string()))
+          .with_severity_warning(),
+      );
+    }
+  }
 }
 
 /// Collapses a module's `sourcemap_chain` together with the oxc codegen map

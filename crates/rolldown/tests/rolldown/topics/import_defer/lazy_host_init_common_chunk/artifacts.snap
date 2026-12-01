@@ -15,11 +15,13 @@ init_a();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
+// a.js
 function init_a() {
 	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
+
 export { init_a as t };
 
 ```
@@ -30,8 +32,10 @@ export { init_a as t };
 import "./a.js";
 import "./a.init.js";
 import { seen } from "./y.js";
+
 // b.js
 const value = seen;
+
 export { value };
 
 ```
@@ -46,6 +50,7 @@ const access = async () => {
 	await import("./y.js");
 	return [b.value, r.read()];
 };
+
 export { access };
 
 ```
@@ -54,8 +59,10 @@ export { access };
 
 ```js
 import { t as init_a } from "./a.js";
+
 // r.js
 const read = () => (init_a(true), "a");
+
 export { read };
 
 ```
@@ -66,6 +73,7 @@ export { read };
 // y.js
 globalThis.__initLog.push("y");
 const seen = globalThis.__initLog.includes("a");
+
 export { seen };
 
 ```
@@ -77,12 +85,30 @@ export { seen };
 ### a.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
+
+// a.js
 function init_a() {
 	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
+
 Object.defineProperty(exports, "init_a", {
 	enumerable: true,
 	get: function() {
@@ -96,8 +122,10 @@ Object.defineProperty(exports, "init_a", {
 
 ```js
 require("./a.js").init_a();
+
 // b.js
 const value = require("./y.js").seen;
+
 exports.value = value;
 
 ```
@@ -106,6 +134,7 @@ exports.value = value;
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // main.js
 const access = async () => {
 	const b = await Promise.resolve().then(() => require("./b.js"));
@@ -113,6 +142,7 @@ const access = async () => {
 	await Promise.resolve().then(() => require("./y.js"));
 	return [b.value, r.read()];
 };
+
 exports.access = access;
 
 ```
@@ -121,8 +151,10 @@ exports.access = access;
 
 ```js
 const require_a = require("./a.js");
+
 // r.js
 const read = () => (require_a.init_a(true), "a");
+
 exports.read = read;
 
 ```
@@ -133,6 +165,7 @@ exports.read = read;
 // y.js
 globalThis.__initLog.push("y");
 const seen = globalThis.__initLog.includes("a");
+
 exports.seen = seen;
 
 ```

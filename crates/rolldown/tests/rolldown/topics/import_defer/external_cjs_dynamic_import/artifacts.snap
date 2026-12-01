@@ -35,10 +35,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // main.js
 (globalThis.__extDynLog ??= []).push("main");
 const loadCjs = () => import("ext-cjs");
 const loadTla = () => import("ext-tla");
+
 exports.loadCjs = loadCjs;
 exports.loadTla = loadTla;
 

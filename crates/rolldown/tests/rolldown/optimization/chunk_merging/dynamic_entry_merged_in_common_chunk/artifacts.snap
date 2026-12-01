@@ -7,13 +7,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { n as __exportAll, t as __commonJSMin } from "./main.js";
+
 // imp-other.js
 var imp_other_exports = /* @__PURE__ */ __exportAll({ other: () => other });
 const other = "other";
+
 // imp.js
 var require_imp = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.imp = 1;
 }));
+
 export { imp_other_exports as n, require_imp as t };
 
 ```
@@ -22,6 +25,7 @@ export { imp_other_exports as n, require_imp as t };
 
 ```js
 import assert from "node:assert";
+
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
 const load = async () => {
@@ -33,6 +37,7 @@ const load = async () => {
 	});
 };
 load();
+
 export { __exportAll as n, __commonJSMin as t };
 
 ```
@@ -45,13 +50,16 @@ export { __exportAll as n, __commonJSMin as t };
 
 ```js
 const require_main = require("./main.js");
+
 // imp-other.js
 var imp_other_exports = /* @__PURE__ */ require_main.__exportAll({ other: () => other });
 const other = "other";
+
 // imp.js
 var require_imp = /* @__PURE__ */ require_main.__commonJSMin(((exports) => {
 	exports.imp = 1;
 }));
+
 Object.defineProperty(exports, "imp_other_exports", {
 	enumerable: true,
 	get: function() {
@@ -71,9 +79,41 @@ Object.defineProperty(exports, "require_imp", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let node_assert = require("node:assert");
 node_assert = __toESM(node_assert);
+
 // main.js
 const load = async () => {
 	Promise.resolve().then(() => require("./imp.js")).then((n) => /* @__PURE__ */ __toESM(n.require_imp())).then((m) => {
@@ -84,6 +124,7 @@ const load = async () => {
 	});
 };
 load();
+
 exports.__commonJSMin = __commonJSMin;
 exports.__exportAll = __exportAll;
 

@@ -26,9 +26,11 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 		Object.defineProperty(exports, "replaced", { get: () => "after" });
 	};
 }));
+
 // star.js
 var star_exports = /* @__PURE__ */ __exportAll({}, 2);
 __reExport(star_exports, /* @__PURE__ */ __toESM(require_lib()));
+
 // esm.js
 var esm_exports = /* @__PURE__ */ __exportAll({
 	bump: () => bump,
@@ -41,12 +43,15 @@ var count;
 var init_esm = __esmMin((() => {
 	count = 0;
 }));
+
 // req.cjs
 var require_req = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.esm = (init_esm(), __toCommonJS(esm_exports));
 }));
+
 // main.js
 var import_lib = /* @__PURE__ */ __toESM(require_lib());
+
 var esm = require_req().esm;
 export { esm, import_lib as ns, star_exports as star };
 

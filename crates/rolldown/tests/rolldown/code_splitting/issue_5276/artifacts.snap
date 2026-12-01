@@ -9,13 +9,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 // HIDDEN [\0rolldown/runtime.js]
 // imp1.js
 var imp1_exports = /* @__PURE__ */ __exportAll({ imp1: () => 1 });
+
 // imp2.js
 var imp2_exports = /* @__PURE__ */ __exportAll({ imp2: () => 2 });
+
 // imp3.js
 var imp3_exports = /* @__PURE__ */ __exportAll({
 	imp3: () => 3,
 	imp33: () => 33
 });
+
 export { imp2_exports as n, imp1_exports as r, imp3_exports as t };
 
 ```
@@ -24,6 +27,7 @@ export { imp2_exports as n, imp1_exports as r, imp3_exports as t };
 
 ```js
 import assert from "node:assert/strict";
+
 // main.js
 const load = async () => {
 	import("./imp.js").then((n) => n.r).then((m) => {
@@ -53,11 +57,14 @@ load();
 ```js
 // imp1.js
 const imp1 = 1;
+
 // imp2.js
 const imp2 = 2;
+
 // imp3.js
 const imp3 = 3;
 const imp33 = 33;
+
 export { imp1 as i, imp33 as n, imp2 as r, imp3 as t };
 
 ```
@@ -87,6 +94,7 @@ export { t as imp3, n as imp33 } from "./imp.js";
 
 ```js
 import assert from "node:assert/strict";
+
 // main.js
 const load = async () => {
 	import("./imp1.js").then((m) => {
@@ -115,15 +123,19 @@ load();
 
 ```js
 const require_main = require("./main.js");
+
 // imp1.js
 var imp1_exports = /* @__PURE__ */ require_main.__exportAll({ imp1: () => 1 });
+
 // imp2.js
 var imp2_exports = /* @__PURE__ */ require_main.__exportAll({ imp2: () => 2 });
+
 // imp3.js
 var imp3_exports = /* @__PURE__ */ require_main.__exportAll({
 	imp3: () => 3,
 	imp33: () => 33
 });
+
 Object.defineProperty(exports, "imp1_exports", {
 	enumerable: true,
 	get: function() {
@@ -149,9 +161,40 @@ Object.defineProperty(exports, "imp3_exports", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let node_assert_strict = require("node:assert/strict");
 node_assert_strict = __toESM(node_assert_strict);
+
 // main.js
 const load = async () => {
 	Promise.resolve().then(() => require("./imp.js")).then((n) => n.imp1_exports).then((m) => {
@@ -169,6 +212,7 @@ const load = async () => {
 	});
 };
 load();
+
 exports.__exportAll = __exportAll;
 
 ```

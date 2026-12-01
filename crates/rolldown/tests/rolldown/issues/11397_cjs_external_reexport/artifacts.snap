@@ -6,10 +6,21 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## form.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __defProp = Object.defineProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
 let node_path = require("node:path");
+
 // translations.js
 var translations_default = { title: "Transfer" };
+
 // form.js
 var form_exports = /* @__PURE__ */ __exportAll({
 	count: () => count,
@@ -24,6 +35,7 @@ let count = 0;
 function increment() {
 	count++;
 }
+
 Object.defineProperty(exports, "count", {
 	enumerable: true,
 	get: function() {
@@ -53,9 +65,11 @@ exports.translations_default = translations_default;
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // main.js
 const loadForm = () => Promise.resolve().then(() => require("./form.js")).then((n) => n.form_exports);
 const loadPage = () => Promise.resolve().then(() => require("./page.js"));
+
 exports.loadForm = loadForm;
 exports.loadPage = loadPage;
 
@@ -65,10 +79,12 @@ exports.loadPage = loadPage;
 
 ```js
 const require_form = require("./form.js");
+
 // page.js
 function Page() {
 	return [require_form.translations_default.title, require_form.transferForm().name];
 }
+
 exports.default = Page;
 
 ```

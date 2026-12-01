@@ -121,6 +121,7 @@ version = "0.1.0"
 dependencies = [
  "criterion2",
  "ignore",
+ "libc",
  "mimalloc-safe",
  "oxc",
  "rolldown",
@@ -1659,8 +1660,6 @@ dependencies = [
 [[package]]
 name = "oxc_codegen"
 version = "0.161.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72c320b0c504a571f3a23c5726830ca369016d243558f7522a8c9629c26a9f18"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1804,8 +1803,6 @@ dependencies = [
 [[package]]
 name = "oxc_minifier"
 version = "0.161.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f1c809d07a4f9ea0b999660744a6b44fd1960503e1080989a2c05bbfeb9f2c8"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -2498,6 +2495,7 @@ dependencies = [
  "oxc_allocator",
  "oxc_ecmascript",
  "oxc_index",
+ "oxc_sourcemap",
  "oxc_str",
  "oxc_traverse",
  "percent-encoding",
@@ -2519,6 +2517,7 @@ dependencies = [
  "rolldown_plugin_hmr",
  "rolldown_plugin_lazy_compilation",
  "rolldown_plugin_oxc_runtime",
+ "rolldown_plugin_utils",
  "rolldown_resolver",
  "rolldown_sourcemap",
  "rolldown_std_utils",
@@ -2798,6 +2797,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_str",
  "rolldown_error",
+ "rolldown_utils",
  "self_cell",
 ]
 
@@ -3305,6 +3305,7 @@ dependencies = [
  "rolldown_common",
  "rolldown_dev",
  "rolldown_error",
+ "rolldown_plugin_utils",
  "rolldown_sourcemap",
  "rolldown_testing_config",
  "rolldown_workspace",

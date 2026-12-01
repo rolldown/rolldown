@@ -15,6 +15,7 @@ const object = { toString() {
 	console.log("COERCION");
 	return "";
 } };
+
 export { DEV, PROD, mutable, object };
 
 ```
@@ -23,6 +24,8 @@ export { DEV, PROD, mutable, object };
 
 ```js
 import { mutable, object } from "./flags.js";
+
+// main.js
 console.log("TEST_EFFECT");
 console.log("LIVE_ELSE");
 console.log("LIVE_TRUE");

@@ -2,8 +2,7 @@ use std::{borrow::Cow, path::Path};
 
 use rolldown_common::{
   EmittedAsset, ModuleId, ModuleIdx, ModuleType, NormalizedBundlerOptions, ResolvedId,
-  SourcemapChainElement,
-  StrOrBytes, side_effects::HookSideEffects,
+  SourcemapChainElement, StrOrBytes, side_effects::HookSideEffects,
 };
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{HookLoadArgs, PluginDriver, SharedModuleCacheRecorder};

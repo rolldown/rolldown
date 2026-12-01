@@ -1130,16 +1130,15 @@ impl GenerateStage<'_> {
       .sum::<usize>()
       .try_into()
       .expect("Too many entries, u32 overflowed.");
-    let (group_plan, fold) = self
-      .plan_manual_groups_for_fold(
-        index_splitting_info,
-        chunk_graph,
-        entries_len,
-        used_symbol_refs_builder,
-        tag_registry,
-      )
-      .await?
-      .unzip();
+    let (group_plan, fold) = Box::pin(self.plan_manual_groups_for_fold(
+      index_splitting_info,
+      chunk_graph,
+      entries_len,
+      used_symbol_refs_builder,
+      tag_registry,
+    ))
+    .await?
+    .unzip();
     self.optimize_dynamic_entry_bits(
       index_splitting_info,
       chunk_graph,

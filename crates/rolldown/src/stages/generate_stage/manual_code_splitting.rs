@@ -138,6 +138,7 @@ async fn test_group(match_group: &MatchGroup, modules: &[&NormalModule]) -> Buil
 struct GroupPlanner<'a> {
   link_output: &'a LinkStageOutput,
   index_splitting_info: &'a IndexSplittingInfo,
+  options: &'a SharedOptions,
   chunking_options: &'a ManualCodeSplittingOptions,
   match_groups: Vec<&'a MatchGroup>,
   /// Precomputed tag bitsets per match group (parallel to `match_groups`).
@@ -708,6 +709,7 @@ impl GenerateStage<'_> {
     GroupPlanner {
       link_output: self.link_output,
       index_splitting_info,
+      options: self.options,
       chunking_options,
       match_groups,
       match_group_required_tags,

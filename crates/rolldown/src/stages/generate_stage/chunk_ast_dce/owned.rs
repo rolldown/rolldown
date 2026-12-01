@@ -131,12 +131,7 @@ impl ChunkAst {
       || ctx.inline_state.has_records()
       || super::defer_for_render_hooks(ctx)
     {
-      return Ok(PreparedChunk {
-        ast: self,
-        output: ChunkAstDceOutput::default(),
-        layout: None,
-        deferred: true,
-      });
+      return Ok(PreparedChunk { ast: self, output: ChunkAstDceOutput::default(), deferred: true });
     }
     let output = {
       // SAFETY: assembly borrows fields in place; no owner or Vec storage is moved.
@@ -150,7 +145,7 @@ impl ChunkAst {
         options,
       )?
     };
-    Ok(PreparedChunk { ast: self, output, layout: None, deferred: false })
+    Ok(PreparedChunk { ast: self, output, deferred: false })
   }
 }
 
@@ -159,7 +154,6 @@ impl ChunkAst {
 pub(in crate::stages::generate_stage) struct PreparedChunk {
   ast: Pin<Box<ChunkAst>>,
   output: ChunkAstDceOutput,
-  layout: Option<global::ChunkLayout>,
   deferred: bool,
 }
 
@@ -227,62 +221,19 @@ impl PreparedChunk {
     }
   }
 
-  /// Assemble after preliminary readers join, before entering asynchronous rendering.
-  pub(in crate::stages::generate_stage) fn assemble_deferred(
-    mut self,
-    ctx: &GenerateContext<'_>,
-  ) -> rolldown_error::BuildResult<Self> {
-    if !self.deferred
-      || matches!(
-        ctx.options.format,
-        rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
-      )
-      || ctx.options.is_dev_mode_enabled()
-      || ctx.inline_state.has_records()
-      || super::complete_program(ctx.options, ctx.plugin_driver)
-    {
-      return Ok(self);
-    }
-    let ast = &mut self.ast;
-    let (program, layout) = {
-      // SAFETY: all assembled references remain inside the pinned owner.
-      let this = unsafe { ast.as_mut().get_unchecked_mut() };
-      let generated = super::generated_text(ctx, &this.allocator);
-      let modules: Vec<_> = ctx
-        .chunk
-        .modules
-        .iter()
-        .filter_map(|idx| ctx.link_output.module_table[*idx].as_normal())
-        .collect();
-      global::assemble_chunk(
-        ctx,
-        &this.allocator,
-        &mut this.programs,
-        &modules,
-        &generated,
-        &mut this.source_text,
-      )?
-    };
-    // SAFETY: the complete root stays private to the same pinned owner as its donor roots.
-    unsafe { ast.as_mut().get_unchecked_mut() }.assembled =
-      Some(ChunkProgram(unsafe { std::mem::transmute::<Program<'_>, Program<'static>>(program) }));
-    self.layout = Some(layout);
-    Ok(self)
-  }
-
   pub(in crate::stages::generate_stage) fn into_render_state(
     self,
   ) -> (Option<ChunkAstDceOutput>, Option<PendingChunk>) {
     if !self.deferred {
       return (Some(self.output), None);
     }
-    let ast = self.ast;
-    let layout = self.layout.expect("deferred chunk assembled before rendering");
+    // Flat deferred chunks are assembled after the render hooks (`PendingChunk::assemble`), so a
+    // chunk whose code a hook replaces never pays for it.
     (
       None,
       Some(PendingChunk {
-        ast,
-        layout,
+        ast: self.ast,
+        layout: None,
         prefix: String::new(),
         suffix: String::new(),
         wrapped: false,
@@ -333,13 +284,20 @@ impl PreparedChunk {
     // SAFETY: the root remains inside the same pinned owner as every donor and the scratch arena.
     unsafe { ast.as_mut().get_unchecked_mut() }.assembled =
       Some(ChunkProgram(unsafe { std::mem::transmute::<Program<'_>, Program<'static>>(program) }));
-    Ok(PendingChunk { ast, layout, prefix: String::new(), suffix: String::new(), wrapped: true })
+    Ok(PendingChunk {
+      ast,
+      layout: Some(layout),
+      prefix: String::new(),
+      suffix: String::new(),
+      wrapped: true,
+    })
   }
 }
 
 pub struct PendingChunk {
   ast: Pin<Box<ChunkAst>>,
-  layout: global::ChunkLayout,
+  /// `None` until a flat chunk is assembled after the render hooks.
+  layout: Option<global::ChunkLayout>,
   prefix: String,
   suffix: String,
   wrapped: bool,
@@ -378,6 +336,43 @@ impl PendingChunk {
     self.suffix = suffix;
   }
 
+  /// Assembles a flat deferred chunk once its render hooks kept the code. Wrapped chunks are
+  /// assembled with their wrapper plan when rendered (`PreparedChunk::into_wrapped`).
+  /// See internal-docs/chunk-ast-minify/implementation.md ("Render hooks").
+  pub(in crate::stages::generate_stage) fn assemble(
+    &mut self,
+    ctx: &GenerateContext<'_>,
+  ) -> rolldown_error::BuildResult<()> {
+    if self.layout.is_some() {
+      return Ok(());
+    }
+    let ast = &mut self.ast;
+    let (program, layout) = {
+      // SAFETY: all assembled references remain inside the pinned owner.
+      let this = unsafe { ast.as_mut().get_unchecked_mut() };
+      let generated = super::generated_text(ctx, &this.allocator);
+      let modules: Vec<_> = ctx
+        .chunk
+        .modules
+        .iter()
+        .filter_map(|idx| ctx.link_output.module_table[*idx].as_normal())
+        .collect();
+      global::assemble_chunk(
+        ctx,
+        &this.allocator,
+        &mut this.programs,
+        &modules,
+        &generated,
+        &mut this.source_text,
+      )?
+    };
+    // SAFETY: the complete root stays private to the same pinned owner as its donor roots.
+    unsafe { ast.as_mut().get_unchecked_mut() }.assembled =
+      Some(ChunkProgram(unsafe { std::mem::transmute::<Program<'_>, Program<'static>>(program) }));
+    self.layout = Some(layout);
+    Ok(())
+  }
+
   pub(in crate::stages::generate_stage) fn optimize(
     mut self,
     options: &NormalizedBundlerOptions,
@@ -399,15 +394,16 @@ impl PendingChunk {
     // SAFETY: shorten the lifetime-erased root to the stable scratch allocator borrow.
     let program =
       unsafe { std::mem::transmute::<&mut Program<'static>, &mut Program<'_>>(program) };
+    let layout = self.layout.expect("pending chunk assembled before optimization");
     if self.wrapped {
-      return global::optimize_wrapped(ctx, &ast.allocator, program, self.layout, minify_options);
+      return global::optimize_wrapped(ctx, &ast.allocator, program, layout, minify_options);
     }
     let output = global::optimize_chunk(
       ctx,
       &ast.allocator,
       &mut ast.programs,
       program,
-      self.layout,
+      layout,
       minify_options,
     );
     let space = output.space.as_ref().expect("global chunk source space");
@@ -552,12 +548,8 @@ mod tests {
 
   #[test]
   fn frozen_owner_supports_joined_parallel_readers() {
-    let chunk = PreparedChunk {
-      ast: mixed_chunk(),
-      output: ChunkAstDceOutput::default(),
-      layout: None,
-      deferred: false,
-    };
+    let chunk =
+      PreparedChunk { ast: mixed_chunk(), output: ChunkAstDceOutput::default(), deferred: false };
     std::thread::scope(|scope| {
       for _ in 0..8 {
         let chunk = &chunk;

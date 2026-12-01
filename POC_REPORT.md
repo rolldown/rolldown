@@ -55,10 +55,10 @@ builds per binary; per-build medians, ranges over rounds. Sourcemaps on unless n
 | 16-chunk synthetic              | dce    | 117 (108–122)    | 102 (97–110)      | −13% |        −11% |
 | 16-chunk synthetic              | full   | 128 (122–142)    | 120 (109–122)     |  −6% |        −10% |
 
-Single-build peak RSS (six rounds of one build): three.js ×10 dce 1089 → 883 MiB, full 1319 →
-1065 MiB, antd dce 210 → 184 MiB. Output grows 0.03% on three.js ×10 and up to 0.22% (antd full
-minify); without whitespace and comments antd full is 546 bytes smaller, so the growth is
-retained comments and module-separator blank lines.
+Memory is in "Memory and many-chunk builds" below: peak RSS on these VMs swings by ±25% for the
+same binary, so the earlier "lower peak RSS" reading here was noise. Output grows 0.03% on
+three.js ×10 and up to 0.22% (antd full minify); without whitespace and comments antd full is 546
+bytes smaller, so the growth is retained comments and module-separator blank lines.
 
 Read: the single-chunk wins come from removing the serial reparse of the joined chunk, so wall
 drops more than CPU. With many chunks main already minifies chunks in parallel, and the gain is
@@ -90,6 +90,76 @@ no-op hook, replaced) and are 0.47–0.61% lower on rome except full with a no-o
 idle rayon workers' spin loops are counted, so sub-percent differences are partly scheduling.
 Output is byte-identical to base for ESM, IIFE and UMD with no hook, no-op, replacing and addon
 inputs, and the serial scenarios match their non-serial counterparts.
+
+### Memory and many-chunk builds
+
+Peak live Rust heap of one build (`heap.py`, `rolldown_tracking_allocator`, five interleaved
+rounds, medians in MiB; repeatable within ~2%). `main` is 5f600cba, `before` is 44d588f9, `after`
+is 53c5e33a (the map fix 90c0ee1e does not change memory).
+
+| workload                 | minify |  main | before | after | after vs main |
+| ------------------------ | ------ | ----: | -----: | ----: | ------------: |
+| 16-chunk, no hook        | dce    | 136.9 |  172.6 | 143.5 |           +5% |
+| 16-chunk, no hook        | full   | 136.8 |  192.9 | 149.8 |          +10% |
+| 16-chunk, no-op hook     | dce    | 136.6 |  170.5 | 168.0 |          +23% |
+| 16-chunk, no-op hook     | full   | 136.3 |  176.4 | 174.5 |          +28% |
+| 16-chunk, replacing hook | dce    | 136.4 |  164.3 | 164.6 |          +21% |
+| 16-chunk, replacing hook | full   | 136.6 |  164.6 | 166.2 |          +22% |
+| rome                     | dce    |  85.4 |  124.5 | 100.8 |          +18% |
+| rome                     | full   |  88.6 |  130.8 | 109.0 |          +23% |
+| three.js ×10             | dce    | 375.1 |  401.6 | 379.1 |           +1% |
+| three.js ×10             | full   | 427.3 |  456.9 | 455.9 |           +7% |
+| three.js ×10, no-op hook | dce    | 372.8 |  485.2 | 437.8 |          +17% |
+| antd                     | dce    | 100.4 |   85.0 |  85.0 |          −15% |
+| antd                     | full   | 111.0 |   98.3 |  98.3 |          −11% |
+
+Cause (massif peak snapshots, system allocator): main's peak is the end of `finalize_modules`,
+when every module arena exists and nothing is printed; it frees each AST once printed. The branch
+added on top of that: (1) every chunk prepared before any module printed, owners kept until render;
+(2) a 6 MiB token reservation per module print once a chunk's shared source exceeds 1 MiB (vendored
+codegen sized it by the chunk, not the module); (3) after the hooks, the owner and module maps
+alive through the final join. fbd9b9b8 and 1faa9553 fix these. What remains is retention itself:
+a deferred chunk keeps its arenas, while every chunk's preliminary code and maps exist, until its
+hooks return, and one large chunk keeps them while the optimizer's scratch and printed output
+exist. Module arenas hold about twice what they use (bump-chunk doubling: 93 MiB capacity, 45
+used, 41 reachable on 16 chunks; 41/21/16 on rome), which main pays only until it prints.
+Compacting retained ASTs into exactly sized arenas would remove that for about 2–3% more
+instructions; not implemented (see internal-docs/chunk-ast-minify/implementation.md, "Memory").
+
+Wall time after the fixes, vs main (`bench.py`, 5 rounds × 5 builds, 90c0ee1e): three.js ×10 dce
+−16%, full −8%, no-op hook −11%; rome dce −8%; antd dce −19%, full −8%; 16-chunk dce −1%. The
+single-chunk wins of the table above hold within this VM's ±7–15% noise; the fixes do not touch
+single-chunk optimization (instruction counts below).
+
+Instruction counts (`cachegrind --fair-sched=yes`, one build, after vs before): 16-chunk dce/full
+× no hook / no-op / replaced within −0.04…+0.03%; rome dce/full, no hook / no-op / replaced
++0.10…+0.19%. Output is byte-identical to before on ESM/IIFE/UMD, no hook, no-op, replaced and
+addon inputs, rome, three.js ×10, antd and a 500-chunk build, except that a chunk in which no real
+module renders code (the runtime chunk, generated entry facades, re-export-only chunks) no longer
+gets a `.map` file and `sourceMappingURL`, as on main (90c0ee1e).
+
+Real projects (`real-world/bench.py`, Vite 8.4.0, release bindings, interleaved, paired by round,
+median with range of the per-round ratio):
+
+| project, rounds        | binding                      | wall                | CPU                 | max RSS             |
+| ---------------------- | ---------------------------- | ------------------- | ------------------- | ------------------- |
+| Outline (559 chunks)   | before (reported earlier)    | +4–5%               |                     | +7–8%               |
+| Outline, 12            | memory fixes only            | +2.7% [−2.6, +12.3] | +7.1% [−1.4, +17.0] | +6.5% [+1.7, +8.8]  |
+| Outline, 12            | + small chunks on one thread | +0.1% [−11.1, +8.7] | +2.1% [−9.2, +10.8] | +6.9% [+4.2, +12.1] |
+| Outline, 12 (rerun)    | same                         | +0.4% [−56.9, +8.9] | +4.6% [−12.8, +9.1] | +5.5% [+4.3, +9.0]  |
+| n8n editor-ui (597), 6 | same                         | +0.5% [−7.0, +8.5]  | −1.0% [−9.9, +6.7]  | +6.7% [−8.9, +29.3] |
+
+Outline's generate stage (callgrind of the whole `vite build`, branch with the memory fixes vs
+main): the Rust binding executed 0.8% fewer instructions (11.996G vs 12.094G); the extra was in
+Node, mostly V8 GC under valgrind, while natively GC counts and pause times were the same (5–6
+mark-compacts, ~35 scavenges per build). Its wall gap came from idle rayon workers: a 500-lazy-chunk
+synthetic with a serial 0.4 ms hook (`DEFER=serial`) showed rayon worker CPU at 2,090 ms per 3 builds
+vs main's 1,550 ms, because each small chunk's nested parallel rebase and print woke idle workers.
+53c5e33a runs both on one thread below 256 KiB of chunk source (1,760 ms). The remaining RSS gap,
++5–7% on both projects, is the deferred-path retention above: Outline's hooks return `null` on
+558 chunks, so every chunk's arenas stay alive until its hooks return. n8n's Sentry hook replaces
+every chunk's code, which drops the arenas unassembled but only after the hook. Both projects now
+write the same number of `.map` files as main (Outline 557, n8n 541).
 
 ## 1. Design: codegen and sourcemaps
 

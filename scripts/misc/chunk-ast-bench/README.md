@@ -47,6 +47,8 @@ since its changes affect only codegen inlining and a test.
 | three.js ×10             | full   | 431.3 (428.9–432.3) | 455.2 (454.1–460.2) |    +6% |
 | three.js ×10, no-op hook | dce    | 376.9 (373.4–378.3) | 487.9 (484.7–490.0) |   +29% |
 
-The branch holds more live heap than main on every workload except antd. Max RSS in the same runs
+The branch holds more live heap than main on every workload except antd. The causes and the
+results after the fixes (fbd9b9b8 to 90c0ee1e) are in POC_REPORT.md section 0, "Memory and
+many-chunk builds". Max RSS in the same runs
 did not show this: for example, three.js ×10 dce had RSS medians of 1384 MiB (main) and 939 MiB (branch),
 with ranges of 764–1672 and 785–1598. The cause is not investigated here.

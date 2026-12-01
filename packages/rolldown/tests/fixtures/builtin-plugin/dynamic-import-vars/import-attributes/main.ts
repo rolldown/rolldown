@@ -25,3 +25,10 @@ export function withAndAssert(name: string) {
 export function malformedAttribute(name: string) {
   return import(`@/${name}.js?malformed`, { with: { type: 'text', malformed: 123 } });
 }
+
+export function methodAsWith(name: string) {
+  return import(`./files/${name}.js`, {
+    assert: { type: 'text' },
+    with() {},
+  });
+}

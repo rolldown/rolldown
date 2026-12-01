@@ -2236,10 +2236,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         let key = self.own_data_property_key(export);
         Some(ast::ObjectPropertyKind::new_object_property(
           SPAN,
-          ast::PropertyKind::Init,
           key,
           Expression::new_arrow_returning(returned, self),
-          false,
           false,
           self,
         ))
@@ -3090,10 +3088,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       SPAN,
       [ast::ObjectPropertyKind::new_object_property(
         SPAN,
-        ast::PropertyKind::Init,
         ast::PropertyKey::new_static_identifier(SPAN, "__proto__", self),
         ast::Expression::new_null_literal(SPAN, self),
-        false,
         false,
         self,
       )],
@@ -3139,10 +3135,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let new_property = |name: &'static str, value: Expression<'ast>| {
       ast::ObjectPropertyKind::new_object_property(
         SPAN,
-        ast::PropertyKind::Init,
         ast::PropertyKey::new_static_identifier(SPAN, name, self),
         value,
-        false,
         false,
         self,
       )
@@ -4385,15 +4379,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       let key = self.own_data_property_key(key);
       let value =
         ast::Expression::new_string_literal(SPAN, ast::Str::from_str_in(value, self), None, self);
-      ObjectPropertyKind::new_object_property(
-        SPAN,
-        ast::PropertyKind::Init,
-        key,
-        value,
-        false,
-        false,
-        self,
-      )
+      ObjectPropertyKind::new_object_property(SPAN, key, value, false, self)
     });
     let with = ast::Expression::new_object_expression(
       SPAN,
@@ -4404,10 +4390,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       SPAN,
       [ObjectPropertyKind::new_object_property(
         SPAN,
-        ast::PropertyKind::Init,
         ast::PropertyKey::new_static_identifier(SPAN, "with", self),
         with,
-        false,
         false,
         self,
       )],
@@ -4422,16 +4406,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if options
       .properties
       .iter()
-      .filter_map(ObjectPropertyKind::as_property)
-      .any(|property| property.key.is_specific_static_name("with"))
+      .filter_map(ObjectPropertyKind::key)
+      .any(|key| key.is_specific_static_name("with"))
     {
       return;
     }
     for property in &mut options.properties {
-      if let ObjectPropertyKind::ObjectProperty(property) = property
-        && property.key.is_specific_static_name("assert")
-      {
-        property.key = ast::PropertyKey::new_static_identifier(SPAN, "with", self);
+      let key = match property {
+        ObjectPropertyKind::ObjectProperty(property) => &mut property.key,
+        ObjectPropertyKind::MethodProperty(property) => &mut property.key,
+        ObjectPropertyKind::SpreadProperty(_) => continue,
+      };
+      if key.is_specific_static_name("assert") {
+        *key = ast::PropertyKey::new_static_identifier(SPAN, "with", self);
       }
     }
   }

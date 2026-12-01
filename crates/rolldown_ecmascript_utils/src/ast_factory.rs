@@ -25,7 +25,7 @@ use oxc::{
       FormalParameter, FormalParameterKind, FormalParameters, FunctionBody, FunctionType,
       IdentifierName, ImportDeclarationSpecifier, ImportOrExportKind, MemberExpression,
       ModuleExportName, ObjectExpression, ObjectPropertyKind, PropertyDefinitionType, PropertyKey,
-      PropertyKind, Statement, StringLiteral, VariableDeclarationKind, VariableDeclarator,
+      Statement, StringLiteral, VariableDeclarationKind, VariableDeclarator,
     },
     builder::GetAstBuilder,
   },
@@ -421,7 +421,6 @@ pub trait ObjectPropertyKindFactoryExt<'ast> {
   ) -> ObjectPropertyKind<'ast> {
     ObjectPropertyKind::new_object_property(
       SPAN,
-      PropertyKind::Init,
       if computed {
         PropertyKey::new_string_literal(
           SPAN,
@@ -437,7 +436,6 @@ pub trait ObjectPropertyKindFactoryExt<'ast> {
         )
       },
       Expression::new_arrow_returning(expr, builder),
-      true,
       false,
       builder,
     )
@@ -855,7 +853,6 @@ pub trait StatementFactoryExt<'ast> {
         SPAN,
         [ObjectPropertyKind::new_object_property(
           SPAN,
-          PropertyKind::Init,
           PropertyKey::new_static_string_literal(
             SPAN,
             oxc::ast::ast::Str::from_str_in(stable_id, builder),
@@ -863,7 +860,6 @@ pub trait StatementFactoryExt<'ast> {
             builder,
           ),
           Expression::ArrowFunctionExpression(arrow_expr),
-          true,
           false,
           builder,
         )],
@@ -943,7 +939,6 @@ pub trait StatementFactoryExt<'ast> {
         SPAN,
         [ObjectPropertyKind::new_object_property(
           SPAN,
-          PropertyKind::Init,
           PropertyKey::new_static_string_literal(
             SPAN,
             oxc::ast::ast::Str::from_str_in(stable_id, builder),
@@ -951,7 +946,6 @@ pub trait StatementFactoryExt<'ast> {
             builder,
           ),
           Expression::ArrowFunctionExpression(arrow_expr),
-          false,
           false,
           builder,
         )],

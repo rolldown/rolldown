@@ -232,7 +232,9 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
             }
           }
         }
-        ast::ObjectPropertyKind::SpreadProperty(_) => unreachable!(),
+        ast::ObjectPropertyKind::MethodProperty(_) | ast::ObjectPropertyKind::SpreadProperty(_) => {
+          unreachable!("JSON objects contain only data properties")
+        }
       }
     }
     // recreate Json Module

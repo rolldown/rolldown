@@ -529,6 +529,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
           .iter()
           .flat_map(|prop| match prop {
             ast::ObjectPropertyKind::ObjectProperty(p) => [p.key.as_expression(), Some(&p.value)],
+            ast::ObjectPropertyKind::MethodProperty(p) => [p.key.as_expression(), None],
             ast::ObjectPropertyKind::SpreadProperty(s) => [Some(&s.argument), None],
           })
           .flatten(),

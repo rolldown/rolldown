@@ -336,13 +336,14 @@ pub(super) fn consumer_local_reexport_plan(
     }
   }
 
-  let records = consumer_local_reexport_records(input, &required_modules);
+  let records = consumer_local_reexport_records(input, &required_modules, &accepted_modules);
   ConsumerLocalReexportPlan { modules, carriers, records }
 }
 
 fn consumer_local_reexport_records(
   input: &OrderLoweringInput<'_>,
   required_modules: &FxHashSet<ModuleIdx>,
+  route_modules: &FxHashSet<ModuleIdx>,
 ) -> Vec<(ModuleIdx, ImportRecordIdx)> {
   if !input.tree_shaking {
     return Vec::new();
@@ -362,7 +363,9 @@ fn consumer_local_reexport_records(
     .filter_map(|module| {
       let module = module.as_normal()?;
       let meta = &input.linking[module.idx];
+      // A route owns no init calls, so it can't be a mixed module.
       (meta.is_included
+        && !route_modules.contains(&module.idx)
         && supported_module(module.idx)
         && !matches!(
           module.side_effects,

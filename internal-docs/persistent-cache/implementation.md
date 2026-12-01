@@ -107,49 +107,80 @@ of saved `meta`). Otherwise the module task gets no saved result.
 ## Changes during a build
 
 A hook reads a transform dependency by itself, and Rolldown reads it again for
-its state in the dependency key. If the file changes between the two reads, the code and
-the dependency key come from different contents. Two parts handle this.
+its state in the dependency key. If the file changes between the two reads,
+the code and the dependency key come from different contents. Three parts
+handle this.
 
-**The state at registration.** `ModuleCacheRecorder::record` calls
-`TransformDependencyObserver::registered` for each
+**What the scan knows at the registration.** `ModuleCacheRecorder::record`
+calls `TransformDependencyObserver::registered` for each
 `RecordedAction::TransformDependency`. The observer of a module task is a
 `DependencyStateReader`, which calls `ScanCacheSession::register_dependency`.
-It reads the file at once, unless `file_states` already has its state. It
-keeps the state for the module in `registered`, by module id.
 `ModuleTask::watch_module_files` registers the governing tsconfig in the same
-way.
+way. `register_dependency` keeps a `Registered` value for the module in
+`registered`, by module id. It takes the first of these that exists:
 
-- The read runs on the thread of the hook call, so for a JavaScript plugin it
-  runs on the JavaScript thread. A read in the background would come after
-  the registration, so a hook that reads the file right after it registers
-  it could see other contents.
-- `module_key` reads a module file again and replaces its state in
-  `file_states`. A module that registered that file earlier keeps its own
-  state in `registered`, so its dependency key does not change.
+1. `Registered::Stamp` with the earlier stamp of the path in this scan, from
+   `stamps`. A read after that stamp could see a change that the stamp shows.
+2. `Registered::State`, when `file_states` has the state of the file, for
+   example from a lookup or from `module_key`.
+3. `Registered::Stamp` with a new `FileStamp` from one stat of the file
+   (`FileSystem::stamp`), which goes into `stamps`. The stat runs outside the
+   lock of the map.
+
+The registration runs on the thread of the hook call, so for a JavaScript
+plugin it runs on the JavaScript thread. A stat costs about 1.5 µs, and a read
+and hash of a 4 KiB file about 30 µs. So the file is read later, in `finish`,
+off the JavaScript thread. For example, `@tailwindcss/vite` registers every
+file that it scans, in each CSS transform.
+
+A `FileStamp` holds the `mtime`, the size, and on Unix the `ctime` and the
+inode. Every write changes the `ctime`, also a write that sets an old `mtime`
+back, and no program can set the `ctime` back. A rename over the file changes
+the inode. So on Unix, an equal stamp in `finish` means that the file has the
+contents that it had at the registration, with two limits:
+
+- On Linux, the `ctime` comes from the same coarse clock as the `mtime`. A
+  write in the same tick as the change before it, with the same size and the
+  old `mtime`, gives the same stamp.
+- Rust's std gives no change time on Windows and on wasm (WASI), so there a
+  write that keeps both the old `mtime` and the size is not seen.
 
 **Saving at the end of the scan.** `save_to_cache` calls
-`ScanCacheSession::save`, which only queues the result with the registered
-states. `ScanCacheSession::finish` runs when the module tasks have ended, also
+`ScanCacheSession::save`, which only queues the result with the `Registered`
+values. `ScanCacheSession::finish` runs when the module tasks have ended, also
 after a failed scan. `ScanStage::scan` and the two loaders in `hmr_stage.rs`
-call it in place of `start_flush`. It does the `mtime` check, computes the dependency key
-from the registered states, puts the results into the store and starts the
+call it in place of `start_flush`. `check_files` handles each checked file
+once, on one blocking task, with the files in parallel. For a file that a
+module registered as a stamp, it takes the state from `file_states` when the
+scan read the file after the stamp, and reads the file otherwise. Then it stats
+the file. The stat comes after the read, so a write before the read gives
+another stamp. Then `finish` drops a result when:
+
+- one of its files changed during the scan (the `mtime` check below);
+- the stamp of a file that it registered as a stamp is not the stamp in
+  `finish`. The file changed after the registration.
+
+Otherwise it computes the dependency key from the registered states and the
+states that `check_files` read, puts the result into the store, and starts the
 write.
 
-**The `mtime` check.** `changed_during_scan` stats each checked file once:
+**The `mtime` check.** The checked files are:
 
 - the transform dependencies of each queued result;
 - the module file, when a `load` hook gave the code (`is_read_from_disk` is
-  false), because Rolldown read the file for the module key before the hook read it.
+  false), because Rolldown read the file for the module key before the hook
+  read it.
 
 A path under `assumeUnchanged` is not checked. A result is dropped when the
 `mtime` of one of its files plus the precision is later than `started_at`.
-`started_at` is 20 ms (`MTIME_CLOCK_LAG`) before the real start of the scan,
-because NTFS and Linux take the `mtime` from a clock that lags the system
-clock by up to one tick.
-The check runs after every module task, so it is stricter than a check at
-each save. `apply_mtime` estimates the precision as webpack's `applyMtime`
-does, in one process-wide value (`MTIME_PRECISION_MS`) that starts at 2
-seconds.
+The check does not use the `ctime`: every write gives a new `ctime`, also the
+write of a test or an install that sets an old `mtime` just before the scan.
+`started_at` is 20 ms (`FILE_CLOCK_LAG`) before the real start of the scan,
+because NTFS and Linux take file times from a clock that lags the system clock
+by up to one tick. The check runs after every module task, so it is stricter
+than a check at each save. `apply_file_time` estimates the precision as
+webpack's `applyMtime` does, in one process-wide value
+(`FILE_TIME_PRECISION_MS`) that starts at 2 seconds.
 
 ```mermaid
 sequenceDiagram
@@ -157,11 +188,11 @@ sequenceDiagram
   participant S as ScanCacheSession
   Note over S: start_scan sets started_at
   H->>H: reads theme.json
-  H->>S: addWatchFile: register_dependency<br/>reads the state of theme.json
+  H->>S: addWatchFile: register_dependency<br/>stats theme.json (stamp)
   Note over S: save_to_cache: save queues the result
   Note over S: the module tasks end: finish
-  S->>S: changed_during_scan:<br/>mtime + precision > started_at?
-  S->>S: yes: drop the result.<br/>no: put it under the dependency key with the state<br/>from the registration
+  S->>S: check_files: stat and read theme.json
+  S->>S: mtime + precision > started_at, or another stamp?<br/>yes: drop the result.<br/>no: put it under the dependency key
 ```
 
 For example, Vite's CSS plugin compiles a Sass file, and registers the files
@@ -435,8 +466,9 @@ only when at least half of its data is expired.
   when the import was resolved is gone (`SavedResolvedId::is_file`), the
   module runs its hooks.
 - A saved result holds the state of each transform dependency at the time it
-  was registered, and no module saves a result after one of its files changed
-  during the scan with a newer `mtime`. See
+  was registered: the scan read it before the registration, or the stamp of
+  the registration is still the stamp in `finish`. No module saves a result
+  after one of its files changed during the scan with a newer `mtime`. See
   [Changes during a build](#changes-during-a-build).
 - When a build dependency changes while a bundler runs, the cache is off for
   that bundler: its options and plugins come from the old build dependency.

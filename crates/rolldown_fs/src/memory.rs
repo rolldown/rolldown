@@ -7,7 +7,7 @@ use std::{
 use oxc_resolver::{FileMetadata, FileSystem as OxcResolverFileSystem, ResolveError};
 use vfs::{FileSystem as _, MemoryFS};
 
-use crate::file_system::FileSystem;
+use crate::file_system::{FileStamp, FileSystem};
 
 pub type FsPath = String;
 pub type FsFileContent = String;
@@ -93,10 +93,13 @@ impl FileSystem for MemoryFileSystem {
     self.fs.remove_file(&path.to_string_lossy()).map_err(io::Error::other)
   }
 
-  fn modified(&self, path: &Path) -> io::Result<Option<std::time::SystemTime>> {
-    Ok(
-      self.fs.metadata(path.to_string_lossy().as_ref()).ok().and_then(|metadata| metadata.modified),
-    )
+  fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
+    Ok(self.fs.metadata(path.to_string_lossy().as_ref()).ok().map(|metadata| FileStamp {
+      modified: metadata.modified,
+      changed: None,
+      len: metadata.len,
+      inode: None,
+    }))
   }
 }
 

@@ -1333,8 +1333,11 @@ enum Change {
   /// The `transform` hook of `b.js` reads `theme.json`, rewrites it, and then registers it.
   RewriteBeforeRegister,
   /// The `transform` hook of `b.js` registers and reads `theme.json`. Then the file is rewritten
-  /// with an old `mtime`, so the `mtime` check does not see the change.
+  /// with an old `mtime`, so the `mtime` check does not see the change. The size changes.
   RewriteWithOldMtime,
+  /// As `RewriteWithOldMtime`, but the size and the `mtime` stay exactly the same, so only the
+  /// `ctime` shows the change.
+  RewriteSameSizeWithOldMtime,
   /// The `transform` hook of `main.js` registers and reads `b.js`, and rewrites it with an old
   /// `mtime`. Then the module task of `b.js` reads `b.js` again for its module key.
   RewriteModuleFileWithOldMtime,
@@ -1350,6 +1353,7 @@ impl Change {
       Change::RewriteBeforeRegister | Change::RewriteWithOldMtime => {
         ("b.js", "theme.json", "red", "blue")
       }
+      Change::RewriteSameSizeWithOldMtime => ("b.js", "theme.json", "red", "tan"),
       Change::RewriteModuleFileWithOldMtime => {
         ("main.js", "b.js", "export const b = 'b';\n", "export const b = 'changed';\n")
       }
@@ -1376,10 +1380,13 @@ impl Changer {
   fn rewrite(&self) {
     let (_, file, _, new) = self.change.files();
     let path = self.dir.join(file);
+    let before = std::fs::metadata(&path).and_then(|metadata| metadata.modified()).unwrap();
     std::fs::write(&path, new).unwrap();
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     match self.change {
       Change::RewriteWithOldMtime | Change::RewriteModuleFileWithOldMtime => set_old_mtime(&path),
+      // The same `mtime` as before, to the nanosecond.
+      Change::RewriteSameSizeWithOldMtime => file.set_modified(before).unwrap(),
       _ => file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap(),
     }
   }
@@ -1508,16 +1515,24 @@ async fn a_dependency_that_changes_before_it_is_registered_stops_the_save() {
   assert!(!first_build_with_a_change(Change::RewriteBeforeRegister).await);
 }
 
+/// The stamp from the registration differs from the stamp in `finish`, also though the `mtime`
+/// is old.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_dependency_that_changes_after_it_is_registered_keeps_its_old_state() {
-  assert!(first_build_with_a_change(Change::RewriteWithOldMtime).await);
+async fn a_dependency_that_changes_after_it_is_registered_stops_the_save() {
+  assert!(!first_build_with_a_change(Change::RewriteWithOldMtime).await);
 }
 
-/// The module task of `b.js` reads `b.js` again for the module key. `main.js` keeps the state that
-/// it got when it registered `b.js`.
+/// Only the `ctime` shows the change. Windows has no `ctime` in std, so there the stamp misses it.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_later_read_of_a_dependency_does_not_change_the_state_that_a_module_registered() {
-  assert!(first_build_with_a_change(Change::RewriteModuleFileWithOldMtime).await);
+async fn a_same_size_change_with_an_old_mtime_after_the_registration_stops_the_save() {
+  assert!(!first_build_with_a_change(Change::RewriteSameSizeWithOldMtime).await);
+}
+
+/// The module task of `b.js` reads `b.js` again for the module key, after `main.js` registered it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_module_file_that_another_module_registered_and_that_changes_stops_the_save() {
+  assert!(!first_build_with_a_change(Change::RewriteModuleFileWithOldMtime).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

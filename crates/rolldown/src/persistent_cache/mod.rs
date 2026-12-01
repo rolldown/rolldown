@@ -15,17 +15,18 @@ use std::{
 };
 
 use arcstr::ArcStr;
+use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use rolldown_cache_store::{CacheStore, Key, StoreOptions};
 use rolldown_common::{
   Log, LogLevel, ModuleId, ModuleType, NormalizedBundlerOptions, SharedNormalizedBundlerOptions,
 };
-use rolldown_fs::FileSystem;
+use rolldown_fs::{FileStamp, FileSystem};
 use rolldown_plugin::TransformDependencyObserver;
 use rolldown_utils::{
   dashmap::FxDashMap,
   pattern_filter::{StringOrRegex, StringOrRegexMatchKind, normalize_path},
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use xxhash_rust::xxh3::Xxh3Default;
 
 use self::saved_result::SavedResult;
@@ -110,9 +111,9 @@ impl PersistentScanCache {
     read: bool,
     options: &SharedNormalizedBundlerOptions,
   ) -> Arc<ScanCacheSession> {
-    // Taken before the scan reads any file. See `ScanCacheSession::changed_during_scan`.
+    // Taken before the scan reads any file. See `ScanCacheSession::check_files`.
     let now = SystemTime::now();
-    let started_at = now.checked_sub(MTIME_CLOCK_LAG).unwrap_or(now);
+    let started_at = now.checked_sub(FILE_CLOCK_LAG).unwrap_or(now);
     self.wait_for_flush(options).await;
     if read {
       let store = Arc::clone(&self.store);
@@ -124,6 +125,7 @@ impl PersistentScanCache {
       read,
       enabled: true,
       file_states: FxDashMap::default(),
+      stamps: FxDashMap::default(),
       registered: FxDashMap::default(),
       pending_saves: Mutex::default(),
       started_at,
@@ -201,26 +203,26 @@ impl PersistentScanCache {
   }
 }
 
-/// Some file systems take the `mtime` from a clock that moves once per tick, so it lags the
-/// system clock: NTFS (often 15.6 ms), and Linux (one jiffy, 1 to 10 ms). The estimated precision
-/// cannot see this lag, so the start of a scan is taken this much earlier.
-const MTIME_CLOCK_LAG: Duration = Duration::from_millis(20);
+/// Some file systems take file times from a clock that moves once per tick, so it lags the system
+/// clock: NTFS (often 15.6 ms), and Linux (one jiffy, 1 to 10 ms). The estimated precision cannot
+/// see this lag, so the start of a scan is taken this much earlier.
+const FILE_CLOCK_LAG: Duration = Duration::from_millis(20);
 
 /// The estimated precision of the `mtime` of files, in milliseconds. As in webpack, one value
 /// serves the whole process.
-static MTIME_PRECISION_MS: AtomicU64 = AtomicU64::new(2000);
+static FILE_TIME_PRECISION_MS: AtomicU64 = AtomicU64::new(2000);
 
-/// Lowers the estimated `mtime` precision when an `mtime` is finer than it, as webpack's
-/// `applyMtime` in `FileSystemInfo.js` does. Returns the precision.
-fn apply_mtime(mtime: SystemTime) -> Duration {
-  let mut precision = MTIME_PRECISION_MS.load(Ordering::Relaxed);
-  if let Ok(since_epoch) = mtime.duration_since(UNIX_EPOCH) {
+/// Lowers the estimated precision when a file time is finer than it, as webpack's `applyMtime` in
+/// `FileSystemInfo.js` does. Returns the precision.
+fn apply_file_time(time: SystemTime) -> Duration {
+  let mut precision = FILE_TIME_PRECISION_MS.load(Ordering::Relaxed);
+  if let Ok(since_epoch) = time.duration_since(UNIX_EPOCH) {
     let ms = since_epoch.as_millis();
     if let Some((lower, _)) = [(1_u64, 2_u64), (10, 20), (100, 200), (1000, 2000)]
       .into_iter()
       .find(|&(lower, step)| precision > lower && ms % u128::from(step) != 0)
     {
-      precision = lower.min(MTIME_PRECISION_MS.fetch_min(lower, Ordering::Relaxed));
+      precision = lower.min(FILE_TIME_PRECISION_MS.fetch_min(lower, Ordering::Relaxed));
     }
   }
   Duration::from_millis(precision)
@@ -261,12 +263,46 @@ pub struct ScanCacheSession {
   read: bool,
   enabled: bool,
   file_states: FxDashMap<String, FileState>,
-  /// The state of each transform dependency of a module task when the task registered it, by
-  /// module id. The dependency key of the saved result uses these states.
-  registered: FxDashMap<ArcStr, FxHashMap<String, FileState>>,
+  /// The first stamp of each transform dependency that a module task registered before the scan
+  /// read the file. `None` when nothing was at the path.
+  stamps: FxDashMap<String, Option<FileStamp>>,
+  /// What each module task knew about its transform dependencies when it registered them, by
+  /// module id.
+  registered: FxDashMap<ArcStr, FxHashMap<String, Registered>>,
   /// Results that `finish` checks and puts into the store.
   pending_saves: Mutex<Vec<PendingSave>>,
   started_at: SystemTime,
+}
+
+/// What Rolldown knows about a transform dependency when a module task registers it. See
+/// `internal-docs/persistent-cache/implementation.md`.
+#[derive(Debug, Clone, Copy)]
+enum Registered {
+  /// The scan had already read the file. The dependency key uses this state.
+  State(FileState),
+  /// A stat of the file. `finish` reads the file, and keeps the result only when the file still
+  /// has this stamp: then it has the contents that it had at the registration.
+  Stamp(Option<FileStamp>),
+}
+
+/// Where `check_files` gets the state of a file.
+#[derive(Debug, Clone, Copy)]
+enum StateSource {
+  /// Only a stat.
+  None,
+  /// The scan read the file after the registration took its stamp.
+  Known(FileState),
+  Read,
+}
+
+/// The files of the queued results, checked once in `finish`.
+#[derive(Debug)]
+struct FileCheck {
+  stamp: Option<FileStamp>,
+  /// The file changed after the start of the scan.
+  changed_during_scan: bool,
+  /// Read only for a file that a module task registered as a stamp.
+  state: Option<FileState>,
 }
 
 #[derive(Debug)]
@@ -274,8 +310,8 @@ struct PendingSave {
   module_id: ArcStr,
   key1: Key,
   dependencies: Arc<[String]>,
-  /// The state of each dependency when the module task registered it.
-  states: Vec<Option<FileState>>,
+  /// What the module task knew about each dependency when it registered it.
+  registered: Vec<Option<Registered>>,
   /// The module file, when a `load` hook read it by itself after Rolldown read it for the module
   /// key.
   module_file: Option<String>,
@@ -374,14 +410,13 @@ impl ScanCacheSession {
   ) {
     dependencies.sort_unstable();
     dependencies.dedup();
-    let registered =
-      self.registered.remove(module_id).map(|(_, states)| states).unwrap_or_default();
-    let states = dependencies.iter().map(|path| registered.get(path).copied()).collect();
+    let by_path = self.registered.remove(module_id).map(|(_, by_path)| by_path).unwrap_or_default();
+    let registered = dependencies.iter().map(|path| by_path.get(path).copied()).collect();
     let save = PendingSave {
       module_id: module_id.clone(),
       key1,
       dependencies: dependencies.into(),
-      states,
+      registered,
       module_file,
       value: result.encode(),
     };
@@ -393,18 +428,23 @@ impl ScanCacheSession {
   /// Puts the queued results into the store, and starts to write them. Call it when the module
   /// tasks of the scan have ended, also when the scan failed.
   ///
-  /// A result is dropped when one of its files has an `mtime`, plus the estimated precision, later
-  /// than the start of the scan. The file may have changed between the read of a hook and the read
-  /// of Rolldown, so the code and the dependency key could come from different contents. Checking
-  /// after every task has ended is stricter than checking at each save, and it checks each file
-  /// once. See `internal-docs/persistent-cache/implementation.md`.
+  /// A result is dropped when one of its files changed during the scan: its `mtime`, plus the
+  /// estimated precision, is later than the start of the scan. The file may have changed
+  /// between the read of a hook and the read of Rolldown, so the code and the dependency key could
+  /// come from different contents. A result is also dropped when a file that a module task
+  /// registered as a stamp has another stamp now. Checking after every task has ended is stricter
+  /// than checking at each save, and it checks each file once. See
+  /// `internal-docs/persistent-cache/implementation.md`.
   pub async fn finish<Fs: FileSystem + Clone + 'static>(&self, fs: &Fs) {
     let pending = self.pending_saves.lock().map(|mut pending| std::mem::take(&mut *pending));
     let pending = pending.unwrap_or_default();
     if !pending.is_empty() {
-      let changed = self.changed_during_scan(fs, &pending).await;
-      for save in pending {
-        if let Some(path) = save.checked_paths().find(|path| changed.contains(*path)) {
+      let checks = self.check_files(fs, &pending).await;
+      'saves: for save in pending {
+        if let Some(path) = save
+          .checked_paths()
+          .find(|path| checks.get(*path).is_some_and(|check| check.changed_during_scan))
+        {
           tracing::debug!(
             module = %save.module_id,
             path,
@@ -412,35 +452,84 @@ impl ScanCacheSession {
           );
           continue;
         }
-        let key2 = self.dependency_key(fs, &save.dependencies, &save.states).await;
+        let mut states = Vec::with_capacity(save.registered.len());
+        for (path, registered) in save.dependencies.iter().zip(&save.registered) {
+          states.push(match registered {
+            Some(Registered::State(state)) => Some(*state),
+            Some(Registered::Stamp(stamp)) => match checks.get(path) {
+              Some(FileCheck { stamp: now, state: Some(state), .. }) if now == stamp => {
+                Some(*state)
+              }
+              _ => {
+                tracing::debug!(
+                  module = %save.module_id,
+                  path,
+                  "the persistent cache saves no result for the module: the file changed after \
+                   the module registered it",
+                );
+                continue 'saves;
+              }
+            },
+            None => None,
+          });
+        }
+        let key2 = self.dependency_key(fs, &save.dependencies, &states).await;
         self.cache.store.put(save.key1, save.dependencies, key2, save.value);
       }
     }
     self.cache.start_flush();
   }
 
-  /// The checked files of `pending` whose `mtime`, plus the estimated precision, is later than
-  /// the start of the scan.
-  async fn changed_during_scan<Fs: FileSystem + Clone + 'static>(
+  /// Stats each checked file of `pending` once, off the async runtime. Gets the state of each file
+  /// that a module task registered as a stamp: from `file_states` when the scan read the file
+  /// after the stamp, or else by a read here. The reads run in parallel.
+  async fn check_files<Fs: FileSystem + Clone + 'static>(
     &self,
     fs: &Fs,
     pending: &[PendingSave],
-  ) -> FxHashSet<String> {
-    let paths: FxHashSet<String> = pending
-      .iter()
-      .flat_map(PendingSave::checked_paths)
-      .filter(|path| !self.cache.assumed_unchanged(path))
-      .map(str::to_string)
+  ) -> FxHashMap<String, FileCheck> {
+    let mut paths: FxHashMap<&str, StateSource> = FxHashMap::default();
+    for save in pending {
+      for path in save.checked_paths() {
+        paths.entry(path).or_insert(StateSource::None);
+      }
+      for (path, registered) in save.dependencies.iter().zip(&save.registered) {
+        if matches!(registered, Some(Registered::Stamp(_))) {
+          // A registration takes a stamp only when the scan has not read the file, so a state in
+          // `file_states` now comes from a read after the stamp.
+          paths.insert(
+            path,
+            self.file_states.get(path).map_or(StateSource::Read, |s| StateSource::Known(*s)),
+          );
+        }
+      }
+    }
+    let paths: Vec<(String, StateSource)> = paths
+      .into_iter()
+      .filter(|(path, _)| !self.cache.assumed_unchanged(path))
+      .map(|(path, source)| (path.to_string(), source))
       .collect();
     let fs = fs.clone();
     let started_at = self.started_at;
     run_blocking(move || {
       paths
-        .into_iter()
-        .filter(|path| {
-          // A missing file has no `mtime`, so a file deleted during the scan is not seen here.
-          let Ok(Some(mtime)) = fs.modified(Path::new(path)) else { return false };
-          mtime + apply_mtime(mtime) > started_at
+        .into_par_iter()
+        .map(|(path, source)| {
+          let state = match source {
+            StateSource::None => None,
+            StateSource::Known(state) => Some(state),
+            StateSource::Read => Some(read_file_state(&fs, Path::new(&path))),
+          };
+          // After the read: a write before the read gives another stamp.
+          let stamp = fs.stamp(Path::new(&path)).ok().flatten();
+          // Only the `mtime`: every write gives a new `ctime`, also one that sets an old `mtime`
+          // just before the scan, and no program can set it back. A missing file has no time, so
+          // a file deleted during the scan is not seen here. A stamp from the registration sees
+          // it.
+          let changed_during_scan = stamp
+            .and_then(|stamp| stamp.modified)
+            .is_some_and(|time| time + apply_file_time(time) > started_at);
+          (path, FileCheck { stamp, changed_during_scan, state })
         })
         .collect()
     })
@@ -481,25 +570,38 @@ impl ScanCacheSession {
     *self.file_states.entry(path.to_string()).or_insert(state)
   }
 
-  /// Gets the state of a transform dependency of a module task when the task registers it. The
-  /// scan reads the file only if it has no state for it yet. See
-  /// `internal-docs/persistent-cache/implementation.md`.
+  /// Notes what the scan knows about a transform dependency of a module task when the task
+  /// registers it: the earlier stamp of the file in this scan, or else the state when the scan
+  /// already read the file, or else a new stamp. A stamp costs
+  /// a stat, not a read, so a JavaScript plugin that registers many files does not wait for reads.
+  /// See `internal-docs/persistent-cache/implementation.md`.
   pub fn register_dependency<Fs: FileSystem>(&self, fs: &Fs, module_id: &ArcStr, path: &str) {
     if !self.enabled || self.cache.assumed_unchanged(path) {
       return;
     }
-    let state = match self.file_states.get(path) {
-      Some(state) => *state,
-      None => {
-        let state = read_file_state(fs, Path::new(path));
-        *self.file_states.entry(path.to_string()).or_insert(state)
+    // An earlier stamp of the path comes first: a read after it could see a change that the stamp
+    // shows.
+    let earlier_stamp = self.stamps.get(path).map(|stamp| *stamp);
+    let known_state = || self.file_states.get(path).map(|state| *state);
+    let registered = match (earlier_stamp, known_state()) {
+      (Some(stamp), _) => Registered::Stamp(stamp),
+      (None, Some(state)) => Registered::State(state),
+      (None, None) => {
+        // The stat runs outside the lock of the map.
+        let stamp = fs.stamp(Path::new(path)).ok().flatten();
+        Registered::Stamp(*self.stamps.entry(path.to_string()).or_insert(stamp))
       }
     };
-    self.registered.entry(module_id.clone()).or_default().entry(path.to_string()).or_insert(state);
+    self
+      .registered
+      .entry(module_id.clone())
+      .or_default()
+      .entry(path.to_string())
+      .or_insert(registered);
   }
 }
 
-/// Gets the state of each transform dependency that a hook of one module task registers.
+/// Notes each transform dependency that a hook of one module task registers.
 pub struct DependencyStateReader<Fs> {
   pub session: Arc<ScanCacheSession>,
   pub fs: Fs,

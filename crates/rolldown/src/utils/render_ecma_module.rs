@@ -106,7 +106,7 @@ fn render_program(
   } else {
     None
   };
-  ModuleRenderOutput { code: printed.code, map, warnings }
+  ModuleRenderOutput { code: printed.code, map, warnings, group_body: None }
 }
 
 /// Takes from `program` the comments that a print of the whole program puts in its statements
@@ -175,17 +175,17 @@ pub fn render_ecma_module(
 pub fn render_grouped_ecma_module(
   module: &NormalModule,
   options: &NormalizedBundlerOptions,
-  declarations: ModuleRenderOutput,
-  body: Option<ModuleRenderOutput>,
+  mut declarations: ModuleRenderOutput,
 ) -> (RenderEcmaModuleOutput, usize) {
   let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(6);
   let mut warnings = vec![];
+  let body = declarations.group_body.take();
   let declarations = without_end_newline(declarations);
   if !declarations.code.is_empty() {
     warnings = push_module_sources(module, options, declarations, true, &mut sources);
   }
   let declarations_len = sources.len();
-  if let Some(body) = body.map(without_end_newline)
+  if let Some(body) = body.map(|body| without_end_newline(*body))
     && !body.code.trim().is_empty()
   {
     // The chunk renderer adds the debug comment of the body, because only it knows if a member
@@ -222,7 +222,7 @@ fn push_module_sources(
   let enable_sourcemap = options.sourcemap.is_some() && !module.is_virtual();
   // Chain collapse (and its `SOURCEMAP_BROKEN` warnings) already ran in
   // `render_normal_module` while the codegen map was still borrowed.
-  let ModuleRenderOutput { code, map, warnings } = render_output;
+  let ModuleRenderOutput { code, map, warnings, .. } = render_output;
 
   if enable_sourcemap {
     if let Some(sourcemap) = map {

@@ -485,7 +485,7 @@ function init_first() {
 
 ### Rendering
 
-- `print_deferred_group_bodies` (`render_chunk_to_assets.rs`) prints the body of each root and member as its own `Program` (`render_normal_module_group_body` in `render_ecma_module.rs`), in parallel, before the chunk loop prints the declarations.
+- `finalize_modules` prints the body of each root and member as its own `Program` (`render_normal_module_group_body` in `render_ecma_module.rs`), before it prints the declarations. The body goes to `ModuleRenderOutput::group_body`.
 - `ensure_lazy_module_initialization_order` moves some import statements to an earlier module of the chunk. `finalize_modules` adds them at the start of that program after all finalizers ran. The earlier module always has `WrapKind::None`, so it is not in a group (a `debug_assert` in `finalize_modules`). Thus no root or member gets these statements, and its `body_start` stays correct.
 - `take_group_body_comments` gives each comment to the part where a print of the whole program puts it. A comment goes to the declarations if it is at position 0, if it is in the span of a declaration statement, or if it is a legal or a coverage comment before the last declaration statement (Oxc prints these as orphan comments before the next statement). All other comments go to the body.
 - `render_grouped_ecma_module` (`crates/rolldown/src/utils/render_ecma_module.rs`) joins the two outputs, each with its own sourcemap. `RenderedModuleSource::group_split` is the number of sources of the declarations.

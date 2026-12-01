@@ -4,7 +4,7 @@
 
 ## Summary
 
-Filesystem metadata caching lives in `crates/rolldown_fs/src/os.rs` (`OsFileSystem` + `ShardedDirCache`), off-thread file reading and adaptive Tokio task batching live in `crates/rolldown_utils/src/futures.rs` (`ShardedIoPool`), and directory-scoped bare-specifier memoization lives in `crates/rolldown_resolver/src/resolver.rs`.
+Filesystem metadata caching lives in `crates/rolldown_fs/src/os.rs` (`OsFileSystem` + `ShardedDirCache`), off-thread file reading and adaptive Tokio task batching live in `crates/rolldown_utils/src/futures.rs` (`ShardedIoPool`), and the package exports index lives in `crates/rolldown_resolver/src/resolver.rs`.
 
 ## Components & Invariants
 
@@ -26,13 +26,13 @@ Filesystem metadata caching lives in `crates/rolldown_fs/src/os.rs` (`OsFileSyst
 - **Invalidation & lifetime:**
   - `OsFileSystem::write` and `remove_file` invalidate both the path and its parent shard entry; `create_dir_all` and `remove_dir_all` clear all shards.
   - `ModuleLoader` clears `dir_cache` at the start of a scan (`crates/rolldown/src/module_loader/module_loader.rs`), and `Bundle` extracts and drops `dir_cache` on `rolldown-deferred-drop` after `buildEnd` in non-incremental builds (`crates/rolldown/src/bundle/bundle.rs`).
-- **16 KiB stack first-read (`read_bytes_fast` / `read_to_string_fast`):** Reads into `[u8; 16384]` on the stack first and skips `file.metadata()` when `n < 16384`.
+- File contents are read through Oxc’s filesystem implementation, which reads to EOF and handles Yarn PnP paths.
 
-### 3. Directory-Scoped Bare-Specifier Memoization (`crates/rolldown_resolver/src/resolver.rs`)
+### 3. Package exports index (`crates/rolldown_resolver/src/resolver.rs`)
 
-- When default `node_modules` and `"exports"` rules apply (`fast_exports_enabled`) and `tsconfig` path mappings do not intercept the specifier (`!tsconfig_intercepts`), `Resolver` maps each importer directory to its nearest resolution-relevant ancestor (`bare_resolve_scope_dir`: the nearest ancestor containing `node_modules`, `package.json`, `tsconfig.json`, or `jsconfig.json`).
-- Bare package resolutions (`Import`/`DynamicImport`/`HotAccept` vs `Require`) are memoized per `(scope_dir, specifier, is_require)` in `bare_resolve_cache`, sharing results across nested source directory trees (e.g., 1,112 nested directories in `react-10000`).
-- Cleared in `Resolver::clear_cache()` after non-incremental scans and in `Resolver::clear_fast_scope_caches()` before partial/HMR scans so newly added `node_modules`, `package.json`, or `tsconfig.json` files are respected.
+- `FastExportsTable` indexes exact subpaths in large package exports maps, separately for imports and requires. Reuse depends on the actual importer directory, the nearest package scope, and the absence of a closer installation.
+- Oxc resolves requests affected by the importing file’s tsconfig, browser mappings in the importing or target package, and custom alias fields. Package imports beginning with `#` also go through Oxc.
+- A partial scan clears the tables and their directory associations so a changed manifest or a newly installed package can take effect.
 
 ## Related
 

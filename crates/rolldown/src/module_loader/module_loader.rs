@@ -289,7 +289,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       // if we are in full scan mode
       crate::utils::defer_drop::spawn_drop(std::mem::take(cache));
     } else {
-      resolver.clear_fast_scope_caches();
+      resolver.clear_package_exports_cache();
     }
 
     let flat_options = FlatOptions::from_shared_options(&options);

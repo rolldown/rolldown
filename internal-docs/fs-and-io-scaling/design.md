@@ -21,16 +21,12 @@ During module graph scanning, Rolldown concurrently resolves thousands of specif
 4. **Snapshot directory entries once per scan instead of issuing repeated `stat` probes.**
    - Module resolution probes multiple extensions, index files, `package.json`, `tsconfig.json`, and `node_modules` ancestors per specifier. Caching sorted `read_dir` entries (`ShardedDirCache`) plus 4-level negative ancestor checks turns repeated `stat` syscalls into in-memory binary searches while falling back to the OS for symlinks and potential case-insensitive matches.
 
-5. **Avoid `fstat` for typical small source files (`< 16 KiB`).**
-   - Most JS/TS source modules fit within 16 KiB. Reading directly into a 16 KiB stack buffer first avoids an extra `fstat` syscall per module, falling back to `file.metadata()` + `read_to_end` only when the first read fills the buffer.
-
 ## Unresolved Questions & Cross-Platform Verification Checklist
 
 Because several constants and fast paths above interact directly with OS kernels, filesystems, and CPU topologies, **carefully verify the following before changing cross-platform defaults**:
 
 - **Linux (`ext4`/`xfs`) and Windows (`NTFS`) concurrency sweeps:** Re-sweep `(IO_SHARDS, READDIR_STRIPES)` on Linux (both warm page cache and cold NVMe) and Windows NTFS (`ci: windows`) to determine whether `IO_SHARDS = 4, READDIR_STRIPES = 2` should become per-OS `#[cfg(target_os = ...)]` constants.
 - **Cold-disk / virtual-FS head-of-line latency in `MAX_SPAWN_BATCH = 8`:** Verify on cold cloud block storage, Docker `overlay2`, VirtioFS, and WSL2 that synchronous batching of 8 reads does not stall initial AST parsing; consider an elapsed-time or byte-size bailout if needed.
-- **Partial reads on FUSE / network filesystems in `read_bytes_fast` / `read_to_string_fast`:** On POSIX local filesystems a read returning `n < 16384` implies EOF, whereas FUSE, NFS/SMB, or interrupted reads (`EINTR`) may return short reads before EOF. Verify or guard with an EOF/retry check for non-local filesystems.
 - **Case-insensitive Unicode & Windows path edge cases in `ShardedDirCache`:** Verify NFD/NFC Unicode filenames on macOS APFS, case-folded non-ASCII filenames and trailing dots/spaces on Windows NTFS, and user JS plugins writing files via `node:fs` mid-scan into already-cached directories.
 - **Parallelism thresholds across core counts and NUMA (`ScanStage >= 256`, `build_lookup_table >= 512 KiB`):** Verify on 2–4 vCPU CI runners, 8-core laptops, and multi-CCD / dual-socket x86_64 servers.
 

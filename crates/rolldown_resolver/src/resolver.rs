@@ -23,6 +23,13 @@ use crate::resolver_config::ResolverConfig;
 
 const FAST_EXPORTS_MIN_KEYS: usize = 32;
 
+// Skip unrelated manifest fields, including large exports maps.
+#[derive(serde::Deserialize)]
+struct PackageScope {
+  name: Option<String>,
+  browser: Option<serde::de::IgnoredAny>,
+}
+
 #[derive(Debug, Clone)]
 enum FastExportsState {
   Bypass,
@@ -61,9 +68,6 @@ pub struct Resolver<Fs: FileSystem = OsFileSystem> {
   pkg_exports_tables: FxDashMap<(PathBuf, bool), Option<Arc<FastExportsTable>>>,
   pkg_exports_by_name: FxDashMap<(Box<str>, bool), Option<Arc<FastExportsTable>>>,
   dir_pkg_exports: FxDashMap<PathBuf, Vec<(Box<str>, bool, FastExportsState)>>,
-  dir_tsconfig_cache: FxDashMap<PathBuf, Option<Arc<OxcTsConfig>>>,
-  dir_bare_scope: FxDashMap<PathBuf, PathBuf>,
-  bare_resolve_cache: FxDashMap<PathBuf, FxDashMap<Box<str>, [Option<ResolveReturn>; 2]>>,
 }
 
 impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
@@ -78,7 +82,11 @@ impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
     let user_extension_alias_empty =
       resolve_options.extension_alias.as_ref().is_none_or(Vec::is_empty);
     let config = ResolverConfig::build(&cwd, platform, tsconfig, resolve_options);
-    let fast_exports_enabled = user_extension_alias_empty
+    let alias_fields = &config.default_options.alias_fields;
+    let check_browser_field =
+      matches!(alias_fields.as_slice(), [field] if field.as_slice() == ["browser"]);
+    let fast_exports_enabled = (alias_fields.is_empty() || check_browser_field)
+      && user_extension_alias_empty
       && config.default_options.alias.is_empty()
       && config.default_options.exports_fields.len() == 1
       && config.default_options.exports_fields[0].as_slice() == ["exports"]
@@ -88,7 +96,6 @@ impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
       && config.default_options.symlinks
       && config.default_options.restrictions.is_empty();
     let tsconfig_enabled = config.default_options.tsconfig.is_some();
-    let check_browser_field = !config.default_options.alias_fields.is_empty();
     let import_conditions = config.import_options.condition_names.clone().into_boxed_slice();
     let require_conditions = config.require_options.condition_names.clone().into_boxed_slice();
 
@@ -116,9 +123,6 @@ impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
       pkg_exports_tables: DashMap::default(),
       pkg_exports_by_name: DashMap::default(),
       dir_pkg_exports: DashMap::default(),
-      dir_tsconfig_cache: DashMap::default(),
-      dir_bare_scope: DashMap::default(),
-      bare_resolve_cache: DashMap::default(),
     }
   }
 
@@ -156,21 +160,14 @@ impl<Fs: FileSystem> Resolver<Fs> {
     // All resolvers share the same cache, so just clear one of them is ok.
     self.default_resolver.clear_cache();
     self.package_json_cache.clear();
-    self.pkg_exports_tables.clear();
-    self.pkg_exports_by_name.clear();
-    self.dir_pkg_exports.clear();
-    self.dir_tsconfig_cache.clear();
-    self.dir_bare_scope.clear();
-    self.bare_resolve_cache.clear();
+    self.clear_package_exports_cache();
   }
 
-  /// Clears directory-scoped bare-specifier memoization tables before a partial scan so
-  /// filesystem additions (`node_modules`, `package.json`, `tsconfig.json`) are observed.
-  pub fn clear_fast_scope_caches(&self) {
+  /// Package manifests and nested installations can change between scans.
+  pub fn clear_package_exports_cache(&self) {
     self.dir_pkg_exports.clear();
-    self.dir_tsconfig_cache.clear();
-    self.dir_bare_scope.clear();
-    self.bare_resolve_cache.clear();
+    self.pkg_exports_by_name.clear();
+    self.pkg_exports_tables.clear();
   }
 
   pub fn resolve_tsconfig<T: AsRef<Path>>(
@@ -231,36 +228,21 @@ impl<Fs: FileSystem> Resolver<Fs> {
       ImportKind::Import | ImportKind::DynamicImport | ImportKind::HotAccept | ImportKind::Require
     );
     let is_require = matches!(import_kind, ImportKind::Require);
-    let mut bare_cache_scope: Option<PathBuf> = None;
-    if self.fast_exports_enabled
+    let fast_package = if self.fast_exports_enabled
       && is_fast_kind
       && !is_user_defined_entry
-      && is_cacheable_bare_specifier(specifier)
-      && let Some(importer) = importer
-      && importer.is_absolute()
-      && let Some(importer_dir) = importer.parent()
-      && !self.tsconfig_intercepts(importer_dir, importer, specifier)
+      && let Some((pkg_name, subpath)) = split_bare_package_subpath(specifier)
+      && let Some(importer) = importer.filter(|path| path.is_absolute())
+      && let Some(dir) = importer.parent()
+      && !self.tsconfig_intercepts(importer, specifier)
     {
-      if let Some(scope_ref) = self.dir_bare_scope.get(importer_dir) {
-        if let Some(hit) = self.lookup_bare_cache(scope_ref.value(), specifier, is_require) {
-          return Ok(hit);
-        }
-        bare_cache_scope = Some(scope_ref.value().clone());
-      } else {
-        let scope = self.bare_resolve_scope_dir(importer_dir);
-        if let Some(hit) = self.lookup_bare_cache(&scope, specifier, is_require) {
-          return Ok(hit);
-        }
-        bare_cache_scope = Some(scope);
+      if let Some(hit) = self.try_fast_resolve_package_subpath(dir, pkg_name, subpath, is_require) {
+        return Ok(hit);
       }
-
-      if let Some(ref scope) = bare_cache_scope
-        && let Some(fast) = self.try_fast_resolve_package_subpath(scope, specifier, is_require)
-      {
-        self.store_bare_cache(scope, specifier, is_require, &fast);
-        return Ok(fast);
-      }
-    }
+      Some((dir, pkg_name))
+    } else {
+      None
+    };
 
     let mut resolution = if let Some(importer) = importer {
       // check if `is_absolute` to avoid extra `join` overhead
@@ -291,24 +273,18 @@ impl<Fs: FileSystem> Resolver<Fs> {
         self.try_rollup_compatibility_resolve(selected_resolver, importer, specifier, resolution);
     }
 
-    if let (Some(scope), Ok(info)) = (&bare_cache_scope, &resolution)
-      && let Some((pkg_name, _)) = split_bare_package_subpath(specifier)
-    {
-      self.maybe_populate_fast_exports_for_scope(scope, pkg_name, is_require, info);
+    if let (Some((dir, pkg_name)), Ok(info)) = (fast_package, &resolution) {
+      self.maybe_populate_fast_exports_for_scope(dir, pkg_name, is_require, info);
     }
 
     resolution.map(|info| {
       let package_json = info.package_json().map(|p| self.cached_package_json(p));
       let module_def_format = infer_module_def_format(&info);
-      let ret = ResolveReturn {
+      ResolveReturn {
         path: info.full_path().to_str().expect("Should be valid utf8").into(),
         module_def_format,
         package_json,
-      };
-      if let Some(ref scope) = bare_cache_scope {
-        self.store_bare_cache(scope, specifier, is_require, &ret);
       }
-      ret
     })
   }
 
@@ -322,64 +298,13 @@ impl<Fs: FileSystem> Resolver<Fs> {
     )
   }
 
-  fn bare_resolve_scope_dir(&self, dir: &Path) -> PathBuf {
-    if let Some(cached) = self.dir_bare_scope.get(dir) {
-      return cached.value().clone();
-    }
-    let is_boundary = dir == self.cwd
-      || self.fs.exists(&dir.join("package.json"))
-      || self.fs.exists(&dir.join("node_modules"))
-      || (self.tsconfig_enabled
-        && (self.fs.exists(&dir.join("tsconfig.json"))
-          || self.fs.exists(&dir.join("jsconfig.json"))));
-    let scope = if is_boundary {
-      dir.to_path_buf()
-    } else if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-      self.bare_resolve_scope_dir(parent)
-    } else {
-      dir.to_path_buf()
-    };
-    self.dir_bare_scope.insert(dir.to_path_buf(), scope.clone());
-    scope
-  }
-
-  #[inline]
-  fn lookup_bare_cache(
-    &self,
-    scope_dir: &Path,
-    specifier: &str,
-    is_require: bool,
-  ) -> Option<ResolveReturn> {
-    let by_spec = self.bare_resolve_cache.get(scope_dir)?;
-    let slot = by_spec.get(specifier)?;
-    slot.value()[usize::from(is_require)].clone()
-  }
-
-  fn store_bare_cache(
-    &self,
-    scope_dir: &Path,
-    specifier: &str,
-    is_require: bool,
-    ret: &ResolveReturn,
-  ) {
-    if let Some(by_spec) = self.bare_resolve_cache.get(scope_dir) {
-      let mut slot = by_spec.entry(Box::from(specifier)).or_default();
-      slot.value_mut()[usize::from(is_require)] = Some(ret.clone());
-      return;
-    }
-    let by_spec = self.bare_resolve_cache.entry(scope_dir.to_path_buf()).or_default();
-    let mut slot = by_spec.entry(Box::from(specifier)).or_default();
-    slot.value_mut()[usize::from(is_require)] = Some(ret.clone());
-  }
-
   fn try_fast_resolve_package_subpath(
     &self,
     scope_dir: &Path,
-    specifier: &str,
+    pkg_name: &str,
+    subpath_tail: &str,
     is_require: bool,
   ) -> Option<ResolveReturn> {
-    let (pkg_name, subpath_tail) = split_bare_package_subpath(specifier)?;
-
     let cached_state = self.dir_pkg_exports.get(scope_dir).and_then(|list| {
       list
         .iter()
@@ -506,11 +431,8 @@ impl<Fs: FileSystem> Resolver<Fs> {
     if map.keys().take(FAST_EXPORTS_MIN_KEYS).count() < FAST_EXPORTS_MIN_KEYS {
       return None;
     }
-    if self.check_browser_field {
-      let raw = self.fs.read(&oxc_pkg.realpath).ok()?;
-      if raw.windows(b"\"browser\"".len()).any(|w| w == b"\"browser\"") {
-        return None;
-      }
+    if self.check_browser_field && self.read_package_scope(&oxc_pkg.realpath)?.browser.is_some() {
+      return None;
     }
     for key in map.keys() {
       if !key.starts_with('.') || key.contains('*') || key.ends_with('/') {
@@ -564,61 +486,36 @@ impl<Fs: FileSystem> Resolver<Fs> {
     if !importer_dir.starts_with(node_modules_parent) {
       return false;
     }
-    let mut cur = Some(importer_dir);
-    while let Some(dir) = cur {
-      let pkg_json_path = dir.join("package.json");
-      if self.fs.exists(&pkg_json_path) {
-        let Ok(pkg) = self.inner_try_get_package_json_or_create(&pkg_json_path) else {
-          return false;
-        };
-        if pkg.name() == Some(pkg_name) {
-          return false;
-        }
-      }
-      if dir == node_modules_parent {
-        return true;
-      }
-      let nm = dir.join("node_modules");
-      if self.fs.exists(&nm) && self.fs.exists(&nm.join(pkg_name)) {
+    // The nearest manifest can be above the directory containing node_modules.
+    // Its browser mappings and package self-references take precedence over the table.
+    if let Some(manifest) =
+      importer_dir.ancestors().map(|dir| dir.join("package.json")).find(|p| self.fs.exists(p))
+    {
+      let Some(scope) = self.read_package_scope(&manifest) else { return false };
+      if scope.name.as_deref() == Some(pkg_name)
+        || (self.check_browser_field && scope.browser.is_some())
+      {
         return false;
       }
-      cur = dir.parent();
     }
-    false
+    !importer_dir
+      .ancestors()
+      .take_while(|&dir| dir != node_modules_parent)
+      .any(|dir| self.fs.exists(&dir.join("node_modules").join(pkg_name)))
   }
 
-  fn tsconfig_intercepts(&self, importer_dir: &Path, importer: &Path, specifier: &str) -> bool {
-    if !self.tsconfig_enabled {
-      return false;
-    }
-    let ts_opt = if let Some(cached) = self.dir_tsconfig_cache.get(importer_dir) {
-      cached.value().clone()
-    } else {
-      let Ok(found) = self.default_resolver.find_tsconfig(importer) else {
-        return true;
-      };
-      let is_auto = matches!(
-        self.default_resolver.options().tsconfig,
-        Some(oxc_resolver::TsconfigDiscovery::Auto)
-      );
-      let can_cache_by_dir = is_auto
-        && match &found {
-          None => true,
-          Some(ts) => {
-            ts.references_resolved.is_empty()
-              && ts.path.file_name() == Some(OsStr::new("tsconfig.json"))
-              && importer_dir.starts_with(ts.directory())
-          }
-        };
-      if can_cache_by_dir {
-        self.dir_tsconfig_cache.insert(importer_dir.to_path_buf(), found.clone());
+  fn read_package_scope(&self, path: &Path) -> Option<PackageScope> {
+    let bytes = self.fs.read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+  }
+
+  fn tsconfig_intercepts(&self, importer: &Path, specifier: &str) -> bool {
+    self.tsconfig_enabled
+      && match self.default_resolver.find_tsconfig(importer) {
+        Ok(Some(ts)) => tsconfig_matches_bare(&ts, specifier),
+        Ok(None) => false,
+        Err(_) => true,
       }
-      found
-    };
-    let Some(ts) = ts_opt else {
-      return false;
-    };
-    tsconfig_matches_bare(&ts, specifier)
   }
 
   /// Attempts to resolve using Rollup compatibility mode.
@@ -708,9 +605,9 @@ fn infer_fast_module_def_format(path: &Path, pkg_type: Option<PackageType>) -> M
 fn split_bare_package_subpath(specifier: &str) -> Option<(&str, &str)> {
   if specifier.is_empty()
     || specifier.starts_with(['.', '/', '#', '\0'])
-    || specifier.starts_with("node:")
+    || specifier.starts_with('~')
     || specifier.ends_with('/')
-    || specifier.contains(['?', '#', '*', '\\', '%'])
+    || specifier.contains([':', '?', '#', '*', '\\', '%'])
   {
     return None;
   }
@@ -803,17 +700,6 @@ fn eval_simple_export_target<'a>(
     }
     ImportsExportsKind::Invalid => Err(()),
   }
-}
-
-#[inline]
-fn is_cacheable_bare_specifier(specifier: &str) -> bool {
-  let Some(&first) = specifier.as_bytes().first() else {
-    return false;
-  };
-  if matches!(first, b'.' | b'/' | b'#' | b'\0' | b'~' | b'\\') {
-    return false;
-  }
-  !specifier.as_bytes().iter().any(|b| matches!(b, b':' | b'?' | b'#' | b'\\'))
 }
 
 fn tsconfig_matches_bare(ts: &OxcTsConfig, specifier: &str) -> bool {

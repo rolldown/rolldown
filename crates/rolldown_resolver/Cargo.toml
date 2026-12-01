@@ -27,4 +27,6 @@ oxc_resolver = { workspace = true }
 rolldown_common = { workspace = true }
 rolldown_fs = { workspace = true, features = ["os"] }
 rolldown_utils = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 sugar_path = { workspace = true }

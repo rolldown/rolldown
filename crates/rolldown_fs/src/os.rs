@@ -2,7 +2,7 @@ use std::{
   ffi::OsStr,
   fmt,
   hash::{Hash, Hasher},
-  io::{self, Read as _},
+  io,
   path::{Path, PathBuf},
   sync::{Arc, Mutex, OnceLock, PoisonError, RwLock},
 };
@@ -221,42 +221,6 @@ impl ShardedDirCache {
   }
 }
 
-fn read_bytes_fast(path: &Path) -> io::Result<Vec<u8>> {
-  let mut file = std::fs::File::open(path)?;
-  let mut stack_buf = [0u8; 16384];
-  let n = file.read(&mut stack_buf)?;
-  if n < stack_buf.len() {
-    drop(file);
-    return Ok(stack_buf[..n].to_vec());
-  }
-  let extra = file
-    .metadata()
-    .map_or(16384, |m| usize::try_from(m.len()).unwrap_or(0).saturating_sub(n).saturating_add(1));
-  let mut out = Vec::with_capacity(n + extra);
-  out.extend_from_slice(&stack_buf);
-  file.read_to_end(&mut out)?;
-  Ok(out)
-}
-
-fn read_to_string_fast(path: &Path) -> io::Result<String> {
-  let mut file = std::fs::File::open(path)?;
-  let mut stack_buf = [0u8; 16384];
-  let n = file.read(&mut stack_buf)?;
-  if n < stack_buf.len() {
-    drop(file);
-    let s = std::str::from_utf8(&stack_buf[..n])
-      .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    return Ok(s.to_owned());
-  }
-  let extra = file
-    .metadata()
-    .map_or(16384, |m| usize::try_from(m.len()).unwrap_or(0).saturating_sub(n).saturating_add(1));
-  let mut out = Vec::with_capacity(n + extra);
-  out.extend_from_slice(&stack_buf);
-  file.read_to_end(&mut out)?;
-  String::from_utf8(out).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
 fn read_dir_into_cache(parent: &Path) -> CachedDir {
   let rd = match std::fs::read_dir(parent) {
     Ok(rd) => rd,
@@ -398,16 +362,10 @@ impl OxcResolverFileSystem for OsFileSystem {
   }
 
   fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-    if self.dir_cache.is_some() {
-      return read_bytes_fast(path);
-    }
     self.inner.read(path)
   }
 
   fn read_to_string(&self, path: &Path) -> io::Result<String> {
-    if self.dir_cache.is_some() {
-      return read_to_string_fast(path);
-    }
     self.inner.read_to_string(path)
   }
 

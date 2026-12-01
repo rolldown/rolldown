@@ -1,6 +1,6 @@
 import process from 'node:process';
 import { version } from '../../package.json';
-import { parseCliArgumentsAsync } from './arguments/parse-async';
+import { parseCliArguments } from './arguments';
 import { logger } from './logger';
 import { checkNodeVersion } from './version-check';
 
@@ -13,7 +13,7 @@ if (!checkNodeVersion(process.versions.node)) {
 }
 
 async function main() {
-  const { rawArgs, ...cliOptions } = await parseCliArgumentsAsync();
+  const { rawArgs, ...cliOptions } = parseCliArguments();
   // Process --environment flag
   if (cliOptions.environment) {
     const environment = Array.isArray(cliOptions.environment)

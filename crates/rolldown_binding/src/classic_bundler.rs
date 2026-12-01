@@ -134,15 +134,18 @@ impl ClassicBundler {
     // - Read `BindingBundler#close` in `crates/rolldown_binding/src/binding_bundler.rs` for more details.
     async move {
       if let Some(handle) = last_bundle_handle {
-        match AssertUnwindSafe(handle.plugin_driver().close_bundle(None)).catch_unwind().await {
-          Ok(result) => result?,
-          Err(payload) => {
-            let message = panic_payload_message(&*payload);
-            discard_panic_payload(payload);
-            return Err(anyhow::anyhow!("closeBundle hook panicked: {message}"));
-          }
-        }
+        let close_result =
+          match AssertUnwindSafe(handle.plugin_driver().close_bundle(None)).catch_unwind().await {
+            Ok(result) => result,
+            Err(payload) => {
+              let message = panic_payload_message(&*payload);
+              discard_panic_payload(payload);
+              Err(anyhow::anyhow!("closeBundle hook panicked: {message}"))
+            }
+          };
+        handle.defer_drop_one_shot_caches();
         rolldown::notify_memory_released();
+        close_result?;
       }
       if let Some(rx) = devtools_flush_rx {
         // Block on the writer-thread ack in a blocking task so we don't stall

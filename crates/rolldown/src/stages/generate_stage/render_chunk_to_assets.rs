@@ -155,26 +155,49 @@ impl GenerateStage<'_> {
       match rendered_chunk {
         InstantiationKind::Ecma(ecma_meta) => {
           let code = code.try_into_string()?;
-          let rendered_chunk = ecma_meta.rendered_chunk;
+          let ecma_meta = *ecma_meta;
+          let immutable = ecma_meta
+            .preliminary_filename
+            .hash_placeholder()
+            .is_some_and(|placeholders| !placeholders.is_empty());
+          let preliminary_filename = ecma_meta.preliminary_filename.to_string();
+          let (name, is_entry, is_dynamic_entry, facade_module_id, modules, exports, module_ids) =
+            match Arc::try_unwrap(ecma_meta.rendered_chunk) {
+              Ok(rc) => (
+                rc.name,
+                rc.is_entry,
+                rc.is_dynamic_entry,
+                rc.facade_module_id,
+                rc.modules,
+                rc.exports,
+                rc.module_ids,
+              ),
+              Err(rc) => (
+                rc.name.clone(),
+                rc.is_entry,
+                rc.is_dynamic_entry,
+                rc.facade_module_id.clone(),
+                rc.modules.clone(),
+                rc.exports.clone(),
+                rc.module_ids.clone(),
+              ),
+            };
           output.push(Output::Chunk(Arc::new(OutputChunk {
-            name: rendered_chunk.name.clone(),
+            name,
             filename,
-            immutable: ecma_meta
-              .preliminary_filename
-              .hash_placeholder()
-              .is_some_and(|placeholders| !placeholders.is_empty()),
+            immutable,
             code,
-            is_entry: rendered_chunk.is_entry,
-            is_dynamic_entry: rendered_chunk.is_dynamic_entry,
-            facade_module_id: rendered_chunk.facade_module_id.clone(),
-            modules: rendered_chunk.modules.clone(),
-            exports: rendered_chunk.exports.clone(),
-            module_ids: rendered_chunk.module_ids.clone(),
+            is_entry,
+            is_dynamic_entry,
+            facade_module_id,
+            modules,
+            exports,
+            module_ids,
             imports: ecma_meta.imports,
             dynamic_imports: ecma_meta.dynamic_imports,
             map,
             sourcemap_filename: ecma_meta.sourcemap_filename,
-            preliminary_filename: ecma_meta.preliminary_filename.to_string(),
+            preliminary_filename,
           })));
         }
         InstantiationKind::Sourcemap(sourcemap_meta) => {

@@ -17,6 +17,7 @@ pub struct CreateModuleContext<'a> {
   pub module_type: ModuleType,
   pub warnings: &'a mut Vec<BuildDiagnostic>,
   pub replace_global_define_config: Option<ReplaceGlobalDefinesConfig>,
+  pub define_leaf_needles: &'a [String],
   pub flat_options: FlatOptions,
 }
 

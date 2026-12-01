@@ -140,13 +140,13 @@ struct MinifyJob {
 
 impl MinifyJob {
   fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
-    let map = match chain_render_chunk_sourcemaps(self.map.as_ref(), &self.sourcemaps) {
+    let Self { code, map, sourcemaps, filename } = self;
+    let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
-      None => self.map,
+      None => map,
     };
-    let (code, minified_map) = minifier.minify(&self.code, map.as_ref(), &self.filename)?;
-    // The chunk keeps its map when minification makes none.
-    Ok((code, minified_map.or(map)))
+    drop(sourcemaps);
+    minifier.minify(code, map, &filename)
   }
 }
 

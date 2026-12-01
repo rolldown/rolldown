@@ -63,7 +63,7 @@ pub struct PreProcessEcmaAst {
 }
 
 impl PreProcessEcmaAst {
-  #[expect(clippy::too_many_arguments)]
+  #[expect(clippy::too_many_arguments, clippy::too_many_lines)]
   pub fn build(
     &mut self,
     mut ast: EcmaAst,
@@ -72,6 +72,7 @@ impl PreProcessEcmaAst {
     should_warn_on_invalid_annotation: bool,
     parsed_type: &OxcParseType,
     replace_global_define_config: Option<&ReplaceGlobalDefinesConfig>,
+    define_leaf_needles: &[String],
     bundle_options: &NormalizedBundlerOptions,
     has_lazy_export: bool,
   ) -> BuildResult<ParseToEcmaAstResult> {
@@ -192,13 +193,18 @@ impl PreProcessEcmaAst {
 
     // Step 2: Run define plugin.
     if let Some(replace_global_define_config) = replace_global_define_config {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
-        let ret = ReplaceGlobalDefines::new(allocator, replace_global_define_config.clone())
-          .build(scoping.take().unwrap(), program);
-        if !ret.changed {
-          scoping = Some(ret.scoping);
-        }
-      });
+      let can_skip_define = !define_leaf_needles.is_empty()
+        && !source.contains('\\')
+        && !define_leaf_needles.iter().any(|needle| source.contains(needle.as_str()));
+      if !can_skip_define {
+        ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+          let ret = ReplaceGlobalDefines::new(allocator, replace_global_define_config.clone())
+            .build(scoping.take().unwrap(), program);
+          if !ret.changed {
+            scoping = Some(ret.scoping);
+          }
+        });
+      }
     }
 
     // Step 3: Transform TypeScript and jsx.

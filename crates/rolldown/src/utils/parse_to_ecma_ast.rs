@@ -54,10 +54,92 @@ pub struct ParseToEcmaAstResult {
   pub enum_member_value_map: FxHashMap<SymbolId, FxHashMap<CompactStr, ConstExportMeta>>,
 }
 
+pub fn parse_to_ecma_ast_sync(
+  ctx: &CreateModuleContext<'_>,
+  source: StrOrBytes,
+) -> BuildResult<ParseToEcmaAstResult> {
+  debug_assert_eq!(ctx.plugin_driver.order_by_transform_ast_meta.len(), 0);
+  let CreateModuleContext {
+    options,
+    stable_id,
+    resolved_id,
+    module_type,
+    replace_global_define_config,
+    ..
+  } = ctx;
+
+  let path = Path::new(resolved_id.id.raw_id());
+  let (has_lazy_export, source, parsed_type) =
+    pre_process_source(path, source, module_type, options)?;
+  let oxc_source_type =
+    compute_oxc_source_type(resolved_id.module_def_format, &parsed_type, options);
+  let ecma_ast = parse_raw_ecma_ast(resolved_id.id.as_str(), source, module_type, oxc_source_type)?;
+
+  let is_local_project_file = is_local_project_file(&resolved_id.id, &options.normalized_cwd);
+  let should_warn_on_invalid_annotation =
+    options.checks.contains(EventKindSwitcher::InvalidAnnotation) && is_local_project_file;
+
+  PreProcessEcmaAst::default().build(
+    ecma_ast,
+    stable_id,
+    &resolved_id.id,
+    should_warn_on_invalid_annotation,
+    &parsed_type,
+    replace_global_define_config.as_ref(),
+    ctx.define_leaf_needles,
+    options,
+    has_lazy_export,
+  )
+}
+
+fn compute_oxc_source_type(
+  module_def_format: ModuleDefFormat,
+  parsed_type: &OxcParseType,
+  options: &NormalizedBundlerOptions,
+) -> OxcSourceType {
+  let default = pure_esm_js_oxc_source_type(module_def_format);
+  match parsed_type {
+    OxcParseType::Js => default,
+    OxcParseType::Jsx => default.with_jsx(!options.transform_options.is_jsx_disabled()),
+    OxcParseType::Ts => default.with_typescript(true),
+    OxcParseType::Tsx => {
+      default.with_typescript(true).with_jsx(!options.transform_options.is_jsx_disabled())
+    }
+  }
+}
+
+fn parse_raw_ecma_ast(
+  id: &str,
+  source: Cow<'static, str>,
+  module_type: &ModuleType,
+  oxc_source_type: OxcSourceType,
+) -> BuildResult<EcmaAst> {
+  Ok(match module_type {
+    ModuleType::Json => parse_json_to_ecma_ast(&source).map_err(|e| {
+      let line = e.line() - 1;
+      let column = e.column().saturating_sub(1);
+      BuildDiagnostic::json_parse(
+        id.into(),
+        source.as_ref().into(),
+        line,
+        column,
+        e.to_string().into(),
+      )
+    })?,
+    ModuleType::Dataurl | ModuleType::Base64 | ModuleType::Text => {
+      EcmaCompiler::parse_expr_as_program(id, source, oxc_source_type)?
+    }
+    _ => EcmaCompiler::parse(id, source, oxc_source_type)?,
+  })
+}
+
 pub async fn parse_to_ecma_ast(
   ctx: &CreateModuleContext<'_>,
   source: StrOrBytes,
 ) -> BuildResult<ParseToEcmaAstResult> {
+  if ctx.plugin_driver.order_by_transform_ast_meta.is_empty() {
+    return parse_to_ecma_ast_sync(ctx, source);
+  }
   let CreateModuleContext {
     options,
     stable_id,
@@ -73,48 +155,21 @@ pub async fn parse_to_ecma_ast(
   let (has_lazy_export, source, parsed_type) =
     pre_process_source(path, source, module_type, options)?;
 
-  let oxc_source_type = {
-    let default = pure_esm_js_oxc_source_type(resolved_id.module_def_format);
-    match parsed_type {
-      OxcParseType::Js => default,
-      OxcParseType::Jsx => default.with_jsx(!options.transform_options.is_jsx_disabled()),
-      OxcParseType::Ts => default.with_typescript(true),
-      OxcParseType::Tsx => {
-        default.with_typescript(true).with_jsx(!options.transform_options.is_jsx_disabled())
-      }
-    }
-  };
+  let oxc_source_type =
+    compute_oxc_source_type(resolved_id.module_def_format, &parsed_type, options);
+  let mut ecma_ast =
+    parse_raw_ecma_ast(resolved_id.id.as_str(), source, module_type, oxc_source_type)?;
 
-  let mut ecma_ast = match module_type {
-    ModuleType::Json => {
-      parse_json_to_ecma_ast(&source).map_err(|e| {
-        let line = e.line() - 1;
-        // Convert to 0-indexed column. serde_json returns 1-indexed columns (though possibly 0 in some edge cases).
-        // See: https://docs.rs/serde_json/1.0.132/serde_json/struct.Error.html#method.column
-        let column = e.column().saturating_sub(1);
-        BuildDiagnostic::json_parse(
-          resolved_id.id.as_str().into(),
-          source.as_ref().into(),
-          line,
-          column,
-          e.to_string().into(),
-        )
-      })?
-    }
-    ModuleType::Dataurl | ModuleType::Base64 | ModuleType::Text => {
-      EcmaCompiler::parse_expr_as_program(resolved_id.id.as_str(), source, oxc_source_type)?
-    }
-    _ => EcmaCompiler::parse(resolved_id.id.as_str(), source, oxc_source_type)?,
-  };
-
-  ecma_ast = plugin_driver
-    .transform_ast(HookTransformAstArgs {
-      ast: ecma_ast,
-      id: resolved_id.id.as_str(),
-      stable_id,
-      module_type,
-    })
-    .await?;
+  if !plugin_driver.order_by_transform_ast_meta.is_empty() {
+    ecma_ast = plugin_driver
+      .transform_ast(HookTransformAstArgs {
+        ast: ecma_ast,
+        id: resolved_id.id.as_str(),
+        stable_id,
+        module_type,
+      })
+      .await?;
+  }
 
   let is_local_project_file = is_local_project_file(&resolved_id.id, &options.normalized_cwd);
   let should_warn_on_invalid_annotation =
@@ -127,6 +182,7 @@ pub async fn parse_to_ecma_ast(
     should_warn_on_invalid_annotation,
     &parsed_type,
     replace_global_define_config.as_ref(),
+    ctx.define_leaf_needles,
     options,
     has_lazy_export,
   )
@@ -137,7 +193,14 @@ fn is_local_project_file(id: &ModuleId, normalized_cwd: &Path) -> bool {
     return false;
   }
 
-  id.as_path().is_some_and(|path| path.normalize().starts_with(normalized_cwd))
+  id.as_path().is_some_and(|path| {
+    let s = id.as_str();
+    if !s.contains("/.") && !s.contains("\\.") {
+      path.starts_with(normalized_cwd)
+    } else {
+      path.normalize().starts_with(normalized_cwd)
+    }
+  })
 }
 
 fn pre_process_source(

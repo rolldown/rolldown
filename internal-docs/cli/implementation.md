@@ -37,18 +37,20 @@ bin/cli.mjs
 
 ## Key Files
 
-| File                              | Role                                                                              |
-| --------------------------------- | --------------------------------------------------------------------------------- |
-| `cli/index.ts`                    | Entry point — orchestrates the pipeline                                           |
-| `cli/arguments/index.ts`          | Core parsing — cac setup, option registration, post-processing                    |
-| `cli/arguments/normalize.ts`      | Splits flat options into `input`/`output`, validates with valibot                 |
-| `cli/arguments/alias.ts`          | Short flags, `reverse`, `requireValue`, `hint` config                             |
-| `cli/arguments/utils.ts`          | `setNestedProperty`, `camelCaseToKebabCase`                                       |
-| `cli/commands/help.ts`            | Custom help text generation (reads `options` export)                              |
-| `cli/commands/bundle.ts`          | `bundleWithConfig`, `bundleWithCliOptions`, watch mode                            |
-| `cli/logger.ts`                   | consola logger, replaced with plain `console.log` when `ROLLDOWN_TEST=1`          |
-| `utils/validator.ts`              | valibot schemas for all CLI options, `getCliSchemaInfo()`, input/output key lists |
-| `utils/flatten-valibot-schema.ts` | Recursively flattens valibot object schemas into `{ key: { type, description } }` |
+| File                              | Role                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `cli/index.ts`                    | Entry point — orchestrates the pipeline via `parseCliArgumentsAsync()`                                                     |
+| `cli/arguments/parse-async.ts`    | Async CLI parser — fast-paths `-c <file>`, uses build-time schema metadata, lazy-loads valibot only on validation fallback |
+| `cli/arguments/index.ts`          | Synchronous parsing + `options` export consumed by `help.ts`                                                               |
+| `cli/arguments/normalize.ts`      | Splits flat options into `input`/`output`, validates with valibot                                                          |
+| `utils/validate-option-fast.ts`   | Fast structural checks for valid input/output/CLI options before loading valibot                                           |
+| `cli/arguments/alias.ts`          | Short flags, `reverse`, `requireValue`, `hint` config                                                                      |
+| `cli/arguments/utils.ts`          | `setNestedProperty`, `camelCaseToKebabCase`                                                                                |
+| `cli/commands/help.ts`            | Custom help text generation (reads `options` export)                                                                       |
+| `cli/commands/bundle.ts`          | `bundleWithConfig`, `bundleWithCliOptions`, watch mode                                                                     |
+| `cli/logger.ts`                   | consola logger, replaced with plain `console.log` when `ROLLDOWN_TEST=1`                                                   |
+| `utils/validator.ts`              | valibot schemas for all CLI options, `getCliSchemaInfo()`, input/output key lists                                          |
+| `utils/flatten-valibot-schema.ts` | Recursively flattens valibot object schemas into `{ key: { type, description } }`                                          |
 
 ## What `parseCliArguments()` Returns
 

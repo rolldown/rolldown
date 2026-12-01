@@ -33,10 +33,10 @@ use crate::{
 pub fn render_esm<'code>(
   ctx: &GenerateContext<'code>,
   addon_render_context: AddonRenderContext<'code>,
-  module_sources: &'code RenderedModuleSources,
-  carried_sources: &'code [(ChunkIdx, RenderedModuleSources)],
+  module_sources: &mut RenderedModuleSources,
+  carried_sources: &mut [(ChunkIdx, RenderedModuleSources)],
 ) -> SourceJoiner<'code> {
-  let mut source_joiner = SourceJoiner::default();
+  let mut source_joiner = SourceJoiner::with_capacity(module_sources.len().saturating_mul(2) + 16);
   let AddonRenderContext { hashbang, banner, intro, outro, footer, directives } =
     addon_render_context;
 
@@ -130,10 +130,10 @@ pub fn render_esm<'code>(
   source_joiner
 }
 
-fn render_chunk_content<'code>(
+fn render_chunk_content(
   ctx: &GenerateContext<'_>,
-  module_sources: &'code [RenderedModuleSource],
-  source_joiner: &mut SourceJoiner<'code>,
+  module_sources: &mut [RenderedModuleSource],
+  source_joiner: &mut SourceJoiner<'_>,
 ) {
   if let Some(layers) = ctx.chunk_graph.async_consumer_layers.get(&ctx.chunk_idx) {
     render_async_consumers(ctx, layers, module_sources, source_joiner);
@@ -165,21 +165,16 @@ fn render_chunk_content<'code>(
 
   // If there is no concatenate_wrapping_modules, just concate all modules by exec order.
   if ctx.chunk.module_groups.is_empty() {
-    module_sources.iter().for_each(
-      |RenderedModuleSource { sources: module_render_output, module_idx, .. }| {
-        if let Some(emitted_sources) = module_render_output {
-          for source in emitted_sources.as_ref() {
-            source_joiner.append_source(source);
-          }
-        }
-        if let Some(prelude) = dev_graph_prelude.take_if(|_| is_runtime_module(*module_idx)) {
-          source_joiner.append_source(prelude);
-        }
-        if *module_idx == ctx.link_output.runtime.id() {
-          render_hoisted_keep_names(ctx, source_joiner);
-        }
-      },
-    );
+    module_sources.iter_mut().for_each(|module_source| {
+      let module_idx = module_source.module_idx;
+      module_source.append_all_to(source_joiner);
+      if let Some(prelude) = dev_graph_prelude.take_if(|_| is_runtime_module(module_idx)) {
+        source_joiner.append_source(prelude);
+      }
+      if module_idx == ctx.link_output.runtime.id() {
+        render_hoisted_keep_names(ctx, source_joiner);
+      }
+    });
     return;
   }
   // `group_deferred_modules` makes no groups in dev mode, so no prelude is pending here.
@@ -190,42 +185,40 @@ fn render_chunk_content<'code>(
 /// ESM resumes the synchronous ancestors of a fulfilled async module in one job, in
 /// evaluation order. A thrown value rejects that consumer's ancestors; its ready siblings
 /// still run. See internal-docs/import-defer/implementation.md.
-fn render_async_consumers<'code>(
+fn render_async_consumers(
   ctx: &GenerateContext<'_>,
   widths: &[usize],
-  module_sources: &'code [RenderedModuleSource],
-  out: &mut SourceJoiner<'code>,
+  module_sources: &mut [RenderedModuleSource],
+  out: &mut SourceJoiner<'_>,
 ) {
-  let render = |out: &mut SourceJoiner<'code>, module: &'code RenderedModuleSource| {
-    for source in module.all_sources() {
-      out.append_source(source);
-    }
-  };
   // If the runtime merged into this entry after planning, it is first in execution order.
   let mut consumers = module_sources;
-  if let Some((first, rest)) = consumers.split_first()
-    && first.module_idx == ctx.link_output.runtime.id()
-  {
-    render(out, first);
-    render_module_keep_names(ctx, out, [first.module_idx]);
+  if consumers.first().is_some_and(|first| first.module_idx == ctx.link_output.runtime.id()) {
+    let (first, rest) = consumers.split_first_mut().expect("checked non-empty");
+    let first_idx = first.module_idx;
+    first.append_all_to(out);
+    render_module_keep_names(ctx, out, [first_idx]);
     consumers = rest;
   }
   if !ctx.hoisted_keep_names.is_empty() {
     // Only single-consumer layers declare their functions in the file scope. Siblings
     // declare theirs inside the callbacks below.
     let mut offset = 0;
-    let file_scope = widths.iter().filter_map(|&width| {
-      let first = offset;
-      offset += width;
-      (width == 1).then(|| consumers[first].module_idx)
-    });
+    let file_scope: Vec<ModuleIdx> = widths
+      .iter()
+      .filter_map(|&width| {
+        let first = offset;
+        offset += width;
+        (width == 1).then(|| consumers[first].module_idx)
+      })
+      .collect();
     render_module_keep_names(ctx, out, file_scope);
   }
   for &width in widths {
-    let (layer, rest) = consumers.split_at(width);
+    let (layer, rest) = consumers.split_at_mut(width);
     consumers = rest;
     if let [module] = layer {
-      render(out, module);
+      module.append_all_to(out);
       continue;
     }
     out.append_source(
@@ -240,7 +233,7 @@ fn render_async_consumers<'code>(
     for module in layer {
       out.append_source("() => {");
       render_module_keep_names(ctx, out, [module.module_idx]);
-      render(out, module);
+      module.append_all_to(out);
       out.append_source("},");
     }
     out.append_source("]);");
@@ -255,13 +248,16 @@ fn render_async_consumers<'code>(
 ///   of its wrapper.
 ///
 /// See internal-docs/import-defer/implementation.md ("Deferred groups").
-fn render_deferred_groups<'code>(
+fn render_deferred_groups(
   ctx: &GenerateContext<'_>,
-  module_sources: &'code [RenderedModuleSource],
-  source_joiner: &mut SourceJoiner<'code>,
+  module_sources: &mut [RenderedModuleSource],
+  source_joiner: &mut SourceJoiner<'_>,
 ) {
-  let source_by_module =
-    module_sources.iter().map(|source| (source.module_idx, source)).collect::<FxHashMap<_, _>>();
+  let idx_by_module = module_sources
+    .iter()
+    .enumerate()
+    .map(|(idx, source)| (source.module_idx, idx))
+    .collect::<FxHashMap<_, _>>();
   // The CommonJS modules of a group keep their `require_*` wrapper, and the whole wrapper
   // declaration goes in the wrapper of the root (`commonjs_modules_of_groups`).
   let mut commonjs_by_root: FxHashMap<ModuleIdx, Vec<ModuleIdx>> = FxHashMap::default();
@@ -277,18 +273,17 @@ fn render_deferred_groups<'code>(
     }
   }
   let moved_commonjs = commonjs_by_root.values().flatten().copied().collect::<FxHashSet<_>>();
-  for module_source in module_sources {
-    if moved_commonjs.contains(&module_source.module_idx) {
+  for source_idx in 0..module_sources.len() {
+    let module_idx = module_sources[source_idx].module_idx;
+    if moved_commonjs.contains(&module_idx) {
       continue;
     }
-    for source in module_source.sources_of_group_declarations() {
-      source_joiner.append_source(source);
-    }
-    if module_source.module_idx == ctx.link_output.runtime.id() {
+    let had_declarations = module_sources[source_idx].append_declarations_to(source_joiner);
+    if module_idx == ctx.link_output.runtime.id() {
       render_hoisted_keep_names(ctx, source_joiner);
     }
     if !matches!(
-      ctx.link_output.metas[module_source.module_idx].concatenated_wrapped_module_kind,
+      ctx.link_output.metas[module_idx].concatenated_wrapped_module_kind,
       ConcatenateWrappedModuleKind::Root
     ) {
       continue;
@@ -296,7 +291,7 @@ fn render_deferred_groups<'code>(
     let Some((wrapper_start, wrapper_end)) = ctx
       .chunk
       .module_idx_to_render_concatenated_module
-      .get(&module_source.module_idx)
+      .get(&module_idx)
       .and_then(|parts| parts.root_wrapper.as_ref())
     else {
       debug_assert!(false, "the finalizer gives each root the text of its wrapper");
@@ -304,38 +299,34 @@ fn render_deferred_groups<'code>(
     };
     // The debug comment of a module comes with its first source. A root with no declarations
     // starts at its wrapper.
-    if module_source.sources_of_group_declarations().is_empty()
-      && let Some(comment) = group_debug_comment(ctx, module_source.module_idx)
-    {
+    if !had_declarations && let Some(comment) = group_debug_comment(ctx, module_idx) {
       source_joiner.append_source(comment);
     }
     source_joiner.append_source(wrapper_start.clone());
     // The wrapper declarations come first: the member bodies and the pre-calls can call them.
     let mut after_members = false;
-    for commonjs in commonjs_by_root.get(&module_source.module_idx).into_iter().flatten() {
-      if let Some(commonjs_source) = source_by_module.get(commonjs) {
-        for source in commonjs_source.all_sources() {
-          source_joiner.append_source(source);
-          after_members = true;
-        }
+    for commonjs in commonjs_by_root.get(&module_idx).into_iter().flatten() {
+      if let Some(&cjs_idx) = idx_by_module.get(commonjs) {
+        let cjs_source = &mut module_sources[cjs_idx];
+        let has_any = !cjs_source.declarations.is_empty() || !cjs_source.body.is_empty();
+        cjs_source.append_all_to(source_joiner);
+        after_members |= has_any;
       }
     }
     let (members_appended, root_steps) =
-      append_group_member_bodies(ctx, module_source.module_idx, &source_by_module, source_joiner);
+      append_group_member_bodies(ctx, module_idx, &idx_by_module, module_sources, source_joiner);
     after_members |= members_appended;
-    let body = module_source.sources_of_group_body();
+    let has_body = module_sources[source_idx].has_body();
     if after_members
-      && (!root_steps.is_empty() || !body.is_empty())
-      && let Some(comment) = group_debug_comment(ctx, module_source.module_idx)
+      && (!root_steps.is_empty() || has_body)
+      && let Some(comment) = group_debug_comment(ctx, module_idx)
     {
       source_joiner.append_source(comment);
     }
     if !root_steps.is_empty() {
       source_joiner.append_source(root_steps.join("\n"));
     }
-    for source in body {
-      source_joiner.append_source(source);
-    }
+    module_sources[source_idx].append_body_to(source_joiner);
     source_joiner.append_source(wrapper_end.clone());
   }
 }
@@ -361,11 +352,12 @@ fn group_debug_comment(ctx: &GenerateContext<'_>, module_idx: ModuleIdx) -> Opti
 /// A moved statement with no member body after it comes before the body of its module, after
 /// the pending pre-calls before it. Returns true if it added a source, and the steps that come
 /// before the body of the root.
-fn append_group_member_bodies<'code, 'ctx>(
+fn append_group_member_bodies<'ctx>(
   ctx: &'ctx GenerateContext<'_>,
   root: ModuleIdx,
-  source_by_module: &FxHashMap<ModuleIdx, &'code RenderedModuleSource>,
-  source_joiner: &mut SourceJoiner<'code>,
+  idx_by_module: &FxHashMap<ModuleIdx, usize>,
+  module_sources: &mut [RenderedModuleSource],
+  source_joiner: &mut SourceJoiner<'_>,
 ) -> (bool, Vec<&'ctx str>) {
   let mut appended = false;
   let events_of = |module_idx: ModuleIdx| {
@@ -389,10 +381,10 @@ fn append_group_member_bodies<'code, 'ctx>(
         root_steps = steps;
         continue;
       }
-      let body = source_by_module
+      let has_body = idx_by_module
         .get(&module_idx)
-        .map_or(&[][..], |member_source| member_source.sources_of_group_body());
-      if !body.is_empty() || !steps.is_empty() {
+        .is_some_and(|&member_idx| module_sources[member_idx].has_body());
+      if has_body || !steps.is_empty() {
         if let Some(comment) = group_debug_comment(ctx, module_idx) {
           source_joiner.append_source(comment);
         }
@@ -401,8 +393,8 @@ fn append_group_member_bodies<'code, 'ctx>(
       if !steps.is_empty() {
         source_joiner.append_source(steps.join("\n"));
       }
-      for source in body {
-        source_joiner.append_source(source);
+      if let Some(&member_idx) = idx_by_module.get(&module_idx) {
+        module_sources[member_idx].append_body_to(source_joiner);
       }
       continue;
     };

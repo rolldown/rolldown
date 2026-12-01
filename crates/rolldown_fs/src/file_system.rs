@@ -39,4 +39,13 @@ pub trait FileSystem: Send + Sync + OxcResolverFileSystem {
   ///
   /// * See [std::fs::remove_file]
   fn remove_file(&self, path: &Path) -> io::Result<()>;
+
+  /// Clears any cached directory metadata so subsequent lookups observe fresh
+  /// filesystem state (e.g. across watch/HMR rebuilds).
+  fn clear_dir_cache(&self) {}
+
+  /// Detaches cached directory entries so callers can drop them off the critical path.
+  fn take_dir_cache_for_drop(&self) -> Option<Box<dyn std::any::Any + Send>> {
+    None
+  }
 }

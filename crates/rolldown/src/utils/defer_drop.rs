@@ -64,8 +64,11 @@ static DROP_QUEUE: LazyLock<Option<Sender<DropJob>>> = LazyLock::new(|| {
   let worker =
     std::thread::Builder::new().name("rolldown-deferred-drop".to_string()).spawn(move || {
       while let Ok(job) = receiver.recv() {
-        let _guard = PendingGuard;
-        run_drop_safely(job);
+        {
+          let _guard = PendingGuard;
+          run_drop_safely(job);
+        }
+        crate::utils::build_activity::notify_memory_released();
       }
     });
   worker.ok().map(|_| sender)

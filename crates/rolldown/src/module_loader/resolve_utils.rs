@@ -12,11 +12,15 @@ use rolldown_error::{
 };
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{
-  __inner::{infer_module_def_format, resolve_id_check_external},
+  __inner::{infer_module_def_format, resolve_id_check_external, resolve_id_check_external_sync},
   PluginDriver, SharedPluginDriver,
 };
 use rolldown_resolver::{ResolveError, Resolver};
-use rolldown_utils::{ecmascript, url::clean_url};
+use rolldown_utils::{
+  ecmascript,
+  rayon::{IntoParallelRefIterator, ParallelIterator},
+  url::clean_url,
+};
 use rustc_hash::FxHashMap;
 
 use crate::{SharedOptions, SharedResolver};
@@ -95,6 +99,337 @@ pub fn refresh_package_json<Fs: FileSystem>(
   resolved_id.package_json = package_json;
 }
 
+#[inline]
+pub fn is_builtin_virtual_resolve(specifier: &str, importer: &str) -> bool {
+  specifier.starts_with("data:")
+    || specifier.starts_with("@oxc-project/runtime/helpers/")
+    || importer.starts_with('\0')
+}
+
+pub fn resolve_id_sync<Fs: FileSystem>(
+  bundle_options: &NormalizedBundlerOptions,
+  resolver: &Resolver<Fs>,
+  importer: &ResolvedId,
+  specifier: &str,
+  kind: ImportKind,
+  attributes: &ImportAttributes,
+) -> Result<ResolvedId, ResolveError> {
+  if specifier == RUNTIME_MODULE_KEY {
+    return Ok(ResolvedId {
+      id: ModuleId::new(specifier),
+      module_def_format: ModuleDefFormat::EsmMjs,
+      ..Default::default()
+    });
+  }
+
+  resolve_id_check_external_sync(
+    resolver,
+    specifier,
+    false,
+    kind,
+    bundle_options,
+    attributes,
+    Some(importer.id.raw_id()),
+  )
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(super) fn handle_resolved_result(
+  self_resolved_id: &ResolvedId,
+  options: &NormalizedBundlerOptions,
+  specifier: &str,
+  attributes: &ImportAttributes,
+  meta: ImportRecordMeta,
+  span: oxc::span::Span,
+  source: &ArcStr,
+  resolved_id: &Result<ResolvedId, ResolveError>,
+  warnings: &mut Vec<BuildDiagnostic>,
+  build_errors: &mut Vec<BuildDiagnostic>,
+) -> Option<ResolvedId> {
+  match resolved_id {
+    Ok(info) => Some(info.clone()),
+    Err(e) => match e {
+      ResolveError::NotFound(..) => {
+        if !meta.contains(ImportRecordMeta::InTryCatchBlock) {
+          if ecmascript::is_path_like_specifier(specifier) {
+            build_errors.push(BuildDiagnostic::resolve_error(
+              source.clone(),
+              self_resolved_id.id.as_arc_str().clone(),
+              diagnosable_importee_parts(specifier, meta, span),
+              "Module not found.".into(),
+              EventKind::UnresolvedImport,
+              None,
+            ));
+          } else {
+            let help = if specifier.starts_with("virtual:") {
+              Some(r#"The id starts with "virtual:", which by convention denotes a virtual module that is expected to be resolved by a plugin. Make sure the plugin that should provide it is registered and resolves the id in its `resolveId` hook."#.to_string())
+            } else {
+              matches!(options.platform, rolldown_common::Platform::Neutral).then(|| {
+                r#"The "main" field here was ignored. Main fields must be configured explicitly when using the "neutral" platform."#.to_string()
+              })
+            };
+            warnings.push(
+              BuildDiagnostic::resolve_error(
+                source.clone(),
+                self_resolved_id.id.as_arc_str().clone(),
+                diagnosable_importee_parts(specifier, meta, span),
+                "Module not found, treating it as an external dependency".into(),
+                EventKind::UnresolvedImport,
+                help,
+              )
+              .with_severity_warning(),
+            );
+          }
+        }
+        Some(
+          ResolvedId {
+            id: ModuleId::new(specifier),
+            external: true.into(),
+            attributes: attributes.clone(),
+            ..Default::default()
+          }
+          .finalize_attributes(options.experimental.is_import_attributes_enabled()),
+        )
+      }
+      ResolveError::MatchedAliasNotFound(..) => {
+        build_errors.push(BuildDiagnostic::resolve_error(
+          source.clone(),
+          self_resolved_id.id.as_arc_str().clone(),
+          diagnosable_importee_parts(specifier, meta, span),
+          format!("Matched alias not found for '{specifier}'"),
+          EventKind::ResolveError,
+          Some("Maybe you expected `resolve.alias` to call other plugins resolveId hook? see the docs https://rolldown.rs/reference/InputOptions.resolve#alias for more details".to_string()),
+        ));
+        None
+      }
+      e => {
+        let diagnostic_opts = DiagnosticOptions { cwd: options.cwd.clone() };
+        build_errors.push(BuildDiagnostic::resolve_error(
+          source.clone(),
+          self_resolved_id.id.as_arc_str().clone(),
+          diagnosable_importee_parts(specifier, meta, span),
+          rolldown_error::resolve_error_to_message(e, &diagnostic_opts),
+          EventKind::ResolveError,
+          None,
+        ));
+        None
+      }
+    },
+  }
+}
+
+#[expect(clippy::too_many_arguments)]
+pub fn resolve_single_dependency_sync<Fs: FileSystem>(
+  self_resolved_id: &ResolvedId,
+  options: &NormalizedBundlerOptions,
+  resolver: &Resolver<Fs>,
+  specifier: &str,
+  kind: ImportKind,
+  attributes: &ImportAttributes,
+  meta: ImportRecordMeta,
+  span: oxc::span::Span,
+  source: &ArcStr,
+  warnings: &mut Vec<BuildDiagnostic>,
+  build_errors: &mut Vec<BuildDiagnostic>,
+) -> Option<ResolvedId> {
+  let res = resolve_id_sync(options, resolver, self_resolved_id, specifier, kind, attributes);
+  handle_resolved_result(
+    self_resolved_id,
+    options,
+    specifier,
+    attributes,
+    meta,
+    span,
+    source,
+    &res,
+    warnings,
+    build_errors,
+  )
+}
+
+/// Resolves only non-`ImportKind::Import` records for a deferred lazy-barrel module,
+/// leaving `ImportKind::Import` slots as `None` to be resolved lazily on demand.
+pub fn resolve_non_import_dependencies_sync<Fs: FileSystem>(
+  self_resolved_id: &ResolvedId,
+  options: &SharedOptions,
+  resolver: &SharedResolver<Fs>,
+  dependencies: &IndexVec<ImportRecordIdx, RawImportRecord>,
+  source: &ArcStr,
+  warnings: &mut Vec<BuildDiagnostic>,
+) -> BuildResult<IndexVec<ImportRecordIdx, Option<ResolvedId>>> {
+  if dependencies.iter().all(|dep| dep.kind == ImportKind::Import) {
+    return Ok(index_vec![None; dependencies.len()]);
+  }
+  let mut ret = IndexVec::with_capacity(dependencies.len());
+  let mut build_errors = Vec::new();
+  for dep in dependencies {
+    if dep.kind == ImportKind::Import {
+      ret.push(None);
+      continue;
+    }
+    let resolved = resolve_single_dependency_sync(
+      self_resolved_id,
+      options,
+      resolver,
+      dep.module_request.as_str(),
+      dep.kind,
+      &dep.attributes,
+      dep.meta,
+      dep.state.span,
+      source,
+      warnings,
+      &mut build_errors,
+    );
+    ret.push(resolved);
+  }
+  if build_errors.is_empty() { Ok(ret) } else { Err(build_errors.into()) }
+}
+
+pub fn resolve_dependencies_sync<Fs: FileSystem>(
+  self_resolved_id: &ResolvedId,
+  options: &SharedOptions,
+  resolver: &SharedResolver<Fs>,
+  dependencies: &IndexVec<ImportRecordIdx, RawImportRecord>,
+  source: &ArcStr,
+  warnings: &mut Vec<BuildDiagnostic>,
+) -> BuildResult<IndexVec<ImportRecordIdx, ResolvedId>> {
+  let len = dependencies.len();
+  if len == 0 {
+    return Ok(IndexVec::default());
+  }
+
+  let mut ret = IndexVec::with_capacity(len);
+  let mut build_errors = Vec::new();
+
+  // Fast inline linear-dedup path for typical modules (<= 8 imports): zero HashMap,
+  // zero auxiliary IndexVec, and zero async state-machine allocations.
+  if len <= 8 {
+    let mut raw_results: Vec<Result<ResolvedId, ResolveError>> = Vec::with_capacity(len);
+    for (i, dep) in dependencies.iter().enumerate() {
+      let mut dup_idx = None;
+      for (j, prev) in dependencies.raw[..i].iter().enumerate() {
+        if prev.module_request == dep.module_request
+          && prev.kind == dep.kind
+          && prev.attributes == dep.attributes
+        {
+          dup_idx = Some(j);
+          break;
+        }
+      }
+      if let Some(j) = dup_idx {
+        let resolved = handle_resolved_result(
+          self_resolved_id,
+          options,
+          dep.module_request.as_str(),
+          &dep.attributes,
+          dep.meta,
+          dep.state.span,
+          source,
+          &raw_results[j],
+          warnings,
+          &mut build_errors,
+        );
+        // Push placeholder Only on Err path where `build_errors` is non-empty anyway.
+        let r = raw_results[j].clone();
+        raw_results.push(r);
+        if let Some(id) = resolved {
+          ret.push(id);
+        }
+      } else {
+        let res = resolve_id_sync(
+          options,
+          resolver,
+          self_resolved_id,
+          dep.module_request.as_str(),
+          dep.kind,
+          &dep.attributes,
+        );
+        if let Some(id) = handle_resolved_result(
+          self_resolved_id,
+          options,
+          dep.module_request.as_str(),
+          &dep.attributes,
+          dep.meta,
+          dep.state.span,
+          source,
+          &res,
+          warnings,
+          &mut build_errors,
+        ) {
+          ret.push(id);
+        }
+        raw_results.push(res);
+      }
+    }
+    return if build_errors.is_empty() { Ok(ret) } else { Err(build_errors.into()) };
+  }
+
+  let mut dedup_map: FxHashMap<(&str, ImportKind, &ImportAttributes), usize> =
+    FxHashMap::with_capacity_and_hasher(len, rustc_hash::FxBuildHasher);
+  let mut unique_indices: Vec<ImportRecordIdx> = Vec::with_capacity(len);
+  let mut dep_to_unique: Vec<usize> = Vec::with_capacity(len);
+  for (idx, item) in dependencies.iter_enumerated() {
+    let key = (item.module_request.as_str(), item.kind, &item.attributes);
+    let u_idx = *dedup_map.entry(key).or_insert_with(|| {
+      let next = unique_indices.len();
+      unique_indices.push(idx);
+      next
+    });
+    dep_to_unique.push(u_idx);
+  }
+
+  let unique_results: Vec<Result<ResolvedId, ResolveError>> = if unique_indices.len() >= 32 {
+    unique_indices
+      .par_iter()
+      .map(|&idx| {
+        let item = &dependencies[idx];
+        resolve_id_sync(
+          options,
+          resolver,
+          self_resolved_id,
+          item.module_request.as_str(),
+          item.kind,
+          &item.attributes,
+        )
+      })
+      .collect()
+  } else {
+    unique_indices
+      .iter()
+      .map(|&idx| {
+        let item = &dependencies[idx];
+        resolve_id_sync(
+          options,
+          resolver,
+          self_resolved_id,
+          item.module_request.as_str(),
+          item.kind,
+          &item.attributes,
+        )
+      })
+      .collect()
+  };
+
+  for (dep, &u_idx) in dependencies.iter().zip(&dep_to_unique) {
+    if let Some(id) = handle_resolved_result(
+      self_resolved_id,
+      options,
+      dep.module_request.as_str(),
+      &dep.attributes,
+      dep.meta,
+      dep.state.span,
+      source,
+      &unique_results[u_idx],
+      warnings,
+      &mut build_errors,
+    ) {
+      ret.push(id);
+    }
+  }
+
+  if build_errors.is_empty() { Ok(ret) } else { Err(build_errors.into()) }
+}
+
 pub async fn resolve_dependencies<Fs: FileSystem>(
   self_resolved_id: &ResolvedId,
   options: &SharedOptions,
@@ -104,6 +439,24 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
   source: ArcStr,
   warnings: &mut Vec<BuildDiagnostic>,
 ) -> BuildResult<IndexVec<ImportRecordIdx, ResolvedId>> {
+  if dependencies.is_empty() {
+    return Ok(IndexVec::default());
+  }
+  if (plugin_driver.has_no_resolve_hooks()
+    || (plugin_driver.has_only_builtin_resolve_hooks()
+      && !self_resolved_id.id.as_str().starts_with('\0')
+      && !dependencies.iter().any(|d| is_builtin_virtual_resolve(d.module_request.as_str(), ""))))
+    && !options.external.is_fn()
+  {
+    return resolve_dependencies_sync(
+      self_resolved_id,
+      options,
+      resolver,
+      dependencies,
+      &source,
+      warnings,
+    );
+  }
   // NOTE: this dedupes the identical (specifier, kind, attributes) resolve calls
   let dedup_map: FxHashMap<(&str, ImportKind, &ImportAttributes), ImportRecordIdx> = dependencies
     .iter_enumerated()
@@ -223,10 +576,18 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
 
 /// The message names `module_request`. The span only underlines the import in source.
 fn diagnosable_importee(dep: &RawImportRecord) -> DiagnosableArcstr {
-  let text = ArcStr::from(dep.module_request.as_str());
-  if dep.is_unspanned() {
+  diagnosable_importee_parts(dep.module_request.as_str(), dep.meta, dep.state.span)
+}
+
+fn diagnosable_importee_parts(
+  specifier: &str,
+  meta: ImportRecordMeta,
+  span: oxc::span::Span,
+) -> DiagnosableArcstr {
+  let text = ArcStr::from(specifier);
+  if meta.contains(ImportRecordMeta::IsUnspannedImport) {
     DiagnosableArcstr::String(text)
   } else {
-    DiagnosableArcstr::Span { span: dep.state.span, text }
+    DiagnosableArcstr::Span { span, text }
   }
 }

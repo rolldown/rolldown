@@ -3,7 +3,6 @@ import { performance } from 'node:perf_hooks';
 import { version } from '../../../package.json';
 import type { RolldownOptions, RolldownOutput } from '../..';
 import { rolldown } from '../../api/rolldown';
-import { watch as rolldownWatch } from '../../api/watch';
 import { OutputAssetImpl } from '../../types/output-asset-impl';
 import { OutputChunkImpl } from '../../types/output-chunk-impl';
 import { getClearScreenFunction } from '../../utils/clear-screen';
@@ -93,6 +92,7 @@ async function watchInner(
       }),
     };
   });
+  const { watch: rolldownWatch } = await import('../../api/watch');
   const watcher = rolldownWatch(normalizedConfig);
 
   onExit((code: number | null | undefined, signal: NodeJS.Signals | null) => {
@@ -162,7 +162,7 @@ async function bundleInner(
 ) {
   const startTime = performance.now();
 
-  const result = [];
+  const collectedEntries: OutputEntry[][] = [];
 
   const configList = arraify(config);
   for (const config of configList) {
@@ -170,20 +170,23 @@ async function bundleInner(
     const build = await rolldown({ ...config, ...cliOptions.input });
     try {
       for (const output of outputList) {
-        // run multiply instance at sequential
-        result.push(
-          await build.write({
-            ...output,
-            ...cliOptions.output,
-          }),
-        );
+        // Extract lightweight `{ type, fileName, size }` metadata immediately and drop
+        // the `RolldownOutput` reference so N-API output wrappers do not accumulate.
+        const bundleOutput = await build.write({
+          ...output,
+          ...cliOptions.output,
+        });
+        collectedEntries.push(collectOutputEntries(bundleOutput.output));
       }
     } finally {
       await build.close();
     }
   }
 
-  result.forEach(printBundleOutputPretty);
+  for (const outputEntries of collectedEntries) {
+    const outputLayoutSizes = collectOutputLayoutAdjustmentSizes(outputEntries);
+    printOutputEntries(outputEntries, outputLayoutSizes, '<DIR>');
+  }
   logger.log(``);
 
   const endTime = performance.now();
@@ -191,12 +194,6 @@ async function bundleInner(
   // If the build time is more than 1s, we should display it in seconds.
 
   logger.success(`rolldown v${version} Finished in ${styleText('green', ms(duration))}`);
-}
-
-function printBundleOutputPretty(output: RolldownOutput) {
-  const outputEntries = collectOutputEntries(output.output);
-  const outputLayoutSizes = collectOutputLayoutAdjustmentSizes(outputEntries);
-  printOutputEntries(outputEntries, outputLayoutSizes, '<DIR>');
 }
 
 type ChunkType = 'chunk' | 'asset';
@@ -239,13 +236,20 @@ function collectOutputLayoutAdjustmentSizes(entries: OutputEntry[]) {
   };
 }
 
-const numberFormatter = new Intl.NumberFormat('en', {
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 2,
-});
-
 function displaySize(bytes: number) {
-  return `${numberFormatter.format(bytes / 1000)} kB`;
+  const scaled = Math.floor((bytes + 5) / 10);
+  const frac = String(scaled % 100).padStart(2, '0');
+  let whole = String(Math.floor(scaled / 100));
+  if (whole.length > 3) {
+    let grouped = '';
+    let i = whole.length;
+    while (i > 3) {
+      grouped = ',' + whole.slice(i - 3, i) + grouped;
+      i -= 3;
+    }
+    whole = whole.slice(0, i) + grouped;
+  }
+  return `${whole}.${frac} kB`;
 }
 
 const CHUNK_GROUPS = [

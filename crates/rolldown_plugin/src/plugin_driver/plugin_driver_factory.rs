@@ -91,10 +91,24 @@ impl PluginDriverFactory {
         })));
       });
 
+      let hook_orders = PluginHookOrders::new(&index_plugins, &plugin_usage_vec);
+      let has_user_plugins = index_plugins
+        .iter()
+        .any(|p| !matches!(p.call_name().as_ref(), "builtin:data-url" | "builtin:oxc-runtime"));
+      let has_only_builtin_resolve_hooks =
+        hook_orders.order_by_resolve_dynamic_import_meta.is_empty()
+          && hook_orders.order_by_resolve_id_meta.iter().all(|&idx| {
+            matches!(
+              index_plugins[idx].call_name().as_ref(),
+              "builtin:data-url" | "builtin:oxc-runtime"
+            )
+          });
       crate::plugin_driver::PluginDriver {
-        hook_orders: PluginHookOrders::new(&index_plugins, &plugin_usage_vec),
+        hook_orders,
         plugins: index_plugins,
         contexts: index_contexts,
+        has_user_plugins,
+        has_only_builtin_resolve_hooks,
         should_skip_user_plugins_for_lazy_proxy_modules,
         lazy_compilation_plugin_idx,
         file_emitter: Arc::clone(file_emitter),
@@ -102,7 +116,7 @@ impl PluginDriverFactory {
         module_infos,
         module_side_effects_overrides,
         transform_dependencies,
-        context_load_completion_manager: ContextLoadCompletionManager::default(),
+        context_load_completion_manager: ContextLoadCompletionManager::new(has_user_plugins),
         tx,
         // The JavaScript side registers this callback only when it is measuring, so its
         // presence is what says a report is coming and the clocks are worth keeping.

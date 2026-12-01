@@ -193,11 +193,6 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       }
     };
 
-    // Make sure the cache is reset if incremental build is not enabled.
-    if !self.options.experimental.is_incremental_build_enabled() {
-      std::mem::take(&mut self.cache);
-    }
-
     // See internal-docs/import-defer/implementation.md ("Whole-build fallback").
     if let Err(errors) = apply_import_defer_support(&mut scan_stage_output, &self.options) {
       // The same hooks as for an error of the scan, where an eager import reports these errors.
@@ -217,6 +212,27 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         Some(scan_stage_output.symbol_ref_db),
       );
       return Err(errors);
+    }
+
+    // Make sure scan-only caches are reset and freed off the critical path (before
+    // `GenerateStage` reaches peak RSS) when incremental build is not enabled.
+    if !self.options.experimental.is_incremental_build_enabled() {
+      struct RunOnDrop<F: FnOnce()>(Option<F>);
+      impl<F: FnOnce()> Drop for RunOnDrop<F> {
+        fn drop(&mut self) {
+          if let Some(f) = self.0.take() {
+            f();
+          }
+        }
+      }
+      let dir_cache = self.fs.take_dir_cache_for_drop();
+      let taken_cache = std::mem::take(&mut self.cache);
+      let resolver_for_clear = Arc::clone(&self.resolver);
+      crate::utils::defer_drop::spawn_drop(RunOnDrop(Some(move || {
+        drop(taken_cache);
+        drop(dir_cache);
+        resolver_for_clear.clear_cache();
+      })));
     }
     Ok(scan_stage_output)
   }
@@ -281,7 +297,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   ) {
     if is_full_scan_mode {
       // No graph to build on: empty the cache, so the next build is a full one.
-      std::mem::take(&mut self.cache);
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
       return;
     }
     if let Some(symbol_ref_db) = symbol_ref_db {
@@ -343,6 +359,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       format!("Could not create directory for output chunks: {}", dist_dir.display())
     })?;
 
+    let mut created_dirs = rustc_hash::FxHashSet::default();
+    created_dirs.insert(dist_dir.clone());
     for chunk in &output.assets {
       let filename = chunk.filename();
       if filename.contains('\0') {
@@ -363,18 +381,36 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .into(),
         );
       }
-      let dest = dist_dir.join(filename);
-      if let Some(p) = dest.parent() {
-        if !self.fs.exists(p) {
+      if filename.contains('/') || filename.contains('\\') || filename.starts_with("..") {
+        let dest = dist_dir.join(filename);
+        if let Some(p) = dest.parent()
+          && created_dirs.insert(p.to_path_buf())
+          && !self.fs.exists(p)
+        {
           self.fs.create_dir_all(p).with_context(|| {
             format!("Could not create directory for output chunks: {}", p.display())
           })?;
         }
       }
-      self
-        .fs
-        .write(&dest, chunk.content_as_bytes())
-        .with_context(|| format!("Failed to write file in {}", dest.display()))?;
+    }
+
+    if output.assets.len() <= 1 {
+      for chunk in &output.assets {
+        let dest = dist_dir.join(chunk.filename());
+        self
+          .fs
+          .write(&dest, chunk.content_as_bytes())
+          .with_context(|| format!("Failed to write file in {}", dest.display()))?;
+      }
+    } else {
+      use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+      output.assets.par_iter().try_for_each(|chunk| -> anyhow::Result<()> {
+        let dest = dist_dir.join(chunk.filename());
+        self
+          .fs
+          .write(&dest, chunk.content_as_bytes())
+          .with_context(|| format!("Failed to write file in {}", dest.display()))
+      })?;
     }
 
     self

@@ -103,7 +103,12 @@ pub struct JsOutputAsset {
 impl ObjectFinalize for BindingOutputAsset {
   fn finalize(mut self, env: Env) -> napi::Result<()> {
     self.untrack_external_memory(&env)?;
-    crate::memory_reclaim::notify();
+    let Self { inner, .. } = self;
+    if let Ok(asset) = Arc::try_unwrap(inner) {
+      rolldown::spawn_deferred_drop(asset);
+    } else {
+      crate::memory_reclaim::notify();
+    }
     Ok(())
   }
 }

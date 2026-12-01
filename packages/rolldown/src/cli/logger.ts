@@ -1,15 +1,27 @@
 import { type ConsolaInstance, createConsola } from 'consola';
 
+let lazyConsola: ConsolaInstance | undefined;
+
+function getConsola(): ConsolaInstance {
+  return (lazyConsola ??= createConsola({
+    formatOptions: {
+      date: false,
+    },
+  }));
+}
+
 /**
  * Console logger
  */
 export const logger: Record<string, any> | ConsolaInstance = process.env.ROLLDOWN_TEST
   ? createTestingLogger()
-  : createConsola({
-      formatOptions: {
-        date: false,
+  : (new Proxy(Object.create(null), {
+      get(_target, prop, receiver) {
+        const instance = getConsola();
+        const value = Reflect.get(instance, prop, receiver);
+        return typeof value === 'function' ? value.bind(instance) : value;
       },
-    });
+    }) as ConsolaInstance);
 
 function createTestingLogger() {
   const types = [

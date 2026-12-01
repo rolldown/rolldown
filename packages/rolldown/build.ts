@@ -9,6 +9,7 @@ import { CopyAddonPlugin } from './copy-addon-plugin';
 import type { BuildOptions, Plugin } from './src/index';
 import { build } from './src/index';
 import { styleText } from './src/utils/style-text';
+import { getCliSchemaInfo, getInputCliKeys, getOutputCliKeys } from './src/utils/validator';
 
 const __dirname = nodePath.join(fileURLToPath(import.meta.url), '..');
 
@@ -172,6 +173,9 @@ function withShared({
       define: {
         'import.meta.browserBuild': String(isBrowserBuild),
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
+        __CLI_SCHEMA_INFO__: JSON.stringify(getCliSchemaInfo()),
+        __INPUT_CLI_KEYS__: JSON.stringify(getInputCliKeys()),
+        __OUTPUT_CLI_KEYS__: JSON.stringify(getOutputCliKeys()),
       },
     },
   };

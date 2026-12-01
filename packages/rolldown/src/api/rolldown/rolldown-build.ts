@@ -8,7 +8,7 @@ import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { unwrapBindingResult } from '../../utils/error';
 import { noop } from '../../utils/misc';
 import { trackOutputExternalMemory } from '../../utils/transform-to-rollup-output';
-import { validateOption } from '../../utils/validator';
+import { validateOptionFast } from '../../utils/validate-option-fast';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { rolldown } from './index';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
@@ -129,7 +129,7 @@ export class RolldownBuild {
   }
 
   async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
-    validateOption('output', outputOptions);
+    validateOptionFast('output', outputOptions);
     const bundlerOptions = await createBundlerOptions(
       this.#inputOptions,
       outputOptions,

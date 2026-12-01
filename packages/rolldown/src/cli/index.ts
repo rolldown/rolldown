@@ -1,7 +1,6 @@
 import process from 'node:process';
 import { version } from '../../package.json';
-import { parseCliArguments } from './arguments';
-import { showHelp } from './commands/help';
+import { parseCliArgumentsAsync } from './arguments/parse-async';
 import { logger } from './logger';
 import { checkNodeVersion } from './version-check';
 
@@ -14,7 +13,7 @@ if (!checkNodeVersion(process.versions.node)) {
 }
 
 async function main() {
-  const { rawArgs, ...cliOptions } = parseCliArguments();
+  const { rawArgs, ...cliOptions } = await parseCliArgumentsAsync();
   // Process --environment flag
   if (cliOptions.environment) {
     const environment = Array.isArray(cliOptions.environment)
@@ -30,6 +29,7 @@ async function main() {
   }
 
   if (cliOptions.help) {
+    const { showHelp } = await import('./commands/help');
     showHelp();
     return;
   }
@@ -53,6 +53,7 @@ async function main() {
     return;
   }
 
+  const { showHelp } = await import('./commands/help');
   showHelp();
 }
 

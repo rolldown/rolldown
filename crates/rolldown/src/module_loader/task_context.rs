@@ -19,6 +19,11 @@ pub struct TaskContext<Fs: FileSystem> {
   pub meta: TaskContextMeta,
   /// Entries whose module task started before they were resolved.
   pub late_entries: FxDashSet<ModuleId>,
+  /// Whether any consumer (`PluginDriver`, `manualCodeSplitting`, incremental/dev mode)
+  /// ever reads `PluginDriver::module_infos` or `NormalModule::{imported_ids, dynamically_imported_ids}`.
+  pub needs_module_infos: bool,
+  /// Whether dependency resolution has no async plugin hooks or async `external` callback.
+  pub can_resolve_sync: bool,
 }
 
 impl<Fs: FileSystem> TaskContext<Fs> {
@@ -56,6 +61,10 @@ impl<Fs: FileSystem> TaskContext<Fs> {
 
 pub struct TaskContextMeta {
   pub replace_global_define_config: Option<ReplaceGlobalDefinesConfig>,
+  /// Required leaf identifier substrings for `options.define` keys (when every key is a simple
+  /// ASCII identifier / dotted member chain). If non-empty and none appear in a module's source
+  /// (and source has no `\` escapes), `ReplaceGlobalDefines` is guaranteed to be a no-op.
+  pub define_leaf_needles: Vec<String>,
 }
 
 /// The loader waits for one message from each module task. If a task panics before it sends

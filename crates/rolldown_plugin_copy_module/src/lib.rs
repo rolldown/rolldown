@@ -37,7 +37,11 @@ impl Plugin for CopyModulePlugin {
   }
 
   fn register_hook_usage(&self) -> HookUsage {
-    HookUsage::ResolveId | HookUsage::RenderChunk
+    if self.copy_extensions.is_empty() {
+      HookUsage::empty()
+    } else {
+      HookUsage::ResolveId | HookUsage::RenderChunk
+    }
   }
 
   fn resolve_id_meta(&self) -> Option<PluginHookMeta> {

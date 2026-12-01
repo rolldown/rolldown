@@ -3,6 +3,7 @@ use std::{
   sync::Arc,
 };
 
+use arcstr::ArcStr;
 use dashmap::Entry;
 use oxc::transformer::{ESFeature, EngineTargets, TransformOptions as OxcTransformOptions};
 use oxc_resolver::ResolverGeneric;
@@ -30,9 +31,15 @@ pub struct RawTransformOptions {
   pub base_options: Arc<BundlerTransformOptions>,
   /// Cache key: tsconfig path, or empty PathBuf for files without tsconfig
   pub cache: FxDashMap<PathBuf, Arc<OxcTransformOptions>>,
+  /// Per-directory nearest tsconfig cache (for successful lookups) so files in
+  /// the same directory share a single read-locked lookup instead of walking
+  /// ancestor directories twice per module.
+  dir_tsconfig_cache: FxDashMap<PathBuf, Option<(Arc<oxc_resolver::TsConfig>, ArcStr)>>,
   /// Derived from the main resolver and shares its cache, so tsconfig
-  /// lookups here and in module resolution stay consistent.
-  resolver: Arc<ResolverGeneric<OsFileSystem>>,
+  /// lookups here and in module resolution stay consistent. Wrapped so one-shot
+  /// `close()` can detach and drop the heavy resolver cache off the critical path
+  /// while still dropping JS option callbacks synchronously.
+  resolver: Arc<std::sync::RwLock<Option<Arc<ResolverGeneric<OsFileSystem>>>>>,
   /// Every tsconfig file discovered so far. Survives `clear_cache` so
   /// watchers can still recognize tsconfig files when routing file changes.
   known_tsconfig_paths: FxDashSet<PathBuf>,
@@ -46,7 +53,8 @@ impl RawTransformOptions {
     Self {
       base_options: Arc::new(base_options),
       cache: FxDashMap::default(),
-      resolver,
+      dir_tsconfig_cache: FxDashMap::default(),
+      resolver: Arc::new(std::sync::RwLock::new(Some(resolver))),
       known_tsconfig_paths: FxDashSet::default(),
     }
   }
@@ -55,6 +63,57 @@ impl RawTransformOptions {
   /// The tsconfig contents live in the cache shared with the main resolver.
   pub fn clear_cache(&self) {
     self.cache.clear();
+    self.dir_tsconfig_cache.clear();
+  }
+
+  fn find_tsconfig_cached(
+    &self,
+    file_path: &Path,
+  ) -> Result<Option<(Arc<oxc_resolver::TsConfig>, ArcStr)>, oxc_resolver::ResolveError> {
+    if let Some(parent) = file_path.parent() {
+      if let Some(cached) = self.dir_tsconfig_cache.get(parent) {
+        return Ok(cached.value().clone());
+      }
+      let resolver_guard = self.resolver.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+      let Some(resolver) = resolver_guard.as_ref() else {
+        return Ok(None);
+      };
+      let is_auto =
+        matches!(resolver.options().tsconfig, Some(oxc_resolver::TsconfigDiscovery::Auto));
+      let found = resolver.find_tsconfig(file_path)?.map(|tsconfig| {
+        if !self.known_tsconfig_paths.contains(&tsconfig.path) {
+          self.known_tsconfig_paths.insert(tsconfig.path.clone());
+        }
+        let arc_str: ArcStr = tsconfig.path.to_string_lossy().as_ref().into();
+        (tsconfig, arc_str)
+      });
+      drop(resolver_guard);
+      let can_cache_by_dir = is_auto
+        && match &found {
+          None => true,
+          Some((ts, _)) => {
+            ts.references_resolved.is_empty()
+              && ts.path.file_name() == Some(std::ffi::OsStr::new("tsconfig.json"))
+              && parent.starts_with(ts.directory())
+          }
+        };
+      if can_cache_by_dir {
+        self.dir_tsconfig_cache.insert(parent.to_path_buf(), found.clone());
+      }
+      Ok(found)
+    } else {
+      let resolver_guard = self.resolver.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+      let Some(resolver) = resolver_guard.as_ref() else {
+        return Ok(None);
+      };
+      Ok(resolver.find_tsconfig(file_path)?.map(|tsconfig| {
+        if !self.known_tsconfig_paths.contains(&tsconfig.path) {
+          self.known_tsconfig_paths.insert(tsconfig.path.clone());
+        }
+        let arc_str: ArcStr = tsconfig.path.to_string_lossy().as_ref().into();
+        (tsconfig, arc_str)
+      }))
+    }
   }
 
   pub fn get_or_create_for_tsconfig(
@@ -62,7 +121,11 @@ impl RawTransformOptions {
     tsconfig: Option<&oxc_resolver::TsConfig>,
     warnings: &mut Vec<BuildDiagnostic>,
   ) -> BuildResult<Arc<OxcTransformOptions>> {
-    let cache_key = tsconfig.map(|t| t.path.clone()).unwrap_or_default();
+    let key_path: &Path = tsconfig.map_or(Path::new(""), |t| t.path.as_path());
+    if let Some(existing) = self.cache.get(key_path) {
+      return Ok(Arc::clone(existing.value()));
+    }
+    let cache_key = key_path.to_path_buf();
     match self.cache.entry(cache_key) {
       Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
       Entry::Vacant(vacant_entry) => {
@@ -186,12 +249,10 @@ impl TransformOptions {
       TransformOptionsInner::Normal(opts) => Ok(Arc::clone(opts)),
       TransformOptionsInner::Raw(raw) => {
         let tsconfig = match file_path {
-          Some(path) => {
-            raw.resolver.find_tsconfig(path).map_err(BuildDiagnostic::tsconfig_error)?
-          }
+          Some(path) => raw.find_tsconfig_cached(path).map_err(BuildDiagnostic::tsconfig_error)?,
           None => None,
         };
-        raw.get_or_create_for_tsconfig(tsconfig.as_deref(), warnings)
+        raw.get_or_create_for_tsconfig(tsconfig.as_ref().map(|(t, _)| t.as_ref()), warnings)
       }
     }
   }
@@ -199,13 +260,12 @@ impl TransformOptions {
   /// Find the tsconfig governing `file_path` so callers can watch it.
   /// Discovery errors are ignored because they surface later in
   /// `options_for_file`.
-  pub fn discover_tsconfig_file(&self, file_path: &Path) -> Option<PathBuf> {
+  pub fn discover_tsconfig_file(&self, file_path: &Path) -> Option<ArcStr> {
     let TransformOptionsInner::Raw(raw) = &self.inner else {
       return None;
     };
-    let tsconfig = raw.resolver.find_tsconfig(file_path).ok().flatten()?;
-    raw.known_tsconfig_paths.insert(tsconfig.path.clone());
-    Some(tsconfig.path.clone())
+    let (_, tsconfig_arc_str) = raw.find_tsconfig_cached(file_path).ok().flatten()?;
+    Some(tsconfig_arc_str)
   }
 
   /// Whether `path` was discovered as a tsconfig file by an earlier build.
@@ -221,6 +281,27 @@ impl TransformOptions {
     if let TransformOptionsInner::Raw(raw) = &self.inner {
       raw.clear_cache();
     }
+  }
+
+  /// Detaches pure-Rust resolver/tsconfig caches on final one-shot `close()` so
+  /// they can be dropped off the critical path while `NormalizedBundlerOptions`
+  /// drops its JS callbacks synchronously.
+  pub fn take_heavy_caches(&self) -> Option<impl Send + 'static> {
+    let TransformOptionsInner::Raw(raw) = &self.inner else {
+      return None;
+    };
+    let resolver = raw.resolver.write().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let mut dir_shards = Vec::new();
+    if !raw.dir_tsconfig_cache.is_empty() {
+      dir_shards.reserve(raw.dir_tsconfig_cache.shards().len());
+      for shard in raw.dir_tsconfig_cache.shards() {
+        let mut guard = shard.write();
+        if !guard.is_empty() {
+          dir_shards.push(std::mem::take(&mut *guard));
+        }
+      }
+    }
+    Some((resolver, dir_shards))
   }
 }
 

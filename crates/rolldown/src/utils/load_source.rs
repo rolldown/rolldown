@@ -6,7 +6,6 @@ use rolldown_common::{
 };
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{HookLoadArgs, PluginDriver};
-use rolldown_utils::futures::spawn_blocking;
 use rolldown_utils::url::clean_url;
 use rustc_hash::FxHashMap;
 
@@ -24,8 +23,23 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   module_idx: ModuleIdx,
 ) -> anyhow::Result<(StrOrBytes, ModuleType)> {
   let raw_id = resolved_id.id.raw_id();
+
+  let can_skip_load_hooks = !resolved_id.id.as_str().starts_with('\0')
+    && !matches!(asserted_module_type, Some(ModuleType::Asset))
+    && (resolved_id.attributes.module_type().is_some()
+      || !options.module_types.values().any(|ty| matches!(ty, ModuleType::Asset)))
+    && !plugin_driver.matches_any_user_load_hook(&HookLoadArgs {
+      id: &resolved_id.id,
+      raw_id,
+      attributes: &resolved_id.attributes,
+      module_idx,
+      asserted_module_type,
+    });
+
   let (maybe_source, mut maybe_module_type) = if resolved_id.id.is_empty_module() {
     (Some(String::new()), Some(ModuleType::Empty))
+  } else if can_skip_load_hooks {
+    (None, None)
   } else {
     plugin_driver
       .load(&HookLoadArgs {
@@ -82,7 +96,10 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
               #[cfg(not(target_family = "wasm"))]
               {
                 let id = resolved_id.id.clone();
-                spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??
+                rolldown_utils::futures::read_on_io_pool(move || {
+                  fs.read_to_string(Path::new(id.raw_id()))
+                })
+                .await?
               }
               #[cfg(target_family = "wasm")]
               {
@@ -98,11 +115,17 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
               match source {
                 Some(s) => s.into_bytes(),
                 None => {
-                  if cfg!(target_family = "wasm") {
+                  #[cfg(target_family = "wasm")]
+                  {
                     fs.read(Path::new(raw_id))?
-                  } else {
+                  }
+                  #[cfg(not(target_family = "wasm"))]
+                  {
                     let id = resolved_id.id.clone();
-                    spawn_blocking(move || fs.read(Path::new(id.raw_id()))).await??
+                    rolldown_utils::futures::read_on_io_pool(move || {
+                      fs.read(Path::new(id.raw_id()))
+                    })
+                    .await?
                   }
                 }
               }
@@ -135,7 +158,10 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
                 #[cfg(not(target_family = "wasm"))]
                 {
                   let id = resolved_id.id.clone();
-                  spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??
+                  rolldown_utils::futures::read_on_io_pool(move || {
+                    fs.read_to_string(Path::new(id.raw_id()))
+                  })
+                  .await?
                 }
                 #[cfg(target_family = "wasm")]
                 {
@@ -187,7 +213,7 @@ async fn emit_new_url_asset<Fs: FileSystem + 'static>(
 }
 
 /// ref: https://github.com/evanw/esbuild/blob/9c13ae1f06dfa909eb4a53882e3b7e4216a503fe/internal/bundler/bundler.go#L1161-L1183
-fn get_module_loader_from_file_extension<S: AsRef<str>>(
+pub fn get_module_loader_from_file_extension<S: AsRef<str>>(
   id: S,
   module_types: &FxHashMap<Cow<'static, str>, ModuleType>,
 ) -> Option<ModuleType> {
@@ -205,7 +231,7 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
   ty: &ModuleType,
   fs: Fs,
 ) -> anyhow::Result<StrOrBytes> {
-  let path = path.as_ref().to_path_buf();
+  let path = path.as_ref();
   match ty {
     ModuleType::Js
     | ModuleType::Jsx
@@ -217,10 +243,14 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
     | ModuleType::Copy
     | ModuleType::Custom(_)
     | ModuleType::Text => Ok(StrOrBytes::Str({
-      if cfg!(target_family = "wasm") {
-        fs.read_to_string(&path)?
-      } else {
-        spawn_blocking(move || fs.read_to_string(&path)).await??
+      #[cfg(target_family = "wasm")]
+      {
+        fs.read_to_string(path)?
+      }
+      #[cfg(not(target_family = "wasm"))]
+      {
+        let path = path.to_path_buf();
+        rolldown_utils::futures::read_on_io_pool(move || fs.read_to_string(&path)).await?
       }
     })),
     ModuleType::Asset => Err(anyhow::format_err!(
@@ -228,10 +258,14 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
          Asset modules should be handled by the builtin asset-module plugin."
     ))?,
     ModuleType::Base64 | ModuleType::Binary | ModuleType::Dataurl => Ok(StrOrBytes::Bytes({
-      if cfg!(target_family = "wasm") {
-        fs.read(&path)?
-      } else {
-        spawn_blocking(move || fs.read(&path)).await??
+      #[cfg(target_family = "wasm")]
+      {
+        fs.read(path)?
+      }
+      #[cfg(not(target_family = "wasm"))]
+      {
+        let path = path.to_path_buf();
+        rolldown_utils::futures::read_on_io_pool(move || fs.read(&path)).await?
       }
     })),
   }

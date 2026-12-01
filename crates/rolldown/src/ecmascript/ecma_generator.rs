@@ -38,39 +38,53 @@ fn retained_export_names(link_output: &LinkStageOutput, module_idx: ModuleIdx) -
 
 pub struct RenderedModuleSource {
   pub module_idx: ModuleIdx,
-  pub module_id: ModuleId,
-  pub exec_order: u32,
-  pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
-  /// For a root or a member of a deferred group: the number of sources of its declarations. The
-  /// sources after them are its body, which goes in the init wrapper of the root (`render_esm`).
-  pub group_split: Option<usize>,
+  pub declarations: Vec<Box<dyn Source + Send + Sync>>,
+  /// For a root or a member of a deferred group: the sources of its body, which goes in the init
+  /// wrapper of the root (`render_esm`). Empty otherwise.
+  pub body: Vec<Box<dyn Source + Send + Sync>>,
 }
 
 impl RenderedModuleSource {
   pub fn new(
     module_idx: ModuleIdx,
-    module_id: ModuleId,
-    exec_order: u32,
-    sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+    mut sources: Vec<Box<dyn Source + Send + Sync>>,
+    group_split: Option<usize>,
   ) -> Self {
-    Self { module_idx, module_id, exec_order, sources, group_split: None }
+    let body = match group_split {
+      Some(split) => sources.split_off(split.min(sources.len())),
+      None => Vec::new(),
+    };
+    Self { module_idx, declarations: sources, body }
   }
 
-  /// All sources of the module.
-  pub fn all_sources(&self) -> &[Box<dyn Source + Send + Sync>] {
-    self.sources.as_deref().unwrap_or_default()
+  /// Moves all owned sources of this module into `out`, preserving zero-copy `take_sourcemap`.
+  pub fn append_all_to(&mut self, out: &mut SourceJoiner<'_>) {
+    for source in self.declarations.drain(..) {
+      out.append_source_dyn(source);
+    }
+    for source in self.body.drain(..) {
+      out.append_source_dyn(source);
+    }
   }
 
-  /// The sources of the declarations of a root or a member of a deferred group, or all sources.
-  pub fn sources_of_group_declarations(&self) -> &[Box<dyn Source + Send + Sync>] {
-    let sources = self.sources.as_deref().unwrap_or_default();
-    &sources[..self.group_split.unwrap_or(sources.len()).min(sources.len())]
+  /// Moves the declaration sources into `out`; returns `true` if at least one source was appended.
+  pub fn append_declarations_to(&mut self, out: &mut SourceJoiner<'_>) -> bool {
+    let had_any = !self.declarations.is_empty();
+    for source in self.declarations.drain(..) {
+      out.append_source_dyn(source);
+    }
+    had_any
   }
 
-  /// The sources of the body of a root or a member of a deferred group, or no sources.
-  pub fn sources_of_group_body(&self) -> &[Box<dyn Source + Send + Sync>] {
-    let sources = self.sources.as_deref().unwrap_or_default();
-    &sources[self.group_split.unwrap_or(sources.len()).min(sources.len())..]
+  pub fn has_body(&self) -> bool {
+    !self.body.is_empty()
+  }
+
+  /// Moves the deferred-group body sources into `out`.
+  pub fn append_body_to(&mut self, out: &mut SourceJoiner<'_>) {
+    for source in self.body.drain(..) {
+      out.append_source_dyn(source);
+    }
   }
 }
 
@@ -112,6 +126,8 @@ impl<'a> EcmaGenerator<'a> {
     module_renders: Vec<Option<RenderEcmaModuleOutput>>,
   ) -> Self {
     let mut sourcemap_broken_warnings = Vec::new();
+    let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> =
+      FxHashMap::with_capacity_and_hasher(ctx.chunk.modules.len(), rustc_hash::FxBuildHasher);
     let mut rendered_module_sources: RenderedModuleSources = ctx
       .chunk
       .modules
@@ -121,14 +137,13 @@ impl<'a> EcmaGenerator<'a> {
       .filter_map(|(idx, render)| {
         let render = render?;
         let module = &ctx.link_output.module_table[idx];
+        let module_id = module.id().clone();
+        let exec_order = module.exec_order();
         sourcemap_broken_warnings.extend(render.warnings);
-        Some(RenderedModuleSource {
-          module_idx: idx,
-          module_id: module.id().clone(),
-          exec_order: module.exec_order(),
-          sources: render.sources,
-          group_split: render.group_split,
-        })
+        let rendered_exports = retained_export_names(ctx.link_output, idx);
+        rendered_modules
+          .insert(module_id, RenderedModule::new(render.code, rendered_exports, exec_order));
+        Some(RenderedModuleSource::new(idx, render.sources, render.group_split))
       })
       .collect();
     if !ctx.options.is_strict_execution_order_enabled() && ctx.order_wrap_state.has_order_wrappers()
@@ -139,15 +154,6 @@ impl<'a> EcmaGenerator<'a> {
       });
     }
 
-    let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> = rendered_module_sources
-      .iter()
-      .map(|rendered_module_source| {
-        let RenderedModuleSource { module_idx, module_id, exec_order, sources, .. } =
-          rendered_module_source;
-        let rendered_exports = retained_export_names(ctx.link_output, *module_idx);
-        (module_id.clone(), RenderedModule::new(sources.clone(), rendered_exports, *exec_order))
-      })
-      .collect();
     // The inline common chunk records this file carries were finalized and printed for it; their
     // modules are part of this file like its own.
     let carried_renders = std::mem::take(&mut ctx.carried_renders);
@@ -167,14 +173,9 @@ impl<'a> EcmaGenerator<'a> {
             let rendered_exports = retained_export_names(ctx.link_output, *module_idx);
             rendered_modules.insert(
               module.id.clone(),
-              RenderedModule::new(render.sources.clone(), rendered_exports, module.exec_order),
+              RenderedModule::new(render.code, rendered_exports, module.exec_order),
             );
-            RenderedModuleSource::new(
-              module.idx,
-              module.id.clone(),
-              module.exec_order,
-              render.sources,
-            )
+            RenderedModuleSource::new(module.idx, render.sources, render.group_split)
           })
           .collect();
         (carried.record, sources)
@@ -338,16 +339,17 @@ impl<'a> EcmaGenerator<'a> {
     Ok(ChunkAddons { hashbang, directives, banner, intro, outro, footer, post_banner, post_footer })
   }
 
-  pub(crate) fn assemble_module(self, addons: ChunkAddons<'_>) -> GenerateOutput {
-    let ctx = &self.ctx;
-    let joiner = match ctx.options.format {
+  pub(crate) fn assemble_module(mut self, addons: ChunkAddons<'_>) -> GenerateOutput {
+    let joiner = match self.ctx.options.format {
       OutputFormat::Esm => render_esm(
-        ctx,
+        &self.ctx,
         addons.render_context(),
-        &self.rendered_module_sources,
-        &self.carried_sources,
+        &mut self.rendered_module_sources,
+        &mut self.carried_sources,
       ),
-      OutputFormat::Cjs => render_cjs(ctx, addons.render_context(), &self.rendered_module_sources),
+      OutputFormat::Cjs => {
+        render_cjs(&self.ctx, addons.render_context(), &mut self.rendered_module_sources)
+      }
       _ => unreachable!("module assembly requires ESM or CommonJS"),
     };
     let (code, map) = self.join_sources(joiner);
@@ -356,23 +358,22 @@ impl<'a> EcmaGenerator<'a> {
 
   pub(crate) async fn instantiate_wrapped(mut self) -> Result<BuildResult<GenerateOutput>> {
     let addons = self.addons().await?;
-    let ctx = &self.ctx;
     let (code, map) = {
-      let rendered = match ctx.options.format {
+      let rendered = match self.ctx.options.format {
         OutputFormat::Iife => {
           render_iife(
-            ctx,
+            &self.ctx,
             addons.render_context(),
-            &self.rendered_module_sources,
+            &mut self.rendered_module_sources,
             &mut self.warnings,
           )
           .await
         }
         OutputFormat::Umd => {
           render_umd(
-            ctx,
+            &self.ctx,
             addons.render_context(),
-            &self.rendered_module_sources,
+            &mut self.rendered_module_sources,
             &mut self.warnings,
           )
           .await
@@ -412,18 +413,10 @@ impl<'a> EcmaGenerator<'a> {
     map: Option<SourceMap>,
     addons: ChunkAddons<'_>,
   ) -> GenerateOutput {
-    let Self { ctx, mut rendered_chunk, rendered_module_sources, carried_sources, warnings } = self;
+    let Self { ctx, rendered_chunk, rendered_module_sources, carried_sources, warnings } = self;
     let ChunkAddons { post_banner, post_footer, .. } = addons;
-    // Release the generator's references before dropping maps from unshared module metadata.
     drop(rendered_module_sources);
     drop(carried_sources);
-    if let Some(chunk) = Arc::get_mut(&mut rendered_chunk) {
-      for module in &mut chunk.modules.values {
-        if let Some(module) = Arc::get_mut(module) {
-          module.drop_sourcemaps();
-        }
-      }
-    }
     // Here file path is generated by chunk file name template, it maybe including path segments.
     // So here need to read it's parent directory as file_dir.
     let file_path = ctx.options.cwd.as_path().join(&ctx.options.out_dir).join(

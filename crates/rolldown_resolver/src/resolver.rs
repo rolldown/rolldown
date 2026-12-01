@@ -1,4 +1,5 @@
 use std::{
+  ffi::OsStr,
   path::{Path, PathBuf},
   sync::Arc,
 };
@@ -7,18 +8,35 @@ use anyhow::Context;
 use arcstr::ArcStr;
 use dashmap::DashMap;
 use oxc_resolver::{
-  ModuleType, PackageJson as OxcPackageJson, PackageType, Resolution, ResolveError,
-  ResolverGeneric, TsConfig as OxcTsConfig,
+  ImportsExportsEntry, ImportsExportsKind, ModuleType, PackageJson as OxcPackageJson, PackageType,
+  Resolution, ResolveError, ResolverGeneric, TsConfig as OxcTsConfig,
 };
 use rolldown_common::{
   ImportKind, ModuleDefFormat, ModuleId, PackageJson, Platform, ResolveOptions, ResolvedId,
   TsConfig,
 };
 use rolldown_fs::{FileSystem, OsFileSystem};
-use rolldown_utils::dashmap::FxDashMap;
+use rolldown_utils::{dashmap::FxDashMap, indexmap::FxIndexMap};
 use sugar_path::SugarPath as _;
 
 use crate::resolver_config::ResolverConfig;
+
+const FAST_EXPORTS_MIN_KEYS: usize = 32;
+
+#[derive(Debug, Clone)]
+enum FastExportsState {
+  Bypass,
+  Table(Arc<FastExportsTable>),
+}
+
+#[derive(Debug)]
+struct FastExportsTable {
+  node_modules_parent: PathBuf,
+  pkg_dir_realpath: PathBuf,
+  rolldown_pkg_json: Arc<PackageJson>,
+  pkg_type: Option<PackageType>,
+  targets: FxIndexMap<Box<str>, Box<str>>,
+}
 
 #[derive(Debug)]
 #[expect(clippy::struct_field_names)]
@@ -35,6 +53,17 @@ pub struct Resolver<Fs: FileSystem = OsFileSystem> {
   // Resolver for `new URL(..., import.meta.url)`
   new_url_resolver: ResolverGeneric<Fs>,
   package_json_cache: FxDashMap<PathBuf, Arc<PackageJson>>,
+  fast_exports_enabled: bool,
+  tsconfig_enabled: bool,
+  check_browser_field: bool,
+  import_conditions: Box<[String]>,
+  require_conditions: Box<[String]>,
+  pkg_exports_tables: FxDashMap<(PathBuf, bool), Option<Arc<FastExportsTable>>>,
+  pkg_exports_by_name: FxDashMap<(Box<str>, bool), Option<Arc<FastExportsTable>>>,
+  dir_pkg_exports: FxDashMap<PathBuf, Vec<(Box<str>, bool, FastExportsState)>>,
+  dir_tsconfig_cache: FxDashMap<PathBuf, Option<Arc<OxcTsConfig>>>,
+  dir_bare_scope: FxDashMap<PathBuf, PathBuf>,
+  bare_resolve_cache: FxDashMap<PathBuf, FxDashMap<Box<str>, [Option<ResolveReturn>; 2]>>,
 }
 
 impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
@@ -46,7 +75,22 @@ impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
     tsconfig: &TsConfig,
     resolve_options: ResolveOptions,
   ) -> Self {
+    let user_extension_alias_empty =
+      resolve_options.extension_alias.as_ref().is_none_or(Vec::is_empty);
     let config = ResolverConfig::build(&cwd, platform, tsconfig, resolve_options);
+    let fast_exports_enabled = user_extension_alias_empty
+      && config.default_options.alias.is_empty()
+      && config.default_options.exports_fields.len() == 1
+      && config.default_options.exports_fields[0].as_slice() == ["exports"]
+      && config.default_options.modules.len() == 1
+      && config.default_options.modules[0] == "node_modules"
+      && !config.default_options.yarn_pnp
+      && config.default_options.symlinks
+      && config.default_options.restrictions.is_empty();
+    let tsconfig_enabled = config.default_options.tsconfig.is_some();
+    let check_browser_field = !config.default_options.alias_fields.is_empty();
+    let import_conditions = config.import_options.condition_names.clone().into_boxed_slice();
+    let require_conditions = config.require_options.condition_names.clone().into_boxed_slice();
 
     let default_resolver =
       ResolverGeneric::new_with_file_system(fs.clone(), config.default_options);
@@ -64,6 +108,17 @@ impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
       css_resolver,
       new_url_resolver,
       package_json_cache: DashMap::default(),
+      fast_exports_enabled,
+      tsconfig_enabled,
+      check_browser_field,
+      import_conditions,
+      require_conditions,
+      pkg_exports_tables: DashMap::default(),
+      pkg_exports_by_name: DashMap::default(),
+      dir_pkg_exports: DashMap::default(),
+      dir_tsconfig_cache: DashMap::default(),
+      dir_bare_scope: DashMap::default(),
+      bare_resolve_cache: DashMap::default(),
     }
   }
 
@@ -74,7 +129,7 @@ impl<Fs: FileSystem + Clone + 'static> Resolver<Fs> {
   }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ResolveReturn {
   pub path: ArcStr,
   pub module_def_format: ModuleDefFormat,
@@ -101,6 +156,21 @@ impl<Fs: FileSystem> Resolver<Fs> {
     // All resolvers share the same cache, so just clear one of them is ok.
     self.default_resolver.clear_cache();
     self.package_json_cache.clear();
+    self.pkg_exports_tables.clear();
+    self.pkg_exports_by_name.clear();
+    self.dir_pkg_exports.clear();
+    self.dir_tsconfig_cache.clear();
+    self.dir_bare_scope.clear();
+    self.bare_resolve_cache.clear();
+  }
+
+  /// Clears directory-scoped bare-specifier memoization tables before a partial scan so
+  /// filesystem additions (`node_modules`, `package.json`, `tsconfig.json`) are observed.
+  pub fn clear_fast_scope_caches(&self) {
+    self.dir_pkg_exports.clear();
+    self.dir_tsconfig_cache.clear();
+    self.dir_bare_scope.clear();
+    self.bare_resolve_cache.clear();
   }
 
   pub fn resolve_tsconfig<T: AsRef<Path>>(
@@ -156,6 +226,42 @@ impl<Fs: FileSystem> Resolver<Fs> {
       ImportKind::AtImport | ImportKind::UrlImport => &self.css_resolver,
     };
 
+    let is_fast_kind = matches!(
+      import_kind,
+      ImportKind::Import | ImportKind::DynamicImport | ImportKind::HotAccept | ImportKind::Require
+    );
+    let is_require = matches!(import_kind, ImportKind::Require);
+    let mut bare_cache_scope: Option<PathBuf> = None;
+    if self.fast_exports_enabled
+      && is_fast_kind
+      && !is_user_defined_entry
+      && is_cacheable_bare_specifier(specifier)
+      && let Some(importer) = importer
+      && importer.is_absolute()
+      && let Some(importer_dir) = importer.parent()
+      && !self.tsconfig_intercepts(importer_dir, importer, specifier)
+    {
+      if let Some(scope_ref) = self.dir_bare_scope.get(importer_dir) {
+        if let Some(hit) = self.lookup_bare_cache(scope_ref.value(), specifier, is_require) {
+          return Ok(hit);
+        }
+        bare_cache_scope = Some(scope_ref.value().clone());
+      } else {
+        let scope = self.bare_resolve_scope_dir(importer_dir);
+        if let Some(hit) = self.lookup_bare_cache(&scope, specifier, is_require) {
+          return Ok(hit);
+        }
+        bare_cache_scope = Some(scope);
+      }
+
+      if let Some(ref scope) = bare_cache_scope
+        && let Some(fast) = self.try_fast_resolve_package_subpath(scope, specifier, is_require)
+      {
+        self.store_bare_cache(scope, specifier, is_require, &fast);
+        return Ok(fast);
+      }
+    }
+
     let mut resolution = if let Some(importer) = importer {
       // check if `is_absolute` to avoid extra `join` overhead
       if importer.is_absolute() {
@@ -185,14 +291,24 @@ impl<Fs: FileSystem> Resolver<Fs> {
         self.try_rollup_compatibility_resolve(selected_resolver, importer, specifier, resolution);
     }
 
+    if let (Some(scope), Ok(info)) = (&bare_cache_scope, &resolution)
+      && let Some((pkg_name, _)) = split_bare_package_subpath(specifier)
+    {
+      self.maybe_populate_fast_exports_for_scope(scope, pkg_name, is_require, info);
+    }
+
     resolution.map(|info| {
       let package_json = info.package_json().map(|p| self.cached_package_json(p));
       let module_def_format = infer_module_def_format(&info);
-      ResolveReturn {
+      let ret = ResolveReturn {
         path: info.full_path().to_str().expect("Should be valid utf8").into(),
         module_def_format,
         package_json,
+      };
+      if let Some(ref scope) = bare_cache_scope {
+        self.store_bare_cache(scope, specifier, is_require, &ret);
       }
+      ret
     })
   }
 
@@ -204,6 +320,305 @@ impl<Fs: FileSystem> Resolver<Fs> {
         .or_insert_with(|| Arc::new(PackageJson::from_oxc_pkg_json(oxc_pkg_json)))
         .value(),
     )
+  }
+
+  fn bare_resolve_scope_dir(&self, dir: &Path) -> PathBuf {
+    if let Some(cached) = self.dir_bare_scope.get(dir) {
+      return cached.value().clone();
+    }
+    let is_boundary = dir == self.cwd
+      || self.fs.exists(&dir.join("package.json"))
+      || self.fs.exists(&dir.join("node_modules"))
+      || (self.tsconfig_enabled
+        && (self.fs.exists(&dir.join("tsconfig.json"))
+          || self.fs.exists(&dir.join("jsconfig.json"))));
+    let scope = if is_boundary {
+      dir.to_path_buf()
+    } else if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+      self.bare_resolve_scope_dir(parent)
+    } else {
+      dir.to_path_buf()
+    };
+    self.dir_bare_scope.insert(dir.to_path_buf(), scope.clone());
+    scope
+  }
+
+  #[inline]
+  fn lookup_bare_cache(
+    &self,
+    scope_dir: &Path,
+    specifier: &str,
+    is_require: bool,
+  ) -> Option<ResolveReturn> {
+    let by_spec = self.bare_resolve_cache.get(scope_dir)?;
+    let slot = by_spec.get(specifier)?;
+    slot.value()[usize::from(is_require)].clone()
+  }
+
+  fn store_bare_cache(
+    &self,
+    scope_dir: &Path,
+    specifier: &str,
+    is_require: bool,
+    ret: &ResolveReturn,
+  ) {
+    if let Some(by_spec) = self.bare_resolve_cache.get(scope_dir) {
+      let mut slot = by_spec.entry(Box::from(specifier)).or_default();
+      slot.value_mut()[usize::from(is_require)] = Some(ret.clone());
+      return;
+    }
+    let by_spec = self.bare_resolve_cache.entry(scope_dir.to_path_buf()).or_default();
+    let mut slot = by_spec.entry(Box::from(specifier)).or_default();
+    slot.value_mut()[usize::from(is_require)] = Some(ret.clone());
+  }
+
+  fn try_fast_resolve_package_subpath(
+    &self,
+    scope_dir: &Path,
+    specifier: &str,
+    is_require: bool,
+  ) -> Option<ResolveReturn> {
+    let (pkg_name, subpath_tail) = split_bare_package_subpath(specifier)?;
+
+    let cached_state = self.dir_pkg_exports.get(scope_dir).and_then(|list| {
+      list
+        .iter()
+        .find(|(name, req, _)| name.as_ref() == pkg_name && *req == is_require)
+        .map(|(_, _, st)| st.clone())
+    });
+
+    let table = match cached_state {
+      Some(FastExportsState::Bypass) => return None,
+      Some(FastExportsState::Table(t)) => t,
+      None => {
+        let known = self
+          .pkg_exports_by_name
+          .get(&(Box::from(pkg_name), is_require))
+          .and_then(|entry| entry.value().clone())?;
+        let state = if self.importer_reaches_node_modules_parent(
+          scope_dir,
+          &known.node_modules_parent,
+          pkg_name,
+        ) {
+          FastExportsState::Table(Arc::clone(&known))
+        } else {
+          FastExportsState::Bypass
+        };
+        self.insert_dir_pkg_state(scope_dir, pkg_name, is_require, state.clone());
+        match state {
+          FastExportsState::Table(t) => t,
+          FastExportsState::Bypass => return None,
+        }
+      }
+    };
+
+    let rel_target = table.targets.get(subpath_tail)?.as_ref();
+    let mut full = table.pkg_dir_realpath.clone();
+    let mut parts = rel_target.split('/').peekable();
+    while let Some(seg) = parts.next() {
+      full.push(seg);
+      let meta = self.fs.symlink_metadata(&full).ok()?;
+      if meta.is_symlink() {
+        return None;
+      }
+      if parts.peek().is_some() {
+        if !meta.is_dir() || self.fs.exists(&full.join("package.json")) {
+          return None;
+        }
+      } else if !meta.is_file() {
+        return None;
+      }
+    }
+
+    let path_str = full.to_str()?;
+    let module_def_format = infer_fast_module_def_format(&full, table.pkg_type);
+    Some(ResolveReturn {
+      path: ArcStr::from(path_str),
+      module_def_format,
+      package_json: Some(Arc::clone(&table.rolldown_pkg_json)),
+    })
+  }
+
+  fn maybe_populate_fast_exports_for_scope(
+    &self,
+    scope_dir: &Path,
+    pkg_name: &str,
+    is_require: bool,
+    info: &Resolution,
+  ) {
+    if self.dir_pkg_exports.get(scope_dir).is_some_and(|list| {
+      list.iter().any(|(name, req, _)| name.as_ref() == pkg_name && *req == is_require)
+    }) {
+      return;
+    }
+    let Some(oxc_pkg) = info.package_json() else {
+      self.insert_dir_pkg_state(scope_dir, pkg_name, is_require, FastExportsState::Bypass);
+      return;
+    };
+    if oxc_pkg.name() != Some(pkg_name) {
+      self.insert_dir_pkg_state(scope_dir, pkg_name, is_require, FastExportsState::Bypass);
+      return;
+    }
+
+    let table_opt = if let Some(existing) =
+      self.pkg_exports_tables.get(&(oxc_pkg.realpath.clone(), is_require))
+    {
+      existing.value().clone()
+    } else {
+      let built = self.build_fast_exports_table(oxc_pkg, pkg_name, is_require);
+      self.pkg_exports_tables.insert((oxc_pkg.realpath.clone(), is_require), built.clone());
+      if let Some(ref tbl) = built {
+        self
+          .pkg_exports_by_name
+          .entry((Box::from(pkg_name), is_require))
+          .or_insert_with(|| Some(Arc::clone(tbl)));
+      } else {
+        self.pkg_exports_by_name.insert((Box::from(pkg_name), is_require), None);
+      }
+      built
+    };
+
+    let state = match table_opt {
+      Some(tbl)
+        if self.importer_reaches_node_modules_parent(
+          scope_dir,
+          &tbl.node_modules_parent,
+          pkg_name,
+        ) =>
+      {
+        FastExportsState::Table(tbl)
+      }
+      _ => FastExportsState::Bypass,
+    };
+    self.insert_dir_pkg_state(scope_dir, pkg_name, is_require, state);
+  }
+
+  fn build_fast_exports_table(
+    &self,
+    oxc_pkg: &OxcPackageJson,
+    pkg_name: &str,
+    is_require: bool,
+  ) -> Option<Arc<FastExportsTable>> {
+    let node_modules_parent = extract_node_modules_parent(oxc_pkg.path(), pkg_name)?.to_path_buf();
+    let pkg_dir_realpath = oxc_pkg.realpath.parent()?.to_path_buf();
+    let exports = oxc_pkg.exports()?;
+    let map = exports.as_map()?;
+    if map.keys().take(FAST_EXPORTS_MIN_KEYS).count() < FAST_EXPORTS_MIN_KEYS {
+      return None;
+    }
+    if self.check_browser_field {
+      let raw = self.fs.read(&oxc_pkg.realpath).ok()?;
+      if raw.windows(b"\"browser\"".len()).any(|w| w == b"\"browser\"") {
+        return None;
+      }
+    }
+    for key in map.keys() {
+      if !key.starts_with('.') || key.contains('*') || key.ends_with('/') {
+        return None;
+      }
+    }
+
+    let conditions: &[String] =
+      if is_require { &self.require_conditions } else { &self.import_conditions };
+    let mut targets = FxIndexMap::default();
+    for (key, entry) in map.iter() {
+      if let Some(sub_key) = key.strip_prefix("./")
+        && !sub_key.is_empty()
+        && let Ok(Some(rel_target)) = eval_simple_export_target(&entry, conditions)
+      {
+        targets.insert(Box::from(sub_key), Box::from(rel_target));
+      }
+    }
+    if targets.is_empty() {
+      return None;
+    }
+
+    Some(Arc::new(FastExportsTable {
+      node_modules_parent,
+      pkg_dir_realpath,
+      rolldown_pkg_json: self.cached_package_json(oxc_pkg),
+      pkg_type: oxc_pkg.r#type(),
+      targets,
+    }))
+  }
+
+  fn insert_dir_pkg_state(
+    &self,
+    importer_dir: &Path,
+    pkg_name: &str,
+    is_require: bool,
+    state: FastExportsState,
+  ) {
+    let mut list = self.dir_pkg_exports.entry(importer_dir.to_path_buf()).or_default();
+    if !list.iter().any(|(name, req, _)| name.as_ref() == pkg_name && *req == is_require) {
+      list.push((Box::from(pkg_name), is_require, state));
+    }
+  }
+
+  fn importer_reaches_node_modules_parent(
+    &self,
+    importer_dir: &Path,
+    node_modules_parent: &Path,
+    pkg_name: &str,
+  ) -> bool {
+    if !importer_dir.starts_with(node_modules_parent) {
+      return false;
+    }
+    let mut cur = Some(importer_dir);
+    while let Some(dir) = cur {
+      let pkg_json_path = dir.join("package.json");
+      if self.fs.exists(&pkg_json_path) {
+        let Ok(pkg) = self.inner_try_get_package_json_or_create(&pkg_json_path) else {
+          return false;
+        };
+        if pkg.name() == Some(pkg_name) {
+          return false;
+        }
+      }
+      if dir == node_modules_parent {
+        return true;
+      }
+      let nm = dir.join("node_modules");
+      if self.fs.exists(&nm) && self.fs.exists(&nm.join(pkg_name)) {
+        return false;
+      }
+      cur = dir.parent();
+    }
+    false
+  }
+
+  fn tsconfig_intercepts(&self, importer_dir: &Path, importer: &Path, specifier: &str) -> bool {
+    if !self.tsconfig_enabled {
+      return false;
+    }
+    let ts_opt = if let Some(cached) = self.dir_tsconfig_cache.get(importer_dir) {
+      cached.value().clone()
+    } else {
+      let Ok(found) = self.default_resolver.find_tsconfig(importer) else {
+        return true;
+      };
+      let is_auto = matches!(
+        self.default_resolver.options().tsconfig,
+        Some(oxc_resolver::TsconfigDiscovery::Auto)
+      );
+      let can_cache_by_dir = is_auto
+        && match &found {
+          None => true,
+          Some(ts) => {
+            ts.references_resolved.is_empty()
+              && ts.path.file_name() == Some(OsStr::new("tsconfig.json"))
+              && importer_dir.starts_with(ts.directory())
+          }
+        };
+      if can_cache_by_dir {
+        self.dir_tsconfig_cache.insert(importer_dir.to_path_buf(), found.clone());
+      }
+      found
+    };
+    let Some(ts) = ts_opt else {
+      return false;
+    };
+    tsconfig_matches_bare(&ts, specifier)
   }
 
   /// Attempts to resolve using Rollup compatibility mode.
@@ -272,4 +687,152 @@ fn infer_module_def_format(info: &Resolution) -> ModuleDefFormat {
     }
   }
   ModuleDefFormat::Unknown
+}
+
+fn infer_fast_module_def_format(path: &Path, pkg_type: Option<PackageType>) -> ModuleDefFormat {
+  let fmt = ModuleDefFormat::from_path(path);
+  if !matches!(fmt, ModuleDefFormat::Unknown) {
+    return fmt;
+  }
+  if path.extension().is_some_and(|ext| matches!(ext.to_str(), Some("js" | "jsx" | "ts" | "tsx")))
+    && let Some(ty) = pkg_type
+  {
+    return match ty {
+      PackageType::CommonJs => ModuleDefFormat::CjsPackageJson,
+      PackageType::Module => ModuleDefFormat::EsmPackageJson,
+    };
+  }
+  ModuleDefFormat::Unknown
+}
+
+fn split_bare_package_subpath(specifier: &str) -> Option<(&str, &str)> {
+  if specifier.is_empty()
+    || specifier.starts_with(['.', '/', '#', '\0'])
+    || specifier.starts_with("node:")
+    || specifier.ends_with('/')
+    || specifier.contains(['?', '#', '*', '\\', '%'])
+  {
+    return None;
+  }
+  if let Some(after_at) = specifier.strip_prefix('@') {
+    let scope_slash = after_at.find('/')? + 1;
+    if scope_slash <= 1 {
+      return None;
+    }
+    let rest = &specifier[scope_slash + 1..];
+    let sub_slash = rest.find('/')?;
+    if sub_slash == 0 {
+      return None;
+    }
+    let pkg_end = scope_slash + 1 + sub_slash;
+    let subpath = &specifier[pkg_end + 1..];
+    (!subpath.is_empty()).then_some((&specifier[..pkg_end], subpath))
+  } else {
+    let sub_slash = specifier.find('/')?;
+    if sub_slash == 0 {
+      return None;
+    }
+    let subpath = &specifier[sub_slash + 1..];
+    (!subpath.is_empty()).then_some((&specifier[..sub_slash], subpath))
+  }
+}
+
+fn extract_node_modules_parent<'a>(pkg_json_path: &'a Path, pkg_name: &str) -> Option<&'a Path> {
+  if pkg_json_path.file_name() != Some(OsStr::new("package.json")) {
+    return None;
+  }
+  let pkg_dir = pkg_json_path.parent()?;
+  let nm_dir = if let Some((scope, name)) = pkg_name.split_once('/') {
+    if pkg_dir.file_name() != Some(OsStr::new(name)) {
+      return None;
+    }
+    let scope_dir = pkg_dir.parent()?;
+    if scope_dir.file_name() != Some(OsStr::new(scope)) {
+      return None;
+    }
+    scope_dir.parent()?
+  } else {
+    if pkg_dir.file_name() != Some(OsStr::new(pkg_name)) {
+      return None;
+    }
+    pkg_dir.parent()?
+  };
+  if nm_dir.file_name() != Some(OsStr::new("node_modules")) {
+    return None;
+  }
+  nm_dir.parent()
+}
+
+fn eval_simple_export_target<'a>(
+  entry: &ImportsExportsEntry<'a>,
+  conditions: &[String],
+) -> Result<Option<&'a str>, ()> {
+  match entry.kind() {
+    ImportsExportsKind::String => {
+      let s = entry.as_string().ok_or(())?;
+      let rel = s.strip_prefix("./").ok_or(())?;
+      if rel.is_empty() || rel.contains(['*', '%', '\\']) {
+        return Err(());
+      }
+      if rel.split('/').any(|seg| {
+        seg.is_empty() || seg == "." || seg == ".." || seg.eq_ignore_ascii_case("node_modules")
+      }) {
+        return Err(());
+      }
+      Ok(Some(rel))
+    }
+    ImportsExportsKind::Array => {
+      let arr = entry.as_array().ok_or(())?;
+      for item in arr.iter() {
+        if let Some(res) = eval_simple_export_target(&item, conditions)? {
+          return Ok(Some(res));
+        }
+      }
+      Ok(None)
+    }
+    ImportsExportsKind::Map => {
+      let map = entry.as_map().ok_or(())?;
+      for (cond, child) in map.iter() {
+        if cond == "default" || conditions.iter().any(|c| c == cond) {
+          if let Some(res) = eval_simple_export_target(&child, conditions)? {
+            return Ok(Some(res));
+          }
+        }
+      }
+      Ok(None)
+    }
+    ImportsExportsKind::Invalid => Err(()),
+  }
+}
+
+#[inline]
+fn is_cacheable_bare_specifier(specifier: &str) -> bool {
+  let Some(&first) = specifier.as_bytes().first() else {
+    return false;
+  };
+  if matches!(first, b'.' | b'/' | b'#' | b'\0' | b'~' | b'\\') {
+    return false;
+  }
+  !specifier.as_bytes().iter().any(|b| matches!(b, b':' | b'?' | b'#' | b'\\'))
+}
+
+fn tsconfig_matches_bare(ts: &OxcTsConfig, specifier: &str) -> bool {
+  if ts.compiler_options.base_url.is_some() || !ts.references_resolved.is_empty() {
+    return true;
+  }
+  if let Some(paths) = &ts.compiler_options.paths {
+    for pattern in paths.keys() {
+      if let Some((prefix, suffix)) = pattern.split_once('*') {
+        if specifier.starts_with(prefix)
+          && specifier.ends_with(suffix)
+          && specifier.len() >= prefix.len() + suffix.len()
+        {
+          return true;
+        }
+      } else if pattern == specifier {
+        return true;
+      }
+    }
+  }
+  false
 }

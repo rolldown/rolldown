@@ -161,6 +161,44 @@ vs main's 1,550 ms, because each small chunk's nested parallel rebase and print 
 every chunk's code, which drops the arenas unassembled but only after the hook. Both projects now
 write the same number of `.map` files as main (Outline 557, n8n 541).
 
+### Routing past filtered `renderChunk` hooks
+
+Any non-builtin `renderChunk` hook used to defer every chunk of the build. Deferral is now decided
+per chunk from the hooks' existing filters (4c8dbce4; design in
+internal-docs/chunk-ast-minify/implementation.md, "Routing by hook filters"): a chunk whose
+unminified render provably fails every such filter is optimized before rendering and skips those
+hooks. Hooks that are correct on minified code opt out of deferral through
+`Plugin::render_chunk_accepts_optimized_code` (builtin asset/copy, the test marker plugin, and
+Vite's native `builtin:vite-reporter`, which registers `renderChunk` in every Vite build that
+logs). No public plugin API changes.
+
+Outline with Vite 8.4.0 registers three JS hooks: `vite:asset` (no filter), `vite:css-post` (no
+filter; it emits CSS per chunk from `chunk.modules`, so it cannot take a code filter), and
+`vite:build-import-analysis` (already filtered on `__VITE_IS_MODERN__`). Forcing only the
+`vite:asset` filter routes nothing, because `vite:css-post` still defers every chunk. To measure
+the effect, a local build that is not committed **emulates** `vite:css-post` as if it were
+filtered on "`__VITE_CSS_URL__` in code, or a CSS module in the chunk". With that emulation, 557
+of 559 chunks take the no-hook path. Interleaved, paired by round, median [quartiles] of the
+per-round ratio vs main 5f600cba, `real-world` harness with `wait4` RSS (GNU time was not
+installable) and render = `renderStart`→`generateBundle` inside the build:
+
+| run, rounds | binding                       | render                | wall               | max RSS | CPU   |
+| ----------- | ----------------------------- | --------------------- | ------------------ | ------- | ----- |
+| F4, 15      | b6ce4781                      | +16.2% [+7.4, +20.2]  | +4.0% [+1.6, +7.1] | +6.1%   | +5.0% |
+| F4, 15      | 4c8dbce4, `vite:asset` filter | +15.6% [+10.9, +24.0] | +5.1% [+0.2, +7.7] | +5.1%   | +6.2% |
+| F4, 15      | 4c8dbce4 + css-post emulated  | +1.9% [−0.5, +7.3]    | +1.1% [−2.7, +5.7] | −3.2%   | −2.0% |
+| F5, 20      | 4c8dbce4 + css-post emulated  | −1.0% [−6.4, +8.0]    | −1.4% [−6.2, +2.3] | −2.8%   | −3.3% |
+
+Output of every row is identical to main (626 files; only `webpack-stats.json` timestamps
+differ) and the emulated build's maps check clean. The render phase is ~0.9 s of a ~4.5 s build
+(the rest is Vite's transform), and Outline's 559 small chunks were already minified in parallel
+on main, so routing removes the deferred path's memory and render overhead but gains no wall time
+there; the single-chunk wins above are unchanged.
+
+Without filters nothing changes: `cachegrind` instruction counts (one build, 4c8dbce4 vs b6ce4781)
+are within −0.024…+0.056% on rome and the 16-chunk build, dce/full × no hook / no-op / replacing
+hook, and no snapshot changes. The precheck only runs when every code-dependent hook has a filter.
+
 ## 1. Design: codegen and sourcemaps
 
 **Chosen: "DCE on the assembled AST, then print each module with its own context".** Barrier

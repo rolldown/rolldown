@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Interleaved main vs rebased-PoC benchmark with the `minify_prof` driver.
+
+Each process runs ITERS builds in-process; per-build numbers are process totals / ITERS.
+Rounds alternate the binary order. Results append to OUT_DIR/results.jsonl as they arrive.
+
+Usage (from the repository root, after `just setup-bench` and
+`node scripts/misc/setup-benchmark-input/chunk-hook-workload.mjs --out tmp/bench/chunk-hook`):
+  MAIN_BIN=/path/minify_prof_main POC_BIN=/path/minify_prof_poc python3 scripts/misc/chunk-ast-bench/bench.py [config-substring ...]
+Build each binary with `cargo build --profile profile -p bench --example minify_prof` in its tree.
+The main tree needs this branch's crates/bench changes (example + create_bench_context_with_plugins)
+and a `tmp` symlink to this repository's `tmp`, because bench inputs resolve from the build tree.
+"""
+import json, os, re, subprocess, sys, statistics, time, pathlib
+
+S = pathlib.Path(os.environ.get("OUT_DIR", "tmp/chunk-ast-bench")).resolve()
+S.mkdir(parents=True, exist_ok=True)
+BIN = {"main": pathlib.Path(os.environ["MAIN_BIN"]), "poc": pathlib.Path(os.environ["POC_BIN"])}
+CWD = os.getcwd()
+OUT = S / "results.jsonl"
+ROUNDS = int(os.environ.get("ROUNDS", "5"))
+ITERS = int(os.environ.get("ITERS", "5"))
+
+three_entries = ",".join(
+    f"./copy{i}/Three.js" for i in range(1, 11)
+)
+hook_entries = ",".join(
+    f"./entry-{i}.js" for i in range(8)
+)
+
+CONFIGS_HOOK = [
+    ("hook/three10x/dce/map/replaced", "three10x", "dce", {"DEFER": "replaced"}),
+    ("hook/three10x/full/map/replaced", "three10x", "full", {"DEFER": "replaced"}),
+    ("hook/three10x/dce/map/unchanged", "three10x", "dce", {"DEFER": "unchanged"}),
+    ("hook/three10x/dce/map/intro-addon", "three10x", "dce", {"DEFER": "addon"}),
+    ("hook/rome/dce/map/replaced", "rome", "dce", {"DEFER": "replaced"}),
+    ("hook/antd/dce/map/replaced", "tmp/bench/antd:antd.js", "dce", {"DEFER": "replaced"}),
+    ("hook/antd/full/map/replaced", "tmp/bench/antd:antd.js", "full", {"DEFER": "replaced"}),
+    ("hook/chunk-hook-16/dce/map/replaced", "tmp/bench/chunk-hook:entry-0.js", "dce", {"BENCH_ENTRIES": ",".join(f"./entry-{i}.js" for i in range(8)), "DEFER": "replaced"}),
+]
+CONFIGS = CONFIGS_HOOK + [
+    # name, bench arg, minify, env
+    ("three10x/dce/map", "three10x", "dce", {}),
+    ("three10x/dce/nomap", "three10x", "dce", {"NO_MAP": "1"}),
+    ("three10x/full/map", "three10x", "full", {}),
+    ("three10x/off/map", "three10x", "off", {}),
+    ("three10x/dce/map/renderChunk-noop", "three10x", "dce", {"DEFER": "unchanged"}),
+    ("three10x-10entries/dce/map", "three10x", "dce", {"BENCH_ENTRIES": three_entries}),
+    ("three10x-10entries/full/map", "three10x", "full", {"BENCH_ENTRIES": three_entries}),
+    ("rome/dce/map", "rome", "dce", {}),
+    ("rome/full/map", "rome", "full", {}),
+    ("antd/dce/map", "tmp/bench/antd:antd.js", "dce", {}),
+    ("antd/full/map", "tmp/bench/antd:antd.js", "full", {}),
+    ("chunk-hook-16/dce/map", "tmp/bench/chunk-hook:entry-0.js", "dce", {"BENCH_ENTRIES": hook_entries}),
+    ("chunk-hook-16/full/map", "tmp/bench/chunk-hook:entry-0.js", "full", {"BENCH_ENTRIES": hook_entries}),
+]
+
+LINE = re.compile(r"wall=([\d.]+)ms proc_cpu=([\d.]+)ms max_rss=([\d.]+)MiB")
+
+
+def run(binary, bench, minify, env, out_dir=None):
+    args = [str(BIN[binary]), bench, str(ITERS), minify] + ([out_dir] if out_dir else [])
+    e = dict(os.environ, **env)
+    e.pop("RUST_BACKTRACE", None)
+    p = subprocess.run(args, cwd=CWD, env=e, capture_output=True, text=True)
+    m = LINE.search(p.stdout)
+    if not m:
+        raise SystemExit(f"{binary} {bench} {minify} {env.keys()} failed:\n{p.stdout}\n{p.stderr[-3000:]}")
+    wall, cpu, rss = map(float, m.groups())
+    return wall / ITERS, cpu / ITERS, rss
+
+
+def output_size(directory):
+    total = 0
+    for path in pathlib.Path(directory).rglob("*"):
+        if path.is_file() and not path.name.endswith(".map"):
+            total += path.stat().st_size
+    return total
+
+
+only = sys.argv[1:]
+for name, bench, minify, env in CONFIGS:
+    if only and not any(o in name for o in only):
+        continue
+    sizes = {}
+    for binary in BIN:
+        out_dir = str(S / "out" / name.replace("/", "_") / binary)
+        subprocess.run(["rm", "-rf", out_dir])
+        # Warm-up run that also writes the output once.
+        run(binary, bench, minify, env, out_dir)
+        sizes[binary] = output_size(out_dir)
+    samples = {b: [] for b in BIN}
+    for r in range(ROUNDS):
+        order = list(BIN) if r % 2 == 0 else list(reversed(list(BIN)))
+        for binary in order:
+            samples[binary].append(run(binary, bench, minify, env))
+    rec = {"config": name, "rounds": ROUNDS, "iters": ITERS, "sizes": sizes}
+    for binary, values in samples.items():
+        rec[binary] = {
+            "wall_ms": statistics.median(v[0] for v in values),
+            "wall_min": min(v[0] for v in values),
+            "wall_max": max(v[0] for v in values),
+            "cpu_ms": statistics.median(v[1] for v in values),
+            "rss_mib": statistics.median(v[2] for v in values),
+        }
+    with OUT.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+    m, p = rec["main"], rec["poc"]
+    print(
+        f"{name:40s} wall {m['wall_ms']:8.1f} -> {p['wall_ms']:8.1f} ({(p['wall_ms']/m['wall_ms']-1)*100:+6.1f}%)"
+        f"  cpu {m['cpu_ms']:8.1f} -> {p['cpu_ms']:8.1f} ({(p['cpu_ms']/m['cpu_ms']-1)*100:+6.1f}%)"
+        f"  rss {m['rss_mib']:7.1f} -> {p['rss_mib']:7.1f}  size {sizes['main']} -> {sizes['poc']}",
+        flush=True,
+    )

@@ -38,7 +38,18 @@ CONFIGS_HOOK = [
     ("hook/antd/full/map/replaced", "tmp/bench/antd:antd.js", "full", {"DEFER": "replaced"}),
     ("hook/chunk-hook-16/dce/map/replaced", "tmp/bench/chunk-hook:entry-0.js", "dce", {"BENCH_ENTRIES": ",".join(f"./entry-{i}.js" for i in range(8)), "DEFER": "replaced"}),
 ]
-CONFIGS = CONFIGS_HOOK + [
+# A renderChunk hook served one at a time by a busy "main thread" (HOOK_MS each), emulating a
+# JavaScript plugin. Main overlaps each chunk's minification with the later chunks' hooks.
+CONFIGS_SERIAL = [
+    (f"serial/{label}/{minify}/map/{defer}", bench, minify, dict(env, DEFER=defer))
+    for label, bench, env in [
+        ("chunk-hook-16", "tmp/bench/chunk-hook:entry-0.js", {"BENCH_ENTRIES": hook_entries}),
+        ("three10x-10entries", "three10x", {"BENCH_ENTRIES": three_entries}),
+    ]
+    for minify in ["dce", "full"]
+    for defer in ["serial", "serial-replaced"]
+]
+CONFIGS = CONFIGS_SERIAL + CONFIGS_HOOK + [
     # name, bench arg, minify, env
     ("three10x/dce/map", "three10x", "dce", {}),
     ("three10x/dce/nomap", "three10x", "dce", {"NO_MAP": "1"}),

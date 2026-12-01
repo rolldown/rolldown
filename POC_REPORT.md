@@ -62,10 +62,34 @@ retained comments and module-separator blank lines.
 
 Read: the single-chunk wins come from removing the serial reparse of the joined chunk, so wall
 drops more than CPU. With many chunks main already minifies chunks in parallel, and the gain is
-small (10-entry full: within noise). The rebased branch does not keep main's overlap of
-minification with `renderChunk` hooks (#11703); deferred chunks still optimize after all hooks.
-Chunks that use glue only the text renderers build (`import defer` groups, hoisted `keepNames`,
+small (10-entry full: within noise). Chunks that use glue only the text renderers build (`import defer` groups, hoisted `keepNames`,
 `createRequire` factory, lazy host init, async consumer layers) take the final-text route.
+
+### Overlap of minification with `renderChunk` hooks
+
+Each deferred or final-text chunk now starts minifying as soon as its own `renderChunk` hooks
+return, as main does since #11703 (design: internal-docs/chunk-ast-minify/implementation.md,
+"Render hooks"). `DEFER=serial` / `serial-replaced` in `minify_prof` emulate a JavaScript plugin:
+one thread serves every hook call in turn, busy-waiting 5 ms, and the hook returns `None` or
+replaced code. Interleaved rounds of in-process builds on the same 4 vCPU VM, per-build median
+wall in ms with the range over rounds. `base` is the branch before this change (0d11ac0eaf);
+`main` is 5f600cba2 with the same bench driver.
+
+| workload (dce unless noted)            | rounds × builds | main          | base          | branch        |
+| -------------------------------------- | --------------- | ------------- | ------------- | ------------- |
+| 16-chunk, serial                       | 5 × 3           | 198 (184–269) | 220 (214–238) | 200 (193–211) |
+| 16-chunk full, serial-replaced         | 5 × 3           | 210 (198–226) | 265 (246–292) | 198 (178–263) |
+| three.js ×10, 10 entries, serial       | 9 × 5           | 609 (499–693) | 677 (565–854) | 613 (549–760) |
+| three.js ×10, 10 entries, serial-repl. | 5 × 3           | 635 (597–683) | 734 (640–860) | 639 (612–809) |
+| three.js ×10, 10 entries, no-op hook   | 9 × 5           | 626 (531–774) | 576 (541–667) | 621 (530–804) |
+
+The serial-hook cases move from base to main's level; differences between main and the branch are
+inside the ranges. Without a slow hook the change is neutral: `cachegrind` instruction counts
+(one build, branch vs base) stay within ±0.03% on all 16-chunk cases (dce/full × no hook,
+no-op hook, replaced) and are 0.47–0.61% lower on rome except full with a no-op hook (+0.02%);
+idle rayon workers' spin loops are counted, so sub-percent differences are partly scheduling.
+Output is byte-identical to base for ESM, IIFE and UMD with no hook, no-op, replacing and addon
+inputs, and the serial scenarios match their non-serial counterparts.
 
 ## 1. Design: codegen and sourcemaps
 

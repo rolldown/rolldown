@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+  collections::BTreeMap,
+  sync::{Arc, Mutex, OnceLock, PoisonError},
+};
 
 use oxc::{
   codegen::{self, CodegenOptions, CommentOptions},
@@ -6,28 +9,68 @@ use oxc::{
 };
 use oxc_allocator::AllocatorPool;
 use rolldown_common::{
-  ChunkIdx, InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output,
+  ChunkIdx, InstantiatedChunk, MinifyOptions, ModuleTable, NormalizedBundlerOptions, Output,
+  RollupRenderedChunk,
 };
 use rolldown_ecmascript::EcmaCompiler;
 use rolldown_error::{BuildDiagnostic, BuildResult, InvalidOptionType};
-use rolldown_sourcemap::collapse_sourcemaps;
-use rolldown_utils::rayon::{IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
-use rustc_hash::FxHashSet;
+use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::type_alias::IndexInstantiatedChunks;
+use crate::{
+  type_alias::IndexInstantiatedChunks,
+  types::generator::GenerateContext,
+  utils::render_chunks::{AfterRenderChunk, chain_render_chunk_sourcemaps},
+};
 
-use super::GenerateStage;
+use super::{
+  GenerateStage,
+  chunk_ast_dce::{FinalTextSource, PendingChunk},
+};
 
-impl GenerateStage<'_> {
-  #[tracing::instrument(level = "debug", skip_all)]
-  pub(super) fn minify_chunks(
-    options: &NormalizedBundlerOptions,
-    chunks: &mut IndexInstantiatedChunks,
-    ast_dce_chunks: &FxHashSet<ChunkIdx>,
-    ast_property_cache: Option<oxc::minifier::ManglePropertyCache>,
-    deferred: super::chunk_ast_dce::DeferredChunks,
-    module_table: &rolldown_common::ModuleTable,
-  ) -> BuildResult<Option<BTreeMap<String, Option<String>>>> {
+/// Minifies each chunk that was not optimized before the render hooks, as soon as its own
+/// `renderChunk` hooks return (`render_chunks`): a retained AST is assembled and optimized, and
+/// actual hook or addon text enters the optimizer through `optimize_final_text`.
+/// See internal-docs/chunk-ast-minify/implementation.md ("Render hooks").
+pub(super) struct ChunkMinifier<'a, C> {
+  options: &'a NormalizedBundlerOptions,
+  module_table: &'a ModuleTable,
+  compress: bool,
+  minify_options: &'a OxcMinifierOptions,
+  remove_whitespace: bool,
+  ascii_only: bool,
+  /// Chunks optimized on their AST before rendering.
+  optimized: FxHashSet<ChunkIdx>,
+  /// Chunks whose rendered text enters the optimizer (addons, or glue the AST path does not build).
+  rendered_text: FxHashSet<ChunkIdx>,
+  /// Retained ASTs, each taken by its chunk's job. Owners are `Send`, not `Sync`; no AST is shared
+  /// across jobs.
+  pending: FxHashMap<ChunkIdx, Mutex<Option<PendingChunk>>>,
+  /// Rebuilds the chunk's generate context for post-hook assembly.
+  make_ctx: C,
+  property_mangle_cache: OnceLock<oxc::minifier::ManglePropertyCache>,
+  /// Final module metadata of retained ASTs, published after `augmentChunkHash`, which receives
+  /// the preliminary snapshots.
+  final_metadata: Mutex<Vec<(ChunkIdx, Arc<RollupRenderedChunk>)>>,
+  allocator_pool: AllocatorPool,
+}
+
+impl<'a, C> ChunkMinifier<'a, C>
+where
+  C: Fn(ChunkIdx) -> GenerateContext<'a> + Sync,
+{
+  /// `None` when minification is disabled. Fails when properties are mangled across chunks.
+  #[expect(clippy::too_many_arguments)]
+  pub(super) fn new(
+    options: &'a NormalizedBundlerOptions,
+    module_table: &'a ModuleTable,
+    chunks: &IndexInstantiatedChunks,
+    optimized: FxHashSet<ChunkIdx>,
+    property_cache: Option<oxc::minifier::ManglePropertyCache>,
+    pending: FxHashMap<ChunkIdx, PendingChunk>,
+    rendered_text: FxHashSet<ChunkIdx>,
+    make_ctx: C,
+  ) -> BuildResult<Option<Self>> {
     let Some((compress, minify_options, remove_whitespace, ascii_only)) =
       chunk_minify_options(&options.minify)
     else {
@@ -42,28 +85,37 @@ impl GenerateStage<'_> {
       );
     }
     let property_mangle_cache = OnceLock::new();
-    if let Some(cache) = ast_property_cache {
+    if let Some(cache) = property_cache {
       property_mangle_cache.set(cache).expect("only one property-mangled chunk is permitted");
     }
-    let super::chunk_ast_dce::DeferredChunks { mut pending, final_text } = deferred;
-    // Move each retained owner together with its exclusive output borrow to a worker. Owners are
-    // Send, not Sync; no AST is shared across jobs. See internal-docs/chunk-ast-minify/implementation.md.
-    let pending_count = pending.len();
-    // Match the worker pool. Round-robin assignment spreads entry
-    // chunks across lanes instead of grouping them all ahead of cheap shared chunks in one job.
-    let pending_lanes = rayon::current_num_threads().min(pending_count);
-    let mut pending_chunks: Vec<Vec<_>> = (0..pending_lanes)
-      .map(|_| Vec::with_capacity(pending_count.div_ceil(pending_lanes)))
-      .collect();
-    for (index, job) in chunks
-      .iter_mut()
-      .filter_map(|chunk| pending.remove(&chunk.originate_from).map(|owner| (chunk, owner)))
-      .take(pending_count)
-      .enumerate()
+    Ok(Some(Self {
+      options,
+      module_table,
+      compress,
+      minify_options,
+      remove_whitespace,
+      ascii_only,
+      optimized,
+      rendered_text,
+      pending: pending.into_iter().map(|(idx, owner)| (idx, Mutex::new(Some(owner)))).collect(),
+      make_ctx,
+      property_mangle_cache,
+      final_metadata: Mutex::new(vec![]),
+      allocator_pool: AllocatorPool::new(rayon::current_num_threads()),
+    }))
+  }
+
+  /// Checks that every minifiable chunk had an admitted input, publishes the final metadata of
+  /// retained ASTs and returns the property mangle cache. Runs after `augmentChunkHash`.
+  pub(super) fn finish(
+    self,
+    chunks: &mut IndexInstantiatedChunks,
+  ) -> BuildResult<Option<BTreeMap<String, Option<String>>>> {
+    if let Some((idx, _)) = self
+      .pending
+      .iter()
+      .find(|(_, slot)| slot.lock().unwrap_or_else(PoisonError::into_inner).is_some())
     {
-      pending_chunks[index % pending_lanes].push(job);
-    }
-    if let Some(idx) = pending.keys().next() {
       return Err(
         BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
           "missing pending output for chunk {}",
@@ -72,148 +124,37 @@ impl GenerateStage<'_> {
         .into(),
       );
     }
-    if pending_count != 0 {
-      pending_chunks.into_par_iter().for_each(|jobs| {
-        for (chunk, pending) in jobs {
-          let optimized = pending.optimize(
-            options,
-            module_table,
-            chunk.preliminary_filename.as_str(),
-            minify_options,
-          );
-          chunk.content = optimized.code.into();
-          chunk.map = optimized.map;
-          {
-            let meta = &mut chunk.ecma_meta;
-            let rendered = &meta.rendered_chunk;
-            let mut modules = rendered.modules.clone();
-            let module_indices: rustc_hash::FxHashMap<_, _> =
-              modules.keys.iter().enumerate().map(|(index, id)| (id, index)).collect();
-            for (module_idx, sources) in optimized.modules {
-              let id = &module_table[module_idx].as_normal().expect("normal metadata donor").id;
-              if let Some(&index) = module_indices.get(id) {
-                let previous = &modules.values[index];
-                modules.values[index] = std::sync::Arc::new(rolldown_common::RenderedModule::new(
-                  sources,
-                  previous.rendered_exports.clone(),
-                  previous.exec_order,
-                ));
-              }
-            }
-            // Hook arguments are immutable Arc snapshots. Publish a new final metadata object.
-            meta.rendered_chunk = std::sync::Arc::new(rolldown_common::RollupRenderedChunk {
-              originate_from: rendered.originate_from,
-              name: rendered.name.clone(),
-              is_entry: rendered.is_entry,
-              is_dynamic_entry: rendered.is_dynamic_entry,
-              facade_module_id: rendered.facade_module_id.clone(),
-              module_ids: rendered.module_ids.clone(),
-              exports: rendered.exports.clone(),
-              filename: rendered.filename.clone(),
-              modules,
-              imports: rendered.imports.clone(),
-              dynamic_imports: rendered.dynamic_imports.clone(),
-            });
-          }
-          if let Some(cache) = optimized.property_cache {
-            property_mangle_cache.set(cache).expect("one property-mangled chunk");
-          }
-        }
-      });
+    for chunk in chunks.iter() {
+      if !is_minifiable_ecma_chunk(chunk) || self.wants(chunk) {
+        continue;
+      }
+      if !self.optimized.contains(&chunk.originate_from) {
+        return Err(
+          BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
+            "chunk AST pipeline has no admitted input for {:?}",
+            chunk.preliminary_filename
+          ))
+          .into(),
+        );
+      }
+      #[cfg(feature = "testing")]
+      super::chunk_ast_dce::record_coverage(
+        self.options,
+        "late_minify",
+        "skipped_ast",
+        Some(chunk.preliminary_filename.as_str()),
+      );
     }
-    let allocator_pool = AllocatorPool::new(rayon::current_num_threads());
-    let source_type = options.format.source_type().with_jsx(true);
-
-    chunks.par_iter_mut().try_for_each(|chunk| -> BuildResult<()> {
-      if !is_minifiable_ecma_chunk(chunk) {
-        return Ok(());
-      }
-      match final_text.get(&chunk.originate_from) {
-        Some(source) => {
-          #[cfg(not(feature = "testing"))]
-          let _ = source;
-          #[cfg(feature = "testing")]
-          super::chunk_ast_dce::record_coverage(
-            options,
-            "late_minify",
-            source.coverage_reason(),
-            Some(chunk.preliminary_filename.as_str()),
-          );
-        }
-        None if ast_dce_chunks.contains(&chunk.originate_from) => {
-          #[cfg(feature = "testing")]
-          super::chunk_ast_dce::record_coverage(
-            options,
-            "late_minify",
-            "skipped_ast",
-            Some(chunk.preliminary_filename.as_str()),
-          );
-          return Ok(());
-        }
-        None => {
-          return Err(
-            BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
-              "chunk AST pipeline has no admitted input for {:?}",
-              chunk.preliminary_filename
-            ))
-            .into(),
-          );
+    let final_metadata = self.final_metadata.into_inner().unwrap_or_else(PoisonError::into_inner);
+    if !final_metadata.is_empty() {
+      let mut final_metadata: FxHashMap<_, _> = final_metadata.into_iter().collect();
+      for chunk in chunks.iter_mut() {
+        if let Some(rendered) = final_metadata.remove(&chunk.originate_from) {
+          chunk.ecma_meta.rendered_chunk = rendered;
         }
       }
-      let codegen_options = CodegenOptions {
-        minify: remove_whitespace,
-        ascii_only: options.charset.is_ascii() || ascii_only,
-        comments: CommentOptions {
-          normal: !remove_whitespace,
-          jsdoc: options.comments.jsdoc && !remove_whitespace,
-          annotation: options.comments.annotation,
-          legal: if options.comments.legal || !remove_whitespace {
-            codegen::LegalComment::Inline
-          } else {
-            codegen::LegalComment::None
-          },
-        },
-        ..CodegenOptions::default()
-      };
-
-      let allocator_guard = allocator_pool.get();
-      // The minify map borrows the pre-minify `chunk.content` (as `sourcesContent`,
-      // which the collapse discards), so collapse before swapping in the minified
-      // content instead of paying an `into_owned` copy of the whole chunk text.
-      let (minified_content, collapsed_map) = {
-        // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
-        let (minified_content, new_map, chunk_property_mangle_cache) = optimize_final_text(
-          &allocator_guard,
-          chunk.content.try_as_inner_str()?,
-          source_type,
-          chunk.map.is_some(),
-          chunk.preliminary_filename.as_str(),
-          compress,
-          minify_options.clone(),
-          codegen_options,
-        )?;
-        if let Some(cache) = chunk_property_mangle_cache {
-          property_mangle_cache
-            .set(cache)
-            .expect("property mangling is limited to one JavaScript chunk");
-        }
-        let collapsed_map = match (&chunk.map, &new_map) {
-          (Some(origin_map), Some(new_map)) => Some(collapse_sourcemaps(&[origin_map, new_map])),
-          _ => {
-            // TODO: Map is dirty. Should we reset the `chunk.map` to `None`?
-            None
-          }
-        };
-        (minified_content, collapsed_map)
-      };
-      chunk.content = minified_content.into();
-      if let Some(map) = collapsed_map {
-        chunk.map = Some(map);
-      }
-      Ok(())
-    })?;
-
-    Ok(property_mangle_cache.into_inner().map(|cache| {
+    }
+    Ok(self.property_mangle_cache.into_inner().map(|cache| {
       cache
         .into_iter()
         .map(|(original, target)| {
@@ -223,6 +164,172 @@ impl GenerateStage<'_> {
     }))
   }
 
+  /// Assembles (flat chunks) and optimizes a retained AST whose render hooks kept the code.
+  fn optimize_retained(
+    &self,
+    chunk: &mut InstantiatedChunk,
+    mut owner: PendingChunk,
+  ) -> BuildResult<()> {
+    owner.assemble(&(self.make_ctx)(chunk.originate_from))?;
+    let optimized = owner.optimize(
+      self.options,
+      self.module_table,
+      chunk.preliminary_filename.as_str(),
+      self.minify_options,
+    );
+    chunk.content = optimized.code.into();
+    chunk.map = optimized.map;
+    let rendered = &chunk.ecma_meta.rendered_chunk;
+    let mut modules = rendered.modules.clone();
+    let module_indices: FxHashMap<_, _> =
+      modules.keys.iter().enumerate().map(|(index, id)| (id, index)).collect();
+    for (module_idx, sources) in optimized.modules {
+      let id = &self.module_table[module_idx].as_normal().expect("normal metadata donor").id;
+      if let Some(&index) = module_indices.get(id) {
+        let previous = &modules.values[index];
+        modules.values[index] = Arc::new(rolldown_common::RenderedModule::new(
+          sources,
+          previous.rendered_exports.clone(),
+          previous.exec_order,
+        ));
+      }
+    }
+    // Hook arguments are immutable Arc snapshots. Publish a new final metadata object.
+    let final_metadata = Arc::new(RollupRenderedChunk {
+      originate_from: rendered.originate_from,
+      name: rendered.name.clone(),
+      is_entry: rendered.is_entry,
+      is_dynamic_entry: rendered.is_dynamic_entry,
+      facade_module_id: rendered.facade_module_id.clone(),
+      module_ids: rendered.module_ids.clone(),
+      exports: rendered.exports.clone(),
+      filename: rendered.filename.clone(),
+      modules,
+      imports: rendered.imports.clone(),
+      dynamic_imports: rendered.dynamic_imports.clone(),
+    });
+    self
+      .final_metadata
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .push((chunk.originate_from, final_metadata));
+    if let Some(cache) = optimized.property_cache {
+      self.property_mangle_cache.set(cache).expect("one property-mangled chunk");
+    }
+    Ok(())
+  }
+
+  /// Parses actual hook or addon text into the shared optimizer.
+  fn optimize_text(
+    &self,
+    chunk: &mut InstantiatedChunk,
+    source: FinalTextSource,
+  ) -> BuildResult<()> {
+    #[cfg(not(feature = "testing"))]
+    let _ = source;
+    #[cfg(feature = "testing")]
+    super::chunk_ast_dce::record_coverage(
+      self.options,
+      "late_minify",
+      source.coverage_reason(),
+      Some(chunk.preliminary_filename.as_str()),
+    );
+    let options = self.options;
+    let remove_whitespace = self.remove_whitespace;
+    let codegen_options = CodegenOptions {
+      minify: remove_whitespace,
+      ascii_only: options.charset.is_ascii() || self.ascii_only,
+      comments: CommentOptions {
+        normal: !remove_whitespace,
+        jsdoc: options.comments.jsdoc && !remove_whitespace,
+        annotation: options.comments.annotation,
+        legal: if options.comments.legal || !remove_whitespace {
+          codegen::LegalComment::Inline
+        } else {
+          codegen::LegalComment::None
+        },
+      },
+      ..CodegenOptions::default()
+    };
+
+    let allocator_guard = self.allocator_pool.get();
+    // The minify map borrows the pre-minify `chunk.content` (as `sourcesContent`,
+    // which the collapse discards), so collapse before swapping in the minified
+    // content instead of paying an `into_owned` copy of the whole chunk text.
+    let (minified_content, collapsed_map) = {
+      // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
+      let (minified_content, new_map, chunk_property_mangle_cache) = optimize_final_text(
+        &allocator_guard,
+        chunk.content.try_as_inner_str()?,
+        options.format.source_type().with_jsx(true),
+        chunk.map.is_some(),
+        chunk.preliminary_filename.as_str(),
+        self.compress,
+        self.minify_options.clone(),
+        codegen_options,
+      )?;
+      if let Some(cache) = chunk_property_mangle_cache {
+        self
+          .property_mangle_cache
+          .set(cache)
+          .expect("property mangling is limited to one JavaScript chunk");
+      }
+      let collapsed_map = match (&chunk.map, &new_map) {
+        (Some(origin_map), Some(new_map)) => Some(collapse_sourcemaps(&[origin_map, new_map])),
+        _ => {
+          // TODO: Map is dirty. Should we reset the `chunk.map` to `None`?
+          None
+        }
+      };
+      (minified_content, collapsed_map)
+    };
+    chunk.content = minified_content.into();
+    if let Some(map) = collapsed_map {
+      chunk.map = Some(map);
+    }
+    Ok(())
+  }
+}
+
+impl<'a, C> AfterRenderChunk for ChunkMinifier<'a, C>
+where
+  C: Fn(ChunkIdx) -> GenerateContext<'a> + Sync,
+{
+  /// Chunks optimized before the render hooks have nothing left to do.
+  fn wants(&self, chunk: &InstantiatedChunk) -> bool {
+    is_minifiable_ecma_chunk(chunk)
+      && (self.pending.contains_key(&chunk.originate_from)
+        || self.rendered_text.contains(&chunk.originate_from))
+  }
+
+  fn run(
+    &self,
+    chunk: &mut InstantiatedChunk,
+    sourcemaps: Vec<SourceMap>,
+    replaced: bool,
+  ) -> BuildResult<()> {
+    let owner = self
+      .pending
+      .get(&chunk.originate_from)
+      .and_then(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take());
+    let source = match owner {
+      // The retained AST replaces the code and map, so the hooks' (absent) maps are not chained.
+      Some(owner) if !replaced => return self.optimize_retained(chunk, owner),
+      // A chunk whose code a hook replaced drops its retained ASTs unassembled, before parsing.
+      Some(owner) => {
+        drop(owner);
+        FinalTextSource::Hook
+      }
+      None => FinalTextSource::Addon,
+    };
+    if let Some(map) = chain_render_chunk_sourcemaps(chunk.map.as_ref(), &sourcemaps) {
+      chunk.map = Some(map);
+    }
+    self.optimize_text(chunk, source)
+  }
+}
+
+impl GenerateStage<'_> {
   /// Checks the final output after `generateBundle`.
   ///
   /// Plugins can emit prebuilt chunks after `minify_chunks`, so the early check alone is not
@@ -376,16 +483,20 @@ mod tests {
     let MinifyOptions::Enabled(ref mut minify) = options.minify else { unreachable!() };
     minify.options.mangle_properties =
       Some(oxc::minifier::ManglePropertiesOptions::from_pattern("^private_").unwrap());
-    let mut chunks = [chunk(0, "first.js"), chunk(1, "second.js")].into_iter().collect();
-    let error = GenerateStage::minify_chunks(
+    let chunks = [chunk(0, "first.js"), chunk(1, "second.js")].into_iter().collect();
+    let module_table = rolldown_common::ModuleTable::default();
+    let Err(error) = ChunkMinifier::new(
       &options,
-      &mut chunks,
-      &FxHashSet::default(),
+      &module_table,
+      &chunks,
+      FxHashSet::default(),
       None,
-      super::super::chunk_ast_dce::DeferredChunks::default(),
-      &rolldown_common::ModuleTable::default(),
-    )
-    .unwrap_err();
+      FxHashMap::default(),
+      FxHashSet::default(),
+      |_| -> GenerateContext<'_> { unreachable!("no chunk is assembled") },
+    ) else {
+      panic!("properties are mangled across two chunks");
+    };
     assert!(error.to_string().contains("property mangling is currently supported only"));
   }
 

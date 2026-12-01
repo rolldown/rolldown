@@ -12,7 +12,7 @@ use rolldown_error::{BuildResult, Diagnostics};
 use rolldown_utils::{
   index_vec_ext::IndexVecExt as _,
   indexmap::FxIndexMap,
-  rayon::{IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator},
+  rayon::{IntoParallelIterator, ParallelIterator},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -29,10 +29,7 @@ use crate::{
   },
 };
 
-use super::{
-  CarriedRender, GenerateStage,
-  chunk_ast_dce::{self, FinalTextSource},
-};
+use super::{CarriedRender, GenerateStage, chunk_ast_dce, minify_chunks::ChunkMinifier};
 
 type ChunkCodegenRets = Vec<Vec<Option<ModuleRenderOutput>>>;
 type PreparedChunks = FxHashMap<ChunkIdx, chunk_ast_dce::PreparedChunk>;
@@ -85,7 +82,7 @@ impl GenerateStage<'_> {
       instance: index_chunk_to_instance,
       optimized: ast_dce_chunks,
       property_cache: ast_property_cache,
-      pending: mut pending_ast,
+      pending: pending_ast,
       rendered_text,
     } = self
       .instantiate_chunks(
@@ -102,60 +99,58 @@ impl GenerateStage<'_> {
     self.trace_action_package_graph_ready(chunk_graph, &instantiated_chunks);
     self.trace_action_module_rendered(&instantiated_chunks);
 
-    let (render_warnings, text_replaced) = render_chunks(
-      self.plugin_driver,
+    let this = &*self;
+    let make_ctx = |chunk_idx: ChunkIdx| GenerateContext {
+      chunk_idx,
+      chunk: &chunk_graph.chunk_table[chunk_idx],
+      options: this.options,
+      link_output: this.link_output,
+      used_symbol_refs,
+      order_wrap_state: order_state,
+      chunk_graph,
+      plugin_driver: this.plugin_driver,
+      module_id_to_codegen_ret: vec![],
+      group_body_codegen_rets: FxHashMap::default(),
+      render_export_items_index_vec,
+      resolved_paths: this.resolved_paths.as_ref(),
+      inline_state: &this.inline_state,
+      carried_renders: vec![],
+      hoisted_keep_names: &this.hoisted_keep_names,
+      chunk_ast_dce: None,
+      defer_ast: false,
+    };
+    // Each chunk is minified inside `render_chunks`, right after its own `renderChunk` hooks.
+    // `augmentChunkHash` runs afterwards and receives the preliminary metadata snapshots; the
+    // final metadata of retained ASTs is published by `finish`.
+    // See internal-docs/chunk-ast-minify/implementation.md ("Render hooks").
+    let minifier = ChunkMinifier::new(
+      this.options,
+      &this.link_output.module_table,
+      &instantiated_chunks,
+      ast_dce_chunks,
+      ast_property_cache,
+      pending_ast,
+      rendered_text,
+      make_ctx,
+    )?;
+    let (render_warnings, minified) = render_chunks(
+      this.plugin_driver,
       &mut instantiated_chunks,
-      self.options,
+      this.options,
       &chunk_graph.chunk_table,
-      &self.link_output.module_table,
+      &this.link_output.module_table,
+      minifier.as_ref(),
     )
     .await?;
+    minified?;
     diagnostics.extend(render_warnings);
-    let mut final_text: FxHashMap<_, _> =
-      rendered_text.into_iter().map(|idx| (idx, FinalTextSource::Addon)).collect();
-    for idx in pending_ast.keys().filter(|idx| text_replaced.contains(idx)) {
-      final_text.insert(*idx, FinalTextSource::Hook);
-    }
-    // A chunk whose code a hook replaced drops its retained ASTs unassembled; the others are
-    // assembled now, in parallel across chunks. See internal-docs/chunk-ast-minify/implementation.md.
-    pending_ast.retain(|idx, _| !text_replaced.contains(idx));
-    if !pending_ast.is_empty() {
-      let this = &*self;
-      let make_ctx = |chunk_idx: ChunkIdx| GenerateContext {
-        chunk_idx,
-        chunk: &chunk_graph.chunk_table[chunk_idx],
-        options: this.options,
-        link_output: this.link_output,
-        used_symbol_refs,
-        order_wrap_state: order_state,
-        chunk_graph,
-        plugin_driver: this.plugin_driver,
-        module_id_to_codegen_ret: vec![],
-        group_body_codegen_rets: FxHashMap::default(),
-        render_export_items_index_vec,
-        resolved_paths: this.resolved_paths.as_ref(),
-        inline_state: &this.inline_state,
-        carried_renders: vec![],
-        hoisted_keep_names: &this.hoisted_keep_names,
-        chunk_ast_dce: None,
-        defer_ast: false,
-      };
-      pending_ast
-        .par_iter_mut()
-        .map(|(chunk_idx, owner)| owner.assemble(&make_ctx(*chunk_idx)))
-        .collect::<BuildResult<Vec<()>>>()?;
-    }
 
-    augment_chunk_hash(self.plugin_driver, &mut instantiated_chunks).await?;
+    augment_chunk_hash(this.plugin_driver, &mut instantiated_chunks).await?;
 
-    let mangle_cache = Self::minify_chunks(
-      self.options,
-      &mut instantiated_chunks,
-      &ast_dce_chunks,
-      ast_property_cache,
-      chunk_ast_dce::DeferredChunks { pending: pending_ast, final_text },
-      &self.link_output.module_table,
-    )?;
+    let mangle_cache = match minifier {
+      Some(minifier) => minifier.finish(&mut instantiated_chunks)?,
+      None => None,
+    };
 
     Self::post_banner_footer(&mut instantiated_chunks)?;
 

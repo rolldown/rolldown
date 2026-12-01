@@ -40,6 +40,59 @@ impl Plugin for RenderChunkBenchmark {
   }
 }
 
+/// A `renderChunk` hook that emulates a JavaScript plugin: every call is served one at a time by
+/// a single "main thread" that busy-waits `HOOK_MS` (default 5) milliseconds, while the Rust side
+/// awaits the reply without blocking its worker.
+#[derive(Debug)]
+struct SerialRenderChunk {
+  replace: bool,
+  busy: std::time::Duration,
+}
+
+type SerialCall = (std::time::Duration, tokio::sync::oneshot::Sender<()>);
+
+fn serial_main_thread() -> &'static std::sync::mpsc::Sender<SerialCall> {
+  static MAIN_THREAD: std::sync::OnceLock<std::sync::mpsc::Sender<SerialCall>> =
+    std::sync::OnceLock::new();
+  MAIN_THREAD.get_or_init(|| {
+    let (sender, receiver) = std::sync::mpsc::channel::<SerialCall>();
+    std::thread::spawn(move || {
+      for (busy, reply) in receiver {
+        let start = std::time::Instant::now();
+        while start.elapsed() < busy {
+          std::hint::spin_loop();
+        }
+        let _ = reply.send(());
+      }
+    });
+    sender
+  })
+}
+
+impl Plugin for SerialRenderChunk {
+  fn name(&self) -> Cow<'static, str> {
+    "serial-render-chunk-benchmark".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::RenderChunk
+  }
+
+  async fn render_chunk(
+    &self,
+    _ctx: &PluginContext,
+    args: &HookRenderChunkArgs<'_>,
+  ) -> HookRenderChunkReturn {
+    let (reply, done) = tokio::sync::oneshot::channel();
+    serial_main_thread().send((self.busy, reply)).expect("the main thread runs");
+    done.await.expect("the main thread replies");
+    Ok(self.replace.then(|| HookRenderChunkOutput {
+      code: format!("{}\nglobalThis.__deferredBenchmark = 6 * 7;", args.code),
+      map: Default::default(),
+    }))
+  }
+}
+
 #[cfg(unix)]
 fn process_cpu_ns() -> u64 {
   let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -109,6 +162,13 @@ fn main() {
     "none" => {}
     "unchanged" => plugins.push(Plugin::new_shared(RenderChunkBenchmark { replace: false })),
     "replaced" => plugins.push(Plugin::new_shared(RenderChunkBenchmark { replace: true })),
+    "serial" | "serial-replaced" => {
+      let busy = std::env::var("HOOK_MS").map_or(5.0, |ms| ms.parse::<f64>().unwrap());
+      plugins.push(Plugin::new_shared(SerialRenderChunk {
+        replace: scenario == "serial-replaced",
+        busy: std::time::Duration::from_secs_f64(busy / 1e3),
+      }));
+    }
     "addon" => {
       opts.intro = Some(AddonOutputOption::String(Some(
         "globalThis.__deferredBenchmark = 6 * 7;".to_string(),

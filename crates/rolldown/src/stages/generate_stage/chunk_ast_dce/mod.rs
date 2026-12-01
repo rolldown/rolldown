@@ -63,12 +63,6 @@ impl FinalTextSource {
   }
 }
 
-#[derive(Default)]
-pub(super) struct DeferredChunks {
-  pub pending: rustc_hash::FxHashMap<rolldown_common::ChunkIdx, PendingChunk>,
-  pub final_text: rustc_hash::FxHashMap<rolldown_common::ChunkIdx, FinalTextSource>,
-}
-
 /// Retain finalized inline copies for the direct AST input path.
 pub(super) fn retain_inline_asts(
   options: &NormalizedBundlerOptions,

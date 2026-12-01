@@ -76,6 +76,10 @@ sugar_path = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 
+# External strings (`node_api_create_external_string_latin1`); the wasm binding always copies.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+napi = { workspace = true, features = ["napi10"] }
+
 [target.'cfg(all(not(target_os = "linux"), not(target_os = "freebsd"), not(target_family = "wasm")))'.dependencies]
 mimalloc-safe = { workspace = true, features = ["skip_collect_on_exit", "v3"] }
 rolldown_tracking_allocator = { workspace = true, optional = true }

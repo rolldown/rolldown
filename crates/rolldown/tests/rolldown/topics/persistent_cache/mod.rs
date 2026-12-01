@@ -94,6 +94,13 @@ impl Project {
   }
 }
 
+#[cfg(unix)]
+fn ctime(path: &Path) -> (i64, i64) {
+  use std::os::unix::fs::MetadataExt as _;
+  let metadata = std::fs::metadata(path).unwrap();
+  (metadata.ctime(), metadata.ctime_nsec())
+}
+
 fn set_old_mtime(path: &Path) {
   let file = std::fs::File::options().write(true).open(path).unwrap();
   file.set_modified(SystemTime::now() - Duration::from_secs(10)).unwrap();
@@ -1381,12 +1388,29 @@ impl Changer {
     let (_, file, _, new) = self.change.files();
     let path = self.dir.join(file);
     let before = std::fs::metadata(&path).and_then(|metadata| metadata.modified()).unwrap();
+    #[cfg(unix)]
+    let ctime_before = ctime(&path);
     std::fs::write(&path, new).unwrap();
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     match self.change {
       Change::RewriteWithOldMtime | Change::RewriteModuleFileWithOldMtime => set_old_mtime(&path),
-      // The same `mtime` as before, to the nanosecond.
-      Change::RewriteSameSizeWithOldMtime => file.set_modified(before).unwrap(),
+      Change::RewriteSameSizeWithOldMtime => {
+        // The same `mtime` as before, to the nanosecond. On Linux, the `ctime` comes from a coarse
+        // clock, so the write can get the `ctime` of the fixture write. Then nothing can show the
+        // change. Set the `mtime` again until the `ctime` is another one.
+        file.set_modified(before).unwrap();
+        #[cfg(unix)]
+        {
+          for _ in 0..1000 {
+            if ctime(&path) != ctime_before {
+              break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            file.set_modified(before).unwrap();
+          }
+          assert_ne!(ctime(&path), ctime_before, "the rewrite should change the ctime");
+        }
+      }
       _ => file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap(),
     }
   }

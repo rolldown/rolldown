@@ -1,13 +1,14 @@
 use std::{path::Path, sync::Arc};
 
-use arcstr::ArcStr;
 use rolldown_utils::{
   concat_string, dataurl::is_data_url, ecmascript::escape_line_terminators,
   stabilize_id::stabilize_id,
 };
 
 use super::module_id::ModuleId;
-use crate::{ImportAttributes, ModuleDefFormat, PackageJson, side_effects::HookSideEffects};
+use crate::{
+  ImportAttributes, JsModuleMeta, ModuleDefFormat, PackageJson, side_effects::HookSideEffects,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum ResolvedExternal {
@@ -51,6 +52,9 @@ pub struct ResolvedId {
   /// Set when a JS hook returned this resolution as an object. JS keeps the `meta` of that
   /// result under this receipt, and a module created from this resolution starts with it.
   pub module_options_receipt: Option<u32>,
+  /// The `meta` of this resolution, when the persistent cache saves it or gave it back. A module
+  /// created from a reused resolution starts with it, since JS holds no receipt for it.
+  pub js_meta: Option<Arc<JsModuleMeta>>,
 }
 
 impl ResolvedId {
@@ -80,6 +84,7 @@ impl ResolvedId {
       side_effects: None,
       is_external_without_side_effects: false,
       module_options_receipt: None,
+      js_meta: None,
     }
   }
 
@@ -114,20 +119,6 @@ impl ResolvedId {
     let package_root = package_json.realpath().parent()?;
     let module_path_relative_to_package = self.id.relative_path(package_root);
     package_json.check_side_effects_for(&module_path_relative_to_package.to_string_lossy())
-  }
-
-  pub fn new_external_without_side_effects(id: ArcStr) -> Self {
-    Self {
-      id: ModuleId::new(id),
-      attributes: ImportAttributes::default(),
-      module_def_format: ModuleDefFormat::Unknown,
-      external: true.into(),
-      normalize_external_id: None,
-      package_json: None,
-      side_effects: None,
-      is_external_without_side_effects: true,
-      module_options_receipt: None,
-    }
   }
 }
 

@@ -620,12 +620,28 @@ impl GenerateStage<'_> {
     reads
   }
 
-  /// Pushes the modules that the static imports of a module lead to, in source order. Only the
-  /// imports that tree shaking keeps count, because the output does not have the other imports. An
-  /// import is kept when its module is in `load_dependencies`, the dependencies that survive tree
-  /// shaking. An import that is not kept can still get bindings that other modules declare, for
-  /// example through a re-export module that tree shaking removes. Such an import leads to the
-  /// modules that declare those bindings, because the output imports the bindings from there.
+  /// Returns a predicate for the static dependencies of `module_idx` that the output loads.
+  /// `load_dependencies` includes side-effect-free entry edges kept only for chunk placement
+  /// (`placement_entries` in `patch_module_dependencies`). With tree shaking enabled, those entries
+  /// count only when the module references one of their bindings.
+  pub(super) fn kept_importee(&self, module_idx: ModuleIdx) -> impl FnMut(ModuleIdx) -> bool {
+    let load_dependencies = &self.link_output.metas[module_idx].load_dependencies;
+    let mut symbol_owners = None;
+    move |dependency| {
+      load_dependencies.contains(&dependency)
+        && (self.options.treeshake.is_none()
+          || !self.link_output.entries.contains_key(&dependency)
+          || self.link_output.module_table[dependency].side_effects().has_side_effects()
+          || symbol_owners
+            .get_or_insert_with(|| self.referenced_symbol_owners(module_idx))
+            .contains(&dependency))
+    }
+  }
+
+  /// Pushes kept static importees in source order. An import that is not kept can still get bindings
+  /// that other modules declare, for example through a re-export module that tree shaking removes.
+  /// Such an import leads to the modules that declare those bindings, because the output imports
+  /// the bindings from there.
   pub(super) fn push_kept_static_importees(
     &self,
     module_idx: ModuleIdx,
@@ -634,22 +650,20 @@ impl GenerateStage<'_> {
     let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
       return;
     };
-    let load_dependencies = &self.link_output.metas[module_idx].load_dependencies;
-    let mut symbol_owners = None;
-    let mut is_kept = |dependency: ModuleIdx| {
-      // `load_dependencies` also has each imported code-less entry module that has no side
-      // effects, only to place the chunks (see `codeless_entries` in `patch_module_dependencies`).
-      // The output imports such a module only when this module uses one of its bindings.
-      load_dependencies.contains(&dependency)
-        && (self.options.treeshake.is_none()
-          || !self.link_output.entries.contains_key(&dependency)
-          || self.link_output.module_table[dependency].side_effects().has_side_effects()
-          || symbol_owners
-            .get_or_insert_with(|| self.referenced_symbol_owners(module_idx))
-            .contains(&dependency))
-    };
+    let mut is_kept = self.kept_importee(module_idx);
     let mut binding_owners = None;
-    for (record_idx, record) in module.import_records.iter_enumerated() {
+    // Rank eager edges first. Loading a shared chunk for a deferred binding can run unrelated
+    // eager modules in that chunk. See internal-docs/import-defer/implementation.md.
+    let import_defer = self.options.experimental.is_import_defer_enabled();
+    let deferred = import_defer.then(|| {
+      module.import_records.iter_enumerated().filter(|(_, record)| record.is_defer_phase())
+    });
+    let records = module
+      .import_records
+      .iter_enumerated()
+      .filter(move |(_, record)| !import_defer || !record.is_defer_phase())
+      .chain(deferred.into_iter().flatten());
+    for (record_idx, record) in records {
       if !record.kind.is_static() {
         continue;
       }
@@ -1061,12 +1075,42 @@ impl GenerateStage<'_> {
     // Ensure the external module is imported in case it has side effects.
     if matches!(import_record.kind, ImportKind::Import)
       && !import_record.meta.contains(ImportRecordMeta::IsExportStar)
+      && !self.is_lazy_external_import(importer_idx, import_record)
     {
       imports_from_external_modules.entry(external_module_idx).or_default();
     }
   }
 
-  fn collect_dynamic_chunk_import(
+  /// Whether the importer loads the external itself, in its own code, so that the chunk does not
+  /// load it at the top. Only in CommonJS output:
+  /// - `import defer * as ns from 'ext'` (`deferred_cjs_import_decl`).
+  /// - An import of an external in a module of a deferred closure. The module loads it at the
+  ///   position of the import, in its init (`lazy_external_import_stmt`).
+  fn is_lazy_external_import(
+    &self,
+    importer_idx: ModuleIdx,
+    import_record: &ResolvedImportRecord,
+  ) -> bool {
+    matches!(self.options.format, OutputFormat::Cjs)
+      && (import_record.is_defer_phase()
+        || self.link_output.metas[importer_idx].wrapped_by_import_defer)
+  }
+
+  pub(super) fn is_live_dynamic_import(
+    &self,
+    importer: ModuleIdx,
+    record: &ResolvedImportRecord,
+    target: ModuleIdx,
+  ) -> bool {
+    record.kind == ImportKind::DynamicImport
+      && self.link_output.metas[target].is_included
+      && !record.meta.contains(ImportRecordMeta::DeadDynamicImport)
+      && record.dynamic_import_expr_info.as_ref().is_none_or(|info| {
+        self.link_output.metas[importer].stmt_info_included.has_bit(info.stmt_info_idx)
+      })
+  }
+
+  pub(super) fn collect_dynamic_chunk_import(
     &self,
     chunk_graph: &ChunkGraph,
     importer_idx: ModuleIdx,
@@ -1074,13 +1118,20 @@ impl GenerateStage<'_> {
     importee_module_idx: ModuleIdx,
     cross_chunk_dynamic_imports: &mut FxIndexSet<ChunkIdx>,
   ) {
-    if !self.link_output.metas[importee_module_idx].is_included
-      || !matches!(import_record.kind, ImportKind::DynamicImport)
-      || import_record.meta.contains(ImportRecordMeta::DeadDynamicImport)
-      || import_record.dynamic_import_expr_info.as_ref().is_some_and(|info| {
-        !self.link_output.metas[importer_idx].stmt_info_included.has_bit(info.stmt_info_idx)
-      })
+    if !self.is_live_dynamic_import(importer_idx, import_record, importee_module_idx) {
+      return;
+    }
+    if let Some(host) = chunk_graph.module_to_chunk[importee_module_idx]
+      && let Some(&facade) = chunk_graph.deferred_import_facades.get(&host)
+      && chunk_graph.dynamic_import_reads_defer_bindings(
+        importee_module_idx,
+        &self.link_output.metas[importee_module_idx],
+        import_record.is_defer_phase(),
+      )
     {
+      if chunk_graph.module_to_chunk[importer_idx] != Some(host) {
+        cross_chunk_dynamic_imports.insert(facade);
+      }
       return;
     }
     // The finalizer rewrites `import()` specifiers through `entry_module_to_entry_chunk`, which
@@ -1170,7 +1221,10 @@ impl GenerateStage<'_> {
                 .map(|module_idx| (import, module_idx))
             })
             .for_each(|(import, module_idx)| {
-              if let Module::External(importee) = &self.link_output.module_table[module_idx] {
+              if let Module::External(importee) = &self.link_output.module_table[module_idx]
+                && !self
+                  .is_lazy_external_import(module.idx, &module.import_records[import.record_idx])
+              {
                 imports_from_external_modules
                   .entry(importee.idx)
                   .or_default()
@@ -1759,6 +1813,40 @@ impl GenerateStage<'_> {
     // covers `DynamicImport`-kind entries; emitted entries that are also dynamically
     // imported (e.g. via `this.emitFile` + `import()` in the same build) wouldn't be
     // found that way. Walking import_records directly catches both.
+    // `import()` and `import.defer()` of an `import.defer()` target, and `import()` of a module
+    // whose chunk does not evaluate it at load (`ChunkGraph::lazy_dynamic_defer_host`), read
+    // `init_x`, `x_exports` and `x_deferred` from the chunk that holds the module, when the
+    // importer is in another chunk. Key: that chunk.
+    let dynamic_defer_target_exports: FxHashMap<ChunkIdx, Vec<ModuleIdx>> = {
+      let mut map: FxHashMap<ChunkIdx, Vec<ModuleIdx>> = FxHashMap::default();
+      if self.options.experimental.is_import_defer_enabled() {
+        for (importer_idx, module) in self.link_output.module_table.iter_enumerated() {
+          let Some(module) = module.as_normal() else { continue };
+          let Some(importer_chunk) = chunk_graph.module_to_chunk[importer_idx] else { continue };
+          for rec in &module.import_records {
+            if rec.kind != ImportKind::DynamicImport {
+              continue;
+            }
+            let Some(target) = rec.resolved_module else { continue };
+            let meta = &self.link_output.metas[target];
+            if !meta.dynamic_defer_target
+              && chunk_graph.lazy_dynamic_defer_host(target, meta).is_none()
+            {
+              continue;
+            }
+            let Some(host) = chunk_graph.module_to_chunk[target] else { continue };
+            if host != importer_chunk {
+              let targets = map.entry(host).or_default();
+              if !targets.contains(&target) {
+                targets.push(target);
+              }
+            }
+          }
+        }
+      }
+      map
+    };
+
     let dynamic_importers_by_target: FxHashMap<ModuleIdx, FxHashSet<ModuleIdx>> = {
       let mut map: FxHashMap<ModuleIdx, FxHashSet<ModuleIdx>> = FxHashMap::default();
       let absorbed_targets: FxHashSet<ModuleIdx> = chunk_graph
@@ -1925,6 +2013,28 @@ impl GenerateStage<'_> {
                 .namespace_object_ref()
                 .expect("dynamic entry should be normal module");
               index_chunk_exported_symbols[chunk_id].entry(ns_ref).or_default();
+            }
+          }
+        }
+
+        if let Some(targets) = dynamic_defer_target_exports.get(&chunk_id) {
+          for &target in targets {
+            let meta = &self.link_output.metas[target];
+            // Only an `import.defer()` target keeps its deferred namespace object as an entry
+            // export (`init_entry_point_stmt_info`).
+            let deferred_ref = meta.deferred_namespace_ref.filter(|_| meta.dynamic_defer_target);
+            // The interop wrapper, or the execution-order wrapper of a JSON module
+            // (`strictExecutionOrder`).
+            let wrapper_ref = order_state.esm_init_target(target, meta).map(|t| t.wrapper_ref);
+            for symbol_ref in [
+              wrapper_ref,
+              self.link_output.module_table[target].namespace_object_ref(),
+              deferred_ref,
+            ]
+            .into_iter()
+            .flatten()
+            {
+              index_chunk_exported_symbols[chunk_id].entry(symbol_ref).or_default();
             }
           }
         }

@@ -1,20 +1,46 @@
 use std::sync::Arc;
 
-use napi::{Either, bindgen_prelude::Null};
+use napi::{
+  Either, Env,
+  bindgen_prelude::{Null, ObjectFinalize},
+};
 use napi_derive::napi;
 use rolldown_sourcemap::SourceMap;
 
 use super::{binding_rendered_chunk::BindingModules, binding_sourcemap::BindingSourcemap};
 
-#[napi]
+#[napi(custom_finalize)]
 pub struct BindingOutputChunk {
   inner: Arc<rolldown_common::OutputChunk>,
+  /// What V8 was told this object keeps alive.
+  external_bytes: i64,
 }
 
 #[napi]
 impl BindingOutputChunk {
   pub fn new(inner: Arc<rolldown_common::OutputChunk>) -> Self {
-    Self { inner }
+    Self { inner, external_bytes: 0 }
+  }
+
+  /// V8 cannot see this memory, so without this it feels no pressure to collect this object.
+  #[napi(enumerable = false)]
+  pub fn track_external_memory(&mut self, env: &Env) -> napi::Result<()> {
+    if self.external_bytes == 0 {
+      let bytes =
+        i64::try_from(self.inner.code.len() + self.inner.map.as_ref().map_or(0, sourcemap_bytes))
+          .unwrap_or(i64::MAX);
+      env.adjust_external_memory(bytes)?;
+      self.external_bytes = bytes;
+    }
+    Ok(())
+  }
+
+  fn untrack_external_memory(&mut self, env: &Env) -> napi::Result<()> {
+    if self.external_bytes != 0 {
+      env.adjust_external_memory(-self.external_bytes)?;
+      self.external_bytes = 0;
+    }
+    Ok(())
   }
 
   #[napi]
@@ -65,6 +91,11 @@ impl BindingOutputChunk {
 
   // OutputChunk
   #[napi]
+  pub fn get_immutable(&self) -> bool {
+    self.inner.immutable
+  }
+
+  #[napi]
   pub fn get_code(&self) -> &str {
     &self.inner.code
   }
@@ -100,9 +131,9 @@ impl BindingOutputChunk {
   }
 }
 
-/// What a `generateBundle` or `writeBundle` hook changed in an output chunk. A field that is left
-/// out is a property the plugin did not change, so the chunk keeps its value, which is never copied
-/// through JavaScript. See `collectChunkChange` in
+/// What a `generateBundle` or `writeBundle` hook changed in an output chunk. Rust fills omitted
+/// fields from the existing chunk and clears `immutable` on a rename without an explicit value.
+/// See `collectChunkChange` in
 /// `packages/rolldown/src/utils/transform-to-rollup-output.ts`.
 #[napi_derive::napi(object, object_to_js = false)]
 pub struct JsOutputChunk {
@@ -110,6 +141,7 @@ pub struct JsOutputChunk {
   /// Always sent. Besides its value, it tells a chunk apart from a `JsOutputAsset`, which has no
   /// `isEntry`, when napi picks a side of `Either<JsOutputChunk, JsOutputAsset>`.
   pub is_entry: bool,
+  pub immutable: Option<bool>,
   pub code: Option<String>,
   /// `null` removes the map.
   pub map: Option<Either<BindingSourcemap, Null>>,
@@ -130,6 +162,8 @@ pub fn update_output_chunk(
   let dynamic_imports =
     js_chunk.dynamic_imports.map(|imports| imports.into_iter().map(Into::into).collect());
   let filename = js_chunk.filename.into();
+  let immutable =
+    js_chunk.immutable.unwrap_or_else(|| chunk.immutable && chunk.filename == filename);
 
   if let Some(chunk) = Arc::get_mut(chunk) {
     if let Some(code) = js_chunk.code {
@@ -146,6 +180,7 @@ pub fn update_output_chunk(
     }
     chunk.is_entry = js_chunk.is_entry; // used by nuxt
     chunk.filename = filename;
+    chunk.immutable = immutable;
   } else {
     let old_chunk = Arc::as_ref(chunk);
     *chunk = Arc::new(rolldown_common::OutputChunk {
@@ -156,6 +191,7 @@ pub fn update_output_chunk(
       module_ids: old_chunk.module_ids.clone(),
       exports: old_chunk.exports.clone(),
       filename,
+      immutable,
       modules: old_chunk.modules.clone(),
       imports: imports.unwrap_or_else(|| old_chunk.imports.clone()),
       dynamic_imports: dynamic_imports.unwrap_or_else(|| old_chunk.dynamic_imports.clone()),
@@ -166,4 +202,17 @@ pub fn update_output_chunk(
     });
   }
   Ok(())
+}
+
+impl ObjectFinalize for BindingOutputChunk {
+  fn finalize(mut self, env: Env) -> napi::Result<()> {
+    self.untrack_external_memory(&env)?;
+    crate::memory_reclaim::notify();
+    Ok(())
+  }
+}
+
+fn sourcemap_bytes(map: &SourceMap) -> usize {
+  let contents: usize = map.get_source_contents().flatten().map(str::len).sum();
+  contents + map.get_tokens().len() * size_of::<oxc_sourcemap::Token>()
 }

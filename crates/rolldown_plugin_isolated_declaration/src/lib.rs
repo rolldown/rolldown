@@ -85,6 +85,7 @@ impl Plugin for IsolatedDeclarationPlugin {
           // TODO make sure to the .d.ts file relative to the output entry file
           file_name: Some(emit_dts_path.to_slash_lossy().into()),
           source: codegen_ret.code.into(),
+          ..Default::default()
         },
         None,
         None,
@@ -95,7 +96,7 @@ impl Plugin for IsolatedDeclarationPlugin {
 
   // The rolldown strip types at the end of the build process, make sure to run this plugin before that.
   fn transform_ast_meta(&self) -> Option<PluginHookMeta> {
-    Some(PluginHookMeta { order: Some(PluginOrder::Post) })
+    Some(PluginHookMeta { order: Some(PluginOrder::Post), cache: None })
   }
 
   fn register_hook_usage(&self) -> HookUsage {

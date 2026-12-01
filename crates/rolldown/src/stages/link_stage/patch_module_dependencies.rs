@@ -1,15 +1,64 @@
 use rolldown_common::{
-  ImportKind, Module, ModuleIdx, ModuleType, RuntimeHelper, StmtInfos, SymbolRef,
+  ImportKind, ImportRecordMeta, Module, ModuleIdx, ModuleType, OutputFormat, RuntimeHelper,
+  StmtInfos, SymbolRef,
 };
 use rolldown_utils::{
   index_vec_ext::IndexVecRefExt, indexmap::FxIndexSet, rayon::ParallelIterator,
 };
 use rustc_hash::FxHashSet;
 
+use crate::utils::external_import_interop::{import_record_needs_interop, specifier_needs_interop};
+
 use super::LinkStage;
 
 impl LinkStage<'_> {
+  /// Sets `has_lazy_namespace_load` on each external module that a module of a deferred closure
+  /// loads lazily in CommonJS output: an included import of the external that needs
+  /// `__toESMCached` (`lazy_external_import_stmt`). The flag needs the result of tree shaking,
+  /// because only an included import statement loads the external.
+  ///
+  /// A deferred import of an external (`import defer * as ns from 'ext'`, `import.defer('ext')`)
+  /// also loads it with `__toESMCached`, but it does not set the flag. Native code cannot get the
+  /// module namespace object through a deferred namespace object, so the eager bindings of the
+  /// external do not have to give the same object.
   #[tracing::instrument(level = "debug", skip_all)]
+  pub(super) fn mark_lazy_namespace_externals(&mut self) {
+    if !self.options.experimental.is_import_defer_enabled()
+      || !matches!(self.options.format, OutputFormat::Cjs)
+    {
+      return;
+    }
+    let mut externals = vec![];
+    for (module_idx, meta) in self.metas.iter_enumerated() {
+      if !meta.is_included || !meta.wrapped_by_import_defer {
+        continue;
+      }
+      let Module::Normal(module) = &self.module_table[module_idx] else { continue };
+      for (stmt_idx, stmt_info) in self.stmt_infos[module_idx].iter_enumerated() {
+        if !meta.stmt_info_included.has_bit(stmt_idx) {
+          continue;
+        }
+        for &rec_idx in &stmt_info.import_records {
+          let rec = &module.import_records[rec_idx];
+          let Some(importee_idx) = rec.resolved_module else { continue };
+          if rec.kind == ImportKind::Import
+            && !rec.is_defer_phase()
+            && !rec.meta.contains(ImportRecordMeta::IsExportStar)
+            && self.module_table[importee_idx].is_external()
+            && import_record_needs_interop(module, rec_idx)
+          {
+            externals.push(importee_idx);
+          }
+        }
+      }
+    }
+    for external_idx in externals {
+      self.metas[external_idx].has_lazy_namespace_load = true;
+    }
+  }
+
+  #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_lines)]
   pub(super) fn patch_module_dependencies(&mut self) {
     // Externals with an observer that inclusion could not attribute to a module that will get a
     // chunk. Chunks do not exist yet, so `is_included` stands in for "will have a chunk"; for such
@@ -23,6 +72,12 @@ impl LinkStage<'_> {
       .filter(|(_, observers)| observers.keys().any(|observer| !self.metas[*observer].is_included))
       .map(|(namespace_ref, _)| *namespace_ref)
       .collect();
+    // See `mark_lazy_namespace_externals`. A chunk renders its binding of such an external with
+    // `__toESMCached` (`render_cjs_chunk_imports`), so each module that makes the chunk render
+    // that binding with `__toESM` asks for `__toESMCached` too.
+    let has_lazy_namespace_externals = self.options.experimental.is_import_defer_enabled()
+      && matches!(self.options.format, OutputFormat::Cjs)
+      && self.metas.iter().any(|meta| meta.has_lazy_namespace_load);
 
     let processed_module_results = self
       .metas
@@ -38,10 +93,14 @@ impl LinkStage<'_> {
         // module tree-shaking already dropped, so the edge to the runtime has to be (re)derived
         // from the reference itself. See `chunk_recorded_external_interop` and issue #10069.
         let mut reads_external_as_esm = false;
+        // Set with `reads_external_as_esm` when that external has `has_lazy_namespace_load`.
+        let mut reads_lazy_loaded_external_as_esm = false;
         let mut note_external_interop = |canonical_ref: SymbolRef| {
-          // Runs for every referenced symbol of every module; the flag is monotonic, so once it is
-          // set there is nothing left to learn.
-          if reads_external_as_esm {
+          // Runs for every referenced symbol of every module; the flags are monotonic, so once
+          // they are set there is nothing left to learn.
+          if reads_external_as_esm
+            && (reads_lazy_loaded_external_as_esm || !has_lazy_namespace_externals)
+          {
             return;
           }
           let symbol = self.symbols.get(canonical_ref);
@@ -61,6 +120,9 @@ impl LinkStage<'_> {
             || observers.contains_key(&module_idx)
           {
             reads_external_as_esm = true;
+            // The external module owns its namespace symbol.
+            reads_lazy_loaded_external_as_esm |=
+              self.metas[namespace_ref.owner].has_lazy_namespace_load;
           }
         };
 
@@ -163,11 +225,31 @@ impl LinkStage<'_> {
           let dep_meta = &self.metas[*dep_module_idx];
           dep_meta.depended_runtime_helper.contains(RuntimeHelper::ToEsm)
         });
-        let inherited_runtime = if needs_inherit_to_esm_runtime || reads_external_as_esm {
+        let mut inherited_runtime = if needs_inherit_to_esm_runtime || reads_external_as_esm {
           RuntimeHelper::ToEsm
         } else {
           RuntimeHelper::default()
         };
+        // An eager import with a default or namespace specifier puts the external in the
+        // chunk-level bindings of this module's chunk, with the interop helper. A deferred import,
+        // and each import of a module of a deferred closure, loads the external lazily instead.
+        let imports_lazy_loaded_external = has_lazy_namespace_externals
+          && meta.is_included
+          && !meta.wrapped_by_import_defer
+          && module.named_imports.values().any(|import| {
+            let rec = &module.import_records[import.record_idx];
+            specifier_needs_interop(&import.imported)
+              && !rec.is_defer_phase()
+              && rec.resolved_module.is_some_and(|importee_idx| {
+                self.metas[importee_idx].has_lazy_namespace_load
+                  && self.module_table[importee_idx].as_external().is_some_and(|external| {
+                    self.used_external_symbols.contains(&external.namespace_ref)
+                  })
+              })
+          });
+        if reads_lazy_loaded_external_as_esm || imports_lazy_loaded_external {
+          inherited_runtime |= RuntimeHelper::ToEsmCached;
+        }
         (module_idx, extended_dependencies, inherited_runtime)
       })
       .collect::<Vec<_>>();
@@ -200,21 +282,24 @@ impl LinkStage<'_> {
     //
     let tree_shaking = self.options.treeshake.is_some();
     let strict_execution_order = self.options.is_strict_execution_order_enabled();
-    let codeless_entries = self.codeless_entries();
+    let placement_entries = self.placement_entries();
     for (module_idx, extended_dependencies, runtime_helper) in processed_module_results {
       // Symbol-derived dependencies always force their owner module to be loaded. Import-record
       // targets (what `meta.dependencies` holds at this point) only do so when evaluating them
       // has side effects — the same edge semantics `include_side_effectful_dependencies` uses
       // during tree-shaking and `compute_cross_chunk_links` uses when emitting bare imports.
       //
-      // Record edges into code-less entry modules are kept even when side-effect-free: an entry's
-      // chunk exists regardless, and letting static importers participate in its bit pattern keeps
-      // shared code co-located with the entry chunk (Rollup collapses such code-less entry
-      // facades onto the chunk holding their exports — e.g. a statically imported re-export
-      // barrel that is also a dynamic entry must not push its re-export targets into a separate
-      // chunk, see rollup's `entry-without-code-dynamic`). An entry with code of its own does not
-      // collapse, and following the edge would mark everything that code imports as loaded by
-      // every static importer, even one that only reads a re-exported binding.
+      // Record edges into user-defined entries, and into dynamic entries whose included statements
+      // only import or re-export, are kept even when side-effect-free. The entry's chunk exists
+      // regardless, and letting static importers participate in its bit pattern keeps shared code
+      // co-located with the entry chunk. For a user-defined entry, a module that an importer reads
+      // through it then loads at the position of that import
+      // (`code_splitting/chunk_import_order_kept_entry_reexport`). Rollup collapses code-less entry
+      // facades onto the chunk holding their exports (e.g. a statically imported re-export barrel
+      // that is also a dynamic entry must not push its re-export targets into a separate chunk, see
+      // rollup's `entry-without-code-dynamic`). A dynamic entry with code of its own does not
+      // collapse, and following the edge would mark everything that code imports as loaded by every
+      // static importer, even one that only reads a re-exported binding.
       let execution_dependencies = strict_execution_order.then(|| {
         extended_dependencies
           .iter()
@@ -234,7 +319,7 @@ impl LinkStage<'_> {
                 .dependencies
                 .iter()
                 .copied()
-                .filter(|dep_idx| codeless_entries.contains(dep_idx)),
+                .filter(|dep_idx| placement_entries.contains(dep_idx)),
             )
             .collect()
         } else {
@@ -243,7 +328,7 @@ impl LinkStage<'_> {
             .copied()
             .chain(self.metas[module_idx].dependencies.iter().copied().filter(|dep_idx| {
               !tree_shaking
-                || codeless_entries.contains(dep_idx)
+                || placement_entries.contains(dep_idx)
                 || self.module_table[*dep_idx].side_effects().has_side_effects()
             }))
             .collect()
@@ -285,19 +370,18 @@ impl LinkStage<'_> {
     }
   }
 
-  /// Entry modules whose included statements only import or re-export: they declare nothing and
-  /// evaluate nothing of their own.
-  fn codeless_entries(&self) -> FxHashSet<ModuleIdx> {
+  /// User-defined entries and dynamic entries whose included statements only import or re-export.
+  fn placement_entries(&self) -> FxHashSet<ModuleIdx> {
     self
       .entries
-      .keys()
-      .copied()
-      .filter(|&entry_idx| {
-        let Some(module) = self.module_table[entry_idx].as_normal() else {
-          return false;
-        };
+      .iter()
+      .filter_map(|(&entry_idx, entries)| {
+        if entries.iter().any(|entry| entry.kind.is_user_defined()) {
+          return Some(entry_idx);
+        }
+        let module = self.module_table[entry_idx].as_normal()?;
         let meta = &self.metas[entry_idx];
-        self.stmt_infos[entry_idx].iter_enumerated().all(|(stmt_idx, stmt_info)| {
+        let codeless = self.stmt_infos[entry_idx].iter_enumerated().all(|(stmt_idx, stmt_info)| {
           // Only `import` and `export … from` declarations hold `ImportKind::Import` records. A
           // declaration that contains `import()` or `require()` is code of the entry's own.
           let is_import_or_reexport = !stmt_info.import_records.is_empty()
@@ -310,7 +394,8 @@ impl LinkStage<'_> {
             || is_import_or_reexport
             || (stmt_info.declared_symbols.is_empty()
               && !stmt_info.eval_flags.has_side_effect_for_tree_shaking())
-        })
+        });
+        codeless.then_some(entry_idx)
       })
       .collect()
   }

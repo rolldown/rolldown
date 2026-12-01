@@ -10,8 +10,7 @@ use crate::PluginIdx;
 pub enum SourcemapChainElement {
   /// A string representing the URL of an external source map.
   Transform((PluginIdx, SourceMap)),
-  /// A transform hook returned a native MagicString while
-  /// `experimental.nativeMagicString` is enabled. The sourcemap worker
+  /// A transform hook returned a native MagicString. The sourcemap worker
   /// generates the map, unless a later hook's `getCombinedSourcemap` needs it
   /// first.
   MagicString((PluginIdx, Arc<PendingSourcemap>)),
@@ -26,13 +25,14 @@ pub enum SourcemapChainElement {
 
 /// The sourcemap of a native MagicString, generated on first use.
 ///
-/// Until the map exists, only one thread uses this at a time, so `get` never
-/// waits for another thread. That matters because the JS thread may be the
-/// main thread of a browser page, where waiting traps. While the module's
-/// transform hooks run, only the JS thread can reach it, through
-/// `getCombinedSourcemap`. The plugin driver hands it to the sourcemap worker
-/// only after the last hook has returned, and the worker is joined before
-/// anything else reads it.
+/// The JS thread never waits for another thread here. That matters because
+/// the JS thread may be the main thread of a browser page, where waiting
+/// traps. While the module's transform hooks run, only the JS thread can reach
+/// it, through `getCombinedSourcemap`. After the last hook has returned, the
+/// plugin driver hands it to the sourcemap worker, and the persistent cache may
+/// read it on a Tokio thread when it saves the module. One of these two threads
+/// may wait for the other, which is fine on them. The worker is joined before
+/// the rest of the build reads it.
 #[derive(Debug)]
 pub struct PendingSourcemap {
   source: ArcStr,

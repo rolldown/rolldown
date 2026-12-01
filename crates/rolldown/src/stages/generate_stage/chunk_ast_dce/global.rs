@@ -747,6 +747,7 @@ pub(super) fn optimize_chunk<'a>(
     imports_map,
     exports_map,
     space: Some(Arc::new(space)),
+    global: true,
     property_mangle_cache: minify_ret.property_mangle_cache,
   }
 }

@@ -32,7 +32,8 @@ use crate::{
 use super::{CarriedRender, GenerateStage, chunk_ast_dce, minify_chunks::ChunkMinifier};
 
 type ChunkCodegenRets = Vec<Vec<Option<ModuleRenderOutput>>>;
-type PreparedChunks = FxHashMap<ChunkIdx, chunk_ast_dce::PreparedChunk>;
+type OwnedChunks = FxHashMap<ChunkIdx, std::pin::Pin<Box<chunk_ast_dce::ChunkAst>>>;
+type PrintedChunks = FxHashMap<ChunkIdx, chunk_ast_dce::PrintedChunk>;
 
 struct InstantiatedChunks {
   chunks: IndexInstantiatedChunks,
@@ -247,7 +248,7 @@ impl GenerateStage<'_> {
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
     let mut ast_table = ast_table;
     let group_bodies_by_chunk = self.print_deferred_group_bodies(chunk_graph, &mut ast_table);
-    let (chunk_index_to_codegen_rets, mut prepared_chunks) = self.create_chunk_to_codegen_ret_map(
+    let (chunk_index_to_codegen_rets, mut printed_chunks) = self.create_chunk_to_codegen_ret_map(
       chunk_graph,
       ast_table,
       used_symbol_refs,
@@ -255,7 +256,7 @@ impl GenerateStage<'_> {
       render_export_items_index_vec,
       &mut inline_renders,
     )?;
-    let ast_dce_chunks: FxHashSet<ChunkIdx> = prepared_chunks.keys().copied().collect();
+    let ast_dce_chunks: FxHashSet<ChunkIdx> = printed_chunks.keys().copied().collect();
     let minify_enabled = !matches!(self.options.minify, rolldown_common::MinifyOptions::Disabled);
     let mut property_cache = None;
     let mut pending_ast = FxHashMap::default();
@@ -277,7 +278,7 @@ impl GenerateStage<'_> {
           }
           let chunk = chunk_graph.chunk_table.get(chunk_idx)?;
           let carried_renders = inline_renders.remove(&chunk_idx).unwrap_or_default();
-          let chunk_ast_dce = prepared_chunks.remove(&chunk_idx);
+          let chunk_ast_dce = printed_chunks.remove(&chunk_idx);
           Some((
             chunk_idx,
             chunk,
@@ -323,20 +324,25 @@ impl GenerateStage<'_> {
               let text_route = chunk_ast_dce.is_none()
                 && minify_enabled
                 && chunk_ast_dce::needs_text_route(&ecma_ctx);
-              if let Some(prepared) = chunk_ast_dce {
-                if matches!(
-                  self.options.format,
-                  rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
-                ) || self.options.is_dev_mode_enabled()
-                  || self.inline_state.has_records()
-                  || chunk_ast_dce::complete_program(self.options, self.plugin_driver)
-                {
-                  wrapped = Some(prepared);
-                  ecma_ctx.defer_ast = true;
-                } else {
-                  (ecma_ctx.chunk_ast_dce, pending) = prepared.into_render_state();
-                  ecma_ctx.defer_ast = pending.is_some();
+              match chunk_ast_dce {
+                Some(chunk_ast_dce::PrintedChunk::Optimized(output)) => {
+                  ecma_ctx.chunk_ast_dce = Some(output);
                 }
+                Some(chunk_ast_dce::PrintedChunk::Deferred(prepared)) => {
+                  if matches!(
+                    self.options.format,
+                    rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
+                  ) || self.options.is_dev_mode_enabled()
+                    || self.inline_state.has_records()
+                    || chunk_ast_dce::complete_program(self.options, self.plugin_driver)
+                  {
+                    wrapped = Some(prepared);
+                  } else {
+                    pending = Some(prepared.into_pending());
+                  }
+                  ecma_ctx.defer_ast = true;
+                }
+                None => {}
               }
               let mut result = EcmaGenerator::instantiate_chunk(&mut ecma_ctx).await?;
               if let Ok(output) = &mut result {
@@ -477,17 +483,17 @@ impl GenerateStage<'_> {
     order_state: &super::order_wrap_state::OrderWrapState,
     render_export_items_index_vec: &IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>,
     inline_renders: &mut FxHashMap<ChunkIdx, Vec<CarriedRender>>,
-  ) -> BuildResult<(ChunkCodegenRets, PreparedChunks)> {
+  ) -> BuildResult<(ChunkCodegenRets, PrintedChunks)> {
     // Eligible chunks consume their ASTs into a private owner that retains every arena during
     // preparation, parallel printing, and unwind. See internal-docs/chunk-ast-minify/implementation.md.
-    let mut prepared_chunks = self.run_chunk_ast_dce(
+    let mut owned_chunks = self.take_chunk_asts(
       chunk_graph,
       &mut ast_table,
       used_symbol_refs,
       order_state,
       render_export_items_index_vec,
       inline_renders,
-    )?;
+    );
     let needs_extra_indent = matches!(
       self.options.format,
       rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
@@ -495,7 +501,7 @@ impl GenerateStage<'_> {
     let mut print_count: IndexVec<ModuleIdx, u32> = index_vec![0; ast_table.len()];
     for (chunk_idx, item) in chunk_graph.chunk_table.iter_enumerated() {
       // A record's modules were finalized and printed per carrier; its own ASTs stay untouched.
-      if self.inline_state.is_record(chunk_idx) || prepared_chunks.contains_key(&chunk_idx) {
+      if self.inline_state.is_record(chunk_idx) || owned_chunks.contains_key(&chunk_idx) {
         continue;
       }
       for &module_idx in &item.modules {
@@ -511,12 +517,12 @@ impl GenerateStage<'_> {
         if self.inline_state.is_record(chunk_idx) {
           return (chunk_idx, vec![], None);
         }
-        let prepared = prepared_chunks.remove(&chunk_idx);
+        let owned = owned_chunks.remove(&chunk_idx);
         let modules = item
           .modules
           .iter()
           .map(|&module_idx| {
-            let owned_ast = if prepared.is_none() && print_count[module_idx] == 1 {
+            let owned_ast = if owned.is_none() && print_count[module_idx] == 1 {
               ast_table[module_idx].take()
             } else {
               None
@@ -524,13 +530,44 @@ impl GenerateStage<'_> {
             (module_idx, owned_ast)
           })
           .collect::<Vec<_>>();
-        (chunk_idx, modules, prepared)
+        (chunk_idx, modules, owned)
       })
       .collect::<Vec<_>>();
     let shared_ast_table = &ast_table;
+    let make_ctx = |chunk_idx: ChunkIdx| GenerateContext {
+      chunk_idx,
+      chunk: &chunk_graph.chunk_table[chunk_idx],
+      options: self.options,
+      link_output: self.link_output,
+      used_symbol_refs,
+      order_wrap_state: order_state,
+      chunk_graph,
+      plugin_driver: self.plugin_driver,
+      module_id_to_codegen_ret: vec![],
+      render_export_items_index_vec,
+      resolved_paths: self.resolved_paths.as_ref(),
+      inline_state: &self.inline_state,
+      carried_renders: vec![],
+      group_body_codegen_rets: FxHashMap::default(),
+      hoisted_keep_names: &self.hoisted_keep_names,
+      chunk_ast_dce: None,
+      defer_ast: false,
+    };
+    let minify_options = chunk_ast_dce::build_minify_options(self.options);
+    // Each chunk is prepared, printed and (unless it waits for render hooks) released in one job,
+    // so the optimizer's scratch state and the printed output of a chunk coexist only with the
+    // chunks in flight, not with every chunk's ASTs.
     let results = work
       .into_par_iter()
-      .map(|(chunk_idx, modules, prepared)| {
+      .map(|(chunk_idx, modules, owned)| {
+        let prepared = owned
+          .map(|owned| {
+            owned.prepare(
+              &make_ctx(chunk_idx),
+              minify_options.expect("chunk ASTs are taken only when minifying"),
+            )
+          })
+          .transpose()?;
         // Positions of the chunk's normal modules, as `chunk_ast_dce` numbers them.
         let positions: FxHashMap<ModuleIdx, usize> = if prepared.is_some() {
           modules
@@ -573,23 +610,24 @@ impl GenerateStage<'_> {
           })
           .collect::<Vec<_>>();
         // Deferred chunks are assembled after the render hooks (`PendingChunk::assemble`).
-        Ok((codegen, prepared.map(|prepared| (chunk_idx, prepared))))
+        Ok((codegen, prepared.map(|prepared| (chunk_idx, prepared.into_printed()))))
       })
       .collect::<BuildResult<Vec<_>>>()?;
     let mut ret = Vec::with_capacity(results.len());
-    for (codegen, prepared) in results {
+    let mut printed_chunks = FxHashMap::default();
+    for (codegen, printed) in results {
       ret.push(codegen);
-      if let Some((idx, prepared)) = prepared {
-        prepared_chunks.insert(idx, prepared);
+      if let Some((idx, printed)) = printed {
+        printed_chunks.insert(idx, printed);
       }
     }
     drop(ast_table);
-    Ok((ret, prepared_chunks))
+    Ok((ret, printed_chunks))
   }
 
-  /// Takes the finalized ASTs of every eligible chunk into a chunk owner and optimizes it,
-  /// in parallel across chunks. See internal-docs/chunk-ast-minify/implementation.md.
-  fn run_chunk_ast_dce(
+  /// Takes the finalized ASTs of every eligible chunk into a chunk owner. Each owner is prepared
+  /// in its chunk's printing job. See internal-docs/chunk-ast-minify/implementation.md.
+  fn take_chunk_asts(
     &self,
     chunk_graph: &ChunkGraph,
     ast_table: &mut IndexEcmaAst,
@@ -597,10 +635,10 @@ impl GenerateStage<'_> {
     order_state: &super::order_wrap_state::OrderWrapState,
     render_export_items_index_vec: &IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>,
     inline_renders: &mut FxHashMap<ChunkIdx, Vec<CarriedRender>>,
-  ) -> BuildResult<PreparedChunks> {
-    let Some(minify_options) = chunk_ast_dce::build_minify_options(self.options) else {
-      return Ok(FxHashMap::default());
-    };
+  ) -> OwnedChunks {
+    if chunk_ast_dce::build_minify_options(self.options).is_none() {
+      return FxHashMap::default();
+    }
     let make_ctx = |chunk_idx: ChunkIdx| GenerateContext {
       chunk_idx,
       chunk: &chunk_graph.chunk_table[chunk_idx],
@@ -620,7 +658,7 @@ impl GenerateStage<'_> {
       chunk_ast_dce: None,
       defer_ast: false,
     };
-    let mut work = vec![];
+    let mut owned_chunks = FxHashMap::default();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
       if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
         || self.inline_state.is_record(chunk_idx)
@@ -659,15 +697,10 @@ impl GenerateStage<'_> {
         {
           owned.push_inline(carried);
         }
-        work.push((chunk_idx, owned));
+        owned_chunks.insert(chunk_idx, owned);
       }
     }
-    work
-      .into_par_iter()
-      .map(|(chunk_idx, asts)| {
-        asts.prepare(&make_ctx(chunk_idx), minify_options).map(|prepared| (chunk_idx, prepared))
-      })
-      .collect()
+    owned_chunks
   }
 
   fn trace_action_assets_ready(index_assets: &AssetVec) {

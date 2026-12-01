@@ -45,7 +45,7 @@ macro_rules! reject {
 
 pub use global::dedupe_sources;
 pub use owned::PendingChunk;
-pub(super) use owned::{ChunkAst, PreparedChunk};
+pub(super) use owned::{ChunkAst, PrintedChunk};
 
 #[derive(Clone, Copy)]
 pub(super) enum FinalTextSource {
@@ -127,8 +127,11 @@ pub struct ChunkAstDceOutput {
   /// `global` mode: maps of `imports`/`exports`, which can hold code moved out of modules.
   pub imports_map: Option<rolldown_sourcemap::SourceMap>,
   pub exports_map: Option<rolldown_sourcemap::SourceMap>,
-  /// `global` mode: the chunk's shared source space; modules are printed against it.
+  /// `global` mode: the chunk's shared source space; modules are printed against it. Released
+  /// once they are printed (`PreparedChunk::into_printed`).
   pub space: Option<std::sync::Arc<global::ChunkSourceSpace>>,
+  /// `global` mode: module maps may name other modules of the chunk as sources.
+  pub global: bool,
   pub property_mangle_cache: Option<oxc::minifier::ManglePropertyCache>,
 }
 

@@ -221,24 +221,29 @@ impl PreparedChunk {
     }
   }
 
-  pub(in crate::stages::generate_stage) fn into_render_state(
-    self,
-  ) -> (Option<ChunkAstDceOutput>, Option<PendingChunk>) {
-    if !self.deferred {
-      return (Some(self.output), None);
+  /// Called once the chunk's modules are printed. An optimized chunk releases its ASTs here, so
+  /// a build holds at most the chunks being prepared or printed at once, besides the ones that
+  /// wait for their render hooks.
+  pub(in crate::stages::generate_stage) fn into_printed(self) -> PrintedChunk {
+    if self.deferred {
+      return PrintedChunk::Deferred(self);
     }
-    // Flat deferred chunks are assembled after the render hooks (`PendingChunk::assemble`), so a
-    // chunk whose code a hook replaces never pays for it.
-    (
-      None,
-      Some(PendingChunk {
-        ast: self.ast,
-        layout: None,
-        prefix: String::new(),
-        suffix: String::new(),
-        wrapped: false,
-      }),
-    )
+    let mut output = self.output;
+    output.global = output.space.take().is_some();
+    PrintedChunk::Optimized(output)
+  }
+
+  /// A flat deferred chunk is assembled after the render hooks (`PendingChunk::assemble`), so a
+  /// chunk whose code a hook replaces never pays for it.
+  pub(in crate::stages::generate_stage) fn into_pending(self) -> PendingChunk {
+    debug_assert!(self.deferred);
+    PendingChunk {
+      ast: self.ast,
+      layout: None,
+      prefix: String::new(),
+      suffix: String::new(),
+      wrapped: false,
+    }
   }
 
   pub(in crate::stages::generate_stage) fn into_wrapped(
@@ -292,6 +297,14 @@ impl PreparedChunk {
       wrapped: true,
     })
   }
+}
+
+/// A prepared chunk after its modules were printed.
+pub(in crate::stages::generate_stage) enum PrintedChunk {
+  /// Optimized before rendering; its ASTs are released.
+  Optimized(ChunkAstDceOutput),
+  /// Retains its ASTs for optimization after the render hooks.
+  Deferred(PreparedChunk),
 }
 
 pub struct PendingChunk {
@@ -398,7 +411,7 @@ impl PendingChunk {
     if self.wrapped {
       return global::optimize_wrapped(ctx, &ast.allocator, program, layout, minify_options);
     }
-    let output = global::optimize_chunk(
+    let mut output = global::optimize_chunk(
       ctx,
       &ast.allocator,
       &mut ast.programs,
@@ -406,10 +419,11 @@ impl PendingChunk {
       layout,
       minify_options,
     );
-    let space = output.space.as_ref().expect("global chunk source space");
+    let shared_space = output.space.take().expect("global chunk source space");
+    let space = &*shared_space;
     let roots = FrozenRoots(&ast.programs);
     let roots = &roots;
-    let module_sources: Vec<_> = (0..roots.len())
+    let mut module_sources: Vec<_> = (0..roots.len())
       .into_par_iter()
       .map(|pos| {
         let root = roots.get(pos);
@@ -424,6 +438,10 @@ impl PendingChunk {
         )
       })
       .collect();
+    // Every module is printed: release the ASTs, arenas and the shared source space before the
+    // chunk is joined, so they never coexist with the joined code and map.
+    drop(shared_space);
+    drop(self.ast);
     let mut joiner = rolldown_sourcemap::SourceJoiner::default();
     if !self.prefix.is_empty() {
       joiner.append_source(self.prefix);
@@ -456,6 +474,14 @@ impl PendingChunk {
     }
     let (code, map) = joiner.join();
     drop(joiner);
+    // The chunk map covers the module sources; the final metadata reads only their code.
+    for (_, sources) in &mut module_sources {
+      if let Some(sources) = sources.as_mut().and_then(Arc::get_mut) {
+        for source in sources.iter_mut() {
+          drop(source.take_sourcemap());
+        }
+      }
+    }
     OptimizedChunk {
       code,
       map: map.map(global::dedupe_sources),

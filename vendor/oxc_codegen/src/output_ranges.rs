@@ -74,10 +74,24 @@ impl Codegen<'_> {
         self
     }
 
+    // These hooks run around most nodes, so with recording off each must stay an inlined field
+    // check: as calls they cost every print, including ones that never record ranges.
+    #[inline(always)]
+    pub(crate) fn records_output_ranges(&self) -> bool {
+        self.output_ranges.is_some()
+    }
+
+    #[inline(always)]
     pub(crate) fn begin_output_fragment(&mut self, span: Span) -> bool {
-        let Some(ranges) = &mut self.output_ranges else {
+        if self.output_ranges.is_none() {
             return false;
-        };
+        }
+        self.begin_output_fragment_recording(span)
+    }
+
+    #[inline(never)]
+    fn begin_output_fragment_recording(&mut self, span: Span) -> bool {
+        let ranges = self.output_ranges.as_mut().unwrap();
         if ranges.active.is_some() {
             return false;
         }
@@ -89,34 +103,56 @@ impl Codegen<'_> {
         true
     }
 
+    #[inline(always)]
     pub(crate) fn end_output_fragment(&mut self, claimed: bool) {
-        if !claimed {
-            return;
+        if claimed {
+            self.end_output_fragment_recording();
         }
+    }
+
+    #[inline(never)]
+    fn end_output_fragment_recording(&mut self) {
         let ranges = self.output_ranges.as_mut().unwrap();
         ranges.flush(self.code.len());
         ranges.active = None;
     }
 
+    #[inline(always)]
     pub(crate) fn defer_output_semicolon(&mut self) {
         if let Some(ranges) = &mut self.output_ranges {
             ranges.pending_semicolon = ranges.active;
         }
     }
 
+    #[inline(always)]
     pub(crate) fn begin_output_semicolon(&mut self) -> Option<u32> {
-        let Some(ranges) = &mut self.output_ranges else {
+        if self.output_ranges.is_none() {
             return None;
-        };
-        ranges.flush(self.code.len());
+        }
+        self.begin_output_semicolon_recording()
+    }
+
+    #[inline(never)]
+    fn begin_output_semicolon_recording(&mut self) -> Option<u32> {
+        let len = self.code.len();
+        let ranges = self.output_ranges.as_mut().unwrap();
+        ranges.flush(len);
         std::mem::replace(&mut ranges.active, ranges.pending_semicolon.take())
     }
 
+    #[inline(always)]
     pub(crate) fn end_output_semicolon(&mut self, previous: Option<u32>) {
-        if let Some(ranges) = &mut self.output_ranges {
-            ranges.flush(self.code.len());
-            ranges.active = previous;
+        if self.output_ranges.is_some() {
+            self.end_output_semicolon_recording(previous);
         }
+    }
+
+    #[inline(never)]
+    fn end_output_semicolon_recording(&mut self, previous: Option<u32>) {
+        let len = self.code.len();
+        let ranges = self.output_ranges.as_mut().unwrap();
+        ranges.flush(len);
+        ranges.active = previous;
     }
 
     pub(crate) fn finish_output_ranges(&mut self) -> Vec<OutputRange> {

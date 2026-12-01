@@ -104,8 +104,33 @@ impl Gen for Directive<'_> {
 }
 
 impl Gen for Statement<'_> {
+    // rolldown patch: output-range recording wraps printing in an outlined copy, so the
+    // non-recording path keeps upstream's dispatch and its tail calls.
+    #[inline]
     fn r#gen(&self, p: &mut Codegen, ctx: Context) {
+        if p.records_output_ranges() {
+            self.print_recording(p, ctx);
+        } else {
+            self.print_statement(p, ctx);
+        }
+    }
+}
+
+trait PrintStatement {
+    fn print_statement(&self, p: &mut Codegen, ctx: Context);
+    fn print_recording(&self, p: &mut Codegen, ctx: Context);
+}
+
+impl PrintStatement for Statement<'_> {
+    #[inline(never)]
+    fn print_recording(&self, p: &mut Codegen, ctx: Context) {
         let claimed = p.begin_output_fragment(self.span());
+        self.print_statement(p, ctx);
+        p.end_output_fragment(claimed);
+    }
+
+    #[inline(always)]
+    fn print_statement(&self, p: &mut Codegen, ctx: Context) {
         match self {
             // Most common statements first (based on parser order and frequency)
             Self::BlockStatement(stmt) => {
@@ -207,7 +232,6 @@ impl Gen for Statement<'_> {
                 p.print_semicolon_after_statement();
             }
         }
-        p.end_output_fragment(claimed);
     }
 }
 
@@ -1309,8 +1333,32 @@ impl Gen for ExportDefaultDeclarationKind<'_> {
 }
 
 impl GenExpr for Expression<'_> {
+    // rolldown patch: see `Statement::gen`.
+    #[inline]
     fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
+        if p.records_output_ranges() {
+            self.print_recording(p, precedence, ctx);
+        } else {
+            self.print_expression(p, precedence, ctx);
+        }
+    }
+}
+
+trait PrintExpression {
+    fn print_expression(&self, p: &mut Codegen, precedence: Precedence, ctx: Context);
+    fn print_recording(&self, p: &mut Codegen, precedence: Precedence, ctx: Context);
+}
+
+impl PrintExpression for Expression<'_> {
+    #[inline(never)]
+    fn print_recording(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
         let claimed = p.begin_output_fragment(self.span());
+        self.print_expression(p, precedence, ctx);
+        p.end_output_fragment(claimed);
+    }
+
+    #[inline(always)]
+    fn print_expression(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
         match self {
             // Most common expressions first (identifiers, member access, calls)
             Self::Identifier(ident) => ident.print(p, ctx),
@@ -1396,7 +1444,6 @@ impl GenExpr for Expression<'_> {
             // V8 intrinsics (rare)
             Self::V8IntrinsicExpression(e) => e.print_expr(p, precedence, ctx),
         }
-        p.end_output_fragment(claimed);
     }
 }
 

@@ -940,8 +940,25 @@ impl<'a> Codegen<'a> {
         self.print_ascii_byte(b'}');
     }
 
+    // rolldown patch: see `Statement::gen`.
+    #[inline]
     fn print_body(&mut self, stmt: &Statement<'_>, ctx: Context) {
+        if self.records_output_ranges() {
+            self.print_body_recording(stmt, ctx);
+        } else {
+            self.print_body_inner(stmt, ctx);
+        }
+    }
+
+    #[inline(never)]
+    fn print_body_recording(&mut self, stmt: &Statement<'_>, ctx: Context) {
         let claimed = self.begin_output_fragment(stmt.span());
+        self.print_body_inner(stmt, ctx);
+        self.end_output_fragment(claimed);
+    }
+
+    #[inline(always)]
+    fn print_body_inner(&mut self, stmt: &Statement<'_>, ctx: Context) {
         match stmt {
             Statement::BlockStatement(stmt) => {
                 self.print_soft_space();
@@ -961,7 +978,6 @@ impl<'a> Codegen<'a> {
                 stmt.print(self, ctx);
             }
         }
-        self.end_output_fragment(claimed);
     }
 
     fn print_block_statement(&mut self, stmt: &BlockStatement<'_>, ctx: Context) {

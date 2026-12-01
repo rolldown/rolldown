@@ -33,7 +33,7 @@
 //!
 //! [cjs-module-lexer]: https://github.com/nodejs/cjs-module-lexer
 
-use oxc_ast::ast::{Argument, AssignmentTarget, CallExpression, Expression};
+use oxc_ast::ast::{Argument, AssignmentTarget, CallExpression, Expression, StringLiteral};
 use oxc_syntax::precedence::Precedence;
 
 use crate::{
@@ -167,8 +167,14 @@ pub fn try_print_equality_string(
     if !matches!(str_lit.value.as_str(), Some("default" | "__esModule")) {
         return false;
     }
+    print_equality_string(p, str_lit);
+    true
+}
+
+// rolldown patch: keeps the checks above small enough to stay inlined into the binary visitor.
+#[inline(never)]
+fn print_equality_string(p: &mut Codegen, str_lit: &StringLiteral) {
     let claimed = p.begin_output_fragment(str_lit.span);
     p.print_string_literal(str_lit, false);
     p.end_output_fragment(claimed);
-    true
 }

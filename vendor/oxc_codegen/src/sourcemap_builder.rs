@@ -398,7 +398,10 @@ impl<'a> SourcemapBuilder<'a> {
         idx
     }
 
+    // rolldown patch: `add_unmapped` is a second caller; keep this inlined into the hot
+    // `add_source_mapping` as upstream's single call site is.
     #[expect(clippy::cast_possible_truncation)]
+    #[inline(always)]
     fn update_generated_line_and_column(&mut self, output: &[u8]) {
         let len = output.len();
         let start_index = self.last_generated_update;

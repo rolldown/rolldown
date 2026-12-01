@@ -1,6 +1,6 @@
-diff -ru -U0 a/src/binary_expr_visitor.rs b/src/binary_expr_visitor.rs
---- a/src/binary_expr_visitor.rs	2026-12-01 02:42:49.881592948 +0000
-+++ b/src/binary_expr_visitor.rs	2026-12-01 02:42:49.883610144 +0000
+diff -ru a/src/binary_expr_visitor.rs b/src/binary_expr_visitor.rs
+--- a/src/binary_expr_visitor.rs	2026-12-01 09:27:57.913285937 +0000
++++ b/src/binary_expr_visitor.rs	2026-12-01 09:27:57.915500132 +0000
 @@ -105,6 +105,7 @@
      pub operator: BinaryishOperator,
      pub wrap: bool,
@@ -36,9 +36,18 @@ diff -ru -U0 a/src/binary_expr_visitor.rs b/src/binary_expr_visitor.rs
 +        p.end_output_fragment(self.output_claimed);
      }
  }
-diff -ru -U0 a/src/cjs_module_lexer.rs b/src/cjs_module_lexer.rs
---- a/src/cjs_module_lexer.rs	2026-12-01 02:42:49.881612402 +0000
-+++ b/src/cjs_module_lexer.rs	2026-12-01 02:42:49.883625113 +0000
+diff -ru a/src/cjs_module_lexer.rs b/src/cjs_module_lexer.rs
+--- a/src/cjs_module_lexer.rs	2026-12-01 09:27:57.913329189 +0000
++++ b/src/cjs_module_lexer.rs	2026-12-01 09:27:57.915544170 +0000
+@@ -33,7 +33,7 @@
+ //!
+ //! [cjs-module-lexer]: https://github.com/nodejs/cjs-module-lexer
+ 
+-use oxc_ast::ast::{Argument, AssignmentTarget, CallExpression, Expression};
++use oxc_ast::ast::{Argument, AssignmentTarget, CallExpression, Expression, StringLiteral};
+ use oxc_syntax::precedence::Precedence;
+ 
+ use crate::{
 @@ -54,7 +54,9 @@
          return false;
      };
@@ -69,18 +78,25 @@ diff -ru -U0 a/src/cjs_module_lexer.rs b/src/cjs_module_lexer.rs
      p.print_ascii_byte(b']');
      true
  }
-@@ -161,6 +167,8 @@
+@@ -161,6 +167,14 @@
      if !matches!(str_lit.value.as_str(), Some("default" | "__esModule")) {
          return false;
      }
-+    let claimed = p.begin_output_fragment(str_lit.span);
-     p.print_string_literal(str_lit, false);
-+    p.end_output_fragment(claimed);
+-    p.print_string_literal(str_lit, false);
++    print_equality_string(p, str_lit);
      true
  }
-diff -ru -U0 a/src/comment.rs b/src/comment.rs
---- a/src/comment.rs	2026-12-01 02:42:49.881628929 +0000
-+++ b/src/comment.rs	2026-12-01 02:42:49.883640423 +0000
++
++// rolldown patch: keeps the checks above small enough to stay inlined into the binary visitor.
++#[inline(never)]
++fn print_equality_string(p: &mut Codegen, str_lit: &StringLiteral) {
++    let claimed = p.begin_output_fragment(str_lit.span);
++    p.print_string_literal(str_lit, false);
++    p.end_output_fragment(claimed);
++}
+diff -ru a/src/comment.rs b/src/comment.rs
+--- a/src/comment.rs	2026-12-01 09:27:57.913346673 +0000
++++ b/src/comment.rs	2026-12-01 09:27:57.915566703 +0000
 @@ -392,16 +392,20 @@
          let Some(comments) = self.comments.remove(&start) else { return false };
  
@@ -163,42 +179,77 @@ diff -ru -U0 a/src/comment.rs b/src/comment.rs
      }
  
      /// Handle Eof / Linked / External Comments.
-diff -ru -U0 a/src/gen.rs b/src/gen.rs
---- a/src/gen.rs	2026-12-01 02:42:49.881663415 +0000
-+++ b/src/gen.rs	2026-12-01 02:42:49.883673836 +0000
-@@ -105,6 +105,7 @@
+diff -ru a/src/gen.rs b/src/gen.rs
+--- a/src/gen.rs	2026-12-01 09:27:57.913407423 +0000
++++ b/src/gen.rs	2026-12-01 09:27:57.915611613 +0000
+@@ -104,7 +104,33 @@
+ }
  
  impl Gen for Statement<'_> {
++    // rolldown patch: output-range recording wraps printing in an outlined copy, so the
++    // non-recording path keeps upstream's dispatch and its tail calls.
++    #[inline]
      fn r#gen(&self, p: &mut Codegen, ctx: Context) {
++        if p.records_output_ranges() {
++            self.print_recording(p, ctx);
++        } else {
++            self.print_statement(p, ctx);
++        }
++    }
++}
++
++trait PrintStatement {
++    fn print_statement(&self, p: &mut Codegen, ctx: Context);
++    fn print_recording(&self, p: &mut Codegen, ctx: Context);
++}
++
++impl PrintStatement for Statement<'_> {
++    #[inline(never)]
++    fn print_recording(&self, p: &mut Codegen, ctx: Context) {
 +        let claimed = p.begin_output_fragment(self.span());
++        self.print_statement(p, ctx);
++        p.end_output_fragment(claimed);
++    }
++
++    #[inline(always)]
++    fn print_statement(&self, p: &mut Codegen, ctx: Context) {
          match self {
              // Most common statements first (based on parser order and frequency)
              Self::BlockStatement(stmt) => {
-@@ -206,6 +207,7 @@
-                 p.print_semicolon_after_statement();
-             }
-         }
-+        p.end_output_fragment(claimed);
-     }
+@@ -1307,7 +1333,32 @@
  }
  
-@@ -1308,6 +1310,7 @@
- 
  impl GenExpr for Expression<'_> {
++    // rolldown patch: see `Statement::gen`.
++    #[inline]
      fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
++        if p.records_output_ranges() {
++            self.print_recording(p, precedence, ctx);
++        } else {
++            self.print_expression(p, precedence, ctx);
++        }
++    }
++}
++
++trait PrintExpression {
++    fn print_expression(&self, p: &mut Codegen, precedence: Precedence, ctx: Context);
++    fn print_recording(&self, p: &mut Codegen, precedence: Precedence, ctx: Context);
++}
++
++impl PrintExpression for Expression<'_> {
++    #[inline(never)]
++    fn print_recording(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
 +        let claimed = p.begin_output_fragment(self.span());
++        self.print_expression(p, precedence, ctx);
++        p.end_output_fragment(claimed);
++    }
++
++    #[inline(always)]
++    fn print_expression(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
          match self {
              // Most common expressions first (identifiers, member access, calls)
              Self::Identifier(ident) => ident.print(p, ctx),
-@@ -1393,6 +1396,7 @@
-             // V8 intrinsics (rare)
-             Self::V8IntrinsicExpression(e) => e.print_expr(p, precedence, ctx),
-         }
-+        p.end_output_fragment(claimed);
-     }
- }
- 
-@@ -2054,6 +2058,7 @@
+@@ -2054,6 +2105,7 @@
  impl GenExpr for BinaryExpression<'_> {
      fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
          let v = BinaryExpressionVisitor {
@@ -206,7 +257,7 @@ diff -ru -U0 a/src/gen.rs b/src/gen.rs
              // SAFETY:
              // The pointer is stored on the heap and all will be consumed in the binary expression visitor.
              e: Binaryish::Binary(unsafe {
-@@ -2084,6 +2089,7 @@
+@@ -2084,6 +2136,7 @@
  impl GenExpr for LogicalExpression<'_> {
      fn gen_expr(&self, p: &mut Codegen, precedence: Precedence, ctx: Context) {
          let v = BinaryExpressionVisitor {
@@ -214,9 +265,9 @@ diff -ru -U0 a/src/gen.rs b/src/gen.rs
              // SAFETY:
              // The pointer is stored on the heap and all will be consumed in the binary expression visitor.
              e: Binaryish::Logical(unsafe {
-diff -ru -U0 a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2026-12-01 02:42:49.881719791 +0000
-+++ b/src/lib.rs	2026-12-01 02:42:49.883728249 +0000
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs	2026-12-01 09:27:57.913467271 +0000
++++ b/src/lib.rs	2026-12-01 09:27:57.915685401 +0000
 @@ -32,10 +32,15 @@
  #[cfg(feature = "sourcemap")]
  mod sourcemap_builder;
@@ -411,7 +462,7 @@ diff -ru -U0 a/src/lib.rs b/src/lib.rs
          self.print_ascii_byte(b'}');
      }
  
-@@ -863,11 +936,12 @@
+@@ -863,11 +936,29 @@
      fn print_block_end(&mut self, span: Span) {
          self.dedent();
          self.print_indent();
@@ -420,20 +471,29 @@ diff -ru -U0 a/src/lib.rs b/src/lib.rs
          self.print_ascii_byte(b'}');
      }
  
++    // rolldown patch: see `Statement::gen`.
++    #[inline]
      fn print_body(&mut self, stmt: &Statement<'_>, ctx: Context) {
++        if self.records_output_ranges() {
++            self.print_body_recording(stmt, ctx);
++        } else {
++            self.print_body_inner(stmt, ctx);
++        }
++    }
++
++    #[inline(never)]
++    fn print_body_recording(&mut self, stmt: &Statement<'_>, ctx: Context) {
 +        let claimed = self.begin_output_fragment(stmt.span());
++        self.print_body_inner(stmt, ctx);
++        self.end_output_fragment(claimed);
++    }
++
++    #[inline(always)]
++    fn print_body_inner(&mut self, stmt: &Statement<'_>, ctx: Context) {
          match stmt {
              Statement::BlockStatement(stmt) => {
                  self.print_soft_space();
-@@ -887,6 +961,7 @@
-                 stmt.print(self, ctx);
-             }
-         }
-+        self.end_output_fragment(claimed);
-     }
- 
-     fn print_block_statement(&mut self, stmt: &BlockStatement<'_>, ctx: Context) {
-@@ -951,6 +1026,7 @@
+@@ -951,6 +1042,7 @@
              && let Expression::StringLiteral(string) = expr
          {
              // Mirror `ExpressionStatement`'s printer, which this path stands in for
@@ -441,7 +501,7 @@ diff -ru -U0 a/src/lib.rs b/src/lib.rs
              self.print_comments_at(stmt.span.start);
              if self.indent > 0 || self.print_next_indent_as_space {
                  self.print_indent();
-@@ -964,6 +1040,7 @@
+@@ -964,6 +1056,7 @@
                  self.print_ascii_byte(b')');
              }
              self.print_semicolon_after_statement();
@@ -449,7 +509,7 @@ diff -ru -U0 a/src/lib.rs b/src/lib.rs
          } else {
              first.print(self, ctx);
          }
-@@ -1167,6 +1244,18 @@
+@@ -1167,6 +1260,18 @@
      #[expect(clippy::needless_pass_by_ref_mut, clippy::unused_self)]
      fn add_source_mapping(&mut self, _span: Span) {}
  
@@ -469,16 +529,16 @@ diff -ru -U0 a/src/lib.rs b/src/lib.rs
      fn add_source_mapping_end(&mut self, span: Span) {
          if let Some(sourcemap_builder) = self.sourcemap_builder.as_mut()
 Only in b/src: output_ranges.rs
-diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
---- a/src/sourcemap_builder.rs	2026-12-01 02:42:49.881774653 +0000
-+++ b/src/sourcemap_builder.rs	2026-12-01 02:42:49.883779496 +0000
+diff -ru a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
+--- a/src/sourcemap_builder.rs	2026-12-01 09:27:57.913530214 +0000
++++ b/src/sourcemap_builder.rs	2026-12-01 09:27:57.915788919 +0000
 @@ -1,4 +1,4 @@
 -use std::{borrow::Cow, collections::hash_map::Entry, path::Path};
 +use std::{borrow::Cow, collections::hash_map::Entry, path::Path, sync::Arc};
  
  use oxc_index::{IndexVec, define_nonmax_u32_index_type};
  use oxc_span::Span;
-@@ -56,6 +56,42 @@
+@@ -56,6 +56,49 @@
      columns: Vec<u32>,
  }
  
@@ -503,8 +563,15 @@ diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
 +                    .column_offsets_id
 +                    .map(|id| ColumnOffsetsId::from_usize(id.index() + column_base)),
 +            }));
-+            // `ColumnOffsets` are relative to their line's start, so they move as they are.
-+            out.column_offsets.extend(part.column_offsets);
++            // `ColumnOffsets` are relative to their line's start; only their index into the
++            // shared `columns` buffer moves.
++            #[expect(clippy::cast_possible_truncation)]
++            let columns_base = out.columns.len() as u32;
++            out.column_offsets.extend(part.column_offsets.into_iter().map(|offsets| ColumnOffsets {
++                byte_offset_to_first: offsets.byte_offset_to_first,
++                start: offsets.start + columns_base,
++            }));
++            out.columns.extend(part.columns);
 +        }
 +        out
 +    }
@@ -521,7 +588,7 @@ diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
  #[derive(Debug)]
  pub struct Line {
      byte_offset_to_start_of_line: u32,
-@@ -77,7 +113,9 @@
+@@ -77,7 +120,9 @@
      last_generated_update: usize,
      last_position: Option<u32>,
      last_token_has_name: bool,
@@ -532,7 +599,7 @@ diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
      generated_line: u32,
      generated_column: u32,
      /// Tracks the last accessed line index to optimize sequential lookups in `search_original_line_and_column`.
-@@ -88,9 +126,19 @@
+@@ -88,9 +133,19 @@
  
  impl<'a> SourcemapBuilder<'a> {
      pub fn new(path: &Path, source_text: &'a str) -> Self {
@@ -554,7 +621,7 @@ diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
          Self {
              source_name: path.to_string_lossy().into_owned(),
              original_source: source_text,
-@@ -203,6 +251,22 @@
+@@ -203,6 +258,22 @@
          self.last_token_has_name = name_id.is_some();
      }
  
@@ -577,10 +644,55 @@ diff -ru -U0 a/src/sourcemap_builder.rs b/src/sourcemap_builder.rs
      fn add_name(&mut self, name: &'a str) -> u32 {
          match self.names_map.entry(name) {
              Entry::Occupied(entry) => *entry.get(),
-@@ -847,6 +911,23 @@
+@@ -327,7 +398,10 @@
+         idx
+     }
+ 
++    // rolldown patch: `add_unmapped` is a second caller; keep this inlined into the hot
++    // `add_source_mapping` as upstream's single call site is.
+     #[expect(clippy::cast_possible_truncation)]
++    #[inline(always)]
+     fn update_generated_line_and_column(&mut self, output: &[u8]) {
+         let len = output.len();
+         let start_index = self.last_generated_update;
+@@ -847,6 +921,57 @@
      }
  
      #[test]
++    fn concat_line_offset_tables_matches_each_part() {
++        // Each part has non-ASCII lines, so the shared column buffer must be rebased. A part
++        // keeps its own line boundaries, so compare lines relative to the part's first line.
++        let parts = ["a\né😀x = 1;\n", "b\nü€y = 2;\nz\n", "ñ✓w"];
++        let joined = parts.concat();
++        let mut bases = vec![];
++        let mut base = 0;
++        let tables = Arc::new(LineOffsetTables::concat(parts.iter().map(|part| {
++            bases.push(base);
++            let item = (base, LineOffsetTables::new(part));
++            base += u32::try_from(part.len()).unwrap();
++            item
++        })));
++        let mut concatenated = SourcemapBuilder::new_with_line_offset_tables(
++            Path::new("x.js"),
++            &joined,
++            Arc::clone(&tables),
++        );
++        for (part, base) in parts.iter().zip(bases) {
++            let mut own = SourcemapBuilder::new(Path::new("x.js"), part);
++            let first_line = tables.line_index_of(base);
++            for (position, _) in part.char_indices() {
++                let position = u32::try_from(position).unwrap();
++                let (line, column) = concatenated.search_original_line_and_column(base + position);
++                assert_eq!(
++                    (line - first_line, column),
++                    own.search_original_line_and_column(position),
++                    "part at {base}, byte offset {position}"
++                );
++            }
++        }
++    }
++
++    #[test]
 +    fn unmapped_boundary_resumes_same_original_position() {
 +        let mut builder = SourcemapBuilder::new(Path::new("x.js"), "a");
 +        builder.add_unmapped(b"");

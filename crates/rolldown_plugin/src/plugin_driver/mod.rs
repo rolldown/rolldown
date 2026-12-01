@@ -54,7 +54,6 @@ pub struct PluginDriver {
   plugins: IndexPluginable,
   contexts: IndexPluginContext,
   hook_orders: PluginHookOrders,
-  pub(crate) has_only_builtin_resolve_hooks: bool,
   pub(crate) should_skip_user_plugins_for_lazy_proxy_modules: bool,
   pub(crate) lazy_compilation_plugin_idx: Option<PluginIdx>,
   pub file_emitter: SharedFileEmitter,
@@ -73,22 +72,6 @@ pub struct PluginDriver {
 }
 
 impl PluginDriver {
-  #[inline]
-  pub fn has_only_builtin_resolve_hooks(&self) -> bool {
-    self.has_only_builtin_resolve_hooks
-  }
-
-  #[inline]
-  pub fn has_module_parsed_hooks(&self) -> bool {
-    !self.hook_orders.order_by_module_parsed_meta.is_empty()
-  }
-
-  #[inline]
-  pub fn has_no_resolve_hooks(&self) -> bool {
-    self.hook_orders.order_by_resolve_id_meta.is_empty()
-      && self.hook_orders.order_by_resolve_dynamic_import_meta.is_empty()
-  }
-
   /// Detaches the backing shard tables of `watch_files` and `module_infos` so
   /// both maps become empty immediately while callers can drop the detached
   /// allocations off the critical path.
@@ -316,7 +299,7 @@ enum ContextLoadState {
 }
 
 #[derive(Default)]
-pub struct ContextLoadCompletionManager {
+struct ContextLoadCompletionManager {
   states: DashMap<ModuleId, ContextLoadState>,
 }
 

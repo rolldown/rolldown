@@ -23,7 +23,6 @@ Because several constants and fast paths above interact directly with OS kernels
 
 - **Linux (`ext4`/`xfs`) and Windows (`NTFS`) concurrency sweeps:** Re-sweep `IO_SHARDS` on Linux (both warm page cache and cold NVMe) and Windows NTFS (`ci: windows`) to determine whether `IO_SHARDS = 4` should become a per-OS `#[cfg(target_os = ...)]` constant.
 - **Cold and remote storage.** Measure time to first parsed module and overall throughput on cloud block storage, VirtioFS and WSL2.
-- **Deferred barrel resolution.** Check the 256-record parallelism threshold on small CI runners and multi-socket systems.
 
 ## Related
 

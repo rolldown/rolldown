@@ -91,20 +91,10 @@ impl PluginDriverFactory {
         })));
       });
 
-      let hook_orders = PluginHookOrders::new(&index_plugins, &plugin_usage_vec);
-      let has_only_builtin_resolve_hooks =
-        hook_orders.order_by_resolve_dynamic_import_meta.is_empty()
-          && hook_orders.order_by_resolve_id_meta.iter().all(|&idx| {
-            matches!(
-              index_plugins[idx].call_name().as_ref(),
-              "builtin:data-url" | "builtin:oxc-runtime"
-            )
-          });
       crate::plugin_driver::PluginDriver {
-        hook_orders,
+        hook_orders: PluginHookOrders::new(&index_plugins, &plugin_usage_vec),
         plugins: index_plugins,
         contexts: index_contexts,
-        has_only_builtin_resolve_hooks,
         should_skip_user_plugins_for_lazy_proxy_modules,
         lazy_compilation_plugin_idx,
         file_emitter: Arc::clone(file_emitter),

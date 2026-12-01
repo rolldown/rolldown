@@ -261,7 +261,7 @@ impl BarrelInfo {
 
   pub fn into_barrel_module_state(
     self,
-    tracked_records: FxHashMap<ImportRecordIdx, (ImportRecordStateInit, Option<ResolvedId>)>,
+    tracked_records: FxHashMap<ImportRecordIdx, (ImportRecordStateInit, ResolvedId)>,
     remaining_imported_specifiers: FxHashMap<ImportRecordIdx, ImportedExports>,
   ) -> LazyBarrelInfo {
     assert!(
@@ -276,7 +276,7 @@ impl BarrelInfo {
 pub struct LazyBarrelInfo {
   pub info: BarrelInfo,
   pub remaining_imported_specifiers: FxHashMap<ImportRecordIdx, ImportedExports>,
-  pub tracked_records: FxHashMap<ImportRecordIdx, (ImportRecordStateInit, Option<ResolvedId>)>,
+  pub tracked_records: FxHashMap<ImportRecordIdx, (ImportRecordStateInit, ResolvedId)>,
 }
 
 /// Try to extract BarrelInfo from EcmaView for lazy barrel optimization

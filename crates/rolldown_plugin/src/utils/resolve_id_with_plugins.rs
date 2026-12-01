@@ -113,29 +113,13 @@ pub async fn resolve_id_with_plugins<Fs: FileSystem>(
   }
 
   // Auto external http url or data url
-  let resolved = resolve_id_without_plugins(
-    resolver,
-    specifier,
-    importer_raw_id,
-    import_kind,
-    is_user_defined_entry,
-  );
-  Ok(resolved.map(|resolved_id| ResolvedId { attributes: attributes.clone(), ..resolved_id }))
-}
-
-pub fn resolve_id_without_plugins<Fs: FileSystem>(
-  resolver: &Resolver<Fs>,
-  specifier: &str,
-  importer_raw_id: Option<&str>,
-  import_kind: ImportKind,
-  is_user_defined_entry: bool,
-) -> Result<ResolvedId, ResolveError> {
-  if is_http_url(specifier) || is_data_url(specifier) {
+  let resolved = if is_http_url(specifier) || is_data_url(specifier) {
     Ok(ResolvedId { id: ModuleId::new(specifier), external: true.into(), ..Default::default() })
   } else {
     // Attributes don't change which file a specifier resolves to.
     resolve_id(resolver, specifier, importer_raw_id, import_kind, is_user_defined_entry)
-  }
+  };
+  Ok(resolved.map(|resolved_id| ResolvedId { attributes: attributes.clone(), ..resolved_id }))
 }
 
 fn resolve_id<Fs: FileSystem>(

@@ -27,9 +27,7 @@ use crate::{
 };
 
 use super::{
-  resolve_utils::{
-    is_builtin_virtual_resolve, resolve_dependencies, resolve_non_import_dependencies_sync,
-  },
+  resolve_utils::resolve_dependencies,
   task_context::{TaskContext, TaskMessageGuard},
 };
 
@@ -40,8 +38,12 @@ pub struct ModuleTaskOwner {
 }
 
 impl ModuleTaskOwner {
-  pub fn from_parts(source: &ArcStr, importer_id: &ArcStr, importee_span: Span) -> Self {
-    Self { source: source.clone(), importer_id: importer_id.clone(), importee_span }
+  pub fn new(normal_module: &NormalModule, importee_span: Span) -> Self {
+    Self {
+      source: normal_module.source.clone(),
+      importer_id: normal_module.stable_id.as_arc_str().clone(),
+      importee_span,
+    }
   }
 
   pub fn to_external_conflict_importer(&self) -> ExternalModuleConflictImporter {
@@ -110,7 +112,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     guard.mark_sent();
   }
 
-  #[expect(clippy::too_many_lines)]
   async fn run_inner(&self) -> BuildResult<()> {
     let id = self.resolved_id.id.clone();
 
@@ -205,8 +206,39 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       .plugin_driver
       .mark_context_load_progress(module.id.clone(), ContextLoadProgress::Parsed);
 
-    // Build lazy barrel info before dependency resolution so pure-Rust zero-plugin builds can
-    // defer resolving unused barrel re-exports until `ModuleLoader` actually demands them.
+    let resolved_deps = resolve_dependencies(
+      &self.resolved_id,
+      &self.ctx.options,
+      &self.ctx.resolver,
+      &self.ctx.plugin_driver,
+      &raw_import_records,
+      module.ecma_view.source.clone(),
+      &mut warnings,
+    )
+    .await?;
+
+    let mut static_ids = FxIndexSet::default();
+    let mut dynamic_ids = FxIndexSet::default();
+    for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
+      match record.kind {
+        ImportKind::Import | ImportKind::Require | ImportKind::NewUrl => {
+          static_ids.insert(info.id.clone());
+        }
+        ImportKind::DynamicImport => {
+          dynamic_ids.insert(info.id.clone());
+        }
+        ImportKind::HotAccept => {
+          module.ecma_view.hmr_info.deps.insert(info.id.clone());
+        }
+        // for a none css module, we should not have `at-import` or `url-import`
+        ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),
+      }
+    }
+
+    module.ecma_view.imported_ids = static_ids.into_iter().collect();
+    module.ecma_view.dynamically_imported_ids = dynamic_ids.into_iter().collect();
+
+    // Build lazy barrel info if the experimental flag is enabled
     let barrel_info = if self.flat_options.is_lazy_barrel_enabled() {
       try_extract_lazy_barrel_info(&module.ecma_view, &raw_import_records)
     } else {
@@ -241,68 +273,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         }
       }
     }
-
-    let defer_barrel_resolution = barrel_info.is_some()
-      && !self.ctx.plugin_driver.has_module_parsed_hooks()
-      && self.ctx.can_resolve_sync
-      && !self.is_user_defined_entry
-      && !self.ctx.options.experimental.vite_mode.unwrap_or_default()
-      && !self.resolved_id.id.as_str().starts_with('\0')
-      && !raw_import_records
-        .iter()
-        .any(|d| is_builtin_virtual_resolve(d.module_request.as_str(), ""));
-
-    let resolved_deps = if defer_barrel_resolution {
-      let deps = resolve_non_import_dependencies_sync(
-        &self.resolved_id,
-        &self.ctx.options,
-        &self.ctx.resolver,
-        &raw_import_records,
-        &module.ecma_view.source,
-        &mut warnings,
-      )?;
-      for (record, info) in raw_import_records.iter().zip(&deps) {
-        if matches!(record.kind, ImportKind::HotAccept)
-          && let Some(info) = info
-        {
-          module.ecma_view.hmr_info.deps.insert(info.id.clone());
-        }
-      }
-      deps
-    } else {
-      let eager_deps = resolve_dependencies(
-        &self.resolved_id,
-        &self.ctx.options,
-        &self.ctx.resolver,
-        &self.ctx.plugin_driver,
-        &raw_import_records,
-        module.ecma_view.source.clone(),
-        &mut warnings,
-      )
-      .await?;
-
-      let mut static_ids = FxIndexSet::default();
-      let mut dynamic_ids = FxIndexSet::default();
-      for (record, info) in raw_import_records.iter().zip(&eager_deps) {
-        match record.kind {
-          ImportKind::Import | ImportKind::Require | ImportKind::NewUrl => {
-            static_ids.insert(info.id.clone());
-          }
-          ImportKind::DynamicImport => {
-            dynamic_ids.insert(info.id.clone());
-          }
-          ImportKind::HotAccept => {
-            module.ecma_view.hmr_info.deps.insert(info.id.clone());
-          }
-          // for a none css module, we should not have `at-import` or `url-import`
-          ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),
-        }
-      }
-      module.ecma_view.imported_ids = static_ids.into_iter().collect();
-      module.ecma_view.dynamically_imported_ids = dynamic_ids.into_iter().collect();
-
-      oxc_index::IndexVec::from_vec(eager_deps.raw.into_iter().map(Some).collect())
-    };
 
     // Resolution fills in the outgoing edges of the snapshot published just after parsing.
     // See internal-docs/bundler-data-lifecycle/implementation.md.

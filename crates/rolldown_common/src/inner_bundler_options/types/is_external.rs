@@ -32,23 +32,6 @@ impl From<Vec<String>> for IsExternal {
 }
 
 impl IsExternal {
-  #[inline]
-  pub fn is_fn(&self) -> bool {
-    matches!(self, IsExternal::Fn(Some(_)))
-  }
-
-  #[inline]
-  pub fn call_sync(&self, specifier: &str) -> Option<bool> {
-    match self {
-      IsExternal::StringOrRegex(patterns) => Some(patterns.iter().any(|p| match p {
-        StringOrRegex::String(s) => s == specifier,
-        StringOrRegex::Regex(r) => r.matches(specifier),
-      })),
-      IsExternal::Fn(Some(_)) => None,
-      IsExternal::Fn(None) => Some(false),
-    }
-  }
-
   pub async fn call(
     &self,
     specifier: &str,

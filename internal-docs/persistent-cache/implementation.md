@@ -119,12 +119,12 @@ calls `TransformDependencyObserver::registered` for each
 way. `register_dependency` keeps a `Registered` value for the module in
 `registered`, by module id. It takes the first of these that exists:
 
-1. `Registered::Stamp` with the earlier stamp of the path in this scan, from
-   `stamps`. A read after that stamp could see a change that the stamp shows.
+1. `Registered::Stat` with the earlier stat of the path in this scan, from
+   `stats`. A read after that stat could see a change that the stat shows.
 2. `Registered::State`, when `file_states` has the state of the file, for
    example from a lookup or from `module_key`.
-3. `Registered::Stamp` with a new `FileStamp` from one stat of the file
-   (`FileSystem::stamp`), which goes into `stamps`. The stat runs outside the
+3. `Registered::Stat` with a new `FileStat` from one stat of the file
+   (`FileSystem::stat`), which goes into `stats`. The stat runs outside the
    lock of the map.
 
 The registration runs on the thread of the hook call, so for a JavaScript
@@ -133,15 +133,21 @@ and hash of a 4 KiB file about 30 µs. So the file is read later, in `finish`,
 off the JavaScript thread. For example, `@tailwindcss/vite` registers every
 file that it scans, in each CSS transform.
 
-A `FileStamp` holds the `mtime`, the size, and on Unix the `ctime` and the
-inode. Every write changes the `ctime`, also a write that sets an old `mtime`
-back, and no program can set the `ctime` back. A rename over the file changes
-the inode. So on Unix, an equal stamp in `finish` means that the file has the
-contents that it had at the registration, with two limits:
+A `FileStat` holds four values of the file:
+
+| Field      | Value                                    | What it shows                                                                                                 |
+| ---------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `modified` | The `mtime`: the time of the last write  | A normal write. A program can set it back to an old value.                                                    |
+| `len`      | The size in bytes                        | A write that changes the length.                                                                              |
+| `changed`  | The `ctime` (Unix only): the change time | Every write, also one that sets an old `mtime` back. No program can set it back. It is not the creation time. |
+| `inode`    | The inode (Unix only)                    | A new file renamed over the path.                                                                             |
+
+So on Unix, when the four values in `finish` equal those of the registration,
+the file has the contents that it had at the registration, with two limits:
 
 - On Linux, the `ctime` comes from the same coarse clock as the `mtime`. A
   write in the same tick as the change before it, with the same size and the
-  old `mtime`, gives the same stamp.
+  old `mtime`, gives the same four values.
 - Rust's std gives no change time on Windows and on wasm (WASI), so there a
   write that keeps both the old `mtime` and the size is not seen.
 
@@ -151,14 +157,14 @@ values. `ScanCacheSession::finish` runs when the module tasks have ended, also
 after a failed scan. `ScanStage::scan` and the two loaders in `hmr_stage.rs`
 call it in place of `start_flush`. `check_files` handles each checked file
 once, on one blocking task, with the files in parallel. For a file that a
-module registered as a stamp, it takes the state from `file_states` when the
-scan read the file after the stamp, and reads the file otherwise. Then it stats
+module registered with a stat, it takes the state from `file_states` when the
+scan read the file after that stat, and reads the file otherwise. Then it stats
 the file. The stat comes after the read, so a write before the read gives
-another stamp. Then `finish` drops a result when:
+another `mtime`, size or `ctime`. Then `finish` drops a result when:
 
 - one of its files changed during the scan (the `mtime` check below);
-- the stamp of a file that it registered as a stamp is not the stamp in
-  `finish`. The file changed after the registration.
+- a file that it registered with a stat has another `mtime`, size, `ctime` or
+  inode in `finish`. The file changed after the registration.
 
 Otherwise it computes the dependency key from the registered states and the
 states that `check_files` read, puts the result into the store, and starts the
@@ -188,11 +194,11 @@ sequenceDiagram
   participant S as ScanCacheSession
   Note over S: start_scan sets started_at
   H->>H: reads theme.json
-  H->>S: addWatchFile: register_dependency<br/>stats theme.json (stamp)
+  H->>S: addWatchFile: register_dependency<br/>stats theme.json: mtime, size, ctime, inode
   Note over S: save_to_cache: save queues the result
   Note over S: the module tasks end: finish
-  S->>S: check_files: stat and read theme.json
-  S->>S: mtime + precision > started_at, or another stamp?<br/>yes: drop the result.<br/>no: put it under the dependency key
+  S->>S: check_files: read theme.json, then stat it
+  S->>S: mtime + precision > started_at,<br/>or another mtime, size, ctime or inode?<br/>yes: drop the result.<br/>no: put it under the dependency key
 ```
 
 For example, Vite's CSS plugin compiles a Sass file, and registers the files
@@ -466,8 +472,9 @@ only when at least half of its data is expired.
   when the import was resolved is gone (`SavedResolvedId::is_file`), the
   module runs its hooks.
 - A saved result holds the state of each transform dependency at the time it
-  was registered: the scan read it before the registration, or the stamp of
-  the registration is still the stamp in `finish`. No module saves a result
+  was registered: the scan read it before the registration, or the stat in
+  `finish` gives the same `mtime`, size, `ctime` and inode as the stat of the
+  registration. No module saves a result
   after one of its files changed during the scan with a newer `mtime`. See
   [Changes during a build](#changes-during-a-build).
 - When a build dependency changes while a bundler runs, the cache is off for

@@ -7,7 +7,7 @@ use std::{
 
 use oxc_resolver::{FileMetadata, FileSystem as OxcResolverFileSystem, FileSystemOs, ResolveError};
 
-use crate::file_system::{FileStamp, FileSystem};
+use crate::file_system::{FileStat, FileSystem};
 
 /// Operating System
 #[derive(Clone)]
@@ -52,7 +52,7 @@ impl FileSystem for OsFileSystem {
 
   // A path inside a Yarn PnP zip archive goes through a file, so the OS reports
   // `NotADirectory` for it. It gives `None`, as a missing path does.
-  fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
+  fn stat(&self, path: &Path) -> io::Result<Option<FileStat>> {
     let metadata = match std::fs::metadata(path) {
       Ok(metadata) => metadata,
       Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
@@ -71,7 +71,7 @@ impl FileSystem for OsFileSystem {
     };
     #[cfg(not(unix))]
     let (changed, inode) = (None, None);
-    Ok(Some(FileStamp { modified: metadata.modified().ok(), changed, len: metadata.len(), inode }))
+    Ok(Some(FileStat { modified: metadata.modified().ok(), changed, len: metadata.len(), inode }))
   }
 }
 

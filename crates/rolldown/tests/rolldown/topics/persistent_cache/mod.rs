@@ -1539,14 +1539,14 @@ async fn a_dependency_that_changes_before_it_is_registered_stops_the_save() {
   assert!(!first_build_with_a_change(Change::RewriteBeforeRegister).await);
 }
 
-/// The stamp from the registration differs from the stamp in `finish`, also though the `mtime`
-/// is old.
+/// The size and the `ctime` at the registration differ from those in `finish`, also though the
+/// `mtime` is old.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dependency_that_changes_after_it_is_registered_stops_the_save() {
   assert!(!first_build_with_a_change(Change::RewriteWithOldMtime).await);
 }
 
-/// Only the `ctime` shows the change. Windows has no `ctime` in std, so there the stamp misses it.
+/// Only the `ctime` shows the change. Windows has no `ctime` in std, so there the change is missed.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_same_size_change_with_an_old_mtime_after_the_registration_stops_the_save() {

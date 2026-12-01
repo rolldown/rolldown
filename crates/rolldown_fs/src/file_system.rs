@@ -41,19 +41,19 @@ pub trait FileSystem: Send + Sync + OxcResolverFileSystem {
   /// * See [std::fs::remove_file]
   fn remove_file(&self, path: &Path) -> io::Result<()>;
 
-  /// A stat of the file or directory at `path`, to tell later whether it changed. `Ok(None)`
-  /// when nothing is at the path.
+  /// The `mtime`, size, `ctime` and inode of the file or directory at `path`, from one stat, to
+  /// tell later whether it changed. `Ok(None)` when nothing is at the path.
   ///
   /// # Errors
   ///
   /// * See [std::fs::metadata]
-  fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>>;
+  fn stat(&self, path: &Path) -> io::Result<Option<FileStat>>;
 }
 
-/// What a stat of a file gives. Two equal stamps of one path mean that the file did not change
-/// between them, as far as the platform can tell.
+/// The `mtime`, size, `ctime` and inode of a file, from one stat. When two stats of one path give
+/// equal values, the file did not change between them, as far as the platform can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileStamp {
+pub struct FileStat {
   pub modified: Option<SystemTime>,
   /// The time of the last change to the file or to its metadata (`ctime` on Unix). Programs
   /// cannot set it back, so it shows a write that keeps the old `modified`. `None` where std does

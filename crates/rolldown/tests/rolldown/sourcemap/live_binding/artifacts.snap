@@ -24,7 +24,6 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_shared = require("./shared.js");
 exports.shared = require_shared.shared;
 
-//# sourceMappingURL=main2.js.map
 ```
 
 ## shared.js
@@ -57,8 +56,6 @@ Object.defineProperty(exports, "shared", {
 (4:0) "}\n" --> (5:0) "}\n"
 (6:0) "main(" --> (6:0) "main("
 (6:5) ");\n" --> (6:5) ");\n"
-
-[no source contents]
 
 - ../shared.js
 (0:0) "export function " --> (1:0) "function "

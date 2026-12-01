@@ -34,8 +34,18 @@ async fn changed_snapshot_maps_preserve_sources_and_generated_facades() {
       let output = Bundler::new(options).unwrap().generate().await.unwrap();
       for asset in &output.assets {
         let Output::Chunk(chunk) = asset else { continue };
-        // Generated-only facades have an empty map with no original-source attribution.
-        let json = chunk.map.as_ref().unwrap().to_json_string();
+        // Like the text renderers, a chunk whose code maps to no original source has no map.
+        let Some(map) = chunk.map.as_ref() else {
+          assert!(
+            (fixture == "sourcemap/live_binding" && chunk.name.as_str() == "main2")
+              || chunk.module_ids.iter().all(|id| id.as_str().starts_with('\0')),
+            "only generated-only chunks lack a map: {fixture}/{}",
+            chunk.filename
+          );
+          assert!(!chunk.code.contains("sourceMappingURL"));
+          continue;
+        };
+        let json = map.to_json_string();
         let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
         super::map_assertions::assert_valid_map(&chunk.code, &map);
         assert!(

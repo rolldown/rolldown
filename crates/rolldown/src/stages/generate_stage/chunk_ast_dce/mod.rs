@@ -43,7 +43,7 @@ macro_rules! reject {
   };
 }
 
-pub use global::dedupe_sources;
+pub use global::final_chunk_map;
 pub use owned::PendingChunk;
 pub(super) use owned::{ChunkAst, PrintedChunk};
 

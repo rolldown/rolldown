@@ -202,14 +202,22 @@ async fn empty_facade_preserves_lazy_entry_execution() {
       let mut facade = false;
       for asset in &output.assets {
         let Output::Chunk(chunk) = asset else { continue };
-        let serialized = chunk.map.as_ref().unwrap().to_json_string();
-        let map = oxc_sourcemap::SourceMap::from_json_string(&serialized).unwrap();
-        super::map_assertions::assert_valid_map(&chunk.code, &map);
+        std::fs::write(directory.join(chunk.filename.as_str()), &chunk.code).unwrap();
         if chunk.filename.as_str() == "e.mjs" {
           assert!(chunk.module_ids.is_empty(), "must exercise a generated-only facade");
-          assert!(map.get_tokens().all(|token| token.get_source_id().is_none()));
           facade = true;
         }
+        // Like the text renderers, a chunk whose code maps to no original source has no map.
+        let Some(map) = chunk.map.as_ref() else {
+          assert!(
+            ["S body", "B body ", "E body"].iter().all(|marker| !chunk.code.contains(marker))
+          );
+          continue;
+        };
+        assert_ne!(chunk.filename.as_str(), "e.mjs", "a generated-only facade has no map");
+        let serialized = map.to_json_string();
+        let map = oxc_sourcemap::SourceMap::from_json_string(&serialized).unwrap();
+        super::map_assertions::assert_valid_map(&chunk.code, &map);
         for (marker, source) in [("S body", "shared.js"), ("B body ", "b.js"), ("E body", "e.js")] {
           if chunk.code.contains(marker) {
             let content = std::fs::read_to_string(fixture.join(source)).unwrap();
@@ -224,7 +232,6 @@ async fn empty_facade_preserves_lazy_entry_execution() {
             checked += 1;
           }
         }
-        std::fs::write(directory.join(chunk.filename.as_str()), &chunk.code).unwrap();
         if let Some(filename) = &chunk.sourcemap_filename {
           std::fs::write(directory.join(filename), serialized).unwrap();
         }
@@ -276,7 +283,13 @@ async fn consumer_local_initializers_preserve_order() {
       let mut anchors = 0;
       for asset in &output.assets {
         let Output::Chunk(chunk) = asset else { continue };
-        let serialized = chunk.map.as_ref().unwrap().to_json_string();
+        std::fs::write(directory.join(chunk.filename.as_str()), &chunk.code).unwrap();
+        // Like the text renderers, a chunk whose code maps to no original source has no map.
+        let Some(map) = chunk.map.as_ref() else {
+          assert!(["clone-deep", "stack", "cn"].iter().all(|marker| !chunk.code.contains(marker)));
+          continue;
+        };
+        let serialized = map.to_json_string();
         let map = oxc_sourcemap::SourceMap::from_json_string(&serialized).unwrap();
         super::map_assertions::assert_valid_map(&chunk.code, &map);
         for (marker, source) in [
@@ -301,7 +314,6 @@ async fn consumer_local_initializers_preserve_order() {
             anchors += 1;
           }
         }
-        std::fs::write(directory.join(chunk.filename.as_str()), &chunk.code).unwrap();
         if let Some(filename) = &chunk.sourcemap_filename {
           std::fs::write(directory.join(filename), serialized).unwrap();
         }

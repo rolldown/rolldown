@@ -477,6 +477,10 @@ impl PendingChunk {
     }
     let (code, map) = joiner.join();
     drop(joiner);
+    let real_module_rendered = module_sources.iter().any(|(idx, sources)| {
+      sources.is_some()
+        && ctx.module_table[*idx].as_normal().is_some_and(|module| !module.is_virtual())
+    });
     // The chunk map covers the module sources; the final metadata reads only their code.
     for (_, sources) in &mut module_sources {
       if let Some(sources) = sources.as_mut().and_then(Arc::get_mut) {
@@ -487,7 +491,7 @@ impl PendingChunk {
     }
     OptimizedChunk {
       code,
-      map: map.map(global::dedupe_sources),
+      map: map.and_then(|map| global::final_chunk_map(map, real_module_rendered)),
       property_cache: output.property_mangle_cache,
       modules: module_sources,
     }

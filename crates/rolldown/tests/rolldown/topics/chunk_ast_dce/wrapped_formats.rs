@@ -454,9 +454,12 @@ async fn wrapper_globals_accept_expressions_and_namespace_properties() {
           .iter()
           .find_map(|asset| if let Output::Chunk(chunk) = asset { Some(chunk) } else { None })
           .unwrap();
-        let json = chunk.map.as_ref().unwrap().to_json_string();
-        let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
-        super::map_assertions::assert_valid_map(&chunk.code, &map);
+        // Like the text renderers, a chunk whose code maps to no original source has no map.
+        if let Some(map) = chunk.map.as_ref() {
+          let json = map.to_json_string();
+          let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
+          super::map_assertions::assert_valid_map(&chunk.code, &map);
+        }
         let mut child = Command::new("node").args(["--input-type=module", "--eval", "import vm from 'node:vm'; import assert from 'node:assert/strict'; let input = ''; for await (const part of process.stdin) input += part; const { code, extend, iife } = JSON.parse(input); const existing = { retained: 19 }; const external = Object.assign(value => value + 2, { offset: 3 }); const sandbox = { __globalReads: 0, __wrappedInput: 40, __wrappedEvents: [], Dependencies: { 'wrapped-value': external }, '包裹': { '1-api': existing, sibling: 23 } }; vm.runInNewContext(code, sandbox); const result = sandbox['包裹']['1-api']; assert.equal(result === existing, extend); assert.equal(sandbox['包裹'].sibling, 23); assert.equal(result.retained, extend ? 19 : undefined); assert.equal(result.current, 1); result.increment(); assert.equal(result.current, 2); assert.equal(result.read().value, 42); assert.equal(Object.prototype.toString.call(result), '[object Module]'); assert.equal(result.__esModule, true); assert.equal(sandbox.__globalReads, iife ? 1 : 0);"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(serde_json::json!({ "code": chunk.code, "extend": extend, "iife": matches!(format, OutputFormat::Iife) }).to_string().as_bytes()).unwrap();
         let execution = child.wait_with_output().unwrap();
@@ -575,9 +578,12 @@ async fn cjs_default_factory_runs_once() {
           .iter()
           .find_map(|asset| if let Output::Chunk(chunk) = asset { Some(chunk) } else { None })
           .unwrap();
-        let json = chunk.map.as_ref().unwrap().to_json_string();
-        let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
-        super::map_assertions::assert_valid_map(&chunk.code, &map);
+        // Like the text renderers, a chunk whose code maps to no original source has no map.
+        if let Some(map) = chunk.map.as_ref() {
+          let json = map.to_json_string();
+          let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
+          super::map_assertions::assert_valid_map(&chunk.code, &map);
+        }
         let mut child = Command::new("node").args(["--input-type=module", "--eval", "import vm from 'node:vm'; import assert from 'node:assert/strict'; let input = ''; for await (const part of process.stdin) input += part; const { code, umd, exported } = JSON.parse(input); for (const branch of umd && exported ? ['browser', 'cjs', 'amd'] : ['browser']) { const sandbox = { __factoryRuns: 0 }; let result; if (branch === 'cjs') { sandbox.exports = {}; sandbox.module = { exports: sandbox.exports }; } if (branch === 'amd') { sandbox.define = (deps, factory) => { assert.equal(deps.length, 0); result = factory(); }; sandbox.define.amd = {}; } vm.runInNewContext(code, sandbox); if (exported) { if (branch === 'browser') result = sandbox.Factory.result; else if (branch === 'cjs') result = sandbox.module.exports; assert.equal(result.value, 37); } assert.equal(sandbox.__factoryRuns, 1); }"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         child
         .stdin

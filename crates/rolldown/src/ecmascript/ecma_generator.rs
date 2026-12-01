@@ -366,7 +366,15 @@ impl EcmaGenerator {
     let (content, mut map) = source_joiner.join();
     // Global mode: module maps may name other modules of the chunk as sources.
     if ctx.chunk_ast_dce.as_ref().is_some_and(|out| out.global) {
-      map = map.map(crate::stages::generate_stage::chunk_ast_dce::dedupe_sources);
+      let real_module_rendered = rendered_module_sources.iter().any(|source| {
+        source.sources.is_some()
+          && ctx.link_output.module_table[source.module_idx]
+            .as_normal()
+            .is_some_and(|module| !module.is_virtual())
+      });
+      map = map.and_then(|map| {
+        crate::stages::generate_stage::chunk_ast_dce::final_chunk_map(map, real_module_rendered)
+      });
     }
 
     {

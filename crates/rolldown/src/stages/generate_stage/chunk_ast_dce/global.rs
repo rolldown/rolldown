@@ -611,11 +611,18 @@ pub(super) fn optimize_wrapped<'a>(
     .with_scoping(ret.scoping)
     .with_private_member_mappings(ret.class_private_mappings)
     .build(program);
-  let map = printed.map.map(|map| dedupe_sources(remap(&map, &space, None, ctx.module_table).0));
   let mut fragments = vec![String::new(); space.modules.len()];
   for range in printed.output_ranges {
     fragments[range.owner as usize].push_str(&printed.code[range.output]);
   }
+  let real_module_rendered = space
+    .modules
+    .iter()
+    .zip(&fragments)
+    .any(|(module, code)| module.source_name.is_some() && !code.is_empty());
+  let map = printed.map.and_then(|map| {
+    final_chunk_map(remap(&map, &space, None, ctx.module_table).0, real_module_rendered)
+  });
   let modules = space
     .modules
     .iter()
@@ -1107,6 +1114,18 @@ fn compose_per_module(
     ignore_list: None,
     debug_id: None,
   })
+}
+
+/// The final map of an optimized chunk. As from the text renderers, a chunk has a map only when a
+/// module with a source in sourcemaps rendered code, so the runtime chunk, a generated entry facade
+/// or a re-export-only chunk has none. A map that names a source is kept regardless: the optimizer
+/// can move a module's code into the generated head or tail.
+pub fn final_chunk_map(
+  map: SourceMap<'static>,
+  real_module_rendered: bool,
+) -> Option<SourceMap<'static>> {
+  let keep = real_module_rendered || map.get_sources().len() > 0;
+  keep.then(|| dedupe_sources(map))
 }
 
 /// Merges duplicate sources of a joined chunk map (a module appears once per module map that

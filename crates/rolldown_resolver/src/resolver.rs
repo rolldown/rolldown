@@ -97,6 +97,10 @@ impl<Fs: FileSystem> Resolver<Fs> {
     &self.cwd
   }
 
+  pub fn fs(&self) -> &Fs {
+    &self.fs
+  }
+
   pub fn clear_cache(&self) {
     // All resolvers share the same cache, so just clear one of them is ok.
     self.default_resolver.clear_cache();

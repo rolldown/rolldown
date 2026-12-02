@@ -20,13 +20,29 @@ pub enum Separator {
 }
 
 impl Separator {
-  fn needs_newline(self, joined: &str) -> bool {
+  fn needs_newline(self, joined: &str, next: &str) -> bool {
     match self {
       Self::Newline => true,
-      Self::None => false,
+      // A printer puts a leading comment that was on its own line on a new line, and a fragment
+      // printed on its own starts where the joined program had a line break. Annotation comments
+      // are printed inline.
+      Self::None => starts_with_own_line_comment(next),
       Self::LineBreak => !joined.ends_with('\n'),
     }
   }
+}
+
+/// Whether `code` starts with a comment other than a `@__PURE__`/`@__NO_SIDE_EFFECTS__`
+/// annotation.
+fn starts_with_own_line_comment(code: &str) -> bool {
+  if code.starts_with("//") {
+    return true;
+  }
+  let Some(rest) = code.strip_prefix("/*") else {
+    return false;
+  };
+  let body = rest.split_once("*/").map_or(rest, |(body, _)| body).trim();
+  !matches!(body, "@__PURE__" | "#__PURE__" | "@__NO_SIDE_EFFECTS__" | "#__NO_SIDE_EFFECTS__")
 }
 
 #[derive(Default)]
@@ -120,17 +136,18 @@ impl<'source> SourceJoiner<'source> {
       // are preserved, then copy only its borrowed strings when detaching.
       for (index, source) in self.prepend_source.iter_mut().chain(self.inner.iter_mut()).enumerate()
       {
-        let column_offset = if index > 0 && !separators[index - 1].needs_newline(&ret_source) {
-          column = advance_column(column, &ret_source[column_at..]);
-          column_at = ret_source.len();
-          column
-        } else {
-          if index > 0 {
-            ret_source.push('\n');
-            line_offset += 1;
-          }
-          0
-        };
+        let column_offset =
+          if index > 0 && !separators[index - 1].needs_newline(&ret_source, source.content()) {
+            column = advance_column(column, &ret_source[column_at..]);
+            column_at = ret_source.len();
+            column
+          } else {
+            if index > 0 {
+              ret_source.push('\n');
+              line_offset += 1;
+            }
+            0
+          };
         ret_source.push_str(source.content());
         let added_tokens = if let Some(map) = source.take_sourcemap() {
           let tokens = map.get_tokens().len();
@@ -167,14 +184,14 @@ impl<'source> SourceJoiner<'source> {
       // Without a sourcemap there is no line offset to maintain. Avoid scanning
       // every source for newlines on this common path.
       for index in 0..sources_len {
-        if index > 0 && self.separator_before(index).needs_newline(&ret_source) {
-          ret_source.push('\n');
-        }
         let source = if index < self.prepend_source.len() {
           &self.prepend_source[index]
         } else {
           &self.inner[index - self.prepend_source.len()]
         };
+        if index > 0 && self.separator_before(index).needs_newline(&ret_source, source.content()) {
+          ret_source.push('\n');
+        }
         ret_source.push_str(source.content());
       }
       (ret_source, None)
@@ -497,6 +514,26 @@ fn test_separators() {
   joiner.append_source("a();".to_string());
   joiner.append_source("b();".to_string());
   assert_eq!(joiner.join().0, "#!/usr/bin/env node\na();b();");
+
+  // A fragment that starts with a comment other than an annotation starts a new line, as a
+  // printer puts a leading comment there; an annotation continues the line.
+  let mut joiner = SourceJoiner { enable_sourcemap: true, ..Default::default() };
+  joiner.set_separator(Separator::None);
+  joiner.append_source("a();".to_string());
+  joiner.append_source(SourceMapSource::new(
+    "/*! @license x */\nb();".to_string(),
+    map_of(vec![Token::new(1, 0, 0, 0, Some(0), None)]),
+  ));
+  joiner.append_source("/* @__PURE__ */ c();".to_string());
+  joiner.append_source("//! y\nd();".to_string());
+  let (content, map) = joiner.join();
+  assert_eq!(content, "a();\n/*! @license x */\nb();/* @__PURE__ */ c();\n//! y\nd();");
+  assert_eq!(positions(&map.unwrap()), [(2, 0)]);
+  let mut joiner = SourceJoiner::default();
+  joiner.set_separator(Separator::None);
+  joiner.append_source("a();".to_string());
+  joiner.append_source("/*! @license x */\nb();".to_string());
+  assert_eq!(joiner.join().0, "a();\n/*! @license x */\nb();");
 }
 
 #[test]

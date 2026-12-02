@@ -60,3 +60,41 @@ async fn comment_policy() {
     }
   }
 }
+
+/// A module that starts with a legal comment starts a new line in whitespace-minified output, as
+/// when the joined chunk text was reparsed and printed: the printer puts a leading comment that
+/// was on its own line on a new line.
+#[tokio::test(flavor = "multi_thread")]
+async fn legal_comment_at_module_start_starts_a_line() {
+  for sourcemap in [None, Some(rolldown_common::SourceMapType::File)] {
+    let mut bundler = Bundler::new(BundlerOptions {
+      input: Some(vec![InputItem {
+        name: Some("legal".into()),
+        import: "./legal_entry.js".into(),
+      }]),
+      cwd: Some(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rolldown/topics/chunk_ast_dce/full_minify")
+          .into(),
+      ),
+      minify: Some(RawMinifyOptions::Bool(true)),
+      comments: Some(CommentsOptions { legal: true, annotation: true, jsdoc: false }),
+      sourcemap,
+      ..Default::default()
+    })
+    .unwrap();
+    let output = bundler.generate().await.unwrap();
+    let code = output
+      .assets
+      .iter()
+      .find_map(|asset| match asset {
+        Output::Chunk(chunk) => Some(&chunk.code),
+        Output::Asset(_) => None,
+      })
+      .unwrap();
+    // The output of a print of the reparsed joined chunk text.
+    assert!(
+      code.starts_with("function e(){return 1}\n/*! @license b */\nfunction t(){return 2}export{"),
+      "{code}"
+    );
+  }
+}

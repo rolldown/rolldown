@@ -13,15 +13,17 @@ The first build of each variant keeps a copy of its output in $RW_LOGS/out-PROJE
 import json, os, pathlib, shutil, subprocess, sys, time
 
 HOME = pathlib.Path("/home/user")
+# rolldown/benchmarks pins Node "24" in .node-version, which the session's node shim cannot resolve.
+BENCH_NODE = os.environ.get("BENCH_NODE", shutil.which("node") or "node")
 PROJECTS = {
     # name: (cwd, argv, output dir relative to cwd, extra env)
-    "bench-10000-rolldown": ("benchmarks/apps/10000", ["node", "node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
-    "bench-10000-vite": ("benchmarks/apps/10000", ["node", "node_modules/vite/bin/vite.js", "build"], "dist", {}),
-    "bench-5000-rolldown": ("benchmarks/apps/5000", ["node", "node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
-    "bench-1000-vite": ("benchmarks/apps/1000", ["node", "node_modules/vite/bin/vite.js", "build"], "dist", {}),
-    "bench-rome-rolldown": ("benchmarks/apps/rome", ["node", "node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
-    "bench-three10x-rolldown": ("benchmarks/apps/three10x", ["node", "node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
-    "lazy-barrel": ("benchmarks/examples/lazy-barrel", ["node", "node_modules/rolldown/bin/cli.mjs", "-c", "rolldown.config.mjs"], "dist", {}),
+    "bench-10000-rolldown": ("benchmarks/apps/10000", [BENCH_NODE, "../../node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
+    "bench-10000-vite": ("benchmarks/apps/10000", [BENCH_NODE, "../../node_modules/vite/bin/vite.js", "build"], "dist", {}),
+    "bench-5000-rolldown": ("benchmarks/apps/5000", [BENCH_NODE, "../../node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
+    "bench-1000-vite": ("benchmarks/apps/1000", [BENCH_NODE, "../../node_modules/vite/bin/vite.js", "build"], "dist", {}),
+    "bench-rome-rolldown": ("benchmarks/apps/rome", [BENCH_NODE, "../../node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
+    "bench-three10x-rolldown": ("benchmarks/apps/three10x", [BENCH_NODE, "../../node_modules/rolldown/bin/cli.mjs", "--config", "rolldown.config.mjs"], "dist", {}),
+    "lazy-barrel": ("benchmarks/examples/lazy-barrel", [BENCH_NODE, "../../node_modules/rolldown/bin/cli.mjs", "-c", "rolldown.config.mjs"], "dist", {}),
     "outline": ("outline", ["node", "node_modules/vite/bin/vite.js", "build"], "build/app", {}),
     "n8n": ("n8n/packages/frontend/editor-ui", ["node", "node_modules/vite/bin/vite.js", "build"], "dist",
             {"RELEASE": "bench-1", "VUE_APP_PUBLIC_PATH": "/{{BASE_PATH}}/", "NODE_OPTIONS": "--max-old-space-size=8192"}),

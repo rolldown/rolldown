@@ -860,6 +860,39 @@ by hand; confirm the effect after the change via `baselineDelta` on
 4. Trying N configs? Judge each attempt by `baselineDelta`, not the chain `delta`;
    `history.jsonl` accumulates one line per build for the whole series.
 
+## Fixing hooks that did no work
+
+A no-op call returned nothing, or a transform returned the code unchanged. Each no-op call of
+a JavaScript plugin still crosses from Rust to JavaScript. A hook filter lets Rolldown skip the
+call without that crossing.
+
+1. Read `metrics.json` → `noopHooks` (or `timing.md`, "Hooks that did no work"). Work on the
+   JavaScript rows, the most `noopCalls` first. Skip `builtin:*` and `rolldown:*` rows: those
+   plugins run in Rust and cost little. A hook with a few hundred no-op calls is rarely worth a
+   change.
+2. Find the plugin by the `plugin` name: in the build config, or in a dependency (search
+   `node_modules` for the name).
+3. Read the hook and find the condition under which it returns early, such as
+   `if (!id.endsWith('.svg')) return null`. That condition is the filter. `resolveId` and
+   `load` filter on `id`; `transform` on `id`, `moduleType` and `code`; `renderChunk` on
+   `code`. In `resolveId`, `id` must be a RegExp. A string `id` is a glob, a RegExp is tested
+   against the full id, query included. The filter must match every id the hook handles; one
+   that is too narrow changes the output, so when in doubt keep it wider.
+4. Apply it:
+   - A plugin you own: use the object form,
+     `load: { filter: { id: /\.svg$/ }, handler(id) { ... } }`.
+   - A dependency: check whether a newer version declares filters. Otherwise wrap it:
+     `withFilter(plugin(), { load: { id: /\.svg$/ } })`, imported from `rolldown/filter`
+     (Vite re-exports it from `vite`).
+5. Verify, as in "Running a config experiment": pin the build before the change as the
+   baseline, then rebuild.
+   - `baselineDelta` → `plugins.hook_noop_call_count` falls by about the hook's `noopCalls`,
+     and the hook's row in `noopHooks` drops or shrinks.
+   - The output must be byte-identical: diff the output folder against a copy taken from the
+     baseline build. `output.total_bytes` unchanged is not enough. Run the project's tests.
+   - Do not judge build time from one `build.total_ms`: it is noisy. Compare several builds
+     of each version, alternating them.
+
 Sizes are raw (pre-compression) bytes. Durations are wall-clock, measured at event emission;
 plugin hook time is summed across concurrent calls and can exceed wall-clock on parallel builds.
 "#;

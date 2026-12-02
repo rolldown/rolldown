@@ -196,7 +196,7 @@ Start with `entry.md`. It summarizes the build and tells you which file to open 
 | `module-graph.json` | The complete module graph: every module with its size, its imports and its retained size.                                                    |
 | `chunk-graph.json`  | Every output chunk with its file name, size, entry flag and imports.                                                                         |
 | `history.jsonl`     | One summary line per build.                                                                                                                  |
-| `AGENTS.md`         | Instructions for a coding agent that reads the folder.                                                                                       |
+| `AGENTS.md`         | Instructions for a coding agent that reads the folder, including the steps to add a hook filter for a hook that returns nothing.             |
 | `.state.json`       | The numbers of this build. Rolldown compares the next build with this file.                                                                  |
 
 ## How to read the numbers

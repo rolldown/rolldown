@@ -903,3 +903,4 @@ module.exports.resetNativeMemoryStats = nativeBinding.resetNativeMemoryStats
 module.exports.resolveTsconfig = nativeBinding.resolveTsconfig
 module.exports.shutdownAsyncRuntime = nativeBinding.shutdownAsyncRuntime
 module.exports.startAsyncRuntime = nativeBinding.startAsyncRuntime
+module.exports.trackOutputExternalMemory = nativeBinding.trackOutputExternalMemory

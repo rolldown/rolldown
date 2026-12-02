@@ -7,40 +7,22 @@ use napi::{
 use napi_derive::napi;
 use rolldown_sourcemap::SourceMap;
 
-use super::{binding_rendered_chunk::BindingModules, binding_sourcemap::BindingSourcemap};
+use super::{
+  binding_rendered_chunk::BindingModules, binding_sourcemap::BindingSourcemap,
+  output_external_memory::ExternalMemory,
+};
 
 #[napi(custom_finalize)]
 pub struct BindingOutputChunk {
   inner: Arc<rolldown_common::OutputChunk>,
-  /// What V8 was told this object keeps alive.
-  external_bytes: i64,
+  pub(crate) external_memory: ExternalMemory,
 }
 
 #[napi]
 impl BindingOutputChunk {
   pub fn new(inner: Arc<rolldown_common::OutputChunk>) -> Self {
-    Self { inner, external_bytes: 0 }
-  }
-
-  /// V8 cannot see this memory, so without this it feels no pressure to collect this object.
-  #[napi(enumerable = false)]
-  pub fn track_external_memory(&mut self, env: &Env) -> napi::Result<()> {
-    if self.external_bytes == 0 {
-      let bytes =
-        i64::try_from(self.inner.code.len() + self.inner.map.as_ref().map_or(0, sourcemap_bytes))
-          .unwrap_or(i64::MAX);
-      env.adjust_external_memory(bytes)?;
-      self.external_bytes = bytes;
-    }
-    Ok(())
-  }
-
-  fn untrack_external_memory(&mut self, env: &Env) -> napi::Result<()> {
-    if self.external_bytes != 0 {
-      env.adjust_external_memory(-self.external_bytes)?;
-      self.external_bytes = 0;
-    }
-    Ok(())
+    let bytes = inner.code.len() + inner.map.as_ref().map_or(0, sourcemap_bytes);
+    Self { inner, external_memory: ExternalMemory::new(bytes) }
   }
 
   #[napi]
@@ -206,7 +188,7 @@ pub fn update_output_chunk(
 
 impl ObjectFinalize for BindingOutputChunk {
   fn finalize(mut self, env: Env) -> napi::Result<()> {
-    self.untrack_external_memory(&env)?;
+    self.external_memory.untrack(&env)?;
     crate::memory_reclaim::notify();
     Ok(())
   }

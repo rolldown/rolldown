@@ -1,3 +1,5 @@
 {
-  "sideEffects": ["./style.js"]
+  "sideEffects": [
+    "./style.js"
+  ]
 }

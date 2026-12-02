@@ -208,12 +208,6 @@ impl<'name> Renamer<'name> {
   }
 
   #[inline]
-  pub fn printed_binding_ref(&self, symbol_ref: SymbolRef) -> Option<(SymbolRef, &str)> {
-    let symbol_ref = self.symbol_db.canonical_ref_resolving_namespace(symbol_ref);
-    self.get_canonical_name(symbol_ref).map(|name| (symbol_ref, name.as_str()))
-  }
-
-  #[inline]
   pub fn reserve_str(&mut self, name: &str) {
     self.resolver.reserve_str(name);
   }
@@ -590,9 +584,6 @@ impl NestedScopeRenamer<'_, '_> {
   /// local with the name of the namespace can capture it, also in a module that does not import
   /// the external.
   pub fn rename_bindings_shadowing_named_imports(&mut self) {
-    let scoping = self.scoping;
-    let root_scope_id = scoping.root_scope_id();
-    let root_scope_is_inner = self.root_scope_is_inner();
     for (symbol_ref, _named_import) in &self.module.named_imports {
       if self.db.is_facade_symbol(symbol_ref.symbol) {
         continue;
@@ -600,27 +591,12 @@ impl NestedScopeRenamer<'_, '_> {
 
       // Only check for shadowing if the symbol was processed by the renamer
       // (i.e. it has a canonical name entry and is rendered at the chunk's root scope).
-      let Some((printed_symbol, printed_name_ref)) = self.renamer.printed_binding_ref(*symbol_ref)
-      else {
+      let Some((printed_symbol, printed_name)) = self.renamer.printed_binding(*symbol_ref) else {
         continue;
       };
 
-      // Fast-skip walking references when no inner scope in this module binds `printed_name`
-      // (and `printed_symbol` is not part of a catch/var group in this module).
-      let printed_ident = Ident::from(printed_name_ref);
-      let has_catch_group = printed_symbol.owner == self.module_idx
-        && self.renamer.catch_var_name_groups.contains_key(&printed_symbol);
-      if !has_catch_group
-        && !scoping.iter_bindings().any(|(scope_id, bindings)| {
-          (root_scope_is_inner || scope_id != root_scope_id)
-            && bindings.contains_key(&printed_ident)
-        })
-      {
-        continue;
-      }
-
-      let printed_name_owned = CompactStr::new(printed_name_ref);
-      let printed_name = Ident::from(printed_name_owned.as_str());
+      let printed_name = Ident::from(printed_name.as_str());
+      let scoping = self.scoping;
       for reference in scoping.get_resolved_references(symbol_ref.symbol) {
         self.rename_bindings_on_path(
           reference.scope_id(),

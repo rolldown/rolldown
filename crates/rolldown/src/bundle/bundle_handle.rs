@@ -91,21 +91,9 @@ impl BundleHandle {
         Err(anyhow::anyhow!("closeBundle hook panicked: {message}"))
       }
     };
-    let cleared = self.plugin_driver.take_cleared_collections();
-    crate::utils::defer_drop::spawn_drop(cleared);
     self.plugin_driver.clear();
     crate::utils::build_activity::notify_memory_released();
     result
-  }
-
-  /// Detaches pure-Rust caches (including one-shot `transform_options` resolver caches)
-  /// onto the deferred-drop worker while leaving JS option/plugin callbacks to drop
-  /// synchronously on the caller's task.
-  pub fn defer_drop_one_shot_caches(&self) {
-    let plugin_cleared = self.plugin_driver.take_cleared_collections();
-    let transform_cleared = self.options.transform_options.take_heavy_caches();
-    crate::utils::defer_drop::spawn_drop((plugin_cleared, transform_cleared));
-    self.plugin_driver.clear();
   }
 }
 

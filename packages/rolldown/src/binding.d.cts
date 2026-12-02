@@ -2809,6 +2809,10 @@ export interface BindingInputOptions {
   makeAbsoluteExternalsRelative?: BindingMakeAbsoluteExternalsRelative
   devtools?: BindingDevtoolsOptions
   invalidateJsSideCache?: () => void
+  /** Runs consecutive JS `resolveId` hooks in one crossing. See `js_hook_batcher.rs`. */
+  batchResolveId?: (ids: number[], ctxs: BindingPluginContext[], specifier: string, importer: Nullable<string>, options: BindingHookResolveIdExtraArgs) => MaybePromise<VoidNullable<{ index: number, output?: BindingHookResolveIdOutput, error?: unknown }>>
+  /** Runs consecutive JS `load` hooks in one crossing. See `js_hook_batcher.rs`. */
+  batchLoad?: (ids: number[], ctxs: BindingLoadPluginContext[], id: string, options: BindingHookLoadExtraArgs | undefined) => MaybePromise<VoidNullable<{ index: number, output?: BindingHookLoadOutput, error?: unknown }>>
   resetJsModuleOptions?: (moduleIds: string[] | null) => void
   createJsModuleOptions?: (moduleId: string, moduleOptionsReceipt: number | null, savedMeta: string | null, savedOwnMeta: string | null) => void
   preserveEntrySignatures?: BindingPreserveEntrySignatures
@@ -3086,6 +3090,8 @@ export interface BindingPluginHookMeta {
 export interface BindingPluginOptions {
   name: string
   hookUsage: number
+  /** Position in the JS-side registry that batched `resolveId` / `load` calls look plugins up in. */
+  batchId?: number
   buildStart?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable>
   buildStartMeta?: BindingPluginHookMeta
   resolveId?: (ctx: BindingPluginContext, specifier: string, importer: Nullable<string>, options: BindingHookResolveIdExtraArgs) => MaybePromise<VoidNullable<BindingHookResolveIdOutput>>

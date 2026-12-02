@@ -67,13 +67,15 @@ export function createBatchHooks(
       ids: number[],
       ctxs: BindingLoadPluginContext[],
       id: string,
-      options: BindingHookLoadExtraArgs | undefined,
+      options: BindingHookLoadExtraArgs | null | undefined,
     ) => {
       return runFrom(ids.length, 0, (i) =>
         registry[ids[i]].load!(
           ctxs[i],
           id,
-          options === undefined || i === 0 ? options : { ...options, attributes: { ...options.attributes } },
+          options == null || i === 0
+            ? options
+            : { ...options, attributes: { ...options.attributes } },
         ),
       ) as any;
     },

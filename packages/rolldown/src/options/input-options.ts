@@ -721,59 +721,20 @@ export interface InputOptions {
     /**
      * Keep the deferred evaluation of `import defer * as ns from './x'` and `import.defer('./x')`.
      *
-     * When this option is on, a deferred module evaluates at the first access to its namespace,
-     * not when its importer evaluates. When this option is off, Rolldown lowers each deferred
-     * import to a normal import and emits a warning.
+     * When this option is on, a deferred module evaluates when a property of its namespace is
+     * first accessed, not when its importer evaluates. When this option is off, Rolldown lowers
+     * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
      *
-     * For an external module, `esm` format keeps `import defer` and `import.defer()`, so the
-     * target runtime must support them. `cjs` format loads the module with `require()` at the
-     * first access. In `cjs` format, `import.defer()` of an external module keeps `import()`, with
-     * a warning, unless `output.dynamicImportInCjs` is `false`.
+     * Some builds cannot keep the deferred evaluation yet, for example a build with
+     * `output.codeSplitting.experimentalInlineCommonChunks`. Then Rolldown lowers every deferred
+     * import in the build to a normal import and emits a warning with the reason. The RFC lists
+     * these builds.
      *
-     * For now, Rolldown does not keep the deferred evaluation with
-     * `output.codeSplitting.experimentalInlineCommonChunks` or with a code splitting group that
-     * sets `includeDependenciesRecursively: false`. In `esm` format, a module that a deferred
-     * import evaluates must not import an external module eagerly. In `iife` and `umd` format, a
-     * deferred import must not evaluate an external module. In `cjs` format, a module that a
-     * deferred import evaluates must not re-export an external module with `export *` when the
-     * module can be the entry of an output file: with `preserveModules`, or as an entry or the
-     * target of an `import()` or `import.defer()` call. These rules about external modules do not apply to a builtin
-     * module or to an external module with no side effects. With `preserveModules` and `esm`
-     * format, a deferred import must not evaluate a CommonJS module. In `cjs` format, it must not evaluate a CommonJS module that is an entry.
-     * An `import.defer()` call must not load a CommonJS module. With `codeSplitting: false`, the
-     * target of an `import.defer()` call is also a CommonJS module when it has no `import` or
-     * `export` statement, unless its file extension or its `package.json` marks it as ESM.
-     * With `preserveModules`, Rolldown also falls back when a static deferred importer is in an
-     * eager import cycle and exposes a potentially hoisted export or a deferred namespace.
-     * When a deferred module, or a module that it imports, has a top-level `await`, each later
-     * import in the same importer must import a module that a deferred import evaluates. In a build
-     * that makes one chunk, an import of an external module is also allowed. A build makes one
-     * chunk with `codeSplitting: false`, or with one entry and no `import()`, `preserveModules` or
-     * code splitting groups. This rule does not apply to an importer that a deferred import
-     * evaluates. In any other build, Rolldown lowers each deferred import to a normal import and
-     * emits a warning with the reason. Rolldown also lowers `import.defer(specifier)` to
-     * `import(specifier)`, with a warning, when the specifier is not a string literal or a
-     * template literal with no expressions, or when the call has a `@vite-ignore` comment.
+     * In `esm` output, a deferred import of an external module stays `import defer` or
+     * `import.defer()`, so the target runtime must support them.
      *
-     * A deferred import starts the top-level `await` dependencies it gathers in request order
-     * and waits for them together before the importer runs. In builds that can emit multiple
-     * chunks, Rolldown falls back to eager imports when a wait in the importer could prevent
-     * an independent sibling dependency from starting. With default execution order, this fallback
-     * can split an ESM chunk, including a manual group, to let the loader start both dependencies.
-     *
-     * Rolldown evaluates a deferred module, and each module that it imports directly or through
-     * other modules, inside a function. Thus a top-level `arguments` in such a module is the
-     * arguments object of that function, and `typeof arguments` gives `"object"`, not
-     * `"undefined"`. Direct `eval` code in such a module also runs in that function. For example,
-     * `eval("new.target")` gives `undefined` and does not throw a `SyntaxError`.
-     *
-     * Tree shaking can keep more modules than in a build without `import defer`:
-     * - A module that only re-exports other modules stays in the output when a deferred module
-     *   imports a binding through it. Its init calls the init of each re-exported module that
-     *   stays in the output.
-     * - With code splitting (the default) or with more than one entry, the target of an
-     *   `export *` in a deferred module stays in the output also when no code uses it.
-     *
+     * @see {@link https://github.com/rolldown/rolldown/discussions/11887 | RFC}
+     * @see {@link https://github.com/rolldown/rolldown/issues/11980 | Tracking issue}
      * @see {@link https://github.com/tc39/proposal-defer-import-eval | Proposal}
      * @default false
      */

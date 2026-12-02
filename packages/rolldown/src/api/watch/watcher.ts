@@ -65,11 +65,7 @@ class Watcher {
     this.inner = inner;
     this.emitter = emitter;
     startAsyncRuntime();
-    const originClose = emitter.close.bind(emitter);
-    emitter.close = async () => {
-      await this.close();
-      originClose();
-    };
+    emitter.close = () => this.close();
 
     // Defer so watch() returns the emitter before the first build,
     // giving the caller a chance to attach .on() handlers.
@@ -98,33 +94,27 @@ export async function createWatcher(
   emitter: WatcherEmitter,
   input: WatchOptions | WatchOptions[],
 ): Promise<void> {
-  // `close()` may come before the `options` hooks resolve, so close the watcher once it exists.
-  const originClose = emitter.close.bind(emitter);
-  let onCreated!: () => void;
-  const created = new Promise<void>((resolve) => (onCreated = resolve));
-  let pendingClose: Promise<void> | undefined;
-  emitter.close = () => (pendingClose ??= created.then(() => emitter.close()));
+  // A `close()` before the watcher exists stops its creation, so emit `close` here.
+  let closed = false;
+  emitter.close = async () => {
+    if (closed) return;
+    closed = true;
+    await emitter.emit('close');
+  };
 
-  try {
-    const options = arraify(input);
-    const bundlerOptions = await Promise.all(
-      options
-        .map((option) =>
-          arraify(option.output || {}).map(async (output) => {
-            const inputOptions = await PluginDriver.callOptionsHook(option, true);
-            return createBundlerOptions(inputOptions, output, true);
-          }),
-        )
-        .flat(),
-    );
-    emitter.close = originClose;
-    const callback = createEventCallback(emitter);
-    const bindingWatcher = new BindingWatcher(bundlerOptions, callback);
-    new Watcher(emitter, bindingWatcher);
-  } catch (error) {
-    emitter.close = originClose;
-    throw error;
-  } finally {
-    onCreated();
-  }
+  const options = arraify(input);
+  const bundlerOptions = await Promise.all(
+    options
+      .map((option) =>
+        arraify(option.output || {}).map(async (output) => {
+          const inputOptions = await PluginDriver.callOptionsHook(option, true);
+          return createBundlerOptions(inputOptions, output, true);
+        }),
+      )
+      .flat(),
+  );
+  if (closed) return;
+  const callback = createEventCallback(emitter);
+  const bindingWatcher = new BindingWatcher(bundlerOptions, callback);
+  new Watcher(emitter, bindingWatcher);
 }

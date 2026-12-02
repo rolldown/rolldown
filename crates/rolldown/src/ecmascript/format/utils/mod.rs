@@ -162,24 +162,18 @@ pub(super) fn render_module_keep_names(
   }
 }
 
-pub fn render_modules_with_peek_runtime_module_at_first<'a>(
+pub fn render_modules_with_peek_runtime_module_at_first(
   ctx: &GenerateContext<'_>,
-  source_joiner: &mut SourceJoiner<'a>,
-  module_sources: &'a RenderedModuleSources,
+  source_joiner: &mut SourceJoiner<'_>,
+  module_sources: &mut RenderedModuleSources,
   import_code: String,
 ) {
-  let mut module_sources_peekable = module_sources.iter().peekable();
+  let mut module_sources_peekable = module_sources.iter_mut().peekable();
   match module_sources_peekable.peek() {
     Some(RenderedModuleSource { module_idx, .. })
       if *module_idx == ctx.link_output.runtime.id() =>
     {
-      if let RenderedModuleSource { sources: Some(emitted_sources), .. } =
-        module_sources_peekable.next().expect("Must have module")
-      {
-        for source in emitted_sources.iter() {
-          source_joiner.append_source(source);
-        }
-      }
+      module_sources_peekable.next().expect("Must have module").append_all_to(source_joiner);
     }
     _ => {}
   }
@@ -192,15 +186,9 @@ pub fn render_modules_with_peek_runtime_module_at_first<'a>(
   render_hoisted_keep_names(ctx, source_joiner);
 
   // chunk content
-  module_sources_peekable.for_each(
-    |RenderedModuleSource { sources: module_render_output, .. }| {
-      if let Some(emitted_sources) = module_render_output {
-        for source in emitted_sources.as_ref() {
-          source_joiner.append_source(source);
-        }
-      }
-    },
-  );
+  module_sources_peekable.for_each(|module_source| {
+    module_source.append_all_to(source_joiner);
+  });
 }
 
 pub fn render_chunk_directives<'a, T: Iterator<Item = &'a &'a str>>(directives: T) -> String {

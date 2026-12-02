@@ -214,7 +214,7 @@ pub use crate::{
   types::output_chunk::{Modules, OutputChunk},
   types::package_json::PackageJson,
   types::plugin_idx::PluginIdx,
-  types::rendered_module::RenderedModule,
+  types::rendered_module::{RenderedModule, RenderedModuleCode},
   types::resolved_export::ResolvedExport,
   types::resolved_id::{ResolvedExternal, ResolvedId},
   types::retained_export_symbols::RetainedExportSymbols,

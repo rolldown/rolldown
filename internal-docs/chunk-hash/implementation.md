@@ -118,6 +118,8 @@ The sourcemap sequence is:
 3. If the sourcemap file-name pattern contains `[hash]`, hash the prepared map's serialized JSON.
 4. Resolve the sourcemap file name, then add debug IDs and emit the inline comment or separate asset.
 
+Static path and ignore-list options let each chunk prepare its map on Rayon. When a path transform or ignore list uses a callback, the caller passes the futures to `try_join_all` in chunk order. After hashes are resolved, each worker serializes its chunk's map and updates that chunk's comment. The collector appends the resulting map assets in the original chunk order.
+
 Preparation and emission are separate so user callbacks run only once while every content-changing map option contributes to `[hash]`. Debug IDs are deliberately added after the sourcemap hash, matching Rollup. The path passed to sourcemap callbacks is the default `<preliminary-chunk-file>.map` path (possibly containing hash placeholders), which avoids circular dependencies through either a chunk hash or a custom sourcemap hash. A callback that incorporates this path into a source path has its chunk placeholders resolved before emission.
 
 Null source slots retain their indices through preparation and placeholder substitution. Path transforms and ignore-list callbacks receive only named sources; their results are mapped back to the original source indices.

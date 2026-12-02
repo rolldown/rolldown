@@ -9,6 +9,7 @@ export interface CliOptions extends InputCliOptions, OutputCliOptions {
   watch?: boolean;
   environment?: string | string[];
   configLoader?: ConfigLoader;
+  silent?: boolean;
 }
 
 interface OptionConfig {

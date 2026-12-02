@@ -3,7 +3,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
-## a-DLAWquHL.cjs
+## a-DcVW1vQT.cjs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
@@ -15,7 +15,9 @@ var import_foo = (/* @__PURE__ */ __commonJSMin(((exports) => {
 globalThis.y = import_foo.y;
 Object.defineProperty(exports, "import_foo", {
 	enumerable: true,
-	get: () => import_foo
+	get: function() {
+		return import_foo;
+	}
 });
 
 ```
@@ -24,10 +26,12 @@ Object.defineProperty(exports, "import_foo", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-require("./a-DLAWquHL.cjs");
+require("./a-DcVW1vQT.cjs");
 Object.defineProperty(exports, "x", {
 	enumerable: true,
-	get: () => import_foo.x
+	get: function() {
+		return import_foo.x;
+	}
 });
 
 ```
@@ -35,6 +39,6 @@ Object.defineProperty(exports, "x", {
 ## e.cjs
 
 ```js
-require("./a-DLAWquHL.cjs");
+require("./a-DcVW1vQT.cjs");
 
 ```

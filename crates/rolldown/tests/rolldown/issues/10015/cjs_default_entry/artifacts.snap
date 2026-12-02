@@ -13,7 +13,9 @@ var require_dynamic = /* @__PURE__ */ require_main.__commonJSMin(((exports, modu
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_dynamic()
+	get: function() {
+		return require_dynamic();
+	}
 });
 
 ```
@@ -40,15 +42,21 @@ var import_shared = /* @__PURE__ */ __toESM(require_shared());
 var main_default = async () => (await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default))).default === import_shared.default;
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: () => __commonJSMin
+	get: function() {
+		return __commonJSMin;
+	}
 });
 Object.defineProperty(exports, "main_default", {
 	enumerable: true,
-	get: () => main_default
+	get: function() {
+		return main_default;
+	}
 });
 Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
-	get: () => require_shared
+	get: function() {
+		return require_shared;
+	}
 });
 
 ```

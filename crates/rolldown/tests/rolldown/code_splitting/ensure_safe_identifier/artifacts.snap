@@ -10,7 +10,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 var _0shared_file__default = "shared";
 Object.defineProperty(exports, "_0shared_file__default", {
 	enumerable: true,
-	get: () => _0shared_file__default
+	get: function() {
+		return _0shared_file__default;
+	}
 });
 
 ```

@@ -52,20 +52,28 @@ function increment() {
 exports.__toESM = __toESM;
 Object.defineProperty(exports, "count", {
 	enumerable: true,
-	get: () => count
+	get: function() {
+		return count;
+	}
 });
 exports.increment = increment;
 Object.defineProperty(exports, "ns", {
 	enumerable: true,
-	get: () => import_a
+	get: function() {
+		return import_a;
+	}
 });
 Object.defineProperty(exports, "require_a", {
 	enumerable: true,
-	get: () => require_a
+	get: function() {
+		return require_a;
+	}
 });
 Object.defineProperty(exports, "target_exports", {
 	enumerable: true,
-	get: () => target_exports
+	get: function() {
+		return target_exports;
+	}
 });
 
 ```

@@ -132,23 +132,33 @@ var first_default = {
 };
 Object.defineProperty(exports, "a", {
 	enumerable: true,
-	get: () => a
+	get: function() {
+		return a;
+	}
 });
 Object.defineProperty(exports, "b", {
 	enumerable: true,
-	get: () => b
+	get: function() {
+		return b;
+	}
 });
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => first_default
+	get: function() {
+		return first_default;
+	}
 });
 Object.defineProperty(exports, "first_deferred", {
 	enumerable: true,
-	get: () => first_deferred
+	get: function() {
+		return first_deferred;
+	}
 });
 Object.defineProperty(exports, "first_exports", {
 	enumerable: true,
-	get: () => first_exports
+	get: function() {
+		return first_exports;
+	}
 });
 
 ```
@@ -203,11 +213,15 @@ exports.run = run;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__deferNs", {
 	enumerable: true,
-	get: () => __deferNs
+	get: function() {
+		return __deferNs;
+	}
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 
 ```
@@ -226,19 +240,27 @@ var c = [2];
 var second_default = { c };
 Object.defineProperty(exports, "c", {
 	enumerable: true,
-	get: () => c
+	get: function() {
+		return c;
+	}
 });
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => second_default
+	get: function() {
+		return second_default;
+	}
 });
 Object.defineProperty(exports, "second_deferred", {
 	enumerable: true,
-	get: () => second_deferred
+	get: function() {
+		return second_deferred;
+	}
 });
 Object.defineProperty(exports, "second_exports", {
 	enumerable: true,
-	get: () => second_exports
+	get: function() {
+		return second_exports;
+	}
 });
 
 ```

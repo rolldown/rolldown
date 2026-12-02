@@ -15,7 +15,9 @@ var require_a = /* @__PURE__ */ require("./main.js").__commonJSMin(((exports, mo
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_a()
+	get: function() {
+		return require_a();
+	}
 });
 
 ```

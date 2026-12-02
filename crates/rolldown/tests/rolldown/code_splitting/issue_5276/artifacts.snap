@@ -126,15 +126,21 @@ var imp3_exports = /* @__PURE__ */ require_main.__exportAll({
 });
 Object.defineProperty(exports, "imp1_exports", {
 	enumerable: true,
-	get: () => imp1_exports
+	get: function() {
+		return imp1_exports;
+	}
 });
 Object.defineProperty(exports, "imp2_exports", {
 	enumerable: true,
-	get: () => imp2_exports
+	get: function() {
+		return imp2_exports;
+	}
 });
 Object.defineProperty(exports, "imp3_exports", {
 	enumerable: true,
-	get: () => imp3_exports
+	get: function() {
+		return imp3_exports;
+	}
 });
 
 ```

@@ -49,7 +49,9 @@ var require_lib = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__c
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_lib()
+	get: function() {
+		return require_lib();
+	}
 });
 
 ```
@@ -84,7 +86,9 @@ var require_rule = /* @__PURE__ */ require_runtime.__commonJSMin(((exports, modu
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_rule()
+	get: function() {
+		return require_rule();
+	}
 });
 
 ```

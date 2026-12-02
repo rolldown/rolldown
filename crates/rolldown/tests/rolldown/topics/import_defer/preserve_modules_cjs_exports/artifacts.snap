@@ -34,23 +34,33 @@ function init_a() {
 }
 Object.defineProperty(exports, "Klass", {
 	enumerable: true,
-	get: () => Klass
+	get: function() {
+		return Klass;
+	}
 });
 Object.defineProperty(exports, "count", {
 	enumerable: true,
-	get: () => count
+	get: function() {
+		return count;
+	}
 });
 Object.defineProperty(exports, "init_a", {
 	enumerable: true,
-	get: () => init_a
+	get: function() {
+		return init_a;
+	}
 });
 Object.defineProperty(exports, "read", {
 	enumerable: true,
-	get: () => read
+	get: function() {
+		return read;
+	}
 });
 Object.defineProperty(exports, "value", {
 	enumerable: true,
-	get: () => value
+	get: function() {
+		return value;
+	}
 });
 
 ```
@@ -68,11 +78,15 @@ function init_log() {
 }
 Object.defineProperty(exports, "init_log", {
 	enumerable: true,
-	get: () => init_log
+	get: function() {
+		return init_log;
+	}
 });
 Object.defineProperty(exports, "log", {
 	enumerable: true,
-	get: () => log
+	get: function() {
+		return log;
+	}
 });
 
 ```

@@ -37,19 +37,27 @@ function read() {
 exports.before = before;
 Object.defineProperty(exports, "change", {
 	enumerable: true,
-	get: () => change
+	get: function() {
+		return change;
+	}
 });
 Object.defineProperty(exports, "flag", {
 	enumerable: true,
-	get: () => flag
+	get: function() {
+		return flag;
+	}
 });
 Object.defineProperty(exports, "other", {
 	enumerable: true,
-	get: () => other
+	get: function() {
+		return other;
+	}
 });
 Object.defineProperty(exports, "read", {
 	enumerable: true,
-	get: () => read
+	get: function() {
+		return read;
+	}
 });
 
 ```

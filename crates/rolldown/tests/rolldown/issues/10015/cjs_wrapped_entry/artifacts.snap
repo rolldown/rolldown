@@ -22,7 +22,9 @@ var require_dynamic = /* @__PURE__ */ require_main.__commonJSMin(((exports, modu
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_dynamic()
+	get: function() {
+		return require_dynamic();
+	}
 });
 
 ```
@@ -51,15 +53,21 @@ var require_main = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: () => __commonJSMin
+	get: function() {
+		return __commonJSMin;
+	}
 });
 Object.defineProperty(exports, "require_main", {
 	enumerable: true,
-	get: () => require_main
+	get: function() {
+		return require_main;
+	}
 });
 Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
-	get: () => require_shared
+	get: function() {
+		return require_shared;
+	}
 });
 
 ```

@@ -30,7 +30,9 @@ let ext_ns = require("ext-ns");
 ext_ns = require_rolldown_runtime.__toESMCached("ext-ns", ext_ns);
 Object.defineProperty(exports, "c", {
 	enumerable: true,
-	get: () => ext_ns
+	get: function() {
+		return ext_ns;
+	}
 });
 
 ```
@@ -41,15 +43,21 @@ Object.defineProperty(exports, "c", {
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__esmSync", {
 	enumerable: true,
-	get: () => __esmSync
+	get: function() {
+		return __esmSync;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 Object.defineProperty(exports, "__toESMCached", {
 	enumerable: true,
-	get: () => __toESMCached
+	get: function() {
+		return __toESMCached;
+	}
 });
 
 ```

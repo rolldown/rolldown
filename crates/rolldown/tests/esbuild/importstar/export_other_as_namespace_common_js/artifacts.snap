@@ -14,7 +14,9 @@ var import_foo = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 })))());
 Object.defineProperty(exports, "ns", {
 	enumerable: true,
-	get: () => import_foo
+	get: function() {
+		return import_foo;
+	}
 });
 
 ```

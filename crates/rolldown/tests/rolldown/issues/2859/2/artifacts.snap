@@ -56,7 +56,9 @@ Promise.resolve().then(() => require("./main.js")).then((exports) => assert.defa
 }));
 Object.defineProperty(exports, "bar", {
 	enumerable: true,
-	get: () => bar
+	get: function() {
+		return bar;
+	}
 });
 exports.default = main_default;
 exports.foo = foo;

@@ -22,11 +22,15 @@ node_assert.default.strictEqual(import_shared.default.value, 42);
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: () => __commonJSMin
+	get: function() {
+		return __commonJSMin;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 
 ```
@@ -40,7 +44,9 @@ var require_shared = /* @__PURE__ */ require("./rolldown-runtime.js").__commonJS
 }));
 Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
-	get: () => require_shared
+	get: function() {
+		return require_shared;
+	}
 });
 
 ```

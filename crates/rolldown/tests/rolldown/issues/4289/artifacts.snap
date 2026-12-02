@@ -69,7 +69,9 @@ var require_lib = /* @__PURE__ */ require("./main.js").__commonJSMin(((exports) 
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_lib()
+	get: function() {
+		return require_lib();
+	}
 });
 
 ```

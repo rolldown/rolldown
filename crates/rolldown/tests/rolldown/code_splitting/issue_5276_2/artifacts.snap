@@ -43,11 +43,15 @@ var imp_exports = /* @__PURE__ */ require("./rolldown-runtime.js").__exportAll({
 const imp22 = 22;
 Object.defineProperty(exports, "imp22", {
 	enumerable: true,
-	get: () => imp22
+	get: function() {
+		return imp22;
+	}
 });
 Object.defineProperty(exports, "imp_exports", {
 	enumerable: true,
-	get: () => imp_exports
+	get: function() {
+		return imp_exports;
+	}
 });
 
 ```
@@ -77,11 +81,15 @@ load();
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 
 ```

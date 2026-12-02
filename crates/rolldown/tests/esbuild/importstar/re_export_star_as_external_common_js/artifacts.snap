@@ -12,7 +12,9 @@ let foo = require("foo");
 foo = __toESM(foo);
 Object.defineProperty(exports, "out", {
 	enumerable: true,
-	get: () => foo
+	get: function() {
+		return foo;
+	}
 });
 
 ```

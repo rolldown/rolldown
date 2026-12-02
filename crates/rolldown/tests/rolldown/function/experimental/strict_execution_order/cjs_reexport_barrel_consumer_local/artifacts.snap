@@ -424,19 +424,27 @@ function init_pure_barrel_cjs_0() {
 }
 Object.defineProperty(exports, "Stack", {
 	enumerable: true,
-	get: () => Stack
+	get: function() {
+		return Stack;
+	}
 });
 Object.defineProperty(exports, "import_clone_deep", {
 	enumerable: true,
-	get: () => import_clone_deep
+	get: function() {
+		return import_clone_deep;
+	}
 });
 Object.defineProperty(exports, "init_pure_barrel_cjs_0", {
 	enumerable: true,
-	get: () => init_pure_barrel_cjs_0
+	get: function() {
+		return init_pure_barrel_cjs_0;
+	}
 });
 Object.defineProperty(exports, "init_stack", {
 	enumerable: true,
-	get: () => init_stack
+	get: function() {
+		return init_stack;
+	}
 });
 
 ```
@@ -490,19 +498,27 @@ function init_main() {
 }
 Object.defineProperty(exports, "init_main", {
 	enumerable: true,
-	get: () => init_main
+	get: function() {
+		return init_main;
+	}
 });
 Object.defineProperty(exports, "init_pure_barrel", {
 	enumerable: true,
-	get: () => init_pure_barrel
+	get: function() {
+		return init_pure_barrel;
+	}
 });
 Object.defineProperty(exports, "loadNamespace", {
 	enumerable: true,
-	get: () => loadNamespace
+	get: function() {
+		return loadNamespace;
+	}
 });
 Object.defineProperty(exports, "loadRoute", {
 	enumerable: true,
-	get: () => loadRoute
+	get: function() {
+		return loadRoute;
+	}
 });
 
 ```
@@ -513,19 +529,27 @@ Object.defineProperty(exports, "loadRoute", {
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: () => __commonJSMin
+	get: function() {
+		return __commonJSMin;
+	}
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 
 ```

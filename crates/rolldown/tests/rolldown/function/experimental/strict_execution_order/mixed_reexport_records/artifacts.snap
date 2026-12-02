@@ -299,11 +299,11 @@ Object.defineProperty(exports,Symbol.toStringTag,{value:`Module`});const e=requi
 ### rolldown-runtime.js
 
 ```js
-var e=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}};Object.defineProperty(exports,"t",{enumerable:!0,get:()=>e});
+var e=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}};Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return e}});
 ```
 
 ### shared.js
 
 ```js
-const e=require("./rolldown-runtime.js");var t;function n(){return(n=e.t((()=>{globalThis.events.push(`required`),t=`required`})))()}var r;function i(){return(i=e.t((()=>{n(),globalThis.events.push(`shared`),r=t})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:()=>i}),Object.defineProperty(exports,"t",{enumerable:!0,get:()=>r});
+const e=require("./rolldown-runtime.js");var t;function n(){return(n=e.t((()=>{globalThis.events.push(`required`),t=`required`})))()}var r;function i(){return(i=e.t((()=>{n(),globalThis.events.push(`shared`),r=t})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return r}});
 ```

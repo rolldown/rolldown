@@ -103,7 +103,9 @@ function init_a() {
 }
 Object.defineProperty(exports, "init_a", {
 	enumerable: true,
-	get: () => init_a
+	get: function() {
+		return init_a;
+	}
 });
 
 ```
@@ -142,7 +144,9 @@ var require_x = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__com
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_x()
+	get: function() {
+		return require_x();
+	}
 });
 
 ```

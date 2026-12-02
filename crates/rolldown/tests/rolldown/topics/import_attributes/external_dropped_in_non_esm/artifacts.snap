@@ -45,7 +45,9 @@ data = __toESM(data);
 console.log(sheet.default, data.default, 1, import("lazy", { with: { type: "css" } }));
 Object.defineProperty(exports, "named", {
 	enumerable: true,
-	get: () => named.named
+	get: function() {
+		return named.named;
+	}
 });
 
 ```

@@ -29,7 +29,9 @@ var require_main = /* @__PURE__ */ __commonJSMin((() => {
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_main()
+	get: function() {
+		return require_main();
+	}
 });
 
 ```
@@ -72,7 +74,9 @@ Object.defineProperty(exports, "default", {
 	}));
 	Object.defineProperty(exports, "default", {
 		enumerable: true,
-		get: () => require_main()
+		get: function() {
+			return require_main();
+		}
 	});
 });
 

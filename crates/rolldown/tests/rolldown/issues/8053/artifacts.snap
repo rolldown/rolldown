@@ -67,11 +67,15 @@ Promise.resolve().then(() => require("./lazy-a.js"));
 exports.__toESM = __toESM;
 Object.defineProperty(exports, "import_lodash", {
 	enumerable: true,
-	get: () => import_lodash
+	get: function() {
+		return import_lodash;
+	}
 });
 Object.defineProperty(exports, "import_lodash$1", {
 	enumerable: true,
-	get: () => import_lodash
+	get: function() {
+		return import_lodash;
+	}
 });
 
 ```

@@ -10,10 +10,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 var dep_default = { name: "value" };
 exports.default = dep_default;
 var node_path = require("node:path");
-Object.keys(node_path).forEach((k) => {
+Object.keys(node_path).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: () => node_path[k]
+		get: function() {
+			return node_path[k];
+		}
 	});
 });
 

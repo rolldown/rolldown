@@ -12,7 +12,9 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 var import_foo = (/* @__PURE__ */ __commonJSMin(((exports) => {})))();
 Object.defineProperty(exports, "y", {
 	enumerable: true,
-	get: () => import_foo.x
+	get: function() {
+		return import_foo.x;
+	}
 });
 
 ```

@@ -19,19 +19,27 @@ function init_d() {
 }
 Object.defineProperty(exports, "d_deferred", {
 	enumerable: true,
-	get: () => d_deferred
+	get: function() {
+		return d_deferred;
+	}
 });
 Object.defineProperty(exports, "d_exports", {
 	enumerable: true,
-	get: () => d_exports
+	get: function() {
+		return d_exports;
+	}
 });
 Object.defineProperty(exports, "init_d", {
 	enumerable: true,
-	get: () => init_d
+	get: function() {
+		return init_d;
+	}
 });
 Object.defineProperty(exports, "x", {
 	enumerable: true,
-	get: () => x
+	get: function() {
+		return x;
+	}
 });
 
 ```

@@ -21,7 +21,9 @@ var require_dep = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__c
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_dep()
+	get: function() {
+		return require_dep();
+	}
 });
 
 ```

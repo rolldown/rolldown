@@ -59,15 +59,21 @@ var init_esm = __esmMin((() => {
 }));
 Object.defineProperty(exports, "__requireESM", {
 	enumerable: true,
-	get: () => __requireESM
+	get: function() {
+		return __requireESM;
+	}
 });
 Object.defineProperty(exports, "esm_exports", {
 	enumerable: true,
-	get: () => esm_exports
+	get: function() {
+		return esm_exports;
+	}
 });
 Object.defineProperty(exports, "init_esm", {
 	enumerable: true,
-	get: () => init_esm
+	get: function() {
+		return init_esm;
+	}
 });
 
 ```

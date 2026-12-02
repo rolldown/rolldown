@@ -14,11 +14,15 @@ foo = __toESM(foo);
 bar = __toESM(bar);
 Object.defineProperty(exports, "bar", {
 	enumerable: true,
-	get: () => bar.default
+	get: function() {
+		return bar.default;
+	}
 });
 Object.defineProperty(exports, "foo", {
 	enumerable: true,
-	get: () => foo.default
+	get: function() {
+		return foo.default;
+	}
 });
 
 ```

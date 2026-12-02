@@ -33,7 +33,9 @@ module.exports = main2_default;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 
 ```

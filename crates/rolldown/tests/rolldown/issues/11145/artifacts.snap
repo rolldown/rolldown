@@ -216,7 +216,9 @@ exports.local = local;
 const LOCAL = "local";
 Object.defineProperty(exports, "LOCAL", {
 	enumerable: true,
-	get: () => LOCAL
+	get: function() {
+		return LOCAL;
+	}
 });
 
 ```
@@ -257,7 +259,9 @@ exports.local = local;
 const LOCAL = "local";
 Object.defineProperty(exports, "LOCAL", {
 	enumerable: true,
-	get: () => LOCAL
+	get: function() {
+		return LOCAL;
+	}
 });
 
 ```

@@ -40,11 +40,15 @@ init_main();
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 
 ```

@@ -64,15 +64,21 @@ function init_lib() {
 }
 Object.defineProperty(exports, "init_lib", {
 	enumerable: true,
-	get: () => init_lib
+	get: function() {
+		return init_lib;
+	}
 });
 Object.defineProperty(exports, "lib_default", {
 	enumerable: true,
-	get: () => lib_default
+	get: function() {
+		return lib_default;
+	}
 });
 Object.defineProperty(exports, "named", {
 	enumerable: true,
-	get: () => named
+	get: function() {
+		return named;
+	}
 });
 
 ```
@@ -103,11 +109,15 @@ exports.lib = require_lib.lib_default;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 
 ```

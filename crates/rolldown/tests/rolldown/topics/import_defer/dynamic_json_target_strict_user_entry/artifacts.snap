@@ -98,15 +98,21 @@ const require_data = require("./data2.js");
 require_data.init_data();
 Object.defineProperty(exports, "a", {
 	enumerable: true,
-	get: () => require_data.a
+	get: function() {
+		return require_data.a;
+	}
 });
 Object.defineProperty(exports, "b", {
 	enumerable: true,
-	get: () => require_data.b
+	get: function() {
+		return require_data.b;
+	}
 });
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: () => require_data.data_default
+	get: function() {
+		return require_data.data_default;
+	}
 });
 
 ```
@@ -135,27 +141,39 @@ function init_data() {
 }
 Object.defineProperty(exports, "a", {
 	enumerable: true,
-	get: () => a
+	get: function() {
+		return a;
+	}
 });
 Object.defineProperty(exports, "b", {
 	enumerable: true,
-	get: () => b
+	get: function() {
+		return b;
+	}
 });
 Object.defineProperty(exports, "data_default", {
 	enumerable: true,
-	get: () => data_default
+	get: function() {
+		return data_default;
+	}
 });
 Object.defineProperty(exports, "data_deferred", {
 	enumerable: true,
-	get: () => data_deferred
+	get: function() {
+		return data_deferred;
+	}
 });
 Object.defineProperty(exports, "data_exports", {
 	enumerable: true,
-	get: () => data_exports
+	get: function() {
+		return data_exports;
+	}
 });
 Object.defineProperty(exports, "init_data", {
 	enumerable: true,
-	get: () => init_data
+	get: function() {
+		return init_data;
+	}
 });
 
 ```
@@ -195,15 +213,21 @@ exports.run = run;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__deferNs", {
 	enumerable: true,
-	get: () => __deferNs
+	get: function() {
+		return __deferNs;
+	}
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 
 ```

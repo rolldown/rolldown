@@ -80,6 +80,8 @@ var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
 
 Object.defineProperty(exports, "require_x", {
   enumerable: true,
-  get: () => require_x
+  get: function () {
+    return require_x;
+  }
 });
 ```

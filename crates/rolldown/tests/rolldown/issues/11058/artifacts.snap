@@ -21,11 +21,15 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 let ext = require("ext");
 Object.defineProperty(exports, "InjectionToken", {
 	enumerable: true,
-	get: () => ext.InjectionToken
+	get: function() {
+		return ext.InjectionToken;
+	}
 });
 Object.defineProperty(exports, "Injector", {
 	enumerable: true,
-	get: () => ext.Injector
+	get: function() {
+		return ext.Injector;
+	}
 });
 
 ```

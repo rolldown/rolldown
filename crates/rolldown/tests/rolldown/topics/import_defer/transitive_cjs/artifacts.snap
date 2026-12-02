@@ -91,27 +91,39 @@ exports.read = read;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__deferNs", {
 	enumerable: true,
-	get: () => __deferNs
+	get: function() {
+		return __deferNs;
+	}
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__esmSync", {
 	enumerable: true,
-	get: () => __esmSync
+	get: function() {
+		return __esmSync;
+	}
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 Object.defineProperty(exports, "__reExport", {
 	enumerable: true,
-	get: () => __reExport
+	get: function() {
+		return __reExport;
+	}
 });
 Object.defineProperty(exports, "__toESMCached", {
 	enumerable: true,
-	get: () => __toESMCached
+	get: function() {
+		return __toESMCached;
+	}
 });
 
 ```

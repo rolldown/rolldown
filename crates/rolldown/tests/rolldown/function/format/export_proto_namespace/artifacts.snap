@@ -26,7 +26,9 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 var lib_exports = /* @__PURE__ */ __exportAll({ ["__proto__"]: () => 123 });
 Object.defineProperty(exports, "lib", {
 	enumerable: true,
-	get: () => lib_exports
+	get: function() {
+		return lib_exports;
+	}
 });
 
 ```
@@ -69,7 +71,9 @@ globalThis.bundle = bundle;
 	var lib_exports = /* @__PURE__ */ __exportAll({ ["__proto__"]: () => 123 });
 	Object.defineProperty(exports, "lib", {
 		enumerable: true,
-		get: () => lib_exports
+		get: function() {
+			return lib_exports;
+		}
 	});
 });
 

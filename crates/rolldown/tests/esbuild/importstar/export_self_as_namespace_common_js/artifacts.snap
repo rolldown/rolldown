@@ -17,7 +17,9 @@ const foo = 123;
 exports.foo = foo;
 Object.defineProperty(exports, "ns", {
 	enumerable: true,
-	get: () => entry_exports
+	get: function() {
+		return entry_exports;
+	}
 });
 
 ```

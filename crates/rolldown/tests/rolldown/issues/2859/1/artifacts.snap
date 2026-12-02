@@ -43,7 +43,9 @@ bar = "bar";
 var lib_default = "default";
 Object.defineProperty(exports, "bar", {
 	enumerable: true,
-	get: () => bar
+	get: function() {
+		return bar;
+	}
 });
 exports.default = lib_default;
 exports.foo = foo;

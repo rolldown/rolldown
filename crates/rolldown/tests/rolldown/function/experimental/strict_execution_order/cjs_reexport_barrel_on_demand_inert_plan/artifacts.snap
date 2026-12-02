@@ -10,7 +10,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 var init_barrel = require("./rolldown-runtime.js").__esmMin((() => {}));
 Object.defineProperty(exports, "init_barrel", {
 	enumerable: true,
-	get: () => init_barrel
+	get: function() {
+		return init_barrel;
+	}
 });
 
 ```
@@ -96,23 +98,33 @@ exports.c = c;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: () => __commonJSMin
+	get: function() {
+		return __commonJSMin;
+	}
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 Object.defineProperty(exports, "__requireESM", {
 	enumerable: true,
-	get: () => __requireESM
+	get: function() {
+		return __requireESM;
+	}
 });
 Object.defineProperty(exports, "__toCommonJS", {
 	enumerable: true,
-	get: () => __toCommonJS
+	get: function() {
+		return __toCommonJS;
+	}
 });
 
 ```
@@ -128,7 +140,9 @@ Object.defineProperty(exports, "__toCommonJS", {
 var init_barrel = require("./rolldown-runtime.js").__esmMin((() => {}));
 Object.defineProperty(exports, "init_barrel", {
 	enumerable: true,
-	get: () => init_barrel
+	get: function() {
+		return init_barrel;
+	}
 });
 
 ```
@@ -200,23 +214,33 @@ exports.c = c;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: () => __commonJSMin
+	get: function() {
+		return __commonJSMin;
+	}
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: () => __esmMin
+	get: function() {
+		return __esmMin;
+	}
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 Object.defineProperty(exports, "__requireESM", {
 	enumerable: true,
-	get: () => __requireESM
+	get: function() {
+		return __requireESM;
+	}
 });
 Object.defineProperty(exports, "__toCommonJS", {
 	enumerable: true,
-	get: () => __toCommonJS
+	get: function() {
+		return __toCommonJS;
+	}
 });
 
 ```

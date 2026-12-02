@@ -7,10 +7,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 var node_fs = require("node:fs");
-Object.keys(node_fs).forEach((k) => {
+Object.keys(node_fs).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: () => node_fs[k]
+		get: function() {
+			return node_fs[k];
+		}
 	});
 });
 
@@ -21,10 +23,12 @@ Object.keys(node_fs).forEach((k) => {
 ```js
 require("./entry.js");
 var node_fs = require("node:fs");
-Object.keys(node_fs).forEach((k) => {
+Object.keys(node_fs).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: () => node_fs[k]
+		get: function() {
+			return node_fs[k];
+		}
 	});
 });
 

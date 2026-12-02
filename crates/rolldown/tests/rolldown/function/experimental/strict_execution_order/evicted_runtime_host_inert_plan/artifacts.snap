@@ -104,7 +104,9 @@ const p = {};
 console.log("B");
 Object.defineProperty(exports, "p", {
 	enumerable: true,
-	get: () => p
+	get: function() {
+		return p;
+	}
 });
 
 ```
@@ -125,7 +127,9 @@ var __exportAll = (all, flags) => {
 };
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: () => __exportAll
+	get: function() {
+		return __exportAll;
+	}
 });
 
 ```

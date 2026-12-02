@@ -21,7 +21,9 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 let x = require("x");
 Object.defineProperty(exports, "__proto__", {
 	enumerable: true,
-	get: () => x.__proto__
+	get: function() {
+		return x.__proto__;
+	}
 });
 
 ```
@@ -58,7 +60,9 @@ globalThis.bundle = bundle;
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	Object.defineProperty(exports, "__proto__", {
 		enumerable: true,
-		get: () => x.__proto__
+		get: function() {
+			return x.__proto__;
+		}
 	});
 });
 

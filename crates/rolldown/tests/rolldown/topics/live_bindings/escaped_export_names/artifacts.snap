@@ -14,7 +14,9 @@ function update() {
 }
 Object.defineProperty(exports, "\n\"\\'", {
 	enumerable: true,
-	get: () => value
+	get: function() {
+		return value;
+	}
 });
 exports.update = update;
 

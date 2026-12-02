@@ -41,15 +41,21 @@ exports.eagerNamespace = eagerNamespace;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__esmSync", {
 	enumerable: true,
-	get: () => __esmSync
+	get: function() {
+		return __esmSync;
+	}
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: () => __toESM
+	get: function() {
+		return __toESM;
+	}
 });
 Object.defineProperty(exports, "__toESMCached", {
 	enumerable: true,
-	get: () => __toESMCached
+	get: function() {
+		return __toESMCached;
+	}
 });
 
 ```

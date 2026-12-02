@@ -18,15 +18,11 @@ function nonShort2() {}
 nonShort2 = () => {};
 Object.defineProperty(exports, "nonShort1", {
 	enumerable: true,
-	get: function() {
-		return nonShort1;
-	}
+	get: () => nonShort1
 });
 Object.defineProperty(exports, "nonShort2", {
 	enumerable: true,
-	get: function() {
-		return nonShort2;
-	}
+	get: () => nonShort2
 });
 exports.short1 = short1;
 exports.short2 = short2;

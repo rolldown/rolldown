@@ -168,15 +168,11 @@ function init_b() {
 }
 Object.defineProperty(exports, "init_b", {
 	enumerable: true,
-	get: function() {
-		return init_b;
-	}
+	get: () => init_b
 });
 Object.defineProperty(exports, "p", {
 	enumerable: true,
-	get: function() {
-		return p;
-	}
+	get: () => p
 });
 
 ```
@@ -205,15 +201,11 @@ var __exportAll = (all, flags) => {
 };
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
+	get: () => __exportAll
 });
 
 ```
@@ -243,15 +235,11 @@ function init_z() {
 }
 Object.defineProperty(exports, "init_q", {
 	enumerable: true,
-	get: function() {
-		return init_q;
-	}
+	get: () => init_q
 });
 Object.defineProperty(exports, "init_z", {
 	enumerable: true,
-	get: function() {
-		return init_z;
-	}
+	get: () => init_z
 });
 
 ```

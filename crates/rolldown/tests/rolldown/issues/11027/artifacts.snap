@@ -34,33 +34,23 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 Object.defineProperty(exports, "__toCommonJS", {
 	enumerable: true,
-	get: function() {
-		return __toCommonJS;
-	}
+	get: () => __toCommonJS
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 Object.defineProperty(exports, "init_shared", {
 	enumerable: true,
-	get: function() {
-		return init_shared;
-	}
+	get: () => init_shared
 });
 Object.defineProperty(exports, "require_lib", {
 	enumerable: true,
-	get: function() {
-		return require_lib;
-	}
+	get: () => require_lib
 });
 Object.defineProperty(exports, "value", {
 	enumerable: true,
-	get: function() {
-		return value;
-	}
+	get: () => value
 });
 
 ```

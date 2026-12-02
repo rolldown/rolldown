@@ -21,9 +21,7 @@ var require_lazy_cjs = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js"
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_lazy_cjs();
-	}
+	get: () => require_lazy_cjs()
 });
 
 ```

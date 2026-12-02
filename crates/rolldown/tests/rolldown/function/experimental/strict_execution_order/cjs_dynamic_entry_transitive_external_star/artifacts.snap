@@ -38,15 +38,11 @@ function init_reader() {
 }
 Object.defineProperty(exports, "init_reader", {
 	enumerable: true,
-	get: function() {
-		return init_reader;
-	}
+	get: () => init_reader
 });
 Object.defineProperty(exports, "read", {
 	enumerable: true,
-	get: function() {
-		return read;
-	}
+	get: () => read
 });
 
 ```
@@ -92,21 +88,15 @@ var __copyProps = (to, from, except, desc) => {
 var __reExport = (target, mod, secondTarget) => (__copyProps(target, mod, "default"), secondTarget && __copyProps(secondTarget, mod, "default"));
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
+	get: () => __exportAll
 });
 Object.defineProperty(exports, "__reExport", {
 	enumerable: true,
-	get: function() {
-		return __reExport;
-	}
+	get: () => __reExport
 });
 
 ```
@@ -135,15 +125,11 @@ function init_target() {
 }
 Object.defineProperty(exports, "init_target", {
 	enumerable: true,
-	get: function() {
-		return init_target;
-	}
+	get: () => init_target
 });
 Object.defineProperty(exports, "x", {
 	enumerable: true,
-	get: function() {
-		return x;
-	}
+	get: () => x
 });
 
 ```
@@ -156,12 +142,10 @@ const require_target = require("./target.js");
 require_target.init_target();
 exports.x = require_target.x;
 var external = require("external");
-Object.keys(external).forEach(function(k) {
+Object.keys(external).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return external[k];
-		}
+		get: () => external[k]
 	});
 });
 

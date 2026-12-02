@@ -19,9 +19,7 @@ const done = Promise.resolve().then(() => require("./lazy.js")).then(({ fn }) =>
 });
 Object.defineProperty(exports, "app_exports", {
 	enumerable: true,
-	get: function() {
-		return app_exports;
-	}
+	get: () => app_exports
 });
 exports.done = done;
 exports.f0 = f0;

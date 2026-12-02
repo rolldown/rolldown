@@ -70,21 +70,15 @@ exports.getO = getO;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__deferNsCached", {
 	enumerable: true,
-	get: function() {
-		return __deferNsCached;
-	}
+	get: () => __deferNsCached
 });
 Object.defineProperty(exports, "__esmSync", {
 	enumerable: true,
-	get: function() {
-		return __esmSync;
-	}
+	get: () => __esmSync
 });
 Object.defineProperty(exports, "__toESMCached", {
 	enumerable: true,
-	get: function() {
-		return __toESMCached;
-	}
+	get: () => __toESMCached
 });
 
 ```

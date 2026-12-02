@@ -43,10 +43,9 @@ if (isMinified) {
   // the export KEY, e.g. `init_m2` -> `i`, but keeps the local `init_m2` name), so it matches on
   // the local wrapper name rather than the export key.
   //
-  // The order wrapper is returned from a getter body (`get: function() { return init_m2; }`).
   assert.match(
     combined,
-    /return init_m\d+;/,
+    /\bget:\s*\(\)\s*=>\s*init_m\d+\b/,
     'expected at least one order wrapper to be exported as a live getter',
   );
   // The degradation this guards against: a value snapshot of the wrapper (`exports.<key> =

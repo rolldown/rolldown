@@ -8,12 +8,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 require("./server.js");
 var external_lib = require("external-lib");
-Object.keys(external_lib).forEach(function(k) {
+Object.keys(external_lib).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return external_lib[k];
-		}
+		get: () => external_lib[k]
 	});
 });
 
@@ -23,12 +21,10 @@ Object.keys(external_lib).forEach(function(k) {
 
 ```js
 var external_lib = require("external-lib");
-Object.keys(external_lib).forEach(function(k) {
+Object.keys(external_lib).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return external_lib[k];
-		}
+		get: () => external_lib[k]
 	});
 });
 

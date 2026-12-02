@@ -19,12 +19,10 @@ var init_main = __esmMin((() => {
 init_main();
 exports.main = main;
 var node_fs = require("node:fs");
-Object.keys(node_fs).forEach(function(k) {
+Object.keys(node_fs).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return node_fs[k];
-		}
+		get: () => node_fs[k]
 	});
 });
 

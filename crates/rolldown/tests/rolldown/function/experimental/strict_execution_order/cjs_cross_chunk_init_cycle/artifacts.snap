@@ -53,27 +53,19 @@ function init_m1() {
 }
 Object.defineProperty(exports, "init_m1", {
 	enumerable: true,
-	get: function() {
-		return init_m1;
-	}
+	get: () => init_m1
 });
 Object.defineProperty(exports, "init_m2", {
 	enumerable: true,
-	get: function() {
-		return init_m2;
-	}
+	get: () => init_m2
 });
 Object.defineProperty(exports, "v1", {
 	enumerable: true,
-	get: function() {
-		return v1;
-	}
+	get: () => v1
 });
 Object.defineProperty(exports, "v2", {
 	enumerable: true,
-	get: function() {
-		return v2;
-	}
+	get: () => v2
 });
 
 ```
@@ -92,15 +84,11 @@ function init_m0() {
 }
 Object.defineProperty(exports, "init_m0", {
 	enumerable: true,
-	get: function() {
-		return init_m0;
-	}
+	get: () => init_m0
 });
 Object.defineProperty(exports, "v0", {
 	enumerable: true,
-	get: function() {
-		return v0;
-	}
+	get: () => v0
 });
 
 ```
@@ -119,9 +107,7 @@ function init_m3() {
 }
 Object.defineProperty(exports, "init_m3", {
 	enumerable: true,
-	get: function() {
-		return init_m3;
-	}
+	get: () => init_m3
 });
 
 ```
@@ -140,9 +126,7 @@ var __esmMin = (fn, res, err) => () => {
 };
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 
 ```
@@ -201,27 +185,19 @@ function init_m1() {
 }
 Object.defineProperty(exports, "init_m1", {
 	enumerable: true,
-	get: function() {
-		return init_m1;
-	}
+	get: () => init_m1
 });
 Object.defineProperty(exports, "init_m2", {
 	enumerable: true,
-	get: function() {
-		return init_m2;
-	}
+	get: () => init_m2
 });
 Object.defineProperty(exports, "v1", {
 	enumerable: true,
-	get: function() {
-		return v1;
-	}
+	get: () => v1
 });
 Object.defineProperty(exports, "v2", {
 	enumerable: true,
-	get: function() {
-		return v2;
-	}
+	get: () => v2
 });
 
 ```
@@ -240,15 +216,11 @@ function init_m0() {
 }
 Object.defineProperty(exports, "init_m0", {
 	enumerable: true,
-	get: function() {
-		return init_m0;
-	}
+	get: () => init_m0
 });
 Object.defineProperty(exports, "v0", {
 	enumerable: true,
-	get: function() {
-		return v0;
-	}
+	get: () => v0
 });
 
 ```
@@ -267,9 +239,7 @@ function init_m3() {
 }
 Object.defineProperty(exports, "init_m3", {
 	enumerable: true,
-	get: function() {
-		return init_m3;
-	}
+	get: () => init_m3
 });
 
 ```
@@ -288,9 +258,7 @@ var __esmMin = (fn, res, err) => () => {
 };
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 
 ```
@@ -314,25 +282,25 @@ Object.defineProperty(exports,Symbol.toStringTag,{value:`Module`});const e=requi
 ### g.js
 
 ```js
-const e=require("./rolldown-runtime.js"),t=require("./m0.js"),n=require("./m3.js");var r;function i(){return(i=e.t((()=>{t.t(),n.t(),globalThis.__log.push(`m2`),r=12})))()}var a;function o(){return(o=e.t((()=>{n.t(),i(),globalThis.__log.push(`m1`),a=1})))()}Object.defineProperty(exports,"i",{enumerable:!0,get:function(){return r}}),Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return a}}),Object.defineProperty(exports,"r",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return o}});
+const e=require("./rolldown-runtime.js"),t=require("./m0.js"),n=require("./m3.js");var r;function i(){return(i=e.t((()=>{t.t(),n.t(),globalThis.__log.push(`m2`),r=12})))()}var a;function o(){return(o=e.t((()=>{n.t(),i(),globalThis.__log.push(`m1`),a=1})))()}Object.defineProperty(exports,"i",{enumerable:!0,get:()=>r}),Object.defineProperty(exports,"n",{enumerable:!0,get:()=>a}),Object.defineProperty(exports,"r",{enumerable:!0,get:()=>i}),Object.defineProperty(exports,"t",{enumerable:!0,get:()=>o});
 ```
 
 ### m0.js
 
 ```js
-const e=require("./rolldown-runtime.js");var t;function n(){return(n=e.t((()=>{globalThis.__log.push(`m0`),t=10})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return t}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return n}});
+const e=require("./rolldown-runtime.js");var t;function n(){return(n=e.t((()=>{globalThis.__log.push(`m0`),t=10})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:()=>t}),Object.defineProperty(exports,"t",{enumerable:!0,get:()=>n});
 ```
 
 ### m3.js
 
 ```js
-const e=require("./rolldown-runtime.js"),t=require("./g.js");function n(){return(n=e.t((()=>{t.r(),globalThis.__log.push(`m3`)})))()}Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return n}});
+const e=require("./rolldown-runtime.js"),t=require("./g.js");function n(){return(n=e.t((()=>{t.r(),globalThis.__log.push(`m3`)})))()}Object.defineProperty(exports,"t",{enumerable:!0,get:()=>n});
 ```
 
 ### rolldown-runtime.js
 
 ```js
-var e=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}};Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return e}});
+var e=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}};Object.defineProperty(exports,"t",{enumerable:!0,get:()=>e});
 ```
 
 # Variant: minify-wrap-all: [minify: true] [on_demand_wrapping: false]
@@ -354,23 +322,23 @@ Object.defineProperty(exports,Symbol.toStringTag,{value:`Module`});const e=requi
 ### g.js
 
 ```js
-const e=require("./rolldown-runtime.js"),t=require("./m0.js"),n=require("./m3.js");var r;function i(){return(i=e.t((()=>{t.t(),n.t(),globalThis.__log.push(`m2`),r=12})))()}var a;function o(){return(o=e.t((()=>{n.t(),i(),globalThis.__log.push(`m1`),a=1})))()}Object.defineProperty(exports,"i",{enumerable:!0,get:function(){return r}}),Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return a}}),Object.defineProperty(exports,"r",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return o}});
+const e=require("./rolldown-runtime.js"),t=require("./m0.js"),n=require("./m3.js");var r;function i(){return(i=e.t((()=>{t.t(),n.t(),globalThis.__log.push(`m2`),r=12})))()}var a;function o(){return(o=e.t((()=>{n.t(),i(),globalThis.__log.push(`m1`),a=1})))()}Object.defineProperty(exports,"i",{enumerable:!0,get:()=>r}),Object.defineProperty(exports,"n",{enumerable:!0,get:()=>a}),Object.defineProperty(exports,"r",{enumerable:!0,get:()=>i}),Object.defineProperty(exports,"t",{enumerable:!0,get:()=>o});
 ```
 
 ### m0.js
 
 ```js
-const e=require("./rolldown-runtime.js");var t;function n(){return(n=e.t((()=>{globalThis.__log.push(`m0`),t=10})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return t}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return n}});
+const e=require("./rolldown-runtime.js");var t;function n(){return(n=e.t((()=>{globalThis.__log.push(`m0`),t=10})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:()=>t}),Object.defineProperty(exports,"t",{enumerable:!0,get:()=>n});
 ```
 
 ### m3.js
 
 ```js
-const e=require("./rolldown-runtime.js"),t=require("./g.js");function n(){return(n=e.t((()=>{t.r(),globalThis.__log.push(`m3`)})))()}Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return n}});
+const e=require("./rolldown-runtime.js"),t=require("./g.js");function n(){return(n=e.t((()=>{t.r(),globalThis.__log.push(`m3`)})))()}Object.defineProperty(exports,"t",{enumerable:!0,get:()=>n});
 ```
 
 ### rolldown-runtime.js
 
 ```js
-var e=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}};Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return e}});
+var e=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}};Object.defineProperty(exports,"t",{enumerable:!0,get:()=>e});
 ```

@@ -31,21 +31,15 @@ function init_barrel_cjs_0() {
 }
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_clone_deep();
-	}
+	get: () => require_clone_deep()
 });
 Object.defineProperty(exports, "import_clone_deep", {
 	enumerable: true,
-	get: function() {
-		return import_clone_deep;
-	}
+	get: () => import_clone_deep
 });
 Object.defineProperty(exports, "init_barrel_cjs_0", {
 	enumerable: true,
-	get: function() {
-		return init_barrel_cjs_0;
-	}
+	get: () => init_barrel_cjs_0
 });
 
 ```
@@ -77,9 +71,7 @@ exports.Stack = require_stack.Stack;
 exports.cn = require_cn.cn;
 Object.defineProperty(exports, "init_barrel", {
 	enumerable: true,
-	get: function() {
-		return init_barrel;
-	}
+	get: () => init_barrel
 });
 
 ```

@@ -24,12 +24,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 		return (0, es_toolkit.camelCase)(str);
 	}
 	exports.test = test;
-	Object.keys(es_toolkit).forEach(function(k) {
+	Object.keys(es_toolkit).forEach((k) => {
 		if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 			enumerable: true,
-			get: function() {
-				return es_toolkit[k];
-			}
+			get: () => es_toolkit[k]
 		});
 	});
 });

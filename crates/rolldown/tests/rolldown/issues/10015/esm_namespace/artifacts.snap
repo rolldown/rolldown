@@ -44,9 +44,7 @@ export { f, load, main_exports };
 const require_main = require("./main2.js");
 Object.defineProperty(exports, "ns", {
 	enumerable: true,
-	get: function() {
-		return require_main.main_exports;
-	}
+	get: () => require_main.main_exports
 });
 
 ```
@@ -76,21 +74,15 @@ function f() {
 const load = () => Promise.resolve().then(() => require("./dynamic.js"));
 Object.defineProperty(exports, "f", {
 	enumerable: true,
-	get: function() {
-		return f;
-	}
+	get: () => f
 });
 Object.defineProperty(exports, "load", {
 	enumerable: true,
-	get: function() {
-		return load;
-	}
+	get: () => load
 });
 Object.defineProperty(exports, "main_exports", {
 	enumerable: true,
-	get: function() {
-		return main_exports;
-	}
+	get: () => main_exports
 });
 
 ```

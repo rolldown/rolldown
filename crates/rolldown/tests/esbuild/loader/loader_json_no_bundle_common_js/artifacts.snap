@@ -28,21 +28,15 @@ var test_default = {
 };
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return test_default;
-	}
+	get: () => test_default
 });
 Object.defineProperty(exports, "invalid-identifier", {
 	enumerable: true,
-	get: function() {
-		return invalid_identifier;
-	}
+	get: () => invalid_identifier
 });
 Object.defineProperty(exports, "test", {
 	enumerable: true,
-	get: function() {
-		return test;
-	}
+	get: () => test
 });
 
 ```

@@ -14,9 +14,7 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_lib();
-	}
+	get: () => require_lib()
 });
 exports.__toESM = __toESM;
 

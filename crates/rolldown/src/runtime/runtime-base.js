@@ -6,7 +6,7 @@ export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;
 export var __hasOwnProp = Object.prototype.hasOwnProperty;
 export var __esm = (fn, res, err) =>
-  function () {
+  () => {
     if (err) throw err[0];
     try {
       return (fn && (res = (0, fn[__getOwnPropNames(fn)[0]])((fn = 0))), res);
@@ -23,11 +23,9 @@ export var __esmMin = (fn, res, err) => () => {
   }
 };
 export var __commonJS = (cb, mod) =>
-  function () {
-    return (
-      mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
-    );
-  };
+  () => (
+    mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
+  );
 export var __commonJSMin = (cb, mod) => () => (
   mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
 );

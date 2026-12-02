@@ -71,21 +71,15 @@ exports.writeObj = writeObj;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__deferNsCached", {
 	enumerable: true,
-	get: function() {
-		return __deferNsCached;
-	}
+	get: () => __deferNsCached
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__toESMCached", {
 	enumerable: true,
-	get: function() {
-		return __toESMCached;
-	}
+	get: () => __toESMCached
 });
 
 ```

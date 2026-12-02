@@ -15,9 +15,7 @@ var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 console.log(import_lib.default);
 Object.defineProperty(exports, "dayjs2", {
 	enumerable: true,
-	get: function() {
-		return import_lib.default;
-	}
+	get: () => import_lib.default
 });
 
 ```
@@ -41,9 +39,7 @@ Object.defineProperty(exports, "dayjs2", {
 	console.log(import_lib.default);
 	Object.defineProperty(exports, "dayjs2", {
 		enumerable: true,
-		get: function() {
-			return import_lib.default;
-		}
+		get: () => import_lib.default
 	});
 });
 

@@ -116,15 +116,11 @@ function init_a2() {
 }
 Object.defineProperty(exports, "init_a", {
 	enumerable: true,
-	get: function() {
-		return init_a;
-	}
+	get: () => init_a
 });
 Object.defineProperty(exports, "init_a2", {
 	enumerable: true,
-	get: function() {
-		return init_a2;
-	}
+	get: () => init_a2
 });
 
 ```
@@ -177,9 +173,7 @@ globalThis.__initLog.push("w");
 const wLog = globalThis.__initLog.join(",");
 Object.defineProperty(exports, "wLog", {
 	enumerable: true,
-	get: function() {
-		return wLog;
-	}
+	get: () => wLog
 });
 
 ```

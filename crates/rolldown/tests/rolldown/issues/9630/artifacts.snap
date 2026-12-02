@@ -72,21 +72,15 @@ var require_isArrayLike = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 Object.defineProperty(exports, "require_isArrayLike", {
 	enumerable: true,
-	get: function() {
-		return require_isArrayLike;
-	}
+	get: () => require_isArrayLike
 });
 
 ```
@@ -110,9 +104,7 @@ var require_last = /* @__PURE__ */ require_isArrayLike$3.__commonJSMin(((exports
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_last();
-	}
+	get: () => require_last()
 });
 
 ```

@@ -145,15 +145,11 @@ require("ext2");
 ext = __toESM(ext);
 Object.defineProperty(exports, "M", {
 	enumerable: true,
-	get: function() {
-		return ext;
-	}
+	get: () => ext
 });
 Object.defineProperty(exports, "S", {
 	enumerable: true,
-	get: function() {
-		return ext.S;
-	}
+	get: () => ext.S
 });
 
 ```

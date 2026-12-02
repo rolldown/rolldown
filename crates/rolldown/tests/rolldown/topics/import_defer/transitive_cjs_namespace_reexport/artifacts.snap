@@ -29,15 +29,11 @@ function init_d() {
 }
 Object.defineProperty(exports, "import_ext_ns", {
 	enumerable: true,
-	get: function() {
-		return import_ext_ns;
-	}
+	get: () => import_ext_ns
 });
 Object.defineProperty(exports, "init_d", {
 	enumerable: true,
-	get: function() {
-		return init_d;
-	}
+	get: () => init_d
 });
 
 ```
@@ -88,15 +84,11 @@ function init_d() {
 }
 Object.defineProperty(exports, "import_ext_ns", {
 	enumerable: true,
-	get: function() {
-		return import_ext_ns;
-	}
+	get: () => import_ext_ns
 });
 Object.defineProperty(exports, "init_d", {
 	enumerable: true,
-	get: function() {
-		return init_d;
-	}
+	get: () => init_d
 });
 
 ```

@@ -27,9 +27,7 @@ let node_https = require("node:https");
 node_https = require_rolldown_runtime.__toESM(node_https);
 Object.defineProperty(exports, "d", {
 	enumerable: true,
-	get: function() {
-		return node_https.default;
-	}
+	get: () => node_https.default
 });
 
 ```
@@ -40,9 +38,7 @@ Object.defineProperty(exports, "d", {
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 
 ```

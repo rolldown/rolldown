@@ -54,15 +54,11 @@ var require_imp = /* @__PURE__ */ require_main.__commonJSMin(((exports) => {
 }));
 Object.defineProperty(exports, "imp_other_exports", {
 	enumerable: true,
-	get: function() {
-		return imp_other_exports;
-	}
+	get: () => imp_other_exports
 });
 Object.defineProperty(exports, "require_imp", {
 	enumerable: true,
-	get: function() {
-		return require_imp;
-	}
+	get: () => require_imp
 });
 
 ```

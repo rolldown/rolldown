@@ -12,15 +12,11 @@ let foo = require("./foo");
 foo = __toESM(foo);
 Object.defineProperty(exports, "all the stuff", {
 	enumerable: true,
-	get: function() {
-		return foo;
-	}
+	get: () => foo
 });
 Object.defineProperty(exports, "some export", {
 	enumerable: true,
-	get: function() {
-		return foo["some import"];
-	}
+	get: () => foo["some import"]
 });
 
 ```

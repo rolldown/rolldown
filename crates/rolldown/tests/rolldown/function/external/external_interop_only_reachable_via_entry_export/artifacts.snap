@@ -21,9 +21,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 let node_https = require("node:https");
 Object.defineProperty(exports, "foo", {
 	enumerable: true,
-	get: function() {
-		return node_https.request;
-	}
+	get: () => node_https.request
 });
 
 ```

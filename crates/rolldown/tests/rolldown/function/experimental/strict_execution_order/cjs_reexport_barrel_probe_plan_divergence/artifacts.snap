@@ -10,9 +10,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 var init_barrel = require("./rolldown-runtime.js").__esmMin((() => {}));
 Object.defineProperty(exports, "init_barrel", {
 	enumerable: true,
-	get: function() {
-		return init_barrel;
-	}
+	get: () => init_barrel
 });
 
 ```
@@ -73,27 +71,19 @@ module.exports = { b };
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
+	get: () => __exportAll
 });
 Object.defineProperty(exports, "__toCommonJS", {
 	enumerable: true,
-	get: function() {
-		return __toCommonJS;
-	}
+	get: () => __toCommonJS
 });
 
 ```
@@ -109,9 +99,7 @@ Object.defineProperty(exports, "__toCommonJS", {
 var init_barrel = require("./rolldown-runtime.js").__esmMin((() => {}));
 Object.defineProperty(exports, "init_barrel", {
 	enumerable: true,
-	get: function() {
-		return init_barrel;
-	}
+	get: () => init_barrel
 });
 
 ```
@@ -172,27 +160,19 @@ module.exports = { b };
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
+	get: () => __exportAll
 });
 Object.defineProperty(exports, "__toCommonJS", {
 	enumerable: true,
-	get: function() {
-		return __toCommonJS;
-	}
+	get: () => __toCommonJS
 });
 
 ```

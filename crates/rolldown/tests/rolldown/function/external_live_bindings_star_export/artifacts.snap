@@ -13,7 +13,7 @@ Object.prototype.hasOwnProperty.call(node_fs, "__proto__") && !Object.prototype.
 	enumerable: true,
 	value: node_fs["__proto__"]
 });
-Object.keys(node_fs).forEach(function(k) {
+Object.keys(node_fs).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) exports[k] = node_fs[k];
 });
 

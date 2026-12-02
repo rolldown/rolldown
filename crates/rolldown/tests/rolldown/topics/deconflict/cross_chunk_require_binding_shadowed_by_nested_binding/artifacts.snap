@@ -35,9 +35,7 @@ function shared() {
 }
 Object.defineProperty(exports, "shared", {
 	enumerable: true,
-	get: function() {
-		return shared;
-	}
+	get: () => shared
 });
 
 ```

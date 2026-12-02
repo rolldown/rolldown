@@ -17,9 +17,7 @@ require("./group.js");
 const n = 19;
 Object.defineProperty(exports, "n", {
 	enumerable: true,
-	get: function() {
-		return n;
-	}
+	get: () => n
 });
 
 ```

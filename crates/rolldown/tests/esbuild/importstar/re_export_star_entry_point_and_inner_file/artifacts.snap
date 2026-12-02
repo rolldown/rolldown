@@ -13,17 +13,13 @@ var inner_exports = /* @__PURE__ */ __exportAll({}, 2);
 __reExport(inner_exports, require("b"));
 Object.defineProperty(exports, "inner", {
 	enumerable: true,
-	get: function() {
-		return inner_exports;
-	}
+	get: () => inner_exports
 });
 var a = require("a");
-Object.keys(a).forEach(function(k) {
+Object.keys(a).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return a[k];
-		}
+		get: () => a[k]
 	});
 });
 

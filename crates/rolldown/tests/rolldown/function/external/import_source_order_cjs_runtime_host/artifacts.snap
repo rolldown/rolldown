@@ -36,15 +36,11 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
-	get: function() {
-		return require_shared;
-	}
+	get: () => require_shared
 });
 
 ```

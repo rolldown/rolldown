@@ -31,21 +31,15 @@ if (JSON.stringify(globalThis.evaluated) !== "[\"dep\"]") throw new Error(`unexp
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__reExport", {
 	enumerable: true,
-	get: function() {
-		return __reExport;
-	}
+	get: () => __reExport
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 
 ```

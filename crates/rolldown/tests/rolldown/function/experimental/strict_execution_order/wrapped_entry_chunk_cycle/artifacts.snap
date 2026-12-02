@@ -116,21 +116,15 @@ var init_dep = require_rolldown_runtime.__esmMin((() => {
 }));
 Object.defineProperty(exports, "dep_exports", {
 	enumerable: true,
-	get: function() {
-		return dep_exports;
-	}
+	get: () => dep_exports
 });
 Object.defineProperty(exports, "init_dep", {
 	enumerable: true,
-	get: function() {
-		return init_dep;
-	}
+	get: () => init_dep
 });
 Object.defineProperty(exports, "useDep", {
 	enumerable: true,
-	get: function() {
-		return useDep;
-	}
+	get: () => useDep
 });
 
 ```
@@ -168,21 +162,15 @@ var init_hub = require_rolldown_runtime.__esmMin((() => {
 }));
 Object.defineProperty(exports, "extend", {
 	enumerable: true,
-	get: function() {
-		return extend;
-	}
+	get: () => extend
 });
 Object.defineProperty(exports, "init_hub", {
 	enumerable: true,
-	get: function() {
-		return init_hub;
-	}
+	get: () => init_hub
 });
 Object.defineProperty(exports, "init_shared", {
 	enumerable: true,
-	get: function() {
-		return init_shared;
-	}
+	get: () => init_shared
 });
 
 ```
@@ -232,21 +220,15 @@ var __exportAll = (all, flags) => {
 };
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
+	get: () => __exportAll
 });
 
 ```
@@ -269,21 +251,15 @@ var init_dep = require_rolldown_runtime.__esmMin((() => {
 }));
 Object.defineProperty(exports, "dep_exports", {
 	enumerable: true,
-	get: function() {
-		return dep_exports;
-	}
+	get: () => dep_exports
 });
 Object.defineProperty(exports, "init_dep", {
 	enumerable: true,
-	get: function() {
-		return init_dep;
-	}
+	get: () => init_dep
 });
 Object.defineProperty(exports, "useDep", {
 	enumerable: true,
-	get: function() {
-		return useDep;
-	}
+	get: () => useDep
 });
 
 ```
@@ -321,21 +297,15 @@ var init_hub = require_rolldown_runtime.__esmMin((() => {
 }));
 Object.defineProperty(exports, "extend", {
 	enumerable: true,
-	get: function() {
-		return extend;
-	}
+	get: () => extend
 });
 Object.defineProperty(exports, "init_hub", {
 	enumerable: true,
-	get: function() {
-		return init_hub;
-	}
+	get: () => init_hub
 });
 Object.defineProperty(exports, "init_shared", {
 	enumerable: true,
-	get: function() {
-		return init_shared;
-	}
+	get: () => init_shared
 });
 
 ```
@@ -385,21 +355,15 @@ var __exportAll = (all, flags) => {
 };
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__esmMin", {
 	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
+	get: () => __esmMin
 });
 Object.defineProperty(exports, "__exportAll", {
 	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
+	get: () => __exportAll
 });
 
 ```

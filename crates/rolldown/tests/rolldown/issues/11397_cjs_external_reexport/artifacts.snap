@@ -26,22 +26,16 @@ function increment() {
 }
 Object.defineProperty(exports, "count", {
 	enumerable: true,
-	get: function() {
-		return count;
-	}
+	get: () => count
 });
 Object.defineProperty(exports, "form_exports", {
 	enumerable: true,
-	get: function() {
-		return form_exports;
-	}
+	get: () => form_exports
 });
 exports.increment = increment;
 Object.defineProperty(exports, "sep", {
 	enumerable: true,
-	get: function() {
-		return node_path.sep;
-	}
+	get: () => node_path.sep
 });
 exports.transferForm = transferForm;
 exports.translations = translations;

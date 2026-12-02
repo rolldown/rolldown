@@ -35,15 +35,11 @@ exports.default = page_default;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 
 ```
@@ -62,15 +58,11 @@ var require_target = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((ex
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_target();
-	}
+	get: () => require_target()
 });
 Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
-	get: function() {
-		return require_shared;
-	}
+	get: () => require_shared
 });
 
 ```

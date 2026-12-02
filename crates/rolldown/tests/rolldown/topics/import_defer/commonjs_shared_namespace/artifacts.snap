@@ -220,16 +220,12 @@ exports.getB = require_main.getB;
 exports.loadOther = require_main.loadOther;
 Object.defineProperty(exports, "one", {
 	enumerable: true,
-	get: function() {
-		return require_main.x_deferred;
-	}
+	get: () => require_main.x_deferred
 });
 exports.results = require_main.results;
 Object.defineProperty(exports, "two", {
 	enumerable: true,
-	get: function() {
-		return require_main.x_deferred;
-	}
+	get: () => require_main.x_deferred
 });
 
 ```
@@ -289,45 +285,31 @@ const after = [...import_log.default];
 const loadOther = () => Promise.resolve().then(() => require("./other.js"));
 Object.defineProperty(exports, "after", {
 	enumerable: true,
-	get: function() {
-		return after;
-	}
+	get: () => after
 });
 Object.defineProperty(exports, "before", {
 	enumerable: true,
-	get: function() {
-		return before;
-	}
+	get: () => before
 });
 Object.defineProperty(exports, "getB", {
 	enumerable: true,
-	get: function() {
-		return getB;
-	}
+	get: () => getB
 });
 Object.defineProperty(exports, "loadOther", {
 	enumerable: true,
-	get: function() {
-		return loadOther;
-	}
+	get: () => loadOther
 });
 Object.defineProperty(exports, "results", {
 	enumerable: true,
-	get: function() {
-		return results;
-	}
+	get: () => results
 });
 Object.defineProperty(exports, "x_deferred", {
 	enumerable: true,
-	get: function() {
-		return x_deferred$2;
-	}
+	get: () => x_deferred$2
 });
 Object.defineProperty(exports, "x_deferred$1", {
 	enumerable: true,
-	get: function() {
-		return x_deferred$2;
-	}
+	get: () => x_deferred$2
 });
 
 ```

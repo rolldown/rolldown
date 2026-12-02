@@ -39,9 +39,7 @@ function inc() {
 Promise.resolve().then(() => require("./async-entry.js"));
 Object.defineProperty(exports, "count", {
 	enumerable: true,
-	get: function() {
-		return count;
-	}
+	get: () => count
 });
 exports.inc = inc;
 exports.reset = reset;

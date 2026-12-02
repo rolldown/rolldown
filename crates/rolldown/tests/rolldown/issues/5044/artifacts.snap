@@ -26,9 +26,7 @@ require("./lib.js");
 let preact = require("preact");
 Object.defineProperty(exports, "createContext", {
 	enumerable: true,
-	get: function() {
-		return preact.createContext;
-	}
+	get: () => preact.createContext
 });
 
 ```

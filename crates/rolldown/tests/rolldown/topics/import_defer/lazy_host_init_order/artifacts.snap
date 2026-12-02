@@ -85,9 +85,7 @@ function init_a() {
 }
 Object.defineProperty(exports, "init_a", {
 	enumerable: true,
-	get: function() {
-		return init_a;
-	}
+	get: () => init_a
 });
 
 ```

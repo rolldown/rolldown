@@ -21,9 +21,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 let external = require("external");
 Object.defineProperty(exports, "\n\"\\'", {
 	enumerable: true,
-	get: function() {
-		return external["\n\"\\'"];
-	}
+	get: () => external["\n\"\\'"]
 });
 
 ```

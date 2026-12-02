@@ -24,9 +24,7 @@ function viaParam(Object$1) {
 }
 Object.defineProperty(exports, "cjsRoot", {
 	enumerable: true,
-	get: function() {
-		return import_cjs_root.default;
-	}
+	get: () => import_cjs_root.default
 });
 exports.viaImport = viaImport;
 exports.viaParam = viaParam;

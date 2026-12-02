@@ -34,9 +34,7 @@ var require_lib = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__c
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_lib();
-	}
+	get: () => require_lib()
 });
 
 ```

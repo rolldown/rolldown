@@ -178,12 +178,10 @@ i_WRAP.x();
 j_WRAP.x``;
 x = import("k_WRAP");
 var c_nowrap = require("c_nowrap");
-Object.keys(c_nowrap).forEach(function(k) {
+Object.keys(c_nowrap).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return c_nowrap[k];
-		}
+		get: () => c_nowrap[k]
 	});
 });
 

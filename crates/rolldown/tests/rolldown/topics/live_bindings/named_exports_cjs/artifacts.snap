@@ -17,9 +17,7 @@ function inc() {
 }
 Object.defineProperty(exports, "count", {
 	enumerable: true,
-	get: function() {
-		return count;
-	}
+	get: () => count
 });
 exports.inc = inc;
 exports.reset = reset;

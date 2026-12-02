@@ -35,9 +35,7 @@ exports.result = result;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 
 ```

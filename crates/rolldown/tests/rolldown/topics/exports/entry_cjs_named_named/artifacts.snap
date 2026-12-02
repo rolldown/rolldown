@@ -13,9 +13,7 @@ var require_lib = /* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin
 }));
 Object.defineProperty(exports, "default", {
 	enumerable: true,
-	get: function() {
-		return require_lib();
-	}
+	get: () => require_lib()
 });
 
 ```
@@ -43,15 +41,11 @@ exports.foo = import_lib.foo;
 // HIDDEN [\0rolldown/runtime.js]
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
+	get: () => __commonJSMin
 });
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
+	get: () => __toESM
 });
 
 ```

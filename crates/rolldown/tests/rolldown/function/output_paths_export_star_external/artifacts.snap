@@ -29,12 +29,10 @@ export * from "./mapped-ext.js";
 
 ```js
 var ext_mod = require("./mapped-ext.js");
-Object.keys(ext_mod).forEach(function(k) {
+Object.keys(ext_mod).forEach((k) => {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
-		get: function() {
-			return ext_mod[k];
-		}
+		get: () => ext_mod[k]
 	});
 });
 

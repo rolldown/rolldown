@@ -1,8 +1,8 @@
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, ModuleRenderOutput, NormalizedBundlerOptions,
-  OutputExports, PathsOutputOption, SymbolRef, UsedSymbolRefs,
+  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, NormalizedBundlerOptions, OutputExports,
+  PathsOutputOption, SymbolRef, UsedSymbolRefs,
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedPluginDriver;
@@ -30,7 +30,6 @@ pub struct GenerateContext<'a> {
   pub order_wrap_state: &'a OrderWrapState,
   pub chunk_graph: &'a ChunkGraph,
   pub plugin_driver: &'a SharedPluginDriver,
-  pub module_id_to_codegen_ret: Vec<Option<ModuleRenderOutput>>,
   /// The key of the map is exported item symbol,
   /// the value of the map is optional alias. e.g.
   /// - chunkB.js

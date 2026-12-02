@@ -5,22 +5,19 @@ use crate::{
   types::generator::{GenerateContext, GenerateOutput},
   utils::{
     chunk::generate_rendered_chunk,
-    render_ecma_module::{render_ecma_module, render_grouped_ecma_module},
+    render_ecma_module::{RenderEcmaModuleOutput, render_ecma_module},
   },
 };
 
 use anyhow::Result;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, EcmaAssetMeta, InstantiatedChunk,
-  ModuleId, ModuleIdx, OutputFormat, RenderedModule, StrictMode,
+  AddonRenderContext, ChunkIdx, EcmaAssetMeta, InstantiatedChunk, ModuleId, ModuleIdx,
+  OutputFormat, RenderedModule, RollupRenderedChunk, StrictMode,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::HookAddonArgs;
-use rolldown_sourcemap::Source;
-#[cfg(not(target_family = "wasm"))]
-use rolldown_utils::rayon::IndexedParallelIterator;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_sourcemap::{Source, SourceJoiner, SourceMap};
 use rolldown_utils::{concat_string, ecmascript::escape_line_terminators};
 use rustc_hash::FxHashMap;
 
@@ -41,75 +38,114 @@ fn retained_export_names(link_output: &LinkStageOutput, module_idx: ModuleIdx) -
 
 pub struct RenderedModuleSource {
   pub module_idx: ModuleIdx,
-  pub module_id: ModuleId,
-  pub exec_order: u32,
-  pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
-  /// For a root or a member of a deferred group: the number of sources of its declarations. The
-  /// sources after them are its body, which goes in the init wrapper of the root (`render_esm`).
-  pub group_split: Option<usize>,
+  pub declarations: Vec<Box<dyn Source + Send + Sync>>,
+  /// For a root or a member of a deferred group: the sources of its body, which goes in the init
+  /// wrapper of the root (`render_esm`). Empty otherwise.
+  pub body: Vec<Box<dyn Source + Send + Sync>>,
 }
 
 impl RenderedModuleSource {
   pub fn new(
     module_idx: ModuleIdx,
-    module_id: ModuleId,
-    exec_order: u32,
-    sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+    mut sources: Vec<Box<dyn Source + Send + Sync>>,
+    group_split: Option<usize>,
   ) -> Self {
-    Self { module_idx, module_id, exec_order, sources, group_split: None }
+    let body = match group_split {
+      Some(split) => sources.split_off(split.min(sources.len())),
+      None => Vec::new(),
+    };
+    Self { module_idx, declarations: sources, body }
   }
 
-  /// All sources of the module.
-  pub fn all_sources(&self) -> &[Box<dyn Source + Send + Sync>] {
-    self.sources.as_deref().unwrap_or_default()
+  /// Moves all owned sources of this module into `out`, preserving zero-copy `take_sourcemap`.
+  pub fn append_all_to(&mut self, out: &mut SourceJoiner<'_>) {
+    for source in self.declarations.drain(..) {
+      out.append_source_dyn(source);
+    }
+    for source in self.body.drain(..) {
+      out.append_source_dyn(source);
+    }
   }
 
-  /// The sources of the declarations of a root or a member of a deferred group, or all sources.
-  pub fn sources_of_group_declarations(&self) -> &[Box<dyn Source + Send + Sync>] {
-    let sources = self.sources.as_deref().unwrap_or_default();
-    &sources[..self.group_split.unwrap_or(sources.len()).min(sources.len())]
+  /// Moves the declaration sources into `out`; returns `true` if at least one source was appended.
+  pub fn append_declarations_to(&mut self, out: &mut SourceJoiner<'_>) -> bool {
+    let had_any = !self.declarations.is_empty();
+    for source in self.declarations.drain(..) {
+      out.append_source_dyn(source);
+    }
+    had_any
   }
 
-  /// The sources of the body of a root or a member of a deferred group, or no sources.
-  pub fn sources_of_group_body(&self) -> &[Box<dyn Source + Send + Sync>] {
-    let sources = self.sources.as_deref().unwrap_or_default();
-    &sources[self.group_split.unwrap_or(sources.len()).min(sources.len())..]
+  pub fn has_body(&self) -> bool {
+    !self.body.is_empty()
+  }
+
+  /// Moves the deferred-group body sources into `out`.
+  pub fn append_body_to(&mut self, out: &mut SourceJoiner<'_>) {
+    for source in self.body.drain(..) {
+      out.append_source_dyn(source);
+    }
   }
 }
 
-pub struct EcmaGenerator;
+pub struct ChunkAddons<'a> {
+  hashbang: Option<&'a str>,
+  directives: Vec<&'a str>,
+  banner: Option<String>,
+  intro: Option<String>,
+  outro: Option<String>,
+  footer: Option<String>,
+  post_banner: Option<String>,
+  post_footer: Option<String>,
+}
 
-impl EcmaGenerator {
-  #[expect(clippy::too_many_lines)]
-  pub async fn instantiate_chunk(
-    ctx: &mut GenerateContext<'_>,
-  ) -> Result<BuildResult<GenerateOutput>> {
-    let module_id_to_codegen_ret = std::mem::take(&mut ctx.module_id_to_codegen_ret);
-    let (mut rendered_module_sources, warnings): (RenderedModuleSources, Vec<_>) = ctx
+impl ChunkAddons<'_> {
+  fn render_context(&self) -> AddonRenderContext<'_> {
+    AddonRenderContext {
+      hashbang: self.hashbang,
+      banner: self.banner.as_deref(),
+      intro: self.intro.as_deref(),
+      outro: self.outro.as_deref(),
+      footer: self.footer.as_deref(),
+      directives: &self.directives,
+    }
+  }
+}
+
+pub struct EcmaGenerator<'a> {
+  ctx: GenerateContext<'a>,
+  rendered_chunk: Arc<RollupRenderedChunk>,
+  rendered_module_sources: RenderedModuleSources,
+  carried_sources: Vec<(ChunkIdx, RenderedModuleSources)>,
+  warnings: Vec<BuildDiagnostic>,
+}
+
+impl<'a> EcmaGenerator<'a> {
+  pub fn new(
+    mut ctx: GenerateContext<'a>,
+    module_renders: Vec<Option<RenderEcmaModuleOutput>>,
+  ) -> Self {
+    let mut sourcemap_broken_warnings = Vec::new();
+    let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> =
+      FxHashMap::with_capacity_and_hasher(ctx.chunk.modules.len(), rustc_hash::FxBuildHasher);
+    let mut rendered_module_sources: RenderedModuleSources = ctx
       .chunk
       .modules
-      .par_iter()
+      .iter()
       .copied()
-      .zip(module_id_to_codegen_ret)
-      .filter_map(|(id, codegen_ret)| {
-        let m = ctx.link_output.module_table[id].as_normal()?;
-        let codegen_ret = codegen_ret.expect("should have codegen_ret");
-        let (render, group_split) = if matches!(
-          ctx.link_output.metas[m.idx].concatenated_wrapped_module_kind,
-          ConcatenateWrappedModuleKind::None
-        ) {
-          (render_ecma_module(m, ctx.options, codegen_ret), None)
-        } else {
-          let (render, split) = render_grouped_ecma_module(m, ctx.options, codegen_ret);
-          (render, Some(split))
-        };
-        let mut source =
-          RenderedModuleSource::new(m.idx, m.id.clone(), m.exec_order, render.sources);
-        source.group_split = group_split;
-        Some((source, render.warnings))
+      .zip(module_renders)
+      .filter_map(|(idx, render)| {
+        let render = render?;
+        let module = &ctx.link_output.module_table[idx];
+        let module_id = module.id().clone();
+        let exec_order = module.exec_order();
+        sourcemap_broken_warnings.extend(render.warnings);
+        let rendered_exports = retained_export_names(ctx.link_output, idx);
+        rendered_modules
+          .insert(module_id, RenderedModule::new(render.code, rendered_exports, exec_order));
+        Some(RenderedModuleSource::new(idx, render.sources, render.group_split))
       })
-      .unzip();
-    let mut sourcemap_broken_warnings = warnings.into_iter().flatten().collect::<Vec<_>>();
+      .collect();
     if !ctx.options.is_strict_execution_order_enabled() && ctx.order_wrap_state.has_order_wrappers()
     {
       rendered_module_sources.sort_by_key(|source| {
@@ -118,15 +154,6 @@ impl EcmaGenerator {
       });
     }
 
-    let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> = rendered_module_sources
-      .iter()
-      .map(|rendered_module_source| {
-        let RenderedModuleSource { module_idx, module_id, exec_order, sources, .. } =
-          rendered_module_source;
-        let rendered_exports = retained_export_names(ctx.link_output, *module_idx);
-        (module_id.clone(), RenderedModule::new(sources.clone(), rendered_exports, *exec_order))
-      })
-      .collect();
     // The inline common chunk records this file carries were finalized and printed for it; their
     // modules are part of this file like its own.
     let carried_renders = std::mem::take(&mut ctx.carried_renders);
@@ -146,22 +173,27 @@ impl EcmaGenerator {
             let rendered_exports = retained_export_names(ctx.link_output, *module_idx);
             rendered_modules.insert(
               module.id.clone(),
-              RenderedModule::new(render.sources.clone(), rendered_exports, module.exec_order),
+              RenderedModule::new(render.code, rendered_exports, module.exec_order),
             );
-            RenderedModuleSource::new(
-              module.idx,
-              module.id.clone(),
-              module.exec_order,
-              render.sources,
-            )
+            RenderedModuleSource::new(module.idx, render.sources, render.group_split)
           })
           .collect();
         (carried.record, sources)
       })
       .collect();
 
-    let mut rendered_chunk = Arc::new(generate_rendered_chunk(ctx, rendered_modules));
+    let rendered_chunk = Arc::new(generate_rendered_chunk(&ctx, rendered_modules));
+    Self {
+      ctx,
+      rendered_chunk,
+      rendered_module_sources,
+      carried_sources,
+      warnings: sourcemap_broken_warnings,
+    }
+  }
 
+  pub(crate) async fn addons(&mut self) -> Result<ChunkAddons<'a>> {
+    let ctx = &self.ctx;
     let hashbang = ctx.chunk.user_defined_entry_module(&ctx.link_output.module_table).and_then(
       |normal_module| {
         normal_module
@@ -206,59 +238,69 @@ impl EcmaGenerator {
 
     let banner = {
       let injection = match ctx.options.banner.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .banner(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .banner(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let intro = {
       let injection = match ctx.options.intro.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .intro(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .intro(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let outro = {
       let injection = match ctx.options.outro.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .outro(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .outro(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let footer = {
       let injection = match ctx.options.footer.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .footer(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .footer(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let post_banner = match ctx.options.post_banner.as_ref() {
-      Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
       None => None,
     };
 
     let post_footer = match ctx.options.post_footer.as_ref() {
-      Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
       None => None,
     };
-
-    let mut warnings = sourcemap_broken_warnings;
 
     // Warn when multiple shebang sources would produce duplicate shebangs in the output.
     // UMD format silently drops the entry hashbang, so it doesn't count as a shebang source.
@@ -276,52 +318,79 @@ impl EcmaGenerator {
         .expect("chunk file name should be generated before rendering")
         .to_string();
       if entry_has_shebang && banner_has_shebang {
-        warnings.push(
+        self.warnings.push(
           BuildDiagnostic::duplicate_shebang(filename.clone(), "banner").with_severity_warning(),
         );
       }
       if entry_has_shebang && post_banner_has_shebang {
-        warnings.push(
+        self.warnings.push(
           BuildDiagnostic::duplicate_shebang(filename.clone(), "postBanner")
             .with_severity_warning(),
         );
       }
       if banner_has_shebang && post_banner_has_shebang {
-        warnings.push(
+        self.warnings.push(
           BuildDiagnostic::duplicate_shebang(filename, "banner and postBanner")
             .with_severity_warning(),
         );
       }
     }
 
-    let addon_render_context = AddonRenderContext {
-      hashbang,
-      banner: banner.as_deref(),
-      intro: intro.as_deref(),
-      outro: outro.as_deref(),
-      footer: footer.as_deref(),
-      directives: &directives,
-    };
-    let mut source_joiner = match ctx.options.format {
-      OutputFormat::Esm => {
-        render_esm(ctx, addon_render_context, &rendered_module_sources, &carried_sources)
-      }
-      OutputFormat::Cjs => render_cjs(ctx, addon_render_context, &rendered_module_sources),
-      OutputFormat::Iife => {
-        match render_iife(ctx, addon_render_context, &rendered_module_sources, &mut warnings).await
-        {
-          Ok(source_joiner) => source_joiner,
-          Err(errors) => return Ok(Err(errors)),
-        }
-      }
-      OutputFormat::Umd => {
-        match render_umd(ctx, addon_render_context, &rendered_module_sources, &mut warnings).await {
-          Ok(source_joiner) => source_joiner,
-          Err(errors) => return Ok(Err(errors)),
-        }
-      }
-    };
+    Ok(ChunkAddons { hashbang, directives, banner, intro, outro, footer, post_banner, post_footer })
+  }
 
+  pub(crate) fn assemble_module(mut self, addons: ChunkAddons<'_>) -> GenerateOutput {
+    let joiner = match self.ctx.options.format {
+      OutputFormat::Esm => render_esm(
+        &self.ctx,
+        addons.render_context(),
+        &mut self.rendered_module_sources,
+        &mut self.carried_sources,
+      ),
+      OutputFormat::Cjs => {
+        render_cjs(&self.ctx, addons.render_context(), &mut self.rendered_module_sources)
+      }
+      _ => unreachable!("module assembly requires ESM or CommonJS"),
+    };
+    let (code, map) = self.join_sources(joiner);
+    self.finish(code, map, addons)
+  }
+
+  pub(crate) async fn instantiate_wrapped(mut self) -> Result<BuildResult<GenerateOutput>> {
+    let addons = self.addons().await?;
+    let (code, map) = {
+      let rendered = match self.ctx.options.format {
+        OutputFormat::Iife => {
+          render_iife(
+            &self.ctx,
+            addons.render_context(),
+            &mut self.rendered_module_sources,
+            &mut self.warnings,
+          )
+          .await
+        }
+        OutputFormat::Umd => {
+          render_umd(
+            &self.ctx,
+            addons.render_context(),
+            &mut self.rendered_module_sources,
+            &mut self.warnings,
+          )
+          .await
+        }
+        _ => unreachable!("wrapped assembly requires IIFE or UMD"),
+      };
+      let joiner = match rendered {
+        Ok(joiner) => joiner,
+        Err(errors) => return Ok(Err(errors)),
+      };
+      self.join_sources(joiner)
+    };
+    Ok(Ok(self.finish(code, map, addons)))
+  }
+
+  fn join_sources(&self, mut source_joiner: SourceJoiner<'_>) -> (String, Option<SourceMap>) {
+    let ctx = &self.ctx;
     if ctx.options.experimental.is_attach_debug_info_full() && !ctx.chunk.debug_info.is_empty() {
       // Module ids and chunk names can hold line terminators. Escape them, so that each item
       // stays on its own `//!` line.
@@ -335,23 +404,19 @@ impl EcmaGenerator {
       source_joiner.prepend_source(concat_string!("//! ", debug_info_str));
     }
 
-    let (content, map) = source_joiner.join();
+    source_joiner.join()
+  }
 
-    {
-      // The output can be held long after the build. Drop the other handles to the module
-      // sources, so their maps can be freed.
-      drop(source_joiner);
-      drop(rendered_module_sources);
-      drop(carried_sources);
-      if let Some(chunk) = Arc::get_mut(&mut rendered_chunk) {
-        for module in &mut chunk.modules.values {
-          if let Some(module) = Arc::get_mut(module) {
-            module.drop_sourcemaps();
-          }
-        }
-      }
-    }
-
+  fn finish(
+    self,
+    content: String,
+    map: Option<SourceMap>,
+    addons: ChunkAddons<'_>,
+  ) -> GenerateOutput {
+    let Self { ctx, rendered_chunk, rendered_module_sources, carried_sources, warnings } = self;
+    let ChunkAddons { post_banner, post_footer, .. } = addons;
+    drop(rendered_module_sources);
+    drop(carried_sources);
     // Here file path is generated by chunk file name template, it maybe including path segments.
     // So here need to read it's parent directory as file_dir.
     let file_path = ctx.options.cwd.as_path().join(&ctx.options.out_dir).join(
@@ -364,7 +429,7 @@ impl EcmaGenerator {
     );
     let file_dir = file_path.parent().expect("chunk file name should have a parent");
 
-    Ok(Ok(GenerateOutput {
+    GenerateOutput {
       chunk: InstantiatedChunk {
         originate_from: ctx.chunk_idx,
         content: content.into(),
@@ -393,6 +458,6 @@ impl EcmaGenerator {
         post_footer,
       },
       warnings,
-    }))
+    }
   }
 }

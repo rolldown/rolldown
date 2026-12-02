@@ -2,6 +2,7 @@ mod cjs_export_analyzer;
 pub mod const_eval;
 pub mod dynamic_import;
 mod early_var_reads;
+mod facade_reserve;
 mod hmr;
 pub mod impl_visit;
 mod import_analyzer;
@@ -9,6 +10,8 @@ mod independent_init;
 mod new_url;
 pub mod stmt_eval_analyzer;
 mod top_level_import_read;
+
+pub use facade_reserve::facade_symbol_reserve;
 
 use arcstr::ArcStr;
 use const_eval::{ConstEvalCtx, eval_can_assign, try_extract_const_literal};
@@ -33,18 +36,18 @@ use oxc_str::{CompactStr, JSStr};
 use rolldown_common::dynamic_import_usage::{DynamicImportExportsUsage, DynamicImportUsageInfo};
 use rolldown_common::{
   ConstExportMeta, ConstantValue, DeferredWriteConstant, DynamicImportExprInfo, EcmaModuleAstUsage,
-  EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo, ImportAttributes, ImportKind, ImportRecordIdx,
-  ImportRecordMeta, LocalExport, MemberExprProp, MemberExprRef, ModuleDefFormat, ModuleId,
-  ModuleIdx, NamedImport, RawImportRecord, RolldownFileUrlReference, Specifier, StmtEvalFlags,
-  StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule, SymbolRefFlags,
-  TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
+  EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo, ImportAttributes, ImportDeferScan, ImportKind,
+  ImportRecordIdx, ImportRecordMeta, LocalExport, MemberExprProp, MemberExprRef, ModuleDefFormat,
+  ModuleId, ModuleIdx, NamedImport, RawImportRecord, RolldownFileUrlReference, Specifier,
+  StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule,
+  SymbolRefFlags, TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
 };
 use rolldown_ecmascript_utils::FunctionExt;
 use rolldown_error::{BuildDiagnostic, BuildResult, CjsExportSpan, EventKindSwitcher};
 use rolldown_std_utils::PathExt;
 use rolldown_utils::concat_string;
 use rolldown_utils::ecmascript::{legitimize_identifier_name, to_usv_str};
-use rolldown_utils::indexmap::FxIndexMap;
+use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use sugar_path::SugarPath;
@@ -80,6 +83,7 @@ pub struct ScanResult {
   /// may not know if it is a esm at the time, a simple case would be swap the order of two export
   /// stmt).
   pub commonjs_exports: FxHashMap<CompactStr, Vec<LocalExport>>,
+  pub cjs_literal_export_names: FxIndexSet<CompactStr>,
   pub stmt_infos: StmtInfos,
   pub import_records: IndexVec<ImportRecordIdx, RawImportRecord>,
   pub default_export_ref: SymbolRef,
@@ -136,6 +140,8 @@ pub struct ScanResult {
   pub cjs_reexport_require_node_ids: Vec<NodeId>,
   /// Import record indices for `module.exports = require(...)` patterns.
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
+  /// See `EcmaView::import_defer_scan`.
+  pub import_defer_scan: Option<Box<ImportDeferScan>>,
 }
 
 pub struct AstScannerImmutableCtx<'me, 'ast> {
@@ -184,6 +190,9 @@ pub struct AstScanner<'me, 'ast> {
   /// Symbol IDs of namespace imports (`import * as ns from '...'`).
   /// Used to treat property reads on namespace objects as side-effect-free.
   namespace_object_symbol_ids: FxHashSet<SymbolId>,
+  /// The namespaces of `import defer * as ns from '...'`. They are also in
+  /// `namespace_object_symbol_ids`. See `EcmaView::import_defer_scan`.
+  deferred_namespace_symbol_ids: FxHashSet<SymbolId>,
   /// Tracks reads of root `var` bindings before their declarator runs. `None` when the module
   /// declares no root `var`.
   early_var_reads: Option<EarlyVarReads>,
@@ -205,10 +214,39 @@ pub struct AstScanner<'me, 'ast> {
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  fn literal_cjs_export(&self, node: &ast::AssignmentExpression<'ast>) -> Option<CompactStr> {
+    let member = node.left.as_member_expression()?;
+    if node.operator != ast::AssignmentOperator::Assign
+      || node.span.start != member.object().span().start
+    {
+      return None;
+    }
+    match member {
+      ast::MemberExpression::StaticMemberExpression(member) => {
+        let name = member.property.name.as_str();
+        (member.property.span.source_text(self.immutable_ctx.source) == name).then(|| name.into())
+      }
+      ast::MemberExpression::ComputedMemberExpression(member) => {
+        let Expression::StringLiteral(name) = &member.expression else { return None };
+        let start = member.object.span().end;
+        let prefix = Span::new(start, name.span.start).source_text(self.immutable_ctx.source);
+        let comments = self.immutable_ctx.comments;
+        let direct = prefix.match_indices('(').all(|(offset, _)| {
+          let position = start + u32::try_from(offset).unwrap();
+          let next = comments.partition_point(|comment| comment.span.end <= position);
+          comments.get(next).is_some_and(|comment| comment.span.start <= position)
+        });
+        name.value.as_str().filter(|_| direct).map(CompactStr::from)
+      }
+      ast::MemberExpression::PrivateFieldExpression(_) => None,
+    }
+  }
+
   #[expect(clippy::too_many_arguments)]
   pub fn new(
     idx: ModuleIdx,
     scoping: Scoping,
+    facade_symbol_reserve: u32,
     repr_name: &'me str,
     module_type: ModuleDefFormat,
     source: &'me ArcStr,
@@ -219,7 +257,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     flat_options: FlatOptions,
   ) -> Self {
     let root_scope_id = scoping.root_scope_id();
-    let mut symbol_ref_db = SymbolRefDbForModule::new(scoping, idx, root_scope_id);
+    let mut symbol_ref_db =
+      SymbolRefDbForModule::new(scoping, idx, root_scope_id, facade_symbol_reserve);
     // This is used for converting "export default foo;" => "var default_symbol = foo;"
     let legitimized_repr_name = legitimize_identifier_name(repr_name);
     let default_export_ref = symbol_ref_db
@@ -261,10 +300,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       directive_range: vec![],
       dummy_record_set: FxHashSet::default(),
       commonjs_exports: FxHashMap::default(),
+      cjs_literal_export_names: FxIndexSet::default(),
       constant_export_map: FxHashMap::default(),
       deferred_write_constants: Vec::new(),
       ecma_view_meta: EcmaViewMeta::default(),
       cjs_reexport_require_node_ids: Vec::new(),
+      import_defer_scan: None,
       cjs_reexport_import_record_ids: Vec::new(),
     };
 
@@ -303,6 +344,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       current_comment_idx: 0,
       untranspiled_syntax: UntranspiledSyntax::empty(),
       namespace_object_symbol_ids: FxHashSet::default(),
+      deferred_namespace_symbol_ids: FxHashSet::default(),
       early_var_reads: None,
       current_stmt_start: 0,
       mutated_root_lets: FxHashSet::default(),
@@ -642,6 +684,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       },
     );
     self.namespace_object_symbol_ids.insert(local);
+    if self.result.import_records[record_idx].is_defer_phase() {
+      self.deferred_namespace_symbol_ids.insert(local);
+    }
   }
 
   fn add_local_export(&mut self, export_name: &str, local: SymbolId, span: Span) {
@@ -685,8 +730,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               self.mark_default_export_never_reads_this();
             }
           }
-          ast::ExportDefaultDeclarationKind::FunctionExpression(_)
-          | ast::ExportDefaultDeclarationKind::ArrowFunctionExpression(_) => {
+          declaration
+            if matches!(
+              declaration.as_expression().map(indirect_value),
+              Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
+            ) =>
+          {
             self.mark_default_export_never_reads_this();
           }
           _ => {}
@@ -705,7 +754,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         for decl in &var_decl.declarations {
           if let BindingPattern::BindingIdentifier(id) = &decl.id
             && matches!(
-              decl.init,
+              decl.init.as_ref().map(indirect_value),
               Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
             )
           {
@@ -941,7 +990,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         ast::Statement::VariableDeclaration(var_decl) => {
           for decl in &var_decl.declarations {
             let BindingPattern::BindingIdentifier(binding) = &decl.id else { continue };
-            let kind = match &decl.init {
+            let kind = match decl.init.as_ref().map(indirect_value) {
               Some(Expression::FunctionExpression(func)) => {
                 side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
               }
@@ -964,15 +1013,32 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let Some(&is_pure_annotation_only) = self.side_effect_free_functions.get(&symbol_id) else {
       return;
     };
-    // Direct `eval` and a repeated `var` declaration can replace the function without a write
-    // reference, which `IsNotReassigned` cannot see. The declaration forms do not check this yet.
-    let scoping = self.result.symbol_ref_db.scoping();
-    if eval_can_assign(scoping, symbol_id) || !scoping.symbol_redeclarations(symbol_id).is_empty() {
+    // A repeated `var` declaration can replace the function without a write reference.
+    if !self.result.symbol_ref_db.scoping().symbol_redeclarations(symbol_id).is_empty() {
+      return;
+    }
+    self.mark_side_effect_free_function(
+      symbol_id,
+      is_pure_annotation_only,
+      SymbolRefFlags::ExportedSeparately,
+    );
+  }
+
+  /// Marks a top-level function binding side-effect free, with `extra_flags`. Direct `eval` can
+  /// replace a `let`, a `var` or a function declaration without a write reference, which
+  /// `IsNotReassigned` cannot see, so such a binding is not marked.
+  fn mark_side_effect_free_function(
+    &mut self,
+    symbol_id: SymbolId,
+    is_pure_annotation_only: bool,
+    extra_flags: SymbolRefFlags,
+  ) {
+    if eval_can_assign(self.result.symbol_ref_db.scoping(), symbol_id) {
       return;
     }
     self.result.ecma_view_meta.insert(EcmaViewMeta::TopExportedSideEffectsFreeFunction);
     let flags = self.result.symbol_ref_db.flags.entry(symbol_id).or_default();
-    flags.insert(SymbolRefFlags::SideEffectsFreeFunction | SymbolRefFlags::ExportedSeparately);
+    flags.insert(SymbolRefFlags::SideEffectsFreeFunction | extra_flags);
     if is_pure_annotation_only {
       flags.insert(SymbolRefFlags::PureAnnotationOnly);
     }
@@ -993,7 +1059,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             let (is_side_effect_free_function, is_pure_annotation_only) = decl
               .init
               .as_ref()
-              .map(|expr| match expr {
+              .map(|expr| match indirect_value(expr) {
                 Expression::FunctionExpression(func) => {
                   let empty = func.is_side_effect_free();
                   (empty || func.pure, func.pure && !empty)
@@ -1006,12 +1072,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               })
               .unwrap_or((false, false));
             if is_side_effect_free_function {
-              self.result.ecma_view_meta.insert(EcmaViewMeta::TopExportedSideEffectsFreeFunction);
-              let flags = self.result.symbol_ref_db.flags.entry(symbol_id).or_default();
-              flags.insert(SymbolRefFlags::SideEffectsFreeFunction);
-              if is_pure_annotation_only {
-                flags.insert(SymbolRefFlags::PureAnnotationOnly);
-              }
+              self.mark_side_effect_free_function(
+                symbol_id,
+                is_pure_annotation_only,
+                SymbolRefFlags::empty(),
+              );
             }
           }
         });
@@ -1021,13 +1086,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         let symbol_id = binding_id.symbol_id();
         self.add_local_export(binding_id.name.as_str(), symbol_id, binding_id.span);
         let empty = fn_decl.is_side_effect_free();
-        if empty || fn_decl.pure {
-          self.result.ecma_view_meta.insert(EcmaViewMeta::TopExportedSideEffectsFreeFunction);
-          let flags = self.result.symbol_ref_db.flags.entry(symbol_id).or_default();
-          flags.insert(SymbolRefFlags::SideEffectsFreeFunction);
-          if fn_decl.pure && !empty {
-            flags.insert(SymbolRefFlags::PureAnnotationOnly);
-          }
+        let returns_parameter = !fn_decl.pure && returns_parameter(fn_decl);
+        if empty || fn_decl.pure || returns_parameter {
+          let mut flags = SymbolRefFlags::empty();
+          flags.set(SymbolRefFlags::ReturnsParameter, returns_parameter);
+          self.mark_side_effect_free_function(symbol_id, fn_decl.pure && !empty, flags);
         }
       }
       ast::Declaration::ClassDeclaration(cls_decl) => {
@@ -1117,16 +1180,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   fn scan_import_decl(&mut self, decl: &ImportDeclaration) {
+    let mut meta = if decl.source.span().is_empty() {
+      ImportRecordMeta::IsUnspannedImport
+    } else {
+      ImportRecordMeta::empty()
+    };
+    // The pre-processor keeps the phase only when `experimental.importDefer` is on.
+    meta.set(ImportRecordMeta::DeferPhase, matches!(decl.phase, Some(ast::ImportPhase::Defer)));
     let rec_id = self.add_import_record(
       &to_usv_str(decl.source.value),
       ImportKind::Import,
       decl.source.span(),
       decl.span,
-      if decl.source.span().is_empty() {
-        ImportRecordMeta::IsUnspannedImport
-      } else {
-        ImportRecordMeta::empty()
-      },
+      meta,
       None,
     );
 
@@ -1504,4 +1570,37 @@ pub enum IdentifierReferenceKind {
 /// body is empty or because it carries `@__NO_SIDE_EFFECTS__`.
 fn side_effect_free_function_kind(empty: bool, pure: bool) -> Option<bool> {
   (empty || pure).then_some(pure && !empty)
+}
+
+/// Returns `fn` for `(0, fn)`.
+///
+/// DCE folds `true ? fn : x` to `(0, fn)` so that `fn` stays unnamed (oxc-project/oxc#30052). It is
+/// still the same function, but a check for a bare function misses it, and unused calls to it stay.
+/// oxc-project/oxc#30602 fixes the same gap inside oxc. It does not replace this check.
+fn indirect_value<'a, 'ast>(expr: &'a Expression<'ast>) -> &'a Expression<'ast> {
+  match expr {
+    Expression::SequenceExpression(seq)
+      if seq.expressions.len() == 2 && seq.expressions[0].is_number_0() =>
+    {
+      &seq.expressions[1]
+    }
+    _ => expr,
+  }
+}
+
+fn returns_parameter(func: &ast::Function) -> bool {
+  if func.r#async || func.generator {
+    return false;
+  }
+  let Some(body) = &func.body else { return false };
+  let [ast::Statement::ReturnStatement(ret)] = body.statements.as_slice() else { return false };
+  let Some(Expression::Identifier(ident)) =
+    ret.argument.as_ref().map(Expression::get_inner_expression)
+  else {
+    return false;
+  };
+  func.params.is_side_effect_free()
+    && func.params.items.iter().any(|param| {
+      matches!(&param.pattern, BindingPattern::BindingIdentifier(binding) if binding.name == ident.name)
+    })
 }

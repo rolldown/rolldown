@@ -6,12 +6,14 @@ use std::{
 
 use anyhow::Context;
 use arcstr::ArcStr;
-use futures::FutureExt;
+use async_lock::Mutex;
+use futures::{FutureExt, StreamExt};
 use rolldown_common::WatcherChangeKind;
 use rolldown_error::BuildResult;
 use rolldown_fs_watcher::{FsEvent, FsWatcher};
-use rolldown_utils::{dashmap::FxDashSet, indexmap::FxIndexMap, pattern_filter};
-use tokio::sync::Mutex;
+use rolldown_utils::{
+  dashmap::FxDashSet, futures::spawn_detached, indexmap::FxIndexMap, pattern_filter,
+};
 
 use rolldown::Bundler;
 
@@ -99,7 +101,7 @@ impl BundleCoordinator {
       }
     }
     tracing::trace!("[BundleCoordinator] starts running\n - state: {:?}", self.state);
-    while let Some(msg) = self.rx.recv().await {
+    while let Some(msg) = self.rx.next().await {
       tracing::trace!("[BundleCoordinator] received message\n - message: {msg:#?}");
       match msg {
         CoordinatorMsg::WatchEvent(watch_event) => {
@@ -145,7 +147,7 @@ impl BundleCoordinator {
             .unwrap_or_default();
           let _ = reply.send(result);
         }
-        CoordinatorMsg::ModuleChanged { module_id, watch_files } => {
+        CoordinatorMsg::ModuleChanged { module_id, watch_files, rebuild } => {
           // Handle programmatic module change (e.g., lazy compilation executed)
 
           // Watch the files the lazy compile loaded, so later edits to them trigger
@@ -154,14 +156,19 @@ impl BundleCoordinator {
           // and no later build loads these cached modules again.
           let _ = self.register_watch_files([&*watch_files]);
 
-          let mut changed_files = FxIndexMap::default();
-          changed_files.insert(PathBuf::from(&module_id), WatcherChangeKind::Update);
+          // Only a lost HMR update asks for a build: the task upgrades it to the full build
+          // that reloads every client. A lazy route needs none, because no page loads it
+          // from the build output.
+          if rebuild {
+            let mut changed_files = FxIndexMap::default();
+            changed_files.insert(PathBuf::from(&module_id), WatcherChangeKind::Update);
 
-          // Queue a rebuild task and mark output as stale
-          self.queued_tasks.push_back(TaskInput::Rebuild { changed_files });
-          self.has_stale_bundle_output = true;
+            // Queue a rebuild task and mark output as stale
+            self.queued_tasks.push_back(TaskInput::Rebuild { changed_files });
+            self.has_stale_bundle_output = true;
 
-          let _ = self.schedule_build_if_stale().await;
+            let _ = self.schedule_build_if_stale().await;
+          }
         }
         CoordinatorMsg::Close => {
           // Wait for any running bundling task to complete before exiting
@@ -367,7 +374,7 @@ impl BundleCoordinator {
             self.set_initial_build_state(CoordinatorState::InProgress);
           }
           let bundling_future = (Box::pin(bundling_task.run()) as PinBoxSendStaticFuture).shared();
-          tokio::spawn(bundling_future.clone());
+          spawn_detached(bundling_future.clone());
 
           self.current_bundling_future = Some(bundling_future.clone());
 

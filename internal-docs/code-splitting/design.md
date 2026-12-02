@@ -14,7 +14,7 @@ The order decision can only be made after provisional chunk placement. Reusing `
 - User module and statement liveness are fixed before order planning starts.
 - Order lowering may add only synthetic wrapper, init, runtime, facade, symbol, and topology state.
 - Finalization and cross-chunk linking consume interop wrappers and order wrappers through an explicit shared read interface.
-- Disabling `strictExecutionOrder` leaves order-wrapper state empty and disables execution-order facades.
+- Strict order analysis and entry-trigger facade creation require `strictExecutionOrder`. [Manual groups also use order wrappers to break cycles caused by awaited dynamic entry facades.](./implementation.md#pipeline)
 - The external differential fuzzer remains the semantic verifier. Rolldown does not add a test-only execution model or assertions that merely turn lowering bugs into build failures.
 
 ## Modes
@@ -276,6 +276,19 @@ namespace as opaque would discard those paths and can skip a required leaf initi
 re-export cycle. `cross_chunk_dynamic_importer_uses_call_site_trigger` pins the narrowed simulated
 facade independently of the retained-star fixtures' routing topology.
 
+Modules of an `import defer` closure do not get this parity. The link stage wraps them before tree
+shaking (`wrap_import_defer_closures`), so tree shaking sees `WrapKind::Esm`, and late order
+lowering skips them. Two link-stage rules apply instead:
+
+- An `export *` statement of such a module follows the eager rule only in a build with one chunk
+  (see internal-docs/linking/reference-needed-symbols/implementation.md). Then an `export *` target
+  that no code uses leaves the output.
+- A barrel on the path of a used binding stays, and its init calls its retained leaves. Consumer
+  routing past such a barrel would need the independence proof above for every module whose init
+  the routing moves. On a measured app bundle (graphql, the AWS SDK and zod), the proof accepted 1
+  of the 36 barrels that stay, because their dependency graphs read imported bindings or call
+  functions at the top level. Thus this routing is not implemented.
+
 ## Audit decisions
 
 Two shapes were challenged and deliberately kept:
@@ -393,7 +406,7 @@ Rolldown could independently simulate final execution and reject output when the
 
 ### `OrderWrapState`
 
-Generate-stage finalization creates a side table that remains empty unless strict lowering records order-owned state:
+Generate-stage finalization stores order wrappers from strict execution-order planning and eligible manual-group imports in `OrderWrapState`.
 
 ```rust
 pub struct OrderWrapState {
@@ -635,7 +648,7 @@ link + tree shaking
 - Wrap-all and on-demand preserve the same link-stage statement and binding liveness; only their wrapper plans may differ.
 - Emit, Register, Project, and pre-chunk placement resolve consumer-local records through the same target model.
 - Every order-wrapped entry has an explicit entry trigger.
-- Execution-order wrappers and facades require `strictExecutionOrder`; signature facades obey `preserveEntrySignatures` independently.
+- Strict ordering can create entry-trigger facades. The grouped dynamic import path removes eligible empty facades. Signature facades obey `preserveEntrySignatures` independently.
 
 ## Verification
 

@@ -5,7 +5,9 @@ import type {
   BindingHookLoadOutput,
   BindingHookResolveIdOutput,
   BindingHookTransformOutput,
+  BindingPluginContext,
   BindingPluginOptions,
+  BindingTransformHookExtraArgs,
   BindingTransformPluginContext,
 } from '../binding.cjs';
 import { RolldownMagicString } from '../binding-magic-string';
@@ -14,11 +16,7 @@ import { bindingifySourcemap, type ExistingRawSourceMap } from '../types/sourcem
 import { aggregateBindingErrorsIntoJsError } from '../utils/error';
 import { discardResult, isPromiseLike } from '../utils/misc';
 import { transformModuleInfo } from '../utils/transform-module-info';
-import {
-  copySourcemapObject,
-  isEmptySourcemapFiled,
-  normalizeTransformHookSourcemap,
-} from '../utils/transform-sourcemap';
+import { copySourcemapObject, prepareTransformHookSourcemap } from '../utils/transform-sourcemap';
 import {
   bindingifyLoadFilter,
   bindingifyResolveIdFilter,
@@ -27,14 +25,17 @@ import {
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { bindingifyHook, type PluginHookWithBindingExt } from './bindingify-plugin-hook-meta';
 import type {
+  CustomPluginOptions,
   LoadResult,
   PluginHooks,
+  ResolveIdExtraOptions,
+  TransformExtraOptions,
   ResolveIdResult,
   SourceDescription,
   TransformResult,
 } from './index';
 import { LoadPluginContextImpl } from './load-plugin-context';
-import { createPluginContext } from './plugin-context';
+import { createPluginContext, type PluginContextImpl } from './plugin-context';
 import { TransformPluginContextImpl } from './transform-plugin-context';
 
 export function bindingifyBuildStart(
@@ -96,19 +97,24 @@ export function bindingifyResolveId(
           ? args.pluginContextData.getSavedResolveOptions(extraOptions.custom)
           : undefined;
 
-      const ret = handler.call(createPluginContext(args, ctx), specifier, importer ?? undefined, {
-        ...extraOptions,
-        custom: contextResolveOptions?.custom,
-        attributes: extraOptions.attributes ?? {},
-        importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
-        importerAttributes: extraOptions.importerAttributes ?? {},
-      });
+      // A new object per call, completed in place: same keys and order as a spread copy.
+      const options = extraOptions as unknown as ResolveIdExtraOptions;
+      options.custom = contextResolveOptions?.custom;
+      options.attributes ??= {};
+      options.importerRawId ??= importer ?? undefined;
+      options.importerAttributes ??= {};
+      const ret = handler.call(
+        createPluginContext(args, ctx),
+        specifier,
+        importer ?? undefined,
+        options,
+      );
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyResolveIdResult(args, ret, specifier, extraOptions.attributes),
+          bindingifyResolveIdResult(args, ret, ctx, specifier),
         );
       }
-      return bindingifyResolveIdResult(args, ret, specifier, extraOptions.attributes);
+      return bindingifyResolveIdResult(args, ret, ctx, specifier);
     },
     filter: bindingifyResolveIdFilter(options.filter),
   }));
@@ -117,8 +123,8 @@ export function bindingifyResolveId(
 function bindingifyResolveIdResult(
   args: BindingifyPluginArgs,
   ret: ResolveIdResult,
+  ctx: BindingPluginContext,
   specifier: string,
-  attributes: Record<string, string> | undefined,
 ): BindingHookResolveIdOutput | undefined {
   if (ret == null) {
     return;
@@ -134,24 +140,15 @@ function bindingifyResolveIdResult(
     return { id: ret, normalizeExternalId: false };
   }
 
-  // Make sure the `moduleSideEffects` is update to date
-  let exist = args.pluginContextData.updateModuleOption(
-    args.pluginContextData.toModuleId(ret.id, ret.attributes ?? attributes),
-    {
-      meta: ret.meta || {},
-      moduleSideEffects: ret.moduleSideEffects ?? null,
-      invalidate: false,
-    },
-    true,
-  );
-
   return {
     id: ret.id,
     external: ret.external,
     normalizeExternalId: false,
-    moduleSideEffects: exist.moduleSideEffects ?? undefined,
+    moduleSideEffects: ret.moduleSideEffects ?? undefined,
     packageJsonPath: ret.packageJsonPath,
     attributes: ret.attributes,
+    moduleOptionsReceipt: args.pluginContextData.saveResolutionOptions({ meta: ret.meta || {} }),
+    metaEntries: args.pluginContextData.metaToSave(ctx, args.plugin.name, 'resolveId', ret.meta),
   };
 }
 
@@ -168,10 +165,10 @@ export function bindingifyResolveDynamicImport(
       });
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyResolveDynamicImportResult(args, ret, specifier, attributes),
+          bindingifyResolveDynamicImportResult(args, ret, ctx, specifier),
         );
       }
-      return bindingifyResolveDynamicImportResult(args, ret, specifier, attributes);
+      return bindingifyResolveDynamicImportResult(args, ret, ctx, specifier);
     },
   }));
 }
@@ -179,8 +176,8 @@ export function bindingifyResolveDynamicImport(
 function bindingifyResolveDynamicImportResult(
   args: BindingifyPluginArgs,
   ret: ResolveIdResult,
+  ctx: BindingPluginContext,
   specifier: string,
-  attributes: Record<string, string>,
 ): BindingHookResolveIdOutput | undefined {
   if (ret == null) {
     return;
@@ -202,23 +199,59 @@ function bindingifyResolveDynamicImportResult(
     external: ret.external,
     packageJsonPath: ret.packageJsonPath,
     attributes: ret.attributes,
+    moduleOptionsReceipt: args.pluginContextData.saveResolutionOptions({ meta: ret.meta || {} }),
+    metaEntries: args.pluginContextData.metaToSave(
+      ctx,
+      args.plugin.name,
+      'resolveDynamicImport',
+      ret.meta,
+    ),
   };
 
   if (ret.moduleSideEffects !== null) {
     result.moduleSideEffects = ret.moduleSideEffects;
   }
 
-  args.pluginContextData.updateModuleOption(
-    args.pluginContextData.toModuleId(ret.id, ret.attributes ?? attributes),
-    {
-      meta: ret.meta || {},
-      moduleSideEffects: ret.moduleSideEffects || null,
-      invalidate: false,
-    },
-    true,
-  );
-
   return result;
+}
+
+/**
+ * The `meta` argument of the `transform` hook. `magicString` and `ast` are own, non-enumerable
+ * getters that close over this call, so a copy made from the property descriptors of `meta`, as
+ * Vite makes, still has them. A literal with the binding's keys, in the same order as a spread
+ * copy, keeps a fixed object shape. `satisfies` makes a key added to the binding a type error.
+ */
+function createTransformHookMeta(
+  bindingMeta: BindingTransformHookExtraArgs,
+  id: string,
+  code: string,
+): TransformExtraOptions {
+  const meta = {
+    moduleType: bindingMeta.moduleType,
+    rawId: bindingMeta.rawId ?? id,
+    attributes: bindingMeta.attributes ?? {},
+  } satisfies Record<keyof BindingTransformHookExtraArgs, unknown> as TransformExtraOptions;
+  let magicString: RolldownMagicString | undefined;
+  let ast: Program | undefined;
+  Object.defineProperty(meta, 'magicString', {
+    get: () => (magicString ??= new RolldownMagicString(code)),
+  });
+  Object.defineProperty(meta, 'ast', {
+    get: () => (ast ??= parseTransformAst(code, meta.moduleType)),
+  });
+  return meta;
+}
+
+function parseTransformAst(code: string, moduleType: string): Program {
+  let lang: 'js' | 'jsx' | 'tsx' | 'ts' = 'js';
+  switch (moduleType) {
+    case 'js':
+    case 'jsx':
+    case 'ts':
+    case 'tsx':
+      lang = moduleType;
+  }
+  return parseAst(code, { astType: moduleType.includes('ts') ? 'ts' : 'js', lang });
 }
 
 export function bindingifyTransform(
@@ -226,66 +259,16 @@ export function bindingifyTransform(
 ): PluginHookWithBindingExt<BindingPluginOptions['transform'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.transform, ({ handler, options }) => ({
     plugin: (ctx, code, id, bindingMeta) => {
-      let magicStringInstance: RolldownMagicString, astInstance: Program;
-      const meta = {
-        ...bindingMeta,
-        rawId: bindingMeta.rawId ?? id,
-        attributes: bindingMeta.attributes ?? {},
-      };
-      Object.defineProperties(meta, {
-        magicString: {
-          get() {
-            if (magicStringInstance) {
-              return magicStringInstance;
-            }
-            magicStringInstance = new RolldownMagicString(code);
-            return magicStringInstance;
-          },
-        },
-        ast: {
-          get() {
-            if (astInstance) {
-              return astInstance;
-            }
-            let lang: 'js' | 'jsx' | 'tsx' | 'ts' = 'js';
-            switch (meta.moduleType) {
-              case 'js':
-              case 'jsx':
-              case 'ts':
-              case 'tsx':
-                lang = meta.moduleType;
-                break;
-              default:
-                break;
-            }
-            astInstance = parseAst(code, {
-              astType: meta.moduleType.includes('ts') ? 'ts' : 'js',
-              lang,
-            });
-            return astInstance;
-          },
-        },
-      });
-      const transformCtx = new TransformPluginContextImpl(
-        args.outputOptions,
-        ctx.inner(),
-        args.plugin,
-        args.pluginContextData,
-        ctx,
-        id,
-        code,
-        args.onLog,
-        args.logLevel,
-        args.watchMode,
-      );
+      const meta = createTransformHookMeta(bindingMeta, id, code);
+      const transformCtx = new TransformPluginContextImpl(args, ctx, id, code);
       const ret = handler.call(transformCtx, code, id, meta);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyTransformResult(args, ret, ctx, code, id),
+          bindingifyTransformResult(args, ret, ctx, transformCtx, id),
         );
       }
-      return bindingifyTransformResult(args, ret, ctx, code, id);
+      return bindingifyTransformResult(args, ret, ctx, transformCtx, id);
     },
     filter: bindingifyTransformFilter(options.filter),
   }));
@@ -295,7 +278,7 @@ function bindingifyTransformResult(
   args: BindingifyPluginArgs,
   ret: TransformResult,
   ctx: BindingTransformPluginContext,
-  code: string,
+  pluginContext: PluginContextImpl,
   id: string,
 ): BindingHookTransformOutput | undefined {
   if (ret == null) {
@@ -306,15 +289,11 @@ function bindingifyTransformResult(
     return { code: ret };
   }
 
-  let moduleOption = args.pluginContextData.updateModuleOption(id, {
-    meta: ret.meta ?? {},
-    moduleSideEffects: ret.moduleSideEffects ?? null,
-    invalidate: false,
-  });
+  recordModuleMeta(args, pluginContext, 'transform', ret.meta);
+  args.pluginContextData.updateModuleMeta(id, ret.meta ?? {});
 
   let normalizedCode: string | undefined = undefined;
   let map = ret.map;
-  let mapHandledByNativeChannel = false;
   if (typeof ret.code === 'string') {
     normalizedCode = ret.code;
   } else if (ret.code instanceof RolldownMagicString) {
@@ -324,19 +303,10 @@ function bindingifyTransformResult(
     // the same as in `renderChunk`. An own `map` or `map: null` is used as it is. A
     // generated map in addition to an own map would apply the edits of this step two times.
     if (ret.map === undefined) {
-      // If the option is not enable we should just return soucemapJsonString
-      let fallbackSourcemap = ctx.sendMagicString(magicString);
-      if (fallbackSourcemap != undefined) {
-        map = fallbackSourcemap;
-      } else {
-        // `experimental.nativeMagicString` is enabled: the sourcemap is
-        // generated natively and delivered out-of-band via the magic-string
-        // channel. Signal `null` (an explicit "no map on this output object")
-        // rather than `undefined`, otherwise the Rust side treats this
-        // transform as a missing/broken sourcemap (`Omitted`) and the empty
-        // sentinel wipes out the real map produced by the channel.
-        mapHandledByNativeChannel = true;
-      }
+      // The map generated from the MagicString takes the place of `ret.map`.
+      // Rust returns it here unless sourcemaps are both enabled.
+      // Then it is generated natively and the Rust side already knows about it.
+      map = ctx.sendMagicString(magicString) ?? undefined;
     }
   }
 
@@ -344,9 +314,10 @@ function bindingifyTransformResult(
     code: normalizedCode,
     // Preserve the `map: null` (intentional opt-out) vs `map: undefined`
     map:
-      bindingifySourcemap(normalizeTransformHookSourcemap(id, code, map)) ??
-      (mapHandledByNativeChannel || ret.map === null ? null : undefined),
-    moduleSideEffects: moduleOption.moduleSideEffects ?? undefined,
+      bindingifySourcemap(prepareTransformHookSourcemap(map)) ??
+      (ret.map === null ? null : undefined),
+    moduleSideEffects: ret.moduleSideEffects ?? undefined,
+    declaredModuleSize: ret.declaredModuleSize,
     moduleType: ret.moduleType,
   };
 }
@@ -357,28 +328,15 @@ export function bindingifyLoad(
   return bindingifyHook(args.plugin.load, ({ handler, options }) => ({
     plugin: (ctx, id, bindingExtraOptions) => {
       const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {} };
-      const ret = handler.call(
-        new LoadPluginContextImpl(
-          args.outputOptions,
-          ctx.inner(),
-          args.plugin,
-          args.pluginContextData,
-          ctx,
-          id,
-          args.onLog,
-          args.logLevel,
-          args.watchMode,
-        ),
-        id,
-        extraOptions,
-      );
+      const loadCtx = new LoadPluginContextImpl(args, ctx, id);
+      const ret = handler.call(loadCtx, id, extraOptions);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyLoadResult(args, ret, id, extraOptions.rawId),
+          bindingifyLoadResult(args, ret, loadCtx, id, extraOptions.rawId),
         );
       }
-      return bindingifyLoadResult(args, ret, id, extraOptions.rawId);
+      return bindingifyLoadResult(args, ret, loadCtx, id, extraOptions.rawId);
     },
     filter: bindingifyLoadFilter(options.filter),
   }));
@@ -387,6 +345,7 @@ export function bindingifyLoad(
 function bindingifyLoadResult(
   args: BindingifyPluginArgs,
   ret: LoadResult,
+  pluginContext: PluginContextImpl,
   id: string,
   rawId: string,
 ): BindingHookLoadOutput | undefined {
@@ -398,11 +357,8 @@ function bindingifyLoadResult(
     return { code: ret };
   }
 
-  let moduleOption = args.pluginContextData.updateModuleOption(id, {
-    meta: ret.meta || {},
-    moduleSideEffects: ret.moduleSideEffects ?? null,
-    invalidate: false,
-  });
+  recordModuleMeta(args, pluginContext, 'load', ret.meta);
+  args.pluginContextData.updateModuleMeta(id, ret.meta || {});
 
   let map = preProcessSourceMap(ret, rawId);
 
@@ -410,8 +366,30 @@ function bindingifyLoadResult(
     code: ret.code,
     map: bindingifySourcemap(map),
     moduleType: ret.moduleType,
-    moduleSideEffects: moduleOption.moduleSideEffects ?? undefined,
+    moduleSideEffects: ret.moduleSideEffects ?? undefined,
+    declaredModuleSize: ret.declaredModuleSize,
   };
+}
+
+/**
+ * `meta` lives only on the JavaScript side, so the persistent cache saves it with the result of
+ * the module.
+ */
+function recordModuleMeta(
+  args: BindingifyPluginArgs,
+  pluginContext: PluginContextImpl,
+  hookName: string,
+  meta: CustomPluginOptions | null | undefined,
+): void {
+  // Checked before reading the native context, which may create it.
+  if (!args.pluginContextData.persistentCache || meta == null) {
+    return;
+  }
+  const context = pluginContext.nativeContext;
+  const entries = args.pluginContextData.metaToSave(context, args.plugin.name, hookName, meta);
+  if (entries) {
+    context.recordModuleMeta(entries);
+  }
 }
 
 function preProcessSourceMap(
@@ -426,13 +404,13 @@ function preProcessSourceMap(
     typeof ret.map === 'object'
       ? copySourcemapObject(ret.map)
       : (JSON.parse(ret.map) as ExistingRawSourceMap);
-  if (!isEmptySourcemapFiled(map.sources) || map.sources?.[0] === null) {
+  if (map.sources?.length && map.sources[0] !== '') {
     // normalize original sourcemap sources
     // Port form https://github.com/rollup/rollup/blob/master/src/utils/collapseSourcemaps.ts#L180-L188.
     const directory = path.dirname(id) || '.';
     const sourceRoot = map.sourceRoot || '.';
-    map.sources = map.sources!.map((source) =>
-      source === null ? null : path.resolve(directory, sourceRoot, source),
+    map.sources = map.sources.map((source) =>
+      source == null ? null : path.resolve(directory, sourceRoot, source),
     );
   }
   return map;
@@ -443,10 +421,18 @@ export function bindingifyModuleParsed(
 ): PluginHookWithBindingExt<BindingPluginOptions['moduleParsed']> {
   return bindingifyHook(args.plugin.moduleParsed, ({ handler }) => ({
     plugin: (ctx, moduleInfo) => {
+      const pluginContext = createPluginContext(args, ctx);
       return discardResult(
         handler.call(
-          createPluginContext(args, ctx),
-          transformModuleInfo(moduleInfo, args.pluginContextData.getModuleOption(moduleInfo.id)),
+          pluginContext,
+          transformModuleInfo(
+            moduleInfo,
+            args.pluginContextData.getModuleOption(moduleInfo.id),
+            ctx,
+            args.pluginContextData.moduleSideEffectsOption,
+            (moduleId) =>
+              args.pluginContextData.warnWriteAfterBuildEnd(moduleId, pluginContext.pluginName),
+          ),
         ),
       );
     },

@@ -6,7 +6,7 @@ use rolldown_common::SourceMapGenMsg;
 use rolldown_common::{
   ModuleIdx, ResolvedId, SourcemapChainElement, side_effects::HookSideEffects,
 };
-use rolldown_plugin::PluginDriver;
+use rolldown_plugin::{PluginDriver, SharedModuleCacheRecorder};
 
 #[inline]
 #[tracing::instrument(level = "debug", skip_all)]
@@ -18,8 +18,10 @@ pub async fn transform_source(
   source: String,
   sourcemap_chain: &mut Vec<SourcemapChainElement>,
   side_effects: &mut Option<HookSideEffects>,
+  declared_module_size: &mut Option<usize>,
   module_type: &mut ModuleType,
   magic_string_tx: Option<Sender<SourceMapGenMsg>>,
+  cache_recorder: Option<&SharedModuleCacheRecorder>,
 ) -> Result<String> {
   plugin_driver
     .transform(
@@ -29,9 +31,11 @@ pub async fn transform_source(
       source,
       sourcemap_chain,
       side_effects,
+      declared_module_size,
       module_type,
       magic_string_tx,
       &mut None,
+      cache_recorder,
     )
     .await
 }

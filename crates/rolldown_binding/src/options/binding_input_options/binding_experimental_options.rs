@@ -15,10 +15,57 @@ pub struct BindingExperimentalOptions {
   pub chunk_import_map: Option<Either<bool, BindingChunkImportMap>>,
   pub on_demand_wrapping: Option<bool>,
   pub incremental_build: Option<bool>,
-  pub native_magic_string: Option<bool>,
   pub chunk_optimization: Option<Either<bool, BindingChunkOptimizationOptions>>,
   pub lazy_barrel: Option<bool>,
   pub import_attributes: Option<bool>,
+  pub import_defer: Option<bool>,
+  pub cache: Option<BindingExperimentalCacheOptions>,
+}
+
+#[napi_derive::napi(object, object_to_js = false)]
+#[derive(Debug, Default)]
+pub struct BindingExperimentalCacheOptions {
+  pub dir: String,
+  /// Milliseconds.
+  pub max_age: Option<f64>,
+  pub cache_key: Option<String>,
+  pub build_dependencies: Option<Vec<String>>,
+  #[napi(ts_type = "Array<string | RegExp>")]
+  pub assume_unchanged: Option<Vec<BindingStringOrRegex>>,
+  pub assume_cacheable_hooks: Option<BindingAssumeCacheableHooks>,
+  /// Not a user option: the JavaScript API sets it to `this.meta.watchMode`.
+  pub watch_mode: Option<bool>,
+  /// Not a user option: the JavaScript API sets it to the version of the `rolldown` package.
+  pub package_version: Option<String>,
+}
+
+#[napi_derive::napi(object, object_to_js = false)]
+#[derive(Debug, Default)]
+pub struct BindingAssumeCacheableHooks {
+  pub resolve_id: Option<bool>,
+  pub load: Option<bool>,
+  pub transform: Option<bool>,
+}
+
+impl From<BindingExperimentalCacheOptions> for rolldown_common::CacheOptions {
+  fn from(value: BindingExperimentalCacheOptions) -> Self {
+    Self {
+      dir: value.dir,
+      max_age: value.max_age,
+      cache_key: value.cache_key,
+      build_dependencies: value.build_dependencies,
+      assume_unchanged: value.assume_unchanged.map(bindingify_string_or_regex_array),
+      watch_mode: value.watch_mode,
+      package_version: value.package_version,
+      assume_cacheable_hooks: value.assume_cacheable_hooks.map(|hooks| {
+        rolldown_common::AssumeCacheableHooks {
+          resolve_id: hooks.resolve_id,
+          load: hooks.load,
+          transform: hooks.transform,
+        }
+      }),
+    }
+  }
 }
 
 impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOptions {
@@ -37,13 +84,14 @@ impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOption
         Either::B(v) => Some(v.into()),
       }),
       on_demand_wrapping: value.on_demand_wrapping,
-      native_magic_string: value.native_magic_string,
       chunk_optimization: value.chunk_optimization.map(|v| match v {
         Either::A(v) => rolldown_common::ChunkOptimizationOption::Bool(v),
         Either::B(v) => rolldown_common::ChunkOptimizationOption::Options(v.into()),
       }),
       lazy_barrel: value.lazy_barrel,
       import_attributes: value.import_attributes,
+      import_defer: value.import_defer,
+      cache: value.cache.map(Into::into),
     })
   }
 }

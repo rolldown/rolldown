@@ -1,4 +1,9 @@
-import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../../binding.cjs';
+import {
+  BindingBundler,
+  shutdownAsyncRuntime,
+  startAsyncRuntime,
+  trackOutputExternalMemory,
+} from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
 import type { HasProperty, TypeAssert } from '../../types/assert';
@@ -138,7 +143,9 @@ export class RolldownBuild {
     const output = isWrite
       ? await this.#bundler.write(bundlerOptions)
       : await this.#bundler.generate(bundlerOptions);
-    return new RolldownOutputImpl(unwrapBindingResult(output));
+    const bindingOutputs = unwrapBindingResult(output);
+    trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
+    return new RolldownOutputImpl(bindingOutputs);
   }
 }
 

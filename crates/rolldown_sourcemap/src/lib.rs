@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use oxc_sourcemap::{LookupCursor, SourceMapParts, Token};
 
 pub use oxc_sourcemap::{JSONSourceMap, OwnedSourceMap, SourceMapBuilder, SourcemapVisualizer};
-pub use resolve_sources::resolve_sources_against_module;
+pub use resolve_sources::{resolve_sources_against_module, source_names_module};
 pub use source_joiner::SourceJoiner;
 
 /// Rolldown always stores and produces owned sourcemaps, so we alias the
@@ -18,6 +18,11 @@ pub type SourceMap = oxc_sourcemap::SourceMap<'static>;
 /// which still borrows its source (for example an oxc codegen map) and must
 /// not `into_owned` it first.
 pub type SourceMapRef<'a> = oxc_sourcemap::SourceMap<'a>;
+
+/// Parses a sourcemap from its JSON form. `None` if the JSON is not a valid sourcemap.
+pub fn sourcemap_from_json(json: &str) -> Option<SourceMap> {
+  oxc_sourcemap::SourceMap::from_json_string(json).ok().map(oxc_sourcemap::SourceMap::into_owned)
+}
 
 pub use crate::source::{Source, SourceMapSource};
 

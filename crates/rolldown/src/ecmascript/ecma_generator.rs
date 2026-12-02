@@ -3,14 +3,17 @@ use std::sync::Arc;
 use crate::{
   stages::link_stage::LinkStageOutput,
   types::generator::{GenerateContext, GenerateOutput},
-  utils::{chunk::generate_rendered_chunk, render_ecma_module::render_ecma_module},
+  utils::{
+    chunk::generate_rendered_chunk,
+    render_ecma_module::{render_ecma_module, render_grouped_ecma_module},
+  },
 };
 
 use anyhow::Result;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  AddonRenderContext, ChunkIdx, EcmaAssetMeta, InstantiatedChunk, ModuleId, ModuleIdx,
-  OutputFormat, RenderedModule, StrictMode,
+  AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, EcmaAssetMeta, InstantiatedChunk,
+  ModuleId, ModuleIdx, OutputFormat, RenderedModule, StrictMode,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::HookAddonArgs;
@@ -41,6 +44,9 @@ pub struct RenderedModuleSource {
   pub module_id: ModuleId,
   pub exec_order: u32,
   pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+  /// For a root or a member of a deferred group: the number of sources of its declarations. The
+  /// sources after them are its body, which goes in the init wrapper of the root (`render_esm`).
+  pub group_split: Option<usize>,
 }
 
 impl RenderedModuleSource {
@@ -50,7 +56,24 @@ impl RenderedModuleSource {
     exec_order: u32,
     sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
   ) -> Self {
-    Self { module_idx, module_id, exec_order, sources }
+    Self { module_idx, module_id, exec_order, sources, group_split: None }
+  }
+
+  /// All sources of the module.
+  pub fn all_sources(&self) -> &[Box<dyn Source + Send + Sync>] {
+    self.sources.as_deref().unwrap_or_default()
+  }
+
+  /// The sources of the declarations of a root or a member of a deferred group, or all sources.
+  pub fn sources_of_group_declarations(&self) -> &[Box<dyn Source + Send + Sync>] {
+    let sources = self.sources.as_deref().unwrap_or_default();
+    &sources[..self.group_split.unwrap_or(sources.len()).min(sources.len())]
+  }
+
+  /// The sources of the body of a root or a member of a deferred group, or no sources.
+  pub fn sources_of_group_body(&self) -> &[Box<dyn Source + Send + Sync>] {
+    let sources = self.sources.as_deref().unwrap_or_default();
+    &sources[self.group_split.unwrap_or(sources.len()).min(sources.len())..]
   }
 }
 
@@ -62,39 +85,43 @@ impl EcmaGenerator {
     ctx: &mut GenerateContext<'_>,
   ) -> Result<BuildResult<GenerateOutput>> {
     let module_id_to_codegen_ret = std::mem::take(&mut ctx.module_id_to_codegen_ret);
-    let rendered_pairs: Vec<(RenderedModuleSource, Vec<BuildDiagnostic>)> = ctx
+    let (mut rendered_module_sources, warnings): (RenderedModuleSources, Vec<_>) = ctx
       .chunk
       .modules
       .par_iter()
       .copied()
       .zip(module_id_to_codegen_ret)
       .filter_map(|(id, codegen_ret)| {
-        ctx.link_output.module_table[id]
-          .as_normal()
-          .map(|m| (m, codegen_ret.expect("should have codegen_ret")))
+        let m = ctx.link_output.module_table[id].as_normal()?;
+        let codegen_ret = codegen_ret.expect("should have codegen_ret");
+        let (render, group_split) = if matches!(
+          ctx.link_output.metas[m.idx].concatenated_wrapped_module_kind,
+          ConcatenateWrappedModuleKind::None
+        ) {
+          (render_ecma_module(m, ctx.options, codegen_ret), None)
+        } else {
+          let (render, split) = render_grouped_ecma_module(m, ctx.options, codegen_ret);
+          (render, Some(split))
+        };
+        let mut source =
+          RenderedModuleSource::new(m.idx, m.id.clone(), m.exec_order, render.sources);
+        source.group_split = group_split;
+        Some((source, render.warnings))
       })
-      .map(|(m, codegen_ret)| {
-        let render = render_ecma_module(m, ctx.options, codegen_ret);
-        (
-          RenderedModuleSource::new(m.idx, m.id.clone(), m.exec_order, render.sources),
-          render.warnings,
-        )
-      })
-      .collect::<Vec<_>>();
-
-    let mut sourcemap_broken_warnings: Vec<BuildDiagnostic> = Vec::new();
-    let rendered_module_sources: RenderedModuleSources = rendered_pairs
-      .into_iter()
-      .map(|(source, warnings)| {
-        sourcemap_broken_warnings.extend(warnings);
-        source
-      })
-      .collect();
+      .unzip();
+    let mut sourcemap_broken_warnings = warnings.into_iter().flatten().collect::<Vec<_>>();
+    if !ctx.options.is_strict_execution_order_enabled() && ctx.order_wrap_state.has_order_wrappers()
+    {
+      rendered_module_sources.sort_by_key(|source| {
+        source.module_idx != ctx.link_output.runtime.id()
+          && !ctx.order_wrap_state.has_order_wrapper(source.module_idx)
+      });
+    }
 
     let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> = rendered_module_sources
       .iter()
       .map(|rendered_module_source| {
-        let RenderedModuleSource { module_idx, module_id, exec_order, sources } =
+        let RenderedModuleSource { module_idx, module_id, exec_order, sources, .. } =
           rendered_module_source;
         let rendered_exports = retained_export_names(ctx.link_output, *module_idx);
         (module_id.clone(), RenderedModule::new(sources.clone(), rendered_exports, *exec_order))

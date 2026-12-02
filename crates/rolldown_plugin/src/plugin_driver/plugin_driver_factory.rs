@@ -3,11 +3,12 @@ use std::sync::{Arc, Weak};
 use dashmap::DashMap;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ModuleIdx, PluginIdx, SharedFileEmitter, SharedModuleInfoDashMap, SharedNormalizedBundlerOptions,
-  WatchPath,
+  ModuleIdx, PluginIdx, SharedFileEmitter, SharedModuleInfoDashMap,
+  SharedModuleSideEffectsOverrides, SharedNormalizedBundlerOptions, WatchPath,
 };
 use rolldown_resolver::Resolver;
 use rolldown_utils::dashmap::FxDashSet;
+use rustc_hash::FxHashSet;
 
 use crate::{
   __inner::SharedPluginable,
@@ -15,7 +16,7 @@ use crate::{
   plugin_context::{NativePluginContextImpl, PluginContextMeta},
   plugin_driver::{ContextLoadCompletionManager, hook_orders::PluginHookOrders},
   type_aliases::{IndexPluginContext, IndexPluginable},
-  types::build_timings::BuildTimings,
+  types::{build_timings::BuildTimings, module_meta_store::SharedModuleMetaStore},
 };
 
 pub struct PluginDriverFactory {
@@ -28,6 +29,7 @@ impl PluginDriverFactory {
     Self { plugins, resolver: Arc::clone(resolver) }
   }
 
+  #[expect(clippy::too_many_arguments)]
   pub fn create_plugin_driver(
     &self,
     file_emitter: &SharedFileEmitter,
@@ -35,11 +37,15 @@ impl PluginDriverFactory {
     session: &rolldown_devtools::Session,
     initial_bundle_span: &tracing::Span,
     module_infos: SharedModuleInfoDashMap,
-    transform_dependencies: Arc<DashMap<ModuleIdx, Arc<FxDashSet<WatchPath>>>>,
+    module_side_effects_overrides: SharedModuleSideEffectsOverrides,
+    transform_dependencies: Arc<DashMap<ModuleIdx, FxHashSet<WatchPath>>>,
+    module_meta: SharedModuleMetaStore,
   ) -> Arc<crate::plugin_driver::PluginDriver> {
+    let module_meta_build = module_meta.start_build();
     let watch_files = Arc::new(FxDashSet::default());
     let meta = Arc::new(PluginContextMeta::default());
     let tx = Arc::new(std::sync::Mutex::new(None));
+    let log_hook_tasks = crate::plugin_driver::SharedLogHookTasks::default();
     let mut plugin_usage_vec = IndexVec::new();
 
     let bundle_span = initial_bundle_span.clone();
@@ -77,16 +83,22 @@ impl PluginDriverFactory {
           resolver: Arc::clone(&self.resolver),
           file_emitter: Arc::clone(file_emitter),
           module_infos: Arc::clone(&module_infos),
+          module_side_effects_overrides: Arc::clone(&module_side_effects_overrides),
           options: Arc::clone(options),
           watch_files: Arc::clone(&watch_files),
           tx: Arc::clone(&tx),
           session: session.clone(),
           bundle_span: bundle_span.clone(),
           manual_resolve_span: manual_resolve_span.clone(),
+          log_hook_tasks: Arc::clone(&log_hook_tasks),
+          cache_recorder: None,
+          module_meta: Arc::clone(&module_meta),
+          module_meta_build,
         })));
       });
 
       crate::plugin_driver::PluginDriver {
+        cacheable_hooks: crate::plugin_driver::CacheableHooks::new(&index_plugins, options),
         hook_orders: PluginHookOrders::new(&index_plugins, &plugin_usage_vec),
         plugins: index_plugins,
         contexts: index_contexts,
@@ -95,12 +107,16 @@ impl PluginDriverFactory {
         file_emitter: Arc::clone(file_emitter),
         watch_files,
         module_infos,
+        module_side_effects_overrides,
         transform_dependencies,
         context_load_completion_manager: ContextLoadCompletionManager::default(),
         tx,
         // The JavaScript side registers this callback only when it is measuring, so its
         // presence is what says a report is coming and the clocks are worth keeping.
-        build_timings: BuildTimings::new(options.plugin_timings.is_some()),
+        build_timings: Arc::new(BuildTimings::new(options.plugin_timings.is_some())),
+        log_hook_tasks,
+        module_meta,
+        module_meta_build,
       }
     })
   }

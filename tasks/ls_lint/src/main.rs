@@ -3,7 +3,7 @@
 use rustc_hash::FxHashMap;
 
 use anyhow::Result;
-use globset::{Glob, GlobMatcher, GlobSetBuilder};
+use globstar::{DirMatch, Glob};
 use heck::{ToKebabCase, ToSnakeCase};
 use ignore::WalkBuilder;
 use rolldown_workspace::root_dir;
@@ -26,43 +26,49 @@ struct LsLintConfig {
 
 fn main() -> anyhow::Result<()> {
   let config = load_config()?;
-  let builder = WalkBuilder::new(root_dir());
+  let mut builder = WalkBuilder::new(root_dir());
 
-  let mut globset_builder = GlobSetBuilder::new();
-  for ignore in &config.ignore {
-    globset_builder.add(Glob::new(ignore)?);
-  }
-  let globset_filter = globset_builder.build()?;
+  let ignore_glob = Glob::union(&config.ignore)?;
   let file_matcher_map = config
     .file
     .iter()
     .map(|(k, v)| {
-      let glob = Glob::new(k).unwrap().compile_matcher();
+      let glob = Glob::new(k).unwrap();
       (glob, *v)
     })
-    .collect::<Vec<(GlobMatcher, Case)>>();
+    .collect::<Vec<(Glob, Case)>>();
 
   let directory_matcher_map = config
     .directory
     .iter()
     .map(|(k, v)| {
-      let glob = Glob::new(k).unwrap().compile_matcher();
+      let glob = Glob::new(k).unwrap();
       (glob, *v)
     })
-    .collect::<Vec<(GlobMatcher, Case)>>();
+    .collect::<Vec<(Glob, Case)>>();
+
+  // Skip a directory only if it is ignored along with everything below it.
+  let root = root_dir();
+  let prune_glob = ignore_glob.clone();
+  builder.filter_entry(move |entry| {
+    !entry.path().strip_prefix(&root).is_ok_and(|path| {
+      prune_glob.match_dir(path.as_os_str().as_encoded_bytes()) == DirMatch::DescendAllAndMatch
+    })
+  });
 
   let walk = builder.build();
   let mut error_count = 0;
   for result in walk {
     let result = result?;
     let relative_path = result.path().strip_prefix(root_dir())?;
+    let relative_path_bytes = relative_path.as_os_str().as_encoded_bytes();
 
-    if globset_filter.is_match(relative_path) {
+    if ignore_glob.is_match(relative_path_bytes) {
       continue;
     }
     if relative_path.is_dir() {
       for (pattern, case) in &directory_matcher_map {
-        if pattern.is_match(relative_path) {
+        if pattern.is_match(relative_path_bytes) {
           let base_name = relative_path.file_name().unwrap().to_string_lossy();
           match case {
             Case::KebabCase if base_name != base_name.to_kebab_case() => {
@@ -80,7 +86,7 @@ fn main() -> anyhow::Result<()> {
     } else {
       let file_name = result.file_name().to_string_lossy();
       for (pattern, case) in &file_matcher_map {
-        if pattern.is_match(file_name.as_ref()) {
+        if pattern.is_match(file_name.as_bytes()) {
           let file_stem = file_name.split('.').next().unwrap_or(&file_name);
           match case {
             Case::KebabCase if file_stem != file_stem.to_kebab_case() => {

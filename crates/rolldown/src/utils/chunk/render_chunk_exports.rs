@@ -3,8 +3,9 @@ use std::fmt::Write as _;
 
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkKind, ExportsKind, GetLocalDb, IndexModules, ModuleIdx, NormalizedBundlerOptions,
-  OutputExports, OutputFormat, Platform, SymbolRef, SymbolRefDb, SymbolRefFlags, WrapKind,
+  Chunk, ChunkKind, ExportsKind, GetLocalDb, ImportRecordMeta, IndexModules, ModuleIdx,
+  NormalizedBundlerOptions, OutputExports, OutputFormat, Platform, SymbolRef, SymbolRefDb,
+  SymbolRefFlags, WrapKind,
 };
 use rolldown_utils::{
   concat_string,
@@ -26,7 +27,19 @@ pub fn render_wrapped_entry_chunk(
 ) -> Option<String> {
   if let ChunkKind::EntryPoint { module: entry_id, .. } = ctx.chunk.kind {
     let entry_meta = &ctx.link_output.metas[entry_id];
+    // A module of a deferred closure evaluates on request, not when its chunk loads.
+    if ctx.chunk_graph.lazy_dynamic_defer_host(entry_id, entry_meta) == Some(ctx.chunk_idx) {
+      return None;
+    }
     if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
+      if matches!(ctx.options.format, OutputFormat::Cjs)
+        && let Some(host_idx) = ctx.chunk_graph.module_to_chunk[entry_id]
+        && host_idx != ctx.chunk_idx
+        && ctx.chunk_graph.chunk_table[host_idx].entry_module_idx() == Some(entry_id)
+      {
+        let require_binding = &ctx.chunk.require_binding_names_for_other_chunks[&host_idx];
+        return Some(concat_string!("module.exports = ", require_binding, ";\n"));
+      }
       let wrapper_ref = entry_meta.wrapper_ref.as_ref().unwrap();
 
       let wrapper_ref_name = ctx.finalized_string_pattern_for_symbol_ref(
@@ -233,7 +246,17 @@ pub fn render_chunk_exports(
             .symbol_db
             .canonical_name_for_or_original(canonical_ref, &chunk.canonical_names);
           let rendered_canonical_name = escape_non_ascii(canonical_name, ascii_only);
-          if let Some(ns_alias) = &symbol.namespace_alias {
+          // The finalizer declares the exports synthesized for a CommonJS star export.
+          let declared_by_finalizer = || {
+            let owner = link_output.module_table[canonical_ref.owner].as_normal().unwrap();
+            owner.named_imports.get(&canonical_ref).is_some_and(|import| {
+              let record = &owner.import_records[import.record_idx];
+              record.meta.contains(ImportRecordMeta::CjsStarNamedExports)
+            })
+          };
+          if let Some(ns_alias) = &symbol.namespace_alias
+            && !declared_by_finalizer()
+          {
             let canonical_ns_name = link_output
               .symbol_db
               .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
@@ -282,7 +305,18 @@ pub fn render_chunk_exports(
               canonical_ref.owner != module.idx
             });
           }
-          if !export_items.is_empty() {
+          let wrapper_exports_default = matches!(options.format, OutputFormat::Cjs)
+            && matches!(export_mode, Some(OutputExports::Default))
+            && matches!(link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs);
+          // A lazy host loads without running its module: `init_x()` assigns the bindings
+          // later. A value copy at load keeps `undefined`, also for a `const`, so each export is
+          // a getter, as in a common chunk. The mode stays `Named`, because other chunks import
+          // `init_x`, which is not a declared export (`export_mode_module`).
+          // See internal-docs/import-defer/implementation.md.
+          let is_lazy_defer_host =
+            ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
+              == Some(ctx.chunk_idx);
+          if !wrapper_exports_default && !export_items.is_empty() {
             let rendered_items = export_items
               .into_iter()
               .map(|(exported_name, export_ref)| {
@@ -324,7 +358,7 @@ pub fn render_chunk_exports(
                        export branch (`exports.{exported_name} = {exported_value}`): it would \
                        freeze the pre-rebind function and re-run the module body",
                     );
-                    if is_order_wrapper_ref || keep_live_binding {
+                    if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
                       render_object_define_property(&exported_name, &exported_value, ascii_only)
                     } else if exported_name.as_str() == "__proto__" {
                       // `__proto__` has special semantics - assigning to it sets the prototype

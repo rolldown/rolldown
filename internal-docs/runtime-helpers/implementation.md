@@ -39,6 +39,25 @@ These differences from a native namespace object stay:
 
 These fixtures check the shape: `misc/namespace_object_shape`, `misc/namespace_object_shape_empty`, `misc/namespace_object_shape_open` and `misc/namespace_object_shape_open_flattened_external_star`. The Rust test `test262_module_code` runs the test262 tests of `language/module-code`, and the tests in `namespace/internals` also check the shape. `crates/rolldown/tests/test262_failures.json` lists each namespace test that still fails, with its reason.
 
+## `__copyProps`: getters without `Function.prototype.bind`
+
+`__copyProps(to, from)` defines a getter on `to` for each own property of `from`, so a read sees the live value. `__toESM`, `__reExport`, and `__toCommonJS` use it. So code reads through these getters for `import * as ns` of a CommonJS module, for `default` when the module sets `__esModule` and has its own `default`, for `export *` of a CommonJS module, and for `require()` of an ES module. A named import of a CommonJS module reads `module.exports` directly and does not use these getters.
+
+Each getter is a closure `() => from[key]`, or the getter of `from` itself. It is not a bound function such as `((k) => from[k]).bind(null, key)`:
+
+- V8 and SpiderMonkey do not cache a property read that calls a bound function as a getter. The load inline cache of V8 handles only a getter that is a `JSFunction` or a `FunctionTemplateInfo`, and `IsCacheableGetPropCall` in SpiderMonkey handles only a `JSFunction`. In a microbenchmark, a read through a bound getter took 75 to 90 ns in V8 and SpiderMonkey, and 4 to 5 ns in Safari 26, Safari 27, and Bun 1.4. A read through a closure took less than 1 ns. JavaScriptCore inlines a bound getter since 325006@main (WebKit bug 329028).
+- When the property of `from` is a non-configurable accessor, the copy uses the same getter. A non-configurable accessor cannot change, so the copy still sees the live value. Without this rule, a read calls two getters in these cases: `__toCommonJS` copies the getters of an `__exportAll` namespace, `__reExport` copies the getters of a `__toESM` namespace, and the CommonJS output of TypeScript defines non-configurable getters for re-exports. When one read site reads many modules, `from[key]` in the closure misses the inline cache: in JavaScriptCore trunk, a read through two closures took about 44 ns, a read through two bound functions about 1 ns, and a read through one getter 0.2 ns.
+- The loop is `for (let key of ...)`, so each closure has its own `key`. (esbuild uses `.bind(null, key)` only in the runtime for ES5, where `var key` is shared by all iterations.) The runtime already uses arrow functions and `let`, so this form needs nothing newer.
+
+A reused getter runs with `this` set to `to`, not to `from`. A getter that reads another property through `this` gets the same value when `__copyProps` copied that property to `to`. It reads a different value for a name that `to` already has, such as an export that an ES module declares next to `export * from` a CommonJS module, for `default` when it is not copied, for a symbol key, and for an inherited property unless `__toESM` created `to` with the prototype of `from`. A getter that compares `this` with `from` also sees a different object.
+
+These costs stay:
+
+- In JavaScriptCore, many getters share the code of one closure. So the inlined getter keeps the `GetClosureVar` loads of `from` and `key`. In bundle benchmarks, a read took 0.6 to 2.2 ns more than through a bound getter in JavaScriptCore trunk. Safari 26, Safari 27, and Bun 1.4 do not inline bound getters, so the closure is faster there.
+- V8 gives an object dictionary-mode properties when the object gets an accessor that has the name of an existing map transition but a different getter (`TransitionToDifferentAccessor` in `Map::TransitionToAccessorProperty`). TypeScript and Babel output defines `__esModule` first, so the namespace objects of the second and later such modules are in dictionary mode. A read from them takes about 12 to 18 ns.
+
+The fixture `misc/copy_props_getters` checks the getters.
+
 ## `__share`, `__share_require`, `__share_export`: the inline common chunk registry
 
 `experimentalInlineCommonChunks` (see `internal-docs/inline-common-chunks/`) prints a common chunk's modules into the files that read them, wrapped in a factory. The registry makes those copies one module instance:
@@ -81,3 +100,19 @@ They agree because the wrap arrives through exactly **two channels**, each carry
 So the invariant is pairwise, not one source answering both questions. Narrowing a channel's wrap without its edge — or the more tempting inverse, registering `ToEsm` only for imports tree-shaking kept alive — reopens the panic for the cases the other channel does not cover.
 
 Chunks do not exist yet when `patch_module_dependencies` runs, so `is_included` stands in for "will have a chunk". An observer that is not included cannot be attributed to one, and rendering falls back to wrapping every chunk emitting the external — so every referencing module keeps the edge, matching that fallback.
+
+## Shared CommonJS namespace helpers
+
+With `experimental.importDefer`, CommonJS output loads an external module lazily in two places: the deferred namespace of `import defer * as ns from 'ext'` or `import.defer('ext')` (with `output.dynamicImportInCjs: false`), and the import statements of a module in a deferred closure, which stay at their position in the init of the module. Each load calls `require("ext")`, and `__toESM` returns a new object for each call, so an eager namespace and a lazy namespace of the same external would be different objects.
+
+`__toESMCached(key, mod, isNodeMode)` keeps one `__toESM` result for each key and interop mode, in one `Map` for each mode. The key is the file name of the external module (`ExternalModule::get_file_name`), which is the same in all chunks. The `require()` path is not a correct key, because it is relative to the folder of the chunk. The exports object is not a correct key either: a primitive cannot be a key, and two externals can export one object (fixture `external_cjs_cache_key`). The cache is global to the runtime, so loads in different chunks also give one object. When an included module of a deferred closure loads the external lazily with interop, `mark_lazy_namespace_externals` sets `has_lazy_namespace_load` on the external. Then the hoisted binding of each chunk uses `__toESMCached` too (`render_cjs_chunk_imports` in `crates/rolldown/src/ecmascript/format/cjs.rs`). Else the bindings keep `__toESM`.
+
+`__deferNsCached(key, init, isNodeMode)` does the same for the deferred namespace object, with the same key. Each deferred import of the external (`import defer * as ns from 'ext'`, and `import.defer('ext')` with `dynamicImportInCjs: false`) gets one `__deferNs` result for each key and interop mode, also in another chunk or in a wrapper (fixture `external_cjs_shared_namespace`). `init` returns the result of `__toESMCached`, so all accesses read one namespace object.
+
+Bundled CommonJS modules expose partial `module.exports` to recursive loads. Repeated deferred imports share a reader keyed by execution order and interop mode. The factory marks successful completion, so a recursive load can return a temporary interop namespace without publishing it to other readers or fixing the keys of their shared deferred object. See [CommonJS targets](../import-defer/implementation.md#commonjs-targets).
+
+## The helpers of `import defer`: only with the option
+
+The helpers of `import defer` (`__esmState` and the other `__esm*` state helpers, `__deferNs`, `__toESMCached`, `__deferNsCached`) are in `crates/rolldown/src/runtime/runtime-defer.js`, not in `runtime-base.js`. `RuntimeModuleTask` adds the file to the runtime source only when `experimental.importDefer` is on. Each build parses and scans the full runtime source, also the helpers that tree shaking removes later, and the `transform` hook of a plugin gets that source. With the helpers in `runtime-base.js`, a build without the option would pay for them and give a different runtime source to plugins.
+
+The generator (`tasks/generator/src/generators/runtime_helper.rs`) reads the file last, so the other helpers keep their bits in `RuntimeHelper`. It also writes the names of the file to `RUNTIME_IMPORT_DEFER_HELPER_NAMES`. With these helpers, `RuntimeHelper` needs more than 32 bits, so it is a `u64`. When the option is off, the module loader leaves these names out of the runtime symbol check, and no code path may resolve them: `RuntimeModuleBrief::resolve_symbol` panics on a missing name.

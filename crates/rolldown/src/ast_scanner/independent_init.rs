@@ -107,12 +107,14 @@ impl IndependentInit<'_> {
       && class.heritage.is_none()
       && class.decorators.is_empty()
       && class.body.body.iter().all(|element| match element {
-        ClassElement::MethodDefinition(method) => !method.computed && method.decorators.is_empty(),
+        ClassElement::MethodDefinition(method) => {
+          !method.key.is_computed() && method.decorators.is_empty()
+        }
         ClassElement::PropertyDefinition(property) => {
-          !property.computed && !property.r#static && property.decorators.is_empty()
+          !property.key.is_computed() && !property.r#static && property.decorators.is_empty()
         }
         ClassElement::AccessorProperty(property) => {
-          !property.computed && !property.r#static && property.decorators.is_empty()
+          !property.key.is_computed() && !property.r#static && property.decorators.is_empty()
         }
         _ => false,
       })
@@ -135,10 +137,17 @@ impl IndependentInit<'_> {
         .get()
         .and_then(|reference_id| self.scopes.symbol_id_for(reference_id))
         .is_some_and(|symbol_id| self.initialized.contains(&symbol_id)),
-      Expression::ObjectExpression(object) => object.properties.iter().all(|property| {
-        matches!(property, ObjectPropertyKind::ObjectProperty(property)
-          if !property.computed && self.expression(&property.value))
-      }),
+      Expression::ObjectExpression(object) => {
+        object.properties.iter().all(|property| match property {
+          ObjectPropertyKind::ObjectProperty(property) => {
+            !property.key.is_computed() && self.expression(&property.value)
+          }
+          ObjectPropertyKind::MethodProperty(property) => {
+            !property.key.is_computed() && !self.keep_names
+          }
+          ObjectPropertyKind::SpreadProperty(_) => false,
+        })
+      }
       Expression::ArrayExpression(array) => array.elements.iter().all(|element| match element {
         ArrayExpressionElement::SpreadElement(_) => false,
         ArrayExpressionElement::Elision(_) => true,

@@ -1,19 +1,23 @@
 use rolldown_common::{
   AstScopes, Chunk, ChunkIdx, ConstExportMeta, ImportRecordIdx, IndexModules, ModuleIdx,
-  NormalModule, PathsOutputOption, RetainedExportSymbols, RuntimeModuleBrief, SharedFileEmitter,
-  StmtInfos, SymbolRef, SymbolRefDb, UsedSymbolRefs, WrapKind,
+  NormalModule, PathsOutputOption, RenderedConcatenatedModuleParts, RetainedExportSymbols,
+  RuntimeModuleBrief, SharedFileEmitter, StmtInfos, SymbolRef, SymbolRefDb, UsedSymbolRefs,
+  WrapKind,
 };
 
 pub type FinalizerMutableFields = (
   Vec<(ImportRecordIdx, EcmaAst)>, // transferred_import_record
+  RenderedConcatenatedModuleParts, // rendered_concatenated_wrapped_module_parts
   Vec<BuildDiagnostic>,            // diagnostics
+  Vec<(oxc_str::CompactStr, oxc_str::CompactStr)>, // hoisted_keep_names
 );
 
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitJsMut as _;
+use oxc::diagnostics::LabeledSpan;
 use oxc::semantic::NodeId;
 use rolldown_ecmascript::EcmaAst;
-use rolldown_error::{BuildDiagnostic, CausedPlugin};
+use rolldown_error::{BuildDiagnostic, CausedPlugin, EventKind};
 use rolldown_plugin::HookResolveFileUrlOutput;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -135,22 +139,28 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         ctx: self,
         scope: ast_scope,
         ast_builder: AstBuilder::new(alloc),
+        prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),
         scope_stack: vec![],
         top_level_var_bindings: FxIndexSet::default(),
-        catch_params: vec![],
         state: TraverseState::empty(),
         cur_stmt_index: 0,
         keep_name_statement_to_insert: vec![],
+        hoisted_keep_names: vec![],
         needs_hosted_top_level_binding: false,
         module_namespace_included,
         transferred_import_record: Vec::new(),
+        rendered_concatenated_wrapped_module_parts: RenderedConcatenatedModuleParts::default(),
+        group_init_stmts: vec![],
+        pending_group_init: None,
         json_module_inlined_prop: need_inline_json_prop.then(|| Box::new(FxHashMap::default())),
         missing_file_reference_ids: FxIndexMap::default(),
         resolve_file_url_errors: Vec::new(),
         surviving_import_meta_spans: FxIndexMap::default(),
         unsupported_jsx_element_names: Vec::new(),
+        dropped_import_attributes: Vec::new(),
+        lowered_external_dynamic_defer_imports: Vec::new(),
       };
       finalizer.visit_program(oxc_program);
 
@@ -171,6 +181,38 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
           })
           .collect::<Vec<_>>()
       };
+
+      diagnostics.extend(finalizer.dropped_import_attributes.iter().map(|(rec_idx, span)| {
+        let module = finalizer.ctx.module;
+        BuildDiagnostic::dropped_import_attribute(
+          module.id.to_string(),
+          module.ecma_view.source.clone(),
+          *span,
+          module.import_records[*rec_idx].module_request.to_string(),
+          finalizer.ctx.options.format.as_str().into(),
+        )
+        .with_severity_warning()
+      }));
+
+      diagnostics.extend(finalizer.lowered_external_dynamic_defer_imports.iter().map(
+        |&(span, has_options)| {
+          let module = finalizer.ctx.module;
+          let message = if has_options {
+            "`import.defer()` of an external module with a second argument is lowered to `import()` in CommonJS output, because `require()` cannot carry import attributes. The module evaluates when it loads, not at the first access to its namespace."
+          } else {
+            "`import.defer()` of an external module is lowered to `import()` in CommonJS output, because `output.dynamicImportInCjs` is `true`. The module evaluates when it loads, not at the first access to its namespace. With `output.dynamicImportInCjs: false`, the output loads the module with `require()` at the first access. `require()` fails for an ES module with top-level `await`."
+          };
+          BuildDiagnostic::oxc_error(
+            module.ecma_view.source.clone(),
+            module.id.to_string(),
+            String::new(),
+            message.to_string(),
+            vec![LabeledSpan::at(span.start..span.end, "The deferred phase is removed here.")],
+            EventKind::UnsupportedFeatureError,
+          )
+          .with_severity_warning()
+        },
+      ));
 
       let missing_file_reference_ids = finalizer.missing_file_reference_ids;
       if !missing_file_reference_ids.is_empty() {
@@ -207,7 +249,12 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         )
       }));
 
-      (finalizer.transferred_import_record, diagnostics)
+      (
+        finalizer.transferred_import_record,
+        finalizer.rendered_concatenated_wrapped_module_parts,
+        diagnostics,
+        finalizer.hoisted_keep_names,
+      )
     })
   }
 }

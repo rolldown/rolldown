@@ -2,12 +2,11 @@ use itertools::Itertools;
 use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind,
-  ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
-  ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper,
-  StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
-  SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind,
-  side_effects::DeterminedSideEffects,
+  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordMeta,
+  IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
+  NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags,
+  StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
+  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -30,8 +29,7 @@ use super::{
     compute_body_demand_keys, is_gated_side_effect_stmt, side_effects_included_on_demand,
   },
   passes::{
-    collect_depended_runtime_helpers, include_cjs_bailout_exports, include_runtime_symbol,
-    preserve_reexported_interfaces,
+    collect_depended_runtime_helpers, include_runtime_symbol, preserve_reexported_interfaces,
   },
 };
 
@@ -90,9 +88,7 @@ pub struct IncludeContext<'a> {
   /// (an import binding, or the resolved member of `ns.SIZE`) and its canonical symbol. Order
   /// wrapping reads them in `collect_frozen_reexport_usage`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
-  /// Tracks whether any new module was included during the current convergence iteration.
-  /// Used to detect fixpoint without O(N) scanning of `is_module_included_vec`.
-  pub module_inclusion_changed: bool,
+  pub pending_dynamic_entries: FxIndexSet<ModuleIdx>,
   pub module_namespace_included_reason: &'a mut ModuleNamespaceReasonVec,
   pub json_module_none_self_reference_included_symbol: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
   /// User-defined entry modules (static and emitted, NOT dynamic). Exempt from
@@ -160,7 +156,7 @@ impl<'a> IncludeContext<'a> {
       external_importer_modes: FxHashMap::default(),
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
-      module_inclusion_changed: false,
+      pending_dynamic_entries: FxIndexSet::default(),
       module_namespace_included_reason,
       json_module_none_self_reference_included_symbol: FxHashMap::default(),
       entry_module_idxs,
@@ -347,39 +343,11 @@ impl LinkStage<'_> {
       include_module(context, module);
     });
 
-    let mut unused_record_idxs = vec![];
-    let cycled_idx = self.sort_dynamic_entries_by_topological_order(&mut dynamic_entries);
-    let mut included_dynamic_entry = FxHashSet::default();
-    loop {
-      context.module_inclusion_changed = false;
-
-      // It could be safely take since it is no more used.
-      // We extract bailout_modules first to avoid borrowing conflict:
-      // passing `context` requires a mutable borrow, which conflicts with
-      // borrowing `context.bailout_cjs_tree_shaking_modules` inside the call.
-      let bailout_modules = std::mem::take(&mut context.bailout_cjs_tree_shaking_modules);
-      include_cjs_bailout_exports(context, &self.metas, bailout_modules);
-
-      dynamic_entries.iter().for_each(|entry| {
-        if included_dynamic_entry.contains(&entry.idx) {
-          return;
-        }
-        let included = self.process_and_retain_dynamic_entry(
-          entry,
-          &cycled_idx,
-          context,
-          &mut unused_record_idxs,
-          unreachable_import_expression_node_ids,
-        );
-        if included {
-          included_dynamic_entry.insert(entry.idx);
-        }
-      });
-
-      if !context.module_inclusion_changed {
-        break;
-      }
-    }
+    let (included_dynamic_entry, unused_record_idxs) = self.include_dynamic_entries(
+      &mut dynamic_entries,
+      context,
+      unreachable_import_expression_node_ids,
+    );
 
     // Under `preserveModules`, preserve each module's re-exports whose canonical value survived
     // tree-shaking, so every emitted file mirrors its source's export interface (issue #9122).
@@ -560,7 +528,6 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   if !ctx.is_module_included_vec.set_bit(module.idx) {
     return;
   }
-  ctx.module_inclusion_changed = true;
   if let Some(forwarding_refs) = ctx.deferred_forwarding_refs.remove(&module_idx) {
     for forwarding_ref in &forwarding_refs {
       enqueue_declaring_statements(ctx, forwarding_ref);
@@ -1066,6 +1033,15 @@ fn handle_include_statement(
 
   let stmt_info = ctx.stmt_infos[module.idx].get(stmt_info_idx);
 
+  for &record_idx in &stmt_info.import_records {
+    let record = &module.import_records[record_idx];
+    if record.kind == ImportKind::DynamicImport
+      && let Some(module_idx) = record.resolved_module
+    {
+      ctx.pending_dynamic_entries.insert(module_idx);
+    }
+  }
+
   scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
@@ -1135,9 +1111,9 @@ fn scan_import_records_for_cjs_bailout(
     .iter()
     .filter_map(|import_record_idx| {
       let rec = &module.import_records[*import_record_idx];
-      rec.resolved_module.map(|module_idx| (rec, module_idx))
+      rec.resolved_module.map(|module_idx| (import_record_idx, rec, module_idx))
     })
-    .for_each(|(import_record, module_idx)| {
+    .for_each(|(import_record_idx, import_record, module_idx)| {
       let Some(m) = ctx.modules[module_idx].as_normal() else {
         // If the import record is not a normal module, we don't need to include it.
         return;
@@ -1158,13 +1134,11 @@ fn scan_import_records_for_cjs_bailout(
       {
         return;
       }
-      if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
-        // When the importer has multiple CJS re-export targets (conditional re-exports),
-        // bail out to prevent tree-shaking from dropping any branch's exports.
-        if module.ecma_view.cjs_reexport_import_record_ids.len() > 1 {
-          ctx.bailout_cjs_tree_shaking_modules.insert(module_idx);
-        }
-      } else {
+      // A `require()` result is read opaquely, so its module keeps all exports. Only the target of
+      // a single `module.exports = require(...)` has its used exports linked. Several targets are
+      // conditional re-exports, and each one keeps all exports.
+      let reexports = &module.ecma_view.cjs_reexport_import_record_ids;
+      if !reexports.contains(import_record_idx) || reexports.len() > 1 {
         ctx.bailout_cjs_tree_shaking_modules.insert(module_idx);
       }
     });
@@ -1190,8 +1164,8 @@ fn is_inlined_enum_member_access(
   let Some(Module::Normal(owner_module)) = modules.get(canonical_ref.owner) else {
     return false;
   };
-  let symbol_name = canonical_ref.name(symbols);
-  let Some(members) = owner_module.ecma_view.enum_member_value_map.get(symbol_name) else {
+  let Some(members) = owner_module.ecma_view.enum_member_value_map.get(&canonical_ref.symbol)
+  else {
     return false;
   };
   !member_expr_ref.is_write

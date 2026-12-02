@@ -10,8 +10,9 @@
  - rollup@function@uses-supplied-ast: uses supplied AST
  - rollup@form@custom-ast: supports returning a custom AST from a plugin
 
-### The `resolveId` hook `resolvedBy` is not supported
+### The `resolveId` / `resolveDynamicImport` hook `resolvedBy` is not supported
  - rollup@function@validate-resolved-by-logic: validate resolvedBy logic
+ - rollup@function@resolve-dynamic-import-resolved-by: sets resolvedBy to the plugin that resolved a dynamic import
 
 ### The `shouldTransformCachedModule` hook is not supported
  - rollup@function@plugin-error-should-transform: errors in shouldTransformCachedModule abort the build
@@ -51,10 +52,8 @@
  - rollup@hooks@opts-out transform hook cache for custom cache
 
 ### The `PluginContext.load` is not fully supported
- - rollup@function@preload-cyclic-module: handles pre-loading a cyclic module in the resolveId hook (load entry module at resolveId hook)
- - rollup@function@preload-module: allows pre-loading modules via this.load (load entry module at resolveId hook)
- - rollup@function@module-side-effects@writable: ModuleInfo.moduleSideEffects should be writable during build time(load entry module at resolveId hook)
- - rollup@function@modify-meta: allows to freely modify moduleInfo.meta and maintain object identity
+ - rollup@function@preload-module: allows pre-loading modules via this.load (`ModuleInfo.ast`)
+ - rollup@function@modify-meta: allows to freely modify moduleInfo.meta and maintain object identity (`this.load` in `buildStart`)
 
 ### The `maxParallelFileOps` is not supported
  - rollup@function@max-parallel-file-operations@default: maxParallelFileOps not set
@@ -142,6 +141,21 @@
  - rollup@function@top-level-await-using-system: awaits disposal from top-level await using in System output
  - rollup@function@top-level-for-await-system: executes top-level for-await loops asynchronously in System output
  - rollup@function@top-level-for-await-using-system: awaits disposal from loop-head await using in System output
+ - rollup@function@system-export-catch-parameter-mixed-declarators: exports only the non-catch declarations in mixed declarators that shadow an exported var
+ - rollup@function@system-export-catch-parameter-nested: assigns the outer catch parameter from a var declaration in a nested catch
+ - rollup@function@system-export-catch-parameter-shadowed-nested: does not export an outer catch parameter assigned after a shadowed inner catch
+ - rollup@function@system-export-catch-parameter: does not export catch parameters that shadow an exported var
+ - rollup@function@system-export-destructuring-assignment: parenthesizes system export updates for destructuring assignments that start a statement
+ - rollup@function@system-export-for-loop-bindings: updates system exports for bindings assigned in for-of and for-in heads
+ - rollup@function@system-export-var-braceless-loop-bodies: updates system exports for multiple var declarations in braceless loop bodies
+ - rollup@function@system-export-var-for-init: updates system exports for multiple and destructured var declarations in for-loop initializers
+ - rollup@function@system-export-var-for-loops: updates system exports for var bindings in for-of and for-in heads
+ - rollup@function@system-export-var-for-of-body: updates system exports when a var declaration is the body of a for-of or for-in loop
+ - rollup@function@system-export-var-for-statement: updates system exports for a var binding declared in a for-loop head
+ - rollup@function@system-export-var-if-branches: updates system exports for multi-declarator var declarations in if and else branches
+ - rollup@function@system-export-var-shadowed-exports: renames a block binding that shadows exports when a var is hoisted through that block
+ - rollup@form@system-export-assignment-and-for-loops: renders system exports for destructuring assignment statements and for-of/for-in bindings
+ - rollup@form@export-var-loops: renders exported var declarations in single-statement positions@generates system
 
 ### The `input.perf` and `bundle.getTimings()` is not supported
  - rollup@function@adds-timings-to-bundle-when-codesplitting: Adds timing information to bundle when bundling with perf=true
@@ -303,13 +317,25 @@
  - rollup@chunking form@min-chunk-size@track-external-effects2: does not tracks external imports as side effects if they are marked as side effect free@generates es
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates cjs
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates es
+ - rollup@chunking form@min-chunk-size-await-cycle: does not merge shared modules into an awaiting entry@generates es
+ - rollup@chunking form@min-chunk-size-await-input: preserves awaited edges when the import target is an explicit input@generates es
+ - rollup@chunking form@min-chunk-size-isolated-awaited-target: does not merge helpers across an isolated awaited target@generates es
+ - rollup@chunking form@min-chunk-size-merged-awaited-target: preserves awaited edges when the awaited target merges before another merge@generates es
+ - rollup@chunking form@min-chunk-size-shared-await-cycle: does not merge helpers into a shared chunk containing top-level await@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates es
 
 
 ### The `format: amd` not supported
  - rollup@function@amd-auto-id-id: throws when using both the amd.autoId and the amd.id option
  - rollup@function@amd-base-path-id: throws when using both the amd.basePath and the amd.id option
  - rollup@function@amd-base-path: throws when using only amd.basePath option
-
+ - rollup@function@amd-export-var-loops: runs exported var loop assignments in AMD output
+ - rollup@form@export-var-loops: renders exported var declarations in single-statement positions@generates amd
 
 ### The `output.sourcemapBaseUrl` is not compatible yet
  - rollup@function@sourcemap-base-url-invalid: throws for invalid sourcemapBaseUrl
@@ -318,10 +344,6 @@
 
 ### The `output.treeshake.preset` is not supported 
  - rollup@function@unknown-treeshake-preset: throws for unknown presets for the treeshake option
-
-### The `output.treeshake.moduleSideEffect` is not compatible with rollup
- - rollup@function@module-side-effects@resolve-id-external: does not include modules without used exports if moduleSideEffect is false
- - rollup@function@module-side-effects@resolve-id: does not include modules without used exports if moduleSideEffect is false
 
 ### The `ModuleInfo` is not compatible with rollup
  - rollup@function@plugin-module-information-no-cache: handles accessing module information via plugins with cache disabled
@@ -332,6 +354,7 @@
  - rollup@function@check-exports-exportedBindings-as-a-supplementary-test: check exports and exportedBindings in moduleParsed as a supplementary test
  - rollup@function@load-resolve-dependencies: allows to wait for dependency resolution in this.load to scan dependency trees (`importedIdResolutions`) 
  - rollup@function@resolve-relative-external-id: resolves relative external ids
+ - rollup@function@dynamically-imported-id-resolutions-from-hook: lists dynamic imports resolved by the resolveDynamicImport hook in dynamicallyImportedIdResolutions (`dynamicallyImportedIdResolutions`)
 
 ### `ModuleInfo.ast` is not supported
  - rollup@chunking form@implicit-dependencies@implicitly-dependent-emitted-entry2: makes sure emitted entry points are never implicit dependencies@generates cjs
@@ -353,6 +376,7 @@
 
 ### The `syntheticNamedExports` is not supported
  - rollup@form@synthetic-named-exports: synthetic named exports
+ - rollup@function@arbitrary-module-namespace-identifiers-star: executes reassigned and synthetic exports with names that start with "*"
  - rollup@function@synthetic-named-exports-fallback-es2015: adds a fallback in case synthetic named exports are falsy
  - rollup@function@synthetic-named-exports-fallback: adds a fallback in case synthetic named exports are falsy
  - rollup@function@synthetic-named-exports@circular-synthetic-exports2: handles circular synthetic exports
@@ -393,6 +417,9 @@
  - rollup@chunking form@synthetic-named-exports@multi-level: handles multiple levels of synthetic named exports@generates cjs
  - rollup@chunking form@synthetic-named-exports@multi-level: handles multiple levels of synthetic named exports@generates es
  - rollup@function@synthetic-named-exports@preserve-modules-static-namespace: includes synthetic named exports in static namespace imports in preserveModules mode
+ - rollup@function@circular-namespace-merged-synthetic-from-other-chunk: creates namespace objects early if they merge a synthetic namespace from another chunk
+ - rollup@function@circular-namespace-merged-synthetic-not-hoisted: does not create namespace objects early if they merge a synthetic namespace from a module that has not run yet
+ - rollup@function@circular-namespace-merged-synthetic-resolved-to-same-chunk: does not create namespace objects early if a synthetic namespace from another chunk resolves to a variable of this chunk
 
 ### The `output.externalImportAttributes` and `output.externalImportAssertions` options are not supported
  - rollup@form@deprecated@removes-dynamic-assertions: keep import assertions for dynamic imports

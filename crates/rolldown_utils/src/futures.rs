@@ -1,7 +1,22 @@
+use std::fmt;
+
 use futures::Future;
 
+pub use tokio::task::{JoinError, JoinHandle};
+
+#[derive(Debug)]
+pub struct SpawnError;
+
+impl fmt::Display for SpawnError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("no active async runtime handle")
+  }
+}
+
+impl std::error::Error for SpawnError {}
+
 #[inline]
-pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+pub fn spawn<F>(future: F) -> JoinHandle<F::Output>
 where
   F: Future + Send + 'static,
   F::Output: Send + 'static,
@@ -9,47 +24,74 @@ where
   tokio::spawn(future)
 }
 
-/// `async` here is only used to satisfy the wasm shim version of `block_on_spawn_all`.
-/// This function allow you to spawn non-static futures in parallel and wait for all of them to finish.
-#[expect(clippy::unused_async)]
-pub async fn block_on_spawn_all<Iter, Out>(iter: Iter) -> Vec<Out>
+#[inline]
+pub fn spawn_detached<F>(future: F)
 where
-  Iter: Iterator,
-  Out: Send + 'static,
-  Iter::Item: Future<Output = Out> + Send,
+  F: Future<Output = ()> + Send + 'static,
 {
-  #[cfg(target_arch = "wasm32")]
-  {
-    use futures::future::join_all;
-    join_all(iter).await
-  }
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    use async_scoped::TokioScope;
-    let (_ret, collections) =
-      async_scoped::Scope::scope_and_block(|scope: &mut TokioScope<'_, _>| {
-        iter.into_iter().for_each(|fut| scope.spawn(fut));
-      });
-    collections.into_iter().map(Result::unwrap).collect()
+  drop(tokio::spawn(future));
+}
+
+#[inline]
+pub fn try_spawn<F>(future: F) -> Result<JoinHandle<F::Output>, (SpawnError, F)>
+where
+  F: Future + Send + 'static,
+  F::Output: Send + 'static,
+{
+  match tokio::runtime::Handle::try_current() {
+    Ok(handle) => Ok(handle.spawn(future)),
+    Err(_) => Err((SpawnError, future)),
   }
 }
 
-#[expect(clippy::collection_is_never_read)]
-async fn _test_block_on_spawn_all_non_static_future() {
-  let mut words = String::new();
-  let non_static_future = async {
-    words.push_str("hello");
-  };
-  let _ = block_on_spawn_all(std::iter::once(non_static_future)).await;
+/// Submit a fire-and-forget future without consuming it when no executor is
+/// reachable; `Err` hands the future back so the caller decides its fate.
+#[inline]
+pub fn try_spawn_detached<F>(future: F) -> Result<(), (SpawnError, F)>
+where
+  F: Future<Output = ()> + Send + 'static,
+{
+  match tokio::runtime::Handle::try_current() {
+    Ok(handle) => {
+      drop(handle.spawn(future));
+      Ok(())
+    }
+    Err(_) => Err((SpawnError, future)),
+  }
 }
 
-pub fn block_on<F: Future>(f: F) -> F::Output {
-  #[cfg(target_family = "wasm")]
-  {
-    futures::executor::block_on(f)
+/// Like [`spawn_blocking`], but hands the function back when no runtime is reachable, so the
+/// caller can run it on the current thread.
+#[inline]
+pub fn try_spawn_blocking<F, R>(f: F) -> Result<JoinHandle<R>, (SpawnError, F)>
+where
+  F: FnOnce() -> R + Send + 'static,
+  R: Send + 'static,
+{
+  match tokio::runtime::Handle::try_current() {
+    Ok(handle) => Ok(handle.spawn_blocking(f)),
+    Err(_) => Err((SpawnError, f)),
   }
-  #[cfg(not(target_family = "wasm"))]
-  {
-    tokio::task::block_in_place(move || tokio::runtime::Handle::current().block_on(f))
-  }
+}
+
+#[inline]
+pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
+where
+  F: FnOnce() -> R + Send + 'static,
+  R: Send + 'static,
+{
+  tokio::task::spawn_blocking(f)
+}
+
+/// Whether Rolldown starts its own offload threads with `std::thread::spawn`,
+/// such as the scan stage's sourcemap drainer.
+///
+/// False on every wasm artifact, where that work runs inline. Threadless
+/// `wasm32-wasip1` cannot spawn a thread at all. `wasm32-wasip1-threads` can,
+/// but each spawn takes a Worker from the loader's pool or starts one more,
+/// and the gain of a drainer there is not measured, so that build runs inline
+/// too. A property of the target, never of the selected scheduler flavor.
+#[inline]
+pub const fn can_spawn_os_threads() -> bool {
+  cfg!(not(target_family = "wasm"))
 }

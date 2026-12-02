@@ -1,4 +1,293 @@
 
+## [1.3.4] - 2026-11-26
+
+### 🚀 Features
+
+- add builtin `injectPlugin` with `include`/`exclude` (#11290) by @onmax
+- magic-string: support explicit sourcemap locations (#11884) by @IWANABETHATGUY
+- introduce `declaredModuleSize` to allow plugins to declare a module's real size (#11844) by @hyfdev
+- binding: add dropInner() to 12 binding classes and extract release_arc helper (#11855) by @Brooooooklyn
+- inline-common-chunks: add `maxDuplicatedSize` to keep widely copied chunks as files (#11845) by @mattlewis92
+- cli: report when a watch round finishes (#11820) by @hyfdev
+- rolldown_plugin_vite_build_import_analysis: avoid stripping import attributes when `experimental.importAttributes` is enabled (#11802) by @sapphi-red
+- import-attributes: warn when a non-ESM output drops the import attributes of an external (#11797) by @shulaoda
+- warn when the `watch` option is passed to `build()` (#11781) by @shulaoda
+
+### 🐛 Bug Fixes
+
+- keep_names: restore hoisted function names before the chunk's modules run (#11962) by @hyfdev
+- external: don't drop `_/` from relative external imports (#11968) by @hyfdev
+- external: don't panic on empty output filename with relative externals (#11963) by @hyfdev
+- use the same path as direct imports for externals re-exported with `export *` (#11964) by @hyfdev
+- sourcemap: don't panic on empty output filename (#11966) by @hyfdev
+- sourcemap: treat empty `sourcemapFileNames` as unset (#11967) by @hyfdev
+- rename clashing names in execution order with `chunkModulesOrder: 'module-id'` (#11943) by @hyfdev
+- code-splitting: stop counting JSON modules as 0 bytes (#11939) by @hyfdev
+- fetch changed modules from their creating resolution in incremental rebuilds (#11837) by @h-a-n-a
+- code-splitting: keep import order through entry re-exports (#11906) by @hyfdev
+- cjs: keep CommonJS named exports in `export *` of a dynamically imported module (#11835) by @hyfdev
+- plugin: remove internal keys from plugin and code splitting group contexts (#11914) by @hyfdev
+- remove the leftover `watch.notify` from the option validator (#11918) by @shulaoda
+- return the group chunk file from `getFileName()` for a merged emitted entry (#11858) by @IWANABETHATGUY
+- dev: let `this.load` of an unchanged module finish during a rebuild (#11911) by @hyfdev
+- code-splitting: avoid an extra shared chunk when an entry only re-exports another entry (#11847) by @hyfdev
+- treeshake: remove unused objects containing identity function calls (#11852) by @hyfdev
+- cjs: avoid `ReferenceError` when re-exporting from an external `export *` in another chunk (#11848) by @hyfdev
+- binding: remove stale WASI workaround in to_binding_error (#11890) by @Brooooooklyn
+- inline-const: respect `inlineConst` options for default exports (#11851) by @hyfdev
+- magic-string: keep trailing lines in decoded maps (#11882) by @IWANABETHATGUY
+- magic-string: preserve column mappings through trim (#11881) by @IWANABETHATGUY
+- magic-string: map each line of multiline replacements (#11880) by @IWANABETHATGUY
+- follow Rollup for module meta and moduleSideEffects set by plugins (#11792) by @h-a-n-a
+- code-splitting: import the bindings a CommonJS entry re-exports from an ES module (#11839) by @hyfdev
+- cjs: stop overwriting `module.exports` of a CommonJS entry that re-exports an ES module (#11846) by @hyfdev
+- sourcemap: accept undefined source entries from plugins (#11850) by @fengmk2
+- code-splitting: unblock top-level awaited dynamic imports in manual groups (#11819) by @hyfdev
+- runtime: resolve `require()` from the calling chunk in Node ESM output (#11834) by @hyfdev
+- plugin: throw instead of panicking when a saved transform context calls `getCombinedSourcemap` (#11838) by @hyfdev
+- code-splitting: only code-less entries keep side-effect-free static import edges (#11199) by @mattlewis92
+- make `getCombinedSourcemap` work with `experimental.nativeMagicString` (#11107) by @IWANABETHATGUY
+- plugin: avoid hangs when resolveId awaits this.load() (#11824) by @shulaoda
+- keep template chunk names from overwriting explicit file names (#11831) by @hyfdev
+- code-splitting: skip redundant re-export chunks (#11817) by @hyfdev
+- preserve build errors when `buildEnd` fails (#11828) by @sapphi-red
+- preserve top-level using with topLevelVar (#11804) by @akshathayadav378-boop
+- treeshake: keep array destructuring that calls an unknown iterator (#11812) by @IWANABETHATGUY
+- preserve `export` names starting with `*` in ModuleInfo.exports (#11825) by @sapphi-red
+- treeshake: keep calls to functions that direct `eval` can replace (#11811) by @IWANABETHATGUY
+- keep each source's content in a multi-source transform sourcemap (#11246) by @IWANABETHATGUY
+- treeshake: keep calls to empty functions with a rest parameter default (#11810) by @IWANABETHATGUY
+- plugin: allow this.load() while resolving entries (#11816) by @hyfdev
+- cli: avoid a WASI hang when watch mode exits normally (#11815) by @shulaoda
+- report effective moduleSideEffects in getModuleInfo and this.resolve (#11422) by @cestercian
+- code-splitting: avoid an import cycle through an entry's re-exports (#11803) by @hyfdev
+- treeshake: apply @__NO_SIDE_EFFECTS__ to functions exported after declaration (#11222) by @araishi
+- code-splitting: keep unused entry re-exports from loading lazy chunks (#11753) by @hyfdev
+- code-splitting: keep re-exported bindings out of dynamic import namespaces (#11799) by @hyfdev
+- perf-kit: Node mode times out under the inspector with `--ready exit` or an anchored `stdout:` pattern (#11416) by @IWANABETHATGUY
+- treeshaking: drop dead dynamic imports that form a cycle (#11768) by @hyfdev
+- binding: release the WASI runtime when a callable builtin plugin hook rejects (#11786) by @shulaoda
+- perf-kit: print real imports in the why chain (#11500) by @IWANABETHATGUY
+- chunk: name emitted chunks before shared chunks (#11790) by @hyfdev
+- cjs: forward exports from duplicate CommonJS entries (#11756) by @hyfdev
+- code-splitting: keep chained emitted entries from becoming empty facades (#11090) by @Huzaifa-Asif
+
+### 💼 Other
+
+- wasi: bundle self-contained WASI loaders, staging script, and reactor checks (#11843) by @Brooooooklyn
+
+### 🚜 Refactor
+
+- scan: remove an unreachable branch when collecting dynamic import entries (#11919) by @shulaoda
+- cli: replace the unreachable prototype pollution guard with a test (#11925) by @shulaoda
+- remove the unused `DeterminedSideEffects::to_module_side_effects` (#11926) by @shulaoda
+- remove more unused types, functions and re-exports (#11922) by @shulaoda
+- link_stage: handle required modules only in the pre-pass (#11920) by @shulaoda
+- cli: remove the leftover `inject` from the CLI options type (#11924) by @shulaoda
+- rolldown_plugin_vite_build_import_analysis: remove the unused `optimizeModulePreloadRelativePaths` option (#11923) by @shulaoda
+- remove experimental `freeExternalMemory` (#11886) by @shulaoda
+- rust: drop direct tokio dependencies from core library crates (#11841) by @Brooooooklyn
+- rolldown_plugin: move `normalize_transform_sourcemap` to utils (#11247) by @IWANABETHATGUY
+- remove the unused `plugins_are_slow` method (#11800) by @shulaoda
+- remove parallel plugin support (#11789) by @h-a-n-a
+- remove the unused `is_css` sourcemap flag (#11782) by @shulaoda
+
+### 📚 Documentation
+
+- rename javascript to JavaScript (#11958) by @mdong1909
+- say that resolveId fails the build when the same id is external and not external (#11910) by @h-a-n-a
+- explain which resolution sets meta and moduleSideEffects in resolveId (#11907) by @h-a-n-a
+- resolve the import in the `moduleSideEffects` plugin example (#11860) by @hyfdev
+- clarify side-effect-free module behavior (#11856) by @IWANABETHATGUY
+- clarify the behavior when `buildEnd` / `renderError` itself errors (#11829) by @sapphi-red
+- add docs for `code` / `plugin` / `pluginCode` of `RolldownLog` (#11827) by @sapphi-red
+- explain that a module in an entry chunk runs after the common chunks it imports (#11822) by @hyfdev
+- magic-string: document `generateDecodedMap` and the segments of `hires: false` maps (#11791) by @IWANABETHATGUY
+
+### ⚡ Performance
+
+- binding: return memory to the OS once rolldown is idle (#11655) by @shulaoda
+- scan: reserve symbol capacity for each module's facade symbols (#11854) by @magurotuna
+- runtime: stop using bound functions as `__copyProps` getters (#11826) by @magurotuna
+- replace `IndexVec<ModuleIdx, bool>` with `IndexBitSet` (#11805) by @IWANABETHATGUY
+- rolldown_plugin_vite_manifest: look up chunk names by file name once per build (#11697) by @Boshen
+- drop module sourcemaps after the chunk is joined (#11773) by @shulaoda
+
+### 🧪 Testing
+
+- magic-string: re-enable two passing compatibility tests (#11879) by @IWANABETHATGUY
+- node: add standalone runtime/proxy/retained-context tests and vitest binding staging (#11842) by @Brooooooklyn
+- cli: stop watch CLI tests from hanging on Windows (#11821) by @shulaoda
+
+### ⚙️ Miscellaneous Tasks
+
+- delete cancelled pkg.pr.new runs on main and debounce for 15 mins (#11928) by @shulaoda
+- remove the unused `serde` features of rolldown, rolldown_plugin and rolldown_common (#11927) by @shulaoda
+- deps: update vite-plus to v1.8.0 in the workspace and CI (#11896) by @camc314
+- deps: update rollup submodule for tests to v4.68.8 (#11901) by @rolldown-guard[bot]
+- deps: update test262 submodule for tests (#11902) by @rolldown-guard[bot]
+- remove the graphite merge-when-ready label check (#11904) by @shulaoda
+- deps: pin walkdir to 2.5.0 (#11897) by @hyfdev
+- deps: remove remove-unused-vars (#11895) by @camc314
+- deps: update rust crate testing_macros to v3 (#11876) by @renovate[bot]
+- deps: update rust crates (#11873) by @renovate[bot]
+- deps: update npm packages (#11872) by @renovate[bot]
+- deps: upgrade oxc to 0.160.0 (#11885) by @camc314
+- deps: update github actions (#11874) by @renovate[bot]
+- rust: standalone runtime prep (devtools sync writer, TestDir, 1ms debounce, Wasm sourcemap inline, parking_lot_core patch) (#11840) by @Brooooooklyn
+- run setup steps one by one on Windows (#11849) by @shulaoda
+
+### ◀️ Revert
+
+- "feat(binding): add dropInner() to 12 binding classes and extract release_arc helper (#11855)" (#11898) by @shulaoda
+- "fix(code-splitting): keep chained emitted entries from becoming empty facades (#11090)" (#11891) by @hyfdev
+
+### ❤️ New Contributors
+
+* @fengmk2 made their first contribution in [#11850](https://github.com/rolldown/rolldown/pull/11850)
+* @akshathayadav378-boop made their first contribution in [#11804](https://github.com/rolldown/rolldown/pull/11804)
+* @araishi made their first contribution in [#11222](https://github.com/rolldown/rolldown/pull/11222)
+* @Huzaifa-Asif made their first contribution in [#11090](https://github.com/rolldown/rolldown/pull/11090)
+
+
+## [1.3.3] - 2026-11-18
+
+### 🚀 Features
+
+- rolldown_plugin_chunk_import_map: add `include` option (#11750) by @shulaoda
+- show plugin timings as a table (#11726) by @shulaoda
+- inline-common-chunks: inline chunks that `import()` also loads (#11656) by @hyfdev
+
+### 🐛 Bug Fixes
+
+- binding: don't crash WASI calls made after `close()` (#11783) by @hyfdev
+- reset plugin module options when modules are fetched again (#11456) by @Vladimir-Pirotskiy
+- prevent UMD dependencies from using host AMD loaders (#10648) by @rohit-jsfreaky
+- binding: count builds that overlap in the plugin timings report (#11775) by @IWANABETHATGUY
+- new-url: decode percent-encoded paths in `new URL()` (#11419) by @theRizwan
+- new-url: emit the asset when a plugin loads a `new URL()` target as code (#11418) by @theRizwan
+- hmr: don't treat modules in unloaded chunks as already run (#11772) by @hyfdev
+- binding: keep only the latest build's handle in `BindingBundler` (#11769) by @shulaoda
+- plugin: propagate onLog hook errors to fail the build (#9907) by @jaehafe
+- rolldown_plugin_vite_resolve: clear the resolver cache on update watch events (#11666) by @lazerg
+- print the `url` of plugin errors and warnings (#11744) by @lazerg
+- dev: recover from a rebuild that fails in `buildEnd` (#11713) by @hyfdev
+- inline-const: do not inline an exported `var` read early through an import cycle (#11751) by @hyfdev
+- cjs: keep a CommonJS entry's `module.exports` in CJS output (#11752) by @hyfdev
+- keep internal chunk exports out of dynamic import namespaces (#11737) by @IWANABETHATGUY
+- deconflict: keep block function and class names when a catch/var binding is renamed (#11743) by @hyfdev
+- keep data URL modules in execution order with `chunkModulesOrder: 'module-id'` (#11735) by @shulaoda
+- stop special-casing module ids that start with `rolldown:` (#11731) by @shulaoda
+- inline-const: do not inline a `var` read early inside a function (#11673) by @hyfdev
+- tla: ignore top-level await in tree-shaken statements (#11724) by @hyfdev
+- cli: correct the help text of `--polyfillRequire`, `--makeAbsoluteExternalsRelative` and `--format` (#11725) by @shulaoda
+- code-splitting: keep the source order of external imports (#11687) by @danielroe
+- preserve-modules: create chunks in execution order (#11705) by @hyfdev
+- join the option path in a validation warning with dots (#11723) by @shulaoda
+- rolldown_plugin_vite_reporter: cut the progress line at a character boundary (#11721) by @shulaoda
+- dev: keep preserved-JSX handling when a rebuild adds the first JSX module (#11707) by @hyfdev
+- plugin: reject `this.load()` in `buildStart` (#11720) by @hyfdev
+- keep dynamic entry as the facade of its `codeSplitting` group chunk (#11507) by @danielroe
+- order entry chunks by their first-executed module (#11506) by @danielroe
+- reject an unknown `output.esModule` string (#11719) by @shulaoda
+- jsx: error instead of panicking when a preserved JSX tag imports a non-identifier name (#11706) by @hyfdev
+- optimization: recover inline-const for exports whose writers are tree-shaken (#9992) by @linyiru
+- perf-kit: read `index.html` as the browser does when detecting the entry (#11668) by @IWANABETHATGUY
+- sourcemap: resolve relative sources of plugin maps against the module (#11691) by @BoussonKarel
+- keep_names: don't emit class static blocks for targets without them (#11497) by @thelastbackspace
+- inline-common-chunks: avoid an entry facade when a lazy chunk loads one of its modules (#11689) by @hyfdev
+- inline-const: do not inline a constant used as a JSX element name (#11678) by @shulaoda
+- reject a `moduleSideEffects` rule without `test` and `external` (#11684) by @shulaoda
+- code-splitting: retry `avoidRedundantChunkLoads` moves that an unmoved atom blocked (#11659) by @Tom4ikss
+- json: preserve lone UTF-16 surrogates (#11677) by @shuvroroy
+- initialize an entry's re-exported modules in source order (#11548) by @Aschenbath
+- support function replacers in `MagicString.replace`/`replaceAll` (#11624) by @btea
+- inline-const: treat `pass: 0` as disabled (#11663) by @shulaoda
+- release the old name when a deduplicated asset re-picks a shorter one (#11664) by @olivier-thatch
+- honor `output.exports` for non-entry modules under `preserveModules` (#11218) by @Marve10s
+- do not treat `require` passed as a call argument as a `require()` call (#11660) by @shulaoda
+- include sourcemap comments in chunk hashes (#11547) by @shuvroroy
+- deps: update rustix to 1.1.6 to fix musl builds on ppc64le and s390x (#11665) by @WhyNotHugo
+- allow plugins to be garbage collected after `bundle.close()` (#11467) by @IWANABETHATGUY
+
+### 🚜 Refactor
+
+- remove `BindingHookJsLoadOutput` and use `BindingHookLoadOutput` (#11746) by @sapphi-red
+- dev: enable `skipCommonRuntimeInjection` by default and remove the option (#11776) by @sapphi-red
+- simplify `BindingSourcemap` with `#napi(transparent)` (#11745) by @sapphi-red
+- remove unused and constant parameters (#11758) by @shulaoda
+- remove the unused `block_on_spawn_all` and the `async-scoped` dependency (#11754) by @shulaoda
+- remove fields that are never read (#11757) by @shulaoda
+- use the public sourcemap lookup cursor (#11580) by @Dunqing
+- remove unused types, methods and trait impls (#11742) by @shulaoda
+- make `InstantiatedChunk` Ecma-only and drop the `Generator` trait (#11730) by @shulaoda
+- remove the unused `InstantiationKind::None` variant (#11728) by @shulaoda
+
+### 📚 Documentation
+
+- linking: remove the stale `Module::CssModule` mention (#11729) by @shulaoda
+- magic-string: recommend `'boundary'` over `hires: true` (#11652) by @IWANABETHATGUY
+- readme: remove the DeepWiki badge (#11722) by @hyfdev
+
+### ⚡ Performance
+
+- sourcemap: avoid a source map copy when plugins return maps (#11764) by @anonrig
+- keep `g`/`d` regex flags on the fast matcher (#11762) by @anonrig
+- minify: minify each chunk as soon as its renderChunk hooks return (#11703) by @Boshen
+- free each module's AST as soon as it is printed (#11733) by @Boshen
+- code-splitting: compute already-loaded atoms without per-importer clones (#11700) by @Boshen
+- bitset: visit only set bits in `index_of_one` and vectorize `union` (#11699) by @Boshen
+- manual-code-splitting: skip modules already in the group (#11698) by @Boshen
+- binding: compress embedded oxc runtime helpers (#10751) by @Boshen
+- avoid per-chunk hash sets when hashing transitive chunk dependencies (#11681) by @Boshen
+- collect cross-chunk declared symbols without a shared AppendOnlyVec (#11682) by @Boshen
+- shrink sourcemap JSON buffers before retaining them as assets (#11407) by @h-a-n-a
+- read output chunk and asset metadata lazily in output hooks (#11683) by @Boshen
+- plugin: avoid promises for synchronous hooks (#11674) by @Boshen
+- skip sourcemap generation in `RenderedModule::code()` (#11654) by @camc314
+
+### 🧪 Testing
+
+- dev: run the in-flight `ensureLatestBuildOutput` close test with the WASI binding (#11785) by @shulaoda
+- json: ensure transform generates empty sourcemap (#11747) by @sapphi-red
+- render-chunk: stop pinning the renderChunk call order (#11759) by @hyfdev
+- render-chunk: check only the guaranteed renderChunk call order (#11755) by @hyfdev
+- sourcemap: build the expected source path from separate segments (#11749) by @hyfdev
+- fix the flaky normalized options memory check on WASI (#11738) by @hyfdev
+
+### ⚙️ Miscellaneous Tasks
+
+- deps: update rust crate oxc_index to v5.0.1 (#11761) by @renovate[bot]
+- deps: update dependency vite-plus to v1.7.0 (#11748) by @renovate[bot]
+- deps: update rollup submodule for tests to v4.68.4 (#11740) by @rolldown-guard[bot]
+- deps: update test262 submodule for tests (#11741) by @rolldown-guard[bot]
+- deps: upgrade oxc to 0.159.0 (#11736) by @camc314
+- wasi: remove the Node Test retry (#11732) by @shulaoda
+- bump .node-version to 24.22.3 (#11717) by @shulaoda
+- deps: update dependency ws to v8.23.0 (#11718) by @renovate[bot]
+- deps: update rust crates (#11715) by @renovate[bot]
+- deps: update npm packages (#11714) by @renovate[bot]
+- deps: update github actions (#11716) by @renovate[bot]
+- exclude compressed oxc runtime helpers from EOL normalization (#11704) by @hyfdev
+- deps: update dependency rolldown-plugin-dts to v0.30.2 (#11711) by @renovate[bot]
+- deps: update crate-ci/typos action to v1.52.2 (#11701) by @renovate[bot]
+- deps: update dependency rolldown-plugin-dts to v0.30.1 (#11686) by @renovate[bot]
+- deps: update rust to v1.100.0 (#11685) by @Boshen
+- deps: update crate-ci/typos action to v1.52.1 (#11679) by @renovate[bot]
+
+### ❤️ New Contributors
+
+* @Vladimir-Pirotskiy made their first contribution in [#11456](https://github.com/rolldown/rolldown/pull/11456)
+* @rohit-jsfreaky made their first contribution in [#10648](https://github.com/rolldown/rolldown/pull/10648)
+* @BoussonKarel made their first contribution in [#11691](https://github.com/rolldown/rolldown/pull/11691)
+* @thelastbackspace made their first contribution in [#11497](https://github.com/rolldown/rolldown/pull/11497)
+* @Tom4ikss made their first contribution in [#11659](https://github.com/rolldown/rolldown/pull/11659)
+* @Aschenbath made their first contribution in [#11548](https://github.com/rolldown/rolldown/pull/11548)
+* @olivier-thatch made their first contribution in [#11664](https://github.com/rolldown/rolldown/pull/11664)
+* @Marve10s made their first contribution in [#11218](https://github.com/rolldown/rolldown/pull/11218)
+* @WhyNotHugo made their first contribution in [#11665](https://github.com/rolldown/rolldown/pull/11665)
+
+
 ## [1.3.2] - 2026-11-11
 
 ### 🚀 Features

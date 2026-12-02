@@ -9,7 +9,7 @@ use rolldown_common::{BundleMode, ScanMode};
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
 #[cfg(feature = "experimental")]
-use std::mem;
+use std::{mem, sync::atomic::Ordering};
 
 #[cfg(feature = "experimental")]
 impl Bundler {
@@ -40,27 +40,44 @@ impl Bundler {
     bundle_mode: BundleMode,
     with_fn: impl AsyncFnOnce(&mut Bundle) -> BuildResult<T>,
   ) -> BuildResult<T> {
-    self.with_cached_bundle(bundle_mode, with_fn).await
+    let (result, close_hooks_completed) = self
+      .with_cached_bundle(bundle_mode, async |bundle| {
+        Ok((with_fn(bundle).await, bundle.close_hooks_completed))
+      })
+      .await?;
+    let handle = self.last_bundle_handle.as_ref().expect("bundle was created");
+    handle.closed.fetch_or(close_hooks_completed, Ordering::SeqCst);
+    result
   }
 
   pub async fn incremental_write(
     &mut self,
     scan_mode: ScanMode<ArcStr>,
   ) -> BuildResult<BundleOutput> {
-    self.incremental_bundle(true, scan_mode).await
+    self.incremental_bundle(true, scan_mode, crate::ScanWarningsMode::Keep).await
   }
 
   pub async fn incremental_generate(
     &mut self,
     scan_mode: ScanMode<ArcStr>,
   ) -> BuildResult<BundleOutput> {
-    self.incremental_bundle(false, scan_mode).await
+    self.incremental_bundle(false, scan_mode, crate::ScanWarningsMode::Keep).await
+  }
+
+  pub async fn incremental_bundle_with_scan_warnings_mode(
+    &mut self,
+    is_write: bool,
+    scan_mode: ScanMode<ArcStr>,
+    scan_warnings_mode: crate::ScanWarningsMode,
+  ) -> BuildResult<BundleOutput> {
+    self.incremental_bundle(is_write, scan_mode, scan_warnings_mode).await
   }
 
   async fn incremental_bundle(
     &mut self,
     is_write: bool,
     scan_mode: ScanMode<ArcStr>,
+    scan_warnings_mode: crate::ScanWarningsMode,
   ) -> BuildResult<BundleOutput> {
     // No snapshot, no graph to build on: scan fully. Deciding before the
     // `BundleMode` choice applies the `IncrementalFullBuild` reset rules to
@@ -73,7 +90,8 @@ impl Bundler {
     };
     let output = self
       .with_cached_bundle(bundle_mode, async |bundle| {
-        let middle_output = bundle.scan_modules(scan_mode).await?;
+        let middle_output =
+          bundle.scan_modules_with_warnings_mode(scan_mode, scan_warnings_mode).await?;
         if is_write {
           bundle.bundle_write(middle_output).await
         } else {

@@ -50,6 +50,7 @@ struct ModuleGroupId {
 
 /// Lightweight representation used during entries_aware subgroup merge.
 /// Contains only the fields needed for bitset-based merge operations.
+#[derive(Clone)]
 struct EntriesAwareSubgroup {
   bits: BitSet,
   modules: FxHashSet<ModuleIdx>,
@@ -191,7 +192,10 @@ impl ManualSplitter<'_> {
     // resolves the overlap later, in `emit_chunk_from_group`. If this loop dropped matched
     // modules, a module would go to the first group in the list, not to the group with the
     // highest priority.
-    let ctx = ChunkingContext::new(Arc::clone(&self.plugin_driver.module_infos));
+    let ctx = ChunkingContext::new(
+      Arc::clone(&self.plugin_driver.module_infos),
+      Arc::clone(&self.plugin_driver.module_side_effects_overrides),
+    );
 
     for (match_group_index, match_group) in self.match_groups.iter().copied().enumerate() {
       let matched = match &match_group.test {
@@ -280,7 +284,6 @@ impl ManualSplitter<'_> {
           &self.link_output.metas,
           &self.link_output.module_table,
           self.module_to_assigned,
-          &mut FxHashSet::default(),
           include_dependencies_recursively,
         );
       }
@@ -349,6 +352,14 @@ impl ManualSplitter<'_> {
 
       // Optionally merge small subgroups
       if merge_threshold > 0.0 && subgroups.len() > 1 {
+        // Merging non-adjacent levels of the entry-set graph can make an entry load one of
+        // its own importers. Preserve the original entry sets if this creates a cycle through
+        // deferred initialization. See internal-docs/manual-code-splitting/implementation.md.
+        let original = (self.options.experimental.is_import_defer_enabled()
+          && subgroups.values().any(|g| {
+            g.modules.iter().any(|&idx| self.link_output.metas[idx].wrapped_by_import_defer)
+          }))
+        .then(|| subgroups.clone());
         let keys: Vec<u32> = subgroups.keys().copied().collect();
         merge_entries_aware_subgroups(
           &mut subgroups,
@@ -356,6 +367,11 @@ impl ManualSplitter<'_> {
           merge_threshold,
           &self.link_output.module_table,
         );
+        if let Some(original) = original
+          && self.subgroups_form_cycle(&subgroups)
+        {
+          subgroups = original;
+        }
       }
 
       // Convert each subgroup into a ModuleGroup and push into the IndexVec
@@ -373,6 +389,24 @@ impl ManualSplitter<'_> {
         });
       }
     }
+  }
+
+  fn subgroups_form_cycle(&self, subgroups: &FxHashMap<u32, EntriesAwareSubgroup>) -> bool {
+    let owners: FxHashMap<_, _> = subgroups
+      .iter()
+      .flat_map(|(&key, group)| group.modules.iter().map(move |&module| (module, key)))
+      .collect();
+    let mut graph = petgraph::graphmap::DiGraphMap::<u32, ()>::new();
+    for (&module, &key) in &owners {
+      for dep in &self.link_output.metas[module].load_dependencies {
+        if let Some(&other) = owners.get(dep)
+          && other != key
+        {
+          graph.add_edge(key, other, ());
+        }
+      }
+    }
+    petgraph::algo::toposort(&graph, None).is_err()
   }
 
   fn into_priority_sorted_groups(
@@ -890,21 +924,20 @@ fn derive_entries_aware_chunk_name(
   }
 }
 
-/// `visited` guards one walk against cycles and repeated paths, and nothing more. A set shared
-/// across matched modules gave no measured gain. It would also have to belong to one
-/// `ModuleGroup`, because a dynamic `name` splits one match group across several groups.
+/// A module already in `module_group` is skipped with its dependencies. Whether a module joins
+/// is decided only by the module itself, and a group's `recursively` never changes, so when it
+/// joined, its dependencies were walked by that same rule and need no second walk. This also
+/// ends cycles, because a module joins before its dependencies are walked. It replaces a fresh
+/// `visited` set per matched module, which re-walked every shared dependency for each one.
 fn add_module_and_dependencies_to_group_recursively(
   module_group: &mut ModuleGroup,
   module_idx: ModuleIdx,
   module_metas: &LinkingMetadataVec,
   module_table: &ModuleTable,
   module_to_assigned: &IndexBitSet<ModuleIdx>,
-  visited: &mut FxHashSet<ModuleIdx>,
   recursively: bool,
 ) {
-  let is_visited = !visited.insert(module_idx);
-
-  if is_visited {
+  if module_group.modules.contains(&module_idx) {
     return;
   }
 
@@ -929,7 +962,6 @@ fn add_module_and_dependencies_to_group_recursively(
         module_metas,
         module_table,
         module_to_assigned,
-        visited,
         recursively,
       );
     }

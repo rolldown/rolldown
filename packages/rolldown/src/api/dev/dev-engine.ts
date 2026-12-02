@@ -9,6 +9,7 @@ import {
   type BindingResult,
   shutdownAsyncRuntime,
   startAsyncRuntime,
+  trackOutputExternalMemory,
 } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
@@ -71,7 +72,7 @@ export class DevEngine {
     devOptions: DevOptions = {},
   ): Promise<DevEngine> {
     inputOptions = await PluginDriver.callOptionsHook(inputOptions);
-    const options = await createBundlerOptions(inputOptions, outputOptions, false);
+    const bundlerOptions = await createBundlerOptions(inputOptions, outputOptions, false);
 
     const userOnHmrUpdates = devOptions.onHmrUpdates;
     const bindingOnHmrUpdates: BindingDevOptions['onHmrUpdates'] = userOnHmrUpdates
@@ -97,6 +98,7 @@ export class DevEngine {
             userOnOutput(result);
             return;
           }
+          trackOutputExternalMemory(result.chunks, result.assets);
           userOnOutput(transformToRollupOutput(result));
         }
       : undefined;
@@ -105,6 +107,7 @@ export class DevEngine {
     const bindingOnAdditionalAssets: BindingDevOptions['onAdditionalAssets'] =
       userOnAdditionalAssets
         ? function (output) {
+            trackOutputExternalMemory(output.chunks, output.assets);
             userOnAdditionalAssets(transformToRollupOutput(output));
           }
         : undefined;
@@ -128,7 +131,7 @@ export class DevEngine {
       hotUpdate: devOptions.hotUpdate,
     };
 
-    const inner = new BindingDevEngine(options.bundlerOptions, bindingDevOptions);
+    const inner = new BindingDevEngine(bundlerOptions, bindingDevOptions);
 
     startAsyncRuntime();
 

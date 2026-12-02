@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { rolldown } from 'rolldown';
 import { oxcRuntimePlugin } from 'rolldown/experimental';
 import { expect, test } from 'vitest';
 
@@ -57,3 +58,46 @@ test('has order', async () => {
   expect(plugin.resolveId.order).toBe('pre');
   expect(plugin.load.order).toBe('pre');
 });
+
+test.each(['import', 'require'] as const)(
+  'bundled decorator access rejects non-object receivers with %s',
+  async (kind) => {
+    const helperImports = ['decorateElement', 'decoratorStart'].map((name) => {
+      const specifier = `'@oxc-project/runtime/helpers/${name}.js'`;
+      return kind === 'import'
+        ? `import ${name} from ${specifier};`
+        : `const ${name} = require(${specifier});`;
+    });
+    const entry = `
+      ${helperImports.join(' ')}
+      export let access;
+      const decorator = (_, context) => { access = context.access; };
+      decorateElement(decoratorStart(undefined), 5, 'x', [[undefined, decorator]], class {});
+    `;
+    const bundle = await rolldown({
+      input: 'entry',
+      plugins: [
+        {
+          name: 'entry',
+          resolveId: (id) => (id === 'entry' ? id : undefined),
+          load: (id) => (id === 'entry' ? entry : undefined),
+        },
+        oxcRuntimePlugin(),
+      ],
+    });
+    try {
+      const {
+        output: [chunk],
+      } = await bundle.generate({ format: 'esm' });
+      const { access } = await import(`data:text/javascript,${encodeURIComponent(chunk.code)}`);
+      expect(() => access.get(1)).toThrow(TypeError);
+      expect(() => access.set(1, 2)).toThrow(TypeError);
+      const receiver = { x: 3 };
+      expect(access.get(receiver)).toBe(3);
+      access.set(receiver, 4);
+      expect(receiver.x).toBe(4);
+    } finally {
+      await bundle.close();
+    }
+  },
+);

@@ -4,7 +4,7 @@ use oxc::{
   ast::{
     ast::{
       ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetRest,
-      BindingPattern, Expression, ObjectPropertyKind, PropertyKind,
+      BindingPattern, Expression, ObjectPropertyKind,
     },
     builder::GetAstBuilder,
   },
@@ -118,12 +118,9 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
         obj_pat.properties.take_in(&builder.allocator()).into_iter().for_each(|binding_prop| {
           properties.push(ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             binding_prop.key,
             binding_prop.value.into_expression(builder),
-            false,
             binding_prop.shorthand,
-            binding_prop.computed,
             builder,
           ));
         });

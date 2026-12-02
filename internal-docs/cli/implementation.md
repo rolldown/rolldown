@@ -62,7 +62,7 @@ interface NormalizedCliOptions {
   watch: boolean;
   environment?: string | string[];
   configLoader?: ConfigLoader;
-  silent?: boolean;
+  silent: boolean;
 }
 
 // Plus rawArgs: Record<string, any> — all parsed args including unknown ones
@@ -184,6 +184,19 @@ After cac's `setDotProp`, parsed options already have nested structure. The obje
 
 `utils/bindingify-output-options.ts` prints its warnings with the CLI logger, so the JS API and the CLI show them in the same format. consola is costly to load (it bundles `string-width`, which creates an `Intl.Segmenter` at load time), so that file imports `cli/logger.ts` with `await import()`, only when a warning can be printed. Keep `cli/logger.ts` out of the static imports of the JS API entries (`index.ts`, `experimental-index.ts`).
 
+### `--silent`
+
+Like Rollup's `--silent` ([#7222]): no warnings, logs or build summaries. Errors are still printed, and so is a bundle written to stdout.
+
+- **Logs of a build.** `withoutLogPrinting()` in `cli/commands/bundle.ts` replaces the input options' `onLog` with `getOnLog(options, logLevel, noop)` and drops `onwarn`. The `noop` is the `printLog` at the end of the `getOnLog` chain, so plugins' `onLog` hooks and the config's `onLog` / `onwarn` (and their default handlers) still run, and an `onLog` that turns a log into an error still fails the build. Rollup's CLI builds its options the same way: `mergeOptions` passes the CLI's own `printLog` to `getOnLog` and sets `onwarn: undefined`. `--logLevel silent` is different: it drops logs before any handler sees them.
+- **CLI output.** The build summary in `bundleInner`, and in watch mode the screen clearing, `Found … changed`, `Rebuilt …` and `waiting for changes...`. `ERROR` events are still printed.
+- **Before the build.** The warnings about unknown CLI options and the deprecated `key=value` syntax (`cli/arguments/index.ts`), and the logs of bundling a TypeScript config (`loadConfigForCli` in `utils/load-config.ts`). The public `loadConfig` calls `loadConfigForCli`, so its signature does not change.
+
+Not covered:
+
+- A few option warnings of the JS API are printed with `console.warn` or the CLI logger instead of going through `onLog`: `validateOption()` in `utils/validator.ts`, the output option warnings in `utils/bindingify-output-options.ts` and the `experimental.strictExecutionOrder` deprecation in `utils/create-bundler-option.ts`. Neither `--silent` nor `logLevel: 'silent'` hides them. Routing them through `onLog` also changes what JS API users see (see the section above), so it is left to a separate change.
+- The warning about an unsupported Node.js version is printed by `cli/index.ts` before the arguments are parsed.
+
 ## Edge Cases
 
 ### `--sourcemap` Dual Behavior
@@ -232,10 +245,12 @@ Tests are in `packages/rolldown/tests/cli/cli-e2e.test.ts`. Run with `cd package
 | 19  | Unknown option warns      | `rolldown index.ts --someRandomFlag -d dist`                                    |
 | 20  | Watch mode                | `rolldown index.ts -d dist -w -s`                                               |
 | 21  | camelCase input ([#8410]) | `rolldown index.ts --moduleTypes .png=dataurl -d dist`                          |
+| 22  | `--silent` ([#7222])      | `rolldown -c rolldown.config.mjs --silent`, also with `-w`                      |
 
 [#8410]: https://github.com/rolldown/rolldown/issues/8410
 [#3248]: https://github.com/rolldown/rolldown/issues/3248
 [#8523]: https://github.com/rolldown/rolldown/issues/8523
+[#7222]: https://github.com/rolldown/rolldown/issues/7222
 
 ## Related
 

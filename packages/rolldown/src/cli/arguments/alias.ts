@@ -97,7 +97,4 @@ export const alias: Partial<Record<keyof CliOptions, OptionConfig>> = {
   moduleTypes: {
     hint: 'types',
   },
-  silent: {
-    description: 'Suppress the final report output when bundling is finished',
-  },
 };

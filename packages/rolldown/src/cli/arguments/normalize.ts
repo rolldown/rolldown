@@ -28,7 +28,7 @@ export interface NormalizedCliOptions {
   watch: boolean;
   environment?: string | string[];
   configLoader?: ConfigLoader;
-  silent?: boolean;
+  silent: boolean;
 }
 
 export function normalizeCliOptions(

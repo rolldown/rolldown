@@ -167,13 +167,6 @@ describe('cli options for bundling', () => {
     expect(cleanStdout(status.stdout)).toMatchSnapshot();
   });
 
-  it('should suppress final report with --silent', async () => {
-    const cwd = cliFixturesDir('cli-option-boolean');
-    const status = await $({ cwd })`rolldown index.ts --minify -d dist --silent`;
-    expect(status.exitCode).toBe(0);
-    expect(status.stdout).toBe('');
-  });
-
   it('should handle single boolean short options', async () => {
     const cwd = cliFixturesDir('cli-option-short-boolean');
     const status = await $({ cwd })`rolldown index.ts -m -d dist`;
@@ -606,6 +599,120 @@ describe('diagnostics', () => {
     } catch (error: any) {
       expect(error.stdout).toContain('[UNRESOLVED_IMPORT]');
       expect(error.stdout).not.toContain('\x1b[');
+    }
+  });
+});
+
+describe('--silent', () => {
+  const cwd = cliFixturesDir('cli-silent');
+
+  function lines(output: string) {
+    return stripAnsi(output).split(/\r?\n/).filter(Boolean);
+  }
+
+  it('prints neither warnings nor the build summary', async () => {
+    const loud = await execa('rolldown', ['index.js', '-d', 'dist'], { cwd });
+    expect(loud.stderr).toContain('[EVAL]');
+    expect(loud.stdout).toContain('Finished in');
+
+    fs.rmSync(path.join(cwd, 'dist'), { recursive: true, force: true });
+    const status = await execa('rolldown', ['index.js', '-d', 'dist', '--silent'], { cwd });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toBe('');
+    expect(status.stderr).toBe('');
+    expect(fs.existsSync(path.join(cwd, 'dist/index.js'))).toBe(true);
+  });
+
+  it('still prints the bundle written to stdout', async () => {
+    const status = await execa('rolldown', ['index.js', '--silent'], { cwd });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toContain('eval(');
+    expect(status.stderr).toBe('');
+  });
+
+  it('still passes every log to the onLog option', async () => {
+    const loud = await execa('rolldown', ['-c', 'rolldown.config.mjs'], { cwd });
+    expect(loud.stdout).toContain('(test plugin) info from plugin');
+    expect(loud.stderr).toContain('(test plugin) warning from plugin');
+    expect(loud.stderr).toContain('[EVAL]');
+
+    const status = await execa('rolldown', ['-c', 'rolldown.config.mjs', '--silent'], { cwd });
+    expect(status.exitCode).toBe(0);
+    expect(lines(status.stdout)).toStrictEqual([
+      '[config] silent: true',
+      '[onLog] info: PLUGIN_LOG',
+      '[onLog] warn: PLUGIN_WARNING',
+      '[onLog] warn: EVAL',
+    ]);
+    expect(status.stderr).toBe('');
+  });
+
+  it('still passes warnings to the onwarn option', async () => {
+    const status = await execa('rolldown', ['-c', 'onwarn.config.mjs', '--silent'], { cwd });
+    expect(status.exitCode).toBe(0);
+    expect(lines(status.stdout)).toStrictEqual(['[onwarn] EVAL']);
+    expect(status.stderr).toBe('');
+  });
+
+  it('still fails when onLog turns a warning into an error', async () => {
+    const status = await execa('rolldown', ['-c', 'log-to-error.config.mjs', '--silent'], {
+      cwd,
+      reject: false,
+    });
+    expect(status.exitCode).toBe(1);
+    expect(status.stdout).toContain('Use of direct `eval`');
+  });
+
+  it('prints no warnings about the CLI arguments', async () => {
+    const args = ['index.js', '-d', 'dist', '--someRandomFlag', '--module-types', '.txt=text'];
+    const loud = await execa('rolldown', args, { cwd });
+    expect(loud.stdout).toContain('unrecognized');
+    expect(loud.stdout).toContain('`key=value` syntax');
+
+    const status = await execa('rolldown', [...args, '--silent'], { cwd });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toBe('');
+    expect(status.stderr).toBe('');
+  });
+
+  it('prints no logs of bundling a TypeScript config', async () => {
+    const loud = await execa('rolldown', ['-c', 'warning.config.ts'], { cwd });
+    expect(loud.stderr).toContain('warning.config.ts');
+
+    const status = await execa('rolldown', ['-c', 'warning.config.ts', '--silent'], { cwd });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toBe('');
+    expect(status.stderr).toBe('');
+  });
+
+  it('prints no watch progress', async () => {
+    const watchCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-silent-'));
+    try {
+      fs.cpSync(cwd, watchCwd, { recursive: true });
+      const controller = new AbortController();
+      const child = startRolldown(['-c', 'watch.config.mjs', '-w', '--silent'], {
+        cwd: watchCwd,
+        cancelSignal: controller.signal,
+      });
+      const stdoutWaiter = createStreamWaiter(child.stdout);
+      try {
+        await stdoutWaiter.waitFor('[writeBundle 1]', { timeout: 5_000 });
+        // A second round makes sure the first one has printed everything it would print.
+        fs.appendFileSync(path.join(watchCwd, 'index.js'), '// changed\n');
+        await stdoutWaiter.waitFor('[writeBundle 2]', { timeout: 5_000 });
+      } finally {
+        controller.abort();
+      }
+      const { stdout, stderr } = await child;
+      // A file system event for the copied files can start another round, so allow more rounds.
+      const output = lines(stdout);
+      expect(output.length).toBeGreaterThanOrEqual(2);
+      for (const line of output) {
+        expect(line).toMatch(/^\[writeBundle \d+\]$/);
+      }
+      expect(stderr).toBe('');
+    } finally {
+      fs.rmSync(watchCwd, { recursive: true, force: true });
     }
   });
 });

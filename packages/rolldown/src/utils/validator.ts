@@ -1238,7 +1238,7 @@ const CliOptionsSchema = v.strictObject({
   ),
   silent: v.pipe(
     v.optional(v.boolean()),
-    v.description('Suppress the final report output when bundling is finished'),
+    v.description("Don't print warnings, logs or build summaries"),
   ),
   ...InputCliOptionsSchema.entries,
   ...OutputCliOptionsSchema.entries,

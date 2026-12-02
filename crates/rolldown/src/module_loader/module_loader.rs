@@ -283,7 +283,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
   ) -> BuildResult<Self> {
     plugin_driver.module_side_effects_overrides.start_scan();
     if is_full_scan {
-      // TODO: drop the cache in another thread
       // Since we may also run a full fetch in hmr mode when multiple files changed at the same time, we need to clear the cache
       // if we are in full scan mode
       std::mem::take(cache);
@@ -597,6 +596,16 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     &mut self,
     fetch_mode: ScanMode<ResolvedId>,
   ) -> BuildResult<ModuleLoaderOutput> {
+    #[cfg(not(target_family = "wasm"))]
+    if self.is_full_scan {
+      static RAYON_WARMED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+      if !RAYON_WARMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let _ = std::thread::Builder::new().name("rolldown-rayon-warmup".to_string()).spawn(|| {
+          let _ = rolldown_utils::rayon::current_num_threads();
+        });
+      }
+    }
     let mut all_warnings = vec![];
 
     // Barrel state is accumulated demand, not derivable from the snapshot;
@@ -1154,32 +1163,52 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       },
     );
 
-    let mut idx_of_module_info_need_update = vec![];
     let is_dense_index_vec = self.intermediate_normal_modules.modules.is_index_vec();
-
-    let modules_iter = std::mem::take(&mut self.intermediate_normal_modules.modules)
-      .into_iter_enumerated()
-      .into_iter()
-      .map(|(idx, module)| {
-        let mut module = module.expect("Module tasks did't complete as expected");
-        if let Some(module) = module.as_normal_mut() {
-          // Note: (Compat to rollup)
-          // The `dynamic_importers/importers` should be added after `module_parsed` hook.
-          let importers = &self.intermediate_normal_modules.importers[idx];
-          module.ecma_view.rebuild_importer_sets(importers);
-          if !importers.is_empty() {
-            idx_of_module_info_need_update.push(idx);
-          }
+    let driver = &self.shared_context.plugin_driver;
+    // A full non-barrel scan has already published the final exports and outgoing edges.
+    // Partial scans and lazy barrels can replace import records after moduleParsed.
+    let reuse_parsed_info =
+      is_dense_index_vec && !self.shared_context.options.experimental.is_lazy_barrel_enabled();
+    let update_info = |module: &rolldown_common::NormalModule, is_entry| {
+      if reuse_parsed_info
+        && let Some(mut entry) = driver.module_infos.get_mut(module.id.as_arc_str())
+      {
+        let info = Arc::make_mut(entry.value_mut());
+        info.is_entry = is_entry;
+        info.importers = module.ecma_view.importers.clone();
+        info.dynamic_importers = module.ecma_view.dynamic_importers.clone();
+      } else {
+        driver.set_module_info(
+          &module.id,
+          Arc::new(module.to_module_info(
+            None,
+            is_entry,
+            driver.module_info_side_effects(&module.id),
+          )),
+        );
+      }
+    };
+    let importers = &self.intermediate_normal_modules.importers;
+    let finish_module = |module: Option<Module>| {
+      let mut module = module.expect("module tasks have finished");
+      if let Some(normal) = module.as_normal_mut() {
+        // Rollup only exposes incoming edges after all moduleParsed hooks have finished.
+        let records = &importers[normal.idx];
+        normal.ecma_view.rebuild_importer_sets(records);
+        let is_entry = user_defined_entry_ids.contains(&normal.idx);
+        if !records.is_empty() || is_entry {
+          update_info(normal, is_entry);
         }
-        (idx, module)
-      });
-
-    let module_table = if is_dense_index_vec {
-      let vec = modules_iter.map(|(_, module)| module).collect();
-      HybridIndexVec::IndexVec(IndexVec::from_vec(vec))
-    } else {
-      let map = modules_iter.collect::<FxHashMap<_, _>>();
-      HybridIndexVec::Map(map)
+      }
+      module
+    };
+    let module_table = match std::mem::take(&mut self.intermediate_normal_modules.modules) {
+      HybridIndexVec::IndexVec(modules) => HybridIndexVec::IndexVec(IndexVec::from_vec(
+        modules.raw.into_par_iter().map(finish_module).collect(),
+      )),
+      HybridIndexVec::Map(modules) => {
+        HybridIndexVec::Map(modules.into_iter().map(|(idx, m)| (idx, finish_module(m))).collect())
+      }
     };
 
     // Build the side `stmt_infos` table parallel to `module_table`. Slots that
@@ -1197,30 +1226,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       HybridIndexVec::Map(map)
     };
 
-    // An import, `this.load` or an emitted chunk (#5030) can load an entry module before its
-    // entry resolves. Then its module info says that it is not an entry.
-    idx_of_module_info_need_update.extend(user_defined_entry_ids.iter().copied());
-    idx_of_module_info_need_update.into_par_iter().for_each(|idx| {
-      // A partial scan only holds re-scanned modules. A chunk emitted for an
-      // unchanged module (e.g. by `buildStart` on the rebuild after a lazy
-      // compile) is read from the last successful build's snapshot.
-      let module = match module_table.try_get(idx) {
-        Some(module) => Some(module),
-        None => self.cache.snapshot().and_then(|snapshot| snapshot.module_table.modules.get(idx)),
-      };
-      let Some(module) = module.and_then(Module::as_normal) else {
-        return;
-      };
-      let plugin_driver = &self.shared_context.plugin_driver;
-      plugin_driver.set_module_info(
-        &module.id,
-        Arc::new(module.to_module_info(
-          None,
-          user_defined_entry_ids.contains(&module.idx),
-          plugin_driver.module_info_side_effects(&module.id),
-        )),
-      );
-    });
+    // A partial scan may promote an unchanged module to an entry. Its metadata
+    // comes from the last successful scan since it has no task in this one.
+    if !is_dense_index_vec && let Some(snapshot) = self.cache.snapshot() {
+      for idx in &user_defined_entry_ids {
+        if module_table.try_get(*idx).is_none()
+          && let Some(module) = snapshot.module_table.modules.get(*idx).and_then(Module::as_normal)
+        {
+          update_info(module, true);
+        }
+      }
+    }
 
     // When a module is both dynamically imported and a user-defined or emitted entry, the
     // entry takes priority (it has user-specified name, fileName, preserveSignature)

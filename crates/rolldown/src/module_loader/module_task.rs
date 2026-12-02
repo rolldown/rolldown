@@ -18,6 +18,7 @@ use rolldown_plugin::{
   TransformDependencyObserver,
 };
 use rolldown_utils::ecmascript::legitimize_identifier_name;
+use rolldown_utils::indexmap::FxIndexSet;
 
 use rolldown_fs::FileSystem;
 use rolldown_plugin::ContextLoadProgress;
@@ -147,6 +148,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     guard.mark_sent();
   }
 
+  #[expect(clippy::too_many_lines)]
   async fn run_inner(&self) -> BuildResult<()> {
     let id = self.resolved_id.id.clone();
 
@@ -302,13 +304,15 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       self.save_to_cache(cache, key, recorder, state, resolves_to_save);
     }
 
+    let mut static_ids = FxIndexSet::default();
+    let mut dynamic_ids = FxIndexSet::default();
     for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
       match record.kind {
         ImportKind::Import | ImportKind::Require | ImportKind::NewUrl => {
-          module.ecma_view.imported_ids.insert(info.id.clone());
+          static_ids.insert(info.id.clone());
         }
         ImportKind::DynamicImport => {
-          module.ecma_view.dynamically_imported_ids.insert(info.id.clone());
+          dynamic_ids.insert(info.id.clone());
         }
         ImportKind::HotAccept => {
           module.ecma_view.hmr_info.deps.insert(info.id.clone());
@@ -317,6 +321,9 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),
       }
     }
+
+    module.ecma_view.imported_ids = static_ids.into_iter().collect();
+    module.ecma_view.dynamically_imported_ids = dynamic_ids.into_iter().collect();
 
     // Build lazy barrel info if the experimental flag is enabled
     let barrel_info = if self.flat_options.is_lazy_barrel_enabled() {
@@ -354,14 +361,30 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       }
     }
 
-    let module_info = self.ctx.set_module_info(module.to_module_info(
-      Some(&raw_import_records),
-      self.is_user_defined_entry,
-      Some(ModuleInfoSideEffects {
-        decided: hook_side_effects.map(HookSideEffects::declared),
-        without_hook: side_effects_without_hook,
-      }),
-    ));
+    // Resolution fills in the outgoing edges of the snapshot published just after parsing.
+    // See internal-docs/bundler-data-lifecycle/implementation.md.
+    let side_effects = Some(ModuleInfoSideEffects {
+      decided: hook_side_effects.map(HookSideEffects::declared),
+      without_hook: side_effects_without_hook,
+    });
+    let module_info = {
+      let mut entry =
+        self.ctx.plugin_driver.module_infos.entry(module.id.as_arc_str().clone()).or_insert_with(
+          || {
+            Arc::new(module.to_module_info(
+              Some(&raw_import_records),
+              self.is_user_defined_entry,
+              side_effects,
+            ))
+          },
+        );
+      let info = Arc::make_mut(entry.value_mut());
+      info.is_entry |= self.ctx.late_entries.contains(&module.id);
+      info.side_effects = side_effects;
+      info.imported_ids = module.ecma_view.imported_ids.clone();
+      info.dynamically_imported_ids = module.ecma_view.dynamically_imported_ids.clone();
+      Arc::clone(entry.value())
+    };
     self.ctx.plugin_driver.module_parsed(module_info, &module).await?;
     self
       .ctx
@@ -393,14 +416,20 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
     let raw_id = self.resolved_id.id.raw_id();
     if is_read_from_disk {
-      self.ctx.plugin_driver.watch_files.insert(raw_id.into());
+      let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
+        self.resolved_id.id.as_arc_str().clone()
+      } else {
+        raw_id.into()
+      };
+      self.ctx.plugin_driver.watch_files.insert(watch_id);
     }
     if let Some(tsconfig_path) = self.governing_tsconfig() {
-      let tsconfig_path: ArcStr = tsconfig_path.to_string_lossy().as_ref().into();
       if records && let Some(session) = &self.ctx.persistent_cache {
         session.register_dependency(&self.ctx.fs, self.resolved_id.id.as_arc_str(), &tsconfig_path);
       }
-      self.ctx.plugin_driver.watch_files.insert(tsconfig_path.clone());
+      if !self.ctx.plugin_driver.watch_files.contains(&tsconfig_path) {
+        self.ctx.plugin_driver.watch_files.insert(tsconfig_path.clone());
+      }
       self.ctx.plugin_driver.add_transform_dependency(
         self.module_idx,
         WatchPath::new(tsconfig_path.as_str(), &self.ctx.options.cwd),
@@ -468,7 +497,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Arc::new(ModuleCacheRecorder::new(self.resolved_id.id.as_arc_str().clone(), observer))
   }
 
-  fn governing_tsconfig(&self) -> Option<std::path::PathBuf> {
+  fn governing_tsconfig(&self) -> Option<ArcStr> {
     let path = self.resolved_id.id.as_path()?;
     self.ctx.options.transform_options.discover_tsconfig_file(path)
   }
@@ -508,7 +537,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       })
       .collect();
     if let Some(tsconfig_path) = self.governing_tsconfig() {
-      dependencies.push(tsconfig_path.to_string_lossy().into_owned());
+      dependencies.push(tsconfig_path.to_string());
     }
     // A `load` hook reads the module file by itself, after Rolldown read it for the module key.
     let module_file = (!is_read_from_disk).then(|| self.resolved_id.id.raw_id().to_string());
@@ -570,21 +599,25 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     })?;
     let source = match source {
       StrOrBytes::Str(source) => {
-        // Run plugin transform.
-        let source = transform_source(
-          &self.ctx.plugin_driver,
-          &self.resolved_id,
-          self.module_idx,
-          source,
-          sourcemap_chain,
-          hook_side_effects,
-          declared_module_size,
-          &mut module_type,
-          magic_string_tx,
-          cache_recorder,
-        )
-        .await?;
-        source.into()
+        if self.ctx.plugin_driver.order_by_transform_meta.is_empty() {
+          source.into()
+        } else {
+          // Run plugin transform.
+          let source = transform_source(
+            &self.ctx.plugin_driver,
+            &self.resolved_id,
+            self.module_idx,
+            source,
+            sourcemap_chain,
+            hook_side_effects,
+            declared_module_size,
+            &mut module_type,
+            magic_string_tx,
+            cache_recorder,
+          )
+          .await?;
+          source.into()
+        }
       }
       StrOrBytes::Bytes(_) => source,
     };

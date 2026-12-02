@@ -465,8 +465,8 @@ impl DevEngine {
     if let Some((watch_files, rebuild)) = notify_info {
       // The build output needs no rebuild for the route: pages never load a lazy route from
       // it, because every lazy `import()` calls `requestLazy`. The next build of any kind
-      // takes the route from the graph. A lost HMR update is the exception: its rebuild
-      // becomes the full build that reloads every client.
+      // links the route from the graph but leaves it out of the chunks. A lost HMR update is
+      // the exception: its rebuild becomes the full build that reloads every client.
       // See internal-docs/lazy-compilation/design.md ("Repeat Visits").
       // The compile added the files it loaded to the watch list of the latest build.
       // A new build can start before the coordinator reads this message, and its list

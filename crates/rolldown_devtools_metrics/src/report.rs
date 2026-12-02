@@ -90,7 +90,8 @@ pub(crate) struct Report {
   pub packages: PackagesSection,
   pub plugins: Vec<PluginSection>,
   pub transform_hotspots: Vec<TransformHotspot>,
-  /// Hooks with no-op calls, the highest no-op share first — see [`NoopHookRow`].
+  /// Hooks with no-op calls: JavaScript plugin hooks first, then `builtin:*` hooks, each group
+  /// with the most no-op calls first — see [`NoopHookRow`] and [`is_builtin_plugin`].
   pub noop_hooks: Vec<NoopHookRow>,
   /// Change vs the immediately previous build (`.state.json`).
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -277,6 +278,17 @@ pub(crate) struct HookRow {
   /// should declare a hook filter.
   pub noop_calls: usize,
 }
+
+/// Builtin plugins (`builtin:*`) run in Rust, so their no-op calls skip the Rust→JavaScript
+/// crossing and cost little. Every other plugin is ranked as a JavaScript plugin.
+pub(crate) fn is_builtin_plugin(name: &str) -> bool {
+  name.starts_with("builtin:")
+}
+
+/// A JavaScript plugin hook at or above this no-op share counts as "mostly no-op" in
+/// `plugins.js_noop_hook_count`: a hook filter that skips its no-op calls removes at least nine
+/// in ten of its calls. The timing view marks the same share "most".
+pub(crate) const NOOP_MOST_RATIO: f64 = 0.9;
 
 /// One `(plugin, hook)` with at least one no-op call. `ratio` is `noop_calls / calls`: at 1
 /// every call paid the plugin crossing for nothing, and a hook filter would skip them all.
@@ -513,6 +525,15 @@ impl MetricsAggregator {
     let hook_noops: usize = self.hook_calls.values().map(|s| s.noop_calls).sum();
     let noop_hooks =
       self.hook_calls.values().filter(|s| s.count > 0 && s.noop_calls == s.count).count();
+    let js_noop_hooks = self
+      .hook_calls
+      .iter()
+      .filter(|((plugin, _), s)| {
+        !is_builtin_plugin(plugin)
+          && s.count > 0
+          && s.noop_calls as f64 >= NOOP_MOST_RATIO * s.count as f64
+      })
+      .count();
     let initial_load_max = entries.iter().map(|e| e.initial_load_bytes).max().unwrap_or(0);
     let as_u64 = |v: usize| Int(v as u64);
     let mut metrics = BTreeMap::new();
@@ -541,6 +562,7 @@ impl MetricsAggregator {
     put("plugins.hook_call_count", as_u64(hook_calls));
     put("plugins.hook_noop_call_count", as_u64(hook_noops));
     put("plugins.noop_hook_count", as_u64(noop_hooks));
+    put("plugins.js_noop_hook_count", as_u64(js_noop_hooks));
     put("plugins.hook_time_ms", Float(ms_value(hook_micros)));
     metrics
   }
@@ -688,7 +710,10 @@ impl MetricsAggregator {
     plugins
   }
 
-  /// Hooks with at least one no-op call: the highest no-op share first, then the most calls.
+  /// Hooks with at least one no-op call. JavaScript plugin hooks come first, since only their
+  /// calls pay the Rust→JavaScript crossing; `builtin:*` hooks follow. Within each group the
+  /// most no-op calls (wasted calls) come first, so a 99% no-op hook on a hot path outranks a
+  /// 100% no-op hook that ran a few times.
   fn noop_hooks_section(&self) -> Vec<NoopHookRow> {
     let mut rows: Vec<NoopHookRow> = self
       .hook_calls
@@ -703,9 +728,9 @@ impl MetricsAggregator {
       })
       .collect();
     rows.sort_by(|a, b| {
-      b.ratio
-        .partial_cmp(&a.ratio)
-        .unwrap_or(std::cmp::Ordering::Equal)
+      is_builtin_plugin(&a.plugin)
+        .cmp(&is_builtin_plugin(&b.plugin))
+        .then_with(|| b.noop_calls.cmp(&a.noop_calls))
         .then_with(|| b.calls.cmp(&a.calls))
         .then_with(|| a.plugin.cmp(&b.plugin))
         .then_with(|| a.hook.cmp(&b.hook))

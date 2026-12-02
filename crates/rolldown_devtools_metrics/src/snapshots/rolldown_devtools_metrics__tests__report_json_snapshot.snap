@@ -35,6 +35,7 @@ expression: "serde_json::to_string_pretty(&report).unwrap()"
     "plugins.hook_call_count": 5,
     "plugins.hook_noop_call_count": 3,
     "plugins.hook_time_ms": 11.0,
+    "plugins.js_noop_hook_count": 1,
     "plugins.noop_hook_count": 1
   },
   "entries": [
@@ -272,13 +273,6 @@ expression: "serde_json::to_string_pretty(&report).unwrap()"
   "noopHooks": [
     {
       "plugin": "test-plugin",
-      "hook": "load",
-      "calls": 1,
-      "noopCalls": 1,
-      "ratio": 1.0
-    },
-    {
-      "plugin": "test-plugin",
       "hook": "resolveId",
       "calls": 2,
       "noopCalls": 1,
@@ -290,6 +284,13 @@ expression: "serde_json::to_string_pretty(&report).unwrap()"
       "calls": 2,
       "noopCalls": 1,
       "ratio": 0.5
+    },
+    {
+      "plugin": "test-plugin",
+      "hook": "load",
+      "calls": 1,
+      "noopCalls": 1,
+      "ratio": 1.0
     }
   ]
 }

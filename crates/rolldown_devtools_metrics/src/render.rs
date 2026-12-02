@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
   MetricsAggregator,
-  report::{DeltaSection, MetricValue, MetricsState, Report},
+  report::{DeltaSection, MetricValue, MetricsState, NOOP_MOST_RATIO, Report},
 };
 
 /// Output filenames join build-time static imports to browser resource timings.
@@ -246,13 +246,13 @@ pub(crate) fn render_entry(report: &Report) -> String {
     .unwrap();
   }
 
-  let noop_hooks = metric_u64(report, "plugins.noop_hook_count");
-  if noop_hooks > 0 {
+  let js_noop_hooks = metric_u64(report, "plugins.js_noop_hook_count");
+  if js_noop_hooks > 0 {
     writeln!(
       out,
-      "{} did no work in any call — a hook filter would skip those calls (`timing.md`, \
-       \"Hooks that did no work\")\n",
-      plural(noop_hooks as usize, "plugin hook"),
+      "{} did no work in at least 9 of 10 calls — a hook filter would skip those calls \
+       (`timing.md`, \"Hooks that did no work\")\n",
+      plural(js_noop_hooks as usize, "JavaScript plugin hook"),
     )
     .unwrap();
   }
@@ -300,9 +300,7 @@ pub(crate) fn render_entry(report: &Report) -> String {
   out
 }
 
-/// A hook at or above this no-op share is marked "most"; a share of 1 is marked "all".
-const NOOP_MOST_RATIO: f64 = 0.9;
-/// How many hooks with no-op calls the timing view lists, the highest share first.
+/// How many hooks with no-op calls the timing view lists, in `Report::noop_hooks` order.
 const NOOP_VIEW_LEN: usize = 10;
 
 pub(crate) fn render_timing(report: &Report) -> String {
@@ -362,17 +360,19 @@ pub(crate) fn render_timing(report: &Report) -> String {
   } else {
     writeln!(
       out,
-      "Hooks with no-op calls, the highest share first (top {NOOP_VIEW_LEN}). A no-op call \
-       returned nothing, or returned the code unchanged, and still paid the plugin crossing. \
-       \"all\" = every call; \"most\" = at least nine calls in ten. The fix is a hook filter \
-       that skips the modules the hook does not change, or dropping the hook.\n",
+      "Hooks with no-op calls (top {NOOP_VIEW_LEN}): JavaScript plugin hooks first, the most \
+       no-op calls first, then `builtin:*` hooks, which run in Rust and cost little per call. \
+       A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook \
+       still paid the Rust→JavaScript crossing. \"all\" = every call; \"most\" = at least \
+       nine calls in ten. The fix is a hook filter that skips the modules the hook does not \
+       change, or dropping the hook.\n",
     )
     .unwrap();
     out.push_str("| Plugin | Hook | Calls | No-op | Share |\n| --- | --- | --- | --- | --- |\n");
     for row in noop_rows {
       let share = if row.noop_calls == row.calls {
         "all".to_string()
-      } else if row.ratio >= NOOP_MOST_RATIO {
+      } else if row.noop_calls as f64 >= NOOP_MOST_RATIO * row.calls as f64 {
         "most".to_string()
       } else {
         format!("{:.0}%", row.ratio * 100.0)
@@ -832,7 +832,8 @@ otherwise).
 | `packages.duplicate_version_count` | Packages shipped at multiple versions (dedupe = size win). |
 | `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume and cost (summed across concurrent calls). |
 | `plugins.hook_noop_call_count` | Hook calls that did no work (returned nothing, or transform returned the code unchanged). High share ⇒ plugins should declare hook filters; compare across builds to verify a filter change. |
-| `plugins.noop_hook_count` | Hooks whose every call was a no-op. Each one is a hook filter the plugin should declare; `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls, highest share first. |
+| `plugins.noop_hook_count` | Hooks whose every call was a no-op, builtin hooks included. |
+| `plugins.js_noop_hook_count` | JavaScript plugin hooks (not `builtin:*`) where at least 9 in 10 calls were no-ops. Each one is a hook filter the plugin should declare; `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then `builtin:*` hooks. |
 
 Per-entry numbers live in `metrics.json` → `entries`, joined across builds by `entry`.
 

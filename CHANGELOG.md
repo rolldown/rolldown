@@ -1,4 +1,95 @@
 
+## [1.4.0] - 2026-12-02
+
+### 🚀 Features
+
+- cjs: return the same object from repeated `require()` of a bundled ES module (#11818) by @hyfdev
+- add experimental persistent scan cache (#11671) by @h-a-n-a
+- keep the deferred evaluation of `import defer` with external modules and in all output formats (#11868) by @IWANABETHATGUY
+- keep the deferred evaluation of `import.defer()` (#11867) by @IWANABETHATGUY
+- types: expose `TransformExtraOptions` (#12012) by @sapphi-red
+- keep the deferred evaluation of `import defer` in builds with more than one chunk (#11866) by @IWANABETHATGUY
+- keep the deferred evaluation of `import defer` in import cycles (#11865) by @IWANABETHATGUY
+- keep the deferred evaluation of `import defer` with top-level `await` (#11864) by @IWANABETHATGUY
+- keep the deferred evaluation of `import defer` for CommonJS and JSON modules (#11863) by @IWANABETHATGUY
+- keep the deferred evaluation of `import defer` in one-chunk builds (#11862) by @IWANABETHATGUY
+- add `experimental.importDefer` (#11861) by @IWANABETHATGUY
+- enable `experimental.nativeMagicString` by default and remove the option (#11961) by @sapphi-red
+- rolldown_plugin_vite_dynamic_import_vars: add support for import attributes (#11930) by @sapphi-red
+- rolldown_plugin_vite_import_glob: add `with` option (#11929) by @sapphi-red
+- output: expose `immutable` on chunks and assets (#11978) by @hyfdev
+
+### 🐛 Bug Fixes
+
+- watch: do not ignore `close()` called before the `options` hooks resolve (#11877) by @lazerg
+- recognize built-in plugins from another copy of rolldown (#11991) by @shulaoda
+- code-splitting: avoid unsettled top-level await when a grouped module imports an unused side-effect-free entry (#11949) by @hyfdev
+- dev: reload instead of panicking when the HMR stage has no snapshot (#12020) by @h-a-n-a
+- look up inlined enum members by symbol, not by name (#11981) by @shulaoda
+- dev: emit native build warnings via `onLog` in `DevEngine` (#12011) by @semanym
+- preserve module evaluation order with `import defer` (#11950) by @IWANABETHATGUY
+- transform: handle process without cwd (#11957) by @akshathayadav378-boop
+- dev/lazy: skip the scan on a repeat visit and the rebuild after a lazy compile (#11338) by @h-a-n-a
+- output: keep `immutable` when `generateBundle` edits content (#11982) by @hyfdev
+- keep the namespace of a dynamic import read before its declaration (#11984) by @shulaoda
+- don't resolve a property of an ESM binding to a CommonJS export (#11985) by @shulaoda
+- keep all exports of a CommonJS module required beside a re-export (#11986) by @shulaoda
+- import-attributes: handle `__proto__` consistently (#11934) by @sapphi-red
+- rolldown_plugin_vite_dynamic_import_vars: warn on invalid attributes in variable dynamic imports (#11933) by @sapphi-red
+- rolldown_plugin_vite_dynamic_import_vars: include source locations in deprecated import assertion warnings (#11932) by @sapphi-red
+- import-attributes: respect dynamic import option precedence (#11931) by @sapphi-red
+- watch: run `closeBundle` once after a build error (#11976) by @hyfdev
+- dev: avoid duplicate external import bindings in HMR payloads (#11889) by @h-a-n-a
+
+### 🚜 Refactor
+
+- declare native JSON module size through `declared_module_size` (#11948) by @hyfdev
+- ls_lint: replace globset with globstar (#12009) by @shulaoda
+
+### 📚 Documentation
+
+- clarify that ES5 output is not supported (#12053) by @sapphi-red
+- add jsdoc to magic-string propeties and methods (#12015) by @sapphi-red
+- clarify side-effect-free module behavior (#11908) by @sapphi-red
+- types: mark magic-string properties on hook options as experimental (#12013) by @sapphi-red
+- `define` in CJS modules (#11960) by @sapphi-red
+
+### ⚡ Performance
+
+- store the runtime helpers of a module in one list (#12032) by @shulaoda
+- plugin: cut per-call work in JS plugin hook calls (#12037) by @Dunqing
+- report output external memory to V8 in one adjustment (#12034) by @Dunqing
+- use a plain set for the transform dependencies of a module (#12030) by @shulaoda
+- print each module right after it is finalized (#12027) by @shulaoda
+- write output files in parallel and create each directory once (#11680) by @Boshen
+- rolldown_utils: reuse the escaped string in `to_ecma_string_literal` (#12021) by @g4lb
+- avoid allocating paths for source reads (#12018) by @IWANABETHATGUY
+- run the private modules of a deferred module in its init wrapper (#11869) by @IWANABETHATGUY
+- string_wizard: build `hires: false` sourcemap segments one line at a time (#11996) by @g4lb
+
+### 🧪 Testing
+
+- persistent-cache: use slash-normalized ids for the import-glob test on Windows (#12031) by @shulaoda
+
+### ⚙️ Miscellaneous Tasks
+
+- deps: update rollup submodule for tests to v4.69.1 (#12022) by @rolldown-guard[bot]
+- deps: update test262 submodule for tests (#12023) by @rolldown-guard[bot]
+- deps: upgrade oxc to 0.161.0 (#12019) by @camc314
+- deps: update rust crates (#12006) by @renovate[bot]
+- deps: update npm packages (#12005) by @renovate[bot]
+- deps: update github actions (#12007) by @renovate[bot]
+- deps: update dependency rust to v1.100.1 (#11997) by @renovate[bot]
+- deps: update napi (#11892) by @renovate[bot]
+- release: fix crates publish failing on the `rolldown_testing` dev-dependency (#11979) by @shulaoda
+- deps: update rust crate oxc_sourcemap to v10.0.1 (#11977) by @renovate[bot]
+
+### ❤️ New Contributors
+
+* @g4lb made their first contribution in [#12021](https://github.com/rolldown/rolldown/pull/12021)
+* @semanym made their first contribution in [#12011](https://github.com/rolldown/rolldown/pull/12011)
+
+
 ## [1.3.4] - 2026-11-26
 
 ### 🚀 Features

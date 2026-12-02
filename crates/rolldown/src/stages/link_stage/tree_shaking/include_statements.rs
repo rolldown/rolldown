@@ -6,7 +6,8 @@ use rolldown_common::{
   IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
   NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags,
   StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, side_effects::DeterminedSideEffects,
+  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy,
+  side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -1099,6 +1100,7 @@ fn scan_import_records_for_cjs_bailout(
   module: &NormalModule,
   stmt_info: &StmtInfo,
 ) {
+  let importer_is_lazy_proxy = ctx.options.is_dev_mode_enabled() && is_lazy_proxy(&module.id);
   stmt_info
     .import_records
     .iter()
@@ -1125,6 +1127,12 @@ fn scan_import_records_for_cjs_bailout(
       if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
         && !m.side_effects.has_side_effects()
       {
+        return;
+      }
+      // A lazy proxy's `import()` never runs: pages load the route through `requestLazy`. The
+      // route's entry may be dropped (`drop_fetched_lazy_routes`), and a bailout here would still
+      // include the route, with no entry left to give it a chunk.
+      if importer_is_lazy_proxy && import_record.kind == ImportKind::DynamicImport {
         return;
       }
       // A `require()` result is read opaquely, so its module keeps all exports. Only the target of

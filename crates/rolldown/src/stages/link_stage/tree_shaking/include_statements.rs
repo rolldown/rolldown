@@ -397,23 +397,16 @@ impl LinkStage<'_> {
       })
       .for_each(|(module, meta, depended_helper)| {
         let idx = module.idx;
-        let mut normalized_runtime_helper = RuntimeHelper::default();
-        for (helper, stmt_info_idxs) in depended_helper.iter() {
-          if stmt_info_idxs.is_empty() {
-            continue;
-          }
-          let any_included = stmt_info_idxs
-            .iter()
-            .any(|stmt_info_idx| is_stmt_info_included_vec[module.idx].has_bit(*stmt_info_idx));
-          // We also need to process the runtime helper of an eliminated module so that we
-          // can propagate it to its importers later.
-          normalized_runtime_helper.set(
-            helper,
-            any_included
-              || (module.id != RUNTIME_MODULE_ID && !is_module_included_vec.has_bit(idx)),
-          );
-        }
-        meta.depended_runtime_helper = normalized_runtime_helper;
+        // We also need to process the runtime helper of an eliminated module so that we
+        // can propagate it to its importers later.
+        let eliminated = module.id != RUNTIME_MODULE_ID && !is_module_included_vec.has_bit(idx);
+        meta.depended_runtime_helper = depended_helper
+          .iter()
+          .filter(|(_, stmt_info_idx)| {
+            eliminated || is_stmt_info_included_vec[idx].has_bit(*stmt_info_idx)
+          })
+          .map(|(helper, _)| helper)
+          .collect();
         meta.module_namespace_included_reason = module_namespace_included_reason[module.idx];
       });
 

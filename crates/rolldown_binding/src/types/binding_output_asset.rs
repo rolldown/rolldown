@@ -24,6 +24,11 @@ impl BindingOutputAsset {
   }
 
   #[napi]
+  pub fn get_content_byte_length(&self) -> i64 {
+    i64::try_from(self.inner.source.as_bytes().len()).expect("allocation fits in isize")
+  }
+
+  #[napi]
   pub fn get_file_name(&self) -> &str {
     &self.inner.filename
   }

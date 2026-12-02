@@ -292,6 +292,15 @@ describe('cli options for bundling', () => {
     expect(cleanStdout(status.stdout)).toMatchSnapshot();
   });
 
+  it('prints final UTF-8 and binary byte lengths', async () => {
+    const cwd = cliFixturesDir('cli-output-sizes');
+    const { stdout } = await $({ cwd })`rolldown -c`;
+    const text = stripAnsi(stdout);
+    expect(text).toMatch(/entry\.js\s+chunk.*3\.00 kB/);
+    expect(text).toMatch(/text\.txt\s+asset.*2\.00 kB/);
+    expect(text).toMatch(/bytes\.bin\s+asset.*1\.23 kB/);
+  });
+
   it('validate cli options', async () => {
     const cwd = cliFixturesDir('cli-option-object');
     try {

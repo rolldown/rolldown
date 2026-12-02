@@ -3281,6 +3281,8 @@ dependencies = [
  "rolldown_common",
  "rolldown_fs",
  "rolldown_utils",
+ "serde",
+ "serde_json",
  "sugar_path",
 ]
 

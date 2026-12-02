@@ -84,6 +84,8 @@ bitflags::bitflags! {
     /// The scanner sets it only when `experimental.importDefer` is on. A build that does not
     /// support the deferral clears it before the link stage.
     const DeferPhase = 1 << 12;
+    /// Use the cached runtime conversion for this bundled ESM require.
+    const UseCachedEsmRequire = 1 << 13;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }

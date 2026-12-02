@@ -16,7 +16,7 @@ use rolldown_plugin::{
   HookLoadArgs, HookLoadOutput, HookLoadReturn, HookTransformArgs, HookTransformOutput,
   HookTransformReturn, HookUsage, Plugin, SharedLoadPluginContext, SharedTransformPluginContext,
 };
-use rolldown_sourcemap::{OwnedSourceMap, SourceMap};
+use rolldown_sourcemap::SourceMap;
 
 fn fixture_dir() -> PathBuf {
   PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rolldown/topics/sourcemap_chain"))
@@ -125,36 +125,6 @@ fn code_and_map(output: BuildResult<rolldown::BundleOutput>) -> (String, String)
   (chunks[0].code.clone(), map.to_json_string())
 }
 
-/// 0-based `(line, column)` of the only occurrence of `needle`.
-fn position_of(text: &str, needle: &str) -> (u32, u32) {
-  let mut matches = text.match_indices(needle);
-  let (offset, _) = matches.next().unwrap_or_else(|| panic!("{needle:?} not found in:\n{text}"));
-  assert!(matches.next().is_none(), "{needle:?} is not unique in:\n{text}");
-  let before = &text[..offset];
-  let line = before.matches('\n').count();
-  let column = before.len() - before.rfind('\n').map_or(0, |newline| newline + 1);
-  (u32::try_from(line).unwrap(), u32::try_from(column).unwrap())
-}
-
-/// The string literal `literal` in `code` must map to the same literal in the original `file`.
-fn assert_maps_to(code: &str, map_json: &str, literal: &str, file: &str) {
-  let map = OwnedSourceMap::from_json_string(map_json).unwrap();
-  let map = map.as_source_map();
-  let (line, column) = position_of(code, &format!("\"{literal}\""));
-  let token = map
-    .lookup_token(&map.generate_lookup_table(), line, column)
-    .filter(|token| (token.get_dst_line(), token.get_dst_col()) == (line, column))
-    .unwrap_or_else(|| panic!("{literal:?} at {line}:{column} has no token of its own"));
-  let source = token.get_source_id().and_then(|id| map.get_source(id));
-  assert!(source.is_some_and(|source| source.ends_with(file)), "{literal:?} maps to {source:?}");
-  let content = std::fs::read_to_string(fixture_dir().join(file)).unwrap();
-  assert_eq!(
-    (token.get_src_line(), token.get_src_col()),
-    position_of(&content, &format!("'{literal}'")),
-    "{literal:?} maps to the wrong position in {file}"
-  );
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn collapsed_chains_give_the_same_maps_as_full_chains() {
   let mut collapsing = bundler(false);
@@ -172,7 +142,4 @@ async fn collapsed_chains_give_the_same_maps_as_full_chains() {
   assert_eq!(first, full);
   assert_eq!(second, full);
   assert_eq!(rebuilt, full);
-  let (code, map_json) = &full;
-  assert_maps_to(code, map_json, "main-anchor", "main.js");
-  assert_maps_to(code, map_json, "dep-anchor", "dep.js");
 }

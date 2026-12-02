@@ -155,6 +155,13 @@ pub struct LinkStage<'a> {
 
 impl<'a> LinkStage<'a> {
   pub fn new(mut scan_stage_output: NormalizedScanStageOutput, options: &'a SharedOptions) -> Self {
+    // A module keeps the map of every transform hook until it is rendered. Compose the
+    // consecutive transform maps now, so the intermediate maps are freed before the link and
+    // generate stages. An incremental build reads the chains of unchanged modules in later
+    // builds, so it keeps them as they are.
+    if !options.experimental.is_incremental_build_enabled() && options.is_sourcemap_enabled() {
+      crate::utils::sourcemap_chain::collapse_sourcemap_chains(&mut scan_stage_output.module_table);
+    }
     scan_stage_output.symbol_ref_db.begin_link();
     // since constant export is spared in most of time, aggregate them would make searching more efficient
     let constant_symbol_map = if options.optimization.is_inline_const_enabled() {

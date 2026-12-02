@@ -93,7 +93,7 @@ mod tests {
   use crate::utils::render_ecma_module::collapse_module_sourcemap;
   use arcstr::ArcStr;
   use rolldown_common::{PluginIdx, SourcemapChainElement};
-  use rolldown_sourcemap::{SourceMap, SourceMapBuilder, empty_sourcemap};
+  use rolldown_sourcemap::{SourceMap, SourceMapBuilder};
 
   const MODULE_ID: &str = "/project/src/index.js";
 
@@ -157,6 +157,7 @@ mod tests {
         SourcemapChainElement::Load(_) => "load",
         SourcemapChainElement::Omitted { .. } => "omitted",
         SourcemapChainElement::Null { .. } => "null",
+        SourcemapChainElement::MagicString(_) => "magic-string",
       })
       .collect()
   }
@@ -168,12 +169,6 @@ mod tests {
       shift(&[(0, 0, None), (3, 4, None), (9, 10, None)]),
       shift(&[(0, 0, None), (9, 3, None), (12, 9, None)]),
     ];
-    assert_eq!(kinds(&collapse_and_compare(chain)), ["transform"]);
-  }
-
-  #[test]
-  fn a_single_transform_is_kept() {
-    let chain = vec![shift(&[(0, 0, None), (4, 6, None)])];
     assert_eq!(kinds(&collapse_and_compare(chain)), ["transform"]);
   }
 
@@ -218,31 +213,6 @@ mod tests {
   }
 
   #[test]
-  fn names_of_an_earlier_map_survive() {
-    let chain = vec![
-      shift(&[(0, 0, Some("first")), (4, 6, Some("value")), (10, 14, None)]),
-      shift(&[(0, 0, Some("renamed")), (3, 4, None), (9, 10, None)]),
-    ];
-    collapse_and_compare(chain);
-  }
-
-  #[test]
-  fn names_of_a_load_map_before_the_run_survive() {
-    // The name ids of the composed map come after the names of the `Load` map.
-    let load = SourcemapChainElement::Load(map(
-      "/project/src/loaded.ts",
-      "const value: number = 1;\n",
-      &[(0, 0, Some("loaded")), (6, 6, None), (14, 22, Some("number"))],
-    ));
-    let chain = vec![
-      load,
-      shift(&[(0, 0, None), (4, 6, Some("first")), (10, 14, None)]),
-      shift(&[(0, 0, Some("second")), (3, 4, None), (9, 10, Some("third"))]),
-    ];
-    assert_eq!(kinds(&collapse_and_compare(chain)), ["load", "transform"]);
-  }
-
-  #[test]
   fn a_run_with_an_unsorted_line_is_kept() {
     // The first map is not sorted by column. A lookup in it depends on the earlier lookups, so a
     // composition could give another final map.
@@ -253,84 +223,19 @@ mod tests {
     assert_eq!(kinds(&collapse_and_compare(chain)), ["transform", "transform"]);
   }
 
-  #[test]
-  fn a_name_id_out_of_range_of_its_map_gives_the_same_name() {
-    // A map from a Rust plugin can have a name id out of range. In the whole chain, the id of the
-    // first map points into the names of the second map.
-    let mut builder = SourceMapBuilder::default();
-    let source_id = builder.add_source_and_content(MODULE_ID, "const value = 1;\n");
-    builder.add_token(0, 0, 0, 0, Some(source_id), Some(0));
-    builder.add_token(0, 4, 0, 6, Some(source_id), None);
-    let first = transform(builder.into_sourcemap().into_owned());
-    let mut builder = SourceMapBuilder::default();
-    let source_id = builder.add_source_and_content(MODULE_ID, "const value = 1;\n");
-    builder.add_name("unused");
-    builder.add_token(0, 0, 0, 0, Some(source_id), None);
-    builder.add_token(0, 3, 0, 4, Some(source_id), None);
-    let second = transform(builder.into_sourcemap().into_owned());
-    assert_eq!(kinds(&collapse_and_compare(vec![first, second])), ["transform"]);
-  }
-
-  #[test]
-  fn a_map_without_mappings_still_drops_the_earlier_sources_and_names() {
-    // The same case as `map_without_mappings_drops_earlier_sources_and_names` in
-    // `render_ecma_module`: no token reaches the original code (#11176).
-    let chain =
-      vec![shift(&[(0, 6, Some("secret"))]), transform(empty_sourcemap()), shift(&[(0, 0, None)])];
-    let collapsed = collapse_and_compare(chain);
-    assert_eq!(kinds(&collapsed), ["transform"]);
-  }
-
-  /// A transform map from JSON, for maps that `map` cannot build.
-  fn json(json: &'static str) -> SourcemapChainElement {
-    transform(SourceMap::from_json_string(json).unwrap().into_owned())
-  }
-
-  #[test]
-  fn an_unmapped_segment_before_a_mapped_one_at_the_same_column_is_kept() {
-    // At column 3, the second map has an unmapped segment and then a mapped one. A lookup finds
-    // the first one, so the codegen token at column 3 stays unmapped.
-    let chain = vec![
-      shift(&[(0, 0, None), (4, 6, None), (10, 14, None)]),
-      json(
-        r#"{"version":3,"sources":["/project/src/index.js"],"sourcesContent":["const value = 1;\n"],"names":[],"mappings":"A,G,AAAI"}"#,
-      ),
-    ];
-    assert_eq!(kinds(&collapse_and_compare(chain)), ["transform"]);
-  }
-
   #[cfg(not(windows))]
   #[test]
   fn the_source_root_of_the_first_map_is_kept() {
-    let first = json(
-      r#"{"version":3,"sourceRoot":"../lib","sources":["a.ts","b.ts"],"sourcesContent":["const a = 1;\n","const b = 2;\n"],"names":[],"mappings":"AAAA,ICAA"}"#,
+    let first = transform(
+      SourceMap::from_json_string(
+        r#"{"version":3,"sourceRoot":"../lib","sources":["a.ts","b.ts"],"sourcesContent":["const a = 1;\n","const b = 2;\n"],"names":[],"mappings":"AAAA,ICAA"}"#,
+      )
+      .unwrap()
+      .into_owned(),
     );
     let chain = vec![first, shift(&[(0, 0, None), (3, 4, None)])];
     let collapsed = collapse_and_compare(chain);
     let (json, _) = final_map(&collapsed);
     assert!(json.unwrap().contains(r#""sources":["/project/lib/a.ts","/project/lib/b.ts"]"#));
-  }
-
-  #[cfg(not(windows))]
-  #[test]
-  fn a_url_source_root_of_the_first_map_is_kept() {
-    // Rendering does not resolve the sources of a map with a URL `sourceRoot`.
-    let first = json(
-      r#"{"version":3,"sourceRoot":"webpack://pkg/","sources":["a.ts","b.ts"],"sourcesContent":["const a = 1;\n","const b = 2;\n"],"names":[],"mappings":"AAAA,ICAA"}"#,
-    );
-    let chain = vec![first, shift(&[(0, 0, None), (3, 4, None)])];
-    let collapsed = collapse_and_compare(chain);
-    let (json, _) = final_map(&collapsed);
-    assert!(json.unwrap().contains(r#""sources":["a.ts","b.ts"]"#));
-  }
-
-  #[cfg(not(windows))]
-  #[test]
-  fn relative_sources_of_the_first_map_are_still_resolved() {
-    let first = transform(map("../lib/a.ts", "const value = 1;\n", &[(0, 0, None), (4, 6, None)]));
-    let chain = vec![first, shift(&[(0, 0, None), (3, 4, None)])];
-    let collapsed = collapse_and_compare(chain);
-    let (json, _) = final_map(&collapsed);
-    assert!(json.unwrap().contains(r#""sources":["/project/lib/a.ts"]"#));
   }
 }

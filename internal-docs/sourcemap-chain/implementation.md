@@ -4,6 +4,8 @@
 
 Each module keeps a `sourcemap_chain` of the maps that the `load` and `transform` hooks return. At render time, `collapse_module_sourcemap` (`crates/rolldown/src/utils/render_ecma_module.rs`) collapses the chain with the oxc codegen map into the module's map. The chunk then joins the module maps.
 
+A build that is not incremental shortens the chains to lower its peak memory (`crates/rolldown/src/utils/sourcemap_chain.rs`). With source maps on, `LinkStage::new` composes each run of consecutive `Transform` maps into one map, and `render_chunk_to_assets` empties every chain once all modules are rendered. An incremental build keeps the chains, since a later build renders unchanged modules from them.
+
 ## Chain elements
 
 `SourcemapChainElement` (`crates/rolldown_common/src/types/sourcemap_chain_element.rs`):

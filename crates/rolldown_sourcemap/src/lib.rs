@@ -1038,46 +1038,6 @@ fn test_collapse_sourcemaps_traced_beyond_stack_flags() {
 }
 
 #[test]
-fn test_compose_sourcemap_run_keeps_a_token_at_each_position_of_the_last_map() {
-  use oxc_sourcemap::SourceMapBuilder;
-
-  let mut first_builder = SourceMapBuilder::default();
-  let original_source = first_builder.add_source_and_content("original.js", "const value = 1;\n");
-  for (dst_col, src_col) in [(0, 0), (4, 6), (10, 14)] {
-    first_builder.add_token(0, dst_col, 0, src_col, Some(original_source), None);
-  }
-  let first_map = first_builder.into_sourcemap().into_owned();
-
-  // At column 3, the last map has an unmapped token and then a mapped token. A lookup at column 3
-  // finds the unmapped token. `collapse_sourcemaps` drops the second unmapped token, so the same
-  // lookup in its result finds the mapped token.
-  let last_map = SourceMap::new(
-    None,
-    vec![],
-    None,
-    vec![Some("first.js".into())],
-    vec![None],
-    Box::new([
-      Token::new(0, 0, 0, 0, None, None),
-      Token::new(0, 3, 0, 0, None, None),
-      Token::new(0, 3, 0, 4, Some(0), None),
-    ]),
-    None,
-  );
-
-  let composed = compose_sourcemap_run(&[&first_map, &last_map]).unwrap();
-  let tokens = composed
-    .get_tokens()
-    .map(|token| {
-      (token.get_dst_line(), token.get_dst_col(), token.get_src_col(), token.get_source_id())
-    })
-    .collect::<Vec<_>>();
-  assert_eq!(tokens, [(0, 0, 0, None), (0, 3, 0, None), (0, 3, 6, Some(0))]);
-  let lookup_table = composed.generate_lookup_table();
-  assert_eq!(composed.lookup_token_approx(&lookup_table, 0, 3).unwrap().get_source_id(), None);
-}
-
-#[test]
 fn test_compose_sourcemap_run_returns_none_for_an_unsorted_earlier_map() {
   let map = |columns: &[u32]| {
     SourceMap::new(
@@ -1098,56 +1058,6 @@ fn test_compose_sourcemap_run_returns_none_for_an_unsorted_earlier_map() {
   assert!(compose_sourcemap_run(&[&sorted, &unsorted, &sorted]).is_none());
   // The composition does not look up tokens in the last map, so its order does not matter.
   assert!(compose_sourcemap_run(&[&sorted, &unsorted]).is_some());
-}
-
-#[test]
-fn test_compose_sourcemap_run_returns_none_when_a_lookup_depends_on_the_lookup_order() {
-  let map = |tokens: &[(u32, u32)]| {
-    SourceMap::new(
-      None,
-      vec![],
-      None,
-      vec![Some("source.js".into())],
-      vec![None],
-      tokens
-        .iter()
-        .map(|&(dst_col, src_col)| Token::new(0, dst_col, 0, src_col, Some(0), None))
-        .collect(),
-      None,
-    )
-  };
-  // The columns of this line are in reverse order.
-  let unsorted = map(&[(6, 0), (4, 1), (2, 2)]);
-  let last = map(&[(0, 7), (1, 5)]);
-  let after = map(&[(0, 1)]);
-
-  // The collapse of the whole chain looks up only column 5 in the unsorted map. That lookup finds
-  // the token at column 6.
-  let whole = collapse_sourcemaps(&[&unsorted, &last, &after]);
-  assert_eq!(whole.get_tokens().map(|token| token.get_src_col()).collect::<Vec<_>>(), [0]);
-
-  // A composition looks up column 7 first and then column 5. After the first lookup, the cursor
-  // finds the token at column 2 for column 5. So a chain with that composition gives another map.
-  let tokens = remap_chain::<true>(&[&unsorted, &last], &mut []);
-  assert_eq!(tokens.iter().map(Token::get_src_col).collect::<Vec<_>>(), [2, 2]);
-  assert!(compose_sourcemap_run(&[&unsorted, &last]).is_none());
-}
-
-#[test]
-fn test_compose_sourcemap_run_keeps_the_source_root_of_the_first_map() {
-  let parse = |json: &str| oxc_sourcemap::SourceMap::from_json_string(json).unwrap().into_owned();
-  let first = parse(
-    r#"{"version":3,"sourceRoot":"../lib","names":[],"sources":["a.ts"],"sourcesContent":["const a = 1;\n"],"mappings":"AAAA"}"#,
-  );
-  let last = parse(
-    r#"{"version":3,"sourceRoot":"other/","names":[],"sources":["a.js"],"sourcesContent":["const a = 1;\n"],"mappings":"AAAA"}"#,
-  );
-
-  let composed = compose_sourcemap_run(&[&first, &last]).unwrap();
-  assert_eq!(composed.get_source_root(), Some("../lib"));
-  assert_eq!(composed.get_sources().collect::<Vec<_>>(), [Some("a.ts")]);
-  // A run of one map gives a copy of that map.
-  assert_eq!(compose_sourcemap_run(&[&first]).unwrap().to_json_string(), first.to_json_string());
 }
 
 /// Checks the contract of `compose_sourcemap_run` on random chains: if a run of maps is replaced

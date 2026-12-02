@@ -1223,16 +1223,15 @@ impl GenerateStage<'_> {
       input_base,
     );
 
-    self
-      .apply_manual_code_splitting(
-        group_plan,
-        index_splitting_info,
-        &mut module_is_assigned,
-        chunk_graph,
-        input_base,
-        &tag_registry,
-      )
-      .await?;
+    Box::pin(self.apply_manual_code_splitting(
+      group_plan,
+      index_splitting_info,
+      &mut module_is_assigned,
+      chunk_graph,
+      input_base,
+      &tag_registry,
+    ))
+    .await?;
 
     // If it is allow to allow that entry chunks have the different exports as the underlying entry module.
     // This is used to generate less chunks when possible.

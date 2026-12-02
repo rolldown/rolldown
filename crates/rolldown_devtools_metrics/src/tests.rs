@@ -366,15 +366,15 @@ fn fold_load_calls(
 }
 
 #[test]
-fn noop_hooks_rank_javascript_hooks_by_wasted_calls_before_builtin_hooks() {
+fn noop_hooks_rank_javascript_hooks_by_wasted_calls_before_rust_hooks() {
   let base = Instant::now();
   let mut agg =
     MetricsAggregator::new(MetricsConfig { dir: "ignored".to_string(), top_n: 3, delta: true });
   agg.fold(&session_meta(), base);
   agg.fold(&json!({"action": "BuildStart"}), base);
-  // Builtin hooks with a 100% share and more no-op calls than any JavaScript hook.
+  // Rust plugin hooks (`builtin:*`, `rolldown:*`) with a 100% share and more no-op calls than any JavaScript hook.
   fold_load_calls(&mut agg, base, "builtin:a", 1000, 1000);
-  fold_load_calls(&mut agg, base, "builtin:b", 900, 900);
+  fold_load_calls(&mut agg, base, "rolldown:b", 900, 900);
   // A 99.8% JavaScript hook on a hot path, and a 100% JavaScript hook that ran twice.
   fold_load_calls(&mut agg, base, "js-hot", 500, 499);
   fold_load_calls(&mut agg, base, "js-rare", 2, 2);
@@ -384,9 +384,9 @@ fn noop_hooks_rank_javascript_hooks_by_wasted_calls_before_builtin_hooks() {
   let report = agg.build_report(None, None);
 
   let order: Vec<&str> = report.noop_hooks.iter().map(|r| r.plugin.as_str()).collect();
-  // JavaScript hooks by no-op calls, then builtin hooks; top_n cuts the builtin rows first.
+  // JavaScript hooks by no-op calls, then Rust plugin hooks; top_n cuts the Rust rows first.
   assert_eq!(order, vec!["js-hot", "js-half", "js-rare"]);
-  // js-hot (99.8%) and js-rare (100%) count; js-half (50%) and builtin hooks do not.
+  // js-hot (99.8%) and js-rare (100%) count; js-half (50%) and Rust plugin hooks do not.
   assert_eq!(report.metrics["plugins.js_noop_hook_count"], int(2));
   assert_eq!(report.metrics["plugins.noop_hook_count"], int(3));
   let timing = render::render_timing(&report);

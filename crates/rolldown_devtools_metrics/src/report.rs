@@ -90,8 +90,8 @@ pub(crate) struct Report {
   pub packages: PackagesSection,
   pub plugins: Vec<PluginSection>,
   pub transform_hotspots: Vec<TransformHotspot>,
-  /// Hooks with no-op calls: JavaScript plugin hooks first, then `builtin:*` hooks, each group
-  /// with the most no-op calls first — see [`NoopHookRow`] and [`is_builtin_plugin`].
+  /// Hooks with no-op calls: JavaScript plugin hooks first, then Rust plugin hooks, each group
+  /// with the most no-op calls first — see [`NoopHookRow`] and [`is_rust_plugin`].
   pub noop_hooks: Vec<NoopHookRow>,
   /// Change vs the immediately previous build (`.state.json`).
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -279,10 +279,12 @@ pub(crate) struct HookRow {
   pub noop_calls: usize,
 }
 
-/// Builtin plugins (`builtin:*`) run in Rust, so their no-op calls skip the Rust→JavaScript
-/// crossing and cost little. Every other plugin is ranked as a JavaScript plugin.
-pub(crate) fn is_builtin_plugin(name: &str) -> bool {
-  name.starts_with("builtin:")
+/// Rust plugins skip the Rust→JavaScript crossing, so their no-op calls cost little. Rolldown
+/// names them `builtin:*` (builtin plugins) or `rolldown:*` (such as `rolldown:vite-resolve`,
+/// which Vite uses). The devtools events carry only the plugin name, so the prefix decides; every
+/// other plugin is ranked as a JavaScript plugin.
+pub(crate) fn is_rust_plugin(name: &str) -> bool {
+  name.starts_with("builtin:") || name.starts_with("rolldown:")
 }
 
 /// A JavaScript plugin hook at or above this no-op share counts as "mostly no-op" in
@@ -529,7 +531,7 @@ impl MetricsAggregator {
       .hook_calls
       .iter()
       .filter(|((plugin, _), s)| {
-        !is_builtin_plugin(plugin)
+        !is_rust_plugin(plugin)
           && s.count > 0
           && s.noop_calls as f64 >= NOOP_MOST_RATIO * s.count as f64
       })
@@ -711,7 +713,7 @@ impl MetricsAggregator {
   }
 
   /// Hooks with at least one no-op call. JavaScript plugin hooks come first, since only their
-  /// calls pay the Rust→JavaScript crossing; `builtin:*` hooks follow. Within each group the
+  /// calls pay the Rust→JavaScript crossing; Rust plugin hooks follow. Within each group the
   /// most no-op calls (wasted calls) come first, so a 99% no-op hook on a hot path outranks a
   /// 100% no-op hook that ran a few times.
   fn noop_hooks_section(&self) -> Vec<NoopHookRow> {
@@ -728,8 +730,8 @@ impl MetricsAggregator {
       })
       .collect();
     rows.sort_by(|a, b| {
-      is_builtin_plugin(&a.plugin)
-        .cmp(&is_builtin_plugin(&b.plugin))
+      is_rust_plugin(&a.plugin)
+        .cmp(&is_rust_plugin(&b.plugin))
         .then_with(|| b.noop_calls.cmp(&a.noop_calls))
         .then_with(|| b.calls.cmp(&a.calls))
         .then_with(|| a.plugin.cmp(&b.plugin))

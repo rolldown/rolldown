@@ -71,15 +71,17 @@ app get two folders. `report_dir_is_one_folder_per_output` in
 `crates/rolldown_devtools_metrics/src/tests.rs` pins the mapping. The two modes are
 exclusive today: a report build writes no event log.
 
-`metrics.json` → `noopHooks` ranks JavaScript plugin hooks before `builtin:*` hooks, and
+`metrics.json` → `noopHooks` ranks JavaScript plugin hooks before Rust plugin hooks, and
 each group by no-op calls, not by no-op share. Only a JavaScript call pays the Rust→JavaScript
 crossing, and the wasted calls are what a hook filter saves. Ranked by share, 100% no-op
 builtin hooks filled the top-N list and pushed a 99.8% no-op JavaScript `resolveId` on a hot
 path off it. For the same reason the `entry.md` headline reads
 `plugins.js_noop_hook_count` (JavaScript hooks with at least 9 in 10 no-op calls, the timing
 view's "most"), while `plugins.noop_hook_count` (every call a no-op, builtin included) stays
-for existing readers. `is_builtin_plugin` in `report.rs` tells the two groups apart by the
-`builtin:` name prefix.
+for existing readers. `is_rust_plugin` in `report.rs` tells the two groups apart by name: `builtin:*` and
+`rolldown:*` (`rolldown:vite-resolve`, which Vite uses) are Rust plugins. The devtools
+events carry only the plugin name; a field that records whether a plugin is JavaScript would
+make this exact.
 
 In `module-graph.json`, `entryModuleIndices`, import targets, and `idom` refer to
 positions in the `modules` array. `entryModules` and each module's `id` are display

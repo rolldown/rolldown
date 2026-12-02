@@ -95,13 +95,11 @@ pub fn collapse_two_sourcemaps_owned(
 ) -> SourceMap {
   #[expect(clippy::cast_possible_truncation)]
   let origin_name_count = origin_map.get_names().len() as u32;
-  let mut chain_with_offsets = [(origin_map.lookup_cursor(), 0u32)];
   let tokens = if origin_name_count == 0 {
-    remap_tokens::<false, false>(second_map, &mut chain_with_offsets, 0, &mut [])
+    remap_two_maps::<false, false>(second_map, &origin_map, 0, &mut [])
   } else {
-    remap_tokens::<true, false>(second_map, &mut chain_with_offsets, origin_name_count, &mut [])
+    remap_two_maps::<true, false>(second_map, &origin_map, origin_name_count, &mut [])
   };
-  drop(chain_with_offsets);
   let mut parts = origin_map.into_parts();
   parts.names.reserve(second_map.get_names().len());
   parts.names.extend(second_map.get_names().map(owned));
@@ -159,7 +157,7 @@ pub fn trace_token_in_lookup_table(
   ))
 }
 
-/// Applies the exact per-line unmapped-segment compaction rules of `remap_tokens` to pre-traced
+/// Applies the exact per-line unmapped-segment compaction rules of `remap_chain` to pre-traced
 /// tokens.
 pub fn compact_traced_tokens(second_tokens: &[Token], traced: &[Option<Token>]) -> Box<[Token]> {
   debug_assert_eq!(second_tokens.len(), traced.len());
@@ -505,63 +503,110 @@ fn copy_sources(map: &oxc_sourcemap::SourceMap<'_>, used: Option<&[bool]>) -> So
   )
 }
 
-/// Packs `(line, col)` into a single comparable key in lexicographic order.
-#[inline]
-fn pos_key(line: u32, col: u32) -> u64 {
-  (u64::from(line) << 32) | u64::from(col)
+#[derive(Clone, Copy)]
+struct TokenScanner<'a, 'b> {
+  map: &'a oxc_sourcemap::SourceMap<'b>,
+  offset: u32,
+  idx: u32,
+  prev_line: u32,
+  prev_col: u32,
 }
 
-/// Advances a monotonic two-pointer scan over `map`'s tokens to match
-/// `LookupCursor::lookup_token_approx`.
-///
-/// Assumes `map`'s tokens are sorted by `(dst_line, dst_col)` and `map.get_tokens().len() < u32::MAX`.
-/// Returns `Err(())` if `(line, col)` moves backwards relative to `prev_target`, so the caller can
-/// fall back to `LookupCursor` without having built a lookup table on the monotonic fast path.
-#[inline]
-fn scan_approx_token(
-  map: &oxc_sourcemap::SourceMap<'_>,
-  idx: &mut u32,
-  prev_target: &mut u64,
-  line: u32,
-  col: u32,
-) -> Result<Option<Token>, ()> {
-  let target = pos_key(line, col);
-  if target < *prev_target {
-    return Err(());
+impl<'a, 'b> TokenScanner<'a, 'b> {
+  #[inline]
+  fn new(map: &'a oxc_sourcemap::SourceMap<'b>, offset: u32) -> Self {
+    Self { map, offset, idx: 0, prev_line: 0, prev_col: 0 }
   }
-  *prev_target = target;
 
-  let mut i = *idx;
-  let cur = loop {
-    let Some(token) = map.get_token(i) else {
-      break None;
-    };
-    if pos_key(token.get_dst_line(), token.get_dst_col()) < target {
-      i += 1;
-    } else {
-      break Some(token);
+  /// Advances a monotonic two-pointer scan over `self.map`'s tokens to match
+  /// `LookupCursor::lookup_token_approx`.
+  ///
+  /// Assumes `self.map`'s tokens are sorted by `(dst_line, dst_col)` and
+  /// `self.map.get_tokens().len() < u32::MAX`. Returns `Err(())` if `(line, col)` moves
+  /// backwards relative to the previous query, so the caller can fall back to `LookupCursor`
+  /// without having built a lookup table on the monotonic fast path.
+  #[expect(clippy::inline_always)]
+  #[inline(always)]
+  fn scan_approx_token(&mut self, line: u32, col: u32) -> Result<Option<Token>, ()> {
+    if line < self.prev_line || (line == self.prev_line && col <= self.prev_col) {
+      if line < self.prev_line || col < self.prev_col {
+        return Err(());
+      }
+      return Ok(self.scan_approx_repeated(line, col));
     }
-  };
-  *idx = i;
+    self.prev_line = line;
+    self.prev_col = col;
 
-  if let Some(token) = cur {
-    if token.get_dst_line() == line && token.get_dst_col() == col {
-      return Ok(Some(token));
+    let mut index = self.idx;
+    while let Some(token) = self.map.get_token(index) {
+      let token_line = token.get_dst_line();
+      if token_line == line {
+        let token_col = token.get_dst_col();
+        if token_col == col {
+          self.idx = index + 1;
+          return Ok(Some(token));
+        }
+        if token_col < col {
+          index += 1;
+          continue;
+        }
+      } else if token_line < line {
+        index += 1;
+        continue;
+      }
+
+      self.idx = index;
+      return Ok(self.resolve_non_exact(index, line, Some(token)));
     }
+
+    self.idx = index;
+    Ok(self.resolve_non_exact(index, line, None))
   }
-  if i > 0 {
-    if let Some(prev) = map.get_token(i - 1) {
-      if prev.get_dst_line() == line {
-        return Ok(Some(prev));
+
+  #[cold]
+  fn scan_approx_repeated(&mut self, line: u32, col: u32) -> Option<Token> {
+    if self.idx > 0 {
+      if let Some(prev) = self.map.get_token(self.idx - 1) {
+        if prev.get_dst_line() == line && prev.get_dst_col() == col {
+          return Some(prev);
+        }
       }
     }
-  }
-  if let Some(token) = cur {
-    if token.get_dst_line() == line {
-      return Ok(Some(token));
+    let mut index = self.idx;
+    while let Some(token) = self.map.get_token(index) {
+      let token_line = token.get_dst_line();
+      if token_line == line {
+        let token_col = token.get_dst_col();
+        if token_col == col {
+          self.idx = index + 1;
+          return Some(token);
+        }
+        if token_col < col {
+          index += 1;
+          continue;
+        }
+      } else if token_line < line {
+        index += 1;
+        continue;
+      }
+      self.idx = index;
+      return self.resolve_non_exact(index, line, Some(token));
     }
+    self.idx = index;
+    self.resolve_non_exact(index, line, None)
   }
-  Ok(None)
+
+  #[inline]
+  fn resolve_non_exact(&self, index: u32, line: u32, cur: Option<Token>) -> Option<Token> {
+    if index > 0 {
+      if let Some(prev) = self.map.get_token(index - 1) {
+        if prev.get_dst_line() == line {
+          return Some(prev);
+        }
+      }
+    }
+    cur.filter(|token| token.get_dst_line() == line)
+  }
 }
 
 #[inline]
@@ -580,23 +625,24 @@ fn mark_name_used<const MARK_NAMES: bool>(name_id: Option<u32>, name_used: &mut 
 /// Tracks per-line unmapped boundary state while emitting remapped tokens.
 struct LineBoundary {
   dst_line: Option<u32>,
+  leading_unmapped_col: Option<u32>,
   has_mapping: bool,
   is_mapped: bool,
-  leading_unmapped: Option<Token>,
 }
 
 impl LineBoundary {
   fn new() -> Self {
-    Self { dst_line: None, has_mapping: false, is_mapped: false, leading_unmapped: None }
+    Self { dst_line: None, leading_unmapped_col: None, has_mapping: false, is_mapped: false }
   }
 
   #[inline]
   fn push(&mut self, remapped: &mut Vec<Token>, token: Token, mapped_token: Option<Token>) {
-    if self.dst_line != Some(token.get_dst_line()) {
-      self.dst_line = Some(token.get_dst_line());
+    let dst_line = token.get_dst_line();
+    if self.dst_line != Some(dst_line) {
+      self.dst_line = Some(dst_line);
+      self.leading_unmapped_col = None;
       self.has_mapping = false;
       self.is_mapped = false;
-      self.leading_unmapped = None;
     }
 
     if let Some(mapped_token) = mapped_token {
@@ -604,8 +650,8 @@ impl LineBoundary {
         // Keep a leading unmapped segment when this line later becomes mapped. Approximate
         // lookups clamp positions before the first segment, so dropping it would extend the
         // first mapping backwards during another composition.
-        if let Some(leading_unmapped) = self.leading_unmapped.take() {
-          remapped.push(leading_unmapped);
+        if let Some(col) = self.leading_unmapped_col.take() {
+          remapped.push(Token::new(dst_line, col, 0, 0, None, None));
         }
         self.has_mapping = true;
       }
@@ -614,13 +660,12 @@ impl LineBoundary {
     } else if self.is_mapped {
       // One segment is enough to terminate the mapped range. Further misses on this line remain
       // unmapped without additional tokens.
-      remapped.push(Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None));
+      remapped.push(Token::new(dst_line, token.get_dst_col(), 0, 0, None, None));
       self.is_mapped = false;
-    } else if !self.has_mapping && self.leading_unmapped.is_none() {
+    } else if !self.has_mapping && self.leading_unmapped_col.is_none() {
       // Defer this segment until the line produces a mapping. A wholly unmapped line needs no
       // tokens, but a leading unmapped range before a later mapping must remain explicit.
-      self.leading_unmapped =
-        Some(Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None));
+      self.leading_unmapped_col = Some(token.get_dst_col());
     }
   }
 }
@@ -653,17 +698,30 @@ fn remap_chain(
   // A token's name id in the result is `local_id + offset`, where `offset` counts the names of
   // the maps before its map.
   let mut offset = 0;
-  let mut maps_with_offsets: Vec<_> = chain_without_last
-    .iter()
-    .map(|&sourcemap| {
-      let map_offset = offset;
-      #[expect(clippy::cast_possible_truncation)]
-      let name_count = sourcemap.get_names().len() as u32;
-      offset += name_count;
-      (sourcemap, map_offset)
-    })
-    .collect();
-  maps_with_offsets.reverse();
+  let mut stack_maps = [(*last_map, 0u32); 4];
+  let mut heap_maps = Vec::new();
+  let maps_with_offsets: &mut [(&oxc_sourcemap::SourceMap<'_>, u32)] =
+    if chain_without_last.len() <= stack_maps.len() {
+      let count = chain_without_last.len();
+      for (index, &sourcemap) in chain_without_last.iter().enumerate() {
+        let map_offset = offset;
+        #[expect(clippy::cast_possible_truncation)]
+        let name_count = sourcemap.get_names().len() as u32;
+        offset += name_count;
+        stack_maps[count - 1 - index] = (sourcemap, map_offset);
+      }
+      &mut stack_maps[..count]
+    } else {
+      heap_maps.extend(chain_without_last.iter().map(|&sourcemap| {
+        let map_offset = offset;
+        #[expect(clippy::cast_possible_truncation)]
+        let name_count = sourcemap.get_names().len() as u32;
+        offset += name_count;
+        (sourcemap, map_offset)
+      }));
+      heap_maps.reverse();
+      &mut heap_maps
+    };
   let last_offset = offset;
 
   let remap = match (last_offset == 0, name_used.is_empty()) {
@@ -672,7 +730,7 @@ fn remap_chain(
     (false, true) => remap_many_maps::<true, false>,
     (false, false) => remap_many_maps::<true, true>,
   };
-  remap(last_map, &maps_with_offsets, last_offset, name_used)
+  remap(last_map, maps_with_offsets, last_offset, name_used)
 }
 
 /// Remaps `last_map`'s tokens through a single earlier map.
@@ -693,25 +751,23 @@ fn remap_two_maps<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
   let mut remapped = Vec::with_capacity(total_tokens);
   let mut boundary = LineBoundary::new();
 
-  if earlier_map.get_tokens().len() < u32::MAX as usize {
-    let mut idx = 0u32;
-    let mut prev_target = 0u64;
-    for (token_idx, token) in last_map.get_tokens().enumerate() {
+  if total_tokens < u32::MAX as usize && earlier_map.get_tokens().len() < u32::MAX as usize {
+    let mut scanner = TokenScanner::new(earlier_map, 0);
+    #[expect(clippy::cast_possible_truncation)]
+    let total_tokens = total_tokens as u32;
+    for token_idx in 0..total_tokens {
+      let Some(token) = last_map.get_token(token_idx) else {
+        break;
+      };
       let mapped_token = if token.get_source_id().is_some() {
-        match scan_approx_token(
-          earlier_map,
-          &mut idx,
-          &mut prev_target,
-          token.get_src_line(),
-          token.get_src_col(),
-        ) {
+        match scanner.scan_approx_token(token.get_src_line(), token.get_src_col()) {
           Err(()) => {
             return remap_two_maps_with_cursor::<TRACK_NAMES, MARK_NAMES>(
               last_map,
               earlier_map,
               last_offset,
               name_used,
-              token_idx,
+              token_idx as usize,
               boundary,
               remapped,
             );
@@ -809,31 +865,44 @@ fn remap_many_maps<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
   let mut remapped = Vec::with_capacity(total_tokens);
   let mut boundary = LineBoundary::new();
 
-  if maps.iter().all(|&(map, _)| map.get_tokens().len() < u32::MAX as usize) {
-    let mut scanners: Vec<(&oxc_sourcemap::SourceMap<'_>, u32, u32, u64)> =
-      maps.iter().map(|&(map, offset)| (map, offset, 0u32, 0u64)).collect();
+  if total_tokens < u32::MAX as usize
+    && maps.iter().all(|&(map, _)| map.get_tokens().len() < u32::MAX as usize)
+  {
+    let mut stack_scanners = [TokenScanner::new(last_map, 0); 4];
+    let mut heap_scanners = Vec::new();
+    let scanners: &mut [TokenScanner<'_, '_>] = if maps.len() <= stack_scanners.len() {
+      for index in 0..maps.len() {
+        let (map, offset) = maps[index];
+        stack_scanners[index] = TokenScanner::new(map, offset);
+      }
+      &mut stack_scanners[..maps.len()]
+    } else {
+      heap_scanners.extend(maps.iter().map(|&(map, offset)| TokenScanner::new(map, offset)));
+      &mut heap_scanners
+    };
 
-    for (token_idx, token) in last_map.get_tokens().enumerate() {
+    #[expect(clippy::cast_possible_truncation)]
+    let total_tokens = total_tokens as u32;
+    for token_idx in 0..total_tokens {
+      let Some(token) = last_map.get_token(token_idx) else {
+        break;
+      };
       let mut mapped_token = None;
       if token.get_source_id().is_some() {
-        let mut original_token = token;
+        let mut src_line = token.get_src_line();
+        let mut src_col = token.get_src_col();
+        let mut source_id = token.get_source_id();
         let mut name_id = token.get_name_id().map(|id| id + last_offset);
         let mut ok = true;
-        for (earlier_map, map_offset, idx, prev_target) in &mut scanners {
-          match scan_approx_token(
-            earlier_map,
-            idx,
-            prev_target,
-            original_token.get_src_line(),
-            original_token.get_src_col(),
-          ) {
+        for scanner in scanners.iter_mut() {
+          match scanner.scan_approx_token(src_line, src_col) {
             Err(()) => {
               return remap_many_maps_with_cursors::<TRACK_NAMES, MARK_NAMES>(
                 last_map,
                 maps,
                 last_offset,
                 name_used,
-                token_idx,
+                token_idx as usize,
                 boundary,
                 remapped,
               );
@@ -841,9 +910,11 @@ fn remap_many_maps<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
             Ok(Some(traced)) if traced.get_source_id().is_some() => {
               if TRACK_NAMES {
                 // Prefer the name from this (earlier) map; otherwise carry forward the downstream one.
-                name_id = traced.get_name_id().map(|id| id + *map_offset).or(name_id);
+                name_id = traced.get_name_id().map(|id| id + scanner.offset).or(name_id);
               }
-              original_token = traced;
+              src_line = traced.get_src_line();
+              src_col = traced.get_src_col();
+              source_id = traced.get_source_id();
             }
             Ok(_) => {
               ok = false;
@@ -856,9 +927,9 @@ fn remap_many_maps<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
           mapped_token = Some(Token::new(
             token.get_dst_line(),
             token.get_dst_col(),
-            original_token.get_src_line(),
-            original_token.get_src_col(),
-            original_token.get_source_id(),
+            src_line,
+            src_col,
+            source_id,
             name_id,
           ));
         }

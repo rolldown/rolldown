@@ -1180,6 +1180,8 @@ impl GenerateStage<'_> {
   /// The runtime module is split off the same way, since it gets a chunk of its own before the
   /// groups (`extract_standalone_runtime_chunk`). In the node of its bits, it would add edges that
   /// the output does not have, and a group chunk that uses the runtime would then reject moves.
+  /// An atom whose move `fold_without_groups` rejected tries no move. Without the group modules,
+  /// the move can be acyclic, but nothing checks the order it gives the modules.
   fn split_atoms_for_plan(
     &self,
     fold: FoldWithoutGroups,
@@ -1255,14 +1257,9 @@ impl GenerateStage<'_> {
       }
     }
 
-    prepared.reduced_bits_by_atom = prepared
-      .atoms
+    prepared.reduced_bits_by_atom = origin
       .iter()
-      .zip(&origin)
-      .map(|(atom, &origin)| {
-        let reduced = &prepared.reduced_bits_by_atom[origin];
-        if atom.manual_group.is_some() && !moved[origin] { None } else { reduced.clone() }
-      })
+      .map(|&origin| prepared.reduced_bits_by_atom[origin].clone().filter(|_| moved[origin]))
       .collect();
     prepared
   }

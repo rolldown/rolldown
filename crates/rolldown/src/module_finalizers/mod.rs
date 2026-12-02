@@ -3741,32 +3741,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                       false,
                     );
 
-                    // __toESM
-                    let to_esm_fn_ref = self.finalized_expr_for_runtime_symbol("__toESM");
-
-                    // require_foo
-                    let (importee_wrapper_ref_expr, _) = self.finalized_expr_for_symbol_ref(
-                      importee_linking_info.wrapper_ref.unwrap(),
-                      false,
-                      false,
-                    );
-
+                    // `__toESM(require_foo())`, or `__toESM(foo)` for a CommonJS entry in
+                    // another chunk, whose expression is already its `module.exports`
                     let call_expr = CallExpression::new_re_export_call(
                       re_export_fn_name,
                       importer_namespace_ref,
-                      Expression::new_to_esm_wrapper(
-                        to_esm_fn_ref,
-                        ast::Expression::new_call_expression(
-                          SPAN,
-                          importee_wrapper_ref_expr,
-                          None,
-                          [],
-                          false,
-                          self,
-                        ),
-                        self.ctx.module.should_consider_node_esm_spec_for_static_import(),
-                        self,
-                      ),
+                      self.cjs_import_init_expr(importee.idx, true),
                       self,
                     );
 

@@ -2,8 +2,8 @@ use std::collections::hash_map::Entry;
 
 use rolldown_common::{
   DeclaredSymbols, EntryPoint, ExportsKind, ImportKind, ImportRecordMeta, Module, ModuleIdx,
-  OutputFormat, PreserveEntrySignatures, SharedNormalizedBundlerOptions, StmtInfo, StmtInfoMeta,
-  SymbolRef, SymbolRefFlags, TaggedSymbolRef, WrapKind,
+  ModuleTable, OutputFormat, PreserveEntrySignatures, SharedNormalizedBundlerOptions, StmtInfo,
+  StmtInfoMeta, SymbolRef, SymbolRefFlags, TaggedSymbolRef, WrapKind,
   dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::IndexBitSet;
@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
 use crate::{
-  types::linking_metadata::{InlinedDynamicNamespace, LinkingMetadata},
+  types::linking_metadata::{InlinedDynamicNamespace, LinkingMetadata, LinkingMetadataVec},
   utils::chunk::normalize_preserve_entry_signature,
 };
 
@@ -74,32 +74,35 @@ fn init_entry_point_stmt_info(
   meta.referenced_symbols_by_entry_point_chunk.extend(referenced_symbols);
 }
 
-impl LinkStage<'_> {
-  /// Returns `true` when `entry_idx` is an ES module whose chain of `export *` reaches a CommonJS
-  /// module in the bundle.
-  fn star_export_chain_reaches_commonjs(&self, entry_idx: ModuleIdx) -> bool {
-    let Some(entry) = self.module_table[entry_idx].as_normal() else { return false };
-    if !matches!(entry.exports_kind, ExportsKind::Esm) || !self.metas[entry_idx].has_dynamic_exports
-    {
-      return false;
-    }
-    let mut visited = FxHashSet::from_iter([entry_idx]);
-    let mut stack = vec![entry];
-    while let Some(module) = stack.pop() {
-      for importee_idx in module.star_export_module_ids() {
-        if !self.metas[importee_idx].has_dynamic_exports || !visited.insert(importee_idx) {
-          continue;
-        }
-        let Some(importee) = self.module_table[importee_idx].as_normal() else { continue };
-        if matches!(importee.exports_kind, ExportsKind::CommonJs) {
-          return true;
-        }
-        stack.push(importee);
-      }
-    }
-    false
+/// Returns `true` when `entry_idx` is an ES module whose chain of `export *` reaches a CommonJS
+/// module in the bundle.
+fn star_export_chain_reaches_commonjs(
+  module_table: &ModuleTable,
+  metas: &LinkingMetadataVec,
+  entry_idx: ModuleIdx,
+) -> bool {
+  let Some(entry) = module_table[entry_idx].as_normal() else { return false };
+  if !matches!(entry.exports_kind, ExportsKind::Esm) || !metas[entry_idx].has_dynamic_exports {
+    return false;
   }
+  let mut visited = FxHashSet::from_iter([entry_idx]);
+  let mut stack = vec![entry];
+  while let Some(module) = stack.pop() {
+    for importee_idx in module.star_export_module_ids() {
+      if !metas[importee_idx].has_dynamic_exports || !visited.insert(importee_idx) {
+        continue;
+      }
+      let Some(importee) = module_table[importee_idx].as_normal() else { continue };
+      if matches!(importee.exports_kind, ExportsKind::CommonJs) {
+        return true;
+      }
+      stack.push(importee);
+    }
+  }
+  false
+}
 
+impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
   #[expect(clippy::too_many_lines)]
   pub(super) fn create_exports_for_ecma_modules(&mut self) {
@@ -189,26 +192,23 @@ impl LinkStage<'_> {
       }
     }
 
+    // See internal-docs/linking/reference-needed-symbols/implementation.md.
     if !matches!(self.options.format, OutputFormat::Esm) {
-      let entries_copying_namespace = self
-        .entries
-        .iter()
-        .filter(|(idx, entries)| {
-          entries.iter().any(|entry| entry.kind.is_user_defined())
-            && !matches!(
-              normalize_preserve_entry_signature(
-                &self.overrode_preserve_entry_signature_map,
-                self.options,
-                **idx,
-              ),
-              PreserveEntrySignatures::False
-            )
-            && self.star_export_chain_reaches_commonjs(**idx)
-        })
-        .map(|(idx, _)| *idx)
-        .collect::<Vec<_>>();
-      for idx in entries_copying_namespace {
-        self.metas[idx].entry_copies_namespace_to_exports = true;
+      for (&idx, entries) in &self.entries {
+        if !entries.iter().any(|entry| entry.kind.is_user_defined())
+          || matches!(
+            normalize_preserve_entry_signature(
+              &self.overrode_preserve_entry_signature_map,
+              self.options,
+              idx,
+            ),
+            PreserveEntrySignatures::False
+          )
+        {
+          continue;
+        }
+        self.metas[idx].entry_copies_namespace_to_exports =
+          star_export_chain_reaches_commonjs(&self.module_table, &self.metas, idx);
       }
     }
 

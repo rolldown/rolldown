@@ -9,7 +9,8 @@ const {
 	compareError,
 	compareLogs,
 	runTestSuiteWithSamples,
-	adaptPluginForRolldown
+	adaptPluginForRolldown,
+	isRolldownOnlyLog
 	// verifyAstPlugin
 } = require('../utils.js');
 
@@ -137,8 +138,7 @@ runTestSuiteWithSamples(
 					.rollup({
 						input: path.join(directory, 'main.js'),
 						onLog: (level, log) => {
-							// Rollup does not emit this Rolldown-specific diagnostic.
-							if (log.code === 'INEFFECTIVE_DYNAMIC_IMPORT') return;
+							if (isRolldownOnlyLog(log)) return;
 							logs.push({ level, ...log });
 							if (level === 'warn' && !config.expectedWarnings?.includes(log.code)) {
 								warnings.push(log);

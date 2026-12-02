@@ -10,6 +10,7 @@ const oxc = require('oxc-transform')
 const { rollup } = require('../../dist/rollup');
 const {
 	compareLogs,
+	isRolldownOnlyLog,
 	normaliseOutput: normalizeOutput,
 	runTestSuiteWithSamples,
 } = require('../utils.js');
@@ -47,8 +48,7 @@ runTestSuiteWithSamples(
 								// Disable inlineConst for rollup tests, see https://github.com/rolldown/rolldown/issues/8100
 								optimization: { inlineConst: false },
 								onLog: (level, log) => {
-									// Rollup does not emit this Rolldown-specific diagnostic.
-									if (log.code === 'INEFFECTIVE_DYNAMIC_IMPORT') return;
+									if (isRolldownOnlyLog(log)) return;
 									logs.push({ level, ...log });
 									if (level === 'warn' && !config.expectedWarnings?.includes(log.code)) {
 										warnings.push(log);

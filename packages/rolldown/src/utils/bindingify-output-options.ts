@@ -1,6 +1,10 @@
 import type { BindingChunkingContext, BindingOutputOptions } from '../binding.cjs';
 import type { LogHandler } from '../log/log-handler';
-import { logMissingCodeSplittingGroupDebugName } from '../log/logs';
+import {
+  logDeprecation,
+  logIgnoredOption,
+  logMissingCodeSplittingGroupDebugName,
+} from '../log/logs';
 import { LOG_LEVEL_WARN } from '../log/logging';
 import type {
   CodeSplittingGroup,
@@ -20,28 +24,12 @@ import {
   type PluginTimingsRecorder,
 } from './plugin-timings';
 
-type Warn = (message: string) => void;
-
-// consola is costly to load, so import the CLI logger only when an option that can warn is set.
-async function getWarn(outputOptions: OutputOptions): Promise<Warn> {
-  if (
-    outputOptions.legalComments == null &&
-    outputOptions.inlineDynamicImports == null &&
-    outputOptions.advancedChunks == null &&
-    outputOptions.manualChunks == null
-  ) {
-    return (message) => console.warn(message);
-  }
-  const { logger } = await import('../cli/logger');
-  return (message) => logger.warn(message);
-}
-
-export async function bindingifyOutputOptions(
+export function bindingifyOutputOptions(
   outputOptions: OutputOptions,
   pluginContextData: PluginContextData,
   onLog: LogHandler,
   timings: PluginTimingsRecorder | undefined,
-): Promise<BindingOutputOptions> {
+): BindingOutputOptions {
   const {
     dir,
     charset,
@@ -83,11 +71,11 @@ export async function bindingifyOutputOptions(
     strictExecutionOrder,
   } = outputOptions;
 
-  // Await before the first warning, so concurrent builds don't interleave their warnings.
-  const warn = await getWarn(outputOptions);
-
   if (legalComments != null) {
-    warn('`legalComments` option is deprecated, please use `comments.legal` instead.');
+    onLog(
+      LOG_LEVEL_WARN,
+      logDeprecation('`legalComments` option is deprecated, please use `comments.legal` instead.'),
+    );
   }
 
   // Handle codeSplitting and inlineDynamicImports
@@ -99,7 +87,6 @@ export async function bindingifyOutputOptions(
     pluginContextData,
     onLog,
     timings,
-    warn,
   );
 
   return {
@@ -279,7 +266,6 @@ function bindingifyCodeSplitting(
   pluginContextData: PluginContextData,
   onLog: LogHandler,
   timings: PluginTimingsRecorder | undefined,
-  warn: Warn,
 ): {
   inlineDynamicImports: BindingOutputOptions['inlineDynamicImports'];
   advancedChunks: BindingOutputOptions['manualCodeSplitting'];
@@ -294,7 +280,10 @@ function bindingifyCodeSplitting(
   if (codeSplitting === false) {
     // Warn if inlineDynamicImports is also set
     if (inlineDynamicImportsOption != null) {
-      warn('`inlineDynamicImports` option is ignored because `codeSplitting: false` is set.');
+      onLog(
+        LOG_LEVEL_WARN,
+        logIgnoredOption('inlineDynamicImports', '`codeSplitting: false` is set'),
+      );
     }
     // Validate that manualChunks is not set with code splitting disabled
     if (manualChunks != null) {
@@ -304,7 +293,10 @@ function bindingifyCodeSplitting(
     }
     // When code splitting is disabled, ignore advancedChunks
     if (advancedChunks != null) {
-      warn('`advancedChunks` option is ignored because `codeSplitting` is set to `false`.');
+      onLog(
+        LOG_LEVEL_WARN,
+        logIgnoredOption('advancedChunks', '`codeSplitting` is set to `false`'),
+      );
     }
     // Return early - no advanced chunks when code splitting is disabled
     return {
@@ -314,14 +306,20 @@ function bindingifyCodeSplitting(
   } else if (codeSplitting === true) {
     // Explicit code splitting enabled - ignore deprecated inlineDynamicImports
     if (inlineDynamicImportsOption != null) {
-      warn('`inlineDynamicImports` option is ignored because `codeSplitting: true` is set.');
+      onLog(
+        LOG_LEVEL_WARN,
+        logIgnoredOption('inlineDynamicImports', '`codeSplitting: true` is set'),
+      );
     }
   } else if (codeSplitting == null) {
     // Default behavior: no inlining, automatic code splitting
     // Check if deprecated inlineDynamicImports is used
     if (inlineDynamicImportsOption != null) {
-      warn(
-        '`inlineDynamicImports` option is deprecated, please use `codeSplitting: false` instead.',
+      onLog(
+        LOG_LEVEL_WARN,
+        logDeprecation(
+          '`inlineDynamicImports` option is deprecated, please use `codeSplitting: false` instead.',
+        ),
       );
       inlineDynamicImports = inlineDynamicImportsOption;
     }
@@ -331,8 +329,9 @@ function bindingifyCodeSplitting(
     chunksOptionName = 'codeSplitting';
     // Ignore inlineDynamicImports if codeSplitting object is specified
     if (inlineDynamicImportsOption != null) {
-      warn(
-        '`inlineDynamicImports` option is ignored because the `codeSplitting` option is specified.',
+      onLog(
+        LOG_LEVEL_WARN,
+        logIgnoredOption('inlineDynamicImports', 'the `codeSplitting` option is specified'),
       );
     }
   }
@@ -347,17 +346,28 @@ function bindingifyCodeSplitting(
   // Handle advancedChunks deprecation (only if codeSplitting is not set to object)
   if (effectiveChunksOption == null) {
     if (advancedChunks != null) {
-      warn('`advancedChunks` option is deprecated, please use `codeSplitting` instead.');
+      onLog(
+        LOG_LEVEL_WARN,
+        logDeprecation(
+          '`advancedChunks` option is deprecated, please use `codeSplitting` instead.',
+        ),
+      );
       effectiveChunksOption = advancedChunks;
       chunksOptionName = 'advancedChunks';
     }
   } else if (advancedChunks != null) {
-    warn('`advancedChunks` option is ignored because the `codeSplitting` option is specified.');
+    onLog(
+      LOG_LEVEL_WARN,
+      logIgnoredOption('advancedChunks', 'the `codeSplitting` option is specified'),
+    );
   }
 
   // Handle manualChunks migration
   if (manualChunks != null && effectiveChunksOption != null) {
-    warn('`manualChunks` option is ignored because the `codeSplitting` option is specified.');
+    onLog(
+      LOG_LEVEL_WARN,
+      logIgnoredOption('manualChunks', 'the `codeSplitting` option is specified'),
+    );
   } else if (manualChunks != null) {
     chunksOptionName = 'manualChunks';
     migratedManualChunksGroup = {
@@ -378,8 +388,9 @@ function bindingifyCodeSplitting(
   // point. Without this, the grouping would be forwarded and then silently discarded in the Rust
   // binding, ignoring the requested groups without any diagnostic.
   if (inlineDynamicImports === true && effectiveChunksOption != null) {
-    warn(
-      '`advancedChunks` option is ignored because `inlineDynamicImports: true` disables code splitting.',
+    onLog(
+      LOG_LEVEL_WARN,
+      logIgnoredOption('advancedChunks', '`inlineDynamicImports: true` disables code splitting'),
     );
     effectiveChunksOption = undefined;
   }

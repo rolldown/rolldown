@@ -1,6 +1,7 @@
 import type { BindingBundlerOptions } from '../binding.cjs';
 import { getLogger, getOnLog } from '../log/logger';
-import { LOG_LEVEL_INFO } from '../log/logging';
+import { LOG_LEVEL_INFO, LOG_LEVEL_WARN } from '../log/logging';
+import { logDeprecation } from '../log/logs';
 import type { InputOptions } from '../options/input-options';
 import type { OutputOptions } from '../options/output-options';
 import { PluginContextData } from '../plugin/plugin-context-data';
@@ -97,8 +98,11 @@ export async function createBundlerOptions(
 
   // Warn if deprecated experimental.strictExecutionOrder is used
   if ((inputOptions.experimental as any)?.strictExecutionOrder !== undefined) {
-    console.warn(
-      '`experimental.strictExecutionOrder` has been stabilized and moved to `output.strictExecutionOrder`. Please update your configuration.',
+    onLog(
+      LOG_LEVEL_WARN,
+      logDeprecation(
+        '`experimental.strictExecutionOrder` has been stabilized and moved to `output.strictExecutionOrder`. Please update your configuration.',
+      ),
     );
   }
 
@@ -125,7 +129,7 @@ export async function createBundlerOptions(
   );
 
   // Convert `OutputOptions` to `BindingOutputOptions`
-  const bindingOutputOptions = await bindingifyOutputOptions(
+  const bindingOutputOptions = bindingifyOutputOptions(
     outputOptions,
     pluginContextData,
     onLog,

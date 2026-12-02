@@ -21,9 +21,14 @@ test('validate input option', async () => {
       devMode: {},
     },
   });
-  expect(consoleSpy).toHaveBeenCalledWith(
-    `\x1b[33mWarning: Invalid input options (4 issues found)\n- For the "input". Invalid type: Expected (string | Array | Object) but received 1. \n- For the "resolve.foo". Invalid key: Expected never but received "foo". \n- For the "watch.chokidar". The "watch.chokidar" option is deprecated, please use "watch.watcher" instead of it. \n- For the "foo". Invalid key: Expected never but received "foo". \x1b[0m`,
-  );
+  expect(consoleSpy.mock.calls).toStrictEqual([
+    [
+      `Unknown input options (3 issues found)\n- For the "resolve.foo". Invalid key: Expected never but received "foo". \n- For the "watch.chokidar". The "watch.chokidar" option is deprecated, please use "watch.watcher" instead of it. \n- For the "foo". Invalid key: Expected never but received "foo". `,
+    ],
+    [
+      `Invalid input options (1 issue found)\n- For the "input". Invalid type: Expected (string | Array | Object) but received 1. `,
+    ],
+  ]);
 });
 
 test('validate output option', async () => {
@@ -38,7 +43,7 @@ test('validate output option', async () => {
     hoistTransitiveImports: false,
   });
   expect(consoleSpy).toHaveBeenCalledWith(
-    `\x1b[33mWarning: Invalid output options (1 issue found)\n- For the "foo". Invalid key: Expected never but received "foo". \x1b[0m`,
+    `Unknown output options (1 issue found)\n- For the "foo". Invalid key: Expected never but received "foo". `,
   );
 });
 
@@ -74,7 +79,7 @@ test('give a warning for hoistTransitiveImports: true', async () => {
     hoistTransitiveImports: true,
   });
   expect(consoleSpy).toHaveBeenCalledWith(
-    `\x1b[33mWarning: Invalid output options (1 issue found)\n- For the "hoistTransitiveImports". Invalid type: Expected false but received true. \x1b[0m`,
+    `Invalid output options (1 issue found)\n- For the "hoistTransitiveImports". Invalid type: Expected false but received true. `,
   );
 });
 

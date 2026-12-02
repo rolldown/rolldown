@@ -1,5 +1,7 @@
+import { logIgnoredOption } from '../log/logs';
 import type { InputOptions } from '../options/input-options';
 import type { OutputOptions } from '../options/output-options';
+import { logOptionWarnings } from '../plugin/plugin-driver';
 import type { RolldownOutput } from '../types/rolldown-output';
 import { rolldown } from './rolldown';
 
@@ -60,9 +62,12 @@ async function build(
   } else {
     const { output, write = true, ...inputOptions } = options;
     if (inputOptions.watch) {
-      console.warn(
-        '`watch` option is ignored because `build()` does not support watch mode. Please use the `watch()` API instead.',
-      );
+      await logOptionWarnings(inputOptions, [
+        logIgnoredOption(
+          'watch',
+          '`build()` does not support watch mode. Please use the `watch()` API instead',
+        ),
+      ]);
     }
     const build = await rolldown(inputOptions);
     try {

@@ -15,7 +15,7 @@ use rolldown_error::Diagnostics;
 use rolldown_utils::rayon::IteratorExt as _;
 use rolldown_utils::{
   indexmap::{FxIndexMap, FxIndexSet},
-  rayon::{IntoParallelRefMutIterator, ParallelIterator},
+  rayon::{IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator},
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -188,15 +188,52 @@ impl<'a> LinkStage<'a> {
 
     scan_stage_output.entry_points.extend(rest);
 
-    let scan_time_side_effects = scan_stage_output
-      .module_table
-      .modules
-      .iter()
-      .map(|module| ScanTimeSideEffects {
-        side_effects: *module.side_effects(),
-        stmt_info_count: scan_stage_output.stmt_infos[module.idx()].len(),
-      })
-      .collect::<IndexVec<ModuleIdx, _>>();
+    let module_count = scan_stage_output.module_table.modules.len();
+    let stmt_infos = std::mem::take(&mut scan_stage_output.stmt_infos);
+    let modules_ref = &scan_stage_output.module_table.modules;
+    let stmt_infos_ref = &stmt_infos;
+
+    let build_side_effect = |module: &rolldown_common::Module| ScanTimeSideEffects {
+      side_effects: *module.side_effects(),
+      stmt_info_count: stmt_infos_ref[module.idx()].len(),
+    };
+    let build_meta = |module: &rolldown_common::Module| {
+      let mut meta = LinkingMetadata::default();
+      meta.dependencies = module
+        .import_records()
+        .iter()
+        .filter_map(|rec| match rec.kind {
+          // Dynamically imported modules are included automatically by `include_statements`
+          // when code splitting is disabled (`codeSplitting: false`).
+          //
+          // HotAccept is an HMR-only edge that should be filtered out here.
+          // NewUrl needs at most the emitted asset's filename; it never executes the target
+          // module. See internal-docs/plugin-asset-module/implementation.md.
+          ImportKind::DynamicImport
+          | ImportKind::Require
+          | ImportKind::HotAccept
+          | ImportKind::NewUrl => None,
+          _ => rec.resolved_module,
+        })
+        .collect();
+      meta.star_exports_from_external_modules = module
+        .as_normal()
+        .map_or(vec![], |inner| inner.star_exports_from_external_modules(modules_ref).collect());
+      meta
+    };
+
+    let (scan_time_side_effects, metas) = if module_count >= 256 {
+      let (side_effects_vec, metas_vec): (Vec<_>, Vec<_>) = modules_ref
+        .par_iter()
+        .map(|module| (build_side_effect(module), build_meta(module)))
+        .unzip();
+      (IndexVec::from_vec(side_effects_vec), IndexVec::from_vec(metas_vec))
+    } else {
+      (
+        modules_ref.iter().map(build_side_effect).collect::<IndexVec<ModuleIdx, _>>(),
+        modules_ref.iter().map(build_meta).collect::<IndexVec<ModuleIdx, _>>(),
+      )
+    };
 
     Self {
       sorted_modules: Vec::new(),
@@ -206,43 +243,13 @@ impl<'a> LinkStage<'a> {
       global_constant_symbol_map: constant_symbol_map,
       depended_runtime_helper: index_vec![
         DependedRuntimeHelperMap::default();
-        scan_stage_output.module_table.modules.len()
+        module_count
       ],
       // `stmt_infos` is produced by the scan stage on the side (in
       // `NormalizedScanStageOutput.stmt_infos`) rather than living on each
       // `EcmaView`, so we can move it directly here.
-      stmt_infos: std::mem::take(&mut scan_stage_output.stmt_infos),
-      metas: scan_stage_output
-        .module_table
-        .modules
-        .iter()
-        .map(|module| {
-          let mut meta = LinkingMetadata::default();
-          meta.dependencies = module
-            .import_records()
-            .iter()
-            .filter_map(|rec| match rec.kind {
-              // Dynamically imported modules are included automatically by `include_statements`
-              // when code splitting is disabled (`codeSplitting: false`).
-              //
-              // HotAccept is an HMR-only edge that should be filtered out here.
-              // NewUrl needs at most the emitted asset's filename; it never executes the target
-              // module. See internal-docs/plugin-asset-module/implementation.md.
-              ImportKind::DynamicImport
-              | ImportKind::Require
-              | ImportKind::HotAccept
-              | ImportKind::NewUrl => None,
-              _ => rec.resolved_module,
-            })
-            .collect();
-          meta.star_exports_from_external_modules = module.as_normal().map_or(vec![], |inner| {
-            inner
-              .star_exports_from_external_modules(&scan_stage_output.module_table.modules)
-              .collect()
-          });
-          meta
-        })
-        .collect::<IndexVec<ModuleIdx, _>>(),
+      stmt_infos,
+      metas,
       module_table: scan_stage_output.module_table,
       entries: {
         let mut entries: FxIndexMap<ModuleIdx, Vec<EntryPoint>> = FxIndexMap::default();

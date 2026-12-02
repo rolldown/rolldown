@@ -32,7 +32,7 @@ generate()
   ├─ apply_inline_common_chunks_links()       <- physical projection
   ├─ generate_chunk_name_and_preliminary_filenames()   record id; carriers' moduleIds
   ├─ deconflict_chunk_symbols()               per file, over own + carried modules
-  ├─ finalize_modules()                       own modules in place; finalize_inline_copies() per carried copy
+  ├─ finalize_modules()                       own modules in place and printed; finalize_inline_copies() per carried copy
   └─ render_chunk_to_assets()                 render_inline_records() prints factories and bridges
 ```
 

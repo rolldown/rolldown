@@ -8,6 +8,7 @@ mod esm_init_obligations;
 mod hmr;
 mod module_finalizers;
 mod module_loader;
+mod persistent_cache;
 mod stages;
 mod type_alias;
 mod types;
@@ -32,6 +33,9 @@ pub use crate::{
 
 pub use crate::utils::build_activity::{
   has_active_build, notify_memory_released, set_memory_released_hook,
+};
+pub use crate::utils::emit_warnings::{
+  EmittedScanWarnings, HmrScanWarningsOutcome, ScanWarningsMode, emit_warnings,
 };
 pub use rolldown_common::bundler_options::*;
 

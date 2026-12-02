@@ -4,22 +4,19 @@ use futures::future::try_join_all;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Asset, ChunkIdx, EmittedChunkInfo, InstantiationKind, ModuleIdx, ModuleRenderOutput, Output,
-  OutputAsset, OutputChunk, SharedFileEmitter, SymbolRef, UsedSymbolRefs,
+  Asset, ChunkIdx, EmittedChunkInfo, InstantiationKind, Output, OutputAsset, OutputChunk,
+  SharedFileEmitter, SymbolRef, UsedSymbolRefs,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildResult, Diagnostics};
-use rolldown_utils::{
-  indexmap::FxIndexMap,
-  rayon::{IntoParallelIterator, ParallelIterator},
-};
+use rolldown_utils::indexmap::FxIndexMap;
 use rustc_hash::FxHashMap;
 
 use crate::{
   BundleOutput,
   chunk_graph::ChunkGraph,
   ecmascript::ecma_generator::EcmaGenerator,
-  type_alias::{AssetVec, IndexChunkToInstance, IndexEcmaAst, IndexInstantiatedChunks},
+  type_alias::{AssetVec, IndexChunkToInstance, IndexInstantiatedChunks, IndexModuleRenderOutput},
   types::generator::GenerateContext,
   utils::{
     augment_chunk_hash::augment_chunk_hash,
@@ -34,7 +31,7 @@ impl GenerateStage<'_> {
   pub async fn render_chunk_to_assets(
     &mut self,
     chunk_graph: &ChunkGraph,
-    ast_table: IndexEcmaAst,
+    printed_modules: IndexModuleRenderOutput,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) -> BuildResult<BundleOutput> {
@@ -45,14 +42,10 @@ impl GenerateStage<'_> {
     // fates finally diverge (errors -> `Err`, warnings -> `BundleOutput`).
     let mut diagnostics = std::mem::take(&mut self.link_output.diagnostics);
     let inline_renders = std::mem::take(&mut self.inline_renders);
-    // `ast_table` is threaded by value into `create_chunk_to_codegen_ret_map`
-    // (the last reader), which frees each module's AST as soon as it is printed
-    // and drops the rest at scope exit — releasing the per-module bumpalo arenas
-    // before minification (in `render_chunks`) and `finalize_assets` allocate.
     let (mut instantiated_chunks, index_chunk_to_instance) = self
       .instantiate_chunks(
         chunk_graph,
-        ast_table,
+        printed_modules,
         &mut diagnostics,
         used_symbol_refs,
         order_state,
@@ -162,7 +155,7 @@ impl GenerateStage<'_> {
   async fn instantiate_chunks(
     &self,
     chunk_graph: &ChunkGraph,
-    ast_table: IndexEcmaAst,
+    mut printed_modules: IndexModuleRenderOutput,
     diagnostics: &mut Diagnostics,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
@@ -172,7 +165,6 @@ impl GenerateStage<'_> {
       index_vec![None; chunk_graph.chunk_table.len()];
     let mut index_instantiated_chunks: IndexInstantiatedChunks =
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
-    let chunk_index_to_codegen_rets = self.create_chunk_to_codegen_ret_map(chunk_graph, ast_table);
     let render_export_items_index_vec = &chunk_graph
       .chunk_table
       .chunks
@@ -186,46 +178,37 @@ impl GenerateStage<'_> {
       })
       .collect();
 
-    try_join_all(
-      chunk_index_to_codegen_rets
-        .into_iter()
-        .enumerate()
-        .filter_map(|(idx, module_id_to_codegen_ret)| {
-          let chunk_idx =
-            ChunkIdx::from_raw(u32::try_from(idx).expect("chunk index should fit in u32"));
-          // A record is no file; its modules are printed by the files that carry it.
-          if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
-            || self.inline_state.is_record(chunk_idx)
-          {
-            return None;
-          }
-          let chunk = chunk_graph.chunk_table.get(chunk_idx)?;
-          let carried_renders = inline_renders.remove(&chunk_idx).unwrap_or_default();
-          Some((chunk_idx, chunk, module_id_to_codegen_ret, carried_renders))
-        })
-        .map(|(chunk_idx, chunk, module_id_to_codegen_ret, carried_renders)| {
-          let resolved_paths = self.resolved_paths.as_ref();
-          async move {
-            let mut ecma_ctx = GenerateContext {
-              chunk_idx,
-              chunk,
-              options: self.options,
-              link_output: self.link_output,
-              used_symbol_refs,
-              order_wrap_state: order_state,
-              chunk_graph,
-              plugin_driver: self.plugin_driver,
-              module_id_to_codegen_ret,
-              render_export_items_index_vec,
-              resolved_paths,
-              inline_state: &self.inline_state,
-              carried_renders,
-              hoisted_keep_names: &self.hoisted_keep_names,
-            };
-            EcmaGenerator::instantiate_chunk(&mut ecma_ctx).await
-          }
-        }),
-    )
+    try_join_all(chunk_graph.chunk_table.iter_enumerated().filter_map(|(chunk_idx, chunk)| {
+      // A record is no file; its modules are printed by the files that carry it.
+      if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+        || self.inline_state.is_record(chunk_idx)
+      {
+        return None;
+      }
+      let module_id_to_codegen_ret =
+        chunk.modules.iter().map(|&idx| printed_modules[idx].take()).collect();
+      let carried_renders = inline_renders.remove(&chunk_idx).unwrap_or_default();
+      let resolved_paths = self.resolved_paths.as_ref();
+      Some(async move {
+        let mut ecma_ctx = GenerateContext {
+          chunk_idx,
+          chunk,
+          options: self.options,
+          link_output: self.link_output,
+          used_symbol_refs,
+          order_wrap_state: order_state,
+          chunk_graph,
+          plugin_driver: self.plugin_driver,
+          module_id_to_codegen_ret,
+          render_export_items_index_vec,
+          resolved_paths,
+          inline_state: &self.inline_state,
+          carried_renders,
+          hoisted_keep_names: &self.hoisted_keep_names,
+        };
+        EcmaGenerator::instantiate_chunk(&mut ecma_ctx).await
+      })
+    }))
     .await?
     .into_iter()
     .for_each(|result| match result {
@@ -239,84 +222,6 @@ impl GenerateStage<'_> {
     });
 
     Ok((index_instantiated_chunks, index_chunk_to_instance))
-  }
-
-  /// Create a IndexVecMap from chunk index to related modules codegen return list.
-  /// e.g.
-  /// modules of chunk1: [ecma1, ecma2, external1]
-  /// modules of chunk2: [ecma3, external2]
-  /// ret: [
-  ///   [Some(ecma1_codegen), Some(ecma2_codegen), None],
-  ///   [Some(ecma3_codegen), None],
-  /// ]
-  ///
-  /// This is the last reader of `ast_table`. Each module's AST moves into the work list of the
-  /// chunk that prints it and is dropped as soon as that module is printed, so the per-module
-  /// arenas are released while the other chunks are still rendering. Holding every AST until
-  /// the last chunk is printed would stack the whole AST table on top of all the codegen output.
-  /// A module printed by more than one chunk keeps its AST in `ast_table` until the end.
-  fn create_chunk_to_codegen_ret_map(
-    &self,
-    chunk_graph: &ChunkGraph,
-    mut ast_table: IndexEcmaAst,
-  ) -> Vec<Vec<Option<ModuleRenderOutput>>> {
-    let needs_extra_indent = matches!(
-      self.options.format,
-      rolldown_common::OutputFormat::Iife | rolldown_common::OutputFormat::Umd
-    );
-    let mut print_count: IndexVec<ModuleIdx, u32> = index_vec![0; ast_table.len()];
-    for (chunk_idx, item) in chunk_graph.chunk_table.iter_enumerated() {
-      // A record's modules were finalized and printed per carrier; its own ASTs stay untouched.
-      if self.inline_state.is_record(chunk_idx) {
-        continue;
-      }
-      for &module_idx in &item.modules {
-        print_count[module_idx] += 1;
-      }
-    }
-    let work = chunk_graph
-      .chunk_table
-      .iter_enumerated()
-      .map(|(chunk_idx, item)| {
-        if self.inline_state.is_record(chunk_idx) {
-          return vec![];
-        }
-        item
-          .modules
-          .iter()
-          .map(|&module_idx| {
-            let owned_ast =
-              if print_count[module_idx] == 1 { ast_table[module_idx].take() } else { None };
-            (module_idx, owned_ast)
-          })
-          .collect::<Vec<_>>()
-      })
-      .collect::<Vec<_>>();
-    let shared_ast_table = &ast_table;
-    work
-      .into_par_iter()
-      .map(|modules| {
-        modules
-          .into_par_iter()
-          .map(|(module_idx, owned_ast)| {
-            let module = self.link_output.module_table[module_idx].as_normal()?;
-            let ast = owned_ast
-              .as_ref()
-              .or(shared_ast_table[module_idx].as_ref())
-              .expect("should have ast");
-            #[expect(clippy::bool_to_int_with_if)]
-            let initial_indent = if needs_extra_indent { 1 } else { 0 };
-            Some(crate::utils::render_ecma_module::render_normal_module(
-              module,
-              self.options,
-              ast,
-              initial_indent,
-            ))
-            // `owned_ast` is dropped here, releasing this module's arena.
-          })
-          .collect::<Vec<_>>()
-      })
-      .collect::<Vec<_>>()
   }
 
   fn trace_action_assets_ready(index_assets: &AssetVec) {

@@ -232,7 +232,9 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
             }
           }
         }
-        ast::ObjectPropertyKind::SpreadProperty(_) => unreachable!(),
+        ast::ObjectPropertyKind::MethodProperty(_) | ast::ObjectPropertyKind::SpreadProperty(_) => {
+          unreachable!("JSON objects contain only data properties")
+        }
       }
     }
     // recreate Json Module
@@ -342,5 +344,7 @@ fn unwrap_json_module(link_staged: &mut LinkStage, module_idx: ModuleIdx) {
     *link_staged.stmt_infos[module_idx].get_mut(wrapper_stmt_idx) = StmtInfo::default();
   }
   meta.wrapper_ref = None;
+  meta.import_defer_tracked_deps = None;
+  meta.deferred_self_check = false;
   meta.set_wrap_kind(WrapKind::None);
 }

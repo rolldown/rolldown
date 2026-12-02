@@ -82,6 +82,7 @@ import type {
   RolldownPlugin,
   RolldownPluginOption,
   SourceDescription,
+  TransformExtraOptions,
   TransformResult,
 } from './plugin';
 import type { UniqueModuleId } from './utils/module-id';
@@ -230,6 +231,7 @@ export type {
   SourceMap,
   SourcemapIgnoreListOption,
   SourceMapInput,
+  TransformExtraOptions,
   TransformPluginContext,
   TransformResult,
   TreeshakingOptions,

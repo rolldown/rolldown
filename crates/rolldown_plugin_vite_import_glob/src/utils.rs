@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oxc::ast::ast::{
-  self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey, PropertyKind,
+  self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey,
 };
 use oxc::ast_visit::{VisitJs, walk_js};
 use rolldown_common::ImportAttributes;
@@ -721,10 +721,6 @@ impl GlobImportVisit<'_> {
         continue;
       };
 
-      let PropertyKind::Init = p.kind else {
-        continue;
-      };
-
       let key: &str = match &p.key {
         PropertyKey::StaticStringLiteral(str) | PropertyKey::StringLiteral(str) => {
           &to_usv_str(str.value)
@@ -765,11 +761,11 @@ impl GlobImportVisit<'_> {
             options.case_sensitive = Some(bool.value);
           }
         }
-        "with" if !p.key.is_computed() => {
+        "with" => {
           if let Expression::ObjectExpression(attributes) = &p.value {
             options.attributes =
               ImportAttributes::from_entries(attributes.properties.iter().filter_map(|property| {
-                let ObjectPropertyKind::ObjectProperty(property) = property else { return None };
+                let property = property.as_property()?;
                 let key = property.key.literal_name()?;
                 let Expression::StringLiteral(value) = property.value.get_inner_expression() else {
                   return None;

@@ -202,12 +202,7 @@ pub fn json_value_to_expression<'a>(
           let value_expr = json_value_to_expression(val, builder);
 
           oxc::ast::ast::ObjectPropertyKind::new_object_property(
-            SPAN,
-            oxc::ast::ast::PropertyKind::Init,
-            key_expr,
-            value_expr,
-            false, // method
-            false, // shorthand
+            SPAN, key_expr, value_expr, false, // shorthand
             builder,
           )
         }),

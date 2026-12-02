@@ -1,13 +1,8 @@
 use arcstr::ArcStr;
 use async_lock::Mutex as TokioMutex;
 use rolldown::{Bundler, BundlerBuilder, BundlerConfig};
-use rolldown_common::{
-  BundleMode, Log, LogLevel, NormalizedBundlerOptions, ScanMode, WatcherChangeKind,
-};
-use rolldown_error::{
-  BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Diagnostic, DiagnosticOptions,
-  filter_out_disabled_diagnostics,
-};
+use rolldown_common::{BundleMode, NormalizedBundlerOptions, ScanMode, WatcherChangeKind};
+use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult};
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
 use rolldown_utils::pattern_filter;
 use std::path::Path;
@@ -168,7 +163,7 @@ impl WatchTask {
       Ok(Some(output)) => {
         // Emit build warnings (e.g. CIRCULAR_DEPENDENCY) via the on_log callback,
         // matching the behavior of the non-watch build path.
-        if let Err(err) = Self::emit_warnings(&self.options, output.warnings).await {
+        if let Err(err) = rolldown::emit_warnings(&output.warnings, &self.options).await {
           return Ok(BuildOutcome::Error(WatchErrorEventData {
             task_index,
             diagnostics: Arc::from(BatchedBuildDiagnostic::from(err).into_vec()),
@@ -196,43 +191,6 @@ impl WatchTask {
         bundle_handle,
       })),
     }
-  }
-
-  /// Emit build warnings via the `on_log` callback.
-  /// This mirrors the warning-handling logic in the non-watch build path so that
-  /// diagnostics such as CIRCULAR_DEPENDENCY are surfaced during watch rebuilds.
-  async fn emit_warnings(
-    options: &NormalizedBundlerOptions,
-    warnings: Vec<BuildDiagnostic>,
-  ) -> anyhow::Result<()> {
-    if warnings.is_empty() || options.log_level == Some(LogLevel::Silent) {
-      return Ok(());
-    }
-    let Some(on_log) = options.on_log.as_ref() else {
-      return Ok(());
-    };
-
-    let warnings: Vec<BuildDiagnostic> =
-      filter_out_disabled_diagnostics(warnings, &options.checks).collect();
-    if warnings.is_empty() {
-      return Ok(());
-    }
-
-    // Render all warnings through the batch API so the per-source line index /
-    // ariadne `Source` is built once and shared, rather than rebuilt for every
-    // warning (O(N^2) for many warnings in one large file, see #9748).
-    let diagnostic_options = DiagnosticOptions { cwd: options.cwd.clone() };
-    let diagnostics: Vec<Diagnostic> =
-      warnings.iter().map(|warning| warning.to_diagnostic_with(&diagnostic_options)).collect();
-    let rendered = Diagnostic::render_batch(&diagnostics, rolldown_error::stderr_supports_color());
-
-    // Dispatch sequentially, awaiting each callback before the next, so a handler
-    // that throws to abort the build stops at the first failure without invoking
-    // later handlers. Mirrors `handle_warnings` in the binding. See #9748.
-    for (warning, rendered) in warnings.into_iter().zip(rendered) {
-      on_log.call(LogLevel::Warn, Log::from_rendered(&warning, rendered)).await?;
-    }
-    Ok(())
   }
 
   /// Start event data for this task

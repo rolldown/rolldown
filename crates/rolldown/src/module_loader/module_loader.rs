@@ -40,7 +40,7 @@ use tracing::Instrument;
 use crate::module_loader::module_task::ModuleTaskOwner;
 use crate::types::scan_stage_cache::ScanStageCache;
 use crate::utils::load_entry_module::load_entry_module;
-use crate::{SharedOptions, SharedResolver};
+use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
 
 use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
@@ -132,6 +132,22 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   intermediate_normal_modules: IntermediateNormalModules,
   symbol_ref_db: SymbolRefDb,
   is_full_scan: bool,
+  /// Whether a partial scan also fetches every file in `pending_rescans`. When it is off, the
+  /// scan takes from the queue only the ids it fetches, and the other files stay queued. See
+  /// [`Self::set_retry_pending_rescans`].
+  retry_pending_rescans: bool,
+  /// How `fetch_modules` handles scan-stage warnings.
+  ///
+  /// - `Keep`: leave them in `ModuleLoaderOutput::warnings` (normal builds).
+  /// - `Emit`: dispatch unemitted warnings via `on_log` before returning so a throwing handler
+  ///   reverts the partial scan cleanly via `revert_partial_scan`, then clear them so later
+  ///   stages do not re-emit.
+  scan_warnings_mode: crate::ScanWarningsMode,
+  /// Set when `emit_warnings` returned an error during `fetch_modules`.
+  emit_warnings_error: Option<String>,
+  /// Per-module scan warnings recorded in `Emit` mode so a follow-up rebuild in an `HmrRebuild`
+  /// task can skip only those exact duplicates.
+  emitted_scan_warnings: crate::EmittedScanWarnings,
   new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   /// Ids inserted into `module_id_to_idx` by this partial scan;
   /// `revert_partial_scan` removes them again on failure.
@@ -254,6 +270,7 @@ impl<Fs: FileSystem + Clone> Drop for ModuleLoader<'_, Fs> {
 }
 
 impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
+  #[expect(clippy::too_many_arguments)]
   pub fn new(
     fs: Fs,
     options: SharedOptions,
@@ -262,6 +279,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     cache: &'a mut ScanStageCache,
     is_full_scan: bool,
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
+    persistent_cache: Option<Arc<ScanCacheSession>>,
   ) -> BuildResult<Self> {
     plugin_driver.module_side_effects_overrides.start_scan();
     if is_full_scan {
@@ -300,6 +318,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       plugin_driver,
       meta,
       late_entries: FxDashSet::default(),
+      persistent_cache,
     });
 
     let importers = std::mem::take(&mut cache.importers);
@@ -310,6 +329,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       cache,
       remaining: 0,
       is_full_scan,
+      retry_pending_rescans: true,
+      scan_warnings_mode: crate::ScanWarningsMode::Keep,
+      emit_warnings_error: None,
+      emitted_scan_warnings: crate::EmittedScanWarnings::default(),
       shared_context,
       symbol_ref_db,
       intermediate_normal_modules,
@@ -322,6 +345,31 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       external_module_idxs: FxHashSet::default(),
       errors: Vec::new(),
     })
+  }
+
+  /// A lazy compile turns this off: a broken file that waits in `pending_rescans` must not fail
+  /// the scan of an unrelated route. The HMR stage and the builds keep it on, so they retry the
+  /// whole queue. See internal-docs/lazy-compilation/design.md ("Repeat Visits").
+  pub fn set_retry_pending_rescans(&mut self, retry: bool) {
+    self.retry_pending_rescans = retry;
+  }
+
+  /// Configure how `fetch_modules` handles scan-stage warnings.
+  pub fn set_scan_warnings_mode(&mut self, mode: crate::ScanWarningsMode) {
+    self.scan_warnings_mode = mode;
+  }
+
+  /// Returns the error message if `fetch_modules` failed because `on_log` threw while emitting
+  /// scan-stage warnings.
+  #[cfg(feature = "experimental")]
+  pub fn take_emit_warnings_error(&mut self) -> Option<String> {
+    self.emit_warnings_error.take()
+  }
+
+  /// Takes the scan warnings recorded for modules emitted in `ScanWarningsMode::Emit`.
+  #[cfg(feature = "experimental")]
+  pub fn take_emitted_scan_warnings(&mut self) -> crate::EmittedScanWarnings {
+    std::mem::take(&mut self.emitted_scan_warnings)
   }
 
   /// Restores the cache to its pre-scan state so the next build can stay
@@ -358,7 +406,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if let Some(backup) = barrel_state_backup {
       self.cache.barrel_state = backup;
     }
-    self.cache.pending_rescans = pending_rescans;
+    if self.retry_pending_rescans {
+      self.cache.pending_rescans = pending_rescans;
+    } else {
+      for resolved_id in pending_rescans {
+        if self.cache.pending_rescans.iter().all(|queued| queued.id != resolved_id.id) {
+          self.cache.pending_rescans.push(resolved_id);
+        }
+      }
+    }
   }
 
   /// Marks `idx` for importer-set re-derivation in `ScanStageCache::merge`;
@@ -487,9 +543,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       self.request_all_exports_for_entry(idx);
     }
     // A full scan starts with no JS module options, so JS needs the call only for a module that a
-    // JS resolution created. A partial scan may still hold options for the id.
-    let create_js_module_options =
-      is_new_module && (resolved_id.module_options_receipt.is_some() || !self.is_full_scan);
+    // JS resolution created, live or reused. A partial scan may still hold options for the id.
+    let create_js_module_options = is_new_module
+      && (resolved_id.module_options_receipt.is_some()
+        || resolved_id.js_meta.is_some()
+        || !self.is_full_scan);
     let ctx = Arc::clone(&self.shared_context);
     let tx = self.shared_context.tx.clone();
     let plugin_driver = Arc::clone(&self.shared_context.plugin_driver);
@@ -601,12 +659,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
     // If it is in partial scan mode, we need to invalidate the changed modules
     // and re-fetch them, do nothing in full scan mode. Files re-queued by a
-    // previous aborted scan (`pending_rescans`) are retried alongside.
+    // previous aborted scan (`pending_rescans`) are retried alongside, unless
+    // `retry_pending_rescans` is off.
+    let retried_rescans = if self.retry_pending_rescans {
+      std::mem::take(&mut self.cache.pending_rescans)
+    } else {
+      self.cache.pending_rescans.retain(|queued| fetch_mode.iter().all(|id| id.id != queued.id));
+      Vec::new()
+    };
     let mut changed_resolved_ids = Vec::new();
     let mut seen_changed_ids = FxHashSet::default();
-    for resolved_id in
-      fetch_mode.iter().cloned().chain(std::mem::take(&mut self.cache.pending_rescans))
-    {
+    for resolved_id in fetch_mode.iter().cloned().chain(retried_rescans) {
       if seen_changed_ids.insert(resolved_id.id.clone()) {
         changed_resolved_ids.push(resolved_id);
       }
@@ -715,10 +778,32 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               },
             resolved_deps,
             raw_import_records,
-            warnings,
+            mut warnings,
             tla_keyword_span,
           } = *task_result;
-          all_warnings.extend(warnings);
+          if !warnings.is_empty() {
+            match &mut self.scan_warnings_mode {
+              crate::ScanWarningsMode::Keep => {
+                all_warnings.extend(warnings);
+              }
+              crate::ScanWarningsMode::Emit { already_emitted } => {
+                let normal_module = module.as_normal().unwrap();
+                already_emitted.filter_unemitted(
+                  normal_module.id.as_str(),
+                  normal_module.ecma_view.source.as_str(),
+                  &mut warnings,
+                );
+                if !warnings.is_empty() {
+                  self.emitted_scan_warnings.record(
+                    normal_module.id.as_arc_str().clone(),
+                    normal_module.ecma_view.source.clone(),
+                    &warnings,
+                  );
+                  all_warnings.extend(warnings);
+                }
+              }
+            }
+          }
 
           let module_idx = module.idx();
 
@@ -931,7 +1016,16 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           self.symbol_ref_db.store_local_db(runtime.id(), local_symbol_ref_db);
           self.remaining -= 1;
 
-          self.errors.extend(runtime.validate_symbols(&rolldown_common::RUNTIME_HELPER_NAMES));
+          if self.shared_context.options.experimental.is_import_defer_enabled() {
+            self.errors.extend(runtime.validate_symbols(&rolldown_common::RUNTIME_HELPER_NAMES));
+          } else {
+            // The runtime module has the helpers of `import defer` only when the option is on.
+            let expected = rolldown_common::RUNTIME_HELPER_NAMES
+              .into_iter()
+              .filter(|name| !rolldown_common::RUNTIME_IMPORT_DEFER_HELPER_NAMES.contains(name))
+              .collect::<Vec<_>>();
+            self.errors.extend(runtime.validate_symbols(&expected));
+          }
           runtime_brief = Some(runtime);
         }
         ModuleLoaderMsg::FetchModule(resolve_id) => {
@@ -1024,6 +1118,20 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       }
       self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
       return Err(consolidate_diagnostics(errors).into());
+    }
+    match self.scan_warnings_mode {
+      crate::ScanWarningsMode::Keep => {}
+      crate::ScanWarningsMode::Emit { .. } => {
+        if !all_warnings.is_empty() {
+          if let Err(err) = crate::emit_warnings(&all_warnings, &self.shared_context.options).await
+          {
+            self.emit_warnings_error = Some(format!("{err:#}"));
+            self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
+            return Err(err.into());
+          }
+          all_warnings.clear();
+        }
+      }
     }
     if let Some(tx) = self.magic_string_tx.as_ref() {
       tx.send(SourceMapGenMsg::Terminate).expect(
@@ -1458,6 +1566,7 @@ mod tests {
       plugin_driver: bundle.plugin_driver,
       meta: TaskContextMeta { replace_global_define_config: None },
       late_entries: FxDashSet::default(),
+      persistent_cache: None,
     });
 
     let normal = ResolvedId { id: ModuleId::new_empty("empty"), ..Default::default() };

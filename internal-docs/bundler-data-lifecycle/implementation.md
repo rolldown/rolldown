@@ -193,11 +193,40 @@ Two consumers depend on that queue's contents:
 
 A build that fails after its scan updated the cache has merged the scanned modules, so a later build would not fetch them again, and an error that depends on fetching them would not come back: a problem a plugin collects while transforming and reports in `buildEnd`, for example. `repair_cache_after_failed_build` therefore queues the files the scan fetched in `ScanStageCache::pending_build_rescans`, again only those the graph still needs (`ScanStageCache::still_needed`), and every build fetches them again, through `pending_rescans`, until one gets through its scan. HMR updates leave that queue alone, because they do not run `buildEnd`.
 
-The invariant this buys: **between builds the cache is either empty
-(`snapshot` is `None`: fresh bundler, or a full build failed before `bundle_up`) or a
-valid graph any partial scan can build on.** `Bundler::incremental_bundle`
-picks the scan mode from that property alone (`has_snapshot`), and no other
-consumer needs to reason about failed builds.
+The invariant this buys: **between builds the cache is either empty or a
+valid graph any partial scan can build on.** The cache is empty (`snapshot`
+is `None`) in three cases:
+
+- a fresh bundler;
+- a full build that failed after its scan took the graph out of the cache
+  and before `bundle_up` (a full scan drops the cache in `ModuleLoader::new`,
+  and `repair_cache_after_failed_build` empties it). A full build that fails
+  earlier, in `invalidate_js_side_cache` (`Bundler::with_cached_bundle`),
+  keeps the snapshot;
+- a full build whose output warnings `on_log` turned into an error
+  (`Bundler::reset_cache_after_failed_full_build`, called by the dev engine's
+  `BundlingTask::rebuild`).
+
+Any other full build that fails after `bundle_up` (`renderChunk` or
+`generateBundle` throws, for example) keeps the snapshot it committed.
+
+`Bundler::incremental_bundle` picks the scan mode from that property alone
+(`has_snapshot`). The HMR stage checks the same property before it reads the
+graph:
+
+- `HmrStage::compute_hmr_update_for_file_changes` returns a `FullReload` for
+  every client, and the next build is a full one. Without the check, a change
+  of an `addWatchFile` file would panic. `transform_dependencies` lives in the
+  plugin driver, not in the cache. A full build resets it only when the next
+  bundle is created (`BundleFactory::create_bundle`), so the failed build
+  itself registers its entries, and emptying the cache does not remove them.
+  They map the file to modules of the failed build's graph, which is gone.
+  The dev engine does not reach this check: `BundlingTask::run_inner` turns an
+  HMR task with no snapshot into a full build first (see
+  [dev-engine](../dev-engine/implementation.md), §9b).
+- `HmrStage::compile_lazy_entry` returns an error.
+
+No other consumer needs to reason about failed builds.
 
 **Why keep a cache from a failed build at all?** Committing a _torn_ cache is
 worse than dropping it: an empty snapshot panics the next `get_snapshot()`, and

@@ -730,8 +730,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               self.mark_default_export_never_reads_this();
             }
           }
-          ast::ExportDefaultDeclarationKind::FunctionExpression(_)
-          | ast::ExportDefaultDeclarationKind::ArrowFunctionExpression(_) => {
+          declaration
+            if matches!(
+              declaration.as_expression().map(indirect_value),
+              Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
+            ) =>
+          {
             self.mark_default_export_never_reads_this();
           }
           _ => {}
@@ -750,7 +754,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         for decl in &var_decl.declarations {
           if let BindingPattern::BindingIdentifier(id) = &decl.id
             && matches!(
-              decl.init,
+              decl.init.as_ref().map(indirect_value),
               Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
             )
           {
@@ -986,7 +990,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         ast::Statement::VariableDeclaration(var_decl) => {
           for decl in &var_decl.declarations {
             let BindingPattern::BindingIdentifier(binding) = &decl.id else { continue };
-            let kind = match &decl.init {
+            let kind = match decl.init.as_ref().map(indirect_value) {
               Some(Expression::FunctionExpression(func)) => {
                 side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
               }
@@ -1055,7 +1059,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             let (is_side_effect_free_function, is_pure_annotation_only) = decl
               .init
               .as_ref()
-              .map(|expr| match expr {
+              .map(|expr| match indirect_value(expr) {
                 Expression::FunctionExpression(func) => {
                   let empty = func.is_side_effect_free();
                   (empty || func.pure, func.pure && !empty)
@@ -1566,6 +1570,22 @@ pub enum IdentifierReferenceKind {
 /// body is empty or because it carries `@__NO_SIDE_EFFECTS__`.
 fn side_effect_free_function_kind(empty: bool, pure: bool) -> Option<bool> {
   (empty || pure).then_some(pure && !empty)
+}
+
+/// Returns `fn` for `(0, fn)`.
+///
+/// DCE folds `true ? fn : x` to `(0, fn)` so that `fn` stays unnamed (oxc-project/oxc#30052). It is
+/// still the same function, but a check for a bare function misses it, and unused calls to it stay.
+/// oxc-project/oxc#30602 fixes the same gap inside oxc. It does not replace this check.
+fn indirect_value<'a, 'ast>(expr: &'a Expression<'ast>) -> &'a Expression<'ast> {
+  match expr {
+    Expression::SequenceExpression(seq)
+      if seq.expressions.len() == 2 && seq.expressions[0].is_number_0() =>
+    {
+      &seq.expressions[1]
+    }
+    _ => expr,
+  }
 }
 
 fn returns_parameter(func: &ast::Function) -> bool {

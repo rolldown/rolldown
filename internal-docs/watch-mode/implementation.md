@@ -18,6 +18,7 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 - Accepts a single config or an array of configs.
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
 - Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
+- A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
 
 ```typescript
 interface RolldownWatcher {

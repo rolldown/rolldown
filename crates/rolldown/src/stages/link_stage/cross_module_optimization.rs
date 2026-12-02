@@ -6,7 +6,7 @@ use oxc::{
     ast::{
       Argument, ArrowFunctionExpression, BindingIdentifier, BindingPattern, CallExpression,
       Declaration, ExportDeclaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
-      Expression, Function, IdentifierReference, MemberExpression, Statement,
+      Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
     },
     builder::AstBuilder,
   },
@@ -757,10 +757,9 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       self.can_remove &= match expr.get_inner_expression() {
         // Creating a function does not evaluate its body or parameters.
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return,
-        Expression::ObjectExpression(obj) => obj
-          .properties
-          .iter()
-          .all(|prop| prop.as_property().is_some_and(|property| !property.key.is_computed())),
+        Expression::ObjectExpression(obj) => {
+          obj.properties.iter().all(|prop| prop.key().is_some_and(|key| !key.is_computed()))
+        }
         Expression::ArrayExpression(array) => array
           .elements
           .iter()
@@ -768,6 +767,8 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
         Expression::CallExpression(call) => {
           self.ctx.pure_callee_node_ids.contains(&call.callee.node_id())
         }
+        // The walk below checks each item.
+        Expression::SequenceExpression(_) => true,
         expr => expr.as_identifier().is_some() || expr.is_literal(),
       };
     }
@@ -786,6 +787,14 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       .is_none_or(|test| test.get_inner_expression().to_boolean(self.ctx.eval_ctx) == Some(false));
     if self.can_remove {
       walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_object_method_property(&mut self, method: &ObjectMethodProperty<'ast>) {
+    if self.only_plain_values {
+      self.visit_property_key(&method.key);
+    } else {
+      walk_js::walk_object_method_property(self, method);
     }
   }
 

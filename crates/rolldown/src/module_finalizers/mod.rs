@@ -2125,8 +2125,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   ) -> Option<ast::Expression<'ast>> {
     let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
     let module = self.ctx.modules[canonical_ref.owner].as_normal()?;
-    let symbol_name = canonical_ref.name(self.ctx.symbol_db);
-    let member_map = module.ecma_view.enum_member_value_map.get(symbol_name)?;
+    let member_map = module.ecma_view.enum_member_value_map.get(&canonical_ref.symbol)?;
     let meta = member_map.get(property_name)?;
     Some(meta.value.to_expression(self.ast_builder.builder()))
   }
@@ -2236,10 +2235,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         let key = self.own_data_property_key(export);
         Some(ast::ObjectPropertyKind::new_object_property(
           SPAN,
-          ast::PropertyKind::Init,
           key,
           Expression::new_arrow_returning(returned, self),
-          false,
           false,
           self,
         ))
@@ -2903,7 +2900,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                 }
               }
               _ => {
-                // Rewrite `require(...)` to `require_xxx(...)` or `(init_xxx(), __toCommonJS(xxx_exports))`
+                // Rewrite `require(...)` to a wrapper call. Convert used ESM results with
+                // `__requireESM` or `__toCommonJS` after initialization.
                 let importee_linking_info = &self.ctx.linking_infos[importee.idx];
                 // `init_xxx` or `require_xxx`
                 let (wrap_ref_expr, hint) = self.finalized_expr_for_symbol_ref(
@@ -2940,14 +2938,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
                   let is_json_module = rec.meta.contains(ImportRecordMeta::JsonModule);
 
-                  // `__toCommonJS`
-                  let to_commonjs_expr = self.finalized_expr_for_runtime_symbol("__toCommonJS");
-                  // `__toCommonJS(xxx_exports)`
-                  let to_commonjs_call_expr = ast::Expression::new_call_expression(
-                    SPAN,
-                    to_commonjs_expr,
-                    None,
-                    [ast::Argument::from(namespace_object_ref_expr)],
+                  let helper = if rec.meta.contains(ImportRecordMeta::UseCachedEsmRequire) {
+                    "__requireESM"
+                  } else {
+                    "__toCommonJS"
+                  };
+                  let to_commonjs_call_expr = Expression::new_call_with_arg(
+                    self.finalized_expr_for_runtime_symbol(helper),
+                    namespace_object_ref_expr,
                     false,
                     self,
                   );
@@ -2965,7 +2963,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     to_commonjs_call_expr
                   };
 
-                  // `(init_xxx(), __toCommonJS(xxx_exports))`
+                  // `(init_xxx(), __requireESM(xxx_exports))` or `(init_xxx(), __toCommonJS(xxx_exports))`
                   Some(Expression::new_seq_in_parens(wrap_ref_call_expr, final_expr, self))
                 }
               }
@@ -3090,10 +3088,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       SPAN,
       [ast::ObjectPropertyKind::new_object_property(
         SPAN,
-        ast::PropertyKind::Init,
         ast::PropertyKey::new_static_identifier(SPAN, "__proto__", self),
         ast::Expression::new_null_literal(SPAN, self),
-        false,
         false,
         self,
       )],
@@ -3139,10 +3135,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let new_property = |name: &'static str, value: Expression<'ast>| {
       ast::ObjectPropertyKind::new_object_property(
         SPAN,
-        ast::PropertyKind::Init,
         ast::PropertyKey::new_static_identifier(SPAN, name, self),
         value,
-        false,
         false,
         self,
       )
@@ -4385,15 +4379,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       let key = self.own_data_property_key(key);
       let value =
         ast::Expression::new_string_literal(SPAN, ast::Str::from_str_in(value, self), None, self);
-      ObjectPropertyKind::new_object_property(
-        SPAN,
-        ast::PropertyKind::Init,
-        key,
-        value,
-        false,
-        false,
-        self,
-      )
+      ObjectPropertyKind::new_object_property(SPAN, key, value, false, self)
     });
     let with = ast::Expression::new_object_expression(
       SPAN,
@@ -4404,10 +4390,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       SPAN,
       [ObjectPropertyKind::new_object_property(
         SPAN,
-        ast::PropertyKind::Init,
         ast::PropertyKey::new_static_identifier(SPAN, "with", self),
         with,
-        false,
         false,
         self,
       )],
@@ -4422,16 +4406,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if options
       .properties
       .iter()
-      .filter_map(ObjectPropertyKind::as_property)
-      .any(|property| property.key.is_specific_static_name("with"))
+      .filter_map(ObjectPropertyKind::key)
+      .any(|key| key.is_specific_static_name("with"))
     {
       return;
     }
     for property in &mut options.properties {
-      if let ObjectPropertyKind::ObjectProperty(property) = property
-        && property.key.is_specific_static_name("assert")
-      {
-        property.key = ast::PropertyKey::new_static_identifier(SPAN, "with", self);
+      let key = match property {
+        ObjectPropertyKind::ObjectProperty(property) => &mut property.key,
+        ObjectPropertyKind::MethodProperty(property) => &mut property.key,
+        ObjectPropertyKind::SpreadProperty(_) => continue,
+      };
+      if key.is_specific_static_name("assert") {
+        *key = ast::PropertyKey::new_static_identifier(SPAN, "with", self);
       }
     }
   }

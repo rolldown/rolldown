@@ -1,12 +1,12 @@
 import type { InputOptions, OutputOptions, RolldownPlugin } from '..';
-import { BuiltinPlugin } from '../builtin-plugin/utils';
+import { isBuiltinPlugin } from '../builtin-plugin/utils';
 import type { LogHandler } from '../log/log-handler';
 import { getLogger, getOnLog } from '../log/logger';
 import { LOG_LEVEL_INFO, type LogLevelOption } from '../log/logging';
 import { normalizeHook } from '../utils/normalize-hook';
 import { normalizePluginOption } from '../utils/normalize-plugin-option';
 import type { Plugin } from './';
-import { MinimalPluginContextImpl } from './minimal-plugin-context';
+import { createPluginContextSharedParts, MinimalPluginContextImpl } from './minimal-plugin-context';
 
 export class PluginDriver {
   public static async callOptionsHook(
@@ -26,7 +26,11 @@ export class PluginDriver {
       if (options) {
         const { handler } = normalizeHook(options);
         const result = await handler.call(
-          new MinimalPluginContextImpl(logger, logLevel, name, watchMode, 'onLog'),
+          new MinimalPluginContextImpl(
+            name,
+            createPluginContextSharedParts(logger, logLevel, name, watchMode),
+            'onLog',
+          ),
           inputOptions,
         );
 
@@ -54,7 +58,10 @@ export class PluginDriver {
       if (options) {
         const { handler } = normalizeHook(options);
         const result = handler.call(
-          new MinimalPluginContextImpl(onLog, logLevel, name, watchMode),
+          new MinimalPluginContextImpl(
+            name,
+            createPluginContextSharedParts(onLog, logLevel, name, watchMode),
+          ),
           outputOptions,
         );
 
@@ -73,7 +80,7 @@ export function getObjectPlugins(plugins: RolldownPlugin[]): Plugin[] {
     if (!plugin) {
       return undefined;
     }
-    if (plugin instanceof BuiltinPlugin) {
+    if (isBuiltinPlugin(plugin)) {
       return undefined;
     }
     return plugin;

@@ -222,9 +222,16 @@ export interface ManglePropertiesOptions {
 }
 
 /**
- * Minify asynchronously.
+ * Minify, asynchronously on a separate thread.
  *
- * Note: This function can be slower than `minifySync` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `minifySync`,
+ * due to the overhead of running on another thread.
+ *
+ * @param filename - Name of the file being minified.
+ * @param sourceText - Source code
+ * @param options - Minification options. See {@link MinifyOptions}.
+ * @returns A `Promise` that resolves to an object containing the minified code, source map,
+ *   and any errors that occurred.
  */
 export declare function minify(filename: string, sourceText: string, options?: MinifyOptions | undefined | null): Promise<MinifyResult>
 
@@ -259,7 +266,14 @@ export interface MinifyResult {
   mangleCache?: Record<string, string | false>
 }
 
-/** Minify synchronously. */
+/**
+ * Minify, synchronously on current thread.
+ *
+ * @param filename - Name of the file being minified.
+ * @param sourceText - Source code
+ * @param options - Minification options. See {@link MinifyOptions}.
+ * @returns An object containing the minified code, source map, and any errors that occurred.
+ */
 export declare function minifySync(filename: string, sourceText: string, options?: MinifyOptions | undefined | null): MinifyResult
 
 export interface TreeShakeOptions {
@@ -385,7 +399,7 @@ export interface ExportImportName {
   end: number | null
 }
 
-export type ExportImportNameKind = 'Name' | 'All' | 'AllButDefault' | 'None'
+export type ExportImportNameKind = 'Name' | 'All' | 'AllButDefault' | 'None' | 'Source'
 
 export interface ExportLocalName {
   kind: ExportLocalNameKind
@@ -403,10 +417,10 @@ export interface ImportName {
   end: number | null
 }
 
-export type ImportNameKind = 'Name' | 'NamespaceObject' | 'Default'
+export type ImportNameKind = 'Name' | 'NamespaceObject' | 'Default' | 'Source'
 
 /**
- * Parse JS/TS source asynchronously on a separate thread.
+ * Parse JS/TS source, asynchronously on a separate thread.
  *
  * Note that not all of the workload can happen on a separate thread.
  * Parsing on Rust side does happen in a separate thread, but deserialization of the AST to JS objects
@@ -415,8 +429,15 @@ export type ImportNameKind = 'Name' | 'NamespaceObject' | 'Default'
  *
  * i.e. the majority of the workload cannot be parallelized by using this method.
  *
- * Generally `parseSync` is preferable to use as it does not have the overhead of spawning a thread.
+ * Generally `parseSync` is preferable to use,
+ * as it does not have the overhead of running on another thread.
  * If you need to parallelize parsing multiple files, it is recommended to use worker threads.
+ *
+ * @param filename - Name of the file being parsed.
+ * @param sourceText - Source code
+ * @param options - Parsing options. See {@link ParserOptions}.
+ * @returns A `Promise` that resolves to an object containing the AST, module information,
+ *   comments, and any errors that occurred during parsing.
  */
 export declare function parse(filename: string, sourceText: string, options?: ParserOptions | undefined | null): Promise<ParseResult>
 
@@ -462,18 +483,28 @@ export interface ParserOptions {
 }
 
 /**
- * Parse JS/TS source synchronously on current thread.
+ * Parse JS/TS source, synchronously on current thread.
  *
  * This is generally preferable over `parse` (async) as it does not have the overhead
- * of spawning a thread, and the majority of the workload cannot be parallelized anyway
+ * of running on another thread, and the majority of the workload cannot be parallelized anyway
  * (see `parse` documentation for details).
  *
  * If you need to parallelize parsing multiple files, it is recommended to use worker threads
  * with `parseSync` rather than using `parse`.
+ *
+ * @param filename - Name of the file being parsed.
+ * @param sourceText - Source code
+ * @param options - Parsing options. See {@link ParserOptions}.
+ * @returns An object containing the AST, module information, comments,
+ *   and any errors that occurred during parsing.
  */
 export declare function parseSync(filename: string, sourceText: string, options?: ParserOptions | undefined | null): ParseResult
 
-/** Returns `true` if raw transfer is supported on this platform. */
+/**
+ * Check if raw transfer is supported on this platform.
+ *
+ * @returns `true` if raw transfer is supported, otherwise `false`.
+ */
 export declare function rawTransferSupported(): boolean
 
 export interface Span {
@@ -1031,9 +1062,16 @@ export interface Helpers {
 }
 
 /**
- * TypeScript Isolated Declarations for Standalone DTS Emit (async)
+ * TypeScript Isolated Declarations for Standalone DTS Emit, asynchronously on a separate thread.
  *
- * Note: This function can be slower than `isolatedDeclarationSync` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `isolatedDeclarationSync`,
+ * due to the overhead of running on another thread.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Isolated declarations options. See {@link IsolatedDeclarationsOptions}.
+ * @returns A `Promise` that resolves to an object containing the declaration code, source map,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function isolatedDeclaration(filename: string, sourceText: string, options?: IsolatedDeclarationsOptions | undefined | null): Promise<IsolatedDeclarationsResult>
 
@@ -1056,7 +1094,15 @@ export interface IsolatedDeclarationsResult {
   errors: Array<OxcError>
 }
 
-/** TypeScript Isolated Declarations for Standalone DTS Emit */
+/**
+ * TypeScript Isolated Declarations for Standalone DTS Emit, synchronously on current thread.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Isolated declarations options. See {@link IsolatedDeclarationsOptions}.
+ * @returns An object containing the declaration code, source map,
+ *   and any errors that occurred during parsing or transformation.
+ */
 export declare function isolatedDeclarationSync(filename: string, sourceText: string, options?: IsolatedDeclarationsOptions | undefined | null): IsolatedDeclarationsResult
 
 /**
@@ -1132,19 +1178,18 @@ export interface JsxOptions {
 }
 
 /**
- * Transform JavaScript code to a Vite Node runnable module.
+ * Transform JavaScript code to a Vite Node runnable module, asynchronously on a separate thread.
  *
- * @param filename The name of the file being transformed.
- * @param sourceText the source code itself
- * @param options The options for the transformation. See {@link
- * ModuleRunnerTransformOptions} for more information.
- *
- * @returns an object containing the transformed code, source maps, and any
- * errors that occurred during parsing or transformation.
- *
- * Note: This function can be slower than `moduleRunnerTransformSync` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `moduleRunnerTransformSync`,
+ * due to the overhead of running on another thread.
  *
  * @deprecated Only works for Vite.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link ModuleRunnerTransformOptions}.
+ * @returns A `Promise` that resolves to an object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function moduleRunnerTransform(filename: string, sourceText: string, options?: ModuleRunnerTransformOptions | undefined | null): Promise<ModuleRunnerTransformResult>
 
@@ -1186,7 +1231,17 @@ export interface ModuleRunnerTransformResult {
   errors: Array<OxcError>
 }
 
-/** @deprecated Only works for Vite. */
+/**
+ * Transform JavaScript code to a Vite Node runnable module, synchronously on current thread.
+ *
+ * @deprecated Only works for Vite.
+ *
+ * @param filename - Name of the file being transformed.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link ModuleRunnerTransformOptions}.
+ * @returns An object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
+ */
 export declare function moduleRunnerTransformSync(filename: string, sourceText: string, options?: ModuleRunnerTransformOptions | undefined | null): ModuleRunnerTransformResult
 
 export interface PluginsOptions {
@@ -1293,18 +1348,18 @@ export interface StyledComponentsOptions {
 }
 
 /**
- * Transpile a JavaScript or TypeScript into a target ECMAScript version, asynchronously.
+ * Transpile a JavaScript or TypeScript into a target ECMAScript version,
+ * asynchronously on a separate thread.
  *
- * Note: This function can be slower than `transform` due to the overhead of spawning a thread.
+ * Note: This function can be slower than `transformSync`,
+ * due to the overhead of running on another thread.
  *
- * @param filename The name of the file being transformed. If this is a
- * relative path, consider setting the {@link TransformOptions#cwd} option.
- * @param sourceText the source code itself
- * @param options The options for the transformation. See {@link
- * TransformOptions} for more information.
- *
- * @returns a promise that resolves to an object containing the transformed code,
- * source maps, and any errors that occurred during parsing or transformation.
+ * @param filename - Name of the file being transformed.
+ *   If this is a relative path, consider setting the {@link TransformOptions#cwd} option.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link TransformOptions}.
+ * @returns A `Promise` that resolves to an object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function transform(filename: string, sourceText: string, options?: TransformOptions | undefined | null): Promise<TransformResult>
 
@@ -1450,16 +1505,15 @@ export interface TransformResult {
 }
 
 /**
- * Transpile a JavaScript or TypeScript into a target ECMAScript version.
+ * Transpile a JavaScript or TypeScript into a target ECMAScript version,
+ * synchronously on current thread.
  *
- * @param filename The name of the file being transformed. If this is a
- * relative path, consider setting the {@link TransformOptions#cwd} option..
- * @param sourceText the source code itself
- * @param options The options for the transformation. See {@link
- * TransformOptions} for more information.
- *
- * @returns an object containing the transformed code, source maps, and any
- * errors that occurred during parsing or transformation.
+ * @param filename - Name of the file being transformed.
+ *   If this is a relative path, consider setting the {@link TransformOptions#cwd} option.
+ * @param sourceText - Source code
+ * @param options - Transformation options. See {@link TransformOptions}.
+ * @returns An object containing the transformed code, source maps,
+ *   and any errors that occurred during parsing or transformation.
  */
 export declare function transformSync(filename: string, sourceText: string, options?: TransformOptions | undefined | null): TransformResult
 
@@ -1936,8 +1990,6 @@ export declare class BindingNormalizedOptions {
 }
 
 export declare class BindingOutputAsset {
-  /** V8 cannot see this memory, so without this it feels no pressure to collect this object. */
-  trackExternalMemory(): void
   getFileName(): string
   getImmutable(): boolean
   getOriginalFileName(): string | null
@@ -1948,8 +2000,6 @@ export declare class BindingOutputAsset {
 }
 
 export declare class BindingOutputChunk {
-  /** V8 cannot see this memory, so without this it feels no pressure to collect this object. */
-  trackExternalMemory(): void
   getIsEntry(): boolean
   getIsDynamicEntry(): boolean
   getFacadeModuleId(): string | null
@@ -1974,6 +2024,31 @@ export declare class BindingOutputChunk {
 }
 
 export declare class BindingPluginContext {
+  /**
+   * The module task of this hook call gets no saved result in the persistent cache. The
+   * JavaScript side calls it for what Rust cannot see, such as a hook that returns `meta`.
+   */
+  markNotCacheable(reason: string): void
+  /**
+   * Records a log that a JavaScript plugin sent to `onLog` during this hook call, so the
+   * persistent cache can send it again when it reuses the result. `log` is its JSON.
+   */
+  recordLog(level: BindingLogLevel, log: string): void
+  /**
+   * @internal Whether the persistent cache records this hook call, and its module task can
+   * still get a saved result.
+   */
+  isCacheRecording(): boolean
+  /**
+   * @internal The module of the task that this hook call belongs to, when the persistent cache
+   * records the call.
+   */
+  cacheModuleId(): string | null
+  /**
+   * @internal Records the `meta` that a `load` or `transform` hook returned, so the persistent
+   * cache can give it back when it reuses the result.
+   */
+  recordModuleMeta(entries: Array<BindingModuleMetaEntry>): void
   load(rawId: string, attributes: Record<string, string>, sideEffects: boolean | 'no-treeshake' | undefined, resolveDependencies: boolean, options?: BindingPluginContextLoadOptions): Promise<void>
   resolve(specifier: string, importer?: string | undefined | null, extraOptions?: BindingPluginContextResolveOptions | undefined | null): Promise<BindingPluginContextResolvedId | null>
   emitFile(file: BindingEmittedAsset, assetFilename?: string | undefined | null, fnSanitizedFileName?: string | undefined | null): string
@@ -2111,6 +2186,12 @@ export interface AliasItem {
 
 export interface BindingAssetSource {
   inner: string | Uint8Array
+}
+
+export interface BindingAssumeCacheableHooks {
+  resolveId?: boolean
+  load?: boolean
+  transform?: boolean
 }
 
 export declare enum BindingAttachDebugInfo {
@@ -2446,6 +2527,20 @@ export interface BindingEsmExternalRequirePluginConfig {
   skipDuplicateCheck?: boolean
 }
 
+export interface BindingExperimentalCacheOptions {
+  dir: string
+  /** Milliseconds. */
+  maxAge?: number
+  cacheKey?: string
+  buildDependencies?: Array<string>
+  assumeUnchanged?: Array<string | RegExp>
+  assumeCacheableHooks?: BindingAssumeCacheableHooks
+  /** Not a user option: the JavaScript API sets it to `this.meta.watchMode`. */
+  watchMode?: boolean
+  /** Not a user option: the JavaScript API sets it to the version of the `rolldown` package. */
+  packageVersion?: string
+}
+
 export interface BindingExperimentalDevModeOptions {
   implement: string
   lazy?: boolean
@@ -2465,6 +2560,7 @@ export interface BindingExperimentalOptions {
   lazyBarrel?: boolean
   importAttributes?: boolean
   importDefer?: boolean
+  cache?: BindingExperimentalCacheOptions
 }
 
 export interface BindingFilterToken {
@@ -2609,6 +2705,8 @@ export interface BindingHookResolveIdOutput {
   attributes?: Record<string, string>
   /** @internal See `ResolvedId::module_options_receipt`. */
   moduleOptionsReceipt?: number
+  /** @internal The `meta` of this result, when the persistent cache records the hook call. */
+  metaEntries?: Array<BindingModuleMetaEntry>
 }
 
 export type BindingHookSideEffects = boolean | string
@@ -2717,7 +2815,7 @@ export interface BindingInputOptions {
   devtools?: BindingDevtoolsOptions
   invalidateJsSideCache?: () => void
   resetJsModuleOptions?: (moduleIds: string[] | null) => void
-  createJsModuleOptions?: (moduleId: string, moduleOptionsReceipt: number | null) => void
+  createJsModuleOptions?: (moduleId: string, moduleOptionsReceipt: number | null, savedMeta: string | null, savedOwnMeta: string | null) => void
   preserveEntrySignatures?: BindingPreserveEntrySignatures
   optimization?: BindingOptimization
   context?: string
@@ -2773,6 +2871,11 @@ export interface BindingLog {
   pos?: number
   /** List of module IDs (used for CIRCULAR_DEPENDENCY warnings) */
   ids?: Array<string>
+  /**
+   * A log of a JavaScript plugin that the persistent cache sends again, as JSON. When it is
+   * set, the other fields are empty.
+   */
+  jsLogJson?: string
 }
 
 export declare enum BindingLogLevel {
@@ -2833,6 +2936,13 @@ export interface BindingMatchGroup {
   entriesAwareMergeThreshold?: number
   tags?: Array<string>
   includeDependenciesRecursively?: boolean
+}
+
+/** @internal One top-level key of the `meta` of a hook result, as the persistent cache saves it. */
+export interface BindingModuleMetaEntry {
+  key: string
+  /** The JSON text of the value. Not set for `undefined`, which has no JSON text. */
+  json?: string
 }
 
 export interface BindingModules {
@@ -2975,6 +3085,7 @@ export interface BindingPluginContextResolveOptions {
 
 export interface BindingPluginHookMeta {
   order?: BindingPluginOrder
+  cache?: boolean
 }
 
 export interface BindingPluginOptions {
@@ -3538,6 +3649,17 @@ export declare function shutdownAsyncRuntime(): void
  * environment lifecycle.
  */
 export declare function startAsyncRuntime(): void
+
+/**
+ * Tells V8 how much native memory these output objects keep alive. V8 cannot see it, so
+ * without this a small JS heap gives it no reason to collect them. Each object gives its share
+ * back when it is finalized.
+ *
+ * This makes one adjustment for the whole output. Once the total passes V8's external memory
+ * limit, every adjustment runs a step of incremental marking on this thread, so one call per
+ * object marked the whole heap here, a step at a time, instead of on V8's background threads.
+ */
+export declare function trackOutputExternalMemory(chunks: Array<BindingOutputChunk>, assets: Array<BindingOutputAsset>): void
 
 /** Evict one host installed by `registerCurrentThreadTaskHost`. */
 export declare function unregisterCurrentThreadTaskHost(registrationHigh: number, registrationLow: number): void

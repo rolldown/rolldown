@@ -30,33 +30,34 @@ bitflags! {
     const ShareExport = 1 << 20;
     const ToBinaryNode = 1 << 21;
     const ToBinary = 1 << 22;
-    const Require = 1 << 23;
-    const EsmStack = 1 << 24;
-    const EsmState = 1 << 25;
-    const EsmEnd = 1 << 26;
-    const EsmFail = 1 << 27;
-    const EsmError = 1 << 28;
-    const EsmComplete = 1 << 29;
-    const EsmOnStack = 1 << 30;
-    const EsmDepDone = 1 << 31;
-    const EsmSettled = 1 << 32;
-    const EsmPrepare = 1 << 33;
-    const EsmEvaluateDependency = 1 << 34;
-    const EsmGather = 1 << 35;
-    const EsmEvaluateRoot = 1 << 36;
-    const EsmGatherDynamic = 1 << 37;
-    const EsmDefer = 1 << 38;
-    const DeferNs = 1 << 39;
-    const ToEsmCache = 1 << 40;
-    const ToEsmCached = 1 << 41;
-    const DeferNsCache = 1 << 42;
-    const DeferNsCached = 1 << 43;
-    const EsmSync = 1 << 44;
-    const CjsRecords = 1 << 45;
-    const CjsRecord = 1 << 46;
-    const CommonJsShared = 1 << 47;
-    const CjsNamespace = 1 << 48;
-    const DeferCjs = 1 << 49;
+    const RequireEsm = 1 << 23;
+    const Require = 1 << 24;
+    const EsmStack = 1 << 25;
+    const EsmState = 1 << 26;
+    const EsmEnd = 1 << 27;
+    const EsmFail = 1 << 28;
+    const EsmError = 1 << 29;
+    const EsmComplete = 1 << 30;
+    const EsmOnStack = 1 << 31;
+    const EsmDepDone = 1 << 32;
+    const EsmSettled = 1 << 33;
+    const EsmPrepare = 1 << 34;
+    const EsmEvaluateDependency = 1 << 35;
+    const EsmGather = 1 << 36;
+    const EsmEvaluateRoot = 1 << 37;
+    const EsmGatherDynamic = 1 << 38;
+    const EsmDefer = 1 << 39;
+    const DeferNs = 1 << 40;
+    const ToEsmCache = 1 << 41;
+    const ToEsmCached = 1 << 42;
+    const DeferNsCache = 1 << 43;
+    const DeferNsCached = 1 << 44;
+    const EsmSync = 1 << 45;
+    const CjsRecords = 1 << 46;
+    const CjsRecord = 1 << 47;
+    const CommonJsShared = 1 << 48;
+    const CjsNamespace = 1 << 49;
+    const DeferCjs = 1 << 50;
   }
 }
 
@@ -111,7 +112,7 @@ impl DependedRuntimeHelperMap {
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 50] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 51] = [
   "__create",
   "__defProp",
   "__name",
@@ -135,6 +136,7 @@ pub const RUNTIME_HELPER_NAMES: [&str; 50] = [
   "__share_export",
   "__toBinaryNode",
   "__toBinary",
+  "__requireESM",
   "__require",
   "__esmStack",
   "__esmState",

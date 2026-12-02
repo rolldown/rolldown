@@ -59,11 +59,7 @@ class Watcher {
     this.closed = false;
     this.inner = inner;
     this.emitter = emitter;
-    const originClose = emitter.close.bind(emitter);
-    emitter.close = async () => {
-      await this.close();
-      originClose();
-    };
+    emitter.close = () => this.close();
 
     // Defer so watch() returns the emitter before the first build,
     // giving the caller a chance to attach .on() handlers.
@@ -88,6 +84,14 @@ export async function createWatcher(
   emitter: WatcherEmitter,
   input: WatchOptions | WatchOptions[],
 ): Promise<void> {
+  // A `close()` before the watcher exists stops its creation, so emit `close` here.
+  let closed = false;
+  emitter.close = async () => {
+    if (closed) return;
+    closed = true;
+    await emitter.emit('close');
+  };
+
   const options = arraify(input);
   const bundlerOptions = await Promise.all(
     options
@@ -99,6 +103,7 @@ export async function createWatcher(
       )
       .flat(),
   );
+  if (closed) return;
   const callback = createEventCallback(emitter);
   const bindingWatcher = new BindingWatcher(bundlerOptions, callback);
   new Watcher(emitter, bindingWatcher);

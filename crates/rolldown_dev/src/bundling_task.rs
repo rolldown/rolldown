@@ -139,6 +139,10 @@ impl BundlingTask {
     // update (`Bundler::has_lost_hmr_update`) takes the same path in every
     // task kind: no client ran its edit. This includes the `FullBuild` that
     // recovers from a failed full build; nothing else reloads the clients then.
+    // An HMR task with no snapshot takes it too. Some failed full builds empty
+    // the cache, so there is no graph to patch, and an `Hmr` task would run no
+    // build at all. See internal-docs/bundler-data-lifecycle/implementation.md
+    // ("Cache integrity on a failed build").
     let reload_reason = {
       let bundler = self.bundler.lock().await;
       let changed_tsconfig = self
@@ -164,6 +168,9 @@ impl BundlingTask {
           "[BundlingTask] an earlier HMR update was lost, upgrading to a full rebuild"
         );
         Some("an earlier hot update failed")
+      } else if self.input.require_generate_hmr_update() && !bundler.has_snapshot() {
+        tracing::trace!("[BundlingTask] the last full build failed, upgrading to a full rebuild");
+        Some("the last full build failed")
       } else {
         None
       }

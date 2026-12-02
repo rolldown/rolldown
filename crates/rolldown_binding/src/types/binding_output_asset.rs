@@ -9,38 +9,20 @@ use napi::{
 };
 use napi_derive::napi;
 
+use super::output_external_memory::ExternalMemory;
 use crate::options::plugin::types::binding_asset_source::BindingAssetSource;
 
 #[napi(custom_finalize)]
 pub struct BindingOutputAsset {
   inner: Arc<rolldown_common::OutputAsset>,
-  /// What V8 was told this object keeps alive.
-  external_bytes: i64,
+  pub(crate) external_memory: ExternalMemory,
 }
 
 #[napi]
 impl BindingOutputAsset {
   pub fn new(inner: Arc<rolldown_common::OutputAsset>) -> Self {
-    Self { inner, external_bytes: 0 }
-  }
-
-  /// V8 cannot see this memory, so without this it feels no pressure to collect this object.
-  #[napi(enumerable = false)]
-  pub fn track_external_memory(&mut self, env: &Env) -> napi::Result<()> {
-    if self.external_bytes == 0 {
-      let bytes = i64::try_from(self.inner.source.as_bytes().len()).unwrap_or(i64::MAX);
-      env.adjust_external_memory(bytes)?;
-      self.external_bytes = bytes;
-    }
-    Ok(())
-  }
-
-  fn untrack_external_memory(&mut self, env: &Env) -> napi::Result<()> {
-    if self.external_bytes != 0 {
-      env.adjust_external_memory(-self.external_bytes)?;
-      self.external_bytes = 0;
-    }
-    Ok(())
+    let bytes = inner.source.as_bytes().len();
+    Self { inner, external_memory: ExternalMemory::new(bytes) }
   }
 
   #[napi]
@@ -186,7 +168,7 @@ pub struct JsOutputAsset {
 
 impl ObjectFinalize for BindingOutputAsset {
   fn finalize(mut self, env: Env) -> napi::Result<()> {
-    self.untrack_external_memory(&env)?;
+    self.external_memory.untrack(&env)?;
     crate::memory_reclaim::notify();
     Ok(())
   }

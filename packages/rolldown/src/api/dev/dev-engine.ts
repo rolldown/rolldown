@@ -9,6 +9,7 @@ import {
   type BindingResult,
   shutdownAsyncRuntime,
   startAsyncRuntime,
+  trackOutputExternalMemory,
 } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
@@ -97,6 +98,7 @@ export class DevEngine {
             userOnOutput(result);
             return;
           }
+          trackOutputExternalMemory(result.chunks, result.assets);
           userOnOutput(transformToRollupOutput(result));
         }
       : undefined;
@@ -105,6 +107,7 @@ export class DevEngine {
     const bindingOnAdditionalAssets: BindingDevOptions['onAdditionalAssets'] =
       userOnAdditionalAssets
         ? function (output) {
+            trackOutputExternalMemory(output.chunks, output.assets);
             userOnAdditionalAssets(transformToRollupOutput(output));
           }
         : undefined;

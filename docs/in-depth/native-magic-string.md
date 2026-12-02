@@ -2,7 +2,7 @@
 
 ## Overview
 
-`experimental.nativeMagicString` is an optimization feature that replaces the JavaScript-based MagicString implementation with a native Rust version, enabling source map generation in background threads for improving performance.
+Native MagicString is an optimization feature that replaces the JavaScript-based MagicString implementation with a native Rust version, enabling source map generation in background threads for improving performance.
 
 ## What is MagicString?
 
@@ -35,7 +35,7 @@ Rolldown's native MagicString implementation rewrites the core functionality in 
 
 ## How It Works
 
-When `experimental.nativeMagicString` is enabled, Rolldown modifies the transformation pipeline. The diagrams below show the architectural differences:
+The diagrams below show the architectural differences:
 
 :::info
 Some technical details are simplified for better illustration. The native MagicString implementation provides a `magicString` object in the `meta` parameter of transform hooks, which plugins can use just like the JavaScript version.
@@ -99,27 +99,32 @@ The following MagicString methods are currently available in the native implemen
 
 **Source Map Generation:**
 
+- `addSourcemapLocation(index)` registers a UTF-16 index in the original source for maps with `hires: false`. The `offset` option does not change this index. The `sourcemapLocations` property returns each registered index once, in ascending order.
 - `generateMap(options?)` - Generates a source map object. Its `toString()` returns the map as a JSON string, and its `toUrl()` returns the map as a data URL
   - `options.source` - Source file name
   - `options.includeContent` - Include original source in the map
   - `options.hires` - High-resolution mode: `true`, `false`, or `"boundary"`. The default is the `hires` option of the instance, or `false` when that option is not set
 - `generateDecodedMap(options?)` - Generates a source map object with decoded `mappings`. Its `mappings` is an array with one array of segments for each line. It takes the same options as `generateMap`
 
+The maps from `generateMap()` and `generateDecodedMap()` include trailing output lines with no mapping segments.
+
 The constructor also accepts a `hires` option, which `magic-string` does not have: `new RolldownMagicString(code, { hires: false })`. It sets the resolution of the source maps that are generated from the instance.
 
 When a `transform` or `renderChunk` hook returns the native MagicString without a `map`, Rolldown generates the map for that step. It uses the `hires` option of the MagicString, or `"boundary"` when the option is not set. With `"boundary"`, the output source map keeps column positions and names after that map is composed with the others in the chain. With `hires: false`, the map for that step is smaller and faster to generate, because it has fewer segments. With `hires: true`, the map for that step is larger and slower to generate. The output source map usually has the same positions as with `"boundary"`, because the maps that Rolldown generates when it prints modules and chunks have segments at the start of tokens, and `"boundary"` has a segment at the start of each word and at each character that is not a letter, a digit or `_`, for example `"`, `[` or `!`. In `renderChunk`, `hires: true` can also make the output source map larger.
 
-Before any edit, the text of a MagicString is one piece. An edit can split a piece into more pieces. An empty insertion inside a piece also splits it. A `hires: false` map has a segment only at these characters:
+MagicString starts with one piece of text. An edit can split a piece. If you insert an empty string inside a piece, MagicString splits that piece.
 
-- The first character of each piece.
-- The first character after each newline in a piece.
-- The first character of each replacement that is not empty.
+For `hires: false`, the source map includes segments according to these rules. A newline is `\n`.
 
-In a piece, a newline has no segment. Inserted text has no segment.
+- The map includes a segment at the first non-newline character on each line of an unedited piece. This rule also applies if the piece starts partway through a line.
+- The map includes a segment for each index from `addSourcemapLocation()` that falls within a non-newline character in an unedited piece.
+- The map includes a segment at the start of each line of replacement text. Each segment points to the start of the replaced range in the original source.
+
+The map includes no segments for inserted text.
 
 When Rolldown composes the maps, a position resolves to the last segment at or before it on its line. If the position is before the first segment of its line, it resolves to that first segment. If its line has no segment, the position has no mapping.
 
-To use a different resolution, create the MagicString with the `hires` option. `meta.magicString` has no options, because Rolldown creates it, so create your own instance from `code`. With this option, Rolldown still generates the `transform` map on a background thread when `experimental.nativeMagicString` and source maps are on.
+To use a different resolution, create the MagicString with the `hires` option. `meta.magicString` has no options, because Rolldown creates it, so create your own instance from `code`. With this option, Rolldown still generates the `transform` map on a background thread when source maps are on.
 
 You can also return your own map with the MagicString, for example `{ code: magicString, map: magicString.generateMap({ hires: 'boundary' }) }`. Rolldown then uses your map and does not generate one, but your hook generates that map on the JS thread. `map: null` tells Rolldown that the step did not move code, so Rolldown does not generate a map for it. If the step moved code, the output source map points to wrong positions.
 
@@ -153,9 +158,6 @@ For detailed benchmark results, see the [benchmark pull request](https://github.
 import { defineConfig } from 'rolldown';
 
 export default defineConfig({
-  experimental: {
-    nativeMagicString: true,
-  },
   output: {
     sourcemap: true,
   },
@@ -266,9 +268,6 @@ You can use [`rolldown-string`](https://github.com/sxzz/rolldown-string), which 
 
 ```javascript [rolldown.config.js]
 export default {
-  experimental: {
-    nativeMagicString: true,
-  },
   output: {
     sourcemap: true, // Required for source map generation
   },
@@ -313,6 +312,6 @@ transform(code, id, meta) {
 
 ## Conclusion
 
-`experimental.nativeMagicString` represents a significant performance optimization for Rolldown by leveraging Rust's efficiency for code transformation tasks. While it requires some considerations for compatibility, the performance benefits make it an attractive option for large-scale projects and performance-critical build processes.
+Native MagicString feature represents a significant performance optimization for Rolldown by leveraging Rust's efficiency for code transformation tasks. While it requires some considerations for compatibility, the performance benefits make it an attractive option for large-scale projects and performance-critical build processes.
 
 As an experimental feature, it's recommended to test thoroughly in development environments before adopting in production workflows. The Rolldown team is actively working on this feature, and feedback from the community is valuable for its continued development.

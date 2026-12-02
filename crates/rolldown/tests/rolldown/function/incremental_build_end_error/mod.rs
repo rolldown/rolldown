@@ -9,7 +9,9 @@ use std::{
 
 use arcstr::ArcStr;
 use rolldown::{Bundler, BundlerOptions, DevModeOptions, ExperimentalOptions, InputItem};
-use rolldown_common::{HmrStampTable, Output, ScanMode, WatcherChangeKind};
+use rolldown_common::{
+  ClientHmrInput, ClientHmrUpdate, HmrStampTable, HmrUpdate, Output, ScanMode, WatcherChangeKind,
+};
 use rolldown_error::{BatchedBuildDiagnostic, BuildResult};
 use rolldown_plugin::{
   HookBuildEndArgs, HookBuildStartArgs, HookLoadArgs, HookLoadOutput, HookLoadReturn,
@@ -24,6 +26,9 @@ use rustc_hash::FxHashMap;
 /// A build that transforms a module containing this string fails in `buildEnd`.
 const FAIL_MARKER: &str = "FAIL_BUILD_END";
 
+/// `FailBuildEndOnMarker` registers this file with `addWatchFile` when it transforms `dep.js`.
+const WATCHED_FILE: &str = "dep.txt";
+
 type Sources = Arc<Mutex<FxHashMap<ArcStr, &'static str>>>;
 
 /// Serves the modules in `sources`, and fails `buildEnd` when the build transformed a module
@@ -33,6 +38,8 @@ type Sources = Arc<Mutex<FxHashMap<ArcStr, &'static str>>>;
 /// `buildEnd` runs after the scan has updated the incremental cache, and before `bundle_up` puts
 /// back the symbol scoping the cache leaves out. The flag is reset on every `buildStart`, so the
 /// error comes back only if the build fetches the module again.
+///
+/// It also registers `WATCHED_FILE` as a watch file of `dep.js`.
 #[derive(Debug)]
 struct FailBuildEndOnMarker {
   cwd: PathBuf,
@@ -82,9 +89,12 @@ impl Plugin for FailBuildEndOnMarker {
 
   async fn transform(
     &self,
-    _ctx: SharedTransformPluginContext,
+    ctx: SharedTransformPluginContext,
     args: &HookTransformArgs<'_>,
   ) -> HookTransformReturn {
+    if args.id.ends_with("dep.js") {
+      ctx.add_watch_file(self.cwd.join(WATCHED_FILE).expect_to_str());
+    }
     if args.code.contains(FAIL_MARKER) {
       self.saw_marker.store(true, Ordering::Relaxed);
     }
@@ -109,6 +119,7 @@ struct Project {
   sources: Sources,
   dep_id: ArcStr,
   other_id: ArcStr,
+  watched_id: ArcStr,
 }
 
 impl Project {
@@ -118,6 +129,7 @@ impl Project {
     let entry_id = id("entry.js");
     let dep_id = id("dep.js");
     let other_id = id("other.js");
+    let watched_id = id(WATCHED_FILE);
     let sources: Sources = Arc::new(Mutex::new(FxHashMap::from_iter([
       (
         entry_id.clone(),
@@ -146,7 +158,7 @@ impl Project {
       })],
     )
     .unwrap();
-    Self { bundler, sources, dep_id, other_id }
+    Self { bundler, sources, dep_id, other_id, watched_id }
   }
 
   fn edit(&self, id: &ArcStr, code: &'static str) {
@@ -155,19 +167,30 @@ impl Project {
 
   /// The HMR update the dev engine computes for an edit before it rebuilds.
   async fn hot_update(&mut self, id: &ArcStr) -> BuildResult<()> {
+    self.hot_update_for_clients(id, &[]).await?;
+    Ok(())
+  }
+
+  /// Calls `Bundler::compute_hmr_update_for_file_changes` directly. The dev engine turns an HMR
+  /// task with no snapshot into a full build before it gets there, so only a direct caller
+  /// reaches the no-snapshot check in the HMR stage.
+  async fn hot_update_for_clients(
+    &mut self,
+    id: &ArcStr,
+    clients: &[ClientHmrInput<'_>],
+  ) -> BuildResult<Vec<ClientHmrUpdate>> {
     let changed = FxIndexMap::from_iter([(id.to_string(), WatcherChangeKind::Update)]);
     self
       .bundler
       .compute_hmr_update_for_file_changes(
         &changed,
-        &[],
+        clients,
         &mut HmrStampTable::default(),
         Arc::new(AtomicU32::new(0)),
         true,
         false,
       )
-      .await?;
-    Ok(())
+      .await
   }
 
   async fn build(&mut self, changed: &[&ArcStr]) -> BuildResult<String> {
@@ -246,10 +269,32 @@ async fn full_build_keeps_failing_until_the_module_is_fixed() {
   assert!(!errors.is_empty());
   let (dep_id, other_id) = (project.dep_id.clone(), project.other_id.clone());
 
-  // The failed build left no graph: the HMR update finds no module to update, and the build runs
-  // as a full one.
+  // The failed build left no graph, but its `addWatchFile` entry still maps the watched file to
+  // `dep.js`. The dev engine turns such an HMR task into a full build earlier; this step checks
+  // the HMR stage's own guard for a direct caller: it must reload the client instead of reading
+  // the missing graph. The build then runs as a full one.
   project.edit(&other_id, "export const other = 'edited';");
-  project.hot_update(&other_id).await.unwrap();
+  let watched_id = project.watched_id.clone();
+  let (shipped, top_level_evaluated) = (FxHashMap::default(), FxHashMap::default());
+  let updates = project
+    .hot_update_for_clients(
+      &watched_id,
+      &[ClientHmrInput {
+        client_id: "client",
+        shipped: &shipped,
+        top_level_evaluated: &top_level_evaluated,
+      }],
+    )
+    .await
+    .unwrap();
+  assert!(
+    matches!(
+      updates.as_slice(),
+      [ClientHmrUpdate { client_id, update: HmrUpdate::FullReload { reason } }]
+        if client_id == "client" && reason == "the last full build failed"
+    ),
+    "{updates:?}"
+  );
   assert_build_end_failure(project.build(&[&other_id]).await);
 
   project.edit(&dep_id, "export const dep = 'fixed';");

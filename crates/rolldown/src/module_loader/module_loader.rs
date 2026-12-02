@@ -40,10 +40,11 @@ use tracing::Instrument;
 use crate::module_loader::module_task::ModuleTaskOwner;
 use crate::types::scan_stage_cache::ScanStageCache;
 use crate::utils::load_entry_module::load_entry_module;
-use crate::{SharedOptions, SharedResolver};
+use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
 
 use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
+use super::resolve_utils::refresh_package_json;
 use super::runtime_module_task::RuntimeModuleTask;
 use super::task_context::{TaskContext, TaskContextMeta};
 
@@ -131,6 +132,22 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   intermediate_normal_modules: IntermediateNormalModules,
   symbol_ref_db: SymbolRefDb,
   is_full_scan: bool,
+  /// Whether a partial scan also fetches every file in `pending_rescans`. When it is off, the
+  /// scan takes from the queue only the ids it fetches, and the other files stay queued. See
+  /// [`Self::set_retry_pending_rescans`].
+  retry_pending_rescans: bool,
+  /// How `fetch_modules` handles scan-stage warnings.
+  ///
+  /// - `Keep`: leave them in `ModuleLoaderOutput::warnings` (normal builds).
+  /// - `Emit`: dispatch unemitted warnings via `on_log` before returning so a throwing handler
+  ///   reverts the partial scan cleanly via `revert_partial_scan`, then clear them so later
+  ///   stages do not re-emit.
+  scan_warnings_mode: crate::ScanWarningsMode,
+  /// Set when `emit_warnings` returned an error during `fetch_modules`.
+  emit_warnings_error: Option<String>,
+  /// Per-module scan warnings recorded in `Emit` mode so a follow-up rebuild in an `HmrRebuild`
+  /// task can skip only those exact duplicates.
+  emitted_scan_warnings: crate::EmittedScanWarnings,
   new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   /// Ids inserted into `module_id_to_idx` by this partial scan;
   /// `revert_partial_scan` removes them again on failure.
@@ -253,6 +270,7 @@ impl<Fs: FileSystem + Clone> Drop for ModuleLoader<'_, Fs> {
 }
 
 impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
+  #[expect(clippy::too_many_arguments)]
   pub fn new(
     fs: Fs,
     options: SharedOptions,
@@ -261,7 +279,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     cache: &'a mut ScanStageCache,
     is_full_scan: bool,
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
+    persistent_cache: Option<Arc<ScanCacheSession>>,
   ) -> BuildResult<Self> {
+    plugin_driver.module_side_effects_overrides.start_scan();
     if is_full_scan {
       // TODO: drop the cache in another thread
       // Since we may also run a full fetch in hmr mode when multiple files changed at the same time, we need to clear the cache
@@ -298,6 +318,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       plugin_driver,
       meta,
       late_entries: FxDashSet::default(),
+      persistent_cache,
     });
 
     let importers = std::mem::take(&mut cache.importers);
@@ -308,6 +329,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       cache,
       remaining: 0,
       is_full_scan,
+      retry_pending_rescans: true,
+      scan_warnings_mode: crate::ScanWarningsMode::Keep,
+      emit_warnings_error: None,
+      emitted_scan_warnings: crate::EmittedScanWarnings::default(),
       shared_context,
       symbol_ref_db,
       intermediate_normal_modules,
@@ -320,6 +345,31 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       external_module_idxs: FxHashSet::default(),
       errors: Vec::new(),
     })
+  }
+
+  /// A lazy compile turns this off: a broken file that waits in `pending_rescans` must not fail
+  /// the scan of an unrelated route. The HMR stage and the builds keep it on, so they retry the
+  /// whole queue. See internal-docs/lazy-compilation/design.md ("Repeat Visits").
+  pub fn set_retry_pending_rescans(&mut self, retry: bool) {
+    self.retry_pending_rescans = retry;
+  }
+
+  /// Configure how `fetch_modules` handles scan-stage warnings.
+  pub fn set_scan_warnings_mode(&mut self, mode: crate::ScanWarningsMode) {
+    self.scan_warnings_mode = mode;
+  }
+
+  /// Returns the error message if `fetch_modules` failed because `on_log` threw while emitting
+  /// scan-stage warnings.
+  #[cfg(feature = "experimental")]
+  pub fn take_emit_warnings_error(&mut self) -> Option<String> {
+    self.emit_warnings_error.take()
+  }
+
+  /// Takes the scan warnings recorded for modules emitted in `ScanWarningsMode::Emit`.
+  #[cfg(feature = "experimental")]
+  pub fn take_emitted_scan_warnings(&mut self) -> crate::EmittedScanWarnings {
+    std::mem::take(&mut self.emitted_scan_warnings)
   }
 
   /// Restores the cache to its pre-scan state so the next build can stay
@@ -356,7 +406,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if let Some(backup) = barrel_state_backup {
       self.cache.barrel_state = backup;
     }
-    self.cache.pending_rescans = pending_rescans;
+    if self.retry_pending_rescans {
+      self.cache.pending_rescans = pending_rescans;
+    } else {
+      for resolved_id in pending_rescans {
+        if self.cache.pending_rescans.iter().all(|queued| queued.id != resolved_id.id) {
+          self.cache.pending_rescans.push(resolved_id);
+        }
+      }
+    }
   }
 
   /// Marks `idx` for importer-set re-derivation in `ScanStageCache::merge`;
@@ -450,6 +508,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     is_user_defined_entry: bool,
     assert_module_type: Option<&ModuleType>,
   ) -> ModuleIdx {
+    let mut is_new_module = true;
     let idx = match self.cache.module_id_to_idx.get(&resolved_id.id).copied() {
       Some(VisitState::Seen(idx)) => {
         self.check_external_conflict(idx, &resolved_id, owner.as_ref());
@@ -459,6 +518,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         return idx;
       }
       Some(VisitState::Invalidate(idx)) => {
+        is_new_module = false;
         // Full scan mode the idx will never be invalidated right?
         self.intermediate_normal_modules.alloc_ecma_module_idx_sparse(idx);
         self.cache.module_id_to_idx.insert(resolved_id.id.clone(), VisitState::Seen(idx));
@@ -482,13 +542,19 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if self.flat_options.is_lazy_barrel_enabled() && owner.is_none() {
       self.request_all_exports_for_entry(idx);
     }
+    // A full scan starts with no JS module options, so JS needs the call only for a module that a
+    // JS resolution created, live or reused. A partial scan may still hold options for the id.
+    let create_js_module_options = is_new_module
+      && (resolved_id.module_options_receipt.is_some()
+        || resolved_id.js_meta.is_some()
+        || !self.is_full_scan);
     let ctx = Arc::clone(&self.shared_context);
     let tx = self.shared_context.tx.clone();
     let plugin_driver = Arc::clone(&self.shared_context.plugin_driver);
     let module_id = resolved_id.id.clone();
     if resolved_id.external.is_external() {
       self.external_module_idxs.insert(idx);
-      let task = ExternalModuleTask::new(ctx, idx, resolved_id);
+      let task = ExternalModuleTask::new(ctx, idx, resolved_id, create_js_module_options);
       spawn_module_task(
         task.run().instrument(tracing::info_span!("external_module_task")),
         tx,
@@ -505,6 +571,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         assert_module_type.cloned(),
         self.flat_options,
         self.magic_string_tx.clone(),
+        create_js_module_options,
       );
       spawn_module_task(
         task.run().instrument(tracing::info_span!("normal_module_task")),
@@ -592,18 +659,35 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
     // If it is in partial scan mode, we need to invalidate the changed modules
     // and re-fetch them, do nothing in full scan mode. Files re-queued by a
-    // previous aborted scan (`pending_rescans`) are retried alongside.
+    // previous aborted scan (`pending_rescans`) are retried alongside, unless
+    // `retry_pending_rescans` is off.
+    let retried_rescans = if self.retry_pending_rescans {
+      std::mem::take(&mut self.cache.pending_rescans)
+    } else {
+      self.cache.pending_rescans.retain(|queued| fetch_mode.iter().all(|id| id.id != queued.id));
+      Vec::new()
+    };
     let mut changed_resolved_ids = Vec::new();
     let mut seen_changed_ids = FxHashSet::default();
-    for resolved_id in
-      fetch_mode.iter().cloned().chain(std::mem::take(&mut self.cache.pending_rescans))
-    {
+    for resolved_id in fetch_mode.iter().cloned().chain(retried_rescans) {
       if seen_changed_ids.insert(resolved_id.id.clone()) {
         changed_resolved_ids.push(resolved_id);
       }
     }
-    // Keep only the module options set when the changed modules were resolved, because their
-    // importers do not resolve them again.
+    for resolved_id in &mut changed_resolved_ids {
+      refresh_package_json(resolved_id, &self.shared_context.resolver, &self.shared_context.fs);
+    }
+    // Each changed module starts again from the resolution that created it (`changed_resolved_ids`
+    // in `scan_stage.rs`), so drop the module options that its hooks and writes set after that.
+    // `ScanStage::scan` reset them before `buildStart` too. This reset also drops what
+    // `buildStart` set.
+    for resolved_id in &changed_resolved_ids {
+      self
+        .shared_context
+        .plugin_driver
+        .module_side_effects_overrides
+        .remove(resolved_id.id.as_str());
+    }
     if !changed_resolved_ids.is_empty()
       && let Some(reset_js_module_options) = &self.shared_context.options.reset_js_module_options
     {
@@ -635,8 +719,16 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let mut dynamic_import_entry_ids = FxHashMap::default();
     let mut dynamic_import_exports_usage_pairs = vec![];
 
-    while self.remaining > 0 || !pending_entries.is_empty() {
-      let event = if pending_entries.is_empty() {
+    loop {
+      let event = if self.remaining == 0 && pending_entries.is_empty() {
+        // No task runs, but a hook that ran before this loop can have queued a message, such as
+        // a chunk that `buildStart` emitted. A partial scan in which no module changed starts no
+        // task, so read the queued messages before stopping.
+        match self.rx.try_next() {
+          Ok(Some(msg)) => Either::Left(msg),
+          Ok(None) | Err(_) => break,
+        }
+      } else if pending_entries.is_empty() {
         let Some(msg) = self.rx.next().await else { break };
         Either::Left(msg)
       } else {
@@ -686,10 +778,32 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               },
             resolved_deps,
             raw_import_records,
-            warnings,
+            mut warnings,
             tla_keyword_span,
           } = *task_result;
-          all_warnings.extend(warnings);
+          if !warnings.is_empty() {
+            match &mut self.scan_warnings_mode {
+              crate::ScanWarningsMode::Keep => {
+                all_warnings.extend(warnings);
+              }
+              crate::ScanWarningsMode::Emit { already_emitted } => {
+                let normal_module = module.as_normal().unwrap();
+                already_emitted.filter_unemitted(
+                  normal_module.id.as_str(),
+                  normal_module.ecma_view.source.as_str(),
+                  &mut warnings,
+                );
+                if !warnings.is_empty() {
+                  self.emitted_scan_warnings.record(
+                    normal_module.id.as_arc_str().clone(),
+                    normal_module.ecma_view.source.clone(),
+                    &warnings,
+                  );
+                  all_warnings.extend(warnings);
+                }
+              }
+            }
+          }
 
           let module_idx = module.idx();
 
@@ -797,20 +911,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             //   `entry_cannot_be_external`.
             // - `try_spawn_new_task` rejects an entry whose id is already an external module.
             if matches!(raw_rec.kind, ImportKind::DynamicImport) && !is_external {
+              let site = raw_rec
+                .dynamic_import_expr_info
+                .as_ref()
+                .map(|info| (module_idx, info.stmt_info_idx, info.node_id, rec_idx));
               match dynamic_import_entry_ids.entry(idx) {
-                Entry::Vacant(vac) => match raw_rec.dynamic_import_expr_info.as_ref() {
-                  Some(info) => {
-                    vac.insert(vec![(module_idx, info.stmt_info_idx, info.node_id, rec_idx)]);
-                  }
-                  None => {
-                    vac.insert(vec![]);
-                  }
-                },
-                Entry::Occupied(mut occ) => {
-                  if let Some(info) = raw_rec.dynamic_import_expr_info.as_ref() {
-                    occ.get_mut().push((module_idx, info.stmt_info_idx, info.node_id, rec_idx));
-                  }
+                Entry::Vacant(vac) => {
+                  vac.insert(site.into_iter().collect::<Vec<_>>());
                 }
+                Entry::Occupied(mut occ) => occ.get_mut().extend(site),
               }
             }
             import_records.push(raw_rec.into_resolved(Some(idx)));
@@ -848,13 +957,14 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             idx,
             identifier_name,
             side_effects,
+            side_effects_without_option,
             need_renormalize_render_path,
             attributes,
           } = *task_result;
 
           self.symbol_ref_db.store_local_db(
             idx,
-            SymbolRefDbForModule::new(Scoping::default(), idx, ScopeId::new(0)),
+            SymbolRefDbForModule::new(Scoping::default(), idx, ScopeId::new(0), 0),
           );
           let symbol_ref = self.symbol_ref_db.create_facade_root_symbol_ref(idx, &identifier_name);
           let external_module = Module::External(Box::new(ExternalModule::new(
@@ -863,6 +973,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             name,
             identifier_name,
             side_effects,
+            side_effects_without_option,
             symbol_ref,
             need_renormalize_render_path,
             attributes,
@@ -905,7 +1016,16 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           self.symbol_ref_db.store_local_db(runtime.id(), local_symbol_ref_db);
           self.remaining -= 1;
 
-          self.errors.extend(runtime.validate_symbols(&rolldown_common::RUNTIME_HELPER_NAMES));
+          if self.shared_context.options.experimental.is_import_defer_enabled() {
+            self.errors.extend(runtime.validate_symbols(&rolldown_common::RUNTIME_HELPER_NAMES));
+          } else {
+            // The runtime module has the helpers of `import defer` only when the option is on.
+            let expected = rolldown_common::RUNTIME_HELPER_NAMES
+              .into_iter()
+              .filter(|name| !rolldown_common::RUNTIME_IMPORT_DEFER_HELPER_NAMES.contains(name))
+              .collect::<Vec<_>>();
+            self.errors.extend(runtime.validate_symbols(&expected));
+          }
           runtime_brief = Some(runtime);
         }
         ModuleLoaderMsg::FetchModule(resolve_id) => {
@@ -999,6 +1119,20 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
       return Err(consolidate_diagnostics(errors).into());
     }
+    match self.scan_warnings_mode {
+      crate::ScanWarningsMode::Keep => {}
+      crate::ScanWarningsMode::Emit { .. } => {
+        if !all_warnings.is_empty() {
+          if let Err(err) = crate::emit_warnings(&all_warnings, &self.shared_context.options).await
+          {
+            self.emit_warnings_error = Some(format!("{err:#}"));
+            self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
+            return Err(err.into());
+          }
+          all_warnings.clear();
+        }
+      }
+    }
     if let Some(tx) = self.magic_string_tx.as_ref() {
       tx.send(SourceMapGenMsg::Terminate).expect(
         "SourceMapGen: failed to send Terminate message - sourcemap worker thread died unexpectedly"
@@ -1077,9 +1211,14 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       let Some(module) = module.and_then(Module::as_normal) else {
         return;
       };
-      self.shared_context.plugin_driver.set_module_info(
+      let plugin_driver = &self.shared_context.plugin_driver;
+      plugin_driver.set_module_info(
         &module.id,
-        Arc::new(module.to_module_info(None, user_defined_entry_ids.contains(&module.idx))),
+        Arc::new(module.to_module_info(
+          None,
+          user_defined_entry_ids.contains(&module.idx),
+          plugin_driver.module_info_side_effects(&module.id),
+        )),
       );
     });
 
@@ -1178,7 +1317,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // `try_spawn_new_task` records it as an error. The code below ends the wait, so
     // the build stops with that error and does not hang. No normal module task runs
     // for an external module in this scan, so the wait gets no second signal.
-    if self.is_external_module(idx) {
+    // A partial scan starts no task for a module that it reuses from a previous build
+    // either, and that build resolved the module's imports.
+    if self.is_external_module(idx) || !self.is_spawned_by_this_scan(idx) {
       self
         .shared_context
         .plugin_driver
@@ -1425,17 +1566,28 @@ mod tests {
       plugin_driver: bundle.plugin_driver,
       meta: TaskContextMeta { replace_global_define_config: None },
       late_entries: FxDashSet::default(),
+      persistent_cache: None,
     });
 
     let normal = ResolvedId { id: ModuleId::new_empty("empty"), ..Default::default() };
     let flat_options = FlatOptions::from_shared_options(&ctx.options);
-    ModuleTask::new(Arc::clone(&ctx), 0.into(), normal, None, false, None, flat_options, None)
-      .run()
-      .await;
+    ModuleTask::new(
+      Arc::clone(&ctx),
+      0.into(),
+      normal,
+      None,
+      false,
+      None,
+      flat_options,
+      None,
+      false,
+    )
+    .run()
+    .await;
 
     let external =
       ResolvedId { id: ModuleId::new("external"), external: true.into(), ..Default::default() };
-    ExternalModuleTask::new(Arc::clone(&ctx), 1.into(), external).run().await;
+    ExternalModuleTask::new(Arc::clone(&ctx), 1.into(), external, false).run().await;
   }
 
   fn test_plugin_driver() -> rolldown_plugin::SharedPluginDriver {

@@ -24,10 +24,37 @@ use rolldown_ecmascript_utils::contains_script_closing_tag;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKind, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::ast_scanner::facade_symbol_reserve;
 use crate::types::oxc_parse_type::OxcParseType;
 
 use super::parse_to_ecma_ast::ParseToEcmaAstResult;
-use super::tweak_ast_for_scanning::PreProcessor;
+use super::tweak_ast_for_scanning::{DeferPhaseRemoval, PreProcessor};
+
+/// The span and the message of the warning for a deferred import that `PreProcessor` lowers.
+fn import_defer_removal_warning(
+  removal: DeferPhaseRemoval,
+  is_dev_mode: bool,
+) -> (oxc::span::Span, &'static str) {
+  match removal {
+    // `prepare_build_context` turns `experimental.importDefer` off in dev mode.
+    DeferPhaseRemoval::OptionOff(span) if is_dev_mode => (
+      span,
+      "`import defer` is currently lowered to a normal import in dev mode. This changes execution timing because side effects run immediately instead of when the deferred import is first used. Dev mode does not support the deferred evaluation yet, also when `experimental.importDefer` is `true`.",
+    ),
+    DeferPhaseRemoval::OptionOff(span) => (
+      span,
+      "`import defer` is currently lowered to a normal import. This changes execution timing because side effects run immediately instead of when the deferred import is first used. Set `experimental.importDefer` to `true` to keep the deferred evaluation.",
+    ),
+    DeferPhaseRemoval::NonStaticSpecifier(span) => (
+      span,
+      "`import.defer()` with a specifier that is not a static string is lowered to `import()`. The module evaluates when it loads, not at the first access to its namespace.",
+    ),
+    DeferPhaseRemoval::IgnoredByComment(span) => (
+      span,
+      "`import.defer()` with a `/* @vite-ignore */` comment is lowered to `import()`. The module evaluates when it loads, not at the first access to its namespace.",
+    ),
+  }
+}
 
 #[derive(Default)]
 pub struct PreProcessEcmaAst {
@@ -119,7 +146,12 @@ impl PreProcessEcmaAst {
     // Enums are a TypeScript-only construct, so only Ts/Tsx modules can declare
     // them. For plain JS/JSX modules, skip the full symbol-table walk and the map
     // allocation entirely (the result would always be empty).
-    let enum_member_value_map = if matches!(parsed_type, OxcParseType::Ts | OxcParseType::Tsx) {
+    //
+    // Only top-level enums are collected. The transformer inlines member accesses inside this
+    // module, and other modules can only import top-level enums. They are keyed by name here
+    // because the symbol ids change when the scoping is rebuilt. A top-level name has one
+    // binding, so the final map is keyed by that binding.
+    let enum_values_by_name = if matches!(parsed_type, OxcParseType::Ts | OxcParseType::Tsx) {
       let scoping_ref = scoping.as_mut().unwrap();
       let mut enum_values: FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>> =
         FxHashMap::default();
@@ -127,7 +159,9 @@ impl PreProcessEcmaAst {
       // Walk enum declarations → body scopes → member bindings to collect values.
       for symbol_id in scoping_ref.symbol_ids() {
         let flags = scoping_ref.symbol_flags(symbol_id);
-        if !(flags.is_const_enum() || flags.contains(SymbolFlags::RegularEnum)) {
+        if !(flags.is_const_enum() || flags.contains(SymbolFlags::RegularEnum))
+          || scoping_ref.symbol_scope_id(symbol_id) != scoping_ref.root_scope_id()
+        {
           continue;
         }
         let Some(body_scopes) = scoping_ref.get_enum_body_scopes(symbol_id) else { continue };
@@ -251,36 +285,46 @@ impl PreProcessEcmaAst {
     }
 
     // Step 6: Modify AST for Rolldown.
-    let (scoping, import_defer_spans) =
+    let (scoping, import_defer_spans, facade_symbol_reserve) =
       ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
         let mut pre_processor = PreProcessor::new(
           allocator,
           bundle_options.keep_names,
           Some(&bundle_options.drop_labels),
+          bundle_options.experimental.is_import_defer_enabled(),
         );
         pre_processor.visit_program(program);
         let defer_spans = pre_processor.take_defer_spans();
-        (self.recreate_scoping(&mut None, program), defer_spans)
+        let facade_symbol_reserve =
+          facade_symbol_reserve(program, bundle_options.is_dev_mode_enabled());
+        (self.build_scoping(program, facade_symbol_reserve), defer_spans, facade_symbol_reserve)
       });
 
-    warnings.extend(import_defer_spans.into_iter().map(|span| {
+    let is_dev_mode = bundle_options.is_dev_mode_enabled();
+    warnings.extend(import_defer_spans.into_iter().map(|removal| {
+      let (span, message) = import_defer_removal_warning(removal, is_dev_mode);
       BuildDiagnostic::oxc_error(
         source.clone(),
         resolved_id.to_string(),
         String::new(),
-        "`import defer` is currently lowered to a normal import. This changes execution timing because side effects run immediately instead of when the deferred import is first used.".to_string(),
-        vec![LabeledSpan::at(
-          span.start..span.end,
-          "The deferred phase is removed here.",
-        )],
+        message.to_string(),
+        vec![LabeledSpan::at(span.start..span.end, "The deferred phase is removed here.")],
         EventKind::UnsupportedFeatureError,
       )
       .with_severity_warning()
     }));
 
+    let enum_member_value_map = enum_values_by_name
+      .into_iter()
+      .filter_map(|(name, members)| {
+        Some((scoping.get_root_binding(name.as_str().into())?, members))
+      })
+      .collect();
+
     Ok(ParseToEcmaAstResult {
       ast,
       scoping,
+      facade_symbol_reserve,
       has_lazy_export,
       warnings,
       preserve_jsx,
@@ -322,9 +366,14 @@ impl PreProcessEcmaAst {
     if let Some(scoping) = scoping.take() {
       return scoping;
     }
+    self.build_scoping(program, 0)
+  }
+
+  /// Builds a scoping with room for `extra_symbols` more symbols than the previous build created.
+  fn build_scoping(&mut self, program: &Program<'_>, extra_symbols: u32) -> Scoping {
     let ret = semantic_builder_for_transform()
       // Preallocate memory for the underlying data structures.
-      .with_stats(self.stats)
+      .with_stats(Stats { symbols: self.stats.symbols + extra_symbols, ..self.stats })
       .build(program)
       .semantic;
     self.stats = ret.stats();

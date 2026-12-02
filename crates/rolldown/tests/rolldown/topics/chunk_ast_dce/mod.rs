@@ -3,7 +3,6 @@ mod cjs;
 mod dev_graph;
 mod full_minify;
 mod generated_glue;
-mod hook_filters;
 mod inline_carriers;
 mod literal_provenance;
 mod map_assertions;

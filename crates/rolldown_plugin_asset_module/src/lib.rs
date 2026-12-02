@@ -56,11 +56,6 @@ impl Plugin for AssetModulePlugin {
     Some(PluginHookMeta { order: Some(PluginOrder::Pre), cache: None })
   }
 
-  /// Asset placeholders survive minification.
-  fn render_chunk_accepts_optimized_code(&self) -> bool {
-    true
-  }
-
   async fn render_chunk(
     &self,
     ctx: &rolldown_plugin::PluginContext,

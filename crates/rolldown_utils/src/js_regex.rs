@@ -142,21 +142,6 @@ impl HybridRegex {
     }
   }
 
-  /// Literals one of which starts every match, or `None` when they cannot be listed (the
-  /// ECMAScript fallback, a match that can be empty, or too many alternatives). Used to prove
-  /// that a pattern cannot match text before the text exists.
-  pub fn prefix_literals(&self) -> Option<Vec<Vec<u8>>> {
-    use regex_syntax::hir::literal::{ExtractKind, Extractor};
-    let HybridRegexInner::Optimized(regex) = &self.0 else { return None };
-    let hir = regex_syntax::ParserBuilder::new().build().parse(regex.as_str()).ok()?;
-    let mut extractor = Extractor::new();
-    extractor.kind(ExtractKind::Prefix).limit_total(64);
-    let seq = extractor.extract(&hir);
-    let literals = seq.literals()?;
-    (!literals.is_empty() && literals.iter().all(|literal| !literal.as_bytes().is_empty()))
-      .then(|| literals.iter().map(|literal| literal.as_bytes().to_vec()).collect())
-  }
-
   pub fn regex_pattern(&self) -> Option<&str> {
     match &self.0 {
       HybridRegexInner::Optimized(regex) => Some(regex.as_str()),

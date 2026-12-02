@@ -285,7 +285,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if is_full_scan {
       // Since we may also run a full fetch in hmr mode when multiple files changed at the same time, we need to clear the cache
       // if we are in full scan mode
-      std::mem::take(cache);
+      crate::utils::defer_drop::spawn_drop(std::mem::take(cache));
     }
 
     let flat_options = FlatOptions::from_shared_options(&options);

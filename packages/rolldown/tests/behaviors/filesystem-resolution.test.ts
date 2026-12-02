@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { rolldown } from 'rolldown';
+import { build, rolldown } from 'rolldown';
 import { expect, onTestFinished, test } from 'vitest';
 
 test('a file created by a transform hook is visible for the rest of the scan', async () => {
@@ -58,4 +58,33 @@ test('resolves filenames that the host filesystem case-folds or normalizes', asy
 
   const { output } = await bundle.generate({ format: 'esm' });
   expect(output[0].code).toContain('kelvin-ok');
+});
+
+test('output hooks keep the resolver cache from the build phase', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'rolldown-output-resolve-')));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const entry = path.join(root, 'entry.js');
+  const generated = path.join(root, 'generated.js');
+  await writeFile(entry, 'export default 1;');
+
+  let buildEndId: string | undefined;
+  await build({
+    input: entry,
+    write: false,
+    plugins: [
+      {
+        name: 'resolve-across-build-phases',
+        async buildEnd() {
+          expect(await this.resolve('./generated.js', entry)).toBeNull();
+          await writeFile(generated, 'export default 2;');
+          buildEndId = (await this.resolve('./generated.js', entry))?.id;
+        },
+        async generateBundle() {
+          // Starting another build drains pending native drops before we probe the first resolver.
+          await build({ input: generated, write: false });
+          expect((await this.resolve('./generated.js', entry))?.id).toBe(buildEndId);
+        },
+      },
+    ],
+  });
 });

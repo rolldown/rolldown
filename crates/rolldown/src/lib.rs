@@ -34,6 +34,7 @@ pub use crate::{
 pub use crate::utils::build_activity::{
   has_active_build, notify_memory_released, set_memory_released_hook,
 };
+pub use crate::utils::defer_drop::spawn_drop as spawn_deferred_drop;
 pub use crate::utils::emit_warnings::{
   EmittedScanWarnings, HmrScanWarningsOutcome, ScanWarningsMode, emit_warnings,
 };

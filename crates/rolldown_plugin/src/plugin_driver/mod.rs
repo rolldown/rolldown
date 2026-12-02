@@ -123,8 +123,12 @@ impl CacheableHooks {
 
 impl PluginDriver {
   pub fn clear(&self) {
-    self.watch_files.clear();
-    self.module_infos.clear();
+    if !self.watch_files.is_empty() {
+      self.watch_files.clear();
+    }
+    if !self.module_infos.is_empty() {
+      self.module_infos.clear();
+    }
     self.module_side_effects_overrides.clear();
     // Note: transform_dependencies is NOT cleared here - it's preserved across incremental builds
     // by BundleFactory which manages its lifecycle (reset on full builds only)
@@ -434,6 +438,8 @@ impl ContextLoadCompletionManager {
   }
 
   pub fn clear(&self) {
-    self.states.clear();
+    if !self.states.is_empty() {
+      self.states.clear();
+    }
   }
 }

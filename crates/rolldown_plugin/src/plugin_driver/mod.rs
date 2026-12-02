@@ -23,6 +23,7 @@ use rolldown_common::{
 };
 use rolldown_devtools::trace_action_enabled;
 use rolldown_utils::{IndexBitSet, dashmap::FxDashSet};
+use rustc_hash::FxHashSet;
 
 use crate::{
   __inner::SharedPluginable,
@@ -66,7 +67,7 @@ pub struct PluginDriver {
   pub module_infos: SharedModuleInfoDashMap,
   pub module_side_effects_overrides: SharedModuleSideEffectsOverrides,
   /// Module dependencies tracked during load/transform hooks for HMR invalidation
-  pub transform_dependencies: Arc<DashMap<ModuleIdx, Arc<FxDashSet<WatchPath>>>>,
+  pub transform_dependencies: Arc<DashMap<ModuleIdx, FxHashSet<WatchPath>>>,
   context_load_completion_manager: ContextLoadCompletionManager,
   pub(crate) tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
   /// Shared, so the binding can keep the clocks of every build until the bundler closes
@@ -302,11 +303,7 @@ impl PluginDriver {
   }
 
   pub fn add_transform_dependency(&self, module_idx: ModuleIdx, dependency: WatchPath) {
-    self
-      .transform_dependencies
-      .entry(module_idx)
-      .or_insert_with(|| Arc::new(FxDashSet::default()))
-      .insert(dependency);
+    self.transform_dependencies.entry(module_idx).or_default().insert(dependency);
   }
 }
 

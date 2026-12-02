@@ -2,7 +2,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use arcstr::ArcStr;
 use cow_utils::CowUtils;
-use rolldown_common::{OutputAsset, OutputChunk};
+use rolldown_common::{ModuleIdKind, OutputAsset, OutputChunk};
 use rolldown_utils::pattern_filter::normalize_path;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -34,10 +34,10 @@ impl ViteManifestPlugin {
     match &chunk.facade_module_id {
       Some(module_id) => {
         // Relativizing a virtual id would resolve it against the process cwd.
-        let mut name = if module_id.is_path() {
-          module_id.relative_path(&self.root)
-        } else {
+        let mut name = if module_id.kind() == ModuleIdKind::Virtual {
           PathBuf::from(module_id.raw_id())
+        } else {
+          module_id.relative_path(&self.root)
         };
         if is_legacy && !chunk.name.contains("-legacy") {
           let extension = OsString::from(name.extension().unwrap_or_default());

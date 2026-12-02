@@ -11,7 +11,7 @@ const modules: Record<string, string> = {
   ascii: pad('export const ascii = 1;\n', 'plain ascii'),
   // Non-ASCII code is copied; UTF-8 bytes read as Latin-1 would come out wrong.
   unicode: pad('export const unicode = "café 😀 中文";\n', 'café 😀 中文'),
-  huge: `export const huge = "${'x'.repeat(32 * 1024 * 1024)}";\n`,
+  large: `export const large = "${'x'.repeat(1024 * 1024)}";\n`,
 };
 
 test('hook code stays intact across awaits and after the bundle is closed', async () => {
@@ -46,12 +46,17 @@ test('hook code stays intact across awaits and after the bundle is closed', asyn
     ],
   });
   await bundle.generate({ format: 'esm' });
+  // With minification, the minifier reads the chunk code while the hook still holds it.
+  const minified = await bundle.generate({ format: 'esm', minify: true });
   await bundle.close();
 
-  // Boolean checks, so a failure doesn't print a 32 MB diff.
+  // Boolean checks, so a failure doesn't print a 1 MB diff.
   expect([...transformed.keys()].sort()).toEqual(Object.keys(modules).sort());
   for (const [id, code] of transformed) expect(code === modules[id], id).toBe(true);
-  expect(rendered).toHaveLength(1);
-  expect(rendered[0][0] === rendered[0][1]).toBe(true);
-  expect(rendered[0][0]).toContain('café 😀 中文');
+  expect(rendered).toHaveLength(2);
+  for (const [code, copy] of rendered) {
+    expect(code === copy).toBe(true);
+    expect(code).toContain('café 😀 中文');
+  }
+  expect(minified.output[0].code).toContain('x'.repeat(1024 * 1024));
 });

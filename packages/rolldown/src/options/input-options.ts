@@ -371,19 +371,13 @@ export interface InputOptions {
      */
     aliasFields?: string[][];
     /**
-     * Condition names to use when resolving exports in package.json.
+     * Additional conditions to match in a package's `exports` map. The resolver also
+     * applies `default`, the platform (`browser` or `node`, unless neutral), and the
+     * import kind (`import` or `require`). The order of keys in the package's map
+     * determines which matching export wins.
      *
      * @default
-     * Defaults based on platform and import kind:
-     * - `browser` platform
-     *   - `["import", "browser", "default"]` for import statements
-     *   - `["require", "browser", "default"]` for require() calls
-     * - `node` platform
-     *   - `["import", "node", "default"]` for import statements
-     *   - `["require", "node", "default"]` for require() calls
-     * - `neutral` platform
-     *   - `["import", "default"]` for import statements
-     *   - `["require", "default"]` for require() calls
+     * `['module']` for browser and Node builds, `[]` for neutral builds.
      */
     conditionNames?: string[];
     /**

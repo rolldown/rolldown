@@ -1,76 +1,59 @@
-# Bundler API
+# JavaScript API
 
-Rolldown provides three main API functions for bundling your code programmatically.
+Use `rolldown()` when a script needs access to the build result. You can inspect a bundle in memory, write one or more formats to disk, or hand the generated files to another tool.
 
-## `rolldown()`
+## Inspect an output
 
-`rolldown()` is the API compatible with Rollup's `rollup` function.
+```js [inspect.mjs]
+import { rolldown } from 'rolldown';
+
+const bundle = await rolldown({ input: 'src/main.ts' });
+try {
+  const { output } = await bundle.generate({ format: 'esm' });
+  for (const file of output) {
+    if (file.type === 'chunk') {
+      console.log(file.fileName, file.exports);
+    }
+  }
+} finally {
+  await bundle.close();
+}
+```
+
+Run `node inspect.mjs`. Each chunk has JavaScript in `code` and lists its imports and exports. Other emitted files have `type: 'asset'` and their content in `source`. `generate()` leaves the files in memory.
+
+## Write multiple outputs
+
+Pass input options to `rolldown()` and output options to each `write()`. Rolldown builds the graph when you call `generate()` or `write()`, so each output runs the build hooks again. Close the bundle even if a write fails so plugins can release resources.
 
 ```js
 import { rolldown } from 'rolldown';
 
-let bundle,
-  failed = false;
+const bundle = await rolldown({ input: 'src/words.ts' });
 try {
-  bundle = await rolldown({
-    input: 'src/main.js',
-  });
-  await bundle.write({
-    format: 'esm',
-  });
-} catch (e) {
-  console.error(e);
-  failed = true;
-}
-if (bundle) {
+  await bundle.write({ file: 'dist/words.mjs', format: 'esm' });
+  await bundle.write({ file: 'dist/words.cjs', format: 'cjs' });
+} finally {
   await bundle.close();
 }
-process.exitCode = failed ? 1 : 0;
 ```
 
-See [its reference](/reference/Function.rolldown) for more details.
+## Run a one-off build
 
-## `watch()`
-
-`watch()` is the API compatible with Rollup's `watch` function.
-
-```js
-import { watch } from 'rolldown';
-
-const watcher = watch({/* ... */});
-watcher.on('event', (event) => {
-  if (event.code === 'BUNDLE_END') {
-    console.log(event.duration);
-    event.result.close();
-  }
-});
-
-// Stop watching
-watcher.close();
-```
-
-See [its reference](/reference/Function.watch) for more details.
-
-## `build()`
-
-::: warning Experimental
-
-This API is experimental and may change in patch releases.
-
-:::
-
-`build()` is the simplest option for most use cases. The API is similar to esbuild's `build` function. It bundles and writes in a single call with automatic cleanup.
+The experimental `build()` helper accepts input options and a single `output` object. It writes by default and closes the bundle for you. Pass `write: false` for an in-memory result.
 
 ```js
 import { build } from 'rolldown';
 
-const result = await build({
-  input: 'src/main.js',
-  output: {
-    file: 'bundle.js',
-  },
+const { output } = await build({
+  input: 'src/main.ts',
+  output: { minify: true },
+  write: false,
 });
-console.log(result);
+
+for (const file of output) {
+  if (file.type === 'chunk') console.log(file.fileName, Buffer.byteLength(file.code));
+}
 ```
 
-See [its reference](/reference/Function.build) for more details.
+An array passed to `build()` starts independent builds concurrently. Give each build its own output paths. For rebuilds triggered by file changes, use [`watch()`](/guide/watch-mode).

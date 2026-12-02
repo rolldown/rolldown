@@ -1,79 +1,33 @@
-# Source Code Transformations
+# Source Maps in Plugins {#source-code-transformations}
 
-If a plugin transforms source code, it should generate a sourcemap automatically, unless there's a specific `sourceMap: false` option. For a map with one source, Rolldown only needs the `mappings` property: that source is the module itself, so Rolldown names it with the module id and fills a missing or empty `sourcesContent` with the code the hook received. [magic-string](https://github.com/Rich-Harris/magic-string) provides a simple way to generate such a map for elementary transformations like adding or removing code snippets.
+A plugin that moves source code should return a map for its own edit. Rolldown combines it with the maps from earlier transforms so a stack frame or breakpoint can lead back to the original file.
 
-A map with more than one source keeps its own `sources` and `sourcesContent`, including `''` and `null` entries. Rolldown fills missing, `null`, or empty content only for sources that name the module. A source names the module if it is the module id, or an absolute path that equals the id when both are normalized. A relative path names the module if it resolves to the normalized id from the module's directory and `sourceRoot`.
+## Edit a chunk before hashing
 
-If it doesn't make sense to generate a sourcemap, return an empty sourcemap:
-
-```js
-return {
-  code: transformedCode,
-  map: { mappings: '' },
-};
-```
-
-No output mapping then reaches the module's earlier code, so the output sourcemap leaves that code out of `sources`, `sourcesContent` and `names`.
-
-If the transformation does not move code, you can preserve existing sourcemaps by returning `null`:
-
-```js
-return {
-  code: transformedCode,
-  map: null,
-};
-```
-
-## Transforming a Chunk
-
-To transform a chunk, you can use [`renderChunk`](/reference/Interface.Plugin#renderchunk). If you return the sourcemap for the transform you applied, Rolldown composes that map with the previous transforms and rebuilds `x_google_ignoreList` field based on the options:
+Install `magic-string` for this example. This plugin adds a header after modules have been bundled, keeping source positions mapped through the added line.
 
 ```js
 import MagicString from 'magic-string';
 
-export default function myPlugin() {
+export function chunkHeader() {
   return {
-    name: 'example',
+    name: 'notes-chunk-header',
     renderChunk(code) {
-      const s = new MagicString(code);
-      s.prepend('/* banner */\n');
-      return { code: s.toString(), map: s.generateMap({ hires: 'boundary' }) };
+      const edited = new MagicString(code);
+      edited.prepend('/* Notes */\n');
+      return { code: edited.toString(), map: edited.generateMap({ hires: 'boundary' }) };
     },
   };
 }
 ```
 
-We discourage transforming in [`generateBundle`](/reference/Interface.Plugin#generatebundle). It runs after hashing, so the emitted filename keeps the hash of the untransformed code. It also runs after the `.map` asset is built, so editing `chunk.map` does not change that file. That said, if you have to transform there, compose the maps and write the asset yourself:
+Use `transform` for edits to individual modules and `renderChunk` for edits to assembled chunks. A `generateBundle` edit runs after hashing and after the map asset was created. Changing `chunk.code` there can leave both the filename hash and `.map` file stale.
 
-```js
-import remapping from '@jridgewell/remapping';
-import MagicString from 'magic-string';
+## Choose the map to return
 
-export default function myPlugin() {
-  return {
-    name: 'example',
-    generateBundle(options, bundle) {
-      for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk') continue;
+- Return `null` from the hook when the plugin makes no change.
+- Return `{ code, map: null }` when an edit preserves source positions and the previous mapping is still correct.
+- Return `{ code, map: { mappings: '' } }` for generated code that has no meaningful source. Its output positions will be unmapped.
+- Return a real map for edits that move existing code. For a single source Rolldown can fill in the module ID and source text. Multi-source maps should carry their own `sources` and `sourcesContent`.
 
-        const s = new MagicString(chunk.code);
-        // ...your transform...
-        if (!s.hasChanged()) continue;
-
-        // A low-resolution map can compose down to nothing, so keep the mappings at the boundaries.
-        const step = s.generateMap({ source: chunk.fileName, hires: 'boundary' });
-        chunk.code = s.toString();
-
-        if (chunk.map) {
-          // compose the sourcemap
-          chunk.map = remapping([step, chunk.map], () => null);
-
-          // The emitted file comes from this asset, not from `chunk.map`.
-          const asset = bundle[`${chunk.fileName}.map`];
-          if (asset) asset.source = chunk.map.toString();
-        }
-      }
-    },
-  };
-}
-```
+Enable [`output.sourcemap`](/reference/OutputOptions.sourcemap) to inspect the composed result. A Rolldown-specific transform can also use [native MagicString](/in-depth/native-magic-string).

@@ -1,46 +1,54 @@
-# Module Types
+# Assets and Module Types
 
-As a web bundler, JavaScript is not the only file type with built-in support in Rolldown. For example, Rolldown can handle TypeScript and JSX files directly, parsing and transforming them to JavaScript before bundling them. We refer to these file types with first-class support in Rolldown as **Module Types**.
+A module’s type determines what an import gives you. Import a JSON file to read its data, a text file to embed a string, or an image as an asset to ship it alongside the bundle.
 
-## How module types affect users
+## Import a file as text
 
-End users usually do not need to concern themselves with Module Types, since Rolldown automatically recognizes and handles known Module Types.
+Suppose the editor ships a starter note. Map the `.md` extension to the `text` module type.
 
-By default, Rolldown determines the module type of a module based on its file extension. However, in some cases this may not be sufficient. For example, imagine a file containing JSON data, but its extension is `.data`. Rolldown can't recognize it as a JSON file because the extension is not `.json`.
+```ts [rolldown.config.ts]
+import { defineConfig } from 'rolldown';
 
-In this case, users need to explicitly tell Rolldown that files with the `.data` extension should be treated as the JSON module type. This can be done via the `moduleTypes` option in the config:
-
-```js [rolldown.config.js]
-export default {
-  moduleTypes: {
-    '.data': 'json',
+export default defineConfig({
+  input: 'src/main.ts',
+  moduleTypes: { '.md': 'text', '.png': 'asset' },
+  output: {
+    dir: 'dist',
+    assetFileNames: 'assets/[name]-[hash][extname]',
   },
-};
+});
 ```
 
-With `experimental.importAttributes`, a `type` import attribute can also set the module type of a single import. For example, `import data from './data.txt' with { type: 'json' }` loads `data.txt` as JSON. Without the option, it loads as text. See [Import Attributes](/in-depth/import-attributes).
+```ts [src/main.ts]
+import starter from './welcome.md';
+import cover from './cover.png';
 
-## Module types and plugins
-
-Plugins can specify the module type of a specific file via the `load` hook and the `transform` hook:
-
-```js
-const myPlugin = {
-  load(id) {
-    if (id.endsWith('.data')) {
-      return {
-        code: '...',
-        moduleType: 'json',
-      };
-    }
-  },
-};
+console.log(starter, cover);
 ```
 
-The main significance of module types is that it provides a central convention for supported types, making it easier to chain multiple plugins that need to operate on the same module type.
+The bundle contains the text of `welcome.md`. Rolldown emits the PNG under `dist/assets` and exports a path relative to the chunk containing the asset reference. Changing the image changes its content hash.
 
-For example, `@vitejs/plugin-vue` currently creates virtual css modules for the style blocks in `.vue` files and append `?lang=css` to the id of a virtual module, allowing these modules to be recognized as css by the vue plugin. However, this is only a convention of the vue plugin - other plugins may ignore the query string and thus not recognize the convention.
+## Choose the representation
 
-With module types, `@vitejs/plugin-vue` can explicitly specify the module type of virtual css modules as `css`, and other plugins like the postcss plugin can process these css modules without being aware of the vue plugin.
+| Module type | What the importer receives                                                   |
+| ----------- | ---------------------------------------------------------------------------- |
+| `json`      | The parsed value as a default export. Object keys can also be named exports. |
+| `text`      | A string containing the file contents.                                       |
+| `binary`    | A `Uint8Array` containing the bytes.                                         |
+| `base64`    | A Base64 string without a URL prefix.                                        |
+| `dataurl`   | An inline `data:` URL, ready to use as an image source.                      |
+| `asset`     | A path to a separate emitted file.                                           |
+| `copy`      | An import pointing to the copied file. The runtime loads it.                 |
+| `empty`     | An empty module, useful for dropping a side-effect-only import in one build. |
 
-Another example: to add support for `.jsonc` files, a plugin could simply strip comments of `.jsonc` files in the `load` hook and return `moduleType: 'json'`. Rolldown will handle the rest.
+For example, use `dataurl` for an icon you want in the JavaScript payload. Use `asset` for a cover image the browser should cache independently. For different representations of the same file, see [Import Attributes](./import-attributes).
+
+## Import a stylesheet
+
+Rolldown’s standalone bundler does not compile CSS. Use a CSS plugin or Vite for stylesheets with `@import` and `url()` dependencies. To ship a finished stylesheet as-is, map `'.css'` to `'asset'` and import its path. A stylesheet link resolves relative URLs against the **page** URL. If the page and bundle live in different directories, use the literal `new URL()` form below for a URL based on the importing chunk. Relative URLs inside the stylesheet must resolve from the emitted CSS file’s directory.
+
+## Resolve a URL in source
+
+With `experimental.resolveNewUrlToAsset: true`, Rolldown also emits the file in a literal `new URL('./cover.png', import.meta.url)` and updates the URL to include its output name. Files referenced this way are copied as assets. A `.ts` file referenced by URL still contains TypeScript. Use an [entry](/guide/core-concepts) to compile an independently loaded script.
+
+A plugin can supply a module type from `load` or `transform`. For example, a parser for a custom data format can return `{ code: JSON.stringify(data), moduleType: 'json' }` and let Rolldown generate the exports.

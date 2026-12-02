@@ -1,170 +1,52 @@
-# Plugin Hook Filters
+# Hook Filters
 
-Hook filters allow Rolldown to skip unnecessary Rust-to-JS calls by evaluating filter conditions on the Rust side before invoking your plugin. This improves performance and enables better parallelization. See [Why Plugin Hook Filters](/in-depth/why-plugin-hook-filter) for more details.
-
-## Basic Usage
-
-Instead of checking conditions inside your hook:
-
-```js{5}
-export default function myPlugin() {
-  return {
-    name: 'example',
-    transform(code, id) {
-      if (!id.endsWith('.data')) {
-        // early return
-        return
-      }
-      // perform actual transform
-      return transformedCode
-    },
-  }
-}
-```
-
-Use the object hook format with a `filter` property:
-
-```js{5-7}
-export default function myPlugin() {
-  return {
-    name: 'example',
-    transform: {
-      filter: {
-        id: /\.data$/
-      },
-      handler(code) {
-        // perform actual transform
-        return transformedCode
-      },
-    }
-  }
-}
-```
-
-Rolldown evaluates the filter on the Rust side and only calls your handler when the filter matches.
-
-::: tip
-[`@rolldown/pluginutils`](https://npmx.dev/package/@rolldown/pluginutils) exports some utilities for hook filters like `exactRegex` and `prefixRegex`.
-:::
-
-## Filter Properties
-
-In addition to `id`, you can also filter based on `moduleType` and the module's source code. The `filter` property works similarly to [`createFilter` from `@rollup/pluginutils`](https://github.com/rollup/plugins/blob/master/packages/pluginutils/README.md#createfilter).
-
-- If multiple values are passed to `include`, the filter matches if **any** of them match.
-- If a filter has both `include` and `exclude`, `exclude` takes precedence.
-- If multiple filter properties are specified, the filter matches when all of the specified properties match. In other words, if even one property fails to match, it is excluded, regardless of the other properties. For example, the following filter matches a module only if its file names ends with `.js`, its source code contains `foo`, and does not contain `bar`:
-  ```js
-  {
-    id: {
-      include: /\.js$/,
-      exclude: /\.ts$/
-    },
-    code: {
-      include: 'foo',
-      exclude: 'bar'
-    }
-  }
-  ```
-
-The following properties are supported by each hook:
-
-- `resolveId` hook: `id`
-- `load` hook: `id`
-- `transform` hook: `id`, `moduleType`, `code`
-- `renderChunk` hook: `code`
-
-See [`HookFilter`](/reference/Interface.HookFilter) as well.
-
-> [!NOTE]
-> `id` is treated as a glob pattern when you pass a `string`, and treated as a regular expression when you pass a `RegExp`.
-> In the `resolve` hook, `id` must be a `RegExp`. `string`s are not allowed.
-> This is because the `id` value in `resolveId` is the exact text written in the import statement and usually not an absolute path, while glob patterns are designed to match absolute paths.
-
-> [!NOTE]
-> With [`experimental.importAttributes`](/in-depth/import-attributes), a module imported with attributes has an id such as `/src/a.json?attributes=...`. The `id` filter of `load` and `transform` tests this full id, so `/\.json$/` does not match it. Allow a query suffix, as in `/\.json(?:\?.*)?$/`. See [Match the extension](/in-depth/import-attributes#match-the-extension).
-
-## Composable Filters
-
-For more complex filtering logic, Rolldown provides composable filter expressions via the [`@rolldown/pluginutils`](https://github.com/rolldown/plugins/tree/main/packages/pluginutils) package. These allow you to build filters using logical operators like `and`, `or`, and `not`.
-
-> [!WARNING]
-> Composable filters are not yet supported in Vite or unplugin. They can be used in Rolldown plugins only.
-
-### Example
+A plugin that reads `.note` files only needs to run when someone imports one. Declare the filter on the hook so Rolldown can skip calls for the rest of the graph.
 
 ```js
-import { and, id, include, moduleType } from '@rolldown/pluginutils';
+import { readFile } from 'node:fs/promises';
 
-export default function myPlugin() {
+export function noteText() {
   return {
-    name: 'my-plugin',
-    transform: {
-      filter: [include(and(id(/\.ts$/), moduleType('ts')))],
-      handler(code, id) {
-        // Only called for .ts files with moduleType 'ts'
-        return transformedCode;
+    name: 'notes-text',
+    load: {
+      filter: { id: /\.note(?:\?.*)?$/ },
+      async handler(id, { rawId }) {
+        const source = await readFile(rawId, 'utf8');
+        return { code: source, moduleType: 'text' };
       },
     },
   };
 }
 ```
 
-### Available Filter Functions
+The query suffix matters when the build uses [import attributes](/in-depth/import-attributes#match-the-extension). For plain text files that need no custom processing, use [`moduleTypes`](/in-depth/module-types).
 
-- `and(...exprs)` / `or(...exprs)` / `not(expr)` — Logical composition of filter expressions.
-- `id(pattern, params?)` — Filter by id. A `string` pattern is matched by exact equality (not glob); a `RegExp` is tested against the id.
-- `importerId(pattern, params?)` — Filter by importer id. A `string` pattern is matched by exact equality; a `RegExp` is tested against the importer id. Only usable with the `resolveId` hook.
-- `moduleType(type)` — Filter by module type (e.g. 'js', 'tsx', or 'json').
-- `code(pattern)` — Filter by code content.
-- `query(key, pattern)` — Filter by query parameter.
-- `include(expr)` / `exclude(expr)` — Top-level include/exclude wrappers.
-- `queries(obj)` — Compose multiple query filters.
+## Choose what to match
 
-See the [`@rolldown/pluginutils` README](https://github.com/rolldown/plugins/tree/main/packages/pluginutils#readme) for the full API reference.
+| Hook          | Filter properties                                        |
+| ------------- | -------------------------------------------------------- |
+| `resolveId`   | `id`, a regular expression against the import as written |
+| `load`        | `id`                                                     |
+| `transform`   | `id`, `code`, `moduleType`                               |
+| `renderChunk` | `code`                                                   |
 
-## Interoperability
-
-Plugin hook filters are supported in Rollup 4.38.0+, Vite 6.3.0+, and all versions of Rolldown.
-
-### Supporting Older Versions
-
-If you're authoring a plugin that needs to support older versions of Rollup (< 4.38.0) or Vite (< 6.3.0), you can provide a fallback implementation that works in both environments.
-
-The strategy is to use the object hook format with filters when available, and fall back to a regular function that checks conditions internally for older versions:
+An `id` string in a `load` or `transform` filter is a glob. A `code` string matches source text. With several properties, all properties must match. An `include` list accepts any match. An `exclude` match takes precedence.
 
 ```js
-const idFilter = /\.data$/;
-
-export default function myPlugin() {
-  return {
-    name: 'my-plugin',
-    transform: {
-      // Filter is used by Rolldown and newer Rollup/Vite versions
-      filter: { id: idFilter },
-      // Handler is called when filter matches
-      handler(code, id) {
-        // Double-check in handler for compatibility with older versions
-        // This is only necessary if you're supporting older versions
-        if (!idFilter.test(id)) {
-          return null;
-        }
-        // perform actual transform
-        return transformedCode;
-      },
-    },
-  };
-}
+const filter = {
+  id: { include: /\.[jt]sx$/, exclude: /node_modules/ },
+  code: 'data-note',
+};
 ```
 
-This approach ensures your plugin will:
+Use this as a transform hook’s `filter` to run the handler only for JSX or TSX source containing `data-note` outside dependencies.
 
-- Use filters for optimal performance in Rolldown and newer Rollup/Vite versions
-- Still work correctly in older versions (they will call the handler for all files, but the internal check ensures correct behavior)
+## Combine conditions
 
-> [!TIP]
-> When supporting older versions, keep both the filter pattern and the internal check in sync to avoid confusion.
+Rolldown plugins can use composable expressions from `@rolldown/pluginutils`. For example, `filter: [include(and(id(/\.tsx$/), moduleType('tsx')))]` matches when both the filename and current module type agree. Import the named helpers from that package. Its `importerId` matcher is available in `resolveId`, and `query` can inspect a query parameter. [Filter helpers](https://github.com/rolldown/plugins/tree/main/packages/pluginutils)
 
-### `moduleType` Filter
+## Support other hosts
 
-The [Module Type concept](/in-depth/module-types) does not exist in Rollup / Vite 7 and below. For that reason, the `moduleType` filter is not supported by those tools and will be ignored.
+For a plugin that also runs on hosts that ignore hook filters, repeat the essential condition inside the handler. Basic hook filters are supported in Rollup 4.38+ and Vite 6.3+. Keep Rolldown-specific composable or module-type filters out of code that relies on an older host enforcing them.
+
+For a plugin you already use, see [applying a filter from the config](/in-depth/why-plugin-hook-filter).

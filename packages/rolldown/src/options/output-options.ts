@@ -789,7 +789,7 @@ export interface OutputOptions {
    * > [!WARNING]
    * > Enabling this option increases bundle size because wrapped modules need runtime init helpers.
    *
-   * {@linkcode CodeSplittingOptions.experimentalInlineCommonChunks | experimentalInlineCommonChunks}
+   * [`experimentalInlineCommonChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#experimentalinlinecommonchunks)
    * with a `maxSize` above `0` turns this option on when it is omitted.
    *
    * @default false

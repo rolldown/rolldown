@@ -1,49 +1,20 @@
-# Introduction
+# Why Rolldown?
 
-## What is a Bundler
+Rolldown bundles JavaScript and TypeScript for browsers, Node.js, and libraries. Give it an entry file and it follows the imports, removes unused code, and writes the files your users will load.
 
-In JavaScript development, a bundler is responsible for compiling small pieces of code (ESM or CommonJS modules) into something larger and more complex, such as a library or application.
+Consider a notes app with a list of notes and a Markdown editor. Every reader needs the list. Only someone editing a note needs the parser. You can express that boundary in the app itself.
 
-For web applications, this makes your application load and run significantly faster (even with HTTP/2). For libraries, this can avoid your consuming application having to bundle the source again, and can also improve runtime execution performance.
+```ts
+export async function editNote(text: string) {
+  const { openEditor } = await import('./editor');
+  return openEditor(text);
+}
+```
 
-For those interested in the details, we have written a deeper analysis on [why bundlers are still needed](/in-depth/why-bundlers).
+Rolldown puts the editor and the dependencies used only by the editor behind the dynamic import. A reader can open the list without downloading the parser. If another screen also opens the editor, both screens can use the same chunk.
 
-## Why Rolldown
+For more about the tradeoffs between fewer requests and independent cache entries, see [Why Bundle JavaScript?](/in-depth/why-bundlers).
 
-Rolldown is primarily designed to serve as the underlying bundler in [Vite](https://vite.dev/), with the goal to replace [esbuild](https://esbuild.github.io/) and [Rollup](https://rollupjs.org/) (which are currently used in Vite as dependencies) with one unified build tool. Here's why we are implementing a new bundler from the ground up:
+The same bundler can package the editor as a library. Choose which modules consumers can import, leave peer dependencies external, and publish ES modules or CommonJS. Rolldown includes TypeScript, JSX, package resolution, and minification. Plugins can extend how it loads modules or change what it emits.
 
-- **Performance**: Rolldown is written in Rust. It is on the same performance level with esbuild and [10~30 times faster than Rollup](https://github.com/rolldown/benchmarks). Its WASM build is also [significantly faster than esbuild's](https://x.com/youyuxi/status/1869608132386922720) (due to Go's sub-optimal WASM compilation).
-
-- **Ecosystem Compatibility**: Rolldown supports the same plugin API with Rollup / Vite, ensuring compatibility with Vite's existing ecosystem.
-
-- **Additional Features**: Rolldown provides some important features needed in Vite but unlikely to be implemented by esbuild and Rollup (details below).
-
-Although designed for Vite, Rolldown is also fully capable of being used as a standalone, general-purpose bundler. It can serve as a drop-in replacement for Rollup in most cases, and can also be used as an esbuild alternative when better chunking control is needed.
-
-## Rolldown's Feature Scope
-
-Rolldown provides largely compatible APIs (especially the plugin interface) with Rollup, and has similar treeshaking capabilities for bundle size optimization.
-
-However, Rolldown's feature scope is more similar to esbuild, offering these [additional features](./notable-features) as built-in:
-
-- Platform presets
-- TypeScript / JSX / syntax lowering transforms
-- Node.js compatible module resolution
-- ESM / CJS module interop
-- `define`
-- `inject`
-- Minification (WIP)
-
-Rolldown also has a few concepts that have close equivalents in esbuild, but do not exist in Rollup:
-
-- [Module Types](./notable-features#module-types) (Experimental)
-- [Plugin hook filters](/apis/plugin-api/hook-filters)
-
-Finally, Rolldown provides some features that esbuild and Rollup do not (and may not intend to) implement:
-
-- [Manual code splitting](./notable-features#manual-code-splitting)
-- HMR support (WIP)
-
-## Credits
-
-Rolldown wouldn't exist without all the lessons we learned from other bundlers like [esbuild](https://esbuild.github.io/), [Rollup](https://rollupjs.org/), [webpack](https://webpack.js.org/), and [Parcel](https://parceljs.org/). We have the utmost respect and appreciation towards the authors and maintainers of these important projects.
+[Build your first bundle](./getting-started), or try an example in the [Rolldown REPL](https://repl.rolldown.rs/). If you're building a web app with a development server and hot updates, [Vite](https://vite.dev/guide/) integrates Rolldown. For a library build with declaration generation, see [tsdown](https://tsdown.dev/).

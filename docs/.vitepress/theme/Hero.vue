@@ -6,11 +6,9 @@
           <span class="text-grey text-xs font-mono uppercase tracking-wide">By</span>
           <img src="@assets/logos/voidzero-light.svg" alt="VoidZero" class="h-2.5" />
         </a>
-        <h1 class="text-white text-pretty max-w-[35rem]">
-          Blazing Fast<br />Rust-based bundler for JavaScript
-        </h1>
+        <h1 class="text-white text-pretty max-w-[35rem]">Rolldown</h1>
         <p class="text-white/70 text-lg max-w-[30rem] text-pretty">
-          with Rollup-compatible API and esbuild feature parity
+          A JavaScript and TypeScript bundler written in Rust.
         </p>
         <div class="flex items-center gap-5 mt-6">
           <a href="/guide/getting-started" class="button button--primary inline-block w-fit">

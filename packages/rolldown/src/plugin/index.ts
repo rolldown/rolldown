@@ -24,10 +24,6 @@ import type { TopLevelFilterExpression } from '@rolldown/pluginutils';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { rolldown } from '../api/rolldown/index';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
-import type { TreeshakingOptions } from '../types/module-side-effects';
-// oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
-import type { WatcherOptions } from '../options/input-options';
-// oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { RolldownBuild } from '../api/rolldown/rolldown-build';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { BundleError } from '../utils/error';
@@ -145,7 +141,7 @@ interface SpecifiedModuleOptions {
    * 1. {@linkcode Plugin.transform | transform} hook's returned `moduleSideEffects` option
    * 2. {@linkcode Plugin.load | load} hook's returned `moduleSideEffects` option
    * 3. {@linkcode Plugin.resolveId | resolveId} hook's returned `moduleSideEffects` option
-   * 4. {@linkcode TreeshakingOptions.moduleSideEffects | treeshake.moduleSideEffects}, when the option supplies a verdict for the module
+   * 4. [`treeshake.moduleSideEffects`](https://rolldown.rs/reference/InputOptions.treeshake#modulesideeffects), when the option supplies a verdict for the module
    * 5. `sideEffects` field in `package.json` for bundled modules. Rolldown uses this field only when
    *    its own resolver resolved the module. This is also the case when a `resolveId` hook returned
    *    a `this.resolve` result that Rolldown's resolver gave. When a hook returned its own id, such
@@ -532,7 +528,7 @@ export interface FunctionPluginHooks {
      * import attributes of the importer. Use
      * {@linkcode ResolveIdExtraOptions.importerRawId | importerRawId} to get its file.
      *
-     * This will be `undefined` when {@linkcode PluginContext.resolve | this.resolve(source, undefined, { kind: 'dynamic-import' })} is called.
+     * This is `undefined` when {@linkcode PluginContext.resolve | this.resolve} is called with an undefined importer and `{ kind: 'dynamic-import' }`.
      */
     importer: string | undefined,
     extraOptions: Pick<
@@ -736,7 +732,8 @@ export interface FunctionPluginHooks {
 
   /**
    * Called only at the end of {@linkcode RolldownBuild.write | bundle.write()} once
-   * all files have been written.
+   * all files have been written. Rolldown currently waits for each plugin’s handler
+   * to finish before calling the next one.
    *
    * @kind async parallel
    * @group Output Generation Hooks
@@ -778,7 +775,7 @@ export interface FunctionPluginHooks {
    *
    * This hook cannot be used by output plugins.
    *
-   * If you need to be notified immediately when a file changed, you can use the {@linkcode WatcherOptions.onInvalidate | watch.onInvalidate} option.
+   * If you need to be notified immediately when a file changed, you can use the [`watch.onInvalidate`](https://rolldown.rs/reference/InputOptions.watch#oninvalidate) option.
    *
    * @kind async parallel
    * @group Build Hooks

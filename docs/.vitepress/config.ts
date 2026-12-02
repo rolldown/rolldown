@@ -10,107 +10,86 @@ import { createHooksGraphProcessor } from './markdown-hooks-graph.ts';
 
 const sidebarForGuide: DefaultTheme.SidebarItem[] = [
   {
-    text: 'Guide',
+    text: 'Start Here',
     items: [
-      { text: 'Introduction', link: '/guide/introduction.md' },
+      { text: 'Why Rolldown?', link: '/guide/introduction.md' },
       { text: 'Getting Started', link: '/guide/getting-started.md' },
-      { text: 'Notable Features', link: '/guide/notable-features.md' },
-      {
-        text: 'Troubleshooting',
-        link: '/guide/troubleshooting.md',
-      },
+      { text: 'Core Concepts', link: '/guide/core-concepts.md' },
     ],
   },
   {
-    text: 'In-Depth',
-    collapsed: true,
+    text: 'Building a Bundle',
     items: [
-      { text: 'Why Bundlers', link: '/in-depth/why-bundlers.md' },
-      {
-        text: 'Why Plugin Hook Filter',
-        link: '/in-depth/why-plugin-hook-filter.md',
-      },
-      { text: 'Module Types', link: '/in-depth/module-types.md' },
-      { text: 'Import Attributes', link: '/in-depth/import-attributes.md' },
+      { text: 'Configuration', link: '/guide/configuration.md' },
+      { text: 'Resolving Imports', link: '/guide/resolution.md' },
+      { text: 'TypeScript and JSX', link: '/guide/transforms.md' },
+      { text: 'Assets and Module Types', link: '/in-depth/module-types.md' },
+      { text: 'Code Splitting', link: '/in-depth/automatic-code-splitting.md' },
+      { text: 'Watch Mode', link: '/guide/watch-mode.md' },
+    ],
+  },
+  {
+    text: 'Shipping a Bundle',
+    items: [
+      { text: 'Building a Library', link: '/guide/libraries.md' },
       { text: 'External Modules', link: '/in-depth/external-modules.md' },
-      { text: 'Directives', link: '/in-depth/directives.md' },
-      { text: 'Automatic Code Splitting', link: '/in-depth/automatic-code-splitting.md' },
-      { text: 'Manual Code Splitting', link: '/in-depth/manual-code-splitting.md' },
-      { text: 'Inline Common Chunks', link: '/in-depth/inline-common-chunks.md' },
-      { text: 'Bundling CJS', link: '/in-depth/bundling-cjs.md' },
-      {
-        text: 'Non ESM Output Formats',
-        link: '/in-depth/non-esm-output-formats.md',
-      },
-      { text: 'Top Level Await', link: '/in-depth/tla-in-rolldown.md' },
-      { text: 'Dead Code Elimination', link: '/in-depth/dead-code-elimination.md' },
-      { text: 'Lazy Barrel Optimization', link: '/in-depth/lazy-barrel-optimization.md' },
-      { text: 'Native MagicString', link: '/in-depth/native-magic-string.md' },
-      { text: 'Build Report', link: '/in-depth/build-report.md' },
-      { text: 'Perf Kit', link: '/in-depth/perf-kit.md' },
+      { text: 'Production Output', link: '/guide/production.md' },
+      { text: 'Tree Shaking', link: '/in-depth/dead-code-elimination.md' },
+      { text: 'CommonJS', link: '/in-depth/bundling-cjs.md' },
+      { text: 'Output Formats', link: '/in-depth/non-esm-output-formats.md' },
+      { text: 'Migrating from Rollup', link: '/guide/notable-features.md' },
     ],
   },
   {
-    text: 'Glossary',
+    text: 'Plugins',
     collapsed: true,
     items: [
-      { text: 'Barrel Module', link: '/glossary/barrel-module.md' },
-      { text: 'Entry', link: '/glossary/entry.md' },
-      { text: 'Entry Chunk', link: '/glossary/entry-chunk.md' },
-      { text: 'Entry Name', link: '/glossary/entry-name.md' },
-      { text: 'User-defined Entry', link: '/glossary/user-defined-entry.md' },
+      { text: 'Using Plugins', link: '/builtin-plugins/' },
+      { text: 'Replacing Text', link: '/builtin-plugins/replace.md' },
+      { text: 'Injecting Imports', link: '/builtin-plugins/inject.md' },
+      { text: 'Converting External Requires', link: '/builtin-plugins/esm-external-require.md' },
+      { text: 'Writing a Plugin', link: '/apis/plugin-api.md' },
+      { text: 'Hook Filters', link: '/apis/plugin-api/hook-filters.md' },
+      { text: 'Emitting Files', link: '/apis/plugin-api/file-urls.md' },
+      { text: 'Source Maps in Plugins', link: '/apis/plugin-api/transformations.md' },
+      { text: 'Native MagicString', link: '/in-depth/native-magic-string.md' },
+      { text: 'Sharing Plugin Data', link: '/apis/plugin-api/inter-plugin-communication.md' },
     ],
   },
-];
-
-const sidebarForApi: DefaultTheme.SidebarItem[] = [
   {
-    text: 'API',
+    text: 'Advanced Bundling',
+    collapsed: true,
     items: [
-      { text: 'Bundler API', link: '/apis/bundler-api.md' },
-      {
-        text: 'Plugin API',
-        link: '/apis/plugin-api.md',
-        items: [
-          { text: 'Hook Filters', link: '/apis/plugin-api/hook-filters.md' },
-          { text: 'File URLs', link: '/apis/plugin-api/file-urls.md' },
-          { text: 'Source Code Transformations', link: '/apis/plugin-api/transformations.md' },
-          {
-            text: 'Inter-plugin communication',
-            link: '/apis/plugin-api/inter-plugin-communication.md',
-          },
-        ],
-      },
-      { text: 'Command Line Interface', link: '/apis/cli.md' },
-      { text: 'Rust Crates', link: '/apis/rust-crates.md' },
+      { text: 'Chunk Groups', link: '/in-depth/manual-code-splitting.md' },
+      { text: 'Inlining Shared Chunks', link: '/in-depth/inline-common-chunks.md' },
+      { text: 'Lazy Barrel Modules', link: '/in-depth/lazy-barrel-optimization.md' },
+      { text: 'Import Attributes', link: '/in-depth/import-attributes.md' },
+      { text: 'Deferred Imports', link: '/in-depth/deferred-imports.md' },
+      { text: 'Top-Level Await', link: '/in-depth/tla-in-rolldown.md' },
+      { text: 'Directives', link: '/in-depth/directives.md' },
     ],
   },
-];
-
-const sidebarForPlugins: DefaultTheme.SidebarItem[] = [
   {
-    text: 'Built-in Plugins',
+    text: 'Measuring and Debugging',
+    collapsed: true,
     items: [
-      {
-        text: 'Introduction',
-        link: '/builtin-plugins/',
-      },
-      {
-        text: 'builtin:bundle-analyzer',
-        link: '/builtin-plugins/bundle-analyzer.md',
-      },
-      {
-        text: 'builtin:esm-external-require',
-        link: '/builtin-plugins/esm-external-require.md',
-      },
-      {
-        text: 'builtin:inject',
-        link: '/builtin-plugins/inject.md',
-      },
-      {
-        text: 'builtin:replace',
-        link: '/builtin-plugins/replace.md',
-      },
+      { text: 'Build Reports', link: '/in-depth/build-report.md' },
+      { text: 'Bundle Analysis', link: '/builtin-plugins/bundle-analyzer.md' },
+      { text: 'Measuring Startup', link: '/in-depth/perf-kit.md' },
+      { text: 'Build Diagnostics', link: '/guide/diagnostics.md' },
+      { text: 'Troubleshooting', link: '/guide/troubleshooting.md' },
+    ],
+  },
+  {
+    text: 'API and Reference',
+    collapsed: true,
+    items: [
+      { text: 'Command Line', link: '/apis/cli.md' },
+      { text: 'JavaScript API', link: '/apis/bundler-api.md' },
+      { text: 'In-Browser Bundling', link: '/apis/browser.md' },
+      { text: 'Single-File Utilities', link: '/apis/utilities.md' },
+      { text: 'Rust Crate', link: '/apis/rust-crates.md' },
+      { text: 'Glossary', link: '/glossary/' },
     ],
   },
 ];
@@ -303,20 +282,10 @@ const config = defineConfig({
     nav: [
       {
         text: 'Guide',
-        activeMatch: '/(guide|in-depth|glossary)',
-        link: '/guide/getting-started.md',
+        activeMatch: '/(guide|in-depth|glossary|apis|builtin-plugins)',
+        link: '/guide/introduction.md',
       },
       { text: 'Reference', activeMatch: '/reference', link: '/reference' },
-      {
-        text: 'Plugins',
-        activeMatch: '/builtin-plugins',
-        link: '/builtin-plugins/',
-      },
-      {
-        text: 'API',
-        activeMatch: '/apis',
-        link: '/apis/bundler-api.md',
-      },
       { text: 'REPL', link: 'https://repl.rolldown.rs/' },
       {
         text: 'Resources',
@@ -337,16 +306,16 @@ const config = defineConfig({
     ],
 
     sidebar: {
-      // --- Guide (includes In-Depth and Glossary as collapsed sections) ---
+      // Guides and hand-written API documentation share one reading order.
       '/guide/': sidebarForGuide,
       '/in-depth/': sidebarForGuide,
       '/glossary/': sidebarForGuide,
       // --- Reference (options + typedoc dictionary) ---
       '/reference/': sidebarForReference,
       // --- Plugins ---
-      '/builtin-plugins/': sidebarForPlugins,
+      '/builtin-plugins/': sidebarForGuide,
       // --- API ---
-      '/apis/': sidebarForApi,
+      '/apis/': sidebarForGuide,
       // --- Contribute ---
       '/contribution-guide/': sidebarForDevGuide,
       '/development-guide/': sidebarForDevGuide,

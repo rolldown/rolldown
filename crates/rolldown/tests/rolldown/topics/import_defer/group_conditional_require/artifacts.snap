@@ -16,7 +16,7 @@ function init_lazy() {
 }
 // route.js
 function read(flag) {
-	return flag ? (init_lazy(), __toCommonJS(lazy_exports)).x + 0 : 0;
+	return flag ? (init_lazy(), __requireESM(lazy_exports)).x + 0 : 0;
 }
 function init_route() {
 	return (init_route = __esmSync((() => {

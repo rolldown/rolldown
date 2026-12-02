@@ -2818,6 +2818,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         class.id = Some(id);
       }
     }
+    // The class box is reused as the initializer, so it must become an expression.
+    class.r#type = ast::ClassType::ClassExpression;
     Ok(ast::Declaration::new_variable_declaration(
       class.span,
       VariableDeclarationKind::Var,
@@ -3753,6 +3755,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                 let name_ref = self.canonical_ref_for_runtime("__name");
                 let (finalized_callee, _) =
                   self.finalized_expr_for_symbol_ref(name_ref, false, false);
+                class.r#type = ast::ClassType::ClassExpression;
                 let init_expr = Expression::new_keep_name_call(
                   "default",
                   Expression::ClassExpression(class),

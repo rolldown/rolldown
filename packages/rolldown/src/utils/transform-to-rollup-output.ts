@@ -55,6 +55,119 @@ function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputC
   return new OutputChunkImpl(bindingChunk);
 }
 
+// The bundle is rebuilt for every JS `generateBundle`/`writeBundle` hook, and most hooks read a few
+// fields of a few outputs, so a field is read from Rust on first access and cached. The proxy
+// target is a plain object with the output's keys, so keys, spreads and `for...in` behave as on a
+// plain object; its lazy fields hold `undefined` and are read through these tables. A getter
+// closure per field cost several times more with thousands of outputs.
+type FieldReaders<B> = Record<string, (binding: B, handler: OutputHandler<B>) => unknown>;
+
+const CHUNK_READERS: FieldReaders<BindingOutputChunk> = {
+  code: (chunk, { fileName, codeCache }) => {
+    if (!codeCache) return chunk.getCode();
+    const identity = chunk.getCodeIdentity();
+    const hit = codeCache.get(fileName);
+    if (hit && hit.identity === identity) return hit.code;
+    const code = chunk.getCode();
+    codeCache.set(fileName, { identity, holder: chunk, code });
+    return code;
+  },
+  immutable: (chunk) => chunk.getImmutable(),
+  name: (chunk) => chunk.getName(),
+  modules: (chunk) => transformChunkModules(chunk.getModules()),
+  imports: (chunk) => chunk.getImports(),
+  dynamicImports: (chunk) => chunk.getDynamicImports(),
+  exports: (chunk) => chunk.getExports(),
+  isEntry: (chunk) => chunk.getIsEntry(),
+  facadeModuleId: (chunk) => chunk.getFacadeModuleId() || null,
+  isDynamicEntry: (chunk) => chunk.getIsDynamicEntry(),
+  moduleIds: (chunk) => chunk.getModuleIds(),
+  map: (chunk) => {
+    const map = chunk.getMap();
+    return map ? transformToRollupSourceMap(map) : null;
+  },
+  sourcemapFileName: (chunk) => chunk.getSourcemapFileName() || null,
+  preliminaryFileName: (chunk) => chunk.getPreliminaryFileName(),
+};
+
+const ASSET_READERS: FieldReaders<BindingOutputAsset> = {
+  immutable: (asset) => asset.getImmutable(),
+  originalFileName: (asset) => asset.getOriginalFileName() || null,
+  originalFileNames: (asset) => asset.getOriginalFileNames(),
+  source: (asset): AssetSource => transformAssetSource(asset.getSource()),
+  name: (asset) => asset.getName() ?? undefined,
+  names: (asset) => asset.getNames(),
+};
+
+/** The `get` and descriptor traps of a mutable output. A subclass adds `set`. */
+class OutputHandler<B> {
+  cache: Record<string | symbol, any> = {};
+
+  constructor(
+    readonly binding: B,
+    readonly readers: FieldReaders<B>,
+    readonly fileName: string,
+    readonly changed: ChangedOutputs,
+    readonly codeCache?: Map<string, OutputCodeCacheEntry>,
+  ) {}
+
+  isLazy(target: object, p: string | symbol): p is string {
+    // A field the plugin deleted stays deleted.
+    return typeof p === 'string' && Object.hasOwn(this.readers, p) && Object.hasOwn(target, p);
+  }
+
+  get(target: object, p: string | symbol): any {
+    const cache = this.cache;
+    if (p in cache) return cache[p];
+    const value = this.isLazy(target, p)
+      ? this.readers[p](this.binding, this)
+      : target[p as keyof typeof target];
+    cache[p] = value;
+    return value;
+  }
+
+  // A lazy field looks like a getter, as it did when the target had getters.
+  getOwnPropertyDescriptor(target: object, p: string | symbol): PropertyDescriptor | undefined {
+    const descriptor = Reflect.getOwnPropertyDescriptor(target, p);
+    if (descriptor && this.isLazy(target, p)) {
+      return {
+        get: () => this.get(target, p),
+        set: undefined,
+        enumerable: descriptor.enumerable,
+        configurable: true,
+      };
+    }
+    return descriptor;
+  }
+}
+
+class ChunkHandler extends OutputHandler<BindingOutputChunk> {
+  assigned: Set<string | symbol> | undefined;
+
+  has(target: object, p: string | symbol): boolean {
+    return p in this.cache || p in target;
+  }
+
+  set(_target: object, p: string | symbol, newValue: any): boolean {
+    const { cache, fileName } = this;
+    if (p === 'fileName' && newValue !== (cache.fileName ?? fileName)) {
+      if (newValue === fileName && !this.assigned?.has('immutable')) delete cache.immutable;
+      else cache.immutable = false;
+    }
+    cache[p] = newValue;
+    if (!this.assigned) {
+      const assigned = new Set<string | symbol>();
+      this.assigned = assigned;
+      const binding = this.binding;
+      this.changed.updated.set(fileName, () =>
+        collectChunkChange(binding, fileName, cache, assigned),
+      );
+    }
+    this.assigned.add(p);
+    return true;
+  }
+}
+
 function transformToMutableRollupOutputChunk(
   bindingChunk: BindingOutputChunk,
   changed: ChangedOutputs,
@@ -63,90 +176,26 @@ function transformToMutableRollupOutputChunk(
   const fileName = bindingChunk.getFileName();
   const chunk = {
     type: 'chunk',
-    get code() {
-      if (!codeCache) return bindingChunk.getCode();
-      const identity = bindingChunk.getCodeIdentity();
-      const hit = codeCache.get(fileName);
-      if (hit && hit.identity === identity) return hit.code;
-      const code = bindingChunk.getCode();
-      codeCache.set(fileName, { identity, holder: bindingChunk, code });
-      return code;
-    },
-    get immutable() {
-      return bindingChunk.getImmutable();
-    },
+    code: undefined,
+    immutable: undefined,
     fileName,
-    // Metadata is read lazily: the bundle is rebuilt for every JS `generateBundle`/`writeBundle`
-    // hook, and most hooks read only a few fields of a few outputs. Each read crosses NAPI, and
-    // the Proxy below caches the first read, so a field is still fetched at most once per hook.
-    get name() {
-      return bindingChunk.getName();
-    },
-    get modules() {
-      return transformChunkModules(bindingChunk.getModules());
-    },
-    get imports() {
-      return bindingChunk.getImports();
-    },
-    get dynamicImports() {
-      return bindingChunk.getDynamicImports();
-    },
-    get exports() {
-      return bindingChunk.getExports();
-    },
-    get isEntry() {
-      return bindingChunk.getIsEntry();
-    },
-    get facadeModuleId() {
-      return bindingChunk.getFacadeModuleId() || null;
-    },
-    get isDynamicEntry() {
-      return bindingChunk.getIsDynamicEntry();
-    },
-    get moduleIds() {
-      return bindingChunk.getModuleIds();
-    },
-    get map() {
-      const map = bindingChunk.getMap();
-      return map ? transformToRollupSourceMap(map) : null;
-    },
-    get sourcemapFileName() {
-      return bindingChunk.getSourcemapFileName() || null;
-    },
-    get preliminaryFileName() {
-      return bindingChunk.getPreliminaryFileName();
-    },
-  } as OutputChunk;
-  const cache: Record<string | symbol, any> = {};
-  let assigned: Set<string | symbol> | undefined;
-  return new Proxy(chunk, {
-    get(target, p) {
-      if (p in cache) {
-        return cache[p];
-      }
-      const value = target[p as keyof OutputChunk];
-      cache[p] = value;
-      return value;
-    },
-    set(_target, p, newValue): boolean {
-      if (p === 'fileName' && newValue !== (cache.fileName ?? fileName)) {
-        if (newValue === fileName && !assigned?.has('immutable')) delete cache.immutable;
-        else cache.immutable = false;
-      }
-      cache[p] = newValue;
-      if (!assigned) {
-        const names = new Set<string | symbol>();
-        assigned = names;
-        changed.updated.set(fileName, () => collectChunkChange(bindingChunk, chunk, cache, names));
-      }
-      assigned.add(p);
-      return true;
-    },
-    has(target, p): boolean {
-      if (p in cache) return true;
-      return p in target;
-    },
-  });
+    name: undefined,
+    modules: undefined,
+    imports: undefined,
+    dynamicImports: undefined,
+    exports: undefined,
+    isEntry: undefined,
+    facadeModuleId: undefined,
+    isDynamicEntry: undefined,
+    moduleIds: undefined,
+    map: undefined,
+    sourcemapFileName: undefined,
+    preliminaryFileName: undefined,
+  } as unknown as OutputChunk;
+  return new Proxy<OutputChunk>(
+    chunk,
+    new ChunkHandler(bindingChunk, CHUNK_READERS, fileName, changed, codeCache),
+  );
 }
 
 /**
@@ -160,7 +209,7 @@ function transformToMutableRollupOutputChunk(
  */
 function collectChunkChange(
   bindingChunk: BindingOutputChunk,
-  original: OutputChunk,
+  fileName: string,
   cache: Record<string | symbol, any>,
   assigned: Set<string | symbol>,
 ): JsOutputChunk | undefined {
@@ -172,14 +221,15 @@ function collectChunkChange(
       'filename' | 'isEntry' | 'immutable' | 'code' | 'map' | 'imports' | 'dynamicImports'
     >
   >;
+  const isEntry = bindingChunk.getIsEntry();
   const change: JsOutputChunk = {
-    filename: 'fileName' in cache ? cache.fileName : original.fileName,
-    isEntry: 'isEntry' in cache ? cache.isEntry : original.isEntry,
+    filename: 'fileName' in cache ? cache.fileName : fileName,
+    isEntry: 'isEntry' in cache ? cache.isEntry : isEntry,
   };
-  let isChanged = change.filename !== original.fileName || change.isEntry !== original.isEntry;
+  let isChanged = change.filename !== fileName || change.isEntry !== isEntry;
   if (
     assigned.has('immutable') &&
-    cache.immutable !== (change.filename === original.fileName && original.immutable)
+    cache.immutable !== (change.filename === fileName && bindingChunk.getImmutable())
   ) {
     change.immutable = cache.immutable;
     isChanged = true;
@@ -187,7 +237,7 @@ function collectChunkChange(
   // A string the plugin read cannot have changed.
   if (assigned.has('code')) {
     if (typeof cache.code !== 'string') {
-      throw invalidChunkProperty(original.fileName, 'code', 'a string', cache.code);
+      throw invalidChunkProperty(fileName, 'code', 'a string', cache.code);
     }
     change.code = cache.code;
     isChanged = true;
@@ -199,7 +249,7 @@ function collectChunkChange(
   }
   if ('imports' in cache && !isSameStrings(cache.imports, bindingChunk.getImports())) {
     if (!Array.isArray(cache.imports)) {
-      throw invalidChunkProperty(original.fileName, 'imports', 'an array', cache.imports);
+      throw invalidChunkProperty(fileName, 'imports', 'an array', cache.imports);
     }
     change.imports = cache.imports;
     isChanged = true;
@@ -209,12 +259,7 @@ function collectChunkChange(
     !isSameStrings(cache.dynamicImports, bindingChunk.getDynamicImports())
   ) {
     if (!Array.isArray(cache.dynamicImports)) {
-      throw invalidChunkProperty(
-        original.fileName,
-        'dynamicImports',
-        'an array',
-        cache.dynamicImports,
-      );
+      throw invalidChunkProperty(fileName, 'dynamicImports', 'an array', cache.dynamicImports);
     }
     change.dynamicImports = cache.dynamicImports;
     isChanged = true;
@@ -246,6 +291,28 @@ function transformToRollupOutputAsset(bindingAsset: BindingOutputAsset): OutputA
   return new OutputAssetImpl(bindingAsset);
 }
 
+class AssetHandler extends OutputHandler<BindingOutputAsset> {
+  immutableAssigned = false;
+
+  set(_target: object, p: string | symbol, newValue: any): boolean {
+    const { cache, fileName, changed } = this;
+    if (p === 'immutable') this.immutableAssigned = true;
+    if (p === 'fileName' && newValue !== (cache.fileName ?? fileName)) {
+      if (newValue === fileName && !this.immutableAssigned) delete cache.immutable;
+      else cache.immutable = false;
+    }
+    cache[p] = newValue;
+    if (
+      p !== 'immutable' ||
+      changed.updated.has(fileName) ||
+      newValue !== this.binding.getImmutable()
+    ) {
+      changed.updated.set(fileName, this.immutableAssigned);
+    }
+    return true;
+  }
+}
+
 function transformToMutableRollupOutputAsset(
   bindingAsset: BindingOutputAsset,
   changed: ChangedOutputs,
@@ -253,51 +320,18 @@ function transformToMutableRollupOutputAsset(
   const fileName = bindingAsset.getFileName();
   const asset = {
     type: 'asset',
-    get immutable() {
-      return bindingAsset.getImmutable();
-    },
+    immutable: undefined,
     fileName,
-    // Lazy for the same reason as chunk metadata above.
-    get originalFileName() {
-      return bindingAsset.getOriginalFileName() || null;
-    },
-    get originalFileNames() {
-      return bindingAsset.getOriginalFileNames();
-    },
-    get source(): AssetSource {
-      return transformAssetSource(bindingAsset.getSource());
-    },
-    get name() {
-      return bindingAsset.getName() ?? undefined;
-    },
-    get names() {
-      return bindingAsset.getNames();
-    },
-  } as OutputAsset;
-  const cache: Record<string | symbol, any> = {};
-  let immutableAssigned = false;
-  return new Proxy(asset, {
-    get(target, p) {
-      if (p in cache) {
-        return cache[p];
-      }
-      const value = target[p as keyof OutputAsset];
-      cache[p] = value;
-      return value;
-    },
-    set(_target, p, newValue): boolean {
-      if (p === 'immutable') immutableAssigned = true;
-      if (p === 'fileName' && newValue !== (cache.fileName ?? fileName)) {
-        if (newValue === fileName && !immutableAssigned) delete cache.immutable;
-        else cache.immutable = false;
-      }
-      cache[p] = newValue;
-      if (p !== 'immutable' || changed.updated.has(fileName) || newValue !== asset.immutable) {
-        changed.updated.set(fileName, immutableAssigned);
-      }
-      return true;
-    },
-  });
+    originalFileName: undefined,
+    originalFileNames: undefined,
+    source: undefined,
+    name: undefined,
+    names: undefined,
+  } as unknown as OutputAsset;
+  return new Proxy<OutputAsset>(
+    asset,
+    new AssetHandler(bindingAsset, ASSET_READERS, fileName, changed),
+  );
 }
 
 export function transformToRollupOutput(output: BindingOutputs): RolldownOutput {
@@ -314,32 +348,21 @@ export function transformToRollupOutput(output: BindingOutputs): RolldownOutput 
   return transformed;
 }
 
-function transformToMutableRollupOutput(
-  output: BindingOutputs,
-  changed: ChangedOutputs,
-  codeCache?: Map<string, OutputCodeCacheEntry>,
-): RolldownOutput {
-  const { chunks, assets } = output;
-  return {
-    output: [
-      ...chunks.map((chunk) => transformToMutableRollupOutputChunk(chunk, changed, codeCache)),
-      ...assets.map((asset) => transformToMutableRollupOutputAsset(asset, changed)),
-    ],
-  } as RolldownOutput;
-}
-
 export function transformToOutputBundle(
   context: MinimalPluginContext,
   output: BindingOutputs,
   changed: ChangedOutputs,
   codeCache?: Map<string, OutputCodeCacheEntry>,
 ): OutputBundle {
-  const bundle = Object.fromEntries(
-    transformToMutableRollupOutput(output, changed, codeCache).output.map((item) => [
-      item.fileName,
-      item,
-    ]),
-  );
+  const bundle: OutputBundle = {};
+  for (const chunk of output.chunks) {
+    const item = transformToMutableRollupOutputChunk(chunk, changed, codeCache);
+    bundle[item.fileName] = item;
+  }
+  for (const asset of output.assets) {
+    const item = transformToMutableRollupOutputAsset(asset, changed);
+    bundle[item.fileName] = item;
+  }
   return new Proxy(bundle, {
     set(_target, _p, _newValue, _receiver) {
       const originalStackTraceLimit = Error.stackTraceLimit;

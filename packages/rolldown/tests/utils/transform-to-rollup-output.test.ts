@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
-import type { BindingOutputChunk, BindingOutputs } from '../../src/binding.cjs';
+import type { BindingOutputAsset, BindingOutputChunk, BindingOutputs } from '../../src/binding.cjs';
 import type { MinimalPluginContext } from '../../src/plugin/minimal-plugin-context';
-import type { OutputChunk } from '../../src/types/rolldown-output';
+import type { OutputAsset, OutputChunk } from '../../src/types/rolldown-output';
 import {
   type ChangedOutputs,
   collectChangedBundle,
@@ -56,6 +56,7 @@ function nativeChunk(fileName: string, imports: string[], calls: string[]) {
     };
   return {
     getFileName: record('getFileName', () => fileName),
+    getImmutable: record('getImmutable', () => false),
     getName: record('getName', () => fileName.replace('.js', '')),
     getExports: record('getExports', () => []),
     getIsEntry: record('getIsEntry', () => false),
@@ -149,4 +150,105 @@ test('a read map or array may be changed in place, so it is sent back with an as
   expect(changes['style.js']).toStrictEqual({ filename: 'renamed.js', isEntry: false });
   // Only the maps the plugin read were copied out.
   expect(copiedOut(calls)).toStrictEqual(['a.js:getMap']);
+});
+
+test('a mutable chunk acts as a plain object and reads a field only when it is used', () => {
+  const calls: string[] = [];
+  const { chunk } = outputBundle(calls);
+  const a = chunk('a.js');
+  expect(Object.keys(a)).toStrictEqual([
+    'type',
+    'code',
+    'immutable',
+    'fileName',
+    'name',
+    'modules',
+    'imports',
+    'dynamicImports',
+    'exports',
+    'isEntry',
+    'facadeModuleId',
+    'isDynamicEntry',
+    'moduleIds',
+    'map',
+    'sourcemapFileName',
+    'preliminaryFileName',
+  ]);
+  const descriptor = Object.getOwnPropertyDescriptor(a, 'code')!;
+  expect(descriptor).toMatchObject({ enumerable: true, configurable: true, set: undefined });
+  expect(copiedOut(calls)).toStrictEqual([]);
+
+  expect(descriptor.get!()).toBe('// a.js\n');
+  expect({ ...a }).toMatchObject({ code: '// a.js\n', imports: ['b.js', 'style.js'] });
+  expect(copiedOut(calls).filter((call) => call === 'a.js:getCode')).toStrictEqual([
+    'a.js:getCode',
+  ]);
+
+  // A deleted field stays deleted, as on a plain object.
+  const b = chunk('b.js');
+  delete (b as Partial<OutputChunk>).moduleIds;
+  expect('moduleIds' in b).toBe(false);
+  expect(b.moduleIds).toBeUndefined();
+});
+
+// Plugins copy outputs, such as with `Object.defineProperties({}, Object.getOwnPropertyDescriptors(chunk))`.
+test('a copy of a mutable output has the fields of the output', () => {
+  const { chunk } = outputBundle([]);
+  const a = chunk('a.js');
+  a.code = '// changed\n';
+  const spread: Record<string, unknown> = { ...a };
+  const copy: Record<string, unknown> = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(a),
+  );
+  expect(Object.keys(copy)).toStrictEqual(Object.keys(spread));
+  for (const key of Object.keys(spread)) {
+    expect(copy[key], key).toStrictEqual(spread[key]);
+  }
+  expect(spread.code).toBe('// changed\n');
+});
+
+test('a mutable asset acts as a plain object', () => {
+  const changed: ChangedOutputs = { updated: new Map(), deleted: new Set() };
+  const asset = {
+    getFileName: () => 'a.svg',
+    getImmutable: () => false,
+    getOriginalFileName: () => null,
+    getOriginalFileNames: () => [],
+    getSource: () => ({ inner: '<svg/>' }),
+    getName: () => 'a.svg',
+    getNames: () => ['a.svg'],
+  } as unknown as BindingOutputAsset;
+  const bundle = transformToOutputBundle(
+    {} as MinimalPluginContext,
+    { chunks: [], assets: [asset] } as unknown as BindingOutputs,
+    changed,
+  );
+  const a = bundle['a.svg'] as OutputAsset;
+  expect(Object.keys(a)).toStrictEqual([
+    'type',
+    'immutable',
+    'fileName',
+    'originalFileName',
+    'originalFileNames',
+    'source',
+    'name',
+    'names',
+  ]);
+  expect({ ...a }).toMatchObject({ immutable: false, source: '<svg/>', names: ['a.svg'] });
+  const copy: Record<string, unknown> = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(a),
+  );
+  expect({ ...copy }).toStrictEqual({ ...a });
+  a.source = '<svg></svg>';
+  expect(collectChangedBundle(changed, bundle).changes).toStrictEqual({
+    'a.svg': {
+      filename: 'a.svg',
+      immutable: undefined,
+      originalFileNames: [],
+      source: { inner: '<svg></svg>' },
+      names: ['a.svg'],
+    },
+  });
 });

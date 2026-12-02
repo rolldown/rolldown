@@ -232,23 +232,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       return Err(errors);
     }
 
-    // Make sure scan-only caches are reset and freed off the critical path (before
-    // `GenerateStage` reaches peak RSS) when incremental build is not enabled.
+    // Output hooks still share the resolver. Only the scan cache can be retired here.
+    // See internal-docs/bundler-data-lifecycle/implementation.md.
     if !self.options.experimental.is_incremental_build_enabled() {
-      struct RunOnDrop<F: FnOnce()>(Option<F>);
-      impl<F: FnOnce()> Drop for RunOnDrop<F> {
-        fn drop(&mut self) {
-          if let Some(f) = self.0.take() {
-            f();
-          }
-        }
-      }
-      let taken_cache = std::mem::take(&mut self.cache);
-      let resolver_for_clear = Arc::clone(&self.resolver);
-      crate::utils::defer_drop::spawn_drop(RunOnDrop(Some(move || {
-        drop(taken_cache);
-        resolver_for_clear.clear_cache();
-      })));
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
     }
     Ok(scan_stage_output)
   }

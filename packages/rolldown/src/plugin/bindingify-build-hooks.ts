@@ -218,8 +218,8 @@ function bindingifyResolveDynamicImportResult(
 /**
  * The `meta` argument of the `transform` hook. `magicString` and `ast` are own, non-enumerable
  * getters that close over this call, so a copy made from the property descriptors of `meta`, as
- * Vite makes, still has them. A literal with the binding's three keys, in the same order as a
- * spread copy, keeps a fixed object shape.
+ * Vite makes, still has them. A literal with the binding's keys, in the same order as a spread
+ * copy, keeps a fixed object shape. `satisfies` makes a key added to the binding a type error.
  */
 function createTransformHookMeta(
   bindingMeta: BindingTransformHookExtraArgs,
@@ -230,7 +230,7 @@ function createTransformHookMeta(
     moduleType: bindingMeta.moduleType,
     rawId: bindingMeta.rawId ?? id,
     attributes: bindingMeta.attributes ?? {},
-  } as TransformExtraOptions;
+  } satisfies Record<keyof BindingTransformHookExtraArgs, unknown> as TransformExtraOptions;
   let magicString: RolldownMagicString | undefined;
   let ast: Program | undefined;
   Object.defineProperty(meta, 'magicString', {

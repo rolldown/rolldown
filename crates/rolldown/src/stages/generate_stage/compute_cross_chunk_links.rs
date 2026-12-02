@@ -579,6 +579,11 @@ impl GenerateStage<'_> {
         }
       }
     }
+    // A later inline pass folds constants from further modules into the value above. Inclusion
+    // records the modules that still have to load. See internal-docs/inline-const/design.md.
+    if let Some(extra) = self.link_output.inlined_constant_load_edges.get(&module_idx) {
+      owners.extend(extra.iter().copied());
+    }
     owners
   }
 

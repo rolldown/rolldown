@@ -334,10 +334,20 @@ impl LinkStage<'_> {
             .collect()
         };
 
+      let extra_constant_loads: Vec<ModuleIdx> = self
+        .inlined_constant_load_edges
+        .get(&module_idx)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&dep| dep != module_idx && self.metas[dep].is_included)
+        .collect();
       let meta = &mut self.metas[module_idx];
       meta.dependencies.extend(extended_dependencies);
       meta.load_dependencies = load_dependencies;
-      if let Some(execution_dependencies) = execution_dependencies {
+      meta.load_dependencies.extend(extra_constant_loads.iter().copied());
+      if let Some(mut execution_dependencies) = execution_dependencies {
+        execution_dependencies.extend(extra_constant_loads);
         meta.execution_dependencies = execution_dependencies;
       }
       meta.depended_runtime_helper |= runtime_helper;

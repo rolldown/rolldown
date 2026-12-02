@@ -6,6 +6,12 @@
 
 Inlining assumes that a read runs after the declaration. [Reads before the declaration runs](#reads-before-the-declaration-runs) describes where Rolldown checks this.
 
+## Side effects of the declaring module
+
+A read of an inlined constant still evaluates the module that declares it. Tree-shaking keeps that module when it, or one of its dependencies, has side effects, including when `sideEffects` marks the module itself as free of them. The kept module runs its body, and a wrapped module is initialized by the reader.
+
+`inlineConst.pass` greater than 1 folds a constant that is itself built from other modules' constants, such as `export const composed = x + y` where `x` and `y` are imported. The declaration is not included, so the modules that declare `x` and `y` are not reached through that statement. Inclusion follows those constants and keeps each declaring module under the same rule. The module that contains the read loads them, so the side effect still runs when the constants come from one module further than the value that was inlined.
+
 ## Reads before the declaration runs
 
 In ESM, reading a `let`, a `const` or an `export default` binding before its declaration runs throws a `ReferenceError`. Inlining such a read only changes programs that already fail, so these bindings are inlined without checking when they are read.

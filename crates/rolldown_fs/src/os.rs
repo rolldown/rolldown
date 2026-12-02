@@ -2,7 +2,6 @@ use std::{
   fmt, io,
   path::{Path, PathBuf},
   sync::Arc,
-  time::SystemTime,
 };
 
 use oxc_resolver::{FileMetadata, FileSystem as OxcResolverFileSystem, FileSystemOs, ResolveError};
@@ -65,7 +64,7 @@ impl FileSystem for OsFileSystem {
       use std::os::unix::fs::MetadataExt as _;
       let changed = u64::try_from(metadata.ctime()).ok().and_then(|secs| {
         let nanos = u32::try_from(metadata.ctime_nsec()).ok()?;
-        SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
+        std::time::SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
       });
       (changed, Some(metadata.ino()))
     };

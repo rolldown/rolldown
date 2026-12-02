@@ -432,14 +432,7 @@ pub fn render_chunk_exports(
             .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
           let import_stmt = if ctx.options.external_live_bindings {
-            concat_string!(
-              "Object.keys(",binding_ref_name, ").forEach(function (k) {\n",
-              "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
-              "    enumerable: true,\n",
-              "    get: function () { return ",binding_ref_name,"[k]; }\n",
-              "  });\n",
-              "});\n"
-            )
+            render_re_export_getters(&binding_ref_name)
           } else {
             // Assigning `exports['__proto__']` would replace the prototype instead of adding an export.
             concat_string!(
@@ -463,6 +456,18 @@ pub fn render_chunk_exports(
           }
           s.push_str(&import_stmt);
         });
+
+          // The names of a bundled CommonJS module reached through `export *` are known only at
+          // runtime, so copy them from the namespace object, as for an external module above.
+          if meta.entry_copies_namespace_to_exports {
+            let namespace_name = ctx.finalized_string_pattern_for_symbol_ref(
+              module.namespace_object_ref,
+              ctx.chunk_idx,
+              &chunk.canonical_names,
+            );
+            s.push('\n');
+            s.push_str(&render_re_export_getters(&escape_non_ascii(&namespace_name, ascii_only)));
+          }
         }
         ChunkKind::Common => {
           let rendered_items = export_items
@@ -490,6 +495,22 @@ pub fn render_chunk_exports(
       Some(s)
     }
   }
+}
+
+/// Defines a getter on `exports` for each name of `source` that `exports` does not have yet.
+fn render_re_export_getters(source: &str) -> String {
+  concat_string!(
+    "Object.keys(",
+    source,
+    ").forEach(function (k) {\n",
+    "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
+    "    enumerable: true,\n",
+    "    get: function () { return ",
+    source,
+    "[k]; }\n",
+    "  });\n",
+    "});\n"
+  )
 }
 
 #[inline]

@@ -1,0 +1,168 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import "./setup.js";
+import "./read.js";
+// main.js
+globalThis.loadSetup = () => import("./setup.js").then((n) => n.t);
+
+```
+
+## read.js
+
+```js
+// read.js
+globalThis.mergeOrderLog.push("read");
+
+```
+
+## second.js
+
+```js
+import "./read.js";
+
+```
+
+## setup.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// setup.js
+var setup_exports = /* @__PURE__ */ __exportAll({});
+globalThis.mergeOrderLog.push("setup");
+export { setup_exports as t };
+
+```
+
+# Variant: mergeCommonChunksOnly: [chunk_optimization: Options(ChunkOptimizationOptions { merge_common_chunks: true, avoid_redundant_chunk_loads: false })]
+
+## Assets
+
+### main.js
+
+```js
+import "./setup.js";
+import "./read.js";
+// main.js
+globalThis.loadSetup = () => import("./setup.js").then((n) => n.t);
+
+```
+
+### read.js
+
+```js
+// read.js
+globalThis.mergeOrderLog.push("read");
+
+```
+
+### second.js
+
+```js
+import "./read.js";
+
+```
+
+### setup.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// setup.js
+var setup_exports = /* @__PURE__ */ __exportAll({});
+globalThis.mergeOrderLog.push("setup");
+export { setup_exports as t };
+
+```
+
+# Variant: avoidRedundantChunkLoadsOnly: [chunk_optimization: Options(ChunkOptimizationOptions { merge_common_chunks: false, avoid_redundant_chunk_loads: true })]
+
+## Assets
+
+### main.js
+
+```js
+import "./setup2.js";
+import "./read.js";
+// main.js
+globalThis.loadSetup = () => import("./setup.js");
+
+```
+
+### read.js
+
+```js
+// read.js
+globalThis.mergeOrderLog.push("read");
+
+```
+
+### second.js
+
+```js
+import "./read.js";
+
+```
+
+### setup.js
+
+```js
+import "./setup2.js";
+
+```
+
+### setup2.js
+
+```js
+// setup.js
+globalThis.mergeOrderLog.push("setup");
+
+```
+
+# Variant: disableChunkOptimization: [chunk_optimization: Bool(false)]
+
+## Assets
+
+### main.js
+
+```js
+import "./setup2.js";
+import "./read.js";
+// main.js
+globalThis.loadSetup = () => import("./setup.js");
+
+```
+
+### read.js
+
+```js
+// read.js
+globalThis.mergeOrderLog.push("read");
+
+```
+
+### second.js
+
+```js
+import "./read.js";
+
+```
+
+### setup.js
+
+```js
+import "./setup2.js";
+
+```
+
+### setup2.js
+
+```js
+// setup.js
+globalThis.mergeOrderLog.push("setup");
+
+```

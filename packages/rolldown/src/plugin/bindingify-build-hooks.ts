@@ -7,6 +7,7 @@ import type {
   BindingHookTransformOutput,
   BindingPluginContext,
   BindingPluginOptions,
+  BindingTransformHookExtraArgs,
   BindingTransformPluginContext,
 } from '../binding.cjs';
 import { RolldownMagicString } from '../binding-magic-string';
@@ -27,6 +28,8 @@ import type {
   CustomPluginOptions,
   LoadResult,
   PluginHooks,
+  ResolveIdExtraOptions,
+  TransformExtraOptions,
   ResolveIdResult,
   SourceDescription,
   TransformResult,
@@ -94,13 +97,18 @@ export function bindingifyResolveId(
           ? args.pluginContextData.getSavedResolveOptions(extraOptions.custom)
           : undefined;
 
-      const ret = handler.call(createPluginContext(args, ctx), specifier, importer ?? undefined, {
-        ...extraOptions,
-        custom: contextResolveOptions?.custom,
-        attributes: extraOptions.attributes ?? {},
-        importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
-        importerAttributes: extraOptions.importerAttributes ?? {},
-      });
+      // A new object per call, completed in place: same keys and order as a spread copy.
+      const options = extraOptions as unknown as ResolveIdExtraOptions;
+      options.custom = contextResolveOptions?.custom;
+      options.attributes ??= {};
+      options.importerRawId ??= importer ?? undefined;
+      options.importerAttributes ??= {};
+      const ret = handler.call(
+        createPluginContext(args, ctx),
+        specifier,
+        importer ?? undefined,
+        options,
+      );
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
           bindingifyResolveIdResult(args, ret, ctx, specifier),
@@ -207,51 +215,51 @@ function bindingifyResolveDynamicImportResult(
   return result;
 }
 
+/**
+ * The `meta` argument of the `transform` hook. `magicString` and `ast` are own, non-enumerable
+ * getters that close over this call, so a copy made from the property descriptors of `meta`, as
+ * Vite makes, still has them. A literal with the binding's three keys, in the same order as a
+ * spread copy, keeps a fixed object shape.
+ */
+function createTransformHookMeta(
+  bindingMeta: BindingTransformHookExtraArgs,
+  id: string,
+  code: string,
+): TransformExtraOptions {
+  const meta = {
+    moduleType: bindingMeta.moduleType,
+    rawId: bindingMeta.rawId ?? id,
+    attributes: bindingMeta.attributes ?? {},
+  } as TransformExtraOptions;
+  let magicString: RolldownMagicString | undefined;
+  let ast: Program | undefined;
+  Object.defineProperty(meta, 'magicString', {
+    get: () => (magicString ??= new RolldownMagicString(code)),
+  });
+  Object.defineProperty(meta, 'ast', {
+    get: () => (ast ??= parseTransformAst(code, meta.moduleType)),
+  });
+  return meta;
+}
+
+function parseTransformAst(code: string, moduleType: string): Program {
+  let lang: 'js' | 'jsx' | 'tsx' | 'ts' = 'js';
+  switch (moduleType) {
+    case 'js':
+    case 'jsx':
+    case 'ts':
+    case 'tsx':
+      lang = moduleType;
+  }
+  return parseAst(code, { astType: moduleType.includes('ts') ? 'ts' : 'js', lang });
+}
+
 export function bindingifyTransform(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['transform'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.transform, ({ handler, options }) => ({
     plugin: (ctx, code, id, bindingMeta) => {
-      let magicStringInstance: RolldownMagicString, astInstance: Program;
-      const meta = {
-        ...bindingMeta,
-        rawId: bindingMeta.rawId ?? id,
-        attributes: bindingMeta.attributes ?? {},
-      };
-      Object.defineProperties(meta, {
-        magicString: {
-          get() {
-            if (magicStringInstance) {
-              return magicStringInstance;
-            }
-            magicStringInstance = new RolldownMagicString(code);
-            return magicStringInstance;
-          },
-        },
-        ast: {
-          get() {
-            if (astInstance) {
-              return astInstance;
-            }
-            let lang: 'js' | 'jsx' | 'tsx' | 'ts' = 'js';
-            switch (meta.moduleType) {
-              case 'js':
-              case 'jsx':
-              case 'ts':
-              case 'tsx':
-                lang = meta.moduleType;
-                break;
-              default:
-                break;
-            }
-            astInstance = parseAst(code, {
-              astType: meta.moduleType.includes('ts') ? 'ts' : 'js',
-              lang,
-            });
-            return astInstance;
-          },
-        },
-      });
+      const meta = createTransformHookMeta(bindingMeta, id, code);
       const inner = ctx.inner();
       const transformCtx = new TransformPluginContextImpl(
         args.outputOptions,

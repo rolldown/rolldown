@@ -596,16 +596,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     &mut self,
     fetch_mode: ScanMode<ResolvedId>,
   ) -> BuildResult<ModuleLoaderOutput> {
-    #[cfg(not(target_family = "wasm"))]
-    if self.is_full_scan {
-      static RAYON_WARMED: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-      if !RAYON_WARMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        let _ = std::thread::Builder::new().name("rolldown-rayon-warmup".to_string()).spawn(|| {
-          let _ = rolldown_utils::rayon::current_num_threads();
-        });
-      }
-    }
     let mut all_warnings = vec![];
 
     // Barrel state is accumulated demand, not derivable from the snapshot;

@@ -120,12 +120,6 @@ Object.defineProperty(exports, "__requireESM", {
 		return __requireESM;
 	}
 });
-Object.defineProperty(exports, "__toCommonJS", {
-	enumerable: true,
-	get: function() {
-		return __toCommonJS;
-	}
-});
 
 ```
 
@@ -201,7 +195,6 @@ module.exports = { b };
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-require("./rolldown-runtime.js");
 // entry-c.mjs
 const c = "side";
 exports.c = c;
@@ -234,12 +227,6 @@ Object.defineProperty(exports, "__requireESM", {
 	enumerable: true,
 	get: function() {
 		return __requireESM;
-	}
-});
-Object.defineProperty(exports, "__toCommonJS", {
-	enumerable: true,
-	get: function() {
-		return __toCommonJS;
 	}
 });
 

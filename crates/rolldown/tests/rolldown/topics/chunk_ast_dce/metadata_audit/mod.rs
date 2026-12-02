@@ -22,7 +22,6 @@ struct ModuleMetadata {
 }
 
 type Metadata = Vec<ModuleMetadata>;
-type PreliminaryChunks = Arc<Mutex<Vec<(String, Arc<RollupRenderedChunk>)>>>;
 
 fn short_id(id: &str) -> String {
   id.rsplit('/').next().unwrap().to_string()
@@ -239,47 +238,5 @@ async fn metadata_and_hook_order() {
         assert!(!module.code.as_deref().unwrap_or_default().contains("unused-metadata-marker"));
       }
     }
-  }
-}
-
-#[derive(Debug)]
-struct RetainedMetadataAudit {
-  preliminary: PreliminaryChunks,
-  final_modules: Arc<Mutex<Vec<(String, Metadata)>>>,
-}
-impl Plugin for RetainedMetadataAudit {
-  fn name(&self) -> Cow<'static, str> {
-    "retained-metadata".into()
-  }
-  fn register_hook_usage(&self) -> HookUsage {
-    HookUsage::RenderChunk | HookUsage::AugmentChunkHash | HookUsage::GenerateBundle
-  }
-  async fn render_chunk(
-    &self,
-    _: &PluginContext,
-    args: &HookRenderChunkArgs<'_>,
-  ) -> HookRenderChunkReturn {
-    self.preliminary.lock().unwrap().push((args.chunk.name.to_string(), Arc::clone(&args.chunk)));
-    Ok(None)
-  }
-  async fn augment_chunk_hash(
-    &self,
-    _: &PluginContext,
-    chunk: Arc<RollupRenderedChunk>,
-  ) -> HookAugmentChunkHashReturn {
-    self.preliminary.lock().unwrap().push((chunk.name.to_string(), chunk));
-    Ok(None)
-  }
-  async fn generate_bundle(
-    &self,
-    _: &PluginContext,
-    args: &mut HookGenerateBundleArgs<'_>,
-  ) -> HookNoopReturn {
-    for output in args.bundle.iter() {
-      if let Output::Chunk(chunk) = output {
-        self.final_modules.lock().unwrap().push((chunk.name.to_string(), metadata(&chunk.modules)));
-      }
-    }
-    Ok(())
   }
 }

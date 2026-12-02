@@ -535,6 +535,10 @@ impl GenerateStage<'_> {
 
   /// Takes the finalized ASTs of every eligible chunk into a chunk owner. Each owner is prepared
   /// in its chunk's printing job. See internal-docs/chunk-ast-minify/implementation.md.
+  #[expect(
+    clippy::too_many_arguments,
+    reason = "the export items are shared with post-hook assembly of deferred chunks"
+  )]
   fn take_chunk_asts(
     &self,
     chunk_graph: &ChunkGraph,

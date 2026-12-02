@@ -333,6 +333,9 @@ impl<'a> GenerateStage<'a> {
       &order_state,
       &final_esm_init_metadata,
     )?;
+    // Every AST is freed by now. Return their memory before rendering and minification
+    // allocate. See `rolldown_utils::allocator`.
+    rolldown_utils::allocator::collect_after_bulk_free();
     if node_require_ref.is_some() {
       for chunk in chunk_graph.chunk_table.iter_mut() {
         if let Some((module, _)) = chunk.node_require_import() {

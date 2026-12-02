@@ -18,7 +18,7 @@ Durations are measured at event emission and summed across concurrent calls, so 
 
 ## Hooks that did no work
 
-Hooks with no-op calls (top 10): JavaScript plugin hooks first, the most no-op calls first, then `builtin:*` hooks, which run in Rust and cost little per call. A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook still paid the Rust→JavaScript crossing. "all" = every call; "most" = at least nine calls in ten. The fix is a hook filter that skips the modules the hook does not change, or dropping the hook.
+Hooks with no-op calls (top 10): JavaScript plugin hooks first, the most no-op calls first, then Rust plugin hooks (`builtin:*`, `rolldown:*`), which cost little per call. A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook still paid the Rust→JavaScript crossing. "all" = every call; "most" = at least nine calls in ten. The fix is a hook filter that skips the modules the hook does not change, or dropping the hook.
 
 | Plugin | Hook | Calls | No-op | Share |
 | --- | --- | --- | --- | --- |

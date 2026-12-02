@@ -122,9 +122,40 @@ impl CacheableHooks {
 }
 
 impl PluginDriver {
+  /// Detaches the backing shard tables of `watch_files` and `module_infos` so
+  /// both maps become empty immediately while callers can drop the detached
+  /// allocations off the critical path.
+  pub fn take_cleared_collections(&self) -> impl Send + 'static {
+    let mut watch_shards = Vec::new();
+    if !self.watch_files.is_empty() {
+      watch_shards.reserve(self.watch_files.shards().len());
+      for shard in self.watch_files.shards() {
+        let mut guard = shard.write();
+        if !guard.is_empty() {
+          watch_shards.push(std::mem::take(&mut *guard));
+        }
+      }
+    }
+    let mut info_shards = Vec::new();
+    if !self.module_infos.is_empty() {
+      info_shards.reserve(self.module_infos.shards().len());
+      for shard in self.module_infos.shards() {
+        let mut guard = shard.write();
+        if !guard.is_empty() {
+          info_shards.push(std::mem::take(&mut *guard));
+        }
+      }
+    }
+    (watch_shards, info_shards)
+  }
+
   pub fn clear(&self) {
-    self.watch_files.clear();
-    self.module_infos.clear();
+    if !self.watch_files.is_empty() {
+      self.watch_files.clear();
+    }
+    if !self.module_infos.is_empty() {
+      self.module_infos.clear();
+    }
     self.module_side_effects_overrides.clear();
     // Note: transform_dependencies is NOT cleared here - it's preserved across incremental builds
     // by BundleFactory which manages its lifecycle (reset on full builds only)
@@ -434,6 +465,8 @@ impl ContextLoadCompletionManager {
   }
 
   pub fn clear(&self) {
-    self.states.clear();
+    if !self.states.is_empty() {
+      self.states.clear();
+    }
   }
 }

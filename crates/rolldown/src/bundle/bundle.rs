@@ -211,11 +211,6 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       }
     };
 
-    // Make sure the cache is reset if incremental build is not enabled.
-    if !self.options.experimental.is_incremental_build_enabled() {
-      std::mem::take(&mut self.cache);
-    }
-
     // See internal-docs/import-defer/implementation.md ("Whole-build fallback").
     if let Err(errors) = apply_import_defer_support(&mut scan_stage_output, &self.options) {
       // The same hooks as for an error of the scan, where an eager import reports these errors.
@@ -235,6 +230,25 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         Some(scan_stage_output.symbol_ref_db),
       );
       return Err(errors);
+    }
+
+    // Make sure scan-only caches are reset and freed off the critical path (before
+    // `GenerateStage` reaches peak RSS) when incremental build is not enabled.
+    if !self.options.experimental.is_incremental_build_enabled() {
+      struct RunOnDrop<F: FnOnce()>(Option<F>);
+      impl<F: FnOnce()> Drop for RunOnDrop<F> {
+        fn drop(&mut self) {
+          if let Some(f) = self.0.take() {
+            f();
+          }
+        }
+      }
+      let taken_cache = std::mem::take(&mut self.cache);
+      let resolver_for_clear = Arc::clone(&self.resolver);
+      crate::utils::defer_drop::spawn_drop(RunOnDrop(Some(move || {
+        drop(taken_cache);
+        resolver_for_clear.clear_cache();
+      })));
     }
     Ok(scan_stage_output)
   }
@@ -299,7 +313,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   ) {
     if is_full_scan_mode {
       // No graph to build on: empty the cache, so the next build is a full one.
-      std::mem::take(&mut self.cache);
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
       return;
     }
     if let Some(symbol_ref_db) = symbol_ref_db {
@@ -615,6 +629,18 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
   fn merge_immutable_fields_for_cache(&mut self, symbol_db: SymbolRefDb) {
     if !self.options.experimental.is_incremental_build_enabled() {
+      #[cfg(not(target_family = "wasm"))]
+      {
+        use rolldown_utils::rayon::{
+          IndexedParallelIterator, IntoParallelIterator, ParallelIterator,
+        };
+        // Release the per-module scopes before the output hooks. Large builds can free
+        // independent symbol tables concurrently without extending their lifetime.
+        const MODULES_PER_BATCH: usize = 64;
+        if symbol_db.inner().len() >= 2 * MODULES_PER_BATCH {
+          symbol_db.into_inner().raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop);
+        }
+      }
       return;
     }
     let snapshot = self.cache.get_snapshot_mut();

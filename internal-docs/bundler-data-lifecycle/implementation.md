@@ -133,6 +133,10 @@ permanently broken:
 | Scoping            | `create_output` / `make_copy` clone `symbol_ref_db` _without_ scoping (a perf optimization) | `merge_immutable_fields_for_cache` reinstates scoping from the link stage |
 | Side-effect writes | `ScanStageCache::apply_module_side_effects_overrides` `take`s the snapshot out              | `set_snapshot` puts it back                                               |
 
+Once a large native build has instantiated its chunks, each module's linking metadata and statement table have had their last reader. Rayon frees them while `renderChunk` hooks and chunk minification run. A non-incremental build releases its symbol scopes in that job too. An incremental build keeps the scopes through generation so it can restore the scan cache even when a render hook fails. Small builds use the ordinary end-of-generation cleanup path.
+
+The scan graph and plugin `ModuleInfo` snapshots share immutable slices of dependency IDs. Outgoing IDs keep the order of first import. Incoming IDs are sorted and deduplicated when the scan rebuilds the importer lists. A rebuild replaces the slices and keeps the separate module-index sets used for graph traversal. Full scans rebuild and publish incoming lists in parallel after every `moduleParsed` hook finishes. Dependency resolution updates the published snapshot’s outgoing lists using copy-on-write, so an earlier reader keeps its original view. Full scans with lazy barrel disabled can also update just the incoming lists and entry flag. Partial scans and lazy barrels rebuild the snapshot from the final import records. A plugin that retains its context may keep the module-info map after the build closes. Only its last owner releases the map. For large native graphs, the caller and up to three scoped helpers free disjoint shards, so a JavaScript finalizer can complete independently of other builds on Rayon.
+
 Each repair therefore runs **unconditionally**:
 
 - `with_cached_bundle` moves the cache back on every outcome — it never `?`-bails.
@@ -299,7 +303,7 @@ That loop would keep every plugin of a build alive (rolldown/rolldown#11444). Th
 
 3. **Mixed module infos between IncrementalFullBuild calls** (rolldown/rolldown#6894) — If too many files changed, dev mode triggers a second `IncrementalFullBuild`, but the code only cleared `module_infos` in `create_bundle()` (for `FullBuild`), not in the incremental bundle creation path. Two builds' metadata got mixed. Fix: single `create_bundle(BundleMode, Option<ScanStageCache>)` method that handles all modes.
 
-4. **Unnecessary `ScanStageCache` materialization in non-incremental watch mode** (rolldown/rolldown#6894) — Earlier versions materialized scan-stage state even when watch mode ran with `incremental: false`, making the separation problem visible. `BundleMode` made this explicit. Current code resets `ScanStageCache` when incremental build is disabled (see `Bundle::scan_modules()`), so it is no longer retained across non-incremental builds.
+4. **Unnecessary `ScanStageCache` materialization in non-incremental watch mode** (rolldown/rolldown#6894) — Earlier versions materialized scan-stage state even when watch mode ran with `incremental: false`, making the separation problem visible. `BundleMode` made this explicit. Current code resets `ScanStageCache` and clears `Resolver` scan caches on the `rolldown-deferred-drop` worker right after `end_build_phase` when incremental build is disabled (see `Bundle::scan_modules()`), freeing scan-only allocations before code generation and minification reach peak RSS.
 
 ## JS callback lifetime
 

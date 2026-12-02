@@ -189,7 +189,12 @@ pub fn update_output_chunk(
 impl ObjectFinalize for BindingOutputChunk {
   fn finalize(mut self, env: Env) -> napi::Result<()> {
     self.external_memory.untrack(&env)?;
-    crate::memory_reclaim::notify();
+    let Self { inner, .. } = self;
+    if let Ok(chunk) = Arc::try_unwrap(inner) {
+      rolldown::spawn_deferred_drop(chunk);
+    } else {
+      crate::memory_reclaim::notify();
+    }
     Ok(())
   }
 }

@@ -1084,17 +1084,26 @@ test('lazy compiles start no build', { timeout: TEST_TIMEOUT }, async ({ onTestF
 // of the output: the `import()` of the route calls `requestLazy`, and a page gets built code
 // only at boot. A reload and then a visit of the route must get factories, or a
 // module shared with another route runs twice.
+// A CommonJS route must stay out too: its proxy's `import()` must not include it through the
+// CommonJS bailout. The route needs a side effect, or that `import()` never reaches the bailout.
 // See internal-docs/lazy-compilation/design.md ("After Boot, Only Factories").
-test(
-  'a build after a lazy compile keeps the fetched route behind requestLazy',
+test.for([
+  { name: 'ESM', file: 'route.js', code: `export const route = 'route-value';\n` },
+  {
+    name: 'CommonJS',
+    file: 'route.cjs',
+    code: `exports.route = 'route-value';\nconsole.log('route side effect');\n`,
+  },
+])(
+  'a build after a lazy compile keeps the fetched route behind requestLazy ($name)',
   { timeout: TEST_TIMEOUT },
-  async ({ onTestFinished }) => {
+  async ({ file, code }, { onTestFinished }) => {
     const uniqueId = crypto.randomUUID().slice(0, 8);
     const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-build-after-fetch-${uniqueId}`);
     fs.mkdirSync(dir, { recursive: true });
-    const mainCode = `export const load = () => import('./route.js');\n`;
+    const mainCode = `export const load = () => import('./${file}');\n`;
     fs.writeFileSync(path.join(dir, 'main.js'), mainCode);
-    fs.writeFileSync(path.join(dir, 'route.js'), `export const route = 'route-value';\n`);
+    fs.writeFileSync(path.join(dir, file), code);
 
     const builds: string[][] = [];
     const engine = await dev(
@@ -1123,7 +1132,7 @@ test(
     await engine.ensureCurrentBuildFinish();
     expect(builds.at(-1)!.join('\n')).not.toContain('route-value');
     await engine.registerClient('build-after-fetch-client');
-    const proxyId = `${path.join(dir, 'route.js')}?rolldown-lazy=1`;
+    const proxyId = `${path.join(dir, file)}?rolldown-lazy=1`;
     const chunk = await engine.compileEntry(proxyId, 'build-after-fetch-client');
     expect(chunk.code).toContain('route-value');
 
@@ -1147,7 +1156,7 @@ test(
     const output = builds.at(-1)!.join('\n');
     expect(output).not.toContain('route-value');
     const main = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
-    expect(main).toMatch(/requestLazy\("[^"]*route\.js", /);
+    expect(main).toMatch(/requestLazy\("[^"]*route\.c?js", /);
     expect(main).toContain(`, ${JSON.stringify(proxyId)}`);
     expect(main).not.toMatch(/import\(\s*["'][^"']*route/);
 

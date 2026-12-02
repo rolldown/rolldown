@@ -1166,6 +1166,113 @@ test.for([
   },
 );
 
+// A fetched route stays in the output when something other than its proxy needs it: a user
+// entry, a static import from the entry graph, or an `import()` that the lazy plugin does not
+// handle. A user plugin with `order: 'pre'` resolves that `import()` before the lazy plugin.
+// See internal-docs/lazy-compilation/implementation.md ("Key behavior").
+test.for([
+  {
+    name: 'a user entry',
+    files: { 'main.js': `export const load = () => import('./route.js');\n` },
+    input: ['main.js', 'route.js'],
+    resolveBeforeLazyFrom: undefined,
+  },
+  {
+    name: 'a static import from the entry graph',
+    files: {
+      'main.js': `import { route } from './route.js';\nconsole.log(route);\nexport const load = () => import('./route.js');\n`,
+    },
+    input: ['main.js'],
+    resolveBeforeLazyFrom: undefined,
+  },
+  {
+    name: 'an import() that the lazy plugin does not handle',
+    files: {
+      'main.js': `import './eager.js';\nexport const load = () => import('./route.js');\n`,
+      'eager.js': `globalThis.loadEager = () => import('./route.js');\n`,
+    },
+    input: ['main.js'],
+    resolveBeforeLazyFrom: 'eager.js',
+  },
+])(
+  'a build after a lazy compile keeps a fetched route that $name needs',
+  { timeout: TEST_TIMEOUT },
+  async ({ files, input, resolveBeforeLazyFrom }, { onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-keep-route-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, code] of Object.entries(files)) {
+      fs.writeFileSync(path.join(dir, name), code);
+    }
+    fs.writeFileSync(path.join(dir, 'route.js'), `export const route = 'route-value';\n`);
+
+    const plugins: Plugin[] = [];
+    if (resolveBeforeLazyFrom) {
+      const importer = path.join(dir, resolveBeforeLazyFrom);
+      plugins.push({
+        name: 'resolve-before-lazy',
+        resolveId: {
+          order: 'pre',
+          handler(source, from) {
+            if (source === './route.js' && from === importer) {
+              return path.join(dir, 'route.js');
+            }
+          },
+        },
+      });
+    }
+
+    const builds: string[][] = [];
+    const engine = await dev(
+      {
+        input: input.map((name) => path.join(dir, name)),
+        plugins,
+        experimental: { devMode: { lazy: true } },
+      },
+      { dir: path.join(dir, 'dist'), format: 'esm' },
+      {
+        onOutput(result) {
+          if (!(result instanceof Error)) {
+            builds.push(result.output.map((item) => (item.type === 'chunk' ? item.code : '')));
+          }
+        },
+      },
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await engine.ensureCurrentBuildFinish();
+    expect(builds.at(-1)!.join('\n')).toContain('route-value');
+    await engine.registerClient('keep-route-client');
+    await engine.compileEntry(`${path.join(dir, 'route.js')}?rolldown-lazy=1`, 'keep-route-client');
+
+    // An edit of `main.js` starts a build. The watcher can miss an event, so each poll edits
+    // the file again.
+    let edits = 0;
+    await expect
+      .poll(
+        async () => {
+          fs.writeFileSync(
+            path.join(dir, 'main.js'),
+            `${files['main.js']}export const edit = ${++edits};\n`,
+          );
+          await engine.ensureLatestBuildOutput();
+          return builds.length;
+        },
+        { timeout: 20_000, interval: 500 },
+      )
+      .toBeGreaterThanOrEqual(2);
+
+    expect(builds.at(-1)!.join('\n')).toContain('route-value');
+  },
+);
+
 // A lazy boundary must stay lazy even when code splitting is off. Without code splitting the
 // finalizer's inline path would rewrite `import()` into an eager `(init_foo(), foo_exports)`,
 // pulling the module into the bundle — the opposite of lazy compilation. The empty proxy body

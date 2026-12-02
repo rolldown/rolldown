@@ -3,8 +3,9 @@ use std::ops::{BitOr, BitOrAssign};
 
 use bitflags::bitflags;
 use oxc::ast::ast::{
-  self, Argument, AssignmentTarget, BindingPattern, CallExpression, ChainElement, Expression,
-  IdentifierReference, LogicalOperator, SpreadElement, UnaryOperator, VariableDeclarationKind,
+  self, Argument, ArrayPatternElement, AssignmentTarget, BindingPattern, CallExpression,
+  ChainElement, Expression, IdentifierReference, LogicalOperator, SpreadElement, UnaryOperator,
+  VariableDeclarationKind,
 };
 use oxc::ast::match_member_expression;
 use oxc::ast_visit::{VisitJs, walk_js};
@@ -621,7 +622,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
             }
             BindingPattern::ArrayPattern(pat)
               if pat.elements.iter().any(|p| {
-                p.as_ref().is_some_and(|pat| !matches!(pat, BindingPattern::BindingIdentifier(_)))
+                !matches!(p, ArrayPatternElement::Elision(_) | ArrayPatternElement::BindingIdentifier(_))
               }) || pat
                 .rest
                 .as_ref()

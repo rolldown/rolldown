@@ -312,7 +312,7 @@ oxc_resolver = { version = "11.24.3", features = [
   "yarn_pnp",
 ] } # https://github.com/oxc-project/oxc-resolver
 oxc_resolver_napi = { version = "11.24.3", default-features = false, features = ["yarn_pnp"] }
-oxc_sourcemap = { version = "10.0.0" } # https://github.com/oxc-project/oxc-sourcemap
+oxc_sourcemap = { version = "11.0.0" } # https://github.com/oxc-project/oxc-sourcemap
 
 [profile.dev]
 # Minimal debug info to speed up local and CI builds.
@@ -349,3 +349,31 @@ strip = "none"
 
 [patch.crates-io]
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }
+# oxc-project/oxc#30686: exact-size AST clones that share the source text
+oxc = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_allocator = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_ast = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_ast_macros = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_ast_visit = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_codegen = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_compat = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_data_structures = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_diagnostics = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_ecmascript = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_estree = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_isolated_declarations = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_mangler = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_minifier = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_minify_napi = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_napi = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_parser = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_parser_napi = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_regular_expression = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_semantic = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_span = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_str = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_syntax = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_transform_napi = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_transformer = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_transformer_plugins = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }
+oxc_traverse = { git = "https://github.com/shulaoda/oxc", branch = "feat/allocator-exact-size-clone" }

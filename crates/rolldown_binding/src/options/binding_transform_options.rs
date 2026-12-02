@@ -28,6 +28,8 @@ fn napi_sourcemap_to_sourcemap(
     names: map.names,
     debug_id: None,
     ignore_list: map.ignore_list,
+    scopes: None,
+    ranges: None,
   })
   .map_err(|e| anyhow::anyhow!("Failed to convert sourcemap: {e}"))
 }

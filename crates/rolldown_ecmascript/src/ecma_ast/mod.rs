@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use crate::EcmaCompiler;
 use arcstr::ArcStr;
 use oxc::{
-  allocator::{Allocator, CloneIn},
+  allocator::{Allocator, CloneIn, CloneInOptions, CloneInSemanticIds, CloneInSize},
   ast::ast::Program,
   span::SourceType,
 };
@@ -50,23 +50,33 @@ impl EcmaAst {
     &self.program.borrow_dependent().program
   }
 
-  /// Clone the `Program` with another `Allocator`.
-  /// and copy rest fields, this is used to cache the Ast in incremental compilation
-  /// use another `Allocator` to avoid memory leak because.
+  /// Clone the `Program` into a new `Allocator` of exactly the size the clone needs.
+  /// Strings from the source text are shared, not copied.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
+    let source = self.source().clone();
+    let size = self.program().clone_in_size(&clone_in_options(&source));
+    let mut capacity = 0;
     let program = ProgramCell::new(
-      ProgramCellOwner {
-        source: self.source().clone(),
-        allocator: Allocator::with_capacity(self.program.borrow_owner().allocator.used_bytes()),
-      },
+      ProgramCellOwner { source, allocator: Allocator::with_exact_capacity(size) },
       |owner| {
-        let program = self.program().clone_in_with_semantic_ids(&owner.allocator);
+        capacity = owner.allocator.capacity();
+        let program =
+          self.program().clone_in_with_options(&clone_in_options(&owner.source), &owner.allocator);
         ProgramCellDependent { program }
       },
     );
+    debug_assert_eq!(
+      program.borrow_owner().allocator.capacity(),
+      capacity,
+      "the clone outgrew its size"
+    );
     EcmaAst { program, source_type: self.source_type }
   }
+}
+
+fn clone_in_options(source: &str) -> CloneInOptions<'_> {
+  CloneInOptions::new(CloneInSemanticIds::With).share_source(source)
 }
 
 impl Debug for EcmaAst {

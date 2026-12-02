@@ -10,8 +10,7 @@ use rolldown_error::{BuildDiagnostic, BuildResult, EventKindSwitcher};
 use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{__inner::SharedPluginable, PluginDriverFactory, SharedModuleMetaStore};
 use rolldown_plugin_lazy_compilation::LazyCompilationContext;
-use rolldown_utils::dashmap::FxDashSet;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   Bundle, BundleHandle,
@@ -51,7 +50,7 @@ pub struct BundleFactory {
   module_side_effects_overrides_for_incremental_build: SharedModuleSideEffectsOverrides,
 
   // Used to preserve transform dependencies (from addWatchFile) across incremental builds for HMR
-  transform_dependencies_for_incremental_build: Arc<DashMap<ModuleIdx, Arc<FxDashSet<WatchPath>>>>,
+  transform_dependencies_for_incremental_build: Arc<DashMap<ModuleIdx, FxHashSet<WatchPath>>>,
 
   // Used to generate unique id for each bundle process
   bundle_id_seed: u32,

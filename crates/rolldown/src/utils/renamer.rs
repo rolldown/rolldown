@@ -12,6 +12,8 @@ use rolldown_common::{
   SymbolRefDbForModule, WrapKind,
 };
 use rolldown_utils::concat_string;
+#[cfg(not(target_family = "wasm"))]
+use rolldown_utils::rayon::{ParallelIterator, ParallelSlice};
 
 use crate::stages::link_stage::LinkStageOutput;
 use crate::utils::chunk::conflict_resolver::ConflictResolver;
@@ -52,23 +54,39 @@ impl<'a> InnerBindingNames<'a> {
     self
       .names
       .get_or_init(|| {
-        let mut names = IdentHashSet::default();
-        for (scoping, root_is_inner) in &self.scopings {
-          // Walk the symbol table rather than each scope's bindings map: it is one contiguous
-          // array, and nearly every symbol is a binding of some scope.
-          let root_scope_id = scoping.root_scope_id();
-          for symbol_id in scoping.symbol_ids() {
-            let name = scoping.symbol_ident(symbol_id);
-            if scoping.symbol_scope_id(symbol_id) == root_scope_id
-              // Facades are created in the root scope but never bound there.
-              && (!root_is_inner || scoping.get_binding(root_scope_id, name) != Some(symbol_id))
-            {
-              continue;
+        let collect_slice = |slice: &[(&'a Scoping, bool)]| {
+          let mut names = IdentHashSet::default();
+          for (scoping, root_is_inner) in slice {
+            // Walk the symbol table rather than each scope's bindings map: it is one contiguous
+            // array, and nearly every symbol is a binding of some scope.
+            let root_scope_id = scoping.root_scope_id();
+            for symbol_id in scoping.symbol_ids() {
+              let name = scoping.symbol_ident(symbol_id);
+              if scoping.symbol_scope_id(symbol_id) == root_scope_id
+                // Facades are created in the root scope but never bound there.
+                && (!root_is_inner || scoping.get_binding(root_scope_id, name) != Some(symbol_id))
+              {
+                continue;
+              }
+              names.insert(name);
             }
-            names.insert(name);
           }
+          names
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if self.scopings.len() >= 256 {
+          return self.scopings.par_chunks(256).map(collect_slice).reduce(
+            IdentHashSet::default,
+            |mut acc, mut set| {
+              if acc.len() < set.len() {
+                std::mem::swap(&mut acc, &mut set);
+              }
+              acc.extend(set);
+              acc
+            },
+          );
         }
-        names
+        collect_slice(&self.scopings)
       })
       .contains(&Ident::from(name))
   }
@@ -92,10 +110,11 @@ pub struct Renamer<'name> {
 }
 
 impl<'name> Renamer<'name> {
-  pub fn new(
+  pub fn with_capacity(
     symbol_db: &'name SymbolRefDb,
     format: OutputFormat,
     inner_binding_names: InnerBindingNames<'name>,
+    estimated_symbols: usize,
   ) -> Self {
     // The fixed names the format prints: names rolldown prints without choosing them, which must
     // resolve to the host's or the language's binding. See internal-docs/renaming/design.md.
@@ -114,15 +133,20 @@ impl<'name> Renamer<'name> {
     // The fixed names a module body prints are reserved per chunk (`fixed_names_in_module_body`).
     manual_reserved.extend(["Object", "Promise"]);
 
+    let reserved_count = manual_reserved.len() + RESERVED_KEYWORDS.len() + GLOBAL_OBJECTS.len();
     Self {
-      canonical_names: FxHashMap::default(),
+      canonical_names: FxHashMap::with_capacity_and_hasher(
+        estimated_symbols,
+        rustc_hash::FxBuildHasher,
+      ),
       symbol_db,
-      resolver: ConflictResolver::new(
+      resolver: ConflictResolver::new_with_reserved_and_capacity(
         manual_reserved
           .iter()
           .chain(RESERVED_KEYWORDS.iter())
           .chain(GLOBAL_OBJECTS.iter())
           .map(|s| CompactStr::new(s)),
+        reserved_count + estimated_symbols,
       ),
       inner_binding_names,
       catch_var_name_groups: FxHashMap::default(),
@@ -132,6 +156,9 @@ impl<'name> Renamer<'name> {
   /// Coordinate catch/var names without linking their values. Same-named Annex B block
   /// functions must follow too. See internal-docs/renaming/implementation.md.
   pub fn add_catch_var_name_groups(&mut self, module_idx: ModuleIdx, scoping: &Scoping) {
+    if scoping.catch_var_bindings().next().is_none() {
+      return;
+    }
     let groups = scoping
       .catch_var_bindings()
       .map(|(_, var)| ((scoping.symbol_scope_id(var), scoping.symbol_ident(var)), var))
@@ -180,8 +207,15 @@ impl<'name> Renamer<'name> {
     self.get_canonical_name(symbol_ref).map(|name| (symbol_ref, name.clone()))
   }
 
-  pub fn reserve(&mut self, name: CompactStr) {
-    self.resolver.reserve(name);
+  #[inline]
+  pub fn printed_binding_ref(&self, symbol_ref: SymbolRef) -> Option<(SymbolRef, &str)> {
+    let symbol_ref = self.symbol_db.canonical_ref_resolving_namespace(symbol_ref);
+    self.get_canonical_name(symbol_ref).map(|name| (symbol_ref, name.as_str()))
+  }
+
+  #[inline]
+  pub fn reserve_str(&mut self, name: &str) {
+    self.resolver.reserve_str(name);
   }
 
   /// Check if a candidate name is available for a top-level symbol, so that no binding of its
@@ -556,6 +590,9 @@ impl NestedScopeRenamer<'_, '_> {
   /// local with the name of the namespace can capture it, also in a module that does not import
   /// the external.
   pub fn rename_bindings_shadowing_named_imports(&mut self) {
+    let scoping = self.scoping;
+    let root_scope_id = scoping.root_scope_id();
+    let root_scope_is_inner = self.root_scope_is_inner();
     for (symbol_ref, _named_import) in &self.module.named_imports {
       if self.db.is_facade_symbol(symbol_ref.symbol) {
         continue;
@@ -563,12 +600,27 @@ impl NestedScopeRenamer<'_, '_> {
 
       // Only check for shadowing if the symbol was processed by the renamer
       // (i.e. it has a canonical name entry and is rendered at the chunk's root scope).
-      let Some((printed_symbol, printed_name)) = self.renamer.printed_binding(*symbol_ref) else {
+      let Some((printed_symbol, printed_name_ref)) = self.renamer.printed_binding_ref(*symbol_ref)
+      else {
         continue;
       };
 
-      let printed_name = Ident::from(printed_name.as_str());
-      let scoping = self.scoping;
+      // Fast-skip walking references when no inner scope in this module binds `printed_name`
+      // (and `printed_symbol` is not part of a catch/var group in this module).
+      let printed_ident = Ident::from(printed_name_ref);
+      let has_catch_group = printed_symbol.owner == self.module_idx
+        && self.renamer.catch_var_name_groups.contains_key(&printed_symbol);
+      if !has_catch_group
+        && !scoping.iter_bindings().any(|(scope_id, bindings)| {
+          (root_scope_is_inner || scope_id != root_scope_id)
+            && bindings.contains_key(&printed_ident)
+        })
+      {
+        continue;
+      }
+
+      let printed_name_owned = CompactStr::new(printed_name_ref);
+      let printed_name = Ident::from(printed_name_owned.as_str());
       for reference in scoping.get_resolved_references(symbol_ref.symbol) {
         self.rename_bindings_on_path(
           reference.scope_id(),

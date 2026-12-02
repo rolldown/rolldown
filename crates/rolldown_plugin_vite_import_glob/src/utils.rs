@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oxc::ast::ast::{
-  self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey, PropertyKind,
+  self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey,
 };
 use oxc::ast_visit::{VisitJs, walk_js};
 use rolldown_common::ImportAttributes;
@@ -718,10 +718,6 @@ impl GlobImportVisit<'_> {
 
     for prop in &obj.properties {
       let ObjectPropertyKind::ObjectProperty(p) = prop else {
-        continue;
-      };
-
-      let PropertyKind::Init = p.kind else {
         continue;
       };
 

@@ -144,26 +144,7 @@ fn statement_is_direct_reexport(stmt: &Statement) -> bool {
 }
 
 pub(super) fn synchronous_cycle_modules(modules: &IndexModules) -> FxHashSet<ModuleIdx> {
-  let mut graph = petgraph::prelude::DiGraphMap::<ModuleIdx, ()>::new();
-  for module in modules.iter().filter_map(|module| module.as_normal()) {
-    graph.add_node(module.idx);
-    for rec in &module.import_records {
-      if matches!(rec.kind, ImportKind::Import | ImportKind::Require)
-        && let Some(importee_idx) = rec.resolved_module
-        && modules[importee_idx].is_normal()
-      {
-        graph.add_edge(module.idx, importee_idx, ());
-      }
-    }
-  }
-
-  let mut cyclic = FxHashSet::default();
-  for component in petgraph::algo::tarjan_scc(&graph) {
-    if component.len() > 1 || graph.contains_edge(component[0], component[0]) {
-      cyclic.extend(component);
-    }
-  }
-  cyclic
+  crate::utils::synchronous_cycle_modules(modules, |_, _| true)
 }
 
 /// Eligibility here must stay independent of the order-wrap plan: pre-chunk placement, the
@@ -647,12 +628,16 @@ impl GenerateStage<'_> {
       let sites = entry.related_stmt_infos.iter().filter(|&&(importer, stmt, _, record)| {
         self.is_included_dynamic_import_record(importer, stmt, record, target)
       });
+      let mut is_kept = self.kept_importee(target);
       if !is_pure_dynamic_entry_chunk(facade_chunk)
         || facade_chunk.entry_module_idx() != Some(target)
         || !facade_chunk.modules.is_empty()
         || !module.importers_idx.is_empty()
         || meta.is_tla_or_contains_tla_dependency
-        || meta.load_dependencies.iter().any(|&dep| dep != target && dep != runtime)
+        || meta
+          .load_dependencies
+          .iter()
+          .any(|&dep| dep != target && dep != runtime && (module.meta.has_eval() || is_kept(dep)))
         || !self.is_order_wrap_eligible(target)
         || !sites.clone().any(|&(importer, ..)| {
           chunk_graph.module_to_chunk[importer] == Some(host)

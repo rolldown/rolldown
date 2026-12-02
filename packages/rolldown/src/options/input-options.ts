@@ -272,9 +272,13 @@ export type OptimizationOptions = {
    *
    * Enabling this option improves the start up performance of the generated bundle with the cost of a slight increase in bundle size.
    *
+   * The wrappers of the modules that `import defer` evaluates lazily (see `experimental.importDefer`) use the PIFE pattern also with `platform: 'neutral'`. Set this option to `false` to turn it off for them too.
+   *
    * {@include ./docs/optimization-pife-for-module-wrappers.md}
    *
-   * @default true
+   * @default
+   * - `false` if the platform is `'neutral'`
+   * - `true` for other platforms
    */
   pifeForModuleWrappers?: boolean;
 };
@@ -672,42 +676,6 @@ export interface InputOptions {
      */
     incrementalBuild?: boolean;
     /**
-     * Use native Rust implementation of MagicString for source map generation.
-     *
-     * [MagicString](https://github.com/rich-harris/magic-string) is a JavaScript library commonly used by bundlers
-     * for string manipulation and source map generation. When enabled, rolldown will use a native Rust
-     * implementation of MagicString instead of the JavaScript version, providing significantly better performance
-     * during source map generation and code transformation.
-     *
-     * **Benefits**
-     *
-     * - **Improved Performance**: The native Rust implementation is typically faster than the JavaScript version,
-     *   especially for large codebases with extensive source maps.
-     * - **Background Processing**: Source map generation is performed asynchronously in a background thread,
-     *   allowing the main bundling process to continue without blocking. This parallel processing can significantly
-     *   reduce overall build times when working with JavaScript transform hooks.
-     * - **Better Integration**: Seamless integration with rolldown's native Rust architecture.
-     *
-     * @example
-     * ```js
-     * export default {
-     *   experimental: {
-     *     nativeMagicString: true
-     *   },
-     *   output: {
-     *     sourcemap: true
-     *   }
-     * }
-     * ```
-     *
-     * > [!NOTE]
-     * > This is an experimental feature. While it aims to provide identical behavior to the JavaScript
-     * > implementation, there may be edge cases. Please report any discrepancies you encounter.
-     * > For a complete working example, see [examples/native-magic-string](https://github.com/rolldown/rolldown/tree/main/examples/native-magic-string)
-     * @default false
-     */
-    nativeMagicString?: boolean;
-    /**
      * Control chunk optimizations.
      *
      * `true` enables both common-chunk merging and redundant dynamic chunk-load avoidance.
@@ -750,6 +718,152 @@ export interface InputOptions {
      * @default false
      */
     importAttributes?: boolean;
+    /**
+     * Keep the deferred evaluation of `import defer * as ns from './x'` and `import.defer('./x')`.
+     *
+     * When this option is on, a deferred module evaluates at the first access to its namespace,
+     * not when its importer evaluates. When this option is off, Rolldown lowers each deferred
+     * import to a normal import and emits a warning.
+     *
+     * For an external module, `esm` format keeps `import defer` and `import.defer()`, so the
+     * target runtime must support them. `cjs` format loads the module with `require()` at the
+     * first access. In `cjs` format, `import.defer()` of an external module keeps `import()`, with
+     * a warning, unless `output.dynamicImportInCjs` is `false`.
+     *
+     * For now, Rolldown does not keep the deferred evaluation with
+     * `output.codeSplitting.experimentalInlineCommonChunks` or with a code splitting group that
+     * sets `includeDependenciesRecursively: false`. In `esm` format, a module that a deferred
+     * import evaluates must not import an external module eagerly. In `iife` and `umd` format, a
+     * deferred import must not evaluate an external module. In `cjs` format, a module that a
+     * deferred import evaluates must not re-export an external module with `export *` when the
+     * module can be the entry of an output file: with `preserveModules`, or as an entry or the
+     * target of an `import()` or `import.defer()` call. These rules about external modules do not apply to a builtin
+     * module or to an external module with no side effects. With `preserveModules` and `esm`
+     * format, a deferred import must not evaluate a CommonJS module. In `cjs` format, it must not evaluate a CommonJS module that is an entry.
+     * An `import.defer()` call must not load a CommonJS module. With `codeSplitting: false`, the
+     * target of an `import.defer()` call is also a CommonJS module when it has no `import` or
+     * `export` statement, unless its file extension or its `package.json` marks it as ESM.
+     * With `preserveModules`, Rolldown also falls back when a static deferred importer is in an
+     * eager import cycle and exposes a potentially hoisted export or a deferred namespace.
+     * When a deferred module, or a module that it imports, has a top-level `await`, each later
+     * import in the same importer must import a module that a deferred import evaluates. In a build
+     * that makes one chunk, an import of an external module is also allowed. A build makes one
+     * chunk with `codeSplitting: false`, or with one entry and no `import()`, `preserveModules` or
+     * code splitting groups. This rule does not apply to an importer that a deferred import
+     * evaluates. In any other build, Rolldown lowers each deferred import to a normal import and
+     * emits a warning with the reason. Rolldown also lowers `import.defer(specifier)` to
+     * `import(specifier)`, with a warning, when the specifier is not a string literal or a
+     * template literal with no expressions, or when the call has a `@vite-ignore` comment.
+     *
+     * A deferred import starts the top-level `await` dependencies it gathers in request order
+     * and waits for them together before the importer runs. In builds that can emit multiple
+     * chunks, Rolldown falls back to eager imports when a wait in the importer could prevent
+     * an independent sibling dependency from starting. With default execution order, this fallback
+     * can split an ESM chunk, including a manual group, to let the loader start both dependencies.
+     *
+     * Rolldown evaluates a deferred module, and each module that it imports directly or through
+     * other modules, inside a function. Thus a top-level `arguments` in such a module is the
+     * arguments object of that function, and `typeof arguments` gives `"object"`, not
+     * `"undefined"`. Direct `eval` code in such a module also runs in that function. For example,
+     * `eval("new.target")` gives `undefined` and does not throw a `SyntaxError`.
+     *
+     * Tree shaking can keep more modules than in a build without `import defer`:
+     * - A module that only re-exports other modules stays in the output when a deferred module
+     *   imports a binding through it. Its init calls the init of each re-exported module that
+     *   stays in the output.
+     * - With code splitting (the default) or with more than one entry, the target of an
+     *   `export *` in a deferred module stays in the output also when no code uses it.
+     *
+     * @see {@link https://github.com/tc39/proposal-defer-import-eval | Proposal}
+     * @default false
+     */
+    importDefer?: boolean;
+    /**
+     * Save the scan results of modules on disk, so that a new build can reuse them, for example
+     * after a restart.
+     *
+     * A module gets a saved result only when every `resolveId`, `resolveDynamicImport`, `load`
+     * and `transform` hook that ran for it has `cache: true`. When Rolldown reuses the result,
+     * it does not call these hooks for the module again.
+     *
+     * `false` and no value both turn the cache off.
+     *
+     * @example
+     * ```js
+     * export default {
+     *   plugins: [
+     *     {
+     *       name: 'my-plugin',
+     *       transform: {
+     *         cache: true,
+     *         handler(code, id) {},
+     *       },
+     *     },
+     *   ],
+     *   experimental: {
+     *     cache: {
+     *       dir: 'node_modules/.cache/rolldown',
+     *       buildDependencies: ['rolldown.config.js'],
+     *     },
+     *   },
+     * }
+     * ```
+     *
+     * @default false
+     * @hidden not ready for public usage yet
+     */
+    cache?:
+      | false
+      | {
+          /**
+           * The directory of the cache. A relative path is resolved against `cwd`.
+           */
+          dir: string;
+          /**
+           * Rolldown removes cache data that no build used for this many milliseconds.
+           *
+           * Without a value, Rolldown removes nothing.
+           */
+          maxAge?: number;
+          /**
+           * A string for inputs that Rolldown cannot see, such as a value that a plugin reads
+           * from `process.env`. When the string changes, no saved result is reused.
+           */
+          cacheKey?: string;
+          /**
+           * Files that the build depends on, such as the config file and the files it imports.
+           * When the content of one of them changes, no saved result is reused.
+           *
+           * Rolldown does not follow the imports of these files, so list every file.
+           */
+          buildDependencies?: string[];
+          /**
+           * Paths of files that Rolldown treats as unchanged, so it does not read them to check
+           * for changes. A string is a glob, and a `RegExp` is tested against the path with
+           * forward slashes.
+           *
+           * Use it only when a change to these files also changes a file in
+           * `buildDependencies`. For example, match the files in `node_modules` and list the
+           * lock file of the package manager. Rolldown ignores this option when
+           * `resolve.symlinks` is `false`.
+           */
+          assumeUnchanged?: (string | RegExp)[];
+          /**
+           * Treat hooks that do not set `cache` as if they had `cache: true`. A hook with
+           * `cache: false` is never cached.
+           *
+           * Rolldown cannot check this, so the build result can be wrong. Use it only for tests
+           * and measurements. The `resolveId` value also applies to `resolveDynamicImport`.
+           */
+          assumeCacheableHooks?: {
+            /** @default false */
+            resolveId?: boolean;
+            /** @default false */
+            load?: boolean;
+            /** @default false */
+            transform?: boolean;
+          };
+        };
   };
   /**
    * Configure how the code is transformed. This process happens after the `transform` hook.

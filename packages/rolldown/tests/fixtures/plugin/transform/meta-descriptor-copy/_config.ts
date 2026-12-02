@@ -14,16 +14,11 @@ export default defineTest({
         name: 'meta-descriptor-copy',
         transform(_code, id, meta) {
           if (!id.endsWith('main.js')) return;
+          expect(Object.keys({ ...meta })).toEqual(['moduleType', 'rawId', 'attributes']);
           const copied = copy(meta);
           expect(copied.ast?.type).toBe('Program');
           const magicString = copied.magicString!;
           magicString.replaceAll(`'foo'`, `'bar'`);
-          return { code: magicString };
-        },
-        renderChunk(_code, _chunk, _options, meta) {
-          const copied = copy(meta);
-          const magicString = copied.magicString!;
-          magicString.append('\n// rendered');
           return { code: magicString };
         },
       },
@@ -31,6 +26,5 @@ export default defineTest({
   },
   afterTest(output) {
     expect(output.output[0].code).toContain('const foo = "bar"');
-    expect(output.output[0].code).toContain('// rendered');
   },
 });

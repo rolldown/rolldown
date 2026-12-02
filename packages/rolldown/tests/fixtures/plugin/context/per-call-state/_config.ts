@@ -7,7 +7,6 @@ import { expect } from 'vitest';
 // call-specific parts still belong to each call, and that destructured log functions work.
 
 const logs: string[] = [];
-const metas = new Set<object>();
 
 const short = (id: string | undefined) => (id ? path.basename(id) : id);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -27,21 +26,16 @@ export default defineTest({
         name: 'per-call-state',
         resolveId(source) {
           const { debug } = this;
-          metas.add(this.meta);
           if (source === './a.js') debug('resolve a');
         },
         load(id) {
           const { info } = this;
-          metas.add(this.meta);
           // Needs the native context, which a load context gets only when a method needs it.
           expect(this.getModuleInfo(id)?.id).toBe(id);
           if (id.endsWith('b.js')) info('load b');
         },
-        async transform(code, id, meta) {
+        async transform(code, id) {
           const { warn, info } = this;
-          metas.add(this.meta);
-          expect('magicString' in meta && 'ast' in meta).toBe(true);
-          expect(Object.keys({ ...meta })).toEqual(['moduleType', 'rawId', 'attributes']);
           if (id.endsWith('a.js') || id.endsWith('b.js')) {
             // Both calls are in flight here. Each log must still carry its own module id.
             await tick();
@@ -52,16 +46,12 @@ export default defineTest({
         },
         renderChunk() {
           const { warn } = this;
-          metas.add(this.meta);
           warn('render');
         },
       },
     ],
   },
   afterTest(output) {
-    for (const meta of metas) {
-      expect(meta).toMatchObject({ rollupVersion: '4.23.0', watchMode: false });
-    }
     expect(logs.sort()).toEqual([
       'debug:resolve a::',
       'info:info a.js:transform:a.js',

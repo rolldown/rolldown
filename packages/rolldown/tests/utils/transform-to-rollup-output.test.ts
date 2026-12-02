@@ -252,3 +252,82 @@ test('a mutable asset acts as a plain object', () => {
     },
   });
 });
+
+test('a frozen or sealed mutable output can still be read and copied', () => {
+  const calls: string[] = [];
+  const { chunk } = outputBundle(calls);
+  const a: OutputChunk = Object.freeze(chunk('a.js'));
+  const b = Object.seal(chunk('b.js'));
+  expect(Object.isFrozen(a)).toBe(true);
+  expect(Object.isSealed(b)).toBe(true);
+  expect(Object.isFrozen(b)).toBe(false);
+  // Lazy fields stay getters, as on an object with getters, and are read only when used.
+  expect(Object.getOwnPropertyDescriptor(a, 'code')).toMatchObject({
+    enumerable: true,
+    configurable: false,
+    set: undefined,
+  });
+  expect(Object.getOwnPropertyDescriptor(a, 'fileName')).toStrictEqual({
+    value: 'a.js',
+    writable: false,
+    enumerable: true,
+    configurable: false,
+  });
+  expect(copiedOut(calls)).toStrictEqual([]);
+
+  expect({ ...a }).toMatchObject({ code: '// a.js\n', imports: ['b.js', 'style.js'] });
+  expect(Object.keys(Object.getOwnPropertyDescriptors(b))).toStrictEqual(Object.keys(b));
+  expect(b.code).toBe('// b.js\n');
+  // A getter without a setter cannot be assigned once it is not configurable.
+  expect(() => {
+    a.code = '';
+  }).toThrow(TypeError);
+  expect(() => {
+    b.code = '';
+  }).toThrow(TypeError);
+  b.fileName = 'renamed.js';
+  expect(b.fileName).toBe('renamed.js');
+});
+
+test('a field redefined with `Object.defineProperty` reads as defined', () => {
+  const calls: string[] = [];
+  const { bundle, changed, chunk } = outputBundle(calls);
+  const a = chunk('a.js');
+  Object.defineProperty(a, 'code', { value: '// defined\n' });
+  expect(a.code).toBe('// defined\n');
+  expect({ ...a }.code).toBe('// defined\n');
+  expect(Object.getOwnPropertyDescriptor(a, 'code')).toStrictEqual({
+    value: '// defined\n',
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
+  // As for an object with getters, only an assignment marks the chunk as changed, and the read
+  // value of a field that may change in place, such as `map`, is then sent back.
+  const b = chunk('b.js');
+  Object.defineProperty(b, 'map', { value: null });
+  expect(b.map).toBeNull();
+  expect(collectChangedBundle(changed, bundle).changes).toStrictEqual({});
+  b.name = 'renamed';
+  expect(collectChangedBundle(changed, bundle).changes).toStrictEqual({
+    'b.js': { filename: 'b.js', isEntry: false, map: null },
+  });
+  expect(copiedOut(calls).filter((call) => call.startsWith('b.js:'))).toStrictEqual([]);
+
+  // A field read before it is redefined keeps the value read.
+  const style = chunk('style.js');
+  expect(style.imports).toStrictEqual([]);
+  Object.defineProperty(style, 'imports', { value: ['a.js'] });
+  expect(style.imports).toStrictEqual([]);
+});
+
+test('a field deleted after it is read keeps the value read', () => {
+  const { chunk } = outputBundle([]);
+  const a = chunk('a.js');
+  expect(a.code).toBe('// a.js\n');
+  delete (a as Partial<OutputChunk>).code;
+  expect(Object.keys(a)).not.toContain('code');
+  expect(Object.getOwnPropertyDescriptor(a, 'code')).toBeUndefined();
+  expect('code' in a).toBe(true);
+  expect(a.code).toBe('// a.js\n');
+});

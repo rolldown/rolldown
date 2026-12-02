@@ -59,7 +59,9 @@ function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputC
 // fields of a few outputs, so a field is read from Rust on first access and cached. The proxy
 // target is a plain object with the output's keys, so keys, spreads and `for...in` behave as on a
 // plain object; its lazy fields hold `undefined` and are read through these tables. A getter
-// closure per field cost several times more with thousands of outputs.
+// closure per field cost several times more with thousands of outputs. A field the plugin
+// redefines, or an output it freezes or seals, gets the getter on the target first, so the target
+// then behaves as a plain object with getters would.
 type FieldReaders<B> = Record<string, (binding: B, handler: OutputHandler<B>) => unknown>;
 
 const CHUNK_READERS: FieldReaders<BindingOutputChunk> = {
@@ -99,11 +101,14 @@ const ASSET_READERS: FieldReaders<BindingOutputAsset> = {
   names: (asset) => asset.getNames(),
 };
 
-/** The `get` and descriptor traps of a mutable output. A subclass adds `set`. */
+/** The `get`, descriptor and `defineProperty` traps of a mutable output. A subclass adds `set`. */
 class OutputHandler<B> {
   cache: Record<string | symbol, any> = {};
+  /** Lazy fields given a getter on the target by `defineProperty`. */
+  defined: Set<string> | undefined;
 
   constructor(
+    readonly target: object,
     readonly binding: B,
     readonly readers: FieldReaders<B>,
     readonly fileName: string,
@@ -113,7 +118,18 @@ class OutputHandler<B> {
 
   isLazy(target: object, p: string | symbol): p is string {
     // A field the plugin deleted stays deleted.
-    return typeof p === 'string' && Object.hasOwn(this.readers, p) && Object.hasOwn(target, p);
+    return (
+      typeof p === 'string' &&
+      Object.hasOwn(this.readers, p) &&
+      Object.hasOwn(target, p) &&
+      !this.defined?.has(p)
+    );
+  }
+
+  /** The field as the target holds it, which is the value in Rust unless the plugin redefined it. */
+  original(p: string): any {
+    const target = this.target;
+    return this.isLazy(target, p) ? this.readers[p](this.binding, this) : target[p as never];
   }
 
   get(target: object, p: string | symbol): any {
@@ -126,7 +142,8 @@ class OutputHandler<B> {
     return value;
   }
 
-  // A lazy field looks like a getter, as it did when the target had getters.
+  // A lazy field looks like a getter, as it did when the target had getters. It is configurable,
+  // since `defineProperty` makes it a getter on the target before the target can change it.
   getOwnPropertyDescriptor(target: object, p: string | symbol): PropertyDescriptor | undefined {
     const descriptor = Reflect.getOwnPropertyDescriptor(target, p);
     if (descriptor && this.isLazy(target, p)) {
@@ -138,6 +155,24 @@ class OutputHandler<B> {
       };
     }
     return descriptor;
+  }
+
+  // `Object.freeze`, `Object.seal` and `Object.defineProperty` end here. A Proxy must report a
+  // non-configurable property as the target has it, so the target gets the getter of a lazy field
+  // before it changes. Reads still go through the cache, and a value defined in place of the
+  // getter is read from the target.
+  defineProperty(target: object, p: string | symbol, descriptor: PropertyDescriptor): boolean {
+    if (this.isLazy(target, p)) {
+      const { binding, readers } = this;
+      Reflect.defineProperty(target, p, {
+        get: () => readers[p](binding, this),
+        set: undefined,
+        enumerable: Reflect.getOwnPropertyDescriptor(target, p)!.enumerable,
+        configurable: true,
+      });
+      (this.defined ??= new Set()).add(p);
+    }
+    return Reflect.defineProperty(target, p, descriptor);
   }
 }
 
@@ -158,10 +193,7 @@ class ChunkHandler extends OutputHandler<BindingOutputChunk> {
     if (!this.assigned) {
       const assigned = new Set<string | symbol>();
       this.assigned = assigned;
-      const binding = this.binding;
-      this.changed.updated.set(fileName, () =>
-        collectChunkChange(binding, fileName, cache, assigned),
-      );
+      this.changed.updated.set(fileName, () => collectChunkChange(this, assigned));
     }
     this.assigned.add(p);
     return true;
@@ -194,7 +226,7 @@ function transformToMutableRollupOutputChunk(
   } as unknown as OutputChunk;
   return new Proxy<OutputChunk>(
     chunk,
-    new ChunkHandler(bindingChunk, CHUNK_READERS, fileName, changed, codeCache),
+    new ChunkHandler(chunk, bindingChunk, CHUNK_READERS, fileName, changed, codeCache),
   );
 }
 
@@ -208,9 +240,7 @@ function transformToMutableRollupOutputChunk(
  * pure CSS chunk, it assigns `chunk.imports` of every chunk, mostly to the same file names.
  */
 function collectChunkChange(
-  bindingChunk: BindingOutputChunk,
-  fileName: string,
-  cache: Record<string | symbol, any>,
+  handler: ChunkHandler,
   assigned: Set<string | symbol>,
 ): JsOutputChunk | undefined {
   // Fails type-check when `JsOutputChunk` gains a field that is not listed here.
@@ -221,7 +251,10 @@ function collectChunkChange(
       'filename' | 'isEntry' | 'immutable' | 'code' | 'map' | 'imports' | 'dynamicImports'
     >
   >;
-  const isEntry = bindingChunk.getIsEntry();
+  const { binding: bindingChunk, cache } = handler;
+  // A field the plugin redefined is compared with its new value, as plain getters would be.
+  const fileName: string = handler.target['fileName' as never];
+  const isEntry: boolean = handler.original('isEntry');
   const change: JsOutputChunk = {
     filename: 'fileName' in cache ? cache.fileName : fileName,
     isEntry: 'isEntry' in cache ? cache.isEntry : isEntry,
@@ -229,7 +262,7 @@ function collectChunkChange(
   let isChanged = change.filename !== fileName || change.isEntry !== isEntry;
   if (
     assigned.has('immutable') &&
-    cache.immutable !== (change.filename === fileName && bindingChunk.getImmutable())
+    cache.immutable !== (change.filename === fileName && handler.original('immutable'))
   ) {
     change.immutable = cache.immutable;
     isChanged = true;
@@ -305,7 +338,7 @@ class AssetHandler extends OutputHandler<BindingOutputAsset> {
     if (
       p !== 'immutable' ||
       changed.updated.has(fileName) ||
-      newValue !== this.binding.getImmutable()
+      newValue !== this.original('immutable')
     ) {
       changed.updated.set(fileName, this.immutableAssigned);
     }
@@ -330,7 +363,7 @@ function transformToMutableRollupOutputAsset(
   } as unknown as OutputAsset;
   return new Proxy<OutputAsset>(
     asset,
-    new AssetHandler(bindingAsset, ASSET_READERS, fileName, changed),
+    new AssetHandler(asset, bindingAsset, ASSET_READERS, fileName, changed),
   );
 }
 

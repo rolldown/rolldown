@@ -6,6 +6,8 @@
     ".": {
       "project": [],
       "ignoreDependencies": ["@oxc-project/runtime", "cjs-module-lexer", "playwright-chromium"],
+      // Copied into the benchmarked projects, next to the `vite.config.mts` they import.
+      "ignore": ["scripts/misc/chunk-ast-bench/real-world/*.vite.bench.config.mts"],
     },
     "crates/rolldown/tests/rolldown/topics/npm_packages": {
       "entry": ["util_deprecate/main.js"],

@@ -894,7 +894,7 @@ pub fn print_module(
       &mut warnings,
     );
   }
-  ModuleRenderOutput { code: ret.code, map, warnings, map_is_final }
+  ModuleRenderOutput { code: ret.code, map, warnings, group_body: None, map_is_final }
 }
 
 /// Remaps a map whose single source is `V` to the chunk's modules. The owner (the printed

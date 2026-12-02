@@ -12,15 +12,22 @@ use oxc::{
   parser::{ParseOptions, Parser},
   span::SourceType,
 };
-use rolldown_common::{AddonOutputOption, MinifyOptions, NormalizedBundlerOptions, OutputFormat};
+use oxc_str::CompactStr;
+use rolldown_common::{
+  AddonOutputOption, Chunk, ChunkIdx, MinifyOptions, ModuleIdx, NormalizedBundlerOptions,
+  OutputFormat,
+};
 use rolldown_plugin::SharedPluginDriver;
 use rolldown_utils::concat_string;
+use rustc_hash::FxHashMap;
 
 use crate::{
+  chunk_graph::ChunkGraph,
   ecmascript::{
     format_cjs::{render_cjs_chunk_imports, render_cjs_namespace_markers},
     format_esm::{render_esm_chunk_imports, render_esm_external_star_exports},
   },
+  stages::generate_stage::InlineCommonChunksState,
   types::generator::GenerateContext,
   utils::chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
 };
@@ -242,19 +249,60 @@ pub fn code_separator(options: &NormalizedBundlerOptions) -> rolldown_sourcemap:
 /// - the lazy host init call (`render_lazy_host_init_call`),
 /// - async consumer layers (`render_async_consumers`).
 pub fn needs_text_route(ctx: &GenerateContext<'_>) -> bool {
-  !ctx.chunk.module_groups.is_empty()
-    || (!ctx.hoisted_keep_names.is_empty()
-      && ctx.chunk.modules.iter().any(|idx| ctx.hoisted_keep_names.contains_key(idx)))
-    || ctx.chunk.node_require_import().is_some()
-    || ctx.chunk_graph.lazy_host_inits.host_by_init_chunk.contains_key(&ctx.chunk_idx)
-    || ctx.chunk_graph.async_consumer_layers.contains_key(&ctx.chunk_idx)
+  text_route_before_finalize(ctx.chunk_graph, ctx.chunk_idx)
+    || text_route_after_finalize(ctx.chunk, ctx.hoisted_keep_names)
+}
+
+/// The text-route glue that is known before the modules are finalized.
+fn text_route_before_finalize(chunk_graph: &ChunkGraph, chunk_idx: ChunkIdx) -> bool {
+  !chunk_graph.chunk_table[chunk_idx].module_groups.is_empty()
+    || chunk_graph.lazy_host_inits.host_by_init_chunk.contains_key(&chunk_idx)
+    || chunk_graph.async_consumer_layers.contains_key(&chunk_idx)
+}
+
+/// The text-route glue that the finalizers decide: hoisted `keepNames` calls, and the
+/// `createRequire` factory, whose module a finalizer resolves on first use.
+pub fn text_route_after_finalize(
+  chunk: &Chunk,
+  hoisted_keep_names: &FxHashMap<ModuleIdx, Vec<(CompactStr, CompactStr)>>,
+) -> bool {
+  (!hoisted_keep_names.is_empty()
+    && chunk.modules.iter().any(|idx| hoisted_keep_names.contains_key(idx)))
+    || chunk.node_require_import().is_some()
+}
+
+/// Whether `finalize_modules` keeps a chunk's finalized module ASTs for the chunk AST
+/// minifier instead of printing them, as far as it is known before finalization. A chunk that
+/// `text_route_after_finalize` then rejects is printed once its modules are finalized. The
+/// complete decision is `chunk_eligible`, checked again when the ASTs are taken.
+/// See internal-docs/chunk-ast-minify/implementation.md ("Module printing").
+pub fn may_retain_chunk_asts(
+  options: &NormalizedBundlerOptions,
+  chunk_graph: &ChunkGraph,
+  inline_state: &InlineCommonChunksState,
+  chunk_idx: ChunkIdx,
+) -> bool {
+  if matches!(options.minify, MinifyOptions::Disabled)
+    || chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+    || inline_state.is_record(chunk_idx)
+  {
+    return false;
+  }
+  let chunk = &chunk_graph.chunk_table[chunk_idx];
+  let filename =
+    chunk.preliminary_filename.as_deref().map(arcstr::ArcStr::as_str).unwrap_or_default();
+  !is_declaration_file(filename) && !text_route_before_finalize(chunk_graph, chunk_idx)
+}
+
+fn is_declaration_file(filename: &str) -> bool {
+  filename.ends_with(".d.ts") || filename.ends_with(".d.cts") || filename.ends_with(".d.mts")
 }
 
 pub fn chunk_eligible(ctx: &GenerateContext<'_>) -> bool {
   let filename =
     ctx.chunk.preliminary_filename.as_deref().map(arcstr::ArcStr::as_str).unwrap_or_default();
   reject!(
-    filename.ends_with(".d.ts") || filename.ends_with(".d.cts") || filename.ends_with(".d.mts"),
+    is_declaration_file(filename),
     ctx.options,
     "chunk",
     "declaration",

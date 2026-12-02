@@ -13,7 +13,7 @@ use anyhow::Result;
 use oxc_str::CompactStr;
 use rolldown_common::{
   AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, EcmaAssetMeta, InstantiatedChunk,
-  ModuleId, ModuleIdx, ModuleRenderOutput, NormalModule, OutputFormat, RenderedModule,
+  ModuleId, ModuleIdx, OutputFormat, RenderedModule,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::HookAddonArgs;
@@ -85,70 +85,31 @@ impl EcmaGenerator {
     ctx: &mut GenerateContext<'_>,
   ) -> Result<BuildResult<GenerateOutput>> {
     let module_id_to_codegen_ret = std::mem::take(&mut ctx.module_id_to_codegen_ret);
-    let mut group_body_codegen_rets = std::mem::take(&mut ctx.group_body_codegen_rets);
-    let render_module = |m: &NormalModule,
-                         codegen_ret: Option<ModuleRenderOutput>,
-                         group_body: Option<ModuleRenderOutput>| {
-      let codegen_ret = codegen_ret.expect("should have codegen_ret");
-      if !matches!(
-        ctx.link_output.metas[m.idx].concatenated_wrapped_module_kind,
-        ConcatenateWrappedModuleKind::None
-      ) {
-        let (render, split) = render_grouped_ecma_module(m, ctx.options, codegen_ret, group_body);
+    let (mut rendered_module_sources, warnings): (RenderedModuleSources, Vec<_>) = ctx
+      .chunk
+      .modules
+      .par_iter()
+      .copied()
+      .zip(module_id_to_codegen_ret)
+      .filter_map(|(id, codegen_ret)| {
+        let m = ctx.link_output.module_table[id].as_normal()?;
+        let codegen_ret = codegen_ret.expect("should have codegen_ret");
+        let (render, group_split) = if matches!(
+          ctx.link_output.metas[m.idx].concatenated_wrapped_module_kind,
+          ConcatenateWrappedModuleKind::None
+        ) {
+          (render_ecma_module(m, ctx.options, codegen_ret), None)
+        } else {
+          let (render, split) = render_grouped_ecma_module(m, ctx.options, codegen_ret);
+          (render, Some(split))
+        };
         let mut source =
           RenderedModuleSource::new(m.idx, m.id.clone(), m.exec_order, render.sources);
-        source.group_split = Some(split);
-        return (source, render.warnings);
-      }
-      let render = render_ecma_module(m, ctx.options, codegen_ret);
-      (
-        RenderedModuleSource::new(m.idx, m.id.clone(), m.exec_order, render.sources),
-        render.warnings,
-      )
-    };
-    // Only a chunk with deferred groups has group bodies (`print_deferred_group_bodies`).
-    let rendered_pairs: Vec<(RenderedModuleSource, Vec<BuildDiagnostic>)> =
-      if group_body_codegen_rets.is_empty() {
-        ctx
-          .chunk
-          .modules
-          .par_iter()
-          .copied()
-          .zip(module_id_to_codegen_ret)
-          .filter_map(|(id, codegen_ret)| {
-            let m = ctx.link_output.module_table[id].as_normal()?;
-            Some(render_module(m, codegen_ret, None))
-          })
-          .collect()
-      } else {
-        let group_bodies = ctx
-          .chunk
-          .modules
-          .iter()
-          .map(|module_idx| group_body_codegen_rets.remove(module_idx))
-          .collect::<Vec<_>>();
-        ctx
-          .chunk
-          .modules
-          .par_iter()
-          .copied()
-          .zip(module_id_to_codegen_ret)
-          .zip(group_bodies)
-          .filter_map(|((id, codegen_ret), group_body)| {
-            let m = ctx.link_output.module_table[id].as_normal()?;
-            Some(render_module(m, codegen_ret, group_body))
-          })
-          .collect()
-      };
-
-    let mut sourcemap_broken_warnings: Vec<BuildDiagnostic> = Vec::new();
-    let mut rendered_module_sources: RenderedModuleSources = rendered_pairs
-      .into_iter()
-      .map(|(source, warnings)| {
-        sourcemap_broken_warnings.extend(warnings);
-        source
+        source.group_split = group_split;
+        Some((source, render.warnings))
       })
-      .collect();
+      .unzip();
+    let mut sourcemap_broken_warnings = warnings.into_iter().flatten().collect::<Vec<_>>();
     if !ctx.options.is_strict_execution_order_enabled() && ctx.order_wrap_state.has_order_wrappers()
     {
       rendered_module_sources.sort_by_key(|source| {

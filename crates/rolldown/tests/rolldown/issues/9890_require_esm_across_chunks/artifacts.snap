@@ -50,13 +50,58 @@ export {};
 ### esm.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esmMin = (fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+};
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toCommonJS = (mod) => __hasOwnProp.call(mod, "module.exports") ? mod["module.exports"] : __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var __requireESM = /* @__PURE__ */ (() => {
+	var cache = /* @__PURE__ */ new WeakMap();
+	return (mod) => {
+		var value = cache.get(mod);
+		if (value) return value;
+		value = __toCommonJS(mod);
+		cache.set(mod, value);
+		return value;
+	};
+})();
+
 // esm.mjs
 var esm_exports = /* @__PURE__ */ __exportAll({ value: () => value });
 var value;
 var init_esm = __esmMin((() => {
 	value = {};
 }));
+
 Object.defineProperty(exports, "__requireESM", {
 	enumerable: true,
 	get: function() {
@@ -82,6 +127,7 @@ Object.defineProperty(exports, "init_esm", {
 
 ```js
 const require_esm = require("./esm.js");
+
 // first.cjs
 module.exports = { namespace: (require_esm.init_esm(), require_esm.__requireESM(require_esm.esm_exports)) };
 
@@ -91,6 +137,7 @@ module.exports = { namespace: (require_esm.init_esm(), require_esm.__requireESM(
 
 ```js
 const require_esm = require("./esm.js");
+
 // second.cjs
 module.exports = { namespace: (require_esm.init_esm(), require_esm.__requireESM(require_esm.esm_exports)) };
 

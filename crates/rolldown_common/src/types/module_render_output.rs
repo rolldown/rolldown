@@ -12,4 +12,6 @@ pub struct ModuleRenderOutput {
   /// PoC (`chunk_ast_dce` global mode): `map` is already composed with the plugin
   /// `sourcemap_chain`s of every module it maps into, so it must not be collapsed again.
   pub map_is_final: bool,
+  /// The body of a root or a member of a deferred group. `code` has its declarations.
+  pub group_body: Option<Box<ModuleRenderOutput>>,
 }

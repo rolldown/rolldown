@@ -217,6 +217,7 @@ impl PreparedChunk {
           code: ret.code,
           map: ret.map.map(oxc_sourcemap::SourceMap::into_owned),
           warnings: Vec::new(),
+          group_body: None,
           map_is_final: false,
         }
       }

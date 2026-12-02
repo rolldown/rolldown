@@ -7,6 +7,8 @@ Rounds alternate the binary order. Results append to OUT_DIR/results.jsonl as th
 Usage (from the repository root, after `just setup-bench` and
 `node scripts/misc/setup-benchmark-input/chunk-hook-workload.mjs --out tmp/bench/chunk-hook`):
   MAIN_BIN=/path/minify_prof_main POC_BIN=/path/minify_prof_poc python3 scripts/misc/chunk-ast-bench/bench.py [config-substring ...]
+or, with more binaries (for example an A/A copy of main), BINS=main=/a,aa=/b,poc=/c. Each other
+binary is compared with `main`; each round rotates the order.
 Build each binary with `cargo build --profile profile -p bench --example minify_prof` in its tree.
 The main tree needs this branch's crates/bench changes (example + create_bench_context_with_plugins)
 and a `tmp` symlink to this repository's `tmp`, because bench inputs resolve from the build tree.
@@ -15,7 +17,10 @@ import json, os, re, subprocess, sys, statistics, time, pathlib
 
 S = pathlib.Path(os.environ.get("OUT_DIR", "tmp/chunk-ast-bench")).resolve()
 S.mkdir(parents=True, exist_ok=True)
-BIN = {"main": pathlib.Path(os.environ["MAIN_BIN"]), "poc": pathlib.Path(os.environ["POC_BIN"])}
+if "BINS" in os.environ:
+    BIN = {k: pathlib.Path(v) for k, v in (item.split("=", 1) for item in os.environ["BINS"].split(","))}
+else:
+    BIN = {"main": pathlib.Path(os.environ["MAIN_BIN"]), "poc": pathlib.Path(os.environ["POC_BIN"])}
 CWD = os.getcwd()
 OUT = S / "results.jsonl"
 ROUNDS = int(os.environ.get("ROUNDS", "5"))
@@ -64,6 +69,9 @@ CONFIGS = CONFIGS_SERIAL + CONFIGS_HOOK + [
     ("antd/full/map", "tmp/bench/antd:antd.js", "full", {}),
     ("chunk-hook-16/dce/map", "tmp/bench/chunk-hook:entry-0.js", "dce", {"BENCH_ENTRIES": hook_entries}),
     ("chunk-hook-16/full/map", "tmp/bench/chunk-hook:entry-0.js", "full", {"BENCH_ENTRIES": hook_entries}),
+    ("chunk-hook-16/dce/map/renderChunk-noop", "tmp/bench/chunk-hook:entry-0.js", "dce", {"BENCH_ENTRIES": hook_entries, "DEFER": "unchanged"}),
+    ("chunk-hook-16/full/map/renderChunk-noop", "tmp/bench/chunk-hook:entry-0.js", "full", {"BENCH_ENTRIES": hook_entries, "DEFER": "unchanged"}),
+    ("chunk-hook-16/full/map/replaced", "tmp/bench/chunk-hook:entry-0.js", "full", {"BENCH_ENTRIES": hook_entries, "DEFER": "replaced"}),
 ]
 
 LINE = re.compile(r"wall=([\d.]+)ms proc_cpu=([\d.]+)ms max_rss=([\d.]+)MiB")
@@ -102,7 +110,10 @@ for name, bench, minify, env in CONFIGS:
         sizes[binary] = output_size(out_dir)
     samples = {b: [] for b in BIN}
     for r in range(ROUNDS):
-        order = list(BIN) if r % 2 == 0 else list(reversed(list(BIN)))
+        names = list(BIN)
+        order = names[r % len(names):] + names[: r % len(names)]
+        if r // len(names) % 2:
+            order.reverse()
         for binary in order:
             samples[binary].append(run(binary, bench, minify, env))
     rec = {"config": name, "rounds": ROUNDS, "iters": ITERS, "sizes": sizes}
@@ -116,10 +127,12 @@ for name, bench, minify, env in CONFIGS:
         }
     with OUT.open("a") as f:
         f.write(json.dumps(rec) + "\n")
-    m, p = rec["main"], rec["poc"]
-    print(
-        f"{name:40s} wall {m['wall_ms']:8.1f} -> {p['wall_ms']:8.1f} ({(p['wall_ms']/m['wall_ms']-1)*100:+6.1f}%)"
-        f"  cpu {m['cpu_ms']:8.1f} -> {p['cpu_ms']:8.1f} ({(p['cpu_ms']/m['cpu_ms']-1)*100:+6.1f}%)"
-        f"  rss {m['rss_mib']:7.1f} -> {p['rss_mib']:7.1f}  size {sizes['main']} -> {sizes['poc']}",
-        flush=True,
-    )
+    m = rec["main"]
+    for other in [b for b in BIN if b != "main"]:
+        p = rec[other]
+        print(
+            f"{name:40s} {other:5s} wall {m['wall_ms']:8.1f} -> {p['wall_ms']:8.1f} ({(p['wall_ms']/m['wall_ms']-1)*100:+6.1f}%)"
+            f"  cpu {m['cpu_ms']:8.1f} -> {p['cpu_ms']:8.1f} ({(p['cpu_ms']/m['cpu_ms']-1)*100:+6.1f}%)"
+            f"  rss {m['rss_mib']:7.1f} -> {p['rss_mib']:7.1f}  size {sizes['main']} -> {sizes[other]}",
+            flush=True,
+        )

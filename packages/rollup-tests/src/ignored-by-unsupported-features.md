@@ -317,6 +317,17 @@
  - rollup@chunking form@min-chunk-size@track-external-effects2: does not tracks external imports as side effects if they are marked as side effect free@generates es
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates cjs
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates es
+ - rollup@chunking form@min-chunk-size-await-cycle: does not merge shared modules into an awaiting entry@generates es
+ - rollup@chunking form@min-chunk-size-await-input: preserves awaited edges when the import target is an explicit input@generates es
+ - rollup@chunking form@min-chunk-size-isolated-awaited-target: does not merge helpers across an isolated awaited target@generates es
+ - rollup@chunking form@min-chunk-size-merged-awaited-target: preserves awaited edges when the awaited target merges before another merge@generates es
+ - rollup@chunking form@min-chunk-size-shared-await-cycle: does not merge helpers into a shared chunk containing top-level await@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates es
 
 
 ### The `format: amd` not supported

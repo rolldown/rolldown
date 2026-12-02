@@ -544,17 +544,18 @@ let task_input = if rebuild_strategy.is_always() {
 This is the only place the strategy is read (`bundle_coordinator.rs:212`
 and `:231`).
 
-The engine never decides at run time that an update needs a full page
-reload: the HMR boundary decision lives in the browser (see
-[hmr/design.md](../hmr/design.md)), so an `Hmr` task stays `Hmr`
-whatever the HMR result is (`bundling_task.rs:203-213`). A patch-only
+The engine never decides from the HMR result that an update needs a full
+page reload: the HMR boundary decision lives in the browser (see
+[hmr/design.md](../hmr/design.md)), so HMR generation never changes the
+task kind (`bundling_task.rs:204-224`). Only the §9b upgrade, which runs
+before HMR generation, turns an `Hmr` task into a `FullBuild`. A patch-only
 task leaves `has_stale_bundle_output` set (§12); a client that reloads
 itself lands on the stale-access regeneration path (§13).
 
-### 9b. At run time (`bundling_task.rs:142-201`) — the full-reload upgrade
+### 9b. At run time (`bundling_task.rs:136-202`) — the full-reload upgrade
 
 Before HMR generation, the bundling task upgrades itself to a full build
-in two cases, which no patch or partial scan can express:
+in three cases, which no patch or partial scan can express:
 
 - **A changed file is a known tsconfig.** A tsconfig edit changes how
   every module it governs is transformed. The task first clears the
@@ -572,18 +573,29 @@ in two cases, which no patch or partial scan can express:
   before the merge (a syntax error) is not lost: nothing merged, and
   `pending_rescans` retries the file. For the reasons behind this
   design, see [design.md](./design.md#lost-hmr-updates).
+- **An HMR task finds no snapshot** (`Hmr` or `HmrRebuild`,
+  `!Bundler::has_snapshot`). Some failed full builds empty the cache (see
+  [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+  "Cache integrity on a failed build"), so there is no graph to patch. A
+  `Failed{Rebuild}` state queues `HmrRebuild`, but a change that arrives
+  while the failing build runs is queued as `Hmr` (state `InProgress`,
+  `RebuildStrategy::Never`).
+  Without the upgrade, that `Hmr` task would send a `FullReload` and run
+  no build. Vite holds a `FullReload` until a successful `onOutput`, so
+  the clients would stay on the error until a later build succeeds.
 
-In both cases the task then:
+In all three cases the task then:
 
-1. sends `HmrUpdate::FullReload` with the reason (`"tsconfig change"` or
-   `"an earlier hot update failed"`) to every connected client through
+1. sends `HmrUpdate::FullReload` with the reason (`"tsconfig change"`,
+   `"an earlier hot update failed"` or `"the last full build failed"`) to
+   every connected client through
    `on_hmr_updates` — the only full reloads the engine itself
    originates. A `FullBuild` task has no changed files, so its
    `changedFiles` is `["*"]`: Vite ignores an update with an empty
    `changedFiles`. This is a workaround until Vite delivers a
    `FullReload` with no changed files;
 2. **rewrites its own input** to `TaskInput::FullBuild`
-   (`bundling_task.rs:200`), so the rebuild runs with `ScanMode::Full`
+   (`bundling_task.rs:201`), so the rebuild runs with `ScanMode::Full`
    (§10) and HMR generation is skipped. A successful full build clears
    the lost-update flag (see
    [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)).
@@ -630,7 +642,7 @@ Triggers that arrive while a full build runs are queued, and the next
 `FullBuild` absorbs them (`TaskInput::merge_with`). So there is at most
 one full build per trigger, often fewer.
 
-### 9c. Resolver cache invalidation at run time (`bundling_task.rs:87-96`, `:162-164`)
+### 9c. Resolver cache invalidation at run time (`bundling_task.rs:80-89`, `:157-162`)
 
 oxc_resolver caches every filesystem lookup, misses as well as hits, and
 its only invalidation is the whole-cache `clear_cache()`
@@ -719,9 +731,10 @@ without forcing a rebuild.
 
 1. **`watchChange` plugin hook** — for each changed file, calls
    `plugin_driver.watch_change` on the last bundle handle.
-2. **Full-reload check** — the §9b upgrade: a changed tsconfig or a
-   lost HMR update sends a `FullReload` to every client and rewrites the
-   input to `FullBuild`. The same block clears the resolver cache per §9c.
+2. **Full-reload check** — the §9b upgrade: a changed tsconfig, a lost
+   HMR update, or an HMR task with no snapshot sends a `FullReload` to
+   every client and rewrites the input to `FullBuild`. The same block
+   clears the resolver cache per §9c.
 3. **HMR generation** — if `require_generate_hmr_update()`, calls
    `generate_hmr_updates`.
 4. **Rebuild** — if `requires_rebuild()`, sets `has_rebuild_happen =
@@ -762,6 +775,13 @@ without forcing a rebuild.
   invokes the `on_hmr_updates` callback if configured.
 
 ### Inside `compute_hmr_update_for_file_changes` (`hmr_stage.rs`)
+
+When the cache has no snapshot, the stage returns a `FullReload` for every
+client and stops. The dev engine does not reach this: `run_inner` upgrades
+such a task to a full build first (§9b). The check is for direct callers of
+`Bundler::compute_hmr_update_for_file_changes`. See
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)
+("Cache integrity on a failed build").
 
 Per changed file:
 

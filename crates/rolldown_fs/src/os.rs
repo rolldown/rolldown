@@ -2,11 +2,12 @@ use std::{
   fmt, io,
   path::{Path, PathBuf},
   sync::Arc,
+  time::SystemTime,
 };
 
 use oxc_resolver::{FileMetadata, FileSystem as OxcResolverFileSystem, FileSystemOs, ResolveError};
 
-use crate::file_system::FileSystem;
+use crate::file_system::{FileStat, FileSystem};
 
 /// Operating System
 #[derive(Clone)]
@@ -47,6 +48,30 @@ impl FileSystem for OsFileSystem {
 
   fn remove_file(&self, path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
+  }
+
+  // A path inside a Yarn PnP zip archive goes through a file, so the OS reports
+  // `NotADirectory` for it. It gives `None`, as a missing path does.
+  fn stat(&self, path: &Path) -> io::Result<Option<FileStat>> {
+    let metadata = match std::fs::metadata(path) {
+      Ok(metadata) => metadata,
+      Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+        return Ok(None);
+      }
+      Err(err) => return Err(err),
+    };
+    #[cfg(unix)]
+    let (changed, inode) = {
+      use std::os::unix::fs::MetadataExt as _;
+      let changed = u64::try_from(metadata.ctime()).ok().and_then(|secs| {
+        let nanos = u32::try_from(metadata.ctime_nsec()).ok()?;
+        SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
+      });
+      (changed, Some(metadata.ino()))
+    };
+    #[cfg(not(unix))]
+    let (changed, inode) = (None, None);
+    Ok(Some(FileStat { modified: metadata.modified().ok(), changed, len: metadata.len(), inode }))
   }
 }
 

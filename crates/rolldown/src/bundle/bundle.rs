@@ -1,4 +1,4 @@
-use crate::bundle::bundle_handle::BundleHandle;
+use crate::{bundle::bundle_handle::BundleHandle, persistent_cache::SharedPersistentScanCache};
 
 use super::super::{
   SharedOptions, SharedResolver,
@@ -23,7 +23,12 @@ use rolldown_plugin::{
   HookBuildEndArgs, HookCloseBundleArgs, HookRenderErrorArgs, SharedPluginDriver,
 };
 use rolldown_utils::dashmap::FxDashSet;
-use std::{path::Path, sync::Arc};
+use rolldown_utils::rustc_hash::FxHashSetExt as _;
+use rustc_hash::FxHashSet;
+use std::{
+  path::{Path, PathBuf},
+  sync::Arc,
+};
 use sugar_path::SugarPath;
 
 #[expect(
@@ -41,6 +46,7 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) bundle_span: tracing::Span,
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
   pub(crate) close_hooks_completed: bool,
+  pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
 }
 
 impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
@@ -54,6 +60,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       let scan_stage_output = self.scan_modules(ScanMode::Full).await?;
 
       let ret = self.bundle_write(scan_stage_output).await;
+      self.wait_for_persistent_cache_flush().await;
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
@@ -72,6 +79,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       let scan_stage_output = self.scan_modules(ScanMode::Full).await?;
 
       let ret = self.bundle_generate(scan_stage_output).await;
+      self.wait_for_persistent_cache_flush().await;
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
@@ -83,8 +91,9 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
   /// This method intentionally get the ownership of `self` to show that the method cannot be called multiple times.
   pub async fn scan(mut self) -> BuildResult<()> {
-    self.scan_modules(ScanMode::Full).await?;
-
+    let result = self.scan_modules(ScanMode::Full).await;
+    self.wait_for_persistent_cache_flush().await;
+    result?;
     Ok(())
   }
 
@@ -104,6 +113,14 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         batched.extend(diagnostics);
         Err(batched)
       }
+    }
+  }
+
+  /// The cache data of a build is written in the background while the build links and
+  /// generates. A one-time build waits for it, so that the process does not exit first.
+  pub async fn wait_for_persistent_cache_flush(&self) {
+    if let Some(persistent_cache) = &self.persistent_cache {
+      persistent_cache.wait_for_flush(&self.options).await;
     }
   }
 
@@ -160,6 +177,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       Arc::clone(&self.plugin_driver),
       self.fs.clone(),
       Arc::clone(&self.resolver),
+      self.persistent_cache.clone(),
     )
     .scan(scan_mode, &mut self.cache, scan_warnings_mode)
     .await
@@ -343,9 +361,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       format!("Could not create directory for output chunks: {}", dist_dir.display())
     })?;
 
+    // Validate every filename before writing anything, so an invalid name does not leave a
+    // partially written output directory behind.
     for chunk in &output.assets {
-      let filename = chunk.filename();
-      if filename.contains('\0') {
+      if chunk.filename().contains('\0') {
         let pattern_name = match chunk {
           rolldown_common::Output::Chunk(c) => {
             if c.is_entry {
@@ -363,18 +382,56 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .into(),
         );
       }
-      let dest = dist_dir.join(filename);
-      if let Some(p) = dest.parent() {
-        if !self.fs.exists(p) {
-          self.fs.create_dir_all(p).with_context(|| {
-            format!("Could not create directory for output chunks: {}", p.display())
-          })?;
-        }
-      }
+    }
+
+    let destinations = output
+      .assets
+      .iter()
+      .map(|chunk| (chunk, dist_dir.join(chunk.filename())))
+      .collect::<Vec<_>>();
+
+    // Create each distinct parent directory once, instead of probing it for every file.
+    let mut parents = destinations
+      .iter()
+      .filter_map(|(_, dest)| dest.parent())
+      .filter(|parent| *parent != dist_dir.as_path())
+      .collect::<Vec<_>>();
+    parents.sort_unstable();
+    parents.dedup();
+    for parent in parents {
+      self.fs.create_dir_all(parent).with_context(|| {
+        format!("Could not create directory for output chunks: {}", parent.display())
+      })?;
+    }
+
+    let write = |(chunk, dest): &(&Output, PathBuf)| {
       self
         .fs
-        .write(&dest, chunk.content_as_bytes())
-        .with_context(|| format!("Failed to write file in {}", dest.display()))?;
+        .write(dest, chunk.content_as_bytes())
+        .with_context(|| format!("Failed to write file in {}", dest.display()))
+    };
+    let mut seen = FxHashSet::with_capacity(destinations.len());
+    // `foo.js` and `Foo.js` are one file on case-insensitive file systems, and `a/../foo.js` is
+    // `foo.js` on any file system.
+    if cfg!(not(target_family = "wasm"))
+      && destinations
+        .iter()
+        .all(|(_, dest)| seen.insert(dest.normalize().to_string_lossy().to_lowercase()))
+    {
+      // Large builds emit tens of thousands of files; writing them one at a time leaves the
+      // output stage bound by per-file syscall latency. Distinct paths are independent, so write
+      // them in parallel and report the first failure in output order to keep errors stable.
+      std::thread::scope(|scope| {
+        let odd =
+          scope.spawn(|| destinations.iter().skip(1).step_by(2).map(write).collect::<Vec<_>>());
+        let even = destinations.iter().step_by(2).map(write).collect::<Vec<_>>();
+        itertools::interleave(even, odd.join().expect("output writer thread panicked"))
+          .collect::<anyhow::Result<()>>()
+      })?;
+    } else {
+      // Write in order, so the last output that names a file wins.
+      // WebAssembly always takes this path.
+      destinations.iter().try_for_each(write)?;
     }
 
     self

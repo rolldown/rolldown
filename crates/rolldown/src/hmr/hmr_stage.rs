@@ -34,6 +34,7 @@ use crate::{
   SharedOptions, SharedResolver,
   hmr::hmr_ast_finalizer::HmrAstFinalizer,
   module_loader::ModuleLoader,
+  persistent_cache::{ScanCacheSession, SharedPersistentScanCache},
   type_alias::IndexEcmaAst,
   types::scan_stage_cache::ScanStageCache,
   utils::{
@@ -50,6 +51,7 @@ pub struct HmrStageInput<'a, Fs: FileSystem + Clone + 'static> {
   pub cache: &'a mut ScanStageCache,
   pub lost_hmr_update: &'a mut bool,
   pub next_hmr_patch_id: Arc<AtomicU32>,
+  pub persistent_cache: Option<SharedPersistentScanCache>,
 }
 
 impl<Fs: FileSystem + Clone + 'static> HmrStageInput<'_, Fs> {
@@ -64,6 +66,24 @@ impl<Fs: FileSystem + Clone + 'static> HmrStageInput<'_, Fs> {
 
 pub struct HmrStage<'a, Fs: FileSystem + Clone + 'static> {
   pub(crate) input: HmrStageInput<'a, Fs>,
+}
+
+impl<Fs: FileSystem + Clone + 'static> HmrStage<'_, Fs> {
+  async fn start_persistent_cache_scan(&self, read: bool) -> Option<Arc<ScanCacheSession>> {
+    let persistent_cache = self.persistent_cache.as_ref()?;
+    Some(persistent_cache.start_scan(&self.fs, read, &self.options).await)
+  }
+}
+
+/// The update does not wait for the write. The next scan or `Bundler::close` waits for it and
+/// reports a failure.
+async fn finish_persistent_cache_scan<Fs: FileSystem + Clone + 'static>(
+  cache_session: Option<&ScanCacheSession>,
+  fs: &Fs,
+) {
+  if let Some(cache_session) = cache_session {
+    cache_session.finish(fs).await;
+  }
 }
 
 impl<'a, Fs: FileSystem + Clone + 'static> Deref for HmrStage<'a, Fs> {
@@ -113,6 +133,25 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       clients = %clients.iter().map(|client| client.client_id).join(", "),
       "[HmrStage] starts computing HMR updates"
     );
+    // A full build that fails after its scan took the graph out of the cache and before
+    // `bundle_up`, or whose output warnings `on_log` turns into an error, empties the cache.
+    // `transform_dependencies` is not emptied: it can map the changed file to modules of the
+    // failed build's graph, and `module_table()` would panic. With no graph to patch, reload the
+    // clients. The next build is a full one, because there is no snapshot. The dev engine
+    // upgrades such a task to a full build before it gets here (`BundlingTask::run_inner`); this
+    // check is for direct callers.
+    // See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
+    if !self.cache.has_snapshot() {
+      return Ok(
+        clients
+          .iter()
+          .map(|client| ClientHmrUpdate {
+            client_id: client.client_id.to_string(),
+            update: HmrUpdate::FullReload { reason: "the last full build failed".to_owned() },
+          })
+          .collect(),
+      );
+    }
     // An earlier lost update stays lost: this one does not carry its edit.
     let lost_before = *self.lost_hmr_update;
 
@@ -323,6 +362,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let fetch_mode = ScanMode::Partial(modules_to_be_refetched);
 
+      // HMR is an incremental build: it does not read saved results, it only saves new ones.
+      let cache_session = self.start_persistent_cache_scan(false).await;
+      let fs = self.fs.clone();
       let mut module_loader = ModuleLoader::new(
         self.fs.clone(),
         Arc::clone(&self.options),
@@ -331,10 +373,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         self.cache,
         fetch_mode.is_full(),
         None,
+        cache_session.clone(),
       )?;
       module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
-      let module_loader_output = match module_loader.fetch_modules(fetch_mode).await {
+      let fetch_result = module_loader.fetch_modules(fetch_mode).await;
+      finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
+      let module_loader_output = match fetch_result {
         Ok(output) => {
           *scan_warnings_outcome =
             crate::HmrScanWarningsOutcome::Emitted(module_loader.take_emitted_scan_warnings());
@@ -728,6 +773,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     if needs_scan {
       let fetch_mode = ScanMode::Partial(vec![resolved_id]);
 
+      // The modules of a lazy entry are not in memory yet, so they read saved results like a
+      // full scan does.
+      let cache_session = self.start_persistent_cache_scan(true).await;
+      let fs = self.fs.clone();
       let mut module_loader = ModuleLoader::new(
         self.fs.clone(),
         Arc::clone(&self.options),
@@ -736,11 +785,14 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         self.cache,
         fetch_mode.is_full(),
         None,
+        cache_session.clone(),
       )?;
       module_loader.set_retry_pending_rescans(false);
       module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
-      let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
+      let fetch_result = module_loader.fetch_modules(fetch_mode).await;
+      finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
+      let module_loader_output = fetch_result?;
       drop(module_loader);
 
       *merged = true;

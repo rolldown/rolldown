@@ -208,9 +208,13 @@ mod imp {
   }
 
   fn reclaim(reclaimer: &Reclaimer) -> bool {
-    // Blocking threads are skipped. They hold only a few MB after a build and exit when idle.
+    // Tokio blocking threads exit when idle. The native file readers persist between builds.
     let workers_reached = reclaim_tokio_workers(&reclaimer.tokio, THREAD_DEADLINE);
     rayon::broadcast(|_| release_thread_pages());
+    let readers_reached = rolldown_utils::futures::visit_io_workers(
+      release_thread_pages,
+      Instant::now() + THREAD_DEADLINE,
+    );
     purge_arenas();
     // mimalloc skips a purge while another thread purges. Each JS thread purges its own pages, so it
     // is called only after this purge ends.
@@ -218,7 +222,7 @@ mod imp {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .retain(|callback| callback.call((), ThreadsafeFunctionCallMode::NonBlocking) == Status::Ok);
-    workers_reached
+    workers_reached && readers_reached
   }
 
   fn purge_arenas() {

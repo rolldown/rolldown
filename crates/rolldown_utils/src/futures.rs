@@ -101,10 +101,11 @@ mod io_pool {
   use std::{
     num::NonZeroUsize,
     sync::{
-      LazyLock, OnceLock,
-      atomic::{AtomicUsize, Ordering},
+      Arc, LazyLock, OnceLock,
+      atomic::{AtomicBool, AtomicUsize, Ordering},
       mpsc,
     },
+    time::Instant,
   };
 
   const MACOS_DEFAULT_IO_SHARDS: usize = 4;
@@ -112,7 +113,21 @@ mod io_pool {
   const MAX_SCALED_IO_SHARDS: usize = 32;
 
   type ReadJob = Box<dyn FnOnce() + Send>;
-  type WorkerSlot = OnceLock<Option<mpsc::Sender<ReadJob>>>;
+  type WorkerSlot = OnceLock<Option<Worker>>;
+
+  struct Worker {
+    sender: mpsc::Sender<ReadJob>,
+    visit_pending: Arc<AtomicBool>,
+  }
+
+  // The queue can drop a visit without running it when its reader exits.
+  struct PendingVisit(Arc<AtomicBool>);
+
+  impl Drop for PendingVisit {
+    fn drop(&mut self) {
+      self.0.store(false, Ordering::Release);
+    }
+  }
 
   pub(super) fn resolve_io_shards(
     env_override: Option<&str>,
@@ -157,9 +172,10 @@ mod io_pool {
             }
           })
           .ok()
-          .map(|_| tx)
+          .map(|_| Worker { sender: tx, visit_pending: Arc::default() })
       })
       .as_ref()
+      .map(|worker| &worker.sender)
   }
 
   pub(super) fn submit(read: ReadJob) {
@@ -174,9 +190,112 @@ mod io_pool {
     }
   }
 
+  /// Run on each existing reader and wait for completion until a shared deadline.
+  /// Returns false if a reader missed this round. A blocked reader keeps at most one queued visit.
+  /// See internal-docs/memory-reclaim/implementation.md.
+  pub fn visit_io_workers(visit: fn(), deadline: Instant) -> bool {
+    LazyLock::get(&WORKERS).is_none_or(|slots| visit_workers(slots, visit, deadline))
+  }
+
+  fn visit_workers(slots: &[WorkerSlot], visit: fn(), deadline: Instant) -> bool {
+    // Reserve one acknowledgment per slot on the caller before readers release their pages.
+    let (done, completed) = mpsc::sync_channel(slots.len().max(1));
+    let mut sent = 0;
+    let mut all_reached = true;
+    for worker in slots.iter().filter_map(|slot| slot.get()?.as_ref()) {
+      if worker.visit_pending.swap(true, Ordering::AcqRel) {
+        all_reached = false;
+        continue;
+      }
+      let pending = PendingVisit(Arc::clone(&worker.visit_pending));
+      let done = done.clone();
+      let job = Box::new(move || {
+        if Instant::now() >= deadline {
+          return;
+        }
+        visit();
+        drop(pending);
+        let _ = done.send(());
+      });
+      if worker.sender.send(job).is_ok() {
+        sent += 1;
+      }
+    }
+    drop(done);
+    for _ in 0..sent {
+      if completed.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
+        return false;
+      }
+    }
+    all_reached
+  }
+
   #[cfg(test)]
   mod tests {
-    use super::resolve_io_shards;
+    use std::{
+      sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+      },
+      thread,
+      time::{Duration, Instant},
+    };
+
+    use super::{Worker, WorkerSlot, resolve_io_shards, visit_workers};
+
+    fn reader() -> (WorkerSlot, mpsc::Receiver<super::ReadJob>) {
+      let (sender, jobs) = mpsc::channel();
+      (WorkerSlot::from(Some(Worker { sender, visit_pending: Arc::default() })), jobs)
+    }
+
+    #[test]
+    fn visits_each_started_reader_without_starting_another() {
+      static VISITS: AtomicUsize = AtomicUsize::new(0);
+      VISITS.store(0, Ordering::Relaxed);
+      let (first, first_jobs) = reader();
+      let (second, second_jobs) = reader();
+      let (stopped, stopped_jobs) = reader();
+      drop(stopped_jobs);
+      let workers = [first, second, WorkerSlot::new(), WorkerSlot::from(None), stopped];
+      thread::scope(|scope| {
+        for jobs in [first_jobs, second_jobs] {
+          scope.spawn(move || jobs.recv_timeout(Duration::from_secs(5)).unwrap()());
+        }
+        let visit = || {
+          VISITS.fetch_add(1, Ordering::Relaxed);
+        };
+        assert!(visit_workers(&workers, visit, Instant::now() + Duration::from_secs(5)));
+        assert_eq!(VISITS.load(Ordering::Relaxed), 2);
+        assert!(workers[2].get().is_none());
+      });
+    }
+
+    #[test]
+    fn a_blocked_reader_skips_expired_visits_and_accepts_a_retry() {
+      let (worker, jobs) = reader();
+      let workers = [worker];
+      let expired_visit = || panic!("ran a visit after its deadline");
+      assert!(!visit_workers(&workers, expired_visit, Instant::now() + Duration::from_millis(10)));
+      assert!(!visit_workers(&workers, expired_visit, Instant::now() + Duration::from_secs(5)));
+      jobs.try_recv().unwrap()();
+      assert!(matches!(jobs.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+      thread::scope(|scope| {
+        scope.spawn(move || jobs.recv_timeout(Duration::from_secs(5)).unwrap()());
+        assert!(visit_workers(&workers, || {}, Instant::now() + Duration::from_secs(5)));
+      });
+    }
+
+    #[test]
+    fn a_reader_exiting_with_a_queued_visit_does_not_block_later_rounds() {
+      let (worker, jobs) = reader();
+      let workers = [worker];
+      let visit = || panic!("the stopped reader cannot run its queued visit");
+      assert!(!visit_workers(&workers, visit, Instant::now() + Duration::from_millis(10)));
+      drop(jobs);
+      assert!(visit_workers(&workers, visit, Instant::now() + Duration::from_secs(5)));
+    }
 
     #[test]
     fn macos_defaults_to_four_shards() {
@@ -202,6 +321,9 @@ mod io_pool {
     }
   }
 }
+
+#[cfg(not(target_family = "wasm"))]
+pub use io_pool::visit_io_workers;
 
 /// Read on the platform-sized native I/O pool and resume the waiting module task on completion.
 /// See internal-docs/fs-and-io-scaling/implementation.md.

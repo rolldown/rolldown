@@ -1219,9 +1219,8 @@ impl GenerateStage<'_> {
     let symbols = &self.link_output.symbol_db;
 
     // Identify any module whose symbols are declared by a synthetic statement in another chunk.
-    // For all other normal modules hosted in `chunk_id`, any reference to a symbol owned by a
-    // module in `chunk_id` is guaranteed intra-chunk (`importee_chunk_idx == chunk_id`) and can
-    // be skipped before probing `depended_symbols` (in release builds).
+    // Other same-chunk references can skip the dependency set. Debug builds check the skipped
+    // symbols against the actual declaration sites once all chunks have been processed.
     let mut cross_chunk_synthetic_owners = FxHashSet::default();
     for chunk_id in chunk_graph.chunk_table.indices() {
       for synthetic in order_state.synthetic_statements_for_chunk(chunk_id) {
@@ -1236,17 +1235,11 @@ impl GenerateStage<'_> {
     let has_cross_chunk_synthetics = !cross_chunk_synthetic_owners.is_empty();
 
     let can_skip_same_chunk = |chunk_id: ChunkIdx, sym: SymbolRef| -> bool {
-      #[cfg(debug_assertions)]
-      {
-        let _ = (chunk_id, sym, has_cross_chunk_synthetics);
-        false
-      }
-      #[cfg(not(debug_assertions))]
-      {
-        chunk_graph.module_to_chunk[sym.owner] == Some(chunk_id)
-          && (!has_cross_chunk_synthetics || !cross_chunk_synthetic_owners.contains(&sym.owner))
-      }
+      chunk_graph.module_to_chunk[sym.owner] == Some(chunk_id)
+        && (!has_cross_chunk_synthetics || !cross_chunk_synthetic_owners.contains(&sym.owner))
     };
+    #[cfg(debug_assertions)]
+    let skipped_by_slice = std::sync::Mutex::new(Vec::new());
 
     let process_module_slice =
       |chunk_id: ChunkIdx,
@@ -1257,6 +1250,8 @@ impl GenerateStage<'_> {
        dynamic_imports_from_external_modules: &mut FxIndexSet<ModuleIdx>,
        local_declared_sets: &mut Vec<(ModuleIdx, SmallSymbolBitSet)>,
        cross_owner_declared: &mut Vec<(SymbolRef, ChunkIdx)>| {
+        #[cfg(debug_assertions)]
+        let mut skipped = FxHashSet::default();
         for &module_id in modules_slice {
           let Module::Normal(module) = &self.link_output.module_table[module_id] else {
             continue;
@@ -1343,16 +1338,18 @@ impl GenerateStage<'_> {
                     )
                     .map(|sym_ref| symbols.canonical_ref_resolving_namespace(sym_ref)),
                 };
-                if let Some(sym) = resolved
-                  && !can_skip_same_chunk(chunk_id, sym)
-                {
-                  self.add_depended_symbol_with_wrapped_esm_init(
-                    chunk_graph,
-                    order_state,
-                    depended_symbols,
-                    sym,
-                  );
+                let Some(sym) = resolved else { return };
+                if can_skip_same_chunk(chunk_id, sym) {
+                  #[cfg(debug_assertions)]
+                  skipped.insert(sym);
+                  return;
                 }
+                self.add_depended_symbol_with_wrapped_esm_init(
+                  chunk_graph,
+                  order_state,
+                  depended_symbols,
+                  sym,
+                );
               });
             },
           );
@@ -1370,6 +1367,8 @@ impl GenerateStage<'_> {
             module.idx,
           );
         }
+        #[cfg(debug_assertions)]
+        skipped_by_slice.lock().unwrap().push((chunk_id, skipped));
       };
 
     let chunks_iter = multizip((
@@ -1539,7 +1538,32 @@ impl GenerateStage<'_> {
         },
       )
       .collect();
-    self.build_symbol_chunk_table(chunk_graph, chunk_symbols)
+    let table = self.build_symbol_chunk_table(chunk_graph, chunk_symbols);
+    #[cfg(debug_assertions)]
+    for (chunk_id, skipped) in skipped_by_slice.into_inner().unwrap() {
+      let mut dependencies = FxIndexSet::default();
+      for sym in skipped {
+        debug_assert!(
+          table.chunk_of(sym, symbols).is_none_or(|owner| owner == chunk_id),
+          "skipped {sym:?} in {chunk_id:?} but its declaration is in another chunk",
+        );
+        self.add_depended_symbol_with_wrapped_esm_init(
+          chunk_graph,
+          order_state,
+          &mut dependencies,
+          sym,
+        );
+      }
+      // A wrapper or carrier in another chunk still needs an import. Another dependency may
+      // already have registered it for this chunk.
+      for dep in dependencies.difference(&index_chunk_depended_symbols[chunk_id]) {
+        debug_assert!(
+          table.chunk_of(*dep, symbols).is_none_or(|owner| owner == chunk_id),
+          "same-chunk skip lost dependency {dep:?} in {chunk_id:?}",
+        );
+      }
+    }
+    table
   }
 
   /// Record which chunk owns each declared symbol, so [`Self::compute_chunk_imports`] can resolve a

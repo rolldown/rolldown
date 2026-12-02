@@ -465,28 +465,15 @@ pub fn render_chunk_exports(
             .symbol_db
             .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
-          // The CommonJS lexer recognizes this re-export pattern with function syntax.
-          let (for_each, getter_start, getter_end) = if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
-            (").forEach(function (k) {\n", "function () { return ", "; }\n")
-          } else {
-            (").forEach((k) => {\n", "() => ", ",\n")
-          };
           let import_stmt = if ctx.options.external_live_bindings {
-            concat_string!(
-              "Object.keys(",binding_ref_name, for_each,
-              "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
-              "    enumerable: true,\n",
-              "    get: ",getter_start,binding_ref_name,"[k]",getter_end,
-              "  });\n",
-              "});\n"
-            )
+            render_re_export_getters(&binding_ref_name, options.format)
           } else {
             // Assigning `exports['__proto__']` would replace the prototype instead of adding an export.
             concat_string!(
               "Object.prototype.hasOwnProperty.call(",binding_ref_name, ", '__proto__') &&\n",
               "  !Object.prototype.hasOwnProperty.call(exports, '__proto__') &&\n",
               "  Object.defineProperty(exports, '__proto__', { enumerable: true, value: ",binding_ref_name,"['__proto__'] });\n",
-              "Object.keys(",binding_ref_name, for_each,
+              "Object.keys(",binding_ref_name, re_export_for_each(options.format),
               "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) exports[k] = ",binding_ref_name,"[k];\n",
               "});\n"
             )
@@ -503,6 +490,21 @@ pub fn render_chunk_exports(
           }
           s.push_str(&import_stmt);
         });
+
+          // The names of a bundled CommonJS module reached through `export *` are known only at
+          // runtime, so copy them from the namespace object, as for an external module above.
+          if meta.entry_copies_namespace_to_exports {
+            let namespace_name = ctx.finalized_string_pattern_for_symbol_ref(
+              module.namespace_object_ref,
+              ctx.chunk_idx,
+              &chunk.canonical_names,
+            );
+            s.push('\n');
+            s.push_str(&render_re_export_getters(
+              &escape_non_ascii(&namespace_name, ascii_only),
+              options.format,
+            ));
+          }
         }
         ChunkKind::Common => {
           let rendered_items = export_items
@@ -530,6 +532,38 @@ pub fn render_chunk_exports(
       }
       Some(s)
     }
+  }
+}
+
+/// Defines a getter on `exports` for each name of `source` that `exports` does not have yet.
+fn render_re_export_getters(source: &str, format: OutputFormat) -> String {
+  // The CommonJS lexer recognizes this re-export pattern with function syntax.
+  let (getter_start, getter_end) = if matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
+    ("function () { return ", "; }\n")
+  } else {
+    ("() => ", ",\n")
+  };
+  concat_string!(
+    "Object.keys(",
+    source,
+    re_export_for_each(format),
+    "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
+    "    enumerable: true,\n",
+    "    get: ",
+    getter_start,
+    source,
+    "[k]",
+    getter_end,
+    "  });\n",
+    "});\n"
+  )
+}
+
+fn re_export_for_each(format: OutputFormat) -> &'static str {
+  if matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
+    ").forEach(function (k) {\n"
+  } else {
+    ").forEach((k) => {\n"
   }
 }
 

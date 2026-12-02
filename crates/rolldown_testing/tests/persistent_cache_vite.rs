@@ -42,6 +42,7 @@ use rolldown_plugin_vite_resolve::{
 use rolldown_plugin_vite_transform::ViteTransformPlugin;
 use rolldown_utils::{dashmap::FxDashSet, pattern_filter::StringOrRegex};
 use rustc_hash::FxHashMap;
+use sugar_path::SugarPath as _;
 
 /// A project in a temporary directory. The cache lives in `<dir>/.cache`.
 struct Project {
@@ -919,6 +920,8 @@ async fn a_dev_full_scan_that_reuses_a_saved_result_drops_the_old_globs() {
   let project = Project::new(&[("main.js", PLAIN), ("pages/a.js", "export const a = 'a';\n")]);
   let main = project.dir.join("main.js");
   let main_id = main.to_string_lossy().into_owned();
+  // The plugin keys its matchers by slash-normalized id.
+  let main_key = main.to_slash_lossy().into_owned();
   let glob = Arc::new(ViteImportGlobPlugin { root: Some(project.root()), ..Default::default() });
   let mut options = project.options();
   options.experimental.as_mut().unwrap().dev_mode = Some(DevModeOptions::default());
@@ -932,7 +935,7 @@ async fn a_dev_full_scan_that_reuses_a_saved_result_drops_the_old_globs() {
 
   std::fs::write(&main, "console.log(import.meta.glob('./pages/*.js'));\n").unwrap();
   bundler.incremental_generate(ScanMode::Partial(vec![main_id.as_str().into()])).await.unwrap();
-  assert!(glob.glob_matchers.contains_key(main_id.as_str()));
+  assert!(glob.glob_matchers.contains_key(main_key.as_str()));
 
   // A full scan reuses the result of the first build, so `transform` does not run.
   std::fs::write(&main, PLAIN).unwrap();
@@ -942,7 +945,7 @@ async fn a_dev_full_scan_that_reuses_a_saved_result_drops_the_old_globs() {
 
   // Creating a file in `pages/` does not update `main.js`.
   let ctx = PluginContext::new_napi_context();
-  let added = project.dir.join("pages/b.js").to_string_lossy().into_owned();
+  let added = project.dir.join("pages/b.js").to_slash_lossy().into_owned();
   let update = glob
     .hot_update(
       &ctx,

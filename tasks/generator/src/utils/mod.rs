@@ -65,6 +65,13 @@ impl<'a> Visit<'a> for ToplevelItemName {
           );
         });
       }
+      Declaration::FunctionDeclaration(function_declaration)
+        if self.scope_stack.last().is_some_and(|flag| flag.is_top()) =>
+      {
+        if let Some(id) = &function_declaration.id {
+          self.toplevel_item_name.push(id.name.to_string());
+        }
+      }
       _ => {}
     }
     walk::walk_declaration(self, it);

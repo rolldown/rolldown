@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+// main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
 		globalThis.loadX = () => import("./x.js");
@@ -28,7 +29,8 @@ export { __share_require as a, __share_export as i, __exportAll as n, __share as
 
 ```js
 import { a as __share_require, i as __share_export, n as __exportAll, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("d-XGHdFQ5-", (exports) => {
+__share("d-XGHdFQ5-", ((exports) => {
+	// d.js
 	var d_exports = /* @__PURE__ */ __exportAll({ d: () => "d" });
 	var d;
 	function init_d() {
@@ -38,12 +40,13 @@ __share("d-XGHdFQ5-", (exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		"n": () => d_exports,
-		"r": () => init_d,
-		"t": () => d
+		n: () => d_exports,
+		r: () => init_d,
+		t: () => d
 	});
-});
+}));
 var share_d = __share_require("d-XGHdFQ5-");
+// x.js
 var x;
 function init_x() {
 	return (init_x = __esmMin((() => {

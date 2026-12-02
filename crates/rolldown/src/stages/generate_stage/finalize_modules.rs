@@ -39,7 +39,7 @@ impl GenerateStage<'_> {
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
     final_esm_init_metadata: &Sealed<FinalEsmInitMetadata>,
-  ) -> BuildResult<(IndexModuleRenderOutput, IndexEcmaAst)> {
+  ) -> BuildResult<(IndexModuleRenderOutput, IndexEcmaAst, IndexVec<ChunkIdx, bool>)> {
     let has_enum_inlining = self.link_output.has_enum_inlining;
     let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
     let bridge_callees: FxHashMap<ChunkIdx, BridgeCallees> =
@@ -68,16 +68,19 @@ impl GenerateStage<'_> {
       .iter_mut()
       .flat_map(|chunk| std::mem::take(&mut chunk.insert_map))
       .collect();
+    let ast_route_allowed =
+      chunk_ast_dce::ast_route_allowed(self.options, self.plugin_driver, &self.inline_state);
     let mut retained_chunks: IndexVec<ChunkIdx, bool> = chunk_graph
       .chunk_table
       .iter_enumerated()
       .map(|(chunk_idx, _)| {
-        chunk_ast_dce::may_retain_chunk_asts(
-          self.options,
-          chunk_graph,
-          &self.inline_state,
-          chunk_idx,
-        )
+        ast_route_allowed
+          && chunk_ast_dce::may_retain_chunk_asts(
+            chunk_graph,
+            &self.inline_state,
+            &self.link_output.module_table,
+            chunk_idx,
+          )
       })
       .collect();
     // Strict order lowering can leave assigned modules in removed chunks.
@@ -150,8 +153,11 @@ impl GenerateStage<'_> {
             ));
           }
 
-          let printed = if transfer_recipients.contains_key(&idx) || retained_chunks[chunk_idx] {
+          let printed = if transfer_recipients.contains_key(&idx) {
             *ast_slot = Some(ast);
+            None
+          } else if retained_chunks[chunk_idx] {
+            *ast_slot = Some(chunk_ast_dce::compact(ast));
             None
           } else {
             let body_start = rendered_concatenated_wrapped_module_parts.body_start;
@@ -237,7 +243,7 @@ impl GenerateStage<'_> {
       printed_modules[idx] = Some(printed);
     }
 
-    Ok((printed_modules, ast_table))
+    Ok((printed_modules, ast_table, retained_chunks))
   }
 
   /// Prints the finalized modules whose AST `finalize_modules` kept for later: transfer

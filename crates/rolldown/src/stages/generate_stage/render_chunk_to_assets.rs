@@ -54,6 +54,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     printed_modules: IndexModuleRenderOutput,
     retained_asts: IndexEcmaAst,
+    retained_chunks: &IndexVec<ChunkIdx, bool>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) -> BuildResult<BundleOutput> {
@@ -88,6 +89,7 @@ impl GenerateStage<'_> {
         chunk_graph,
         printed_modules,
         retained_asts,
+        retained_chunks,
         &mut diagnostics,
         used_symbol_refs,
         order_state,
@@ -235,6 +237,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     printed_modules: IndexModuleRenderOutput,
     retained_asts: IndexEcmaAst,
+    retained_chunks: &IndexVec<ChunkIdx, bool>,
     diagnostics: &mut Diagnostics,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
@@ -249,6 +252,7 @@ impl GenerateStage<'_> {
       chunk_graph,
       printed_modules,
       retained_asts,
+      retained_chunks,
       used_symbol_refs,
       order_state,
       render_export_items_index_vec,
@@ -301,10 +305,9 @@ impl GenerateStage<'_> {
             };
             let mut pending = None;
             let mut wrapped = None;
-            // Glue that only the text renderers build: optimize the rendered text instead.
-            let text_route = chunk_ast_dce.is_none()
-              && minify_enabled
-              && chunk_ast_dce::needs_text_route(&ecma_ctx);
+            // A chunk that the AST route does not take is optimized from its rendered text
+            // after the render hooks, as on main.
+            let text_route = chunk_ast_dce.is_none() && minify_enabled;
             match chunk_ast_dce {
               Some(chunk_ast_dce::PrintedChunk::Optimized(output)) => {
                 ecma_ctx.chunk_ast_dce = Some(output);
@@ -413,6 +416,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     mut printed_modules: IndexModuleRenderOutput,
     mut retained_asts: IndexEcmaAst,
+    retained_chunks: &IndexVec<ChunkIdx, bool>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
     render_export_items_index_vec: &IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>,
@@ -423,6 +427,7 @@ impl GenerateStage<'_> {
     let mut owned_chunks = self.take_chunk_asts(
       chunk_graph,
       &mut retained_asts,
+      retained_chunks,
       used_symbol_refs,
       order_state,
       render_export_items_index_vec,
@@ -534,6 +539,7 @@ impl GenerateStage<'_> {
     &self,
     chunk_graph: &ChunkGraph,
     ast_table: &mut IndexEcmaAst,
+    retained_chunks: &IndexVec<ChunkIdx, bool>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
     render_export_items_index_vec: &IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>,
@@ -574,7 +580,8 @@ impl GenerateStage<'_> {
         );
         continue;
       }
-      if chunk_ast_dce::chunk_eligible(&make_ctx(chunk_idx)) {
+      // `finalize_modules` retained the ASTs of exactly these chunks.
+      if retained_chunks[chunk_idx] && chunk_ast_dce::chunk_eligible(&make_ctx(chunk_idx)) {
         let carried_len = inline_renders.get(&chunk_idx).map_or(0, |carried| {
           carried
             .iter()

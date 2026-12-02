@@ -71,11 +71,13 @@ impl FinalTextSource {
 }
 
 /// Retain finalized inline copies for the direct AST input path.
+/// Builds with inline common chunks take the text route (`ast_route_allowed`), so carried copies
+/// are never retained.
 pub(super) fn retain_inline_asts(
-  options: &NormalizedBundlerOptions,
-  plugin_driver: &SharedPluginDriver,
+  _options: &NormalizedBundlerOptions,
+  _plugin_driver: &SharedPluginDriver,
 ) -> bool {
-  !complete_program(options, plugin_driver) && !matches!(options.minify, MinifyOptions::Disabled)
+  false
 }
 
 pub fn complete_program(
@@ -254,19 +256,37 @@ pub fn text_route_after_finalize(
     || chunk.node_require_import().is_some()
 }
 
+/// Whether the build lets any chunk take the AST route. Only where it measured no slower and no
+/// larger than main's text route: ESM or CJS output outside dev mode and inline common chunks,
+/// minification on, and no `renderChunk` hook or addon that needs the unminified render. With a
+/// hook, retaining ASTs across it cost time and memory; IIFE/UMD wrappers, dev graphs and inline
+/// carriers held more memory. Every other build takes main's text route: modules are printed at
+/// finalization and each chunk is optimized from its rendered text after the hooks.
+/// See internal-docs/chunk-ast-minify/implementation.md ("Routing").
+pub fn ast_route_allowed(
+  options: &NormalizedBundlerOptions,
+  plugin_driver: &SharedPluginDriver,
+  inline_state: &InlineCommonChunksState,
+) -> bool {
+  !matches!(options.minify, MinifyOptions::Disabled)
+    && matches!(options.format, OutputFormat::Esm | OutputFormat::Cjs)
+    && !options.is_dev_mode_enabled()
+    && !inline_state.has_records()
+    && !complete_program(options, plugin_driver)
+    && user_render_chunk_plugins(plugin_driver) == 0
+}
+
 /// Whether `finalize_modules` keeps a chunk's finalized module ASTs for the chunk AST
 /// minifier instead of printing them, as far as it is known before finalization. A chunk that
-/// `text_route_after_finalize` then rejects is printed once its modules are finalized. The
-/// complete decision is `chunk_eligible`, checked again when the ASTs are taken.
+/// `text_route_after_finalize` then rejects is printed once its modules are finalized.
 /// See internal-docs/chunk-ast-minify/implementation.md ("Module printing").
 pub fn may_retain_chunk_asts(
-  options: &NormalizedBundlerOptions,
   chunk_graph: &ChunkGraph,
   inline_state: &InlineCommonChunksState,
+  module_table: &rolldown_common::ModuleTable,
   chunk_idx: ChunkIdx,
 ) -> bool {
-  if matches!(options.minify, MinifyOptions::Disabled)
-    || chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+  if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
     || inline_state.is_record(chunk_idx)
   {
     return false;
@@ -274,7 +294,39 @@ pub fn may_retain_chunk_asts(
   let chunk = &chunk_graph.chunk_table[chunk_idx];
   let filename =
     chunk.preliminary_filename.as_deref().map(arcstr::ArcStr::as_str).unwrap_or_default();
-  !is_declaration_file(filename) && !text_route_before_finalize(chunk_graph, chunk_idx)
+  if is_declaration_file(filename) || text_route_before_finalize(chunk_graph, chunk_idx) {
+    return false;
+  }
+  // A builtin asset/copy hook rewrites placeholders in the rendered text.
+  !chunk
+    .modules
+    .iter()
+    .filter_map(|idx| module_table[*idx].as_normal())
+    .any(|module| has_emitted_file_placeholder(&module.source))
+}
+
+/// Copies a finalized module AST that the chunk AST minifier retains into a fresh arena and frees
+/// the original, unless the original is already dense. A finalized module's arena holds about
+/// twice what the program reaches: bump-chunk growth slack, and nodes that tree shaking and the
+/// transforms dropped. Main frees each arena once the module is printed; keeping it would make
+/// every retained chunk hold that surplus until it is optimized. A dense arena is kept as is: its
+/// slack absorbs the vectors the optimizer grows in place, which in an exactly sized copy would
+/// add a chunk as large as the whole arena. A copy that is still sparse (dead nodes count toward
+/// `used_bytes`) is copied once more into its used size plus 1/16 for that growth.
+/// See internal-docs/chunk-ast-minify/implementation.md ("Memory").
+pub fn compact(ast: rolldown_ecmascript::EcmaAst) -> rolldown_ecmascript::EcmaAst {
+  let dense = |allocator: &Allocator| allocator.used_bytes() * 8 >= allocator.capacity() * 7;
+  if dense(&ast.program.borrow_owner().allocator) {
+    return ast;
+  }
+  let first = ast.clone_with_another_arena();
+  drop(ast);
+  let allocator = &first.program.borrow_owner().allocator;
+  if dense(allocator) {
+    return first;
+  }
+  let used = allocator.used_bytes();
+  first.clone_with_arena(Allocator::with_capacity(used + used / 16))
 }
 
 fn is_declaration_file(filename: &str) -> bool {

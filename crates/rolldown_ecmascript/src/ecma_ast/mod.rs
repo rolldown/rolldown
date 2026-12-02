@@ -55,16 +55,19 @@ impl EcmaAst {
   /// use another `Allocator` to avoid memory leak because.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
-    let program = ProgramCell::new(
-      ProgramCellOwner {
-        source: self.source().clone(),
-        allocator: Allocator::with_capacity(self.program.borrow_owner().allocator.used_bytes()),
-      },
-      |owner| {
+    self.clone_with_arena(Allocator::with_capacity(
+      self.program.borrow_owner().allocator.used_bytes(),
+    ))
+  }
+
+  /// Clone the `Program`, keeping its semantic IDs, into `allocator`.
+  #[must_use]
+  pub fn clone_with_arena(&self, allocator: Allocator) -> EcmaAst {
+    let program =
+      ProgramCell::new(ProgramCellOwner { source: self.source().clone(), allocator }, |owner| {
         let program = self.program().clone_in_with_semantic_ids(&owner.allocator);
         ProgramCellDependent { program }
-      },
-    );
+      });
     EcmaAst { program, source_type: self.source_type }
   }
 }

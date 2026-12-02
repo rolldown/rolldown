@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 (function() {
+	// main.js
 	console.log("hello");
 })();
 
@@ -22,6 +23,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 (function(global, factory) {
 	typeof exports === "object" && typeof module !== "undefined" ? factory() : typeof define === "function" && define.amd ? define([], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory());
 })(this, function() {
+	// main.js
 	console.log("hello");
 });
 

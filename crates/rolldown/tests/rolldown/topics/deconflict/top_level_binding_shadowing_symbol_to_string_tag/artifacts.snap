@@ -23,11 +23,12 @@ exports.s = s;
 ### main.js
 
 ```js
-var lib = function(exports) {
+var lib = (function(exports) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+	// main.js
 	const Symbol$1 = () => "local";
 	exports.s = Symbol$1();
 	return exports;
-}({});
+})({});
 
 ```

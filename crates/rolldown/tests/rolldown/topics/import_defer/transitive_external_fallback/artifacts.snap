@@ -55,13 +55,15 @@ export { read };
 ### main.js
 
 ```js
-var lib = function(exports, ext_lazy, node_path) {
+var lib = (function(exports, ext_lazy, node_path) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+	// d.js
 	const x = [ext_lazy.value, node_path.join];
+	// main.js
 	const read = () => x;
 	exports.read = read;
 	return exports;
-}({}, ExtLazy, NodePath);
+})({}, ExtLazy, NodePath);
 
 ```
 
@@ -97,7 +99,9 @@ var lib = function(exports, ext_lazy, node_path) {
 	], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.lib = {}, global.ExtInner, global.ExtLazy, global.NodePath, global.ExtEager));
 })(this, function(exports, ext_inner, ext_lazy, node_path, ext_eager) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+	// d.js
 	const x = [ext_lazy.value, node_path.join];
+	// main.js
 	const read = () => x;
 	exports.read = read;
 });

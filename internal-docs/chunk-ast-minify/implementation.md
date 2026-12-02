@@ -4,6 +4,17 @@
 
 The chunk AST pipeline is the sole minification path for supported JavaScript chunks. It assembles finalized module ASTs into one chunk program, compresses/mangles it, then prints module segments against a shared virtual source space. Flat chunks avoid printing and reparsing the joined chunk; retained complete programs cover wrappers, inline carriers, dev output and unchanged hook results. Only actual text returned by `renderChunk` or produced by arbitrary executable addons is reparsed into the same optimizer.
 
+## Routing
+
+The AST route is taken only where it measured no slower and no larger than main's text route (`ast_route_allowed`, `may_retain_chunk_asts` in `chunk_ast_dce/mod.rs`): minification on, ESM or CJS output, no dev mode, no inline common chunks, no arbitrary addons, and no `renderChunk` hook that needs the unminified render (a plugin that accepts optimized code, such as the builtin asset/copy plugins, does not count). Chunks of such a build are retained unless they are post-optimization or declaration chunks, hold emitted-file placeholders, or need text-route glue. Every other chunk takes main's path: `finalize_modules` prints it, and `ChunkMinifier` optimizes its rendered text after the hooks (`optimize_final_text`, the same parse/minify/print/collapse as main). Vite builds always have such hooks, so they run main's pipeline exactly.
+
+The rule is decided before finalization, so that every module of a text-route chunk is printed and freed right after its finalizer, as on main (#12027). A filtered hook's verdict needs the finalized ASTs, so filtered hooks also send a build to the text route. Measurements behind the rule (main vs routed PoC with an A/A copy of main; 4 vCPU VM, 2026-12-02):
+
+- With a hook, retaining ASTs across it was slower (16-chunk no-op hook +9 to +22% wall) and larger (peak live heap +65 to +78%). Without hooks, ESM chunks from about 10 KB to 4 MB were neutral or faster and, after compaction, neutral or smaller; no size threshold was needed.
+- IIFE/UMD wrappers held more live heap (three.js ×10 +3%, antd dce +8%), dev graphs +13 to +15% and inline carriers +49 to +76%, so they take the text route.
+
+The AST code for wrapped formats, dev graphs, inline carriers and hook-deferred assembly stays in place but is not reached by any build.
+
 ## Source maps
 
 `crates/rolldown/src/stages/generate_stage/chunk_ast_dce/global.rs` rebases module spans into the shared source text. After printing, `remap` assigns each token to its original producer. A virtual owner can contain code moved from a real module, so its map must still be generated.
@@ -70,6 +81,7 @@ This retains parallel chunk preparation, span rebasing and module printing witho
 Main thus holds one module's arena per worker during finalization; its peak live heap comes from the printed modules and everything allocated after them. The AST route keeps the arenas of retained chunks until each chunk is optimized and printed, and whatever it allocates while they are alive adds to that peak. Hence:
 
 - Without render hooks, each eligible chunk is prepared, printed and released in one job of `create_chunk_to_codegen_ret_map` (`PreparedChunk::into_printed`). Only the chunks in flight hold optimizer scratch, and the printed output keeps a `global` flag rather than the shared source space. Preparing every chunk before printing any held all of it at once: +26% to +41% on the 16-chunk benchmark.
+- `finalize_modules` copies each retained module into a compact arena right after its finalizer and frees the original (`chunk_ast_dce::compact`), unless the original is already at least 7/8 used. A finalized module's arena holds about twice what the program reaches (bump growth slack, nodes that tree shaking and transforms dropped): 42 MiB of capacity for 16 MiB reachable on rome. A copy sized by the original's `used_bytes` still counts dead nodes, so a sparse copy is copied once more into its used size plus 1/16. The headroom matters: the optimizer grows some donor vectors in place, and in an exactly sized arena that growth allocates a chunk as large as the whole arena (antd full minify: +58 MiB). Peak live heap after compaction vs main: 16-chunk +0.6 to +1.3%, rome +0.5% / −2.6%, antd −15% / −12%, three.js ×10 −21% / −12% (dce / full).
 - `PendingChunk::optimize` drops the owner (donor arenas, scratch arena, shared source) after the module prints and before the join, and the module maps after it; final metadata reads only code.
 - The vendored codegen sizes a module's token estimate by the printed program's span, not the shared chunk source (a 6 MiB reservation per module print once a chunk exceeds 1 MiB).
 

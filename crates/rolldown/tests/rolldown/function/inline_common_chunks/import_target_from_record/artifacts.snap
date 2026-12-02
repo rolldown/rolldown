@@ -7,7 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { a as __share_require, i as __share_export, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("loader-p8k0HGDc", (exports) => {
+__share("loader-p8k0HGDc", ((exports) => {
+	// loader.js
 	function loadM() {
 		return import("./m.js").then((n) => (n = __share_require("m-JUauIEEf"), n.r(), n.i));
 	}
@@ -15,11 +16,12 @@ __share("loader-p8k0HGDc", (exports) => {
 		return (init_loader = __esmMin((() => {})))();
 	}
 	__share_export(exports, {
-		"n": () => loadM,
-		"t": () => init_loader
+		n: () => loadM,
+		t: () => init_loader
 	});
-});
+}));
 var share_loader = __share_require("loader-p8k0HGDc");
+// a.js
 function init_a() {
 	return (init_a = __esmMin((() => {
 		globalThis.loadFromA = share_loader.n;
@@ -33,7 +35,8 @@ init_a();
 
 ```js
 import { a as __share_require, i as __share_export, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("loader-p8k0HGDc", (exports) => {
+__share("loader-p8k0HGDc", ((exports) => {
+	// loader.js
 	function loadM() {
 		return import("./m.js").then((n) => (n = __share_require("m-JUauIEEf"), n.r(), n.i));
 	}
@@ -41,11 +44,12 @@ __share("loader-p8k0HGDc", (exports) => {
 		return (init_loader = __esmMin((() => {})))();
 	}
 	__share_export(exports, {
-		"n": () => loadM,
-		"t": () => init_loader
+		n: () => loadM,
+		t: () => init_loader
 	});
-});
+}));
 var share_loader = __share_require("loader-p8k0HGDc");
+// b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
 		globalThis.loadFromB = share_loader.n;
@@ -59,7 +63,8 @@ init_b();
 
 ```js
 import { i as __share_export, n as __exportAll, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("m-JUauIEEf", (exports) => {
+__share("m-JUauIEEf", ((exports) => {
+	// m.js
 	var m_exports = /* @__PURE__ */ __exportAll({
 		count: () => count,
 		inc: () => inc
@@ -75,12 +80,12 @@ __share("m-JUauIEEf", (exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		"i": () => m_exports,
-		"n": () => inc,
-		"r": () => init_m,
-		"t": () => count
+		i: () => m_exports,
+		n: () => inc,
+		r: () => init_m,
+		t: () => count
 	});
-});
+}));
 
 ```
 
@@ -96,7 +101,8 @@ export { __share_require as a, __share_export as i, __exportAll as n, __share as
 
 ```js
 import { a as __share_require, i as __share_export, n as __exportAll, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("m-JUauIEEf", (exports) => {
+__share("m-JUauIEEf", ((exports) => {
+	// m.js
 	var m_exports = /* @__PURE__ */ __exportAll({
 		count: () => count,
 		inc: () => inc
@@ -112,13 +118,14 @@ __share("m-JUauIEEf", (exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		"i": () => m_exports,
-		"n": () => inc,
-		"r": () => init_m,
-		"t": () => count
+		i: () => m_exports,
+		n: () => inc,
+		r: () => init_m,
+		t: () => count
 	});
-});
+}));
 var share_m = __share_require("m-JUauIEEf");
+// x.js
 function init_x() {
 	return (init_x = __esmMin((() => {
 		share_m.r();

@@ -326,7 +326,7 @@ impl<'a> GenerateStage<'a> {
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
-    let (printed_modules, retained_asts) = self.finalize_modules(
+    let (printed_modules, retained_asts, retained_chunks) = self.finalize_modules(
       &mut chunk_graph,
       ast_table,
       &resolved_file_urls,
@@ -351,6 +351,7 @@ impl<'a> GenerateStage<'a> {
         &chunk_graph,
         printed_modules,
         retained_asts,
+        &retained_chunks,
         &used_symbol_refs,
         &order_state,
       )

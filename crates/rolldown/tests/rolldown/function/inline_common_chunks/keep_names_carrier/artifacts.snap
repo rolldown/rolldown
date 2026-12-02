@@ -41,7 +41,8 @@ init_a();
 
 ```js
 import { a as __share_require, i as __share_export, n as __name, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("shared-ZmCA4nrZ", (exports) => {
+__share("shared-ZmCA4nrZ", ((exports) => {
+	// shared.js
 	function Object$1() {}
 	function init_shared() {
 		return (init_shared = __esmMin((() => {
@@ -49,11 +50,12 @@ __share("shared-ZmCA4nrZ", (exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		"n": () => init_shared,
-		"t": () => Object$1
+		n: () => init_shared,
+		t: () => Object$1
 	});
-});
+}));
 var share_shared = __share_require("shared-ZmCA4nrZ");
+// b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
 		share_shared.n();

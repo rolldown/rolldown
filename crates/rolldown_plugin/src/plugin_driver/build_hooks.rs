@@ -3,10 +3,12 @@ use std::sync::Arc;
 use super::skipped_by_hook_filter;
 use crate::{
   HookBuildEndArgs, HookFilterArgs, HookLoadArgs, HookLoadReturn, HookNoopReturn,
-  HookResolveIdArgs, HookResolveIdReturn, HookTransformArgs, LoadPluginContext, PluginDriver,
+  HookResolveIdArgs, HookResolveIdReturn, HookTransformArgs, LoadPluginContext, PluginContext, PluginDriver,
   TransformPluginContext,
   pluginable::HookTransformAstReturn,
+  pluginable::Pluginable,
   types::{
+    hook_batcher::BatchMember,
     hook_resolve_id_skipped::HookResolveIdSkipped, hook_transform_ast_args::HookTransformAstArgs,
     module_cache_recorder::SharedModuleCacheRecorder,
   },
@@ -110,9 +112,11 @@ impl PluginDriver {
       skipped_resolve_calls,
       self.plugins.len(),
     );
+    let mut run: Vec<(PluginIdx, &Pluginable, &PluginContext)> = Vec::new();
     for (plugin_idx, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_resolve_id_meta)
     {
+      let plugin: &Pluginable = plugin;
       if skipped_plugins.has_bit(plugin_idx) {
         continue;
       }
@@ -125,64 +129,149 @@ impl PluginDriver {
       {
         continue;
       }
-      if let Some(recorder) = cache_recorder {
-        self.check_cacheable_call(
-          recorder,
-          &self.cacheable_hooks.resolve_id,
-          plugin_idx,
-          "resolveId",
-          || plugin.call_hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)),
-        );
+      if let Some(batcher) = plugin.hook_batcher() {
+        // The filter runs here, in Rust, so a plugin it skips neither crosses nor breaks the run.
+        if !plugin.call_hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)) {
+          continue;
+        }
+        if run.first().is_none_or(|(_, p, _)| p.hook_batcher().is_some_and(|b| Arc::ptr_eq(b, batcher))) {
+          run.push((plugin_idx, plugin, ctx));
+          continue;
+        }
       }
-      let ret = async {
-        trace_action!(action::HookResolveIdCallStart {
-          action: "HookResolveIdCallStart",
-          importer: args.importer.map(ToString::to_string),
-          module_request: args.specifier.to_string(),
-          import_kind: args.kind.to_string(),
+      if let Some(r) =
+        self.flush_resolve_id_run(&mut run, args, skipped_resolve_calls, cache_recorder).await?
+      {
+        return Ok(Some(r));
+      }
+      if plugin.hook_batcher().is_some() {
+        run.push((plugin_idx, plugin, ctx));
+        continue;
+      }
+      let ret =
+        self.resolve_id_one(plugin_idx, plugin, ctx, args, skipped_resolve_calls, cache_recorder).await?;
+      if ret.is_some() {
+        return Ok(ret);
+      }
+    }
+    self.flush_resolve_id_run(&mut run, args, skipped_resolve_calls, cache_recorder).await
+  }
+
+  async fn flush_resolve_id_run(
+    &self,
+    run: &mut Vec<(PluginIdx, &Pluginable, &PluginContext)>,
+    args: &HookResolveIdArgs<'_>,
+    skipped_resolve_calls: Option<&Vec<Arc<HookResolveIdSkipped>>>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
+  ) -> HookResolveIdReturn {
+    match run.len() {
+      0 => Ok(None),
+      1 => {
+        let (plugin_idx, plugin, ctx) = run.pop().unwrap();
+        self.resolve_id_one(plugin_idx, plugin, ctx, args, skipped_resolve_calls, cache_recorder).await
+      }
+      _ => {
+        let members = std::mem::take(run);
+        let batcher = Arc::clone(members[0].1.hook_batcher().unwrap());
+        let batch_members = members
+          .iter()
+          .map(|&(plugin_idx, plugin, ctx)| BatchMember {
+            plugin_idx,
+            plugin,
+            ctx: ctx.fork_for_call(skipped_resolve_calls, cache_recorder),
+          })
+          .collect();
+        let result = batcher
+          .resolve_id(batch_members, args)
+          .instrument(tracing::trace_span!("HookResolveIdBatchCall", len = members.len()))
+          .await;
+        let called = match &result {
+          Ok(Some((i, _))) | Err((i, _)) => i + 1,
+          Ok(None) => members.len(),
+        };
+        if let Some(recorder) = cache_recorder {
+          for &(plugin_idx, plugin, ctx) in &members[..called] {
+            self.check_cacheable_call(
+              recorder,
+              &self.cacheable_hooks.resolve_id,
+              plugin_idx,
+              "resolveId",
+              || plugin.call_hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)),
+            );
+          }
+        }
+        match result {
+          Ok(r) => Ok(r.map(|(_, r)| r)),
+          Err((i, err)) => Err(err.context(CausedPlugin::new(members[i].1.call_name()))),
+        }
+      }
+    }
+  }
+
+  #[inline]
+  async fn resolve_id_one(
+    &self,
+    plugin_idx: PluginIdx,
+    plugin: &Pluginable,
+    ctx: &PluginContext,
+    args: &HookResolveIdArgs<'_>,
+    skipped_resolve_calls: Option<&Vec<Arc<HookResolveIdSkipped>>>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
+  ) -> HookResolveIdReturn {
+    if let Some(recorder) = cache_recorder {
+      self.check_cacheable_call(
+        recorder,
+        &self.cacheable_hooks.resolve_id,
+        plugin_idx,
+        "resolveId",
+        || plugin.call_hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)),
+      );
+    }
+    let ret = async {
+      trace_action!(action::HookResolveIdCallStart {
+        action: "HookResolveIdCallStart",
+        importer: args.importer.map(ToString::to_string),
+        module_request: args.specifier.to_string(),
+        import_kind: args.kind.to_string(),
+        plugin_name: plugin.call_name().to_string(),
+        plugin_id: plugin_idx.raw(),
+        trigger: "${hook_resolve_id_trigger}",
+        call_id: "${call_id}",
+      });
+      let result = plugin
+        .call_resolve_id(&ctx.fork_for_call(skipped_resolve_calls, cache_recorder), args)
+        .await;
+      if let Some(r) = result? {
+        trace_action!(action::HookResolveIdCallEnd {
+          action: "HookResolveIdCallEnd",
+          resolved_id: Some(r.id.to_string()),
+          is_external: r.external.map(|v| v.is_external()),
           plugin_name: plugin.call_name().to_string(),
           plugin_id: plugin_idx.raw(),
           trigger: "${hook_resolve_id_trigger}",
           call_id: "${call_id}",
         });
-        let result = plugin
-          .call_resolve_id(&ctx.fork_for_call(skipped_resolve_calls, cache_recorder), args)
-          .await;
-        if let Some(r) = result? {
-          trace_action!(action::HookResolveIdCallEnd {
-            action: "HookResolveIdCallEnd",
-            resolved_id: Some(r.id.to_string()),
-            is_external: r.external.map(|v| v.is_external()),
-            plugin_name: plugin.call_name().to_string(),
-            plugin_id: plugin_idx.raw(),
-            trigger: "${hook_resolve_id_trigger}",
-            call_id: "${call_id}",
-          });
-          anyhow::Ok(Some(r))
-        } else {
-          trace_action!(action::HookResolveIdCallEnd {
-            action: "HookResolveIdCallEnd",
-            resolved_id: None,
-            is_external: None,
-            plugin_name: plugin.call_name().to_string(),
-            plugin_id: plugin_idx.raw(),
-            trigger: "${hook_resolve_id_trigger}",
-            call_id: "${call_id}",
-          });
-          Ok(None)
-        }
-      }
-      .instrument(tracing::trace_span!(
-        "HookResolveIdCall",
-        CONTEXT_call_id = rolldown_utils::uuid::uuid_v4()
-      ))
-      .await
-      .with_context(|| CausedPlugin::new(plugin.call_name()))?;
-      if ret.is_some() {
-        return Ok(ret);
+        anyhow::Ok(Some(r))
+      } else {
+        trace_action!(action::HookResolveIdCallEnd {
+          action: "HookResolveIdCallEnd",
+          resolved_id: None,
+          is_external: None,
+          plugin_name: plugin.call_name().to_string(),
+          plugin_id: plugin_idx.raw(),
+          trigger: "${hook_resolve_id_trigger}",
+          call_id: "${call_id}",
+        });
+        Ok(None)
       }
     }
-    Ok(None)
+    .instrument(tracing::trace_span!(
+      "HookResolveIdCall",
+      CONTEXT_call_id = rolldown_utils::uuid::uuid_v4()
+    ))
+    .await
+    .with_context(|| CausedPlugin::new(plugin.call_name()))?;
+    Ok(ret)
   }
 
   // Only for rollup compatibility
@@ -243,9 +332,11 @@ impl PluginDriver {
     args: &HookLoadArgs<'_>,
     cache_recorder: Option<&SharedModuleCacheRecorder>,
   ) -> HookLoadReturn {
+    let mut run: Vec<(PluginIdx, &Pluginable, &PluginContext)> = Vec::new();
     for (plugin_idx, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_load_meta)
     {
+      let plugin: &Pluginable = plugin;
       if should_skip_plugin_for_lazy_proxy(
         self.should_skip_user_plugins_for_lazy_proxy_modules,
         args.id,
@@ -255,60 +346,146 @@ impl PluginDriver {
       {
         continue;
       }
-      if let Some(recorder) = cache_recorder {
-        self.check_cacheable_call(recorder, &self.cacheable_hooks.load, plugin_idx, "load", || {
-          plugin.call_hook_filter_matches(ctx, HookFilterArgs::Load(args))
-        });
+      if let Some(batcher) = plugin.hook_batcher() {
+        if !plugin.call_hook_filter_matches(ctx, HookFilterArgs::Load(args)) {
+          continue;
+        }
+        if run.first().is_none_or(|(_, p, _)| p.hook_batcher().is_some_and(|b| Arc::ptr_eq(b, batcher))) {
+          run.push((plugin_idx, plugin, ctx));
+          continue;
+        }
       }
-      let ret = async {
-        trace_action!(action::HookLoadCallStart {
-          action: "HookLoadCallStart",
+      if let Some(r) = self.flush_load_run(&mut run, args, cache_recorder).await? {
+        return Ok(Some(r));
+      }
+      if plugin.hook_batcher().is_some() {
+        run.push((plugin_idx, plugin, ctx));
+        continue;
+      }
+      let ret = self.load_one(plugin_idx, plugin, ctx, args, cache_recorder).await?;
+      if ret.is_some() {
+        return Ok(ret);
+      }
+    }
+    self.flush_load_run(&mut run, args, cache_recorder).await
+  }
+
+  async fn flush_load_run(
+    &self,
+    run: &mut Vec<(PluginIdx, &Pluginable, &PluginContext)>,
+    args: &HookLoadArgs<'_>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
+  ) -> HookLoadReturn {
+    match run.len() {
+      0 => Ok(None),
+      1 => {
+        let (plugin_idx, plugin, ctx) = run.pop().unwrap();
+        self.load_one(plugin_idx, plugin, ctx, args, cache_recorder).await
+      }
+      _ => {
+        let members = std::mem::take(run);
+        let batcher = Arc::clone(members[0].1.hook_batcher().unwrap());
+        let batch_members = members
+          .iter()
+          .map(|&(plugin_idx, plugin, ctx)| BatchMember {
+            plugin_idx,
+            plugin,
+            ctx: Arc::new(LoadPluginContext::new(
+              ctx.fork_for_call(None, cache_recorder),
+              args.module_idx,
+            )),
+          })
+          .collect();
+        let result = batcher
+          .load(batch_members, args)
+          .instrument(tracing::trace_span!("HookLoadBatchCall", len = members.len()))
+          .await;
+        let called = match &result {
+          Ok(Some((i, _))) | Err((i, _)) => i + 1,
+          Ok(None) => members.len(),
+        };
+        if let Some(recorder) = cache_recorder {
+          for &(plugin_idx, plugin, ctx) in &members[..called] {
+            self.check_cacheable_call(recorder, &self.cacheable_hooks.load, plugin_idx, "load", || {
+              plugin.call_hook_filter_matches(ctx, HookFilterArgs::Load(args))
+            });
+          }
+        }
+        match result {
+          Ok(Some((_, output))) => {
+            if let (Some(recorder), Some(value)) = (cache_recorder, output.side_effects) {
+              recorder.record_hook_side_effects(value);
+            }
+            Ok(Some(output))
+          }
+          Ok(None) => Ok(None),
+          Err((i, err)) => Err(err.context(CausedPlugin::new(members[i].1.call_name()))),
+        }
+      }
+    }
+  }
+
+  #[inline]
+  async fn load_one(
+    &self,
+    plugin_idx: PluginIdx,
+    plugin: &Pluginable,
+    ctx: &PluginContext,
+    args: &HookLoadArgs<'_>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
+  ) -> HookLoadReturn {
+    if let Some(recorder) = cache_recorder {
+      self.check_cacheable_call(recorder, &self.cacheable_hooks.load, plugin_idx, "load", || {
+        plugin.call_hook_filter_matches(ctx, HookFilterArgs::Load(args))
+      });
+    }
+    let ret = async {
+      trace_action!(action::HookLoadCallStart {
+        action: "HookLoadCallStart",
+        module_id: args.id.to_string(),
+        plugin_name: plugin.call_name().to_string(),
+        plugin_id: plugin_idx.raw(),
+        call_id: "${call_id}",
+      });
+      let load_ctx = Arc::new(LoadPluginContext::new(
+        ctx.fork_for_call(None, cache_recorder),
+        args.module_idx,
+      ));
+      let result = plugin.call_load(load_ctx, args).await;
+      if let Some(r) = result? {
+        trace_action!(action::HookLoadCallEnd {
+          action: "HookLoadCallEnd",
           module_id: args.id.to_string(),
+          content: Some(r.code.to_string()),
           plugin_name: plugin.call_name().to_string(),
           plugin_id: plugin_idx.raw(),
           call_id: "${call_id}",
         });
-        let load_ctx = Arc::new(LoadPluginContext::new(
-          ctx.fork_for_call(None, cache_recorder),
-          args.module_idx,
-        ));
-        let result = plugin.call_load(load_ctx, args).await;
-        if let Some(r) = result? {
-          trace_action!(action::HookLoadCallEnd {
-            action: "HookLoadCallEnd",
-            module_id: args.id.to_string(),
-            content: Some(r.code.to_string()),
-            plugin_name: plugin.call_name().to_string(),
-            plugin_id: plugin_idx.raw(),
-            call_id: "${call_id}",
-          });
-          anyhow::Ok(Some(r))
-        } else {
-          trace_action!(action::HookLoadCallEnd {
-            action: "HookLoadCallEnd",
-            module_id: args.id.to_string(),
-            content: None,
-            plugin_name: plugin.call_name().to_string(),
-            plugin_id: plugin_idx.raw(),
-            call_id: "${call_id}",
-          });
-          Ok(None)
-        }
-      }
-      .instrument(tracing::trace_span!(
-        "HookLoadCall",
-        CONTEXT_call_id = rolldown_utils::uuid::uuid_v4()
-      ))
-      .await
-      .with_context(|| CausedPlugin::new(plugin.call_name()))?;
-      if let Some(output) = &ret {
-        if let (Some(recorder), Some(value)) = (cache_recorder, output.side_effects) {
-          recorder.record_hook_side_effects(value);
-        }
-        return Ok(ret);
+        anyhow::Ok(Some(r))
+      } else {
+        trace_action!(action::HookLoadCallEnd {
+          action: "HookLoadCallEnd",
+          module_id: args.id.to_string(),
+          content: None,
+          plugin_name: plugin.call_name().to_string(),
+          plugin_id: plugin_idx.raw(),
+          call_id: "${call_id}",
+        });
+        Ok(None)
       }
     }
-    Ok(None)
+    .instrument(tracing::trace_span!(
+      "HookLoadCall",
+      CONTEXT_call_id = rolldown_utils::uuid::uuid_v4()
+    ))
+    .await
+    .with_context(|| CausedPlugin::new(plugin.call_name()))?;
+    if let Some(output) = &ret
+      && let (Some(recorder), Some(value)) = (cache_recorder, output.side_effects)
+    {
+      recorder.record_hook_side_effects(value);
+    }
+    Ok(ret)
   }
 
   #[tracing::instrument(

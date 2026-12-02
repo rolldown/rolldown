@@ -42,6 +42,8 @@ pub type BindingPluginOrBuiltinPlugin<'env> =
 pub struct BindingPluginOptions {
   pub name: String,
   pub hook_usage: u32,
+  /// Position in the JS-side registry that batched `resolveId` / `load` calls look plugins up in.
+  pub batch_id: Option<u32>,
   #[napi(
     ts_type = "(ctx: BindingPluginContext, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable>"
   )]

@@ -336,4 +336,10 @@ pub trait Plugin: Any + Debug + Send + Sync + 'static {
   fn hook_filter_matches(&self, _ctx: &PluginContext, _args: HookFilterArgs<'_>) -> bool {
     true
   }
+
+  /// Plugins that return the same batcher (by `Arc` identity) and sit next to each other in a
+  /// `resolveId` / `load` chain are called through it in one go. See [`crate::HookBatcher`].
+  fn hook_batcher(&self) -> Option<crate::SharedHookBatcher> {
+    None
+  }
 }

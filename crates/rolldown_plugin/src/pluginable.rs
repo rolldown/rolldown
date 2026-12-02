@@ -117,6 +117,7 @@ pub struct Pluginable {
   hook_filter_matches: fn(&ErasedPlugin, &PluginContext, HookFilterArgs<'_>) -> bool,
   hook_usage: HookUsage,
   hooks: PluginHooks,
+  batcher: Option<crate::SharedHookBatcher>,
 }
 
 define_hooks! {
@@ -347,7 +348,9 @@ impl Pluginable {
   pub fn new<T: Plugin>(plugin: T) -> Self {
     let hook_usage = Plugin::register_hook_usage(&plugin);
     let hooks = PluginHooks::new::<T>(hook_usage);
+    let batcher = Plugin::hook_batcher(&plugin);
     Self {
+      batcher,
       plugin: Box::new(plugin),
       name: name::<T>,
       hook_filter_matches: hook_filter_matches::<T>,
@@ -371,6 +374,16 @@ impl Pluginable {
 
   pub fn call_hook_usage(&self) -> HookUsage {
     self.hook_usage
+  }
+
+  #[inline]
+  pub fn hook_batcher(&self) -> Option<&crate::SharedHookBatcher> {
+    self.batcher.as_ref()
+  }
+
+  #[inline]
+  pub fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+    self.plugin.downcast_ref::<T>()
   }
 }
 

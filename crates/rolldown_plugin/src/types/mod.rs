@@ -1,6 +1,7 @@
 pub mod build_timings;
 pub mod custom_field;
 pub mod hook_addon_args;
+pub mod hook_batcher;
 pub mod hook_build_end_args;
 pub mod hook_build_start_args;
 pub mod hook_close_bundle_args;

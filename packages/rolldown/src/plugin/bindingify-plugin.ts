@@ -197,7 +197,11 @@ export function bindingifyPlugin(
   };
   // Keyed on the user's plugin object rather than its name: the same plugin configured
   // twice is two culprits, and `normalizePlugins` allows the duplicate name.
-  return wrapHandlers(result, { key: plugin, name: result.name, kind: 'plugin' }, timings);
+  const wrapped = wrapHandlers(result, { key: plugin, name: result.name, kind: 'plugin' }, timings);
+  if (wrapped.resolveId || wrapped.load) {
+    wrapped.batchId = pluginContextData.batchRegistry.push(wrapped) - 1;
+  }
+  return wrapped;
 }
 
 function wrapHandlers(

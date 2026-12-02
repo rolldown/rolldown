@@ -44,6 +44,7 @@ pub struct JsPlugin {
   pub(crate) inner: BindingPluginOptions,
   /// Since there at most three key in the cache, use vec should always faster than hashmap
   pub(crate) filter_expr_cache: FilterExprCache,
+  pub(crate) batcher: Option<super::SharedJsHookBatcher>,
 }
 
 /// Records whether a per-module hook (resolveId / load / transform) produced a
@@ -69,9 +70,13 @@ impl Deref for JsPlugin {
 }
 
 impl JsPlugin {
-  pub(crate) fn new_shared(inner: BindingPluginOptions) -> napi::Result<SharedPluginable> {
+  pub(crate) fn new_shared(
+    inner: BindingPluginOptions,
+    batcher: Option<super::SharedJsHookBatcher>,
+  ) -> napi::Result<SharedPluginable> {
     let filter_expr_cache = inner.pre_compile_filter_expr()?;
-    Ok(Plugin::new_shared(Self { inner, filter_expr_cache }))
+    let batcher = batcher.filter(|_| inner.batch_id.is_some());
+    Ok(Plugin::new_shared(Self { inner, filter_expr_cache, batcher }))
   }
 }
 
@@ -714,6 +719,10 @@ impl Plugin for JsPlugin {
 
   fn close_watcher_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
     self.close_watcher_meta.as_ref().map(Into::into)
+  }
+
+  fn hook_batcher(&self) -> Option<rolldown_plugin::SharedHookBatcher> {
+    self.batcher.clone().map(|b| b as rolldown_plugin::SharedHookBatcher)
   }
 
   fn register_hook_usage(&self) -> HookUsage {

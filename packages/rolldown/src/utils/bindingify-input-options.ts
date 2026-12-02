@@ -28,6 +28,7 @@ import {
   type PluginTimingsRecorder,
   summarizePluginTimings,
 } from './plugin-timings';
+import { createBatchHooks } from '../plugin/batch-hooks';
 
 export function bindingifyInputOptions(
   rawPlugins: RolldownPlugin[],
@@ -106,6 +107,9 @@ export function bindingifyInputOptions(
     ),
     devtools: inputOptions.devtools,
     invalidateJsSideCache: pluginContextData.clear.bind(pluginContextData),
+    ...(globalThis.process?.env?.ROLLDOWN_NO_HOOK_BATCH
+      ? {}
+      : createBatchHooks(pluginContextData.batchRegistry)),
     resetJsModuleOptions: pluginContextData.resetModuleOptions.bind(pluginContextData),
     createJsModuleOptions: pluginContextData.createModuleOptions.bind(pluginContextData),
     preserveEntrySignatures: bindingifyPreserveEntrySignatures(

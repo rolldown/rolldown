@@ -108,6 +108,18 @@ pub struct BindingInputOptions<'env> {
   #[debug(skip)]
   #[napi(ts_type = "() => void")]
   pub invalidate_js_side_cache: Option<UntrackedJsCallback>,
+  /// Runs consecutive JS `resolveId` hooks in one crossing. See `js_hook_batcher.rs`.
+  #[debug(skip)]
+  #[napi(
+    ts_type = "(ids: number[], ctxs: BindingPluginContext[], specifier: string, importer: Nullable<string>, options: BindingHookResolveIdExtraArgs) => MaybePromise<VoidNullable<{ index: number, output?: BindingHookResolveIdOutput, error?: unknown }>>"
+  )]
+  pub batch_resolve_id: Option<crate::options::plugin::BatchResolveIdFn>,
+  /// Runs consecutive JS `load` hooks in one crossing. See `js_hook_batcher.rs`.
+  #[debug(skip)]
+  #[napi(
+    ts_type = "(ids: number[], ctxs: BindingLoadPluginContext[], id: string, options: BindingHookLoadExtraArgs | undefined) => MaybePromise<VoidNullable<{ index: number, output?: BindingHookLoadOutput, error?: unknown }>>"
+  )]
+  pub batch_load: Option<crate::options::plugin::BatchLoadFn>,
   #[debug(skip)]
   #[napi(ts_type = "(moduleIds: string[] | null) => void")]
   pub reset_js_module_options: Option<UntrackedJsCallback<FnArgs<(Option<Vec<String>>,)>, ()>>,

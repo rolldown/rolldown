@@ -10,6 +10,7 @@ import type {
   BindingModuleMetaEntry,
   BindingOutputChunk,
   BindingPluginContext,
+  BindingPluginOptions,
 } from '../binding.cjs';
 import { type BindingNormalizedOptions } from '../binding.cjs';
 import type { LogHandler } from '../log/log-handler';
@@ -78,6 +79,8 @@ export type JsModuleOptions = Pick<ModuleOptions, 'meta'>;
 
 export class PluginContextData {
   moduleOptionMap: Map<string, JsModuleOptions> = new Map();
+  /** Bindingified plugins by `batchId`. See `batch-hooks.ts`. */
+  batchRegistry: BindingPluginOptions[] = [];
   /** The module options that each module started with. See `createModuleOptions`. */
   private resolvedModuleOptionMap: Map<string, JsModuleOptions> = new Map();
   /**

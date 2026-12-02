@@ -921,12 +921,18 @@ pub fn normalize_binding_options(
     })
   };
 
+  let batcher = match (input_options.batch_resolve_id, input_options.batch_load) {
+    (Some(resolve_id), Some(load)) => Some(std::sync::Arc::new(
+      crate::options::plugin::JsHookBatcher { resolve_id: Some(resolve_id), load: Some(load) },
+    )),
+    _ => None,
+  };
   let plugins: Vec<SharedPluginable> = input_options
     .plugins
     .into_iter()
     .chain(output_options.plugins)
     .map(|plugin| match plugin {
-      Either::A(plugin_options) => JsPlugin::new_shared(plugin_options),
+      Either::A(plugin_options) => JsPlugin::new_shared(plugin_options, batcher.clone()),
       Either::B(builtin) => {
         // Needs to save the name, since `try_into` will consume the ownership
         let name = format!("{:?}", builtin.__name);

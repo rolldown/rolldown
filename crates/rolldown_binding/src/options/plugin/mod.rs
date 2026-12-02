@@ -5,10 +5,12 @@ mod binding_plugin_hook_meta;
 mod binding_plugin_options;
 mod binding_transform_context;
 mod config;
+mod js_hook_batcher;
 mod js_plugin;
 
 pub mod binding_plugin_context;
 pub mod types;
 
 pub use binding_plugin_options::*;
+pub use js_hook_batcher::*;
 pub use js_plugin::*;

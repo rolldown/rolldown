@@ -88,6 +88,8 @@ impl ToNapiValue for &BindingSharedString {
 /// the string.
 #[cfg(not(target_family = "wasm"))]
 mod external {
+  use std::sync::OnceLock;
+
   use napi::{Env, JsStringLatin1, bindgen_prelude::ToNapiValue, sys};
 
   use super::BindingSharedString;
@@ -95,12 +97,23 @@ mod external {
   /// Below this, copying is cheap and an external string only adds a finalizer.
   const MIN_LEN: usize = 1024;
 
+  /// Whether the runtime has `node_api_create_external_string_latin1` (Node-API 10). Without it,
+  /// napi-rs calls a stub that prints an error on every call, so this is checked once.
+  fn supported(env: sys::napi_env) -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+      let mut version = 0;
+      let status = unsafe { sys::napi_get_version(env, &raw mut version) };
+      status == sys::Status::napi_ok && version >= 10
+    })
+  }
+
   pub(super) unsafe fn create(
     env: sys::napi_env,
     value: &BindingSharedString,
   ) -> Option<sys::napi_value> {
     let code = value.as_str();
-    if code.len() < MIN_LEN || !code.is_ascii() {
+    if code.len() < MIN_LEN || !supported(env) || !code.is_ascii() {
       return None;
     }
     let env = Env::from_raw(env);

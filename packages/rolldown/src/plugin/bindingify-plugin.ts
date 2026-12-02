@@ -24,7 +24,6 @@ import {
 import type { LogHandler } from '../log/log-handler';
 import type { LogLevelOption } from '../log/logging';
 import { error, logPluginError } from '../log/logs';
-import { isPromiseLike } from '../utils/misc';
 import type { InputOptions } from '../options/input-options';
 import type { OutputOptions } from '../options/output-options';
 import {
@@ -224,10 +223,7 @@ function wrapHandlers(
     'closeWatcher',
   ] as const) {
     const raw = plugin[hookName] as any;
-    // Measure the handler itself, inside the error wrapper, so the span covers the
-    // plugin's own work rather than the wrapper's promise machinery.
-    const handler = raw && measureHookCost(timings, owner, hookName, raw);
-    if (handler) {
+    if (raw) {
       const onError = (e: any, args: any[]) =>
         error(
           logPluginError(e, plugin.name, {
@@ -235,19 +231,10 @@ function wrapHandlers(
             id: hookName === 'transform' ? args[2] : undefined,
           }),
         );
+      // One wrapper measures the hook and annotates its errors.
       // Keep synchronous hooks synchronous all the way to the native bridge.
       // See internal-docs/bundler-data-lifecycle/implementation.md ("Synchronous hook returns").
-      plugin[hookName] = (...args: any[]) => {
-        try {
-          const result = handler(...args);
-          if (isPromiseLike(result)) {
-            return Promise.resolve(result).catch((e: any) => onError(e, args));
-          }
-          return result;
-        } catch (e: any) {
-          return onError(e, args);
-        }
-      };
+      plugin[hookName] = measureHookCost(timings, owner, hookName, raw, onError) as any;
     }
   }
   return plugin;

@@ -81,6 +81,8 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → __reExport(index_exports, __toESM(require_foo()));
   ```
 
+  In CommonJS, IIFE, and UMD output, a user-defined entry whose `export *` chain reaches a bundled CommonJS module references its own namespace object (`entry_copies_namespace_to_exports`, set in `create_exports_for_ecma_modules`). This keeps the `__reExport` calls even with `treeshake.commonjs`, and the entry chunk copies the namespace onto `exports` (`render_chunk_exports`), as it does for an `export *` of an external module.
+
 - **`Import`, `WrapKind::Esm`, not reexport** — push `wrapper_ref` (`init_foo`); `side_effect = importee.side_effects.has_side_effects()`.
 
   ```js

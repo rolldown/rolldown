@@ -295,6 +295,12 @@ pub fn render_chunk_exports(
     }
     OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd => {
       let mut s = String::new();
+      // CommonJS output always has `exports`. An IIFE or UMD wrapper gets it only for named
+      // exports. `exports: 'default'` replaces it with the default export.
+      let has_exports_object = match options.format {
+        OutputFormat::Cjs => !matches!(export_mode, Some(OutputExports::Default)),
+        _ => matches!(export_mode, Some(OutputExports::Named)) && !export_items.is_empty(),
+      };
       match chunk.kind {
         ChunkKind::EntryPoint { module, .. } => {
           let module =
@@ -459,7 +465,7 @@ pub fn render_chunk_exports(
 
           // The names of a bundled CommonJS module reached through `export *` are known only at
           // runtime, so copy them from the namespace object, as for an external module above.
-          if meta.entry_copies_namespace_to_exports {
+          if meta.entry_copies_namespace_to_exports && has_exports_object {
             let namespace_name = ctx.finalized_string_pattern_for_symbol_ref(
               module.namespace_object_ref,
               ctx.chunk_idx,

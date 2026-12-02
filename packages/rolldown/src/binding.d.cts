@@ -1990,6 +1990,7 @@ export declare class BindingNormalizedOptions {
 }
 
 export declare class BindingOutputAsset {
+  getContentByteLength(): number
   getFileName(): string
   getImmutable(): boolean
   getOriginalFileName(): string | null
@@ -2005,6 +2006,7 @@ export declare class BindingOutputChunk {
   getFacadeModuleId(): string | null
   getModuleIds(): Array<string>
   getExports(): Array<string>
+  getContentByteLength(): number
   getFileName(): string
   getModules(): BindingModules
   getImports(): Array<string>

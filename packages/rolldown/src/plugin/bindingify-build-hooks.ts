@@ -35,7 +35,7 @@ import type {
   TransformResult,
 } from './index';
 import { LoadPluginContextImpl } from './load-plugin-context';
-import { createPluginContext } from './plugin-context';
+import { createPluginContext, type PluginContextImpl } from './plugin-context';
 import { TransformPluginContextImpl } from './transform-plugin-context';
 
 export function bindingifyBuildStart(
@@ -260,27 +260,15 @@ export function bindingifyTransform(
   return bindingifyHook(args.plugin.transform, ({ handler, options }) => ({
     plugin: (ctx, code, id, bindingMeta) => {
       const meta = createTransformHookMeta(bindingMeta, id, code);
-      const inner = ctx.inner();
-      const transformCtx = new TransformPluginContextImpl(
-        args.outputOptions,
-        inner,
-        args.plugin,
-        args.pluginContextData,
-        ctx,
-        id,
-        code,
-        args.onLog,
-        args.logLevel,
-        args.watchMode,
-      );
+      const transformCtx = new TransformPluginContextImpl(args, ctx, id, code);
       const ret = handler.call(transformCtx, code, id, meta);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyTransformResult(args, ret, ctx, inner, id),
+          bindingifyTransformResult(args, ret, ctx, transformCtx, id),
         );
       }
-      return bindingifyTransformResult(args, ret, ctx, inner, id);
+      return bindingifyTransformResult(args, ret, ctx, transformCtx, id);
     },
     filter: bindingifyTransformFilter(options.filter),
   }));
@@ -290,7 +278,7 @@ function bindingifyTransformResult(
   args: BindingifyPluginArgs,
   ret: TransformResult,
   ctx: BindingTransformPluginContext,
-  inner: BindingPluginContext,
+  pluginContext: PluginContextImpl,
   id: string,
 ): BindingHookTransformOutput | undefined {
   if (ret == null) {
@@ -301,7 +289,7 @@ function bindingifyTransformResult(
     return { code: ret };
   }
 
-  recordModuleMeta(args, inner, 'transform', ret.meta);
+  recordModuleMeta(args, pluginContext, 'transform', ret.meta);
   args.pluginContextData.updateModuleMeta(id, ret.meta ?? {});
 
   let normalizedCode: string | undefined = undefined;
@@ -340,29 +328,15 @@ export function bindingifyLoad(
   return bindingifyHook(args.plugin.load, ({ handler, options }) => ({
     plugin: (ctx, id, bindingExtraOptions) => {
       const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {} };
-      const inner = ctx.inner();
-      const ret = handler.call(
-        new LoadPluginContextImpl(
-          args.outputOptions,
-          inner,
-          args.plugin,
-          args.pluginContextData,
-          ctx,
-          id,
-          args.onLog,
-          args.logLevel,
-          args.watchMode,
-        ),
-        id,
-        extraOptions,
-      );
+      const loadCtx = new LoadPluginContextImpl(args, ctx, id);
+      const ret = handler.call(loadCtx, id, extraOptions);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyLoadResult(args, ret, inner, id, extraOptions.rawId),
+          bindingifyLoadResult(args, ret, loadCtx, id, extraOptions.rawId),
         );
       }
-      return bindingifyLoadResult(args, ret, inner, id, extraOptions.rawId);
+      return bindingifyLoadResult(args, ret, loadCtx, id, extraOptions.rawId);
     },
     filter: bindingifyLoadFilter(options.filter),
   }));
@@ -371,7 +345,7 @@ export function bindingifyLoad(
 function bindingifyLoadResult(
   args: BindingifyPluginArgs,
   ret: LoadResult,
-  ctx: BindingPluginContext,
+  pluginContext: PluginContextImpl,
   id: string,
   rawId: string,
 ): BindingHookLoadOutput | undefined {
@@ -383,7 +357,7 @@ function bindingifyLoadResult(
     return { code: ret };
   }
 
-  recordModuleMeta(args, ctx, 'load', ret.meta);
+  recordModuleMeta(args, pluginContext, 'load', ret.meta);
   args.pluginContextData.updateModuleMeta(id, ret.meta || {});
 
   let map = preProcessSourceMap(ret, rawId);
@@ -403,10 +377,15 @@ function bindingifyLoadResult(
  */
 function recordModuleMeta(
   args: BindingifyPluginArgs,
-  context: BindingPluginContext,
+  pluginContext: PluginContextImpl,
   hookName: string,
   meta: CustomPluginOptions | null | undefined,
 ): void {
+  // Checked before reading the native context, which may create it.
+  if (!args.pluginContextData.persistentCache || meta == null) {
+    return;
+  }
+  const context = pluginContext.nativeContext;
   const entries = args.pluginContextData.metaToSave(context, args.plugin.name, hookName, meta);
   if (entries) {
     context.recordModuleMeta(entries);

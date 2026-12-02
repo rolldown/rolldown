@@ -40,6 +40,10 @@ import {
 import type { Plugin, RolldownPlugin } from './index';
 import type { PluginWithInternalHooks } from './internal-hooks';
 import type { PluginContextData } from './plugin-context-data';
+import {
+  createPluginContextSharedParts,
+  type PluginContextSharedParts,
+} from './minimal-plugin-context';
 
 export interface BindingifyPluginArgs {
   // `PluginWithInternalHooks` rather than `Plugin` so the bindingify functions
@@ -52,6 +56,8 @@ export interface BindingifyPluginArgs {
   logLevel: LogLevelOption;
   watchMode: boolean;
   normalizedOutputPlugins: RolldownPlugin[];
+  /** Built once per plugin and given to the plugin context of every hook call. */
+  contextSharedParts: PluginContextSharedParts;
 }
 
 // Note: because napi not catch error, so we need to catch error and print error to debugger in adapter.
@@ -75,6 +81,7 @@ export function bindingifyPlugin(
     logLevel,
     watchMode,
     normalizedOutputPlugins,
+    contextSharedParts: createPluginContextSharedParts(onLog, logLevel, plugin.name!, watchMode),
   };
 
   const { plugin: buildStart, meta: buildStartMeta } = bindingifyBuildStart(args);

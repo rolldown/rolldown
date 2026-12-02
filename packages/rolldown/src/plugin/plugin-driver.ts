@@ -6,7 +6,7 @@ import { LOG_LEVEL_INFO, type LogLevelOption } from '../log/logging';
 import { normalizeHook } from '../utils/normalize-hook';
 import { normalizePluginOption } from '../utils/normalize-plugin-option';
 import type { Plugin } from './';
-import { MinimalPluginContextImpl } from './minimal-plugin-context';
+import { createPluginContextSharedParts, MinimalPluginContextImpl } from './minimal-plugin-context';
 
 export class PluginDriver {
   public static async callOptionsHook(
@@ -26,7 +26,11 @@ export class PluginDriver {
       if (options) {
         const { handler } = normalizeHook(options);
         const result = await handler.call(
-          new MinimalPluginContextImpl(logger, logLevel, name, watchMode, 'onLog'),
+          new MinimalPluginContextImpl(
+            name,
+            createPluginContextSharedParts(logger, logLevel, name, watchMode),
+            'onLog',
+          ),
           inputOptions,
         );
 
@@ -54,7 +58,10 @@ export class PluginDriver {
       if (options) {
         const { handler } = normalizeHook(options);
         const result = handler.call(
-          new MinimalPluginContextImpl(onLog, logLevel, name, watchMode),
+          new MinimalPluginContextImpl(
+            name,
+            createPluginContextSharedParts(onLog, logLevel, name, watchMode),
+          ),
           outputOptions,
         );
 

@@ -8,7 +8,7 @@ use rolldown_common::{
   JsxOptions, JsxPreset, LegalComments, ManualCodeSplittingOptions, MinifyOptions, ModuleType,
   NormalizedBundlerOptions, NormalizedInlineCommonChunksOptions, OutputFormat, Platform,
   PreserveEntrySignatures, RawTransformOptions, TransformOptions, TreeshakeOptions, TsConfig,
-  merge_transform_options_with_tsconfig, normalize_optimization_option,
+  merge_transform_options_with_tsconfig, normalize_optimization_option, options_cache_hash,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult, InvalidOptionType};
 use rolldown_fs::{OsFileSystem, OxcResolverFileSystem as _};
@@ -24,9 +24,14 @@ pub struct PrepareBuildContext {
   pub resolver: SharedResolver<OsFileSystem>,
   pub options: Arc<NormalizedBundlerOptions>,
   pub warnings: Vec<BuildDiagnostic>,
+  /// `Some` only when `experimental.cache` is set.
+  pub options_cache_hash: Option<u128>,
+  /// `resolve.symlinks`, which the resolver takes. The cache ignores `assumeUnchanged` when it
+  /// is `false`.
+  pub resolve_symlinks: bool,
 }
 
-fn has_non_recursive_dependency_capture(options: &ManualCodeSplittingOptions) -> bool {
+pub fn has_non_recursive_dependency_capture(options: &ManualCodeSplittingOptions) -> bool {
   match &options.groups {
     Some(groups) if !groups.is_empty() => groups.iter().any(|group| {
       !group
@@ -182,6 +187,15 @@ fn verify_inline_common_chunks_options(
   options: &InlineCommonChunksOptions,
   errors: &mut Vec<BuildDiagnostic>,
 ) {
+  if let Some(max_duplicated_size) = options.max_duplicated_size
+    && !inline_common_chunks_max_size_is_valid(max_duplicated_size)
+  {
+    errors.push(BuildDiagnostic::invalid_option(
+      InvalidOptionType::InlineCommonChunksInvalidMaxDuplicatedSize(
+        max_duplicated_size.to_string(),
+      ),
+    ));
+  }
   let max_size = match options.max_size {
     None => return,
     Some(max_size) => {
@@ -254,8 +268,8 @@ pub fn prepare_build_context(
   };
 
   // `verify_raw_options` already rejected an invalid `maxSize` and every unmet precondition, so
-  // cast below only sees a non-negative safe integer or positive infinity, which saturates to
-  // `usize::MAX` (unlimited). `maxSize: 0` normalizes to `None`.
+  // casts below only see a non-negative safe integer or positive infinity, which saturates to
+  // `usize::MAX` or `u64::MAX` (unlimited). `maxSize: 0` normalizes to `None`.
   #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
   let inline_common_chunks = manual_code_splitting
     .as_ref()
@@ -263,6 +277,7 @@ pub fn prepare_build_context(
     .filter(|options| options.max_size.unwrap_or(0.0) > 0.0)
     .map(|options| NormalizedInlineCommonChunksOptions {
       max_size: options.max_size.unwrap_or(0.0) as usize,
+      max_duplicated_size: options.max_duplicated_size.map_or(u64::MAX, |size| size as u64),
       exclude: options.exclude.clone().unwrap_or_default(),
     });
   // `experimentalInlineCommonChunks` needs wrap-all strict execution order, so it turns the option
@@ -345,23 +360,7 @@ pub fn prepare_build_context(
     raw_options
       .inject
       .as_ref()
-      .map(|raw_injects| {
-        raw_injects
-          .iter()
-          .map(|raw| match raw {
-            InjectImport::Named { imported, alias, from } => {
-              oxc::transformer_plugins::InjectImport::named_specifier(
-                from,
-                Some(imported),
-                alias.as_deref().unwrap_or(imported),
-              )
-            }
-            InjectImport::Namespace { alias, from } => {
-              oxc::transformer_plugins::InjectImport::namespace_specifier(from, alias)
-            }
-          })
-          .collect()
-      })
+      .map(|raw_injects| raw_injects.iter().map(InjectImport::to_oxc).collect())
       .unwrap_or_default(),
   );
 
@@ -378,6 +377,9 @@ pub fn prepare_build_context(
     // Dev rebuilds write only the changed chunks, so cleaning the output
     // directory would delete chunks the browser can still ask for.
     clean_dir = false;
+    // Dev mode has no HMR support for `import defer` yet. Each deferred import becomes a normal
+    // import, with a warning (`pre_process_ecma_ast`).
+    experimental.import_defer = Some(false);
   }
 
   if experimental.attach_debug_info.is_none() {
@@ -405,6 +407,9 @@ pub fn prepare_build_context(
   let normalized_cwd = cwd.normalize().into_owned();
 
   let tsconfig = raw_options.tsconfig.map(|tsconfig| tsconfig.with_base(&cwd)).unwrap_or_default();
+  // The resolver takes `raw_resolve` and `tsconfig`, so keep copies for the options hash.
+  let cache_hash_inputs =
+    experimental.cache.is_some().then(|| (raw_resolve.clone(), tsconfig.clone()));
   let yarn_pnp = raw_resolve.yarn_pnp.unwrap_or(false);
   let fs = OsFileSystem::new(yarn_pnp);
   let resolver = Arc::new(Resolver::new(fs.clone(), cwd.clone(), platform, &tsconfig, raw_resolve));
@@ -544,13 +549,14 @@ pub fn prepare_build_context(
     drop_labels: FxHashSet::from_iter(raw_options.drop_labels.unwrap_or_default()),
     keep_names: raw_options.keep_names.unwrap_or_default(),
     polyfill_require: raw_options.polyfill_require.unwrap_or(true),
-    defer_sync_scan_data: raw_options.defer_sync_scan_data,
     plugin_timings: raw_options.plugin_timings,
     transform_options,
     make_absolute_externals_relative: raw_options
       .make_absolute_externals_relative
       .unwrap_or_default(),
     invalidate_js_side_cache: raw_options.invalidate_js_side_cache,
+    reset_js_module_options: raw_options.reset_js_module_options,
+    create_js_module_options: raw_options.create_js_module_options,
     log_level: raw_options.log_level,
     on_log: raw_options.on_log,
     preserve_modules: raw_options.preserve_modules.unwrap_or_default(),
@@ -579,7 +585,19 @@ pub fn prepare_build_context(
 
   normalized.minify = raw_minify.normalize(&normalized);
 
-  Ok(PrepareBuildContext { fs, resolver, options: Arc::new(normalized), warnings })
+  let resolve_symlinks =
+    cache_hash_inputs.as_ref().is_none_or(|(resolve, _)| resolve.symlinks.unwrap_or(true));
+  let options_cache_hash = cache_hash_inputs
+    .map(|(resolve, tsconfig)| options_cache_hash(&normalized, &resolve, &tsconfig));
+
+  Ok(PrepareBuildContext {
+    fs,
+    resolver,
+    options: Arc::new(normalized),
+    warnings,
+    options_cache_hash,
+    resolve_symlinks,
+  })
 }
 
 #[cfg(test)]
@@ -592,6 +610,7 @@ mod tests {
       clean_dir: Some(true),
       experimental: Some(ExperimentalOptions {
         dev_mode: Some(DevModeOptions::default()),
+        import_defer: Some(true),
         ..Default::default()
       }),
       ..Default::default()
@@ -601,5 +620,6 @@ mod tests {
     assert!(ctx.options.experimental.is_incremental_build_enabled());
     assert!(!ctx.options.experimental.is_lazy_barrel_enabled());
     assert!(ctx.options.treeshake.is_none());
+    assert!(!ctx.options.experimental.is_import_defer_enabled());
   }
 }

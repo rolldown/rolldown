@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { decodedMappings, TraceMap } from '@jridgewell/trace-mapping';
 import { RolldownMagicString as MagicString } from 'rolldown';
 import { describe, it } from 'vitest';
 
@@ -14,6 +15,52 @@ import { describe, it } from 'vitest';
  * only exists on the binding boundary. The rest of the string_wizard crate
  * tests stay in Rust.
  */
+
+describe('sourcemap locations', () => {
+  it('keeps original UTF-16 positions, including inside a surrogate pair', () => {
+    const s = new MagicString('a😀b\ncd', { offset: 3 });
+    s.addSourcemapLocation(6);
+    s.addSourcemapLocation(4);
+    s.addSourcemapLocation(2);
+    s.addSourcemapLocation(2);
+
+    assert.deepStrictEqual(s.sourcemapLocations, [2, 4, 6]);
+    assert.deepStrictEqual(s.generateDecodedMap().mappings, [
+      [
+        [0, 0, 0, 0],
+        [2, 0, 0, 2],
+      ],
+      [
+        [0, 0, 1, 0],
+        [1, 0, 1, 1],
+      ],
+    ]);
+
+    const clone = s.clone();
+    clone.addSourcemapLocation(3);
+    assert.deepStrictEqual(clone.sourcemapLocations, [2, 3, 4, 6]);
+    assert.deepStrictEqual(s.sourcemapLocations, [2, 4, 6]);
+  });
+
+  it('maps locations registered after generating a map', () => {
+    const s = new MagicString('abcdef');
+    s.addSourcemapLocation(4);
+    s.addSourcemapLocation(2);
+    assert.deepStrictEqual(
+      s.generateDecodedMap().mappings[0]!.map(([column]) => column),
+      [0, 2, 4],
+    );
+
+    s.addSourcemapLocation(3);
+    s.addSourcemapLocation(2);
+    s.addSourcemapLocation(5);
+    assert.deepStrictEqual(
+      s.generateDecodedMap().mappings[0]!.map(([column]) => column),
+      [0, 2, 3, 4, 5],
+    );
+    assert.deepStrictEqual(s.sourcemapLocations, [2, 3, 4, 5]);
+  });
+});
 
 describe('length', () => {
   // `MagicString::len()` sums UTF-8 byte lengths, but JS measures string length in UTF-16
@@ -257,6 +304,21 @@ describe('storeName', () => {
         [7, 0, 0, 7],
       ],
     ]);
+  });
+});
+
+describe('sourcemap line count', () => {
+  it.each([
+    { source: 'x', expected: 'AAAA;;' },
+    { source: '', expected: ';;' },
+  ])('keeps trailing unmapped lines for source $source', ({ source, expected }) => {
+    const s = new MagicString(source).append('\n\n');
+    const options = { file: 'out.js', source: 'in.js' };
+    const encodedMap = s.generateMap(options);
+    assert.strictEqual(encodedMap.mappings, expected);
+    const decoded = decodedMappings(new TraceMap(encodedMap.toString()));
+    assert.strictEqual(decoded.length, 3);
+    assert.deepStrictEqual(decoded, s.generateDecodedMap(options).mappings);
   });
 });
 
@@ -562,6 +624,70 @@ describe('regex replace', () => {
     assert.strictEqual(s.toString(), 'AXB');
     // The emoji occupies UTF-16 indices 1-2, so lastIndex should be 3.
     assert.strictEqual(regex.lastIndex, 3);
+  });
+});
+
+describe('function replacer', () => {
+  it('uses UTF-16 lastIndex for sticky regexes with emoji before the match', () => {
+    const s = new MagicString('\u{1F937}a');
+    const regex = /a/y;
+
+    // JS lastIndex is in UTF-16 code units: the emoji occupies indices 0-2.
+    regex.lastIndex = 2;
+    s.replace(regex, () => 'x');
+
+    assert.strictEqual(s.toString(), '\u{1F937}x');
+    assert.strictEqual(regex.lastIndex, 3);
+  });
+
+  it('writes at user-space indices with a non-zero offset', () => {
+    const s = new MagicString('hello world', { offset: 6 });
+    s.replace(/world/, (matched) => matched.toUpperCase());
+    assert.strictEqual(s.toString(), 'hello WORLD');
+  });
+
+  it('replaces a regex match before the offset', () => {
+    const s = new MagicString('hello world', { offset: 6 });
+    s.replace(/hello/, () => 'bye');
+    assert.strictEqual(s.toString(), 'bye world');
+  });
+
+  it('replaces a string match before the offset', () => {
+    const s = new MagicString('hello world', { offset: 6 });
+    s.replace('hello', () => 'bye');
+    assert.strictEqual(s.toString(), 'bye world');
+  });
+
+  it('inserts for a zero-length regex match before the offset', () => {
+    const s = new MagicString('hello world', { offset: 6 });
+    s.replace(/^/, () => '> ');
+    assert.strictEqual(s.toString(), '> hello world');
+  });
+
+  it('inserts for an empty string pattern before the offset', () => {
+    const s = new MagicString('ab', { offset: 1 });
+    s.replaceAll('', () => '-');
+    assert.strictEqual(s.toString(), '-a-b-');
+  });
+
+  it('does not mark the string as changed when the replacer returns the match', () => {
+    const s = new MagicString('abc');
+    s.replace(/b/, (matched) => matched);
+    assert.strictEqual(s.toString(), 'abc');
+    assert.strictEqual(s.hasChanged(), false);
+  });
+
+  it('inserts for zero-length matches', () => {
+    const s = new MagicString('ab');
+    s.replaceAll(/x*/g, () => '-');
+    assert.strictEqual(s.toString(), '-a-b-');
+  });
+
+  it('throws for non-global regex in replaceAll', () => {
+    assert.throws(() => new MagicString('123').replaceAll(/./, () => ''), {
+      name: 'TypeError',
+      message: 'MagicString.prototype.replaceAll called with a non-global RegExp argument',
+    });
   });
 });
 

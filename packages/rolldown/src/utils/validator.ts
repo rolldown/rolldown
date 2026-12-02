@@ -300,7 +300,6 @@ const WatcherOptionsSchema = v.strictObject({
   exclude: v.optional(v.union([StringOrRegExpSchema, v.array(StringOrRegExpSchema)])),
   include: v.optional(v.union([StringOrRegExpSchema, v.array(StringOrRegExpSchema)])),
   watcher: v.optional(WatcherFileWatcherOptionsSchema),
-  notify: v.optional(WatcherFileWatcherOptionsSchema),
   skipWrite: v.pipe(v.optional(v.boolean()), v.description('Skip the bundle.write() step')),
   buildDelay: v.pipe(v.optional(v.number()), v.description('Throttle watch rebuilds')),
   clearScreen: v.pipe(
@@ -463,6 +462,12 @@ const ChecksOptionsSchema = v.strictObject({
     v.optional(v.boolean()),
     v.description(
       'Whether to emit warnings when the options of a dynamic import are not statically analyzable while `experimental.importAttributes` is on',
+    ),
+  ),
+  droppedImportAttribute: v.pipe(
+    v.optional(v.boolean()),
+    v.description(
+      'Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM',
     ),
   ),
 });
@@ -644,12 +649,38 @@ const DevModeSchema = v.union([
     port: v.optional(v.number()),
     host: v.optional(v.string()),
     implement: v.optional(v.string()),
+    // Vite still passes this option for compatibility with older Rolldown versions.
+    // Remove this in a minor version after Vite removes the field
     skipCommonRuntimeInjection: v.optional(v.boolean()),
     lazy: v.optional(v.boolean()),
     hotUpdate: v.optional(v.boolean()),
   }),
 ]);
 isTypeTrue<IsSchemaSubType<typeof DevModeSchema, DevModeOptions>>();
+
+const ExperimentalCacheSchema = v.union([
+  v.literal(false),
+  v.strictObject({
+    dir: v.string(),
+    maxAge: v.optional(v.number()),
+    cacheKey: v.optional(v.string()),
+    buildDependencies: v.optional(v.array(v.string())),
+    assumeUnchanged: v.optional(v.array(StringOrRegExpSchema)),
+    assumeCacheableHooks: v.optional(
+      v.strictObject({
+        resolveId: v.optional(v.boolean()),
+        load: v.optional(v.boolean()),
+        transform: v.optional(v.boolean()),
+      }),
+    ),
+  }),
+]);
+isTypeTrue<
+  IsSchemaSubType<
+    typeof ExperimentalCacheSchema,
+    Exclude<NonNullable<InputOptions['experimental']>['cache'], undefined>
+  >
+>();
 
 const InputOptionsSchema = v.strictObject({
   input: v.optional(InputOptionSchema),
@@ -703,12 +734,12 @@ const InputOptionsSchema = v.strictObject({
           v.object({
             baseUrl: v.optional(v.string()),
             fileName: v.optional(v.string()),
+            include: v.optional(v.union([StringOrRegExpSchema, v.array(StringOrRegExpSchema)])),
           }),
         ]),
       ),
       onDemandWrapping: v.optional(v.boolean()),
       incrementalBuild: v.optional(v.boolean()),
-      nativeMagicString: v.optional(v.boolean()),
       chunkOptimization: v.optional(
         v.union([
           v.boolean(),
@@ -720,6 +751,8 @@ const InputOptionsSchema = v.strictObject({
       ),
       lazyBarrel: v.optional(v.boolean()),
       importAttributes: v.optional(v.boolean()),
+      importDefer: v.optional(v.boolean()),
+      cache: v.optional(ExperimentalCacheSchema),
     }),
   ),
   transform: v.optional(TransformOptionsSchema),
@@ -789,7 +822,7 @@ const InputCliOverrideSchema = v.strictObject({
   treeshake: v.pipe(v.optional(v.boolean()), v.description('enable treeshaking')),
   makeAbsoluteExternalsRelative: v.pipe(
     v.optional(v.boolean()),
-    v.description('Prevent normalization of external imports'),
+    v.description('normalization of external imports'),
   ),
   preserveEntrySignatures: v.pipe(
     v.optional(v.literal(false)),
@@ -895,6 +928,7 @@ const InlineCommonChunksExcludeItemSchema = v.union([
 
 const ExperimentalInlineCommonChunksSchema = v.strictObject({
   maxSize: v.optional(v.number()),
+  maxDuplicatedSize: v.optional(v.number()),
   exclude: v.optional(
     v.union([InlineCommonChunksExcludeItemSchema, v.array(InlineCommonChunksExcludeItemSchema)]),
   ),
@@ -980,7 +1014,7 @@ const OutputOptionsSchema = v.strictObject({
       `Output format of the generated bundle (supports ${styleText(
         'underline',
         'esm',
-      )}, cjs, and iife)`,
+      )}, cjs, iife, and umd)`,
     ),
   ),
   sourcemap: v.pipe(
@@ -1063,10 +1097,7 @@ const OutputOptionsSchema = v.strictObject({
     v.description('Control comments in the output'),
   ),
   plugins: v.optional(v.custom<RolldownOutputPluginOption>(() => true)),
-  polyfillRequire: v.pipe(
-    v.optional(v.boolean()),
-    v.description('Disable require polyfill injection'),
-  ),
+  polyfillRequire: v.pipe(v.optional(v.boolean()), v.description('require polyfill injection')),
   hoistTransitiveImports: v.optional(v.literal(false)),
   preserveModules: v.pipe(v.optional(v.boolean()), v.description('Preserve module structure')),
   preserveModulesRoot: v.pipe(
@@ -1231,6 +1262,10 @@ const inputHelperMsgRecord: HelperMsgRecord = {
   'resolve.tsconfigFilename': {
     issueMsg: 'It is deprecated. Please use the top-level `tsconfig` option instead.',
   },
+  'experimental.cache': {
+    issueMsg: 'Expected `false` or an object with a `dir` property.',
+    help: 'Rolldown has no default cache directory, so `true` is not supported.',
+  },
 };
 const outputHelperMsgRecord: HelperMsgRecord = {};
 
@@ -1258,7 +1293,7 @@ export function validateOption<T>(key: 'input' | 'output', options: T): void {
           );
           if (subIssue) {
             if (subIssue.path) {
-              issuePaths.push(subIssue.path.map((path) => path.key));
+              issuePaths.push(...subIssue.path.map((path) => path.key));
             }
             issueMsg = subIssue.message;
           }

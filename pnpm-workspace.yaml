@@ -23,24 +23,29 @@ allowBuilds:
   vue-demi: true
   workerd: true
 
+overrides:
+  # `napi build` links the emnapi v2 C archives into the .wasm and refuses to link when this
+  # package's version differs from `@emnapi/core`; pinned exact, in sync with the catalog below.
+  emnapi: 2.0.0-beta.3
+
 catalog:
-  '@babel/core': ^7.29.7
-  '@babel/preset-env': ^7.29.7
-  '@babel/preset-typescript': ^7.29.7
-  '@emnapi/core': 2.0.0-beta.2
-  '@emnapi/runtime': 2.0.0-beta.2
+  # Same release as `emnapi`: the .wasm links its v2 C archives, so the JS runtime must match.
+  '@emnapi/core': 2.0.0-beta.3
+  '@emnapi/runtime': 2.0.0-beta.3
   '@jridgewell/trace-mapping': ^0.3.31
-  '@napi-rs/cli': ^3.10.0
-  '@napi-rs/wasm-runtime': 1.2.6
+  # Floor: 3.10.8 is the first cli whose `napi artifacts` keeps a WASI-declared root
+  # entry (`binding.cjs`) that differs from package.json#main.
+  '@napi-rs/cli': ^3.10.8
+  # Exact: each release works with exactly one `@emnapi/core` prerelease.
+  '@napi-rs/wasm-runtime': 1.2.7
   '@oxc-node/cli': ^0.1.0
   '@oxc-node/core': ^0.1.0
-  '@oxc-project/runtime': '=0.158.0'
-  '@oxc-project/types': '=0.158.0'
+  '@oxc-project/runtime': '=0.161.0'
+  '@oxc-project/types': '=0.161.0'
   '@pnpm/find-workspace-packages': ^6.0.9
   '@rolldown/pluginutils': ^1.0.0
   '@rollup/plugin-commonjs': ^29.0.0
   '@rollup/plugin-node-resolve': ^16.0.0
-  '@types/babel__core': 7.20.5
   '@types/connect': ^3.4.38
   '@types/fs-extra': ^11.0.4
   '@types/lodash-es': ^4.17.12
@@ -57,7 +62,8 @@ catalog:
   consola: ^3.4.2
   dedent: ^1.5.3
   diff: ^9.0.0
-  emnapi: 2.0.0-beta.2
+  # `overrides.emnapi` above pins the same version; keep both in sync.
+  emnapi: 2.0.0-beta.3
   esbuild: ^0.28.0
   estree-toolkit: ^1.7.8
   execa: ^9.2.0
@@ -68,13 +74,13 @@ catalog:
   glob: ^14.0.0
   lodash-es: ^4.17.21
   micromatch: ^4.0.8
-  oxc-parser: '=0.158.0'
-  oxc-transform: '=0.158.0'
+  oxc-parser: '=0.161.0'
+  oxc-transform: '=0.161.0'
   pathe: ^2.0.3
   react: ^19.0.0
   react-dom: ^19.0.0
   remark-parse: ^11.0.0
-  remeda: ^2.57.0
+  remeda: ^2.60.0
   rolldown-plugin-dts: ^0.30.0
   rollup: ^4.63.0
   semver: ^7.8.0
@@ -82,7 +88,7 @@ catalog:
   signal-exit: 4.1.0
   source-map: 0.8.0
   tinybench: ^6.0.0
-  tinyexec: ^1.0.1
+  tinyexec: ^1.4.0
   tsx: ^4.22.0
   typescript: ^6.0.0
   unified: ^11.0.5
@@ -91,7 +97,7 @@ catalog:
   vitest: ^4.1.6
   vue: ^3.5.35
   web-tree-sitter: ^0.27.0
-  ws: ^8.22.0
+  ws: ^8.23.0
   yaml: ^2.9.1
   zx: ^8.1.2
 
@@ -122,8 +128,8 @@ trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 trustPolicyExclude:
   - chokidar@4.0.3
-  - semver@6.3.1
   - rxjs@7.8.2
+  - tsrs@7.1.0-beta.tsrs4
 
 verifyDepsBeforeRun: install
 minimumReleaseAgeExcludePrune: true
@@ -137,12 +143,10 @@ minimumReleaseAgeExclude:
   - oxc-transform
   - '@voidzero-dev/*'
   - vite-plus
-  - vitepress-plugin-feedback-tracker@0.2.0-alpha.1
   - void
   - '@napi-rs/wasm-runtime'
   - '@emnapi/*'
   - emnapi
-  - vitepress-plugin-group-icons@1.8.2
 
 # avoid accidentally relying on `NODE_PATH` env var
 extendNodePath: false

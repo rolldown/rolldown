@@ -11,9 +11,12 @@ pub struct HybridRegex(HybridRegexInner);
 enum HybridRegexInner {
   Optimized(regex::Regex),
   /// `sticky` holds the `y` flag, which `regress` ignores. Only `matches` honors it.
+  /// `regress::Regex` cannot give back its pattern, so `source` and `flags` keep it.
   Ecma {
     regex: regress::Regex,
     sticky: bool,
+    source: Box<str>,
+    flags: Box<str>,
   },
 }
 
@@ -86,19 +89,33 @@ impl HybridRegex {
   #[inline(never)]
   pub fn new_ecma(pattern: &str) -> anyhow::Result<Self> {
     let regex = regress::Regex::new(pattern)?;
-    Ok(Self(HybridRegexInner::Ecma { regex, sticky: false }))
+    Ok(Self(HybridRegexInner::Ecma {
+      regex,
+      sticky: false,
+      source: pattern.into(),
+      flags: "".into(),
+    }))
   }
 
   #[inline(never)]
   pub fn with_flags(pattern: &str, flags: &str) -> anyhow::Result<Self> {
-    let regex_pattern = Self::get_regex_pattern(pattern, flags);
-    match regex::Regex::new(&regex_pattern).map(Self::from_optimized) {
-      Ok(reg) => Ok(reg),
-      Err(_) => {
-        let regex = regress::Regex::with_flags(pattern, flags)?;
-        Ok(Self(HybridRegexInner::Ecma { regex, sticky: flags.contains('y') }))
+    // `g` and `d` do not change what `matches` / `replace` / `replace_all` return
+    // (`regress` ignores them too), but they make `regex::Regex::new` fail. Drop
+    // them so that patterns such as Vite's `/…/dg` code filters use the `regex`
+    // crate. `y`, `v` and unknown flags stay on `regress`.
+    if let Some(engine_flags) = flags_for_regex_crate(flags) {
+      let regex_pattern = Self::get_regex_pattern(pattern, &engine_flags);
+      if let Ok(reg) = regex::Regex::new(&regex_pattern) {
+        return Ok(Self::from_optimized(reg));
       }
     }
+    let regex = regress::Regex::with_flags(pattern, flags)?;
+    Ok(Self(HybridRegexInner::Ecma {
+      regex,
+      sticky: flags.contains('y'),
+      source: pattern.into(),
+      flags: flags.into(),
+    }))
   }
 
   pub fn as_optimized(&self) -> Option<&regex::Regex> {
@@ -129,6 +146,15 @@ impl HybridRegex {
     match &self.0 {
       HybridRegexInner::Optimized(regex) => Some(regex.as_str()),
       HybridRegexInner::Ecma { .. } => None,
+    }
+  }
+
+  /// Returns `(pattern, flags)`. The optimized engine keeps its flags inside the
+  /// pattern (for example `(?Ri)a`), so its flags part is empty.
+  pub fn source_and_flags(&self) -> (&str, &str) {
+    match &self.0 {
+      HybridRegexInner::Optimized(regex) => (regex.as_str(), ""),
+      HybridRegexInner::Ecma { source, flags, .. } => (source, flags),
     }
   }
 
@@ -200,6 +226,20 @@ impl HybridRegex {
   }
 }
 
+/// Flags to hand to the `regex` crate, or `None` when the ECMAScript engine
+/// is required. See [`HybridRegex::with_flags`].
+fn flags_for_regex_crate(flags: &str) -> Option<String> {
+  let mut out = String::with_capacity(flags.len());
+  for c in flags.chars() {
+    match c {
+      'g' | 'd' => {}
+      'i' | 'm' | 's' | 'u' => out.push(c),
+      _ => return None,
+    }
+  }
+  Some(out)
+}
+
 #[cfg(test)]
 mod test {
   use crate::js_regex::HybridRegex;
@@ -247,6 +287,19 @@ mod test {
   }
 
   #[test]
+  fn source_and_flags_tell_flags_apart() {
+    let plain = HybridRegex::with_flags("a", "").unwrap();
+    let insensitive = HybridRegex::with_flags("a", "i").unwrap();
+    assert_ne!(plain.source_and_flags(), insensitive.source_and_flags());
+
+    let ecma = HybridRegex::with_flags("a(?=b)", "i").unwrap();
+    assert!(ecma.uses_ecma());
+    assert_eq!(ecma.source_and_flags(), ("a(?=b)", "i"));
+    let ecma_global = HybridRegex::with_flags("a(?=b)", "ig").unwrap();
+    assert_ne!(ecma.source_and_flags(), ecma_global.source_and_flags());
+  }
+
+  #[test]
   fn js_regex_compat_dot() {
     let dot_reg = HybridRegex::new(".").unwrap();
     assert!(!dot_reg.matches("\n"));
@@ -265,5 +318,52 @@ mod test {
     let reg = HybridRegex::with_flags("a$", "m").unwrap();
     assert!(reg.matches("a\n"));
     assert!(reg.matches("a\r\n"));
+  }
+
+  #[test]
+  fn global_and_has_indices_flags_use_the_fast_engine() {
+    // Vite's build-import-analysis / worker filters are `/…/dg`. `g` and `d`
+    // must not push an otherwise-supported pattern onto `regress`.
+    let reg = HybridRegex::with_flags("import\\.meta\\.url", "dg").unwrap();
+    assert!(!reg.uses_ecma());
+    assert!(reg.matches("new URL('./x', import.meta.url)"));
+    assert!(!reg.matches("no meta url here"));
+
+    // `i` still applies when combined with the irrelevant flags.
+    let reg = HybridRegex::with_flags("abc", "gid").unwrap();
+    assert!(!reg.uses_ecma());
+    assert!(reg.matches("ABC"));
+  }
+
+  #[test]
+  fn vite_import_meta_url_code_filters_use_the_fast_engine() {
+    // Exact patterns from Vite's `assetImportMetaUrlRE` / `workerImportMetaUrlRE`.
+    let asset = HybridRegex::with_flags(
+      "\\bnew\\s+URL\\s*\\(\\s*('[^']+'|\"[^\"]+\"|`[^`]+`)\\s*,\\s*import\\.meta\\.url\\s*(?:,\\s*)?\\)",
+      "dg",
+    )
+    .unwrap();
+    assert!(!asset.uses_ecma());
+    assert!(asset.matches("const u = new URL('./a.png', import.meta.url)"));
+    assert!(asset.matches("new URL(`./a.png`, import.meta.url)"));
+    assert!(!asset.matches("const u = new URL('./a.png', other.url)"));
+    assert!(!asset.matches("function newURL() { return import.meta.url }"));
+
+    let worker = HybridRegex::with_flags(
+      "\\bnew\\s+(?:Worker|SharedWorker)\\s*\\(\\s*(new\\s+URL\\s*\\(\\s*('[^']+'|\"[^\"]+\"|`[^`]+`)\\s*,\\s*import\\.meta\\.url\\s*(?:,\\s*)?\\))",
+      "dg",
+    )
+    .unwrap();
+    assert!(!worker.uses_ecma());
+    assert!(worker.matches("new Worker(new URL('./w.js', import.meta.url))"));
+    assert!(worker.matches("new SharedWorker(new URL('./w.js', import.meta.url))"));
+    assert!(!worker.matches("new Worker('./w.js')"));
+  }
+
+  #[test]
+  fn sticky_and_unicode_sets_still_use_ecma() {
+    assert!(HybridRegex::with_flags("a", "y").unwrap().uses_ecma());
+    assert!(HybridRegex::with_flags("a", "dy").unwrap().uses_ecma());
+    assert!(HybridRegex::with_flags("[\\p{ASCII}]", "v").unwrap().uses_ecma());
   }
 }

@@ -5,7 +5,7 @@ use itertools::Itertools;
 use oxc_index::IndexVec;
 use rolldown_common::{
   BarrelState, EcmaModuleAstUsage, GetLocalDbMut, ImporterRecord, Module, ModuleId, ModuleIdx,
-  ResolvedId, StableModuleId,
+  ModuleSideEffectsOverrides, ResolvedId, StableModuleId,
 };
 use rolldown_error::BuildResult;
 use rolldown_plugin::PluginDriver;
@@ -15,7 +15,9 @@ use sugar_path::SugarPath;
 
 use crate::{
   SharedOptions,
-  module_loader::{deferred_scan_data::defer_sync_scan_data, module_loader::VisitState},
+  module_loader::{
+    module_loader::VisitState, module_side_effects_overrides::apply_module_side_effects_overrides,
+  },
   stages::scan_stage::{NormalizedScanStageOutput, ScanStageOutput},
 };
 
@@ -34,6 +36,11 @@ pub struct ScanStageCache {
   /// Only files the graph still needs are queued; see
   /// [`ModuleLoader::revert_partial_scan`](crate::module_loader::module_loader::ModuleLoader).
   pub pending_rescans: Vec<ResolvedId>,
+  /// Files of a build that failed after its scan had updated the cache, in `buildEnd` for example;
+  /// every build fetches them again until one gets through its scan, so the error keeps surfacing
+  /// until the files are fixed. HMR updates leave them queued: they do not run `buildEnd`. Only
+  /// files the graph still needs are queued; see [`Self::still_needed`].
+  pub pending_build_rescans: Vec<ResolvedId>,
   pub user_defined_entry: FxHashSet<ModuleId>,
   /// Common directory of the entries of the last full scan, configured and emitted. A partial scan
   /// does not see every entry, so the path externals it adds render relative to this directory.
@@ -62,14 +69,18 @@ impl ScanStageCache {
     self.snapshot.take()
   }
 
-  pub async fn update_defer_sync_data(&mut self, options: &SharedOptions) -> BuildResult<()> {
+  pub async fn apply_module_side_effects_overrides(
+    &mut self,
+    options: &SharedOptions,
+    overrides: &ModuleSideEffectsOverrides,
+  ) -> BuildResult<()> {
     if let Some(mut snapshot) = self.take_snapshot() {
-      // `defer_sync_scan_data` mutates `snapshot` in place; restore it on every
+      // `apply_module_side_effects_overrides` mutates `snapshot` in place; restore it on every
       // outcome. Bailing with `?` would drop it, leaving `self.snapshot == None`
-      // and panicking the next HMR cycle's `get_snapshot()`. A partially-synced
+      // and panicking the next HMR cycle's `get_snapshot()`. A partially-updated
       // snapshot is recoverable; a missing one is not.
       // See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
-      let result = defer_sync_scan_data(options, &self.module_id_to_idx, &mut snapshot).await;
+      let result = apply_module_side_effects_overrides(options, overrides, &mut snapshot).await;
       self.set_snapshot(snapshot);
       result?;
     }
@@ -123,6 +134,34 @@ impl ScanStageCache {
     importers
   }
 
+  /// Of `resolved_ids`, the files to fetch again after a failed build: entries, or files something
+  /// still imports on `importers`, the freshest edge state. A broken file whose last import was
+  /// removed must not fail every later build; a fresh build of the same tree would succeed without
+  /// it.
+  ///
+  /// # Panic
+  /// - if the snapshot is unset
+  pub fn still_needed(
+    &self,
+    importers: &IndexVec<ModuleIdx, Vec<ImporterRecord>>,
+    resolved_ids: Vec<ResolvedId>,
+  ) -> Vec<ResolvedId> {
+    resolved_ids
+      .into_iter()
+      .filter(|resolved_id| {
+        if self.user_defined_entry.contains(&resolved_id.id) {
+          return true;
+        }
+        let Some(state) = self.module_id_to_idx.get(&resolved_id.id) else {
+          return false;
+        };
+        let idx = state.idx();
+        self.get_snapshot().user_defined_entry_modules.contains(&idx)
+          || importers.get(idx).is_some_and(|records| !records.is_empty())
+      })
+      .collect()
+  }
+
   pub fn merge(
     &mut self,
     mut scan_stage_output: ScanStageOutput,
@@ -150,6 +189,10 @@ impl ScanStageCache {
         modules
       }
     };
+    // A rebuild can add the first module that preserves JSX.
+    if scan_stage_output.symbol_ref_db.has_module_preserve_jsx() {
+      cache.symbol_ref_db.set_has_module_preserve_jsx();
+    }
     let rescanned_module_idxs = modules.iter().map(|(idx, _)| *idx).collect::<FxHashSet<_>>();
     // merge module_table, index_ast_scope, index_ecma_ast
     for (new_idx, new_module) in modules {
@@ -301,7 +344,11 @@ impl ScanStageCache {
       };
       plugin_driver.set_module_info(
         &module.id,
-        Arc::new(module.to_module_info(None, cache.user_defined_entry_modules.contains(&idx))),
+        Arc::new(module.to_module_info(
+          None,
+          cache.user_defined_entry_modules.contains(&idx),
+          plugin_driver.module_info_side_effects(&module.id),
+        )),
       );
     }
 
@@ -352,6 +399,7 @@ impl ScanStageCache {
       warnings: vec![],
       dynamic_import_exports_usage_map: cache.dynamic_import_exports_usage_map.clone(),
       overrode_preserve_entry_signature_map: cache.overrode_preserve_entry_signature_map.clone(),
+      async_fallback_importers: Vec::new(),
       entry_point_to_reference_ids: cache.entry_point_to_reference_ids.clone(),
       flat_options: cache.flat_options,
       user_defined_entry_modules: cache.user_defined_entry_modules.clone(),

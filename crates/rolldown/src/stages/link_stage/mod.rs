@@ -7,7 +7,7 @@ use rolldown_common::common_debug_symbol_ref;
 use rolldown_common::{
   ConstExportMeta, DependedRuntimeHelperMap, EntryPoint, EntryPointKind, FlatOptions, ImportKind,
   ModuleIdx, ModuleTable, PreserveEntrySignatures, RetainedExportSymbols, RuntimeModuleBrief,
-  SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
+  StmtInfoIdx, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
   dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_error::Diagnostics;
@@ -39,6 +39,7 @@ mod cross_module_optimization;
 mod determine_module_exports_kind;
 mod generate_lazy_export;
 mod patch_module_dependencies;
+mod promote_deferred_write_constants;
 mod prune_constant_branches;
 mod reference_needed_symbols;
 mod refine_stmt_side_effects;
@@ -80,6 +81,7 @@ pub struct LinkStageOutput {
   /// https://rollupjs.org/plugin-development/#this-emitfile
   /// Used to store `preserveSignature` specified with `this.emitFile` in plugins.
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
+  pub async_fallback_importers: Vec<ModuleIdx>,
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
   pub global_constant_symbol_map: FxHashMap<SymbolRef, ConstExportMeta>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
@@ -127,6 +129,7 @@ pub struct LinkStage<'a> {
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
+  pub async_fallback_importers: Vec<ModuleIdx>,
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
   pub global_constant_symbol_map: FxHashMap<SymbolRef, ConstExportMeta>,
   /// Imports whose binding lazy barrel left uncertain by skipping a record they depend on.
@@ -139,6 +142,8 @@ pub struct LinkStage<'a> {
   pub tla_keyword_span_map: FxHashMap<ModuleIdx, Span>,
   /// Computed during `include_statements`, reused when building `LinkStageOutput`.
   pub has_enum_inlining: bool,
+  /// The writer statements of each constant that `promote_deferred_write_constants` added.
+  promoted_constant_writers: Vec<(ModuleIdx, Vec<StmtInfoIdx>)>,
   /// Module side-effect verdicts as the scan stage left them. See
   /// `recompute_analyzed_side_effects`.
   pub scan_time_side_effects: IndexVec<ModuleIdx, ScanTimeSideEffects>,
@@ -264,27 +269,35 @@ impl<'a> LinkStage<'a> {
       external_import_namespace_merger: FxHashMap::default(),
       overrode_preserve_entry_signature_map: scan_stage_output
         .overrode_preserve_entry_signature_map,
+      async_fallback_importers: scan_stage_output.async_fallback_importers,
       entry_point_to_reference_ids: scan_stage_output.entry_point_to_reference_ids,
       flat_options: scan_stage_output.flat_options,
       user_defined_entry_modules: scan_stage_output.user_defined_entry_modules,
       tla_module_count: scan_stage_output.tla_module_count,
       tla_keyword_span_map: scan_stage_output.tla_keyword_span_map,
       has_enum_inlining: false,
+      promoted_constant_writers: Vec::new(),
     }
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
   pub fn link(mut self) -> (LinkStageOutput, IndexEcmaAst, UsedSymbolRefsBuilder) {
     self.sort_modules();
-    self.compute_tla();
+    if self.options.experimental.is_import_defer_enabled() {
+      self.mark_tla_before_tree_shaking();
+    }
     self.determine_module_exports_kind();
     self.determine_safely_merge_cjs_ns();
-    self.wrap_modules();
+    let deferred_esm_targets = self.wrap_modules();
     self.generate_lazy_export();
+    self.create_deferred_namespaces(&deferred_esm_targets);
     self.determine_side_effects();
     self.bind_imports_and_exports();
     self.create_exports_for_ecma_modules();
+    self.promote_deferred_write_constants();
+    self.exclude_cyclic_vars_from_inline_const();
     let unreachable_import_expression_node_ids = self.cross_module_optimization();
+    self.exclude_jsx_element_names_from_inline_const();
     self.refine_stmt_side_effects_with_imported_constants();
     // The passes above only relax statement flags. Module verdicts must follow before
     // `reference_needed_symbols` derives import flags from them.
@@ -292,7 +305,10 @@ impl<'a> LinkStage<'a> {
     self.reference_needed_symbols();
     self.prune_constant_branches();
     self.include_statements(&unreachable_import_expression_node_ids);
+    self.compute_tla();
+    self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
+    self.mark_lazy_namespace_externals();
     self.patch_module_dependencies();
 
     tracing::trace!(
@@ -318,6 +334,7 @@ impl<'a> LinkStage<'a> {
         safely_merge_cjs_ns_map: self.safely_merge_cjs_ns_map,
         external_import_namespace_merger: self.external_import_namespace_merger,
         overrode_preserve_entry_signature_map: self.overrode_preserve_entry_signature_map,
+        async_fallback_importers: self.async_fallback_importers,
         entry_point_to_reference_ids: self.entry_point_to_reference_ids,
         global_constant_symbol_map: self.global_constant_symbol_map,
         normal_symbol_exports_chain_map: self.normal_symbol_exports_chain_map,

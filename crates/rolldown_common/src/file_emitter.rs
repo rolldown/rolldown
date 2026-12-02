@@ -9,7 +9,7 @@ use dashmap::{DashMap, DashSet, Entry};
 use rolldown_error::{BuildDiagnostic, InvalidOptionType};
 use rolldown_std_utils::normalize_path_buf_to_slash;
 use rolldown_utils::dashmap::{FxDashMap, FxDashSet};
-use rolldown_utils::make_unique_name::make_unique_name;
+use rolldown_utils::make_unique_name::{make_unique_name, release_unique_name};
 use rolldown_utils::stabilize_id::stabilize_id;
 use rolldown_utils::xxhash::{xxhash_base64_url, xxhash_with_base};
 use std::ffi::OsStr;
@@ -18,11 +18,12 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct EmittedAsset {
   pub name: Option<String>,
   pub original_file_name: Option<String>,
   pub file_name: Option<ArcStr>,
+  pub immutable: bool,
   pub source: StrOrBytes,
 }
 
@@ -44,7 +45,7 @@ impl EmittedAsset {
   }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct EmittedChunk {
   pub name: Option<ArcStr>,
   pub file_name: Option<ArcStr>,
@@ -62,6 +63,7 @@ pub struct EmittedChunkInfo {
 #[derive(Debug, Clone)]
 pub struct EmittedPrebuiltChunk {
   pub file_name: ArcStr,
+  pub immutable: bool,
   pub name: Option<ArcStr>,
   pub code: String,
   pub exports: Vec<String>,
@@ -74,7 +76,7 @@ pub struct EmittedPrebuiltChunk {
 
 #[derive(Debug)]
 pub struct FileEmitter {
-  tx: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
+  tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
   source_hash_to_reference_id: FxDashMap<ArcStr, ArcStr>,
   names: FxDashMap<ArcStr, u32>,
   files: FxDashMap<ArcStr, OutputAsset>,
@@ -152,7 +154,7 @@ impl FileEmitter {
       (&chunk.name, chunk.importer.as_deref().map(stable), stable(&chunk.id), &chunk.file_name)
     ));
     sender
-      .send(ModuleLoaderMsg::AddEntryModule(Box::new(AddEntryModuleMsg {
+      .unbounded_send(ModuleLoaderMsg::AddEntryModule(Box::new(AddEntryModuleMsg {
         chunk: Arc::clone(&chunk),
         reference_id: reference_id.clone(),
       })))
@@ -208,13 +210,20 @@ impl FileEmitter {
                 .as_deref()
                 .is_some_and(|n| output.names.iter().all(|e| (n.len(), n) < (e.len(), e.as_str())))
             {
+              // Pass the current filename so `generate_file_name` releases it: `self.names` still
+              // reserves it for this very asset. Otherwise a template without `[name]` (e.g.
+              // `assets/[hash][extname]`) renders the same filename and it collides with itself
+              // (`<hash>2.svg`), and with `[name]` the abandoned filename stays reserved and
+              // pushes a later asset to a suffix (rolldown#11395).
               self.generate_file_name(
                 &mut file,
                 &hash,
                 asset_filename_template,
                 sanitized_file_name,
+                Some(&output.filename),
               )?;
               output.filename = file.file_name.clone().unwrap();
+              output.immutable = file.immutable;
             }
             if let Some(name) = file.name {
               output.names.push(name);
@@ -291,6 +300,7 @@ impl FileEmitter {
     hash: &ArcStr,
     filename_template: Option<FilenameTemplate>,
     sanitized_file_name: Option<ArcStr>,
+    replaced_file_name: Option<&ArcStr>,
   ) -> anyhow::Result<()> {
     if file.file_name.is_none() {
       let sanitized_file_name = sanitized_file_name.expect("should has sanitized file name");
@@ -310,22 +320,31 @@ impl FileEmitter {
       });
       let filename_template =
         filename_template.expect("should has filename template without filename");
-
+      let mut immutable = false;
       let mut filename = filename_template
         .render(
           name.as_deref(),
           None,
           Some(extension.unwrap_or_default()),
           None,
-          Some(|len: Option<usize>| Ok(&hash[..len.map_or(8, |len| len.clamp(1, 21))])),
+          Some(|len: Option<usize>| {
+            immutable = true;
+            Ok(&hash[..len.map_or(8, |len| len.clamp(1, 21))])
+          }),
         )?
         .into();
 
+      // Release the replaced filename only after rendering succeeded, so a render error keeps
+      // it reserved for the asset that still uses it.
+      if let Some(replaced_file_name) = replaced_file_name {
+        release_unique_name(replaced_file_name, &self.names);
+      }
       // deconflict file name
       // TODO(underfin): could be using bundle files key as `make_unique_name`
       filename = make_unique_name(&filename, &self.names);
 
       file.file_name = Some(filename);
+      file.immutable = immutable;
     }
     Ok(())
   }
@@ -338,7 +357,7 @@ impl FileEmitter {
     asset_filename_template: Option<FilenameTemplate>,
     sanitized_file_name: Option<ArcStr>,
   ) -> anyhow::Result<()> {
-    self.generate_file_name(file, hash, asset_filename_template, sanitized_file_name)?;
+    self.generate_file_name(file, hash, asset_filename_template, sanitized_file_name, None)?;
     // The emitter is reused across dev-mode rebuilds. If this asset was already flushed
     // to a bundle but is now re-emitted with different content, mark it dirty so that
     // `add_additional_files` flushes it again instead of dropping the update.
@@ -353,6 +372,7 @@ impl FileEmitter {
       reference_id,
       OutputAsset {
         filename: file.file_name.clone().unwrap(),
+        immutable: file.immutable,
         source: std::mem::take(&mut file.source),
         names: std::mem::take(&mut file.name).map_or(vec![], |name| vec![name]),
         original_file_names: std::mem::take(&mut file.original_file_name)
@@ -360,6 +380,11 @@ impl FileEmitter {
       },
     );
     Ok(())
+  }
+
+  pub fn asset_and_prebuilt_chunk_filenames(&self) -> impl Iterator<Item = ArcStr> + '_ {
+    let assets = self.files.iter().map(|file| file.filename.clone());
+    assets.chain(self.prebuilt_chunks.iter().map(|chunk| chunk.file_name.clone()))
   }
 
   pub fn add_additional_files(
@@ -400,6 +425,7 @@ impl FileEmitter {
       original_file_names.sort_unstable();
       additional_assets.push(Output::Asset(Arc::new(OutputAsset {
         filename: value.filename.clone(),
+        immutable: value.immutable,
         names,
         original_file_names,
         source: std::mem::take(&mut value.source),
@@ -433,6 +459,7 @@ impl FileEmitter {
         module_ids: vec![],
         exports: value.exports.iter().map(|s| s.as_str().into()).collect(),
         filename: value.file_name.clone(),
+        immutable: value.immutable,
         modules: Modules { keys: vec![], values: vec![] },
         imports: vec![],
         dynamic_imports: vec![],
@@ -446,7 +473,7 @@ impl FileEmitter {
 
   pub fn set_context_load_modules_tx(
     &self,
-    tx: Option<tokio::sync::mpsc::UnboundedSender<ModuleLoaderMsg>>,
+    tx: Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>,
   ) -> anyhow::Result<()> {
     *self.tx.lock().ok().context("Failed to acquire FileEmitter tx lock")? = tx;
     Ok(())
@@ -516,7 +543,7 @@ mod tests {
     let emit = |cwd: &Path, id: &str| {
       let options = NormalizedBundlerOptions { cwd: cwd.to_path_buf(), ..Default::default() };
       let emitter = FileEmitter::new(Arc::new(options));
-      let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+      let (tx, _rx) = futures::channel::mpsc::unbounded();
       emitter.set_context_load_modules_tx(Some(tx)).unwrap();
       emitter
         .emit_chunk(Arc::new(EmittedChunk { id: id.to_string(), ..Default::default() }))

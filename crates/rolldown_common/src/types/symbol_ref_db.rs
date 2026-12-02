@@ -24,7 +24,7 @@ pub struct SymbolRefDataClassic {
 
 bitflags::bitflags! {
   #[derive(Debug, Default, Clone, Copy)]
-  pub struct SymbolRefFlags: u8 {
+  pub struct SymbolRefFlags: u16 {
     const IsNotReassigned = 1;
     /// The function is side-effect-free solely because of a `@__NO_SIDE_EFFECTS__` annotation,
     /// NOT because its body is empty. Such functions may still use their arguments, so
@@ -61,6 +61,16 @@ bitflags::bitflags! {
     /// A binding that always holds a top-level function that never reads `this`, so calling it as
     /// a namespace member cannot observe the namespace.
     const NeverReadsThis = 1 << 7;
+    /// A root `var` that code may read before its declarator assigns it, when it is `undefined`.
+    /// Its value is not inlined. See `internal-docs/inline-const/design.md`.
+    const ReadBeforeAssigned = 1 << 8;
+    /// Set with `SideEffectsFreeFunction` when `export { fn }` or `export default fn` exports the
+    /// function instead of its declaration. The linker checks initialization, the result, and
+    /// the rest of the statement before removing these calls. See `cross_module_optimization.rs`.
+    const ExportedSeparately = 1 << 9;
+    /// Calling this function only binds and returns a parameter. Its result can expose an
+    /// argument to later code, for example a callback containing a dynamic import.
+    const ReturnsParameter = 1 << 10;
   }
 }
 
@@ -82,8 +92,6 @@ pub struct SymbolRefDbForModule {
   /// Facades created or reused since `begin_link`, in creation order.
   link_facades: Vec<(CompactStr, SymbolId)>,
   linking: bool,
-  #[cfg(debug_assertions)]
-  create_reason: FxHashMap<SymbolRef, String>,
 }
 
 impl Default for SymbolRefDbForModule {
@@ -97,28 +105,31 @@ impl Default for SymbolRefDbForModule {
       reusable_link_facades: FxHashMap::default(),
       link_facades: Vec::new(),
       linking: false,
-      #[cfg(debug_assertions)]
-      create_reason: FxHashMap::default(),
     }
   }
 }
 
 impl SymbolRefDbForModule {
-  pub fn new(scoping: Scoping, owner_idx: ModuleIdx, top_level_scope_id: ScopeId) -> Self {
+  /// Reserves `facade_symbol_reserve` extra slots in `classic_data` for the facade symbols that
+  /// are added later.
+  pub fn new(
+    scoping: Scoping,
+    owner_idx: ModuleIdx,
+    top_level_scope_id: ScopeId,
+    facade_symbol_reserve: u32,
+  ) -> Self {
+    let len = scoping.symbols_len();
+    let mut classic_data = IndexVec::with_capacity(len + facade_symbol_reserve as usize);
+    classic_data.resize(len, SymbolRefDataClassic::default());
     Self {
       owner_idx,
       root_scope_id: top_level_scope_id,
-      classic_data: IndexVec::from_vec(vec![
-        SymbolRefDataClassic::default();
-        scoping.symbols_len()
-      ]),
+      classic_data,
       ast_scopes: AstScopes::new(scoping),
       flags: FxHashMap::default(),
       reusable_link_facades: FxHashMap::default(),
       link_facades: Vec::new(),
       linking: false,
-      #[cfg(debug_assertions)]
-      create_reason: FxHashMap::default(),
     }
   }
 
@@ -131,7 +142,6 @@ impl SymbolRefDbForModule {
   }
 
   /// The `facade` means the symbol is actually not exist in the AST.
-  #[cfg_attr(debug_assertions, track_caller)]
   pub fn create_facade_root_symbol_ref(&mut self, name: &str) -> SymbolRef {
     let reused =
       if self.linking { self.reusable_link_facades.get_mut(name).and_then(Vec::pop) } else { None };
@@ -151,19 +161,7 @@ impl SymbolRefDbForModule {
       self.link_facades.push((CompactStr::from(name), symbol_id));
     }
 
-    let ret = SymbolRef::from((self.owner_idx, symbol_id));
-    #[cfg(debug_assertions)]
-    {
-      let location = std::panic::Location::caller();
-      self.create_reason.insert(
-        ret,
-        format!(
-          "create facade root symbol ref for {:?} -> {}.\nlocation: {}",
-          self.owner_idx, name, location
-        ),
-      );
-    }
-    ret
+    SymbolRef::from((self.owner_idx, symbol_id))
   }
 
   /// Check if a symbol is a facade symbol (synthetic, not present in the original AST).
@@ -272,8 +270,6 @@ impl SymbolRefDb {
         reusable_link_facades: inner.reusable_link_facades.clone(),
         link_facades: Vec::new(),
         linking: false,
-        #[cfg(debug_assertions)]
-        create_reason: inner.create_reason.clone(),
       }));
     }
     Self { inner: vec, has_module_preserve_jsx: self.has_module_preserve_jsx }
@@ -450,16 +446,6 @@ impl SymbolRefDb {
     let local_db = self.inner[refer.owner].unpack_ref();
     local_db.ast_scopes.symbol_scope_id(refer.symbol) == local_db.root_scope_id
   }
-
-  #[cfg(debug_assertions)]
-  /// If it is not a facade symbol, `No create reason found` will be returned.
-  pub fn get_create_reason(&self, symbol_ref: &SymbolRef) -> &str {
-    self
-      .local_db(symbol_ref.owner)
-      .create_reason
-      .get(symbol_ref)
-      .map_or("No create reason found", |reason| reason.as_str())
-  }
 }
 
 pub trait GetLocalDb {
@@ -511,7 +497,7 @@ mod tests {
     let mut db = SymbolRefDb::new();
     db.store_local_db(
       module(),
-      SymbolRefDbForModule::new(Scoping::default(), module(), ScopeId::new(0)),
+      SymbolRefDbForModule::new(Scoping::default(), module(), ScopeId::new(0), 0),
     );
     db
   }

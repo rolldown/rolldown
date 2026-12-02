@@ -4,6 +4,7 @@ import { rolldown } from './api/rolldown';
 import type { RolldownBuild } from './api/rolldown/rolldown-build';
 import { watch } from './api/watch';
 import { RolldownMagicString } from './binding-magic-string';
+import type { ReplacementFunction } from './binding-magic-string';
 import type {
   RolldownWatcher,
   RolldownWatcherEvent,
@@ -81,6 +82,7 @@ import type {
   RolldownPlugin,
   RolldownPluginOption,
   SourceDescription,
+  TransformExtraOptions,
   TransformResult,
 } from './plugin';
 import type { UniqueModuleId } from './utils/module-id';
@@ -92,7 +94,6 @@ import type {
 } from './plugin/fs';
 import type { GeneralHookFilter, HookFilter, ModuleTypeFilter } from './plugin/hook-filter';
 import type { MinimalPluginContext, PluginContextMeta } from './plugin/minimal-plugin-context';
-import type { DefineParallelPluginResult } from './plugin/parallel-plugin';
 import type {
   EmittedAsset,
   EmittedChunk,
@@ -148,7 +149,6 @@ export type {
   CommentsOptions,
   ConfigExport,
   CustomPluginOptions,
-  DefineParallelPluginResult,
   EmittedAsset,
   EmittedChunk,
   EmittedFile,
@@ -204,6 +204,7 @@ export type {
   PreRenderedChunk,
   RenderedChunk,
   RenderedModule,
+  ReplacementFunction,
   ResolvedId,
   ResolveFileUrlArgs,
   ResolveIdExtraOptions,
@@ -230,6 +231,7 @@ export type {
   SourceMap,
   SourcemapIgnoreListOption,
   SourceMapInput,
+  TransformExtraOptions,
   TransformPluginContext,
   TransformResult,
   TreeshakingOptions,

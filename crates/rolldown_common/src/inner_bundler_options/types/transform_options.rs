@@ -1,5 +1,4 @@
 use std::{
-  ops::{Deref, DerefMut},
   path::{Path, PathBuf},
   sync::Arc,
 };
@@ -150,20 +149,6 @@ pub struct TransformOptions {
   pub should_transform_js: bool,
 }
 
-impl Deref for TransformOptions {
-  type Target = TransformOptionsInner;
-
-  fn deref(&self) -> &Self::Target {
-    &self.inner
-  }
-}
-
-impl DerefMut for TransformOptions {
-  fn deref_mut(&mut self) -> &mut Self::Target {
-    &mut self.inner
-  }
-}
-
 impl TransformOptions {
   #[inline]
   pub fn new(options: OxcTransformOptions, target: EngineTargets, jsx_preset: JsxPreset) -> Self {
@@ -180,6 +165,10 @@ impl TransformOptions {
   pub fn new_raw(raw: RawTransformOptions, target: EngineTargets, jsx_preset: JsxPreset) -> Self {
     let should_transform_js = target_needs_js_transform(&target);
     Self { inner: TransformOptionsInner::Raw(raw), target, jsx_preset, should_transform_js }
+  }
+
+  pub(crate) fn inner(&self) -> &TransformOptionsInner {
+    &self.inner
   }
 
   #[inline]

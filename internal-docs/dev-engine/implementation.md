@@ -211,6 +211,7 @@ pub enum CoordinatorMsg {
   ModuleChanged {                            // programmatic module change
     module_id: String,
     watch_files: Arc<FxDashSet<ArcStr>>,     // the lazy compile's watch list; see §15
+    rebuild: bool,                           // a lost HMR update is pending, so queue a Rebuild
   },
   Close,                                     // shut the coordinator down
 }
@@ -218,17 +219,17 @@ pub enum CoordinatorMsg {
 
 Routing happens in `BundleCoordinator::run` (`bundle_coordinator.rs:98-150`):
 
-| Message                    | Handler                                      |
-| -------------------------- | -------------------------------------------- |
-| `WatchEvent`               | `handle_watch_event` → `handle_file_changes` |
-| `BundleCompleted`          | `handle_bundle_completed`                    |
-| `ScheduleBuildIfStale`     | `schedule_build_if_stale`, reply with result |
-| `GetState`                 | `create_state_snapshot`, reply               |
-| `EnsureLatestBundleOutput` | `ensure_latest_bundle_output`, reply         |
-| `TriggerFullBuild`         | `trigger_full_build` (no reply)              |
-| `GetWatchedFiles`          | reply with the watched paths of the watcher  |
-| `ModuleChanged`            | watch its files, queue a `Rebuild`, schedule |
-| `Close`                    | await running task, then `break` the loop    |
+| Message                    | Handler                                                       |
+| -------------------------- | ------------------------------------------------------------- |
+| `WatchEvent`               | `handle_watch_event` → `handle_file_changes`                  |
+| `BundleCompleted`          | `handle_bundle_completed`                                     |
+| `ScheduleBuildIfStale`     | `schedule_build_if_stale`, reply with result                  |
+| `GetState`                 | `create_state_snapshot`, reply                                |
+| `EnsureLatestBundleOutput` | `ensure_latest_bundle_output`, reply                          |
+| `TriggerFullBuild`         | `trigger_full_build` (no reply)                               |
+| `GetWatchedFiles`          | reply with the watched paths of the watcher                   |
+| `ModuleChanged`            | watch its files; if `rebuild`, queue a `Rebuild` and schedule |
+| `Close`                    | await running task, then `break` the loop                     |
 
 The producers:
 
@@ -314,7 +315,7 @@ stateDiagram-v2
 
     %% rebuild triggers (no file change)
     Idle --> InProgress : EnsureLatestBundleOutput when stale<br/>queue empty Rebuild
-    Idle --> InProgress : ModuleChanged<br/>queue Rebuild
+    Idle --> InProgress : ModuleChanged with rebuild (lost HMR update)<br/>queue Rebuild
     Idle --> FullBuildInProgress : TriggerFullBuild<br/>clear queue + FullBuild
     Failed --> FullBuildInProgress : TriggerFullBuild
     FullBuildFailed --> FullBuildInProgress : TriggerFullBuild
@@ -341,13 +342,18 @@ the state mutation itself is the `schedule_build_if_stale` row above. They
 are the distinct ways a build gets initiated — a file change is only one
 of them.
 
-| Trigger                                                      | Enqueues                       | Resulting state       | Site                                                |
-| ------------------------------------------------------------ | ------------------------------ | --------------------- | --------------------------------------------------- |
-| File change, steady state (`Idle` / `InProgress` / `Failed`) | `Hmr` or `HmrRebuild`          | `InProgress`          | `handle_file_changes`, `:202`                       |
-| File change, `FullBuildFailed`                               | `FullBuild` (clears the stash) | `FullBuildInProgress` | `handle_file_changes`, `:248`                       |
-| Browser access while stale (`EnsureLatestBundleOutput`)      | empty-files `Rebuild`          | `InProgress`          | `ensure_latest_bundle_output`, `:401` (push `:419`) |
-| Programmatic module change (`ModuleChanged`)                 | `Rebuild`                      | `InProgress`          | run loop, `:138-155`                                |
-| Manual full build (`TriggerFullBuild`)                       | clears queue, `FullBuild`      | `FullBuildInProgress` | `trigger_full_build`, `:457`                        |
+| Trigger                                                                      | Enqueues                       | Resulting state       | Site                                                |
+| ---------------------------------------------------------------------------- | ------------------------------ | --------------------- | --------------------------------------------------- |
+| File change, steady state (`Idle` / `InProgress` / `Failed`)                 | `Hmr` or `HmrRebuild`          | `InProgress`          | `handle_file_changes`, `:202`                       |
+| File change, `FullBuildFailed`                                               | `FullBuild` (clears the stash) | `FullBuildInProgress` | `handle_file_changes`, `:248`                       |
+| Browser access while stale (`EnsureLatestBundleOutput`)                      | empty-files `Rebuild`          | `InProgress`          | `ensure_latest_bundle_output`, `:401` (push `:419`) |
+| Lazy compile while an HMR update is lost (`ModuleChanged { rebuild: true }`) | `Rebuild`                      | `InProgress`          | run loop, `:150-172`                                |
+| Manual full build (`TriggerFullBuild`)                                       | clears queue, `FullBuild`      | `FullBuildInProgress` | `trigger_full_build`, `:457`                        |
+
+Any other lazy compile enqueues nothing (`ModuleChanged { rebuild: false }`
+only registers watch files): no page loads a lazy route from the build
+output, and the graph already holds the route for the next build (see
+[Repeat Visits](../lazy-compilation/design.md#6-repeat-visits)).
 
 ---
 
@@ -538,17 +544,18 @@ let task_input = if rebuild_strategy.is_always() {
 This is the only place the strategy is read (`bundle_coordinator.rs:212`
 and `:231`).
 
-The engine never decides at run time that an update needs a full page
-reload: the HMR boundary decision lives in the browser (see
-[hmr/design.md](../hmr/design.md)), so an `Hmr` task stays `Hmr`
-whatever the HMR result is (`bundling_task.rs:203-213`). A patch-only
+The engine never decides from the HMR result that an update needs a full
+page reload: the HMR boundary decision lives in the browser (see
+[hmr/design.md](../hmr/design.md)), so HMR generation never changes the
+task kind (`bundling_task.rs:204-224`). Only the §9b upgrade, which runs
+before HMR generation, turns an `Hmr` task into a `FullBuild`. A patch-only
 task leaves `has_stale_bundle_output` set (§12); a client that reloads
 itself lands on the stale-access regeneration path (§13).
 
-### 9b. At run time (`bundling_task.rs:142-201`) — the full-reload upgrade
+### 9b. At run time (`bundling_task.rs:136-202`) — the full-reload upgrade
 
 Before HMR generation, the bundling task upgrades itself to a full build
-in two cases, which no patch or partial scan can express:
+in three cases, which no patch or partial scan can express:
 
 - **A changed file is a known tsconfig.** A tsconfig edit changes how
   every module it governs is transformed. The task first clears the
@@ -566,18 +573,29 @@ in two cases, which no patch or partial scan can express:
   before the merge (a syntax error) is not lost: nothing merged, and
   `pending_rescans` retries the file. For the reasons behind this
   design, see [design.md](./design.md#lost-hmr-updates).
+- **An HMR task finds no snapshot** (`Hmr` or `HmrRebuild`,
+  `!Bundler::has_snapshot`). Some failed full builds empty the cache (see
+  [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+  "Cache integrity on a failed build"), so there is no graph to patch. A
+  `Failed{Rebuild}` state queues `HmrRebuild`, but a change that arrives
+  while the failing build runs is queued as `Hmr` (state `InProgress`,
+  `RebuildStrategy::Never`).
+  Without the upgrade, that `Hmr` task would send a `FullReload` and run
+  no build. Vite holds a `FullReload` until a successful `onOutput`, so
+  the clients would stay on the error until a later build succeeds.
 
-In both cases the task then:
+In all three cases the task then:
 
-1. sends `HmrUpdate::FullReload` with the reason (`"tsconfig change"` or
-   `"an earlier hot update failed"`) to every connected client through
+1. sends `HmrUpdate::FullReload` with the reason (`"tsconfig change"`,
+   `"an earlier hot update failed"` or `"the last full build failed"`) to
+   every connected client through
    `on_hmr_updates` — the only full reloads the engine itself
    originates. A `FullBuild` task has no changed files, so its
    `changedFiles` is `["*"]`: Vite ignores an update with an empty
    `changedFiles`. This is a workaround until Vite delivers a
    `FullReload` with no changed files;
 2. **rewrites its own input** to `TaskInput::FullBuild`
-   (`bundling_task.rs:200`), so the rebuild runs with `ScanMode::Full`
+   (`bundling_task.rs:201`), so the rebuild runs with `ScanMode::Full`
    (§10) and HMR generation is skipped. A successful full build clears
    the lost-update flag (see
    [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)).
@@ -596,7 +614,7 @@ started it:
 | Trigger                                                                   | Task                   |
 | ------------------------------------------------------------------------- | ---------------------- |
 | A file change                                                             | `Hmr` / `HmrRebuild`   |
-| A tab opens a lazy route (`ModuleChanged`, `bundle_coordinator.rs:138`)   | `Rebuild { proxy id }` |
+| A lazy compile, scanned or not (`ModuleChanged { rebuild: true }`)        | `Rebuild { proxy id }` |
 | Vite page access while `Failed{Hmr}` (`triggerBundleRegenerationIfStale`) | `FullBuild`            |
 | Manual retry (`trigger_full_build`, `bundle_coordinator.rs:427`)          | `FullBuild`            |
 
@@ -624,7 +642,7 @@ Triggers that arrive while a full build runs are queued, and the next
 `FullBuild` absorbs them (`TaskInput::merge_with`). So there is at most
 one full build per trigger, often fewer.
 
-### 9c. Resolver cache invalidation at run time (`bundling_task.rs:87-96`, `:162-164`)
+### 9c. Resolver cache invalidation at run time (`bundling_task.rs:80-89`, `:157-162`)
 
 oxc_resolver caches every filesystem lookup, misses as well as hits, and
 its only invalidation is the whole-cache `clear_cache()`
@@ -713,9 +731,10 @@ without forcing a rebuild.
 
 1. **`watchChange` plugin hook** — for each changed file, calls
    `plugin_driver.watch_change` on the last bundle handle.
-2. **Full-reload check** — the §9b upgrade: a changed tsconfig or a
-   lost HMR update sends a `FullReload` to every client and rewrites the
-   input to `FullBuild`. The same block clears the resolver cache per §9c.
+2. **Full-reload check** — the §9b upgrade: a changed tsconfig, a lost
+   HMR update, or an HMR task with no snapshot sends a `FullReload` to
+   every client and rewrites the input to `FullBuild`. The same block
+   clears the resolver cache per §9c.
 3. **HMR generation** — if `require_generate_hmr_update()`, calls
    `generate_hmr_updates`.
 4. **Rebuild** — if `requires_rebuild()`, sets `has_rebuild_happen =
@@ -756,6 +775,13 @@ without forcing a rebuild.
   invokes the `on_hmr_updates` callback if configured.
 
 ### Inside `compute_hmr_update_for_file_changes` (`hmr_stage.rs`)
+
+When the cache has no snapshot, the stage returns a `FullReload` for every
+client and stops. The dev engine does not reach this: `run_inner` upgrades
+such a task to a full build first (§9b). The check is for direct callers of
+`Bundler::compute_hmr_update_for_file_changes`. See
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)
+("Cache integrity on a failed build").
 
 Per changed file:
 
@@ -813,11 +839,12 @@ Then, across all files of the batch:
 8. **Per-client patch** — for each `ClientHmrInput`, the carried set is
    `(affected ∖ shipped[C]) ∪ { m : latest[m] > shipped[C][m] }`: modules
    the client lacks, plus every module the client holds at an older
-   stamp. When the rebuild added static imports, the carried set also
-   gets the part of their static closure the client does not hold
-   (`collect_unheld_sync_deps`, which reads the ship map and the
-   boot-evaluated map; see [hmr/design.md](../hmr/design.md),
-   principle 2). `render_hmr_patch` returns `HmrUpdate::Noop` when
+   stamp. The carried set also gets the part of the static closure the
+   client does not hold, walked from each carried module in the client's
+   ship map or boot-evaluated map (at any stamp) and from each static
+   import the rebuild added (`collect_unheld_sync_deps`, which reads both
+   maps; see [hmr/design.md](../hmr/design.md), principle 2).
+   `render_hmr_patch` returns `HmrUpdate::Noop` when
    nothing is carried and no id changed; otherwise an `HmrPatch` with
    `changed_ids`, `carried`, and `seq: 0` — the dev engine assigns the
    real `seq` afterwards.
@@ -901,10 +928,9 @@ Known gaps in this walk, kept on purpose for now:
   false, else `bundler.incremental_generate(scan_mode)`.
 - On error, sets `self.rebuild_errored = true`.
 - On success, recomputes `DevContext::top_level_evaluated` from the new
-  snapshot (`compute_top_level_evaluated_modules`,
-  `impl_bundler_hmr.rs:81`; call at `bundling_task.rs:397-401`). A
-  client that connects after this rebuild freezes this map into its
-  session at hello.
+  snapshot and output (`compute_top_level_evaluated_modules` in
+  `impl_bundler_hmr.rs`). A client that connects after this rebuild
+  freezes this map into its session at hello.
 - Invokes the `on_output` callback if configured.
 
 Only `TaskInput::FullBuild` produces `ScanMode::Full`. Every other
@@ -1012,7 +1038,11 @@ output on disk / in memory may not reflect the latest source."
 | Successful task that rebuilt (`Rebuild`/`HmrRebuild`) | `false`                           |
 | Successful `Hmr`-only task (no rebuild)               | `true`                            |
 | Failed incremental task                               | `true`                            |
-| `ModuleChanged` received                              | `true`                            |
+| `ModuleChanged { rebuild: true }` received            | `true`                            |
+
+A lazy compile sends `rebuild: true` only while an HMR update is lost. Any
+other lazy compile leaves the flag as it was: no page loads a lazy route
+from the build output.
 
 It is consumed by `ensure_latest_bundle_output` (§13) to decide whether
 a lazy rebuild is needed before serving the full bundle. It is also
@@ -1267,8 +1297,8 @@ barrel state. Relevant methods:
 - `get_snapshot_mut()` — mutable borrow (panics if unset).
 - `merge(...)` — fold an incremental scan output into the snapshot;
   first-time populates it.
-- `update_defer_sync_data(...)` — take the snapshot, run the
-  `defer_sync_scan_data` work, set it back.
+- `apply_module_side_effects_overrides(...)` — take the snapshot, apply
+  the plugin writes to `moduleSideEffects`, set it back.
 
 ### HMR reads `Bundler::cache`
 
@@ -1310,9 +1340,18 @@ Beyond `ensure_latest_bundle_output`, the public methods on `DevEngine`
 | `close()`                                        | sends `Close`, runs `closeBundle`, awaits coordinator shutdown                                 |
 | `is_closed()` / `bundler_options()`              | accessors                                                                                      |
 
-`ModuleChanged` handling (`bundle_coordinator.rs:148-165`): registers the
-watch files the message carries, queues a `TaskInput::Rebuild` for the
-changed module, sets `has_stale_bundle_output = true`, schedules.
+`compile_lazy_entry` sends `ModuleChanged` after a compile that returns,
+and after a compile that fails past its `merge` (the graph keeps the
+route, so its files must be watched). `rebuild` is
+`Bundler::has_lost_hmr_update()`.
+
+`ModuleChanged` handling (`bundle_coordinator.rs:150-172`): registers the
+watch files the message carries. When `rebuild` is true, it also queues a
+`TaskInput::Rebuild` for the proxy id, sets
+`has_stale_bundle_output = true`, and schedules. The task upgrades to the
+full build that reloads every client (§9b). Otherwise only the watch files
+are registered: no page loads a lazy route from the build output (see
+[Repeat Visits](../lazy-compilation/design.md#6-repeat-visits)).
 
 Why the message carries the watch files: each build starts with a new,
 empty watch list (`PluginDriverFactory::create_plugin_driver`), and
@@ -1669,7 +1708,7 @@ flowchart TD
   T1([initial load]) --> FULL["TaskInput: FullBuild"]
   T2([file edit]) --> D{"rebuild_strategy?"}
   T3([dynamic import]) --> LAZY["compileEntry (DevEngine)"]
-  T4([stale page load / ModuleChanged]) --> REB["TaskInput: Rebuild"]
+  T4([stale page load / ModuleChanged with rebuild (lost HMR update)]) --> REB["TaskInput: Rebuild"]
 
   %% ===== dispatch (handle_file_changes) =====
   D -->|"Never (default)"| HMR["TaskInput: Hmr"]

@@ -41,12 +41,16 @@ impl Plugin for IsolatedDeclarationPlugin {
       for specifier in type_import_specifiers {
         let resolved_id = ctx.resolve(&to_usv_str(specifier), Some(args.id), None).await??;
         if matches!(resolved_id.external, ResolvedExternal::Bool(false)) {
+          // Like Rollup's `this.load({ ...resolved })`: a module that this call creates starts
+          // with the module options of the resolution.
           ctx
             .load(
               resolved_id.id.raw_id(),
               resolved_id.attributes.clone(),
-              None,
+              resolved_id.side_effects,
               resolved_id.module_def_format,
+              false,
+              resolved_id.module_options_receipt,
             )
             .await?;
         }
@@ -81,6 +85,7 @@ impl Plugin for IsolatedDeclarationPlugin {
           // TODO make sure to the .d.ts file relative to the output entry file
           file_name: Some(emit_dts_path.to_slash_lossy().into()),
           source: codegen_ret.code.into(),
+          ..Default::default()
         },
         None,
         None,
@@ -91,7 +96,7 @@ impl Plugin for IsolatedDeclarationPlugin {
 
   // The rolldown strip types at the end of the build process, make sure to run this plugin before that.
   fn transform_ast_meta(&self) -> Option<PluginHookMeta> {
-    Some(PluginHookMeta { order: Some(PluginOrder::Post) })
+    Some(PluginHookMeta { order: Some(PluginOrder::Post), cache: None })
   }
 
   fn register_hook_usage(&self) -> HookUsage {

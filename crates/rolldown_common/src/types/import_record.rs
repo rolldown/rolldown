@@ -78,6 +78,12 @@ bitflags::bitflags! {
     /// The import record is solely for re-export purposes, created by
     /// `export { .. } from '..'` or `export * as ns from '..'`
     const IsReExportOnly = 1 << 10;
+    /// A direct CommonJS star export lowered to named re-exports for a dynamic entry.
+    const CjsStarNamedExports = 1 << 11;
+    /// The record is a deferred import: `import defer * as ns from 'mod'` or `import.defer('mod')`.
+    /// The scanner sets it only when `experimental.importDefer` is on. A build that does not
+    /// support the deferral clears it before the link stage.
+    const DeferPhase = 1 << 12;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }
@@ -107,6 +113,10 @@ impl<State: Debug + Clone> ImportRecord<State> {
   pub fn is_unspanned(&self) -> bool {
     self.meta.contains(ImportRecordMeta::IsUnspannedImport)
   }
+
+  pub fn is_defer_phase(&self) -> bool {
+    self.meta.contains(ImportRecordMeta::DeferPhase)
+  }
 }
 
 impl<T: Debug + Clone> Deref for ImportRecord<T> {
@@ -132,7 +142,6 @@ impl RawImportRecord {
     namespace_ref: SymbolRef,
     span: Span,
     importer_span: Span,
-    assert_module_type: Option<ModuleType>,
     dynamic_import_expr_info: Option<Box<DynamicImportExprInfo>>,
   ) -> RawImportRecord {
     RawImportRecord {
@@ -140,11 +149,7 @@ impl RawImportRecord {
       kind,
       namespace_ref,
       meta: ImportRecordMeta::empty(),
-      state: ImportRecordStateInit {
-        span,
-        importer_span,
-        asserted_module_type: assert_module_type,
-      },
+      state: ImportRecordStateInit { span, importer_span, asserted_module_type: None },
       attributes: ImportAttributes::default(),
       dynamic_import_expr_info,
     }

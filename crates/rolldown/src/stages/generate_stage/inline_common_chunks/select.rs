@@ -1,12 +1,15 @@
 use itertools::Itertools;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkReasonType, ImportKind, ImportRecordMeta, ModuleIdx,
-  RuntimeHelper, StmtInfoMeta, SymbolOrMemberExprRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkReasonType, EntryPointKind, ImportKind, ImportRecordMeta,
+  ModuleIdx, RuntimeHelper, StmtInfoMeta, SymbolOrMemberExprRef, WrapKind,
 };
-use rolldown_utils::indexmap::FxIndexSet;
-use rustc_hash::FxHashSet;
+use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{LOG_TARGET, place::compute_placement};
+use super::{
+  LOG_TARGET,
+  place::{InlinePlacement, compute_placement},
+};
 use crate::{
   chunk_graph::ChunkGraph,
   stages::generate_stage::{
@@ -20,12 +23,141 @@ struct SelectionFacts<'a> {
   runtime_chunk: ChunkIdx,
   /// Chunks some `import()` resolves to, plus chunks hosting a collapsed dynamic-entry facade.
   dynamic_targets: &'a FxHashSet<ChunkIdx>,
+  /// The dynamic targets that are common chunks only because the chunks of these dynamic entry
+  /// modules were merged into them. They can be records: `import()` then loads a file that only
+  /// registers them.
+  dynamic_entry_hosts: &'a FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
   /// Chunks owning a symbol that another chunk re-exports with `export { x }`: an ESM export
   /// needs a local binding, which a bridge property read cannot provide.
   foreign_exported_owner_chunks: &'a FxHashSet<ChunkIdx>,
   /// Chunks whose symbols a module with direct `eval` references by name.
   eval_read_chunks: &'a FxHashSet<ChunkIdx>,
   max_size: usize,
+}
+
+/// Registers the registry helpers each file uses as runtime demand. The demand goes through the
+/// synthetic-statement channel order wrappers use, so the next link derivation imports and exports
+/// the helpers like any other runtime symbol. `record_importers` are the chunks with an `import()`
+/// of a record, which reads it from the registry.
+fn register_registry_demand(
+  order_state: &mut OrderWrapState,
+  placement: &InlinePlacement,
+  loaders: &FxIndexMap<ChunkIdx, ChunkIdx>,
+  record_importers: impl Iterator<Item = ChunkIdx>,
+) {
+  for file in placement.reading_files.iter().copied() {
+    let mut helpers = RuntimeHelper::ShareRequire;
+    if placement.carried.contains_key(&file) {
+      helpers |= RuntimeHelper::Share | RuntimeHelper::ShareExport;
+    }
+    order_state.insert_runtime_helper_demand(file, helpers);
+  }
+  // A loader only registers factories; it needs `__share_require` when one of them reads another
+  // record.
+  for loader in loaders.values() {
+    if let Some(carried) = placement.carried.get(loader) {
+      let mut helpers = RuntimeHelper::Share | RuntimeHelper::ShareExport;
+      if carried.iter().any(|record| placement.readers.contains_key(record)) {
+        helpers |= RuntimeHelper::ShareRequire;
+      }
+      order_state.insert_runtime_helper_demand(*loader, helpers);
+    }
+  }
+  for chunk_idx in record_importers {
+    order_state.insert_runtime_helper_demand(chunk_idx, RuntimeHelper::ShareRequire);
+  }
+}
+
+/// Creates the loader of each record, with the index selection assigned to it. A loader is a
+/// common chunk without modules, named and ordered like its record. The next link derivation gives
+/// it the runtime imports its demand asks for, and the projection gives it the imports of the
+/// records it carries.
+fn add_loader_chunks(chunk_graph: &mut ChunkGraph, loaders: &FxIndexMap<ChunkIdx, ChunkIdx>) {
+  for (record, loader) in loaders {
+    let record_chunk = &chunk_graph.chunk_table[*record];
+    let mut chunk = Chunk::new(
+      None,
+      None,
+      record_chunk.bits.clone(),
+      vec![],
+      ChunkKind::Common,
+      record_chunk.input_base.clone(),
+      None,
+    );
+    chunk.exec_order = record_chunk.exec_order;
+    let chunk_idx = chunk_graph.add_chunk(chunk);
+    assert_eq!(chunk_idx, *loader, "a loader gets the index selection assigned to it");
+    let position = chunk_graph
+      .sorted_chunk_idx_vec
+      .iter()
+      .position(|chunk_idx| chunk_idx == record)
+      .expect("a record is in sorted_chunk_idx_vec");
+    chunk_graph.sorted_chunk_idx_vec.insert(position + 1, chunk_idx);
+  }
+}
+
+/// The records to turn back into files because their copies beyond the first add up to
+/// `max_duplicated_size` or more. `duplicated_size` is a record's size times its copies beyond the
+/// first (a loader's copy counts like a carrier's), and `reads` the records a record reads.
+///
+/// A record-only static cycle is one candidate: its members' duplicated sizes are summed and all
+/// of them stay files together, so no cycle mixes records and files. A candidate that an
+/// over-limit candidate reads, directly or through other candidates, waits for a later round: once
+/// that reader is a file, it prints the one copy its importers used to repeat.
+fn records_over_duplication_limit<'a>(
+  records: &FxIndexSet<ChunkIdx>,
+  record_cycles: &[Vec<ChunkIdx>],
+  duplicated_size: impl Fn(ChunkIdx) -> u64,
+  reads: impl Fn(ChunkIdx) -> Option<&'a Vec<ChunkIdx>>,
+  max_duplicated_size: u64,
+) -> Vec<ChunkIdx> {
+  let mut candidate_of = FxHashMap::<ChunkIdx, usize>::default();
+  let mut candidates = Vec::<Vec<ChunkIdx>>::new();
+  for cycle in record_cycles {
+    let members = cycle.iter().copied().filter(|record| records.contains(record)).collect_vec();
+    if members.is_empty() {
+      continue;
+    }
+    for member in &members {
+      candidate_of.insert(*member, candidates.len());
+    }
+    candidates.push(members);
+  }
+  for record in records {
+    candidate_of.entry(*record).or_insert_with(|| {
+      candidates.push(vec![*record]);
+      candidates.len() - 1
+    });
+  }
+  let over = candidates
+    .iter()
+    .enumerate()
+    .filter(|(_, members)| {
+      members.iter().map(|member| duplicated_size(*member)).fold(0, u64::saturating_add)
+        >= max_duplicated_size
+    })
+    .map(|(candidate, _)| candidate)
+    .collect::<FxHashSet<_>>();
+  let mut waiting = FxHashSet::default();
+  let mut pending = over.iter().copied().collect_vec();
+  while let Some(candidate) = pending.pop() {
+    for read in candidates[candidate].iter().filter_map(|member| reads(*member)).flatten() {
+      if let Some(&read_candidate) = candidate_of.get(read)
+        && read_candidate != candidate
+        && waiting.insert(read_candidate)
+      {
+        pending.push(read_candidate);
+      }
+    }
+  }
+  records
+    .iter()
+    .copied()
+    .filter(|record| {
+      let candidate = candidate_of[record];
+      over.contains(&candidate) && !waiting.contains(&candidate)
+    })
+    .collect()
 }
 
 impl GenerateStage<'_> {
@@ -35,11 +167,15 @@ impl GenerateStage<'_> {
   /// again so the registry demand registered here reaches the runtime chunk's imports and exports.
   pub(in crate::stages::generate_stage) fn select_inline_common_chunks(
     &mut self,
-    chunk_graph: &ChunkGraph,
+    chunk_graph: &mut ChunkGraph,
     link_state: &CrossChunkLinkState,
     order_state: &mut OrderWrapState,
   ) -> bool {
-    let Some(max_size) = self.options.inline_common_chunks.as_ref().map(|options| options.max_size)
+    let Some((max_size, max_duplicated_size)) = self
+      .options
+      .inline_common_chunks
+      .as_ref()
+      .map(|options| (options.max_size, options.max_duplicated_size))
     else {
       return false;
     };
@@ -73,12 +209,14 @@ impl GenerateStage<'_> {
       .chain(chunk_graph.common_chunk_exported_facade_chunk_namespace.keys().copied())
       .chain(chunk_graph.entry_module_to_entry_chunk.values().copied())
       .collect::<FxHashSet<_>>();
+    let dynamic_entry_hosts = self.dynamic_entry_hosts(chunk_graph);
     let foreign_exported_owner_chunks = self.foreign_exported_owner_chunks(chunk_graph, link_state);
     let eval_read_chunks = self.eval_read_chunks(chunk_graph);
     let facts = SelectionFacts {
       link_state,
       runtime_chunk,
       dynamic_targets: &dynamic_targets,
+      dynamic_entry_hosts: &dynamic_entry_hosts,
       foreign_exported_owner_chunks: &foreign_exported_owner_chunks,
       eval_read_chunks: &eval_read_chunks,
       max_size,
@@ -122,23 +260,32 @@ impl GenerateStage<'_> {
         }
       }
     }
-    for component in petgraph::algo::tarjan_scc(&graph) {
-      let selected =
-        component.iter().copied().filter(|chunk_idx| candidates.contains(chunk_idx)).collect_vec();
-      if selected.is_empty() || selected.len() == component.len() {
-        continue;
-      }
-      for chunk_idx in selected {
-        candidates.shift_remove(&chunk_idx);
-        tracing::debug!(
-          target: LOG_TARGET,
-          chunk = chunk_idx.raw(),
-          modules = ?self.module_ids_of(&chunk_graph.chunk_table[chunk_idx]),
-          reason = "in a static import cycle with a file",
-          "kept as file"
-        );
-      }
-    }
+    let record_cycles =
+      self.keep_mixed_cycle_members_as_files(&graph, &mut candidates, chunk_graph);
+
+    // A dynamic entry host that another chunk's `import()` loads gets a loader file, unless every
+    // path that runs such an `import()` has registered the record already. The loaders are created
+    // after selection, with the indices assigned here.
+    let dynamically_imported = link_state
+      .index_cross_chunk_dynamic_imports
+      .iter_enumerated()
+      .filter(|(chunk_idx, _)| is_live(*chunk_idx))
+      .flat_map(|(_, targets)| targets.iter().copied())
+      .collect::<FxHashSet<_>>();
+    let first_loader = chunk_graph.chunk_table.len();
+    let assign_loaders = |records: &FxIndexSet<ChunkIdx>,
+                          registered_where_loaded: &FxHashSet<ChunkIdx>|
+     -> FxIndexMap<ChunkIdx, ChunkIdx> {
+      records
+        .iter()
+        .copied()
+        .filter(|record| {
+          dynamically_imported.contains(record) && !registered_where_loaded.contains(record)
+        })
+        .enumerate()
+        .map(|(index, record)| (record, ChunkIdx::from_usize(first_loader + index)))
+        .collect()
+    };
 
     let mut records = candidates;
     // A carrier names its own modules and its records' in one pass, and a module with direct
@@ -146,7 +293,11 @@ impl GenerateStage<'_> {
     // record such a file would print stays a file. Removing a record moves other records'
     // carriers, so the placement is recomputed until every record passes.
     let eval_files = self.eval_files(chunk_graph);
-    let placement = loop {
+    // Records whose loader would carry nothing: every path that loads it has registered the record
+    // and the records it reads. Recomputed after every rejection.
+    let mut registered_where_loaded = FxHashSet::default();
+    let (placement, loaders) = loop {
+      let loaders = assign_loaders(&records, &registered_where_loaded);
       let placement = compute_placement(
         &static_importees,
         &link_state.index_cross_chunk_dynamic_imports,
@@ -157,12 +308,24 @@ impl GenerateStage<'_> {
         },
         |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
         &records,
+        &loaders,
       );
-      let rejected = records
+      let empty_loaders = loaders
+        .iter()
+        .filter(|(_, loader)| !placement.carried.contains_key(*loader))
+        .map(|(record, _)| *record)
+        .collect_vec();
+      if !empty_loaders.is_empty() {
+        registered_where_loaded.extend(empty_loaders);
+        continue;
+      }
+      let mut rejected = records
         .iter()
         .copied()
         .filter_map(|record| {
-          if !placement.is_carried(record) {
+          // A loader carries its record without reading it: a record only its loader carries is
+          // imported by no file, and inlining it removes no request.
+          if !placement.is_carried(record, loaders.get(&record).copied()) {
             return Some((record, "no file reads it"));
           }
           let eval_carrier = placement
@@ -172,9 +335,19 @@ impl GenerateStage<'_> {
           eval_carrier.then_some((record, "a file that prints it holds a module with direct eval"))
         })
         .collect_vec();
-      if rejected.is_empty() {
-        break placement;
+      if rejected.is_empty() && max_duplicated_size != u64::MAX {
+        rejected = self.over_duplicated_records(
+          chunk_graph,
+          &records,
+          &record_cycles,
+          &placement,
+          max_duplicated_size,
+        );
       }
+      if rejected.is_empty() {
+        break (placement, loaders);
+      }
+      registered_where_loaded.clear();
       for (record, reason) in rejected {
         records.shift_remove(&record);
         tracing::debug!(
@@ -198,27 +371,28 @@ impl GenerateStage<'_> {
         modules = ?self.module_ids_of(chunk),
         size = self.chunk_size(chunk),
         readers = ?placement.readers.iter().filter(|(_, read)| read.contains(record)).map(|(reader, _)| reader.raw()).sorted_unstable().collect::<Vec<_>>(),
+        loader = ?loaders.get(record).map(|loader| loader.raw()),
         "selected as record"
       );
     }
 
-    // Every file that reads a record imports the registry helpers from the runtime chunk. The
-    // demand goes through the synthetic-statement channel order wrappers use, so the next link
-    // derivation imports and exports the helpers like any other runtime symbol.
-    for file in placement.reading_files.iter().copied() {
-      let mut helpers = RuntimeHelper::ShareRequire;
-      if placement.carried.contains_key(&file) {
-        helpers |= RuntimeHelper::Share | RuntimeHelper::ShareExport;
-      }
-      order_state.insert_runtime_helper_demand(file, helpers);
-    }
+    let record_importers = link_state
+      .index_cross_chunk_dynamic_imports
+      .iter_enumerated()
+      .filter(|(chunk_idx, targets)| {
+        is_live(*chunk_idx) && targets.iter().any(|target| records.contains(target))
+      })
+      .map(|(chunk_idx, _)| chunk_idx);
+    register_registry_demand(order_state, &placement, &loaders, record_importers);
     order_state.compute_runtime_symbol_closure(
       &self.link_output.runtime,
       &self.link_output.stmt_infos[runtime_idx],
       &self.link_output.symbol_db,
     );
 
-    self.inline_state.set_selection(records, placement, runtime_chunk);
+    add_loader_chunks(chunk_graph, &loaders);
+
+    self.inline_state.set_selection(records, &loaders, placement, runtime_chunk);
     true
   }
 
@@ -230,8 +404,73 @@ impl GenerateStage<'_> {
       .collect()
   }
 
+  /// Removes the candidates of every static-import cycle that also holds a file, and returns the
+  /// cycles made only of candidates.
+  fn keep_mixed_cycle_members_as_files(
+    &self,
+    graph: &petgraph::prelude::DiGraphMap<ChunkIdx, ()>,
+    candidates: &mut FxIndexSet<ChunkIdx>,
+    chunk_graph: &ChunkGraph,
+  ) -> Vec<Vec<ChunkIdx>> {
+    let mut record_cycles = vec![];
+    for component in petgraph::algo::tarjan_scc(graph) {
+      let selected =
+        component.iter().copied().filter(|chunk_idx| candidates.contains(chunk_idx)).collect_vec();
+      if selected.is_empty() {
+        continue;
+      }
+      if selected.len() == component.len() {
+        if component.len() > 1 {
+          record_cycles.push(component);
+        }
+        continue;
+      }
+      for chunk_idx in selected {
+        candidates.shift_remove(&chunk_idx);
+        tracing::debug!(
+          target: LOG_TARGET,
+          chunk = chunk_idx.raw(),
+          modules = ?self.module_ids_of(&chunk_graph.chunk_table[chunk_idx]),
+          reason = "in a static import cycle with a file",
+          "kept as file"
+        );
+      }
+    }
+    record_cycles
+  }
+
+  fn over_duplicated_records(
+    &self,
+    chunk_graph: &ChunkGraph,
+    records: &FxIndexSet<ChunkIdx>,
+    record_cycles: &[Vec<ChunkIdx>],
+    placement: &InlinePlacement,
+    max_duplicated_size: u64,
+  ) -> Vec<(ChunkIdx, &'static str)> {
+    let mut copies = FxHashMap::<ChunkIdx, usize>::default();
+    for record in placement.carried.values().flatten() {
+      *copies.entry(*record).or_default() += 1;
+    }
+    records_over_duplication_limit(
+      records,
+      record_cycles,
+      |record| {
+        let extra_copies = copies.get(&record).map_or(0, |count| count.saturating_sub(1));
+        (extra_copies as u64)
+          .saturating_mul(self.chunk_size(&chunk_graph.chunk_table[record]) as u64)
+      },
+      |record| placement.readers.get(&record),
+      max_duplicated_size,
+    )
+    .into_iter()
+    .map(|record| (record, "its copies reach `maxDuplicatedSize`"))
+    .collect()
+  }
+
   fn chunk_size(&self, chunk: &Chunk) -> usize {
-    chunk.modules.iter().map(|module_idx| self.link_output.module_table[*module_idx].size()).sum()
+    chunk.modules.iter().fold(0, |size, module_idx| {
+      size.saturating_add(self.link_output.module_table[*module_idx].size())
+    })
   }
 
   /// `None` means the chunk is a candidate. The first failing rule names why it stays a file.
@@ -255,7 +494,9 @@ impl GenerateStage<'_> {
     if chunk_graph.chunk_idx_to_reference_ids.contains_key(&chunk_idx) {
       return Some("emitted chunk");
     }
-    if facts.dynamic_targets.contains(&chunk_idx) {
+    if facts.dynamic_targets.contains(&chunk_idx)
+      && !facts.dynamic_entry_hosts.contains_key(&chunk_idx)
+    {
       return Some("target of a dynamic import");
     }
     if chunk.modules.is_empty() {
@@ -274,11 +515,18 @@ impl GenerateStage<'_> {
     {
       return Some("imports an external module");
     }
+    let dynamic_entries = facts.dynamic_entry_hosts.get(&chunk_idx);
     for module_idx in chunk.modules.iter().copied() {
-      if let Some(reason) = self.inline_common_chunk_module_bailout(module_idx) {
+      if let Some(reason) = self.inline_common_chunk_module_bailout(module_idx, dynamic_entries) {
         return Some(reason);
       }
       let meta = &self.link_output.metas[module_idx];
+      if self.options.is_esm_format_with_node_platform()
+        && meta.depended_runtime_helper.contains(RuntimeHelper::Require)
+      {
+        // See internal-docs/inline-common-chunks/design.md ("Why each candidate rule exists").
+        return Some("member uses the Node require helper");
+      }
       if order_state.esm_init_target(module_idx, meta).is_none()
         && !matches!(meta.wrap_kind(), WrapKind::Cjs)
       {
@@ -295,29 +543,67 @@ impl GenerateStage<'_> {
     &self,
     modules: &[ModuleIdx],
   ) -> bool {
+    self.passes_inline_preference(modules, None)
+  }
+
+  /// The placement preference with the modules that only `import()` makes entries accepted. See
+  /// internal-docs/inline-common-chunks/design.md#chunks-an-import-loads.
+  pub(in crate::stages::generate_stage) fn prefers_inline_with_dynamic_entries(
+    &self,
+    modules: &[ModuleIdx],
+  ) -> bool {
+    if self.options.inline_common_chunks.is_none() {
+      return false;
+    }
+    let dynamic_entries = modules
+      .iter()
+      .copied()
+      .filter(|module_idx| {
+        self.link_output.entries.get(module_idx).is_some_and(|entry_points| {
+          entry_points.iter().all(|entry_point| entry_point.kind.is_dynamic_import())
+        })
+      })
+      .collect::<FxHashSet<_>>();
+    self.passes_inline_preference(modules, Some(&dynamic_entries))
+  }
+
+  fn passes_inline_preference(
+    &self,
+    modules: &[ModuleIdx],
+    dynamic_entries: Option<&FxHashSet<ModuleIdx>>,
+  ) -> bool {
     let Some(options) = &self.options.inline_common_chunks else {
       return false;
     };
-    let mut size = 0;
+    let mut size: usize = 0;
     let mut has_module = false;
     for &module_idx in modules {
       if module_idx == self.link_output.runtime.id() {
         continue;
       }
       has_module = true;
-      if self.inline_common_chunk_module_bailout(module_idx).is_some() {
+      if self.inline_common_chunk_module_bailout(module_idx, dynamic_entries).is_some() {
         return false;
       }
-      size += self.link_output.module_table[module_idx].size();
+      size = size.saturating_add(self.link_output.module_table[module_idx].size());
     }
     has_module && (options.max_size == usize::MAX || size < options.max_size)
   }
 
-  fn inline_common_chunk_module_bailout(&self, module_idx: ModuleIdx) -> Option<&'static str> {
+  /// `dynamic_entries`: the dynamic entry modules the chunk being checked may hold (in final
+  /// selection, the ones whose chunks were merged into it, [`SelectionFacts::dynamic_entry_hosts`]);
+  /// every other entry module keeps its chunk a file.
+  fn inline_common_chunk_module_bailout(
+    &self,
+    module_idx: ModuleIdx,
+    dynamic_entries: Option<&FxHashSet<ModuleIdx>>,
+  ) -> Option<&'static str> {
     let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
       return Some("member is not a normal module");
     };
-    if self.link_output.entries.contains_key(&module_idx) {
+    if self.link_output.entries.contains_key(&module_idx)
+      && !dynamic_entries.is_some_and(|modules| modules.contains(&module_idx))
+    {
       return Some("hosts an entry module");
     }
     if self.inline_state.is_excluded_module(module_idx) {
@@ -381,6 +667,40 @@ impl GenerateStage<'_> {
       return Some("member is an emitted asset");
     }
     None
+  }
+
+  /// Common chunks that dynamic entry modules' chunks were merged into, with those modules: every
+  /// module that names the chunk in `entry_module_to_entry_chunk` is a dynamic entry (and no other
+  /// kind of entry) placed in the chunk, whose namespace the chunk exports for the `import()` call
+  /// sites.
+  fn dynamic_entry_hosts(
+    &self,
+    chunk_graph: &ChunkGraph,
+  ) -> FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>> {
+    let mut hosts: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>> = FxHashMap::default();
+    let mut rejected = FxHashSet::default();
+    for (&module_idx, &chunk_idx) in &chunk_graph.entry_module_to_entry_chunk {
+      if !matches!(chunk_graph.chunk_table[chunk_idx].kind, ChunkKind::Common) {
+        continue;
+      }
+      let is_dynamic_entry = self.link_output.entries.get(&module_idx).is_some_and(|entries| {
+        entries.iter().all(|entry| matches!(entry.kind, EntryPointKind::DynamicImport))
+      });
+      let namespace_exported = chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
+        .get(&chunk_idx)
+        .is_some_and(|modules| modules.contains(&module_idx));
+      if is_dynamic_entry
+        && namespace_exported
+        && chunk_graph.module_to_chunk[module_idx] == Some(chunk_idx)
+      {
+        hosts.entry(chunk_idx).or_default().insert(module_idx);
+      } else {
+        rejected.insert(chunk_idx);
+      }
+    }
+    hosts.retain(|chunk_idx, _| !rejected.contains(chunk_idx));
+    hosts
   }
 
   fn foreign_exported_owner_chunks(
@@ -462,5 +782,69 @@ impl GenerateStage<'_> {
       }
     }
     chunks
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn idx(raw: u32) -> ChunkIdx {
+    ChunkIdx::from_raw(raw)
+  }
+
+  fn list(items: &[u32]) -> Vec<ChunkIdx> {
+    items.iter().map(|i| idx(*i)).collect()
+  }
+
+  /// `records` are `(chunk, duplicated size, records it reads)`.
+  fn over(records: &[(u32, u64, &[u32])], cycles: &[&[u32]], limit: u64) -> Vec<ChunkIdx> {
+    let record_set = records.iter().map(|(record, ..)| idx(*record)).collect::<FxIndexSet<_>>();
+    let sizes =
+      records.iter().map(|(record, size, _)| (idx(*record), *size)).collect::<FxHashMap<_, _>>();
+    let reads = records
+      .iter()
+      .map(|(record, _, read)| (idx(*record), list(read)))
+      .collect::<FxHashMap<_, _>>();
+    let cycles = cycles.iter().map(|cycle| list(cycle)).collect_vec();
+    records_over_duplication_limit(
+      &record_set,
+      &cycles,
+      |record| sizes[&record],
+      |record| reads.get(&record),
+      limit,
+    )
+  }
+
+  #[test]
+  fn a_record_at_the_limit_stays_a_file() {
+    assert_eq!(over(&[(1, 100, &[]), (2, 99, &[])], &[], 100), list(&[1]));
+  }
+
+  #[test]
+  fn a_record_read_by_an_over_limit_record_waits() {
+    assert_eq!(over(&[(1, 100, &[2]), (2, 100, &[])], &[], 100), list(&[1]));
+  }
+
+  #[test]
+  fn a_record_read_through_an_under_limit_record_waits() {
+    assert_eq!(over(&[(1, 100, &[2]), (2, 10, &[3]), (3, 100, &[])], &[], 100), list(&[1]));
+  }
+
+  #[test]
+  fn a_cycle_is_judged_on_its_summed_size_and_kept_whole() {
+    // Neither member reaches the limit alone; together they do.
+    assert_eq!(over(&[(1, 60, &[2]), (2, 60, &[1]), (3, 10, &[])], &[&[1, 2]], 100), list(&[1, 2]));
+    assert_eq!(over(&[(1, 40, &[2]), (2, 40, &[1])], &[&[1, 2]], 100), list(&[]));
+  }
+
+  #[test]
+  fn a_cycle_read_by_an_over_limit_record_waits() {
+    assert_eq!(over(&[(1, 100, &[2]), (2, 60, &[3]), (3, 60, &[2])], &[&[2, 3]], 100), list(&[1]));
+  }
+
+  #[test]
+  fn a_cycle_member_that_is_no_longer_a_record_is_left_out() {
+    assert_eq!(over(&[(1, 60, &[])], &[&[1, 2]], 100), list(&[]));
   }
 }

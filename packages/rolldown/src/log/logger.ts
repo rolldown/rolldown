@@ -82,8 +82,10 @@ export const getOnLog = (
   printLog: LogHandler = defaultPrintLog,
 ): LogHandler => {
   const { onwarn, onLog } = config;
-  const defaultOnLog = getDefaultOnLog(printLog, onwarn);
-  if (onLog) {
+  // Ignore an `onLog` / `onwarn` that is not a function, so the option validation warning about
+  // it is still printed.
+  const defaultOnLog = getDefaultOnLog(printLog, typeof onwarn === 'function' ? onwarn : undefined);
+  if (typeof onLog === 'function') {
     const minimalPriority = logLevelPriority[logLevel];
     return (level, log) =>
       onLog(level, addLogToString(log), (level, handledLog) => {

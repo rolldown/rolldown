@@ -594,6 +594,20 @@ exports.replaceDirectoryInStringifiedObject = function replaceDirectoryInStringi
 // 		: value;
 
 /**
+ * Whether Rolldown emits this log but Rollup does not, so Rollup's tests do not expect it.
+ * @param {RollupLog} log
+ * @returns {boolean}
+ */
+exports.isRolldownOnlyLog = function isRolldownOnlyLog(log) {
+	return (
+		log.code === 'INEFFECTIVE_DYNAMIC_IMPORT' ||
+		// Rollup has not deprecated `inlineDynamicImports`.
+		(log.code === 'DEPRECATED_FEATURE' &&
+			log.message.startsWith('`inlineDynamicImports` option is deprecated'))
+	);
+};
+
+/**
  * Adapts plugins to exclude \0rolldown/runtime.js and unwrap render errors for Rollup assertions.
  * This is needed because Rolldown exposes the runtime to transform hooks,
  * but Rollup test plugins don't expect this internal module.

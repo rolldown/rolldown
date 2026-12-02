@@ -6,6 +6,7 @@ import {
 } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
+import { logOptionWarnings } from '../../plugin/plugin-driver';
 import type { HasProperty, TypeAssert } from '../../types/assert';
 import type { RolldownOutput } from '../../types/rolldown-output';
 import { RolldownOutputImpl } from '../../types/rolldown-output-impl';
@@ -133,7 +134,7 @@ export class RolldownBuild {
   }
 
   async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
-    validateOption('output', outputOptions);
+    await logOptionWarnings(this.#inputOptions, validateOption('output', outputOptions));
     const bundlerOptions = await createBundlerOptions(
       this.#inputOptions,
       outputOptions,

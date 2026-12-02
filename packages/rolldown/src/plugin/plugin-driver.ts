@@ -2,7 +2,12 @@ import type { InputOptions, OutputOptions, RolldownPlugin } from '..';
 import { isBuiltinPlugin } from '../builtin-plugin/utils';
 import type { LogHandler } from '../log/log-handler';
 import { getLogger, getOnLog } from '../log/logger';
-import { LOG_LEVEL_INFO, type LogLevelOption } from '../log/logging';
+import {
+  LOG_LEVEL_INFO,
+  LOG_LEVEL_WARN,
+  type LogLevelOption,
+  type RolldownLog,
+} from '../log/logging';
 import { normalizeHook } from '../utils/normalize-hook';
 import { normalizePluginOption } from '../utils/normalize-plugin-option';
 import type { Plugin } from './';
@@ -72,6 +77,24 @@ export class PluginDriver {
     }
 
     return outputOptions;
+  }
+}
+
+/**
+ * Reports warnings about options, found before the build creates its logger, through the same
+ * chain as the build's logs: plugins' `onLog` hooks, then the `onLog` / `onwarn` options and
+ * `logLevel`.
+ */
+export async function logOptionWarnings(
+  inputOptions: InputOptions,
+  warnings: RolldownLog[],
+): Promise<void> {
+  if (warnings.length === 0) return;
+  const logLevel = inputOptions.logLevel || LOG_LEVEL_INFO;
+  const plugins = getObjectPlugins(await normalizePluginOption(inputOptions.plugins));
+  const logger = getLogger(plugins, getOnLog(inputOptions, logLevel), logLevel, false);
+  for (const warning of warnings) {
+    logger(LOG_LEVEL_WARN, warning);
   }
 }
 

@@ -178,9 +178,11 @@ After cac's `setDotProp`, parsed options already have nested structure. The obje
 
 `parseArgs` treats args after `--` as positionals. cac collects them into `options['--']` as a string array. Post-processing appends them to the earlier positionals before deleting this parser-specific key. Their order is preserved, and values beginning with `-` remain entry paths rather than options.
 
-### The JS API Loads `cli/logger.ts` Lazily
+### The JS API Does Not Load `cli/logger.ts`
 
-`utils/bindingify-output-options.ts` prints its warnings with the CLI logger, so the JS API and the CLI show them in the same format. consola is costly to load (it bundles `string-width`, which creates an `Intl.Segmenter` at load time), so that file imports `cli/logger.ts` with `await import()`, only when a warning can be printed. Keep `cli/logger.ts` out of the static imports of the JS API entries (`index.ts`, `experimental-index.ts`).
+The JS API reports option warnings as logs, like every other log, so `logLevel`, plugins' `onLog` hooks and the `onLog` / `onwarn` options apply to them. The codes follow Rollup: `UNKNOWN_OPTION` for unknown or removed keys, `INVALID_OPTION` for invalid values and ignored options, `DEPRECATED_FEATURE` for deprecated ones. Only the CLI prints with consola. consola is costly to load (it bundles `string-width`, which creates an `Intl.Segmenter` at load time), so keep `cli/logger.ts` out of the JS API's imports.
+
+`validateOption` returns its warnings instead of logging them: `cli/arguments` imports `utils/validator.ts` statically, and logging them (`logOptionWarnings` in `plugin/plugin-driver.ts`) loads the binding, which must wait until `--environment` has been applied. It also builds them itself rather than with `log/logs.ts`: the docs load `utils/validator.ts` (through `cli/commands/help.ts`) with Vite's `native` config loader, which needs file extensions on every import (#10994). Like Rollup, `rolldown()` and `scan()` report them after the `options` hooks, through the options those hooks return. Unlike Rollup, the raw options are validated, not the returned ones.
 
 ## Edge Cases
 

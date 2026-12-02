@@ -46,6 +46,7 @@ import type { RolldownOutputPluginOption, RolldownPluginOption } from '../plugin
 import type { SourcemapIgnoreListOption, SourcemapPathTransformOption } from '../types/misc.ts';
 import type { RenderedChunk } from '../types/rolldown-output.ts';
 import type { AnyFn, StringOrRegExp } from '../types/utils.ts';
+import type { RolldownLog } from '../log/logging.ts';
 import { flattenValibotSchema } from './flatten-valibot-schema.ts';
 import { styleText } from './style-text.ts';
 import type {
@@ -1255,6 +1256,8 @@ export function validateCliOptions<T>(options: T): [T, string[]?] {
 type HelperMsgRecord = Record<string, { ignored?: boolean; issueMsg?: string; help?: string }>;
 const inputHelperMsgRecord: HelperMsgRecord = {
   output: { ignored: true },
+  // `createBundlerOptions` reports it as deprecated.
+  'experimental.strictExecutionOrder': { ignored: true },
   'resolve.tsconfigFilename': {
     issueMsg: 'It is deprecated. Please use the top-level `tsconfig` option instead.',
   },
@@ -1265,54 +1268,71 @@ const inputHelperMsgRecord: HelperMsgRecord = {
 };
 const outputHelperMsgRecord: HelperMsgRecord = {};
 
-export function validateOption<T>(key: 'input' | 'output', options: T): void {
+/**
+ * Returns the warnings about the options: unknown or removed keys (`UNKNOWN_OPTION`), then invalid
+ * values (`INVALID_OPTION`). The caller reports them with `logOptionWarnings`.
+ */
+export function validateOption<T>(key: 'input' | 'output', options: T): RolldownLog[] {
   if (typeof options !== 'object') {
     throw new Error(
       `Invalid ${key} options. Expected an Object but received ${JSON.stringify(options)}.`,
     );
   }
 
-  if (globalThis.process?.env?.ROLLUP_TEST) return;
+  if (globalThis.process?.env?.ROLLUP_TEST) return [];
   let parsed = v.safeParse(key === 'input' ? InputOptionsSchema : OutputOptionsSchema, options);
+  if (parsed.success) return [];
 
-  if (!parsed.success) {
-    const errors = parsed.issues
-      .map((issue) => {
-        let issueMsg = issue.message;
-        const issuePaths = issue.path!.map((path) => path.key);
-        // For issue in union type, ref https://valibot.dev/guides/unions/
-        // - the received is not matched with the all the sub typing
-        // - one sub typing is matched, but it is has issue, we need to find the matched sub issue
-        if (issue.type === 'union') {
-          const subIssue = issue.issues?.find(
-            (i) => !(i.type !== issue.received && i.input === issue.input),
-          );
-          if (subIssue) {
-            if (subIssue.path) {
-              issuePaths.push(...subIssue.path.map((path) => path.key));
-            }
-            issueMsg = subIssue.message;
-          }
-        }
-        const stringPath = issuePaths.join('.');
-        const helper =
-          key === 'input' ? inputHelperMsgRecord[stringPath] : outputHelperMsgRecord[stringPath];
-        if (helper && helper.ignored) {
-          return '';
-        }
-        return `- For the "${stringPath}". ${
-          helper?.issueMsg || issueMsg + '.'
-        } ${helper?.help ? `\n  Help: ${helper.help}` : ''}`;
-      })
-      .filter(Boolean);
-    if (errors.length) {
-      console.warn(
-        `\x1b[33mWarning: Invalid ${key} options (${errors.length} issue${
-          errors.length === 1 ? '' : 's'
-        } found)\n${errors.join('\n')}\x1b[0m`,
+  const unknownOptions: string[] = [];
+  const invalidOptions: string[] = [];
+  for (const issue of parsed.issues) {
+    let reportedIssue: v.BaseIssue<unknown> = issue;
+    const issuePaths = issue.path!.map((path) => path.key);
+    // For issue in union type, ref https://valibot.dev/guides/unions/
+    // - the received is not matched with the all the sub typing
+    // - one sub typing is matched, but it is has issue, we need to find the matched sub issue
+    if (issue.type === 'union') {
+      const subIssue = issue.issues?.find(
+        (i) => !(i.type !== issue.received && i.input === issue.input),
       );
+      if (subIssue) {
+        if (subIssue.path) {
+          issuePaths.push(...subIssue.path.map((path) => path.key));
+        }
+        reportedIssue = subIssue;
+      }
     }
+    const stringPath = issuePaths.join('.');
+    const helper =
+      key === 'input' ? inputHelperMsgRecord[stringPath] : outputHelperMsgRecord[stringPath];
+    if (helper && helper.ignored) {
+      continue;
+    }
+    // A key that is not in the schema, or one that a `v.never()` schema marks as removed.
+    const isUnknown = reportedIssue.expected === 'never';
+    (isUnknown ? unknownOptions : invalidOptions).push(
+      `- For the "${stringPath}". ${
+        helper?.issueMsg || reportedIssue.message + '.'
+      } ${helper?.help ? `\n  Help: ${helper.help}` : ''}`,
+    );
   }
+  const warnings: RolldownLog[] = [];
+  if (unknownOptions.length) {
+    warnings.push(logOptionIssues('UNKNOWN_OPTION', `Unknown ${key} options`, unknownOptions));
+  }
+  if (invalidOptions.length) {
+    warnings.push(logOptionIssues('INVALID_OPTION', `Invalid ${key} options`, invalidOptions));
+  }
+  return warnings;
+}
+
+// Not in `log/logs.ts`: the docs load this file with Vite's `native` config loader, which cannot
+// load the imports of `log/logs.ts` (rolldown/rolldown#10994).
+function logOptionIssues(code: string, title: string, issues: string[]): RolldownLog {
+  return {
+    code,
+    message: `${title} (${issues.length} issue${issues.length === 1 ? '' : 's'} found)\n${issues.join('\n')}`,
+  };
 }
 
 export function getInputCliKeys(): string[] {

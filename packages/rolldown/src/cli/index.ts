@@ -44,16 +44,19 @@ async function main() {
 
   if (cliOptions.config || cliOptions.config === '') {
     await bundleWithConfig(cliOptions.config, cliOptions, rawArgs);
-    return;
-  }
-
-  if ('input' in cliOptions.input) {
+  } else if ('input' in cliOptions.input) {
     // If input is specified, we will bundle with the input options
     await bundleWithCliOptions(cliOptions);
+  } else {
+    showHelp();
     return;
   }
 
-  showHelp();
+  if (!cliOptions.watch) {
+    // Once nothing is left to run, exit without Node's environment teardown, which would first
+    // free the bundler's caches on this thread.
+    process.once('beforeExit', () => process.exit());
+  }
 }
 
 main().catch((err: unknown) => {

@@ -29,6 +29,9 @@ PROJECTS = {
             {"RELEASE": "bench-1", "VUE_APP_PUBLIC_PATH": "/{{BASE_PATH}}/", "NODE_OPTIONS": "--max-old-space-size=8192"}),
     "lobehub-spa": ("lobehub", ["node", "node_modules/vite/bin/vite.js", "build"], "public/_spa", {"NODE_OPTIONS": "--max-old-space-size=8192"}),
     "vue-vscode": ("language-tools/extensions/vscode", ["node", "node_modules/rolldown/bin/cli.mjs", "--config"], "dist", {}),
+    # tsdown libraries, their own full build (`tsdown` with the repository config).
+    "tsdown-vue-router": ("router/packages/router", [BENCH_NODE, "../../node_modules/tsdown/dist/run.mjs"], "dist", {}),
+    "tsdown-valibot": ("valibot/library", [BENCH_NODE, "node_modules/tsdown/dist/run.mjs"], "dist", {}),
     "svelte-dev": ("svelte.dev/apps/svelte.dev", ["node", "node_modules/vite/bin/vite.js", "build"], ".svelte-kit/output", {}),
 }
 

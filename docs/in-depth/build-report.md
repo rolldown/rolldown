@@ -108,7 +108,7 @@ The summary shows the main numbers and the file to open next:
 ```text [entry.md]
 Build 843.6 ms · output 1.8 MB · 20014 modules (10002 external) / 1 chunk / 1 asset / 4 packages · browser / es · build #1
 
-9 plugin hooks did no work in any call — a hook filter would skip those calls (`timing.md`, "Hooks that did no work")
+1 JavaScript plugin hook did no work in at least 9 of 10 calls — a hook filter would skip those calls (`timing.md`, "Hooks that did no work")
 ```
 
 ### Find the cause in `timing.md`
@@ -124,7 +124,7 @@ These are the first rows of the hook table:
 `my-css-plugin` did no work in any of its 10012 calls, so this is the hook to fix. Two details are important:
 
 - The time of 307.99 s is much larger than the build time of 843.6 ms. The column is the sum of all calls. Each call also includes the time that it waits for the JavaScript thread. Do not read this column as build time.
-- `builtin:*` hooks run in Rust, so their no-op calls cost little.
+- `builtin:*` hooks run in Rust, so their no-op calls cost little. The summary line counts only JavaScript plugin hooks, and the "Hooks that did no work" table in `timing.md` lists JavaScript plugin hooks first, with the most no-op calls first, and `builtin:*` hooks after them.
 
 ### Check the result in `delta.md`
 
@@ -294,7 +294,7 @@ $ jq '.metrics["output.total_bytes"]' metrics.json
 $ jq -e '.metrics["output.total_bytes"] < 2000000' metrics.json
 true
 
-# Show the JavaScript plugin hooks in the top no-op hooks
+# Show the JavaScript plugin hooks with the most no-op calls
 $ jq -r '.noopHooks[] | select(.plugin | startswith("builtin:") | not) | "\(.plugin) \(.hook) \(.noopCalls)/\(.calls)"' metrics.json
 my-css-plugin transform 10012/10012
 ```
@@ -306,6 +306,7 @@ The other JSON data has these fields:
 | `delta.metrics` and `baselineDelta.metrics`, per id | `prev`, `curr`, `delta`, `pct`                                                                                                                  |
 | `modules` in `module-graph.json`                    | `id`, `bytes`, `retainedBytes`, `retainedModuleCount`, `idom`, `staticReachable`, `dynamicOnly`, `imports` (each is `[targetIndex, isDynamic]`) |
 | `chunks` in `chunk-graph.json`                      | `fileName`, `name`, `bytes`, `isEntry`, `facadeModuleId`, `imports`, `dynamicImports`                                                           |
+| `noopHooks` in `metrics.json`                       | `plugin`, `hook`, `calls`, `noopCalls`, `ratio`. JavaScript plugin hooks come first, with the most `noopCalls` first, then `builtin:*` hooks    |
 
 ## Limitations
 

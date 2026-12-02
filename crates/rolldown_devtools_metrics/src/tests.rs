@@ -280,8 +280,11 @@ fn report_metrics_and_sections() {
   assert_eq!(plugin.hooks["transform"].noop_calls, 1);
   assert_eq!(plugin.hooks["load"].calls, 1);
   assert_eq!(plugin.hooks["load"].noop_calls, 1);
-  // Only `load` was a no-op in every call; resolveId and transform did work once each.
+  // Only `load` was a no-op in every call; resolveId and transform did work once each. With one
+  // no-op call each, the hooks with more calls come first.
   assert_eq!(m("plugins.noop_hook_count"), int(1));
+  // `load` (1 of 1) is mostly no-op; resolveId and transform (1 of 2) are not.
+  assert_eq!(m("plugins.js_noop_hook_count"), int(1));
   let noop: Vec<(&str, &str, usize, usize, f64)> = report
     .noop_hooks
     .iter()
@@ -290,9 +293,9 @@ fn report_metrics_and_sections() {
   assert_eq!(
     noop,
     vec![
-      ("test-plugin", "load", 1, 1, 1.0),
       ("test-plugin", "resolveId", 2, 1, 0.5),
       ("test-plugin", "transform", 2, 1, 0.5),
+      ("test-plugin", "load", 1, 1, 1.0),
     ]
   );
 
@@ -337,7 +340,57 @@ fn noop_hooks_view_marks_all_and_most() {
   // Below the "most" share a hook is still listed, with its percentage.
   assert!(section.contains("| `test-plugin` | resolveId | 2 | 1 | 50% |"), "{section}");
   assert!(!section.contains("| most |"), "{section}");
-  assert!(render::render_entry(&report).contains("1 plugin hook did no work in any call"));
+  assert!(
+    render::render_entry(&report)
+      .contains("1 JavaScript plugin hook did no work in at least 9 of 10 calls")
+  );
+}
+
+/// Folds `calls` calls of one `load` hook, of which `noop` returned nothing.
+fn fold_load_calls(
+  agg: &mut MetricsAggregator,
+  base: Instant,
+  plugin: &str,
+  calls: usize,
+  noop: usize,
+) {
+  for i in 0..calls {
+    let call_id = format!("{plugin}-{i}");
+    agg.fold(
+      &json!({"action": "HookLoadCallStart", "call_id": call_id, "plugin_name": plugin}),
+      base,
+    );
+    let content = if i < noop { serde_json::Value::Null } else { json!("export {}") };
+    agg.fold(&json!({"action": "HookLoadCallEnd", "call_id": call_id, "content": content}), base);
+  }
+}
+
+#[test]
+fn noop_hooks_rank_javascript_hooks_by_wasted_calls_before_builtin_hooks() {
+  let base = Instant::now();
+  let mut agg =
+    MetricsAggregator::new(MetricsConfig { dir: "ignored".to_string(), top_n: 3, delta: true });
+  agg.fold(&session_meta(), base);
+  agg.fold(&json!({"action": "BuildStart"}), base);
+  // Builtin hooks with a 100% share and more no-op calls than any JavaScript hook.
+  fold_load_calls(&mut agg, base, "builtin:a", 1000, 1000);
+  fold_load_calls(&mut agg, base, "builtin:b", 900, 900);
+  // A 99.8% JavaScript hook on a hot path, and a 100% JavaScript hook that ran twice.
+  fold_load_calls(&mut agg, base, "js-hot", 500, 499);
+  fold_load_calls(&mut agg, base, "js-rare", 2, 2);
+  // A JavaScript hook below the "mostly no-op" share.
+  fold_load_calls(&mut agg, base, "js-half", 10, 5);
+  agg.fold(&json!({"action": "BuildEnd"}), base);
+  let report = agg.build_report(None, None);
+
+  let order: Vec<&str> = report.noop_hooks.iter().map(|r| r.plugin.as_str()).collect();
+  // JavaScript hooks by no-op calls, then builtin hooks; top_n cuts the builtin rows first.
+  assert_eq!(order, vec!["js-hot", "js-half", "js-rare"]);
+  // js-hot (99.8%) and js-rare (100%) count; js-half (50%) and builtin hooks do not.
+  assert_eq!(report.metrics["plugins.js_noop_hook_count"], int(2));
+  assert_eq!(report.metrics["plugins.noop_hook_count"], int(3));
+  let timing = render::render_timing(&report);
+  assert!(timing.contains("| `js-hot` | load | 500 | 499 | most |"), "{timing}");
 }
 
 #[test]

@@ -17,9 +17,3 @@ pub struct HookRenderChunkArgs<'a> {
   pub chunk: Arc<RollupRenderedChunk>,
   pub chunks: Arc<FxIndexMap<ArcStr, Arc<RollupRenderedChunk>>>,
 }
-
-impl HookRenderChunkArgs<'_> {
-  pub fn into_code(self) -> String {
-    Arc::unwrap_or_clone(self.code)
-  }
-}

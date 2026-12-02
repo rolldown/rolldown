@@ -87,7 +87,8 @@ pub async fn render_chunks(
           Some(spawn_on_rayon(move || job.run(&minifier)))
         }
         _ => {
-          asset.content = code.into();
+          // Clones the code only when a JS hook still holds it as an external string.
+          asset.content = Arc::unwrap_or_clone(code).into();
           if let Some(map) = chain_render_chunk_sourcemaps(asset.map.as_ref(), &sourcemaps) {
             asset.map = Some(map);
           }
@@ -132,7 +133,10 @@ fn chain_render_chunk_sourcemaps(
 
 /// One chunk after its `renderChunk` hooks: its code, its map, and the hooks' maps.
 struct MinifyJob {
-  code: String,
+  /// Shared, as a JS `renderChunk` hook may still hold it as an external string; the minifier only
+  /// reads it.
+  #[expect(clippy::rc_buffer, reason = "the code comes from renderChunk as Arc<String>")]
+  code: Arc<String>,
   map: Option<SourceMap>,
   sourcemaps: Vec<SourceMap>,
   filename: String,

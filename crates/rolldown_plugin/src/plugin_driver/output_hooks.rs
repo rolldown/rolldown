@@ -149,7 +149,7 @@ impl PluginDriver {
   pub async fn render_chunk(
     &self,
     mut args: HookRenderChunkArgs<'_>,
-  ) -> Result<(String, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
+  ) -> Result<(Arc<String>, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
     let mut sourcemap_chain = vec![];
     let mut warnings = vec![];
     for (plugin_idx, plugin, ctx) in
@@ -208,7 +208,7 @@ impl PluginDriver {
       ))
       .await?;
     }
-    Ok((args.into_code(), sourcemap_chain, warnings))
+    Ok((args.code, sourcemap_chain, warnings))
   }
 
   #[tracing::instrument(

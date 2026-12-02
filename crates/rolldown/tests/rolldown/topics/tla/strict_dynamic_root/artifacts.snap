@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // main.js
 const loaded = import("./tla-target.js").then((mod) => mod.value);
+
 export { loaded };
 
 ```
@@ -17,6 +18,7 @@ export { loaded };
 ```js
 // tla-target.js
 const value = await Promise.resolve("tla");
+
 export { value };
 
 ```
@@ -29,6 +31,7 @@ export { value };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // main.js
 var loaded;
 function init_main() {
@@ -36,6 +39,7 @@ function init_main() {
 		loaded = import("./tla-target.js").then((mod) => mod.value);
 	})))();
 }
+
 init_main();
 export { loaded };
 
@@ -53,6 +57,7 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // tla-target.js
 var value;
 function init_tla_target() {
@@ -60,6 +65,7 @@ function init_tla_target() {
 		value = await Promise.resolve("tla");
 	})))();
 }
+
 await init_tla_target();
 export { value };
 
@@ -74,6 +80,7 @@ export { value };
 ```js
 // main.js
 const loaded = import("./tla-target.js").then((mod) => mod.value);
+
 export { loaded };
 
 ```
@@ -83,6 +90,7 @@ export { loaded };
 ```js
 // tla-target.js
 const value = await Promise.resolve("tla");
+
 export { value };
 
 ```

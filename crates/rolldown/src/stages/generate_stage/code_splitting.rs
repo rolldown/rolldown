@@ -647,6 +647,7 @@ impl GenerateStage<'_> {
         let owner = symbol_ref.owner;
         let chunk_idx = chunk_graph.module_to_chunk[owner].expect("Module should be in chunk");
 
+        // Wrapped importers initialize their namespaces inside separate closures.
         if !self.link_output.metas[owner].wrap_kind().is_none() {
           continue;
         }

@@ -9,6 +9,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 // direct.js
 const value = 42;
 var direct_default = "default";
+
 export { direct_default as default, value };
 
 ```
@@ -18,6 +19,7 @@ export { direct_default as default, value };
 ```js
 // local.js
 const kept = "kept";
+
 export { kept };
 
 ```
@@ -35,6 +37,7 @@ const { third } = ns;
 const { excluded, ...mixed } = await import("./mixed.js");
 const { ...local } = await import("./local.js");
 const localValue = local.kept;
+
 export { direct, excluded, localValue, mixed, second, separate, separateValue, third };
 
 ```
@@ -46,6 +49,7 @@ export { direct, excluded, localValue, mixed, second, separate, separateValue, t
 const excluded = "excluded";
 const retained = "retained";
 var mixed_default = "default";
+
 export { mixed_default as default, excluded, retained };
 
 ```
@@ -59,6 +63,7 @@ const second = 2;
 const third = 3;
 const restOnly = "rest-only";
 var separate_default = "default";
+
 export { separate_default as default, restOnly, second, third, value };
 
 ```

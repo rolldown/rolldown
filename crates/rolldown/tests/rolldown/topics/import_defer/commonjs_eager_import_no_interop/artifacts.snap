@@ -11,20 +11,26 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.log = [];
 }));
+
 // x.cjs
 var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
 	require_log().log.push("x");
 	exports.foo = "x-foo";
 }));
+
 // c.js
 var import_log = require_log();
 require_x();
+
 // y.cjs
 var require_y = /* @__PURE__ */ __commonJSMin(((exports) => {
 	require_log().log.push("y");
 	exports.foo = "y-foo";
 }));
+
+// d.js
 const yFoo = require_y().foo;
+
 // main.js
 var import_x, x_deferred = /* @__PURE__ */ __deferNs(() => import_x || (import_x = /* @__PURE__ */ __toESM(require_x())));
 var import_y;
@@ -36,6 +42,7 @@ const values = [
 	typeof x_deferred
 ];
 const after = [...import_log.log];
+
 export { after, before, values };
 
 ```
@@ -48,25 +55,87 @@ export { after, before, values };
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+var __deferNs = (init, ns, cjs) => {
+	var makeTarget = () => __defProp(Object.setPrototypeOf({}, null), Symbol.toStringTag, { value: "Deferred Module" }), target = makeTarget(), shape = target, seal = () => {
+		for (var key of __getOwnPropNames(ns).sort()) key === "then" || __defProp(shape, key, {
+			value: void 0,
+			writable: true,
+			enumerable: true
+		});
+		Object.preventExtensions(shape);
+	}, load = () => {
+		if (ns && shape === target) init();
+		else {
+			ns = init();
+			shape = cjs && !cjs.ready ? makeTarget() : target;
+			seal();
+		}
+	}, deferred = (key) => typeof key === "string" && key !== "then", own = (key) => __hasOwnProp.call(shape, key);
+	ns && seal();
+	return new Proxy(target, {
+		get: (t, key) => deferred(key) ? (load(), own(key) ? ns[key] : void 0) : t[key],
+		has: (t, key) => deferred(key) ? (load(), own(key)) : key in t,
+		getOwnPropertyDescriptor: (t, key) => deferred(key) ? (load(), own(key) ? {
+			value: ns[key],
+			writable: true,
+			enumerable: true,
+			configurable: shape !== target
+		} : void 0) : __getOwnPropDesc(t, key),
+		defineProperty: (t, key, desc) => deferred(key) ? (load(), shape === target && own(key) && !desc.configurable && desc.enumerable !== false && !("get" in desc || "set" in desc) && desc.writable !== false && (!("value" in desc) || Object.is(desc.value, ns[key]))) : own(key) && Reflect.defineProperty(t, key, desc),
+		deleteProperty: (t, key) => deferred(key) ? (load(), !own(key)) : Reflect.deleteProperty(t, key),
+		ownKeys: () => (load(), Reflect.ownKeys(shape)),
+		set: () => false,
+		setPrototypeOf: (t, proto) => proto === null
+	});
+};
+
 // log.cjs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.log = [];
 }));
+
 // x.cjs
 var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
 	require_log().log.push("x");
 	exports.foo = "x-foo";
 }));
+
 // c.js
 var import_log = require_log();
 require_x();
+
 // y.cjs
 var require_y = /* @__PURE__ */ __commonJSMin(((exports) => {
 	require_log().log.push("y");
 	exports.foo = "y-foo";
 }));
+
+// d.js
 const yFoo = require_y().foo;
+
 // main.js
 var import_x, x_deferred = /* @__PURE__ */ __deferNs(() => import_x || (import_x = /* @__PURE__ */ __toESM(require_x())));
 var import_y;
@@ -78,6 +147,7 @@ const values = [
 	typeof x_deferred
 ];
 const after = [...import_log.log];
+
 exports.after = after;
 exports.before = before;
 exports.values = values;

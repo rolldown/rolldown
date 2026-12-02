@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // lib/a.js
 const A = { value: "MODULE_A" };
+
 export { A as t };
 
 ```
@@ -17,6 +18,7 @@ export { A as t };
 ```js
 // lib/b.js
 const B = { value: "MODULE_B" };
+
 export { B as t };
 
 ```
@@ -26,8 +28,10 @@ export { B as t };
 ```js
 import { t as A } from "./a.js";
 import { t as B } from "./b.js";
+
 // lib/index.js
 const all = [A, B];
+
 export { A, B, all };
 
 ```
@@ -39,6 +43,7 @@ export { A, B, all };
 const loadR1 = () => import("./r1.js");
 const loadR2 = () => import("./r2.js");
 const loadLib = () => import("./lib.js");
+
 export { loadLib, loadR1, loadR2 };
 
 ```
@@ -47,8 +52,10 @@ export { loadLib, loadR1, loadR2 };
 
 ```js
 import { t as A } from "./a.js";
+
 // r1.js
 const r1 = () => A.value;
+
 export { r1 };
 
 ```
@@ -57,8 +64,10 @@ export { r1 };
 
 ```js
 import { t as B } from "./b.js";
+
 // r2.js
 const r2 = () => B.value;
+
 export { r2 };
 
 ```

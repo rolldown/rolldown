@@ -153,6 +153,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // dep.js
 var dep_default = 1;
+
 export { dep_default as default };
 
 ```
@@ -162,6 +163,7 @@ export { dep_default as default };
 ```js
 // dep.js with { kind: "x" }
 var dep_default = 1;
+
 export { dep_default as default };
 
 ```
@@ -170,6 +172,8 @@ export { dep_default as default };
 
 ```js
 import json from "ext" with { type: "json" };
+
+// main.js
 const imports = [
 	import("./dep.js"),
 	import("./dep.js"),
@@ -183,6 +187,7 @@ const imports = [
 		with() {}
 	})
 ];
+
 export { imports, json };
 
 ```

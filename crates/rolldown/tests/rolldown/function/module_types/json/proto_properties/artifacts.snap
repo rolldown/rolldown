@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert/strict";
+
 // HIDDEN [\0rolldown/runtime.js]
 // object.json
 var object_default = {
@@ -15,8 +16,10 @@ var object_default = {
 	nil: { ["__proto__"]: null },
 	array: [{ ["__proto__"]: "value" }]
 };
+
 // array.json
 var array_default = [{ ["__proto__"]: false }, { "nested": { ["__proto__"]: 2 } }];
+
 // main.js
 const required = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = {
@@ -38,9 +41,32 @@ assert.deepStrictEqual(required, JSON.parse("{\"__proto__\":{\"marker\":1},\"nes
 ### main.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let node_assert_strict = require("node:assert/strict");
 node_assert_strict = __toESM(node_assert_strict);
+
 // object.json
 var object_default = {
 	["__proto__"]: 0,
@@ -48,8 +74,10 @@ var object_default = {
 	nil: { ["__proto__"]: null },
 	array: [{ ["__proto__"]: "value" }]
 };
+
 // array.json
 var array_default = [{ ["__proto__"]: false }, { "nested": { ["__proto__"]: 2 } }];
+
 // main.js
 const required = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = {
@@ -71,5 +99,7 @@ node_assert_strict.default.deepStrictEqual(required, JSON.parse("{\"__proto__\":
 ### main.js
 
 ```js
-import e from"node:assert/strict";var t=(e,t)=>()=>(t||(e((t={exports:{}}).exports,t,t.exports),e=null),t.exports),n={[`__proto__`]:0,object:{[`__proto__`]:{marker:42}},nil:{[`__proto__`]:null},array:[{[`__proto__`]:`value`}]},r=[{[`__proto__`]:!1},{nested:{[`__proto__`]:2}}];const i=(/* @__PURE__ */ t(((e,t)=>{t.exports={[`__proto__`]:{marker:1},nested:{[`__proto__`]:null},array:[{[`__proto__`]:42}]}})))();e.deepStrictEqual(n,JSON.parse(`{"__proto__":0,"object":{"__proto__":{"marker":42}},"nil":{"__proto__":null},"array":[{"__proto__":"value"}]}`)),e.deepStrictEqual(r,JSON.parse(`[{"__proto__":false},{"nested":{"__proto__":2}}]`)),e.deepStrictEqual(i,JSON.parse(`{"__proto__":{"marker":1},"nested":{"__proto__":null},"array":[{"__proto__":42}]}`));
+import e from"node:assert/strict";
+var t=(e,t)=>()=>(t||(e((t={exports:{}}).exports,t,t.exports),e=null),t.exports),n={[`__proto__`]:0,object:{[`__proto__`]:{marker:42}},nil:{[`__proto__`]:null},array:[{[`__proto__`]:`value`}]},r=[{[`__proto__`]:!1},{nested:{[`__proto__`]:2}}];
+const i=(/* @__PURE__ */ t(((e,t)=>{t.exports={[`__proto__`]:{marker:1},nested:{[`__proto__`]:null},array:[{[`__proto__`]:42}]}})))();e.deepStrictEqual(n,JSON.parse(`{"__proto__":0,"object":{"__proto__":{"marker":42}},"nil":{"__proto__":null},"array":[{"__proto__":"value"}]}`)),e.deepStrictEqual(r,JSON.parse(`[{"__proto__":false},{"nested":{"__proto__":2}}]`)),e.deepStrictEqual(i,JSON.parse(`{"__proto__":{"marker":1},"nested":{"__proto__":null},"array":[{"__proto__":42}]}`));
 ```

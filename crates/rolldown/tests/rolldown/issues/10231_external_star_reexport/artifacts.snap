@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // dep.js
 var dep_default = { name: "value" };
+
 exports.default = dep_default;
 var node_path = require("node:path");
 Object.keys(node_path).forEach(function(k) {
@@ -25,8 +26,10 @@ Object.keys(node_path).forEach(function(k) {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
 // entry.js
 const seen = require("./dep.js").default.name;
+
 exports.seen = seen;
 
 ```

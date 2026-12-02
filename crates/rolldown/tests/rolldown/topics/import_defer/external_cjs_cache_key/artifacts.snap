@@ -7,7 +7,51 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+var __toESMCache = [];
+var __toESMCached = (key, mod, isNodeMode, cache, ns) => {
+	cache = __toESMCache[isNodeMode ? 1 : 0] || (__toESMCache[isNodeMode ? 1 : 0] = /* @__PURE__ */ new Map());
+	if (!(ns = cache.get(key))) cache.set(key, ns = __toESM(mod, isNodeMode));
+	return ns;
+};
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
+
 // p1.js
 var import_ext_prim$1;
 function init_p1() {
@@ -15,6 +59,7 @@ function init_p1() {
 		import_ext_prim$1 = /* @__PURE__ */ __toESMCached("ext-prim", require("ext-prim"));
 	})))();
 }
+
 // p2.js
 var import_ext_prim;
 function init_p2() {
@@ -22,6 +67,7 @@ function init_p2() {
 		import_ext_prim = /* @__PURE__ */ __toESMCached("ext-prim", require("ext-prim"));
 	})))();
 }
+
 // a.js
 var import_ext_a;
 function init_a() {
@@ -29,6 +75,7 @@ function init_a() {
 		import_ext_a = /* @__PURE__ */ __toESMCached("ext-a", require("ext-a"));
 	})))();
 }
+
 // b.js
 var import_ext_b;
 function init_b() {
@@ -36,9 +83,11 @@ function init_b() {
 		import_ext_b = /* @__PURE__ */ __toESMCached("ext-b", require("ext-b"));
 	})))();
 }
+
 // main.js
 const primitive = () => [(init_p1(true), import_ext_prim$1) === (init_p2(true), import_ext_prim), (init_p1(true), import_ext_prim$1.default)];
 const twoExternals = () => [(init_a(true), import_ext_a) === (init_b(true), import_ext_b), (init_a(true), import_ext_a.default) === (init_b(true), import_ext_b.default)];
+
 exports.primitive = primitive;
 exports.twoExternals = twoExternals;
 

@@ -14,6 +14,7 @@ function init_log() {
 		log = globalThis.deferLog = [];
 	}), () => []))(arguments[0]);
 }
+
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -31,6 +32,7 @@ function init_a() {
 		}
 	}), () => [init_log], 3))(arguments[0]);
 }
+
 // m2.js
 function init_m2() {
 	return (init_m2 = __esmState((async () => {
@@ -44,6 +46,7 @@ function init_m2() {
 		__esmEnd(init_m2);
 	}), () => [init_log, init_a], 1))(arguments[0]);
 }
+
 // m1.js
 var m1_exports = /* @__PURE__ */ __exportAll({});
 function init_m1() {
@@ -58,9 +61,12 @@ function init_m1() {
 		__esmEnd(init_m1);
 	}), () => [init_log, init_m2], 1))(arguments[0]);
 }
+
 // starter.js
 init_log();
 init_m1().then(() => m1_exports).catch(() => log.push("import(m1) rejects"));
+
+// d.js
 function init_d() {
 	return (init_d = __esmState((async () => {
 		try {
@@ -73,6 +79,7 @@ function init_d() {
 		__esmEnd(init_d);
 	}), () => [init_log, init_m1], 1))(arguments[0]);
 }
+
 // i.js
 init_log();
 __esmGather(init_d) || await __esmGather();

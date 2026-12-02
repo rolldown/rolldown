@@ -8,9 +8,11 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // main.js
 const load = () => Promise.resolve().then(() => /* @__PURE__ */ require_rolldown_runtime.__toESM(require("./target.js").default));
 const page = () => Promise.resolve().then(() => require("./page.js"));
+
 exports.load = load;
 exports.page = page;
 
@@ -21,10 +23,12 @@ exports.page = page;
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 const require_target$1 = require("./target.js");
+
 // page.js
 var import_target = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_target$1.default);
 require_target$1.require_shared();
 var page_default = () => [import_target.value, 7];
+
 exports.default = page_default;
 
 ```
@@ -32,7 +36,29 @@ exports.default = page_default;
 ## rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
 	get: function() {
@@ -52,14 +78,17 @@ Object.defineProperty(exports, "__toESM", {
 
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // shared.cjs
 var require_shared = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
 	exports.n = 7;
 }));
+
 // target.cjs
 var require_target = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
 	exports.value = require_shared().n;
 }));
+
 Object.defineProperty(exports, "default", {
 	enumerable: true,
 	get: function() {

@@ -1,5 +1,6 @@
 [workspace]
 members = ["./crates/*", "tasks/*"]
+exclude = ["vendor/oxc_codegen"]
 resolver = "3"
 
 [workspace.package]
@@ -212,6 +213,7 @@ itoa = "1.0.18"
 json-escape-simd = "3.1.1"
 json-strip-comments = "3"
 jsonschema = { version = "0.63.0", default-features = false }
+libc = "0.2.191"
 memchr = "2.8.2"
 mimalloc-safe = "0.1.71"
 mime = "0.3.17"
@@ -347,5 +349,9 @@ opt-level = "s"
 debug = "full"
 strip = "none"
 
+# Chunk AST minification (see internal-docs/chunk-ast-minify): patched oxc_codegen and
+# oxc_minifier. The diffs against the published crates are in `vendor/*.patch`.
 [patch.crates-io]
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }
+oxc_codegen = { path = "vendor/oxc_codegen" }
+oxc_minifier = { path = "vendor/oxc_minifier" }

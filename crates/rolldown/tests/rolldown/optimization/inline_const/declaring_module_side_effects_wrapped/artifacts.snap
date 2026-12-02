@@ -11,9 +11,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 var init_button_css = __esmMin((() => {
 	globalThis.styleLoaded = true;
 }));
+
+// ui/button.js
 var init_button = __esmMin((() => {
 	init_button_css();
 }));
+
 export { init_button as t };
 
 ```
@@ -22,6 +25,7 @@ export { init_button as t };
 
 ```js
 import { t as init_button } from "./button.js";
+
 // namespace.js
 init_button();
 globalThis.size = "md";
@@ -32,6 +36,7 @@ globalThis.size = "md";
 
 ```js
 import { t as init_button } from "./button.js";
+
 // through_barrel.js
 init_button();
 globalThis.size = "md";
@@ -46,13 +51,17 @@ globalThis.size = "md";
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+
 // ui/button.css.js
 var init_button_css = __esmMin((() => {
 	globalThis.styleLoaded = true;
 }));
+
+// ui/button.js
 var init_button = __esmMin((() => {
 	init_button_css();
 }));
+
 export { init_button as t };
 
 ```
@@ -62,6 +71,7 @@ export { init_button as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_button } from "./button.js";
+
 // namespace.js
 function init_namespace() {
 	return (init_namespace = __esmMin((() => {
@@ -69,6 +79,7 @@ function init_namespace() {
 		globalThis.size = "md";
 	})))();
 }
+
 init_namespace();
 
 ```
@@ -86,6 +97,7 @@ export { __esmMin as t };
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as init_button } from "./button.js";
+
 // through_barrel.js
 function init_through_barrel() {
 	return (init_through_barrel = __esmMin((() => {
@@ -93,6 +105,7 @@ function init_through_barrel() {
 		globalThis.size = "md";
 	})))();
 }
+
 init_through_barrel();
 
 ```
@@ -109,9 +122,12 @@ init_through_barrel();
 var init_button_css = __esmMin((() => {
 	globalThis.styleLoaded = true;
 }));
+
+// ui/button.js
 var init_button = __esmMin((() => {
 	init_button_css();
 }));
+
 export { init_button as t };
 
 ```
@@ -120,6 +136,7 @@ export { init_button as t };
 
 ```js
 import { t as init_button } from "./button.js";
+
 // namespace.js
 init_button();
 globalThis.size = "md";
@@ -130,6 +147,7 @@ globalThis.size = "md";
 
 ```js
 import { t as init_button } from "./button.js";
+
 // through_barrel.js
 init_button();
 globalThis.size = "md";

@@ -18,6 +18,7 @@ export { t as after, n as before, s as getB, r as loadOther, a as one, i as resu
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
 }));
+
 // x.cjs
 var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().push("x");
@@ -28,21 +29,26 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 		return this;
 	};
 }), 2);
+
 // a.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_x$2;
 const fooA = () => ((import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))(), "foo");
 const selfA = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
+
 // b.js
 var x_deferred$2 = /* @__PURE__ */ __deferCJS(import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())));
 const getB = () => x_deferred$2;
 const selfB = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
+
 // c.js
 const getC1 = () => x_deferred$2;
 const getC2 = () => x_deferred$2;
+
 // m.mjs
 var import_x$1, x_deferred$1 = /* @__PURE__ */ __deferCJS(import_x$1 || (import_x$1 = /* @__PURE__ */ __cjsNamespace(2, () => require_x(), 1)));
 const getM = () => x_deferred$1;
+
 // wrapped.js
 var import_x, x_deferred, getW;
 function init_wrapped() {
@@ -51,6 +57,7 @@ function init_wrapped() {
 		getW = () => x_deferred;
 	})))();
 }
+
 // main.js
 const before = [...import_log.default];
 const results = {
@@ -63,6 +70,7 @@ const results = {
 };
 const after = [...import_log.default];
 const loadOther = () => import("./other.js");
+
 export { x_deferred$2 as a, results as i, before as n, x_deferred$2 as o, loadOther as r, getB as s, after as t };
 
 ```
@@ -71,9 +79,11 @@ export { x_deferred$2 as a, results as i, before as n, x_deferred$2 as o, loadOt
 
 ```js
 import { a as x_deferred } from "./main2.js";
+
 // other.js
 const getOne = () => x_deferred;
 const getTwo = () => x_deferred;
+
 export { getOne, getTwo };
 
 ```
@@ -95,10 +105,12 @@ export { after, before, getB, loadOther, x_deferred as one, results, x_deferred$
 
 ```js
 import { a as __esmMin, i as __deferCJS, n as __commonJSMin, o as __esmSync, r as __commonJSShared, s as __toESM, t as __cjsNamespace } from "./rolldown-runtime.js";
+
 // log.cjs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
 }));
+
 // x.cjs
 var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().push("x");
@@ -109,6 +121,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 		return this;
 	};
 }), 2);
+
 // a.js
 var import_x$5, fooA, selfA;
 function init_a() {
@@ -117,6 +130,7 @@ function init_a() {
 		selfA = () => (import_x$5 || (import_x$5 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
 	})))();
 }
+
 // b.js
 var import_x$4, x_deferred$4, getB, selfB;
 function init_b() {
@@ -126,6 +140,7 @@ function init_b() {
 		selfB = () => (import_x$4 || (import_x$4 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
 	})))();
 }
+
 // c.js
 var import_x$2, x_deferred$2, import_x$3, x_deferred$3, getC1, getC2;
 function init_c() {
@@ -136,6 +151,7 @@ function init_c() {
 		getC2 = () => x_deferred$3;
 	})))();
 }
+
 // m.mjs
 var import_x$1, x_deferred$1, getM;
 function init_m() {
@@ -144,6 +160,7 @@ function init_m() {
 		getM = () => x_deferred$1;
 	})))();
 }
+
 // wrapped.js
 var import_x, x_deferred, getW;
 function init_wrapped() {
@@ -152,6 +169,7 @@ function init_wrapped() {
 		getW = () => x_deferred;
 	})))();
 }
+
 // main.js
 var import_log, before, results, after, loadOther;
 function init_main() {
@@ -174,6 +192,7 @@ function init_main() {
 		loadOther = () => import("./other.js");
 	})))();
 }
+
 export { results as a, x_deferred$3 as c, loadOther as i, getB as l, before as n, init_c as o, init_main as r, x_deferred$2 as s, after as t, init_b as u };
 
 ```
@@ -183,6 +202,7 @@ export { results as a, x_deferred$3 as c, loadOther as i, getB as l, before as n
 ```js
 import { a as __esmMin } from "./rolldown-runtime.js";
 import { c as x_deferred$1, r as init_main, s as x_deferred } from "./main2.js";
+
 // other.js
 var getOne, getTwo;
 function init_other() {
@@ -192,6 +212,7 @@ function init_other() {
 		getTwo = () => x_deferred$1;
 	})))();
 }
+
 init_other();
 export { getOne, getTwo };
 
@@ -237,11 +258,104 @@ Object.defineProperty(exports, "two", {
 ### main2.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+var __deferNs = (init, ns, cjs) => {
+	var makeTarget = () => __defProp(Object.setPrototypeOf({}, null), Symbol.toStringTag, { value: "Deferred Module" }), target = makeTarget(), shape = target, seal = () => {
+		for (var key of __getOwnPropNames(ns).sort()) key === "then" || __defProp(shape, key, {
+			value: void 0,
+			writable: true,
+			enumerable: true
+		});
+		Object.preventExtensions(shape);
+	}, load = () => {
+		if (ns && shape === target) init();
+		else {
+			ns = init();
+			shape = cjs && !cjs.ready ? makeTarget() : target;
+			seal();
+		}
+	}, deferred = (key) => typeof key === "string" && key !== "then", own = (key) => __hasOwnProp.call(shape, key);
+	ns && seal();
+	return new Proxy(target, {
+		get: (t, key) => deferred(key) ? (load(), own(key) ? ns[key] : void 0) : t[key],
+		has: (t, key) => deferred(key) ? (load(), own(key)) : key in t,
+		getOwnPropertyDescriptor: (t, key) => deferred(key) ? (load(), own(key) ? {
+			value: ns[key],
+			writable: true,
+			enumerable: true,
+			configurable: shape !== target
+		} : void 0) : __getOwnPropDesc(t, key),
+		defineProperty: (t, key, desc) => deferred(key) ? (load(), shape === target && own(key) && !desc.configurable && desc.enumerable !== false && !("get" in desc || "set" in desc) && desc.writable !== false && (!("value" in desc) || Object.is(desc.value, ns[key]))) : own(key) && Reflect.defineProperty(t, key, desc),
+		deleteProperty: (t, key) => deferred(key) ? (load(), !own(key)) : Reflect.deleteProperty(t, key),
+		ownKeys: () => (load(), Reflect.ownKeys(shape)),
+		set: () => false,
+		setPrototypeOf: (t, proto) => proto === null
+	});
+};
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
+var __cjsRecords = /* @__PURE__ */ Object.create(null);
+var __cjsRecord = (key) => __cjsRecords[key] || (__cjsRecords[key] = Object.create(null));
+var __commonJSShared = (cb, key) => __commonJSMin((exports, mod) => {
+	(typeof cb === "function" ? cb : cb[__getOwnPropNames(cb)[0]])(exports, mod, exports);
+	__cjsRecord(key).ready = true;
+});
+var __cjsNamespace = (key, load, isNodeMode) => {
+	var record = __cjsRecord(key), mode = isNodeMode ? 1 : 0, ns;
+	if (record[mode]) return record[mode];
+	var read = () => {
+		if (ns) return ns;
+		var value = __toESM(load(), isNodeMode);
+		if (!record.ready) return value;
+		load = void 0;
+		return ns || (ns = value);
+	};
+	read.record = record;
+	return record[mode] = read;
+};
+var __deferCJS = (read) => read.deferred || (read.deferred = __deferNs(read, void 0, read.record));
+
 // log.cjs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
 }));
+
 // x.cjs
 var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().push("x");
@@ -252,21 +366,26 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 		return this;
 	};
 }), 2);
+
 // a.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_x$2;
 const fooA = () => ((import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))(), "foo");
 const selfA = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
+
 // b.js
 var x_deferred$2 = /* @__PURE__ */ __deferCJS(import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())));
 const getB = () => x_deferred$2;
 const selfB = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
+
 // c.js
 const getC1 = () => x_deferred$2;
 const getC2 = () => x_deferred$2;
+
 // m.mjs
 var import_x$1, x_deferred$1 = /* @__PURE__ */ __deferCJS(import_x$1 || (import_x$1 = /* @__PURE__ */ __cjsNamespace(2, () => require_x(), 1)));
 const getM = () => x_deferred$1;
+
 // wrapped.js
 var import_x, x_deferred, getW;
 function init_wrapped() {
@@ -275,6 +394,7 @@ function init_wrapped() {
 		getW = () => x_deferred;
 	})))();
 }
+
 // main.js
 const before = [...import_log.default];
 const results = {
@@ -287,6 +407,7 @@ const results = {
 };
 const after = [...import_log.default];
 const loadOther = () => Promise.resolve().then(() => require("./other.js"));
+
 Object.defineProperty(exports, "after", {
 	enumerable: true,
 	get: function() {
@@ -336,9 +457,11 @@ Object.defineProperty(exports, "x_deferred$1", {
 
 ```js
 const require_main = require("./main2.js");
+
 // other.js
 const getOne = () => require_main.x_deferred;
 const getTwo = () => require_main.x_deferred;
+
 exports.getOne = getOne;
 exports.getTwo = getTwo;
 

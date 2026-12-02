@@ -7,8 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { a as __share_require, i as __share_export, n as __exportAll, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("m-JUauIEEf", ((exports) => {
-	// m.js
+__share("m-JUauIEEf", (exports) => {
 	var m_exports = /* @__PURE__ */ __exportAll({
 		count: () => count,
 		inc: () => inc
@@ -24,14 +23,13 @@ __share("m-JUauIEEf", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => m_exports,
-		n: () => inc,
-		r: () => init_m,
-		t: () => count
+		"i": () => m_exports,
+		"n": () => inc,
+		"r": () => init_m,
+		"t": () => count
 	});
-}));
+});
 var share_m = __share_require("m-JUauIEEf");
-// a.js
 function init_a() {
 	return (init_a = __esmMin((() => {
 		share_m.r();
@@ -48,8 +46,7 @@ init_a();
 
 ```js
 import { a as __share_require, i as __share_export, n as __exportAll, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("m-JUauIEEf", ((exports) => {
-	// m.js
+__share("m-JUauIEEf", (exports) => {
 	var m_exports = /* @__PURE__ */ __exportAll({
 		count: () => count,
 		inc: () => inc
@@ -65,14 +62,13 @@ __share("m-JUauIEEf", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => m_exports,
-		n: () => inc,
-		r: () => init_m,
-		t: () => count
+		"i": () => m_exports,
+		"n": () => inc,
+		"r": () => init_m,
+		"t": () => count
 	});
-}));
+});
 var share_m = __share_require("m-JUauIEEf");
-// b.js
 function init_b() {
 	return (init_b = __esmMin((() => {
 		share_m.r();

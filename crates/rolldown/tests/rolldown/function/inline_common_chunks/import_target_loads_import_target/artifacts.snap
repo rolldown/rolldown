@@ -7,8 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { a as __share_require, i as __share_export, n as __exportAll, r as __share, t as __esmMin } from "./rolldown-runtime.js";
-__share("d-XGHdFQ5-", ((exports) => {
-	// d.js
+__share("d-XGHdFQ5-", (exports) => {
 	var d_exports = /* @__PURE__ */ __exportAll({ d: () => "d" });
 	var d;
 	function init_d() {
@@ -19,14 +18,13 @@ __share("d-XGHdFQ5-", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => d_exports,
-		r: () => init_d,
-		t: () => d
+		"n": () => d_exports,
+		"r": () => init_d,
+		"t": () => d
 	});
-}));
-__share("a-LeKDQxt5", ((exports) => {
+});
+__share("a-LeKDQxt5", (exports) => {
 	var share_d = __share_require("d-XGHdFQ5-");
-	// a.js
 	var a_exports = /* @__PURE__ */ __exportAll({ a: () => a });
 	var a;
 	function init_a() {
@@ -36,13 +34,12 @@ __share("a-LeKDQxt5", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => a_exports,
-		r: () => init_a,
-		t: () => a
+		"n": () => a_exports,
+		"r": () => init_a,
+		"t": () => a
 	});
-}));
+});
 var share_a = __share_require("a-LeKDQxt5");
-// main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
 		share_a.r();
@@ -58,7 +55,6 @@ init_main();
 
 ```js
 import { a as __share_require, t as __esmMin } from "./rolldown-runtime.js";
-// q.js
 var q;
 function init_q() {
 	return (init_q = __esmMin((() => {

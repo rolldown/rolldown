@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert/strict";
+
 // dep.js
 const names = [];
 try {
@@ -31,6 +32,7 @@ try {
 	const e = class {};
 	names.push(e.name);
 }
+
 // main.js
 const e = 99;
 console.log(names);
@@ -42,6 +44,7 @@ assert.deepStrictEqual(names, [
 	"e"
 ]);
 assert.strictEqual(e$1, void 0);
+
 export { e };
 
 ```

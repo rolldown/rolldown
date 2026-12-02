@@ -8,20 +8,25 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // a.js
 var import_ext_shared$5, ext_shared_deferred$5 = /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-shared", () => import_ext_shared$5 || (import_ext_shared$5 = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared"))));
 const getA = () => ext_shared_deferred$5;
 const fooA = () => (import_ext_shared$5 || (import_ext_shared$5 = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared")))).foo;
+
 // b.js
 var import_ext_shared$4, ext_shared_deferred$4 = /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-shared", () => import_ext_shared$4 || (import_ext_shared$4 = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared"))));
 const getB = () => ext_shared_deferred$4;
+
 // c.js
 var import_ext_shared$2, ext_shared_deferred$2 = /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-shared", () => import_ext_shared$2 || (import_ext_shared$2 = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared"))));
 var import_ext_shared$3, ext_shared_deferred$3 = /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-shared", () => import_ext_shared$3 || (import_ext_shared$3 = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared"))));
 const getC = () => [ext_shared_deferred$2, ext_shared_deferred$3];
+
 // m.mjs
 var import_ext_shared$1, ext_shared_deferred$1 = /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-shared", () => import_ext_shared$1 || (import_ext_shared$1 = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared"), 1)), 1);
 const getM = () => ext_shared_deferred$1;
+
 // wrapped.js
 var import_ext_shared, ext_shared_deferred, getW;
 function init_wrapped() {
@@ -30,6 +35,7 @@ function init_wrapped() {
 		getW = () => ext_shared_deferred;
 	})))();
 }
+
 // main.js
 const log = globalThis.__extSharedLog ??= [];
 const before = [...log];
@@ -46,6 +52,7 @@ const results = async () => {
 		log: [...log]
 	};
 };
+
 exports.before = before;
 exports.getA = getA;
 exports.results = results;
@@ -57,9 +64,11 @@ exports.results = results;
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
+
 // other.js
 var import_ext_shared, ext_shared_deferred = /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-shared", () => import_ext_shared || (import_ext_shared = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-shared", require("ext-shared"))));
 const getO = () => ext_shared_deferred;
+
 exports.getO = getO;
 
 ```
@@ -67,7 +76,89 @@ exports.getO = getO;
 ## rolldown-runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+var __deferNs = (init, ns, cjs) => {
+	var makeTarget = () => __defProp(Object.setPrototypeOf({}, null), Symbol.toStringTag, { value: "Deferred Module" }), target = makeTarget(), shape = target, seal = () => {
+		for (var key of __getOwnPropNames(ns).sort()) key === "then" || __defProp(shape, key, {
+			value: void 0,
+			writable: true,
+			enumerable: true
+		});
+		Object.preventExtensions(shape);
+	}, load = () => {
+		if (ns && shape === target) init();
+		else {
+			ns = init();
+			shape = cjs && !cjs.ready ? makeTarget() : target;
+			seal();
+		}
+	}, deferred = (key) => typeof key === "string" && key !== "then", own = (key) => __hasOwnProp.call(shape, key);
+	ns && seal();
+	return new Proxy(target, {
+		get: (t, key) => deferred(key) ? (load(), own(key) ? ns[key] : void 0) : t[key],
+		has: (t, key) => deferred(key) ? (load(), own(key)) : key in t,
+		getOwnPropertyDescriptor: (t, key) => deferred(key) ? (load(), own(key) ? {
+			value: ns[key],
+			writable: true,
+			enumerable: true,
+			configurable: shape !== target
+		} : void 0) : __getOwnPropDesc(t, key),
+		defineProperty: (t, key, desc) => deferred(key) ? (load(), shape === target && own(key) && !desc.configurable && desc.enumerable !== false && !("get" in desc || "set" in desc) && desc.writable !== false && (!("value" in desc) || Object.is(desc.value, ns[key]))) : own(key) && Reflect.defineProperty(t, key, desc),
+		deleteProperty: (t, key) => deferred(key) ? (load(), !own(key)) : Reflect.deleteProperty(t, key),
+		ownKeys: () => (load(), Reflect.ownKeys(shape)),
+		set: () => false,
+		setPrototypeOf: (t, proto) => proto === null
+	});
+};
+var __toESMCache = [];
+var __toESMCached = (key, mod, isNodeMode, cache, ns) => {
+	cache = __toESMCache[isNodeMode ? 1 : 0] || (__toESMCache[isNodeMode ? 1 : 0] = /* @__PURE__ */ new Map());
+	if (!(ns = cache.get(key))) cache.set(key, ns = __toESM(mod, isNodeMode));
+	return ns;
+};
+var __deferNsCache = [];
+var __deferNsCached = (key, init, isNodeMode, cache, ns) => {
+	cache = __deferNsCache[isNodeMode ? 1 : 0] || (__deferNsCache[isNodeMode ? 1 : 0] = /* @__PURE__ */ new Map());
+	if (!(ns = cache.get(key))) cache.set(key, ns = __deferNs(init));
+	return ns;
+};
+var __esmSync = (body, result, error) => (deferred) => {
+	if (error) throw error[0];
+	if (body) {
+		var run = body;
+		body = 0;
+		try {
+			result = run();
+		} catch (e) {
+			error = [e];
+			throw e;
+		} finally {
+			body = void 0;
+		}
+	} else if (deferred && body === 0) throw new TypeError("A deferred module is evaluating");
+	return result;
+};
 Object.defineProperty(exports, "__deferNsCached", {
 	enumerable: true,
 	get: function() {

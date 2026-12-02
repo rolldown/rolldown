@@ -3,13 +3,40 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
-## a-lmCMYtQK.cjs
+## a-CJiCCO_8.cjs
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __reExport = (target, mod, secondTarget) => (__copyProps(target, mod, "default"), secondTarget && __copyProps(secondTarget, mod, "default"));
+
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({}, 2);
 __reExport(a_exports, require("local-external"));
+
 Object.defineProperty(exports, "a_exports", {
 	enumerable: true,
 	get: function() {
@@ -22,7 +49,7 @@ Object.defineProperty(exports, "a_exports", {
 ## a.cjs
 
 ```js
-require("./a-lmCMYtQK.cjs");
+require("./a-CJiCCO_8.cjs");
 var local_external = require("local-external");
 Object.keys(local_external).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
@@ -39,7 +66,7 @@ Object.keys(local_external).forEach(function(k) {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_a = require("./a-lmCMYtQK.cjs");
+const require_a = require("./a-CJiCCO_8.cjs");
 Object.defineProperty(exports, "x", {
 	enumerable: true,
 	get: function() {

@@ -13,6 +13,7 @@ var empty_deferred = /* @__PURE__ */ __deferNs(() => (init_empty(true), empty_ex
 function init_empty() {
 	return (init_empty = __esmSync((() => {})))();
 }
+
 export { empty_exports as n, init_empty as r, empty_deferred as t };
 
 ```
@@ -26,6 +27,7 @@ while (!x) {
 	x++;
 	(async (n) => (n = await import("./empty.js"), n.t))();
 }
+
 export { x };
 
 ```

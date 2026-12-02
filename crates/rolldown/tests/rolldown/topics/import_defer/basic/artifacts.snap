@@ -14,17 +14,21 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
+// dep.js
 function init_dep() {
 	return (init_dep = __esmState((() => {
 		init_log(init_dep);
 		log.push("dep");
 	}), () => [init_log]))(arguments[0]);
 }
+
 // main.js
 init_log();
 const before = [...log];
 const value = (__esmDefer(init_dep), 1);
 const after = [...log];
+
 export { after, before, value };
 
 ```

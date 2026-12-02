@@ -6,7 +6,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## entry.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
 // foo.js with { type: "bytes" }
 var foo_default = (/* @__PURE__ */ (() => {
 	var table = /* @__PURE__ */ new Uint8Array(128);
@@ -23,6 +22,7 @@ var foo_default = (/* @__PURE__ */ (() => {
 		return bytes;
 	};
 })())("ZXhwb3J0IGRlZmF1bHQgJ2pzJw==");
+
 // entry.js
 console.log(foo_default);
 

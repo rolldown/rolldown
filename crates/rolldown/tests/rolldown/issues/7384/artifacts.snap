@@ -6,15 +6,48 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __exportAll = (all, flags) => {
+	let target = Object.setPrototypeOf({}, null);
+	for (var name in all) __defProp(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	return flags & 2 ? target : Object.preventExtensions(target);
+};
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let _babel_types = require("@babel/types");
 let node_assert = require("node:assert");
 _babel_types = __toESM(_babel_types);
 node_assert = __toESM(node_assert);
+
 // mod.js
 var _7384_exports = /* @__PURE__ */ __exportAll({ t: () => _babel_types });
+
 // a.js
 node_assert.default.strictEqual(_babel_types.t, 1);
+
 // b.js
 const { t } = _7384_exports;
 node_assert.default.strictEqual(t.t, 1);
@@ -30,11 +63,14 @@ node_assert.default.strictEqual(t.t, 1);
 ```js
 import * as t$1 from "@babel/types";
 import assert from "node:assert";
+
 // HIDDEN [\0rolldown/runtime.js]
 // mod.js
 var _7384_exports = /* @__PURE__ */ __exportAll({ t: () => t$1 });
+
 // a.js
 assert.strictEqual(t$1.t, 1);
+
 // b.js
 const { t } = _7384_exports;
 assert.strictEqual(t.t, 1);

@@ -7,8 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
+
 // h.js
 const h = (type) => type;
+
 // main.js
 var Component = class {
 	Comp = "Comp";

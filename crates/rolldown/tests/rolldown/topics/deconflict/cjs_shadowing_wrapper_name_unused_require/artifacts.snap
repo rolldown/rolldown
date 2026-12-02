@@ -11,11 +11,14 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_dup$3 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.value = "a";
 }));
+
 // b/dup.cjs
 var require_dup$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	globalThis.__dupBEvaluated = true;
 	exports.value = "b";
 }));
+
+// main.js
 var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const require_dup = require_dup$3();
 	const require_dup$1 = "local-string";
@@ -25,6 +28,7 @@ var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exp
 		local: require_dup$1
 	};
 })))())).default;
+
 export { main_default as default };
 
 ```
@@ -36,16 +40,42 @@ export { main_default as default };
 ### main.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
+
 // a/dup.cjs
 var require_dup$3 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.value = "a";
 }));
+
 // b/dup.cjs
 var require_dup$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	globalThis.__dupBEvaluated = true;
 	exports.value = "b";
 }));
+
+// main.js
 var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const require_dup = require_dup$3();
 	const require_dup$1 = "local-string";
@@ -55,6 +85,7 @@ var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exp
 		local: require_dup$1
 	};
 })))())).default;
+
 module.exports = main_default;
 
 ```

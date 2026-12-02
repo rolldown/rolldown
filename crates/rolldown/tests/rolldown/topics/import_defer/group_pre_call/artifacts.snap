@@ -14,6 +14,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
+
 // shared.js
 function init_shared() {
 	return (init_shared = __esmState((() => {
@@ -21,6 +22,7 @@ function init_shared() {
 		log.push("shared");
 	}), () => [init_log]))(arguments[0]);
 }
+
 // member.js
 function init_member() {
 	return (init_member = __esmState((() => {
@@ -28,6 +30,8 @@ function init_member() {
 		log.push("member");
 	}), () => [init_log]))(arguments[0]);
 }
+
+// first.js
 function init_first() {
 	return (init_first = __esmState((() => {
 		init_log(init_first);
@@ -40,6 +44,8 @@ function init_first() {
 		init_member
 	]))(arguments[0]);
 }
+
+// second.js
 function init_second() {
 	return (init_second = __esmState((() => {
 		init_log(init_second);
@@ -47,6 +53,7 @@ function init_second() {
 		log.push("second");
 	}), () => [init_log, init_shared]))(arguments[0]);
 }
+
 // main.js
 init_log();
 function run() {
@@ -56,6 +63,7 @@ function run() {
 		...log
 	];
 }
+
 export { run };
 
 ```

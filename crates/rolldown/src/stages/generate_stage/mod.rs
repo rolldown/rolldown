@@ -120,6 +120,7 @@ use crate::{
 };
 
 mod async_fallback_chunks;
+pub mod chunk_ast_dce;
 mod chunk_ext;
 mod chunk_optimizer;
 mod code_splitting;
@@ -212,7 +213,7 @@ impl<'a> GenerateStage<'a> {
     let used_symbol_refs = used_symbol_refs_builder.seal();
     self.compute_retained_export_symbols(&used_symbol_refs);
 
-    let ast_table = std::mem::take(&mut self.ast_table);
+    let mut ast_table = std::mem::take(&mut self.ast_table);
 
     // Cross-chunk linking in two halves. `experimentalInlineCommonChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries
@@ -325,9 +326,9 @@ impl<'a> GenerateStage<'a> {
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
-    let printed_modules = self.finalize_modules(
+    self.finalize_modules(
       &mut chunk_graph,
-      ast_table,
+      &mut ast_table,
       &resolved_file_urls,
       &used_symbol_refs,
       &order_state,
@@ -345,9 +346,7 @@ impl<'a> GenerateStage<'a> {
     }
     Self::place_defer_declarations(&mut chunk_graph, defer_placements);
     self.detect_ineffective_dynamic_imports(&chunk_graph);
-    self
-      .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)
-      .await
+    self.render_chunk_to_assets(&chunk_graph, ast_table, &used_symbol_refs, &order_state).await
   }
 
   /// Notices:
@@ -696,12 +695,15 @@ impl<'a> GenerateStage<'a> {
           chunk_graph,
           plugin_driver: self.plugin_driver,
           module_id_to_codegen_ret: Vec::new(),
+          group_body_codegen_rets: FxHashMap::default(),
           render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,
           carried_renders: vec![],
           hoisted_keep_names: &self.hoisted_keep_names,
+          chunk_ast_dce: None,
+          defer_ast: false,
         },
         entry_module,
         &export_names,

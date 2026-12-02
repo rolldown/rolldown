@@ -18,6 +18,7 @@ module.exports = () => Promise.resolve().then(() => require("./shadowed-argument
 ```js
 // shadowed-arguments.js
 const value = "expected";
+
 exports.value = value;
 
 ```

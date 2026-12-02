@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## _virtual/_rolldown/runtime.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 exports.__commonJSMin = __commonJSMin;
 
 ```
@@ -19,6 +19,7 @@ var require_dep = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__c
 	(globalThis.lazyLog ||= []).push("dep ran");
 	module.exports = "dep";
 }));
+
 Object.defineProperty(exports, "default", {
 	enumerable: true,
 	get: function() {
@@ -32,6 +33,7 @@ Object.defineProperty(exports, "default", {
 
 ```js
 const require_dep$1 = require("./dep.js");
+
 // main.cjs
 module.exports = () => require_dep$1.default;
 

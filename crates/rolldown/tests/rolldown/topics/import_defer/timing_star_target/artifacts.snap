@@ -14,6 +14,7 @@ function init_state() {
 		state = { value: 1 };
 	}), () => []))(arguments[0]);
 }
+
 // a.js
 var a;
 function init_a() {
@@ -21,6 +22,7 @@ function init_a() {
 		a = { value: 1 };
 	})))();
 }
+
 // b.js
 var b;
 function init_b() {
@@ -29,6 +31,7 @@ function init_b() {
 		b = state.value;
 	}), () => [init_state]))(arguments[0]);
 }
+
 // barrel.js
 function init_barrel() {
 	return (init_barrel = __esmState((() => {
@@ -36,6 +39,7 @@ function init_barrel() {
 		init_b(init_barrel);
 	}), () => [init_b]))(arguments[0]);
 }
+
 // first.js
 function read$1() {
 	return a.value;
@@ -45,6 +49,7 @@ function init_first() {
 		init_barrel(init_first);
 	}), () => [init_barrel]))(arguments[0]);
 }
+
 // second.js
 function read() {
 	return b;
@@ -54,6 +59,7 @@ function init_second() {
 		init_b(init_second);
 	}), () => [init_b]))(arguments[0]);
 }
+
 // main.js
 init_state();
 function run() {
@@ -61,6 +67,7 @@ function run() {
 	state.value = 2;
 	return [a, (__esmDefer(init_second), read)()];
 }
+
 export { run };
 
 ```

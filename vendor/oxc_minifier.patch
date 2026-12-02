@@ -1,0 +1,1419 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-01 02:42:49.897086460 +0000
++++ b/Cargo.toml	2026-12-01 02:42:49.900298627 +0000
+@@ -9,6 +9,9 @@
+ # will likely look very different (and much more reasonable).
+ # See Cargo.toml.orig for the original contents.
+ 
++# Keep this pinned crate independently testable from the Rolldown workspace.
++[workspace]
++
+ [package]
+ edition = "2024"
+ rust-version = "1.98.0"
+diff -ruN a/src/compression_pass.rs b/src/compression_pass.rs
+--- a/src/compression_pass.rs	2026-12-01 02:42:49.897203715 +0000
++++ b/src/compression_pass.rs	2026-12-01 02:42:49.900441264 +0000
+@@ -369,6 +369,9 @@
+ /// convergence, so consume the revisit request and ignore newly dead functions:
+ /// pass one runs regardless and consumes both forms of progress.
+ pub fn finish_normalize_pass<'a>(program: &Program<'a>, ctx: &mut TraverseCtx<'a>) {
++    if let Some(spans) = &mut ctx.state.literal_spans {
++        spans.finish_collection();
++    }
+     let _ = ctx.state.take_revisit_requested();
+     finish_pass(program, ctx, /* force_liveness_analysis */ true);
+     debug_assert_pass_changes_clean(ctx);
+diff -ruN a/src/compressor.rs b/src/compressor.rs
+--- a/src/compressor.rs	2026-12-01 02:42:49.897225786 +0000
++++ b/src/compressor.rs	2026-12-01 02:42:49.900460348 +0000
+@@ -10,11 +10,23 @@
+ 
+ pub struct Compressor<'a> {
+     allocator: &'a Allocator,
++    preserve_literal_spans: bool,
+ }
+ 
+ impl<'a> Compressor<'a> {
+     pub fn new(allocator: &'a Allocator) -> Self {
+-        Self { allocator }
++        Self { allocator, preserve_literal_spans: false }
++    }
++
++    /// Preserve original literal initializer spans when inlining constants.
++    ///
++    /// Intended for callers printing source maps directly from the compressed AST.
++    /// Consumer spans take precedence when comments are attached there.
++    /// Synthesized constants retain consumer attribution. Default `false`.
++    #[must_use]
++    pub fn with_literal_spans(mut self, preserve: bool) -> Self {
++        self.preserve_literal_spans = preserve;
++        self
+     }
+ 
+     /// Full minify: removes dead code and applies size-reducing transforms.
+@@ -48,13 +60,19 @@
+         options: CompressOptions,
+     ) -> u8 {
+         let max_iterations = options.max_iterations;
+-        let state = MinifierState::new(
++        let mut state = MinifierState::new(
+             program.source_type,
+             options,
+             CompressionMode::Full,
+             &scoping,
+             self.allocator,
+         );
++        if self.preserve_literal_spans {
++            state.literal_spans = Some(Box::new(crate::literal_spans::LiteralSpans::new(
++                program,
++                scoping.symbols_len(),
++            )));
++        }
+         let mut ctx = ReusableTraverseCtx::new(state, scoping, self.allocator);
+         let normalize_options = NormalizeOptions {
+             convert_while_to_fors: true,
+@@ -85,13 +103,19 @@
+         options: CompressOptions,
+     ) -> u8 {
+         let max_iterations = options.max_iterations;
+-        let state = MinifierState::new(
++        let mut state = MinifierState::new(
+             program.source_type,
+             options,
+             CompressionMode::TreeShakeOnly,
+             &scoping,
+             self.allocator,
+         );
++        if self.preserve_literal_spans {
++            state.literal_spans = Some(Box::new(crate::literal_spans::LiteralSpans::new(
++                program,
++                scoping.symbols_len(),
++            )));
++        }
+         let mut ctx = ReusableTraverseCtx::new(state, scoping, self.allocator);
+         let normalize_options = NormalizeOptions {
+             convert_while_to_fors: false,
+diff -ruN a/src/is_terminated.rs b/src/is_terminated.rs
+--- a/src/is_terminated.rs	2026-12-01 02:42:49.897626538 +0000
++++ b/src/is_terminated.rs	2026-12-01 02:42:49.900849058 +0000
+@@ -1,69 +1,69 @@
+-use oxc_allocator::ArenaVec;
+-use oxc_ast::ast::{BlockStatement, IfStatement, Statement, TryStatement};
+-
+-/// A statement that never completes normally — a direct jump, a kept block
+-/// ending in a jump, an if/else where every branch jumps, or a try/catch where
+-/// every path jumps — makes the rest of the list unreachable.
+-pub trait IsTerminated {
+-    fn is_terminated(&self) -> bool;
+-}
+-
+-impl IsTerminated for Statement<'_> {
+-    fn is_terminated(&self) -> bool {
+-        match self {
+-            Statement::IfStatement(stmt) => stmt.is_terminated(),
+-            Statement::BlockStatement(stmt) => stmt.is_terminated(),
+-            Statement::TryStatement(stmt) => stmt.is_terminated(),
+-            _ => self.is_jump_statement(),
+-        }
+-    }
+-}
+-
+-impl IsTerminated for IfStatement<'_> {
+-    fn is_terminated(&self) -> bool {
+-        self.alternate.is_terminated() && self.consequent.is_terminated()
+-    }
+-}
+-
+-impl IsTerminated for TryStatement<'_> {
+-    fn is_terminated(&self) -> bool {
+-        // A finalizer that aborts overrides however the other blocks complete.
+-        // Otherwise the try block must abort, and so must the catch block when
+-        // present (an exception thrown before the try block's jump lands there).
+-        self.finalizer.as_ref().is_some_and(|f| f.is_terminated())
+-            || (self.block.is_terminated()
+-                && self.handler.as_ref().is_some_and(|h| h.body.is_terminated()))
+-    }
+-}
+-
+-impl IsTerminated for BlockStatement<'_> {
+-    fn is_terminated(&self) -> bool {
+-        self.body.is_terminated()
+-    }
+-}
+-
+-impl IsTerminated for ArenaVec<'_, Statement<'_>> {
+-    fn is_terminated(&self) -> bool {
+-        // A minimized dead zone keeps only hoisting survivors after the jump:
+-        // `function` declarations and the initializer-less `var` stub
+-        // re-emitted by `KeepVar`. Their bindings initialize at scope entry
+-        // and nothing after an aborting statement ever runs, so skip them
+-        // from the back before testing how the block terminates.
+-        self.iter()
+-            .rev()
+-            .find(|stmt| match stmt {
+-                Statement::FunctionDeclaration(_) => false,
+-                Statement::VariableDeclaration(decl) => {
+-                    !(decl.kind.is_var() && decl.declarations.iter().all(|d| d.init.is_none()))
+-                }
+-                _ => true,
+-            })
+-            .is_some_and(Statement::is_terminated)
+-    }
+-}
+-
+-impl<T: IsTerminated> IsTerminated for Option<T> {
+-    fn is_terminated(&self) -> bool {
+-        self.as_ref().is_some_and(IsTerminated::is_terminated)
+-    }
+-}
++use oxc_allocator::ArenaVec;
++use oxc_ast::ast::{BlockStatement, IfStatement, Statement, TryStatement};
++
++/// A statement that never completes normally — a direct jump, a kept block
++/// ending in a jump, an if/else where every branch jumps, or a try/catch where
++/// every path jumps — makes the rest of the list unreachable.
++pub trait IsTerminated {
++    fn is_terminated(&self) -> bool;
++}
++
++impl IsTerminated for Statement<'_> {
++    fn is_terminated(&self) -> bool {
++        match self {
++            Statement::IfStatement(stmt) => stmt.is_terminated(),
++            Statement::BlockStatement(stmt) => stmt.is_terminated(),
++            Statement::TryStatement(stmt) => stmt.is_terminated(),
++            _ => self.is_jump_statement(),
++        }
++    }
++}
++
++impl IsTerminated for IfStatement<'_> {
++    fn is_terminated(&self) -> bool {
++        self.alternate.is_terminated() && self.consequent.is_terminated()
++    }
++}
++
++impl IsTerminated for TryStatement<'_> {
++    fn is_terminated(&self) -> bool {
++        // A finalizer that aborts overrides however the other blocks complete.
++        // Otherwise the try block must abort, and so must the catch block when
++        // present (an exception thrown before the try block's jump lands there).
++        self.finalizer.as_ref().is_some_and(|f| f.is_terminated())
++            || (self.block.is_terminated()
++                && self.handler.as_ref().is_some_and(|h| h.body.is_terminated()))
++    }
++}
++
++impl IsTerminated for BlockStatement<'_> {
++    fn is_terminated(&self) -> bool {
++        self.body.is_terminated()
++    }
++}
++
++impl IsTerminated for ArenaVec<'_, Statement<'_>> {
++    fn is_terminated(&self) -> bool {
++        // A minimized dead zone keeps only hoisting survivors after the jump:
++        // `function` declarations and the initializer-less `var` stub
++        // re-emitted by `KeepVar`. Their bindings initialize at scope entry
++        // and nothing after an aborting statement ever runs, so skip them
++        // from the back before testing how the block terminates.
++        self.iter()
++            .rev()
++            .find(|stmt| match stmt {
++                Statement::FunctionDeclaration(_) => false,
++                Statement::VariableDeclaration(decl) => {
++                    !(decl.kind.is_var() && decl.declarations.iter().all(|d| d.init.is_none()))
++                }
++                _ => true,
++            })
++            .is_some_and(Statement::is_terminated)
++    }
++}
++
++impl<T: IsTerminated> IsTerminated for Option<T> {
++    fn is_terminated(&self) -> bool {
++        self.as_ref().is_some_and(IsTerminated::is_terminated)
++    }
++}
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs	2026-12-01 02:42:49.897652740 +0000
++++ b/src/lib.rs	2026-12-01 02:42:49.900876937 +0000
+@@ -51,6 +51,7 @@
+ pub(crate) mod generated;
+ mod is_terminated;
+ mod keep_var;
++mod literal_spans;
+ mod minifier_traverse;
+ mod options;
+ mod peephole;
+@@ -62,6 +63,9 @@
+ mod symbol_value;
+ mod traverse_context;
+ 
++#[cfg(test)]
++mod literal_span_tests;
++
+ use oxc_allocator::Allocator;
+ use oxc_ast::ast::Program;
+ use oxc_index::IndexVec;
+@@ -124,11 +128,21 @@
+ 
+ pub struct Minifier {
+     options: MinifierOptions,
++    preserve_literal_spans: bool,
+ }
+ 
+ impl<'a> Minifier {
+     pub fn new(options: MinifierOptions) -> Self {
+-        Self { options }
++        Self { options, preserve_literal_spans: false }
++    }
++
++    /// Preserve original literal initializer spans when inlining constants.
++    ///
++    /// See [`Compressor::with_literal_spans`]. Default `false`.
++    #[must_use]
++    pub fn with_literal_spans(mut self, preserve: bool) -> Self {
++        self.preserve_literal_spans = preserve;
++        self
+     }
+ 
+     pub fn minify(self, allocator: &'a Allocator, program: &mut Program<'a>) -> MinifierReturn {
+@@ -145,7 +159,7 @@
+         allocator: &'a Allocator,
+         program: &mut Program<'a>,
+     ) -> MinifierReturn {
+-        let Self { options } = self;
++        let Self { options, preserve_literal_spans } = self;
+         let MinifierOptions { mangle, mangle_properties, compress } = options;
+ 
+         // Run property mangling first because compression can change which strings are property
+@@ -162,7 +176,7 @@
+             let semantic = SemanticBuilder::new().build(program).semantic;
+             let stats = semantic.stats();
+             let scoping = semantic.into_scoping();
+-            let compressor = Compressor::new(allocator);
++            let compressor = Compressor::new(allocator).with_literal_spans(preserve_literal_spans);
+             let iterations = if matches!(mode, CompressionMode::TreeShakeOnly) {
+                 let options = CompressOptions {
+                     target: options.target,
+diff -ruN a/src/literal_span_tests.rs b/src/literal_span_tests.rs
+--- a/src/literal_span_tests.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/src/literal_span_tests.rs	2026-12-01 02:42:49.900424295 +0000
+@@ -0,0 +1,157 @@
++use std::path::PathBuf;
++
++use oxc_allocator::Allocator;
++use oxc_ast::ast::StringLiteral;
++use oxc_ast_visit::Visit;
++use oxc_codegen::{Codegen, CodegenOptions};
++use oxc_parser::Parser;
++use oxc_span::{SourceType, Span};
++
++use crate::{CompressOptions, Minifier, MinifierOptions};
++
++#[derive(Default)]
++struct Strings(Vec<Span>);
++
++impl<'a> Visit<'a> for Strings {
++    fn visit_string_literal(&mut self, literal: &StringLiteral<'a>) {
++        self.0.push(literal.span);
++    }
++}
++
++fn run(
++    source: &str,
++    preserve: bool,
++    dce: bool,
++    sourcemap: bool,
++) -> (Vec<Span>, String, Option<u32>) {
++    let allocator = Allocator::default();
++    let parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
++    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
++    let mut program = parsed.program;
++    let minifier = Minifier::new(MinifierOptions {
++        compress: Some(CompressOptions::default()),
++        mangle: None,
++        mangle_properties: None,
++    })
++    .with_literal_spans(preserve);
++    if dce {
++        minifier.dce(&allocator, &mut program);
++    } else {
++        minifier.minify(&allocator, &mut program);
++    }
++    let mut strings = Strings::default();
++    strings.visit_program(&program);
++    let printed = Codegen::new()
++        .with_options(CodegenOptions {
++            minify: true,
++            source_map_path: sourcemap.then(|| PathBuf::from("input.js")),
++            ..CodegenOptions::default()
++        })
++        .build(&program);
++    let mapped_col = printed.map.as_ref().map(|map| {
++        let col = u32::try_from(
++            printed
++                .code
++                .find(['\'', '"', '`'])
++                .unwrap_or_else(|| panic!("no string in {:?}", printed.code)),
++        )
++        .unwrap();
++        let lookup = map.generate_lookup_table();
++        map.lookup_source_view_token(&lookup, 0, col)
++            .unwrap_or_else(|| {
++                panic!(
++                    "no token at {col}: {:?} / {:?}",
++                    printed.code,
++                    map.get_tokens().collect::<Vec<_>>()
++                )
++            })
++            .get_src_col()
++    });
++    (strings.0, printed.code, mapped_col)
++}
++
++#[test]
++fn literal_span_donor_and_aliases() {
++    for source in [
++        "const shader='unique shader source'; export function get(){return shader}",
++        "const shader='unique shader source'; const alias=shader; const other=alias; export function get(){return other}",
++        "const shader=`unique shader source`; export function get(){return shader}",
++    ] {
++        let donor = u32::try_from(source.find(['\'', '`']).unwrap()).unwrap();
++        let (spans, _, mapped) = run(source, true, false, true);
++        assert_eq!(spans.len(), 1, "{source}");
++        assert_eq!(spans[0].start, donor, "{source}");
++        assert_eq!(mapped, Some(donor), "{source}");
++    }
++}
++
++#[test]
++fn literal_span_single_use_move() {
++    let source = "const shader='unique shader source'; consume(shader);";
++    for dce in [false, true] {
++        let (spans, _, mapped) = run(source, true, dce, true);
++        assert_eq!(spans.len(), 1);
++        assert_eq!(spans[0].start, u32::try_from(source.find('\'').unwrap()).unwrap());
++        assert_eq!(mapped, Some(spans[0].start));
++    }
++}
++
++#[test]
++fn literal_span_synthesized_fold_uses_consumer() {
++    for source in [
++        "const shader='unique '+'shader source'; export function get(){return shader}",
++        "const shader=`unique ${'shader'} source`; export function get(){return shader}",
++        "const shader='unique '+'shader source'; consume(shader);",
++    ] {
++        let (spans, _, mapped) = run(source, true, false, true);
++        assert_eq!(spans.len(), 1);
++        assert_eq!(
++            spans[0].start,
++            u32::try_from(source.rfind("shader").unwrap()).unwrap(),
++            "{source}"
++        );
++        assert_eq!(mapped, Some(spans[0].start));
++    }
++}
++
++#[test]
++fn literal_span_consumer_comments_take_precedence() {
++    for annotation in [
++        "/* @vite-ignore */",
++        "/* webpackIgnore: true */",
++        "/* @vite-ignore */ /* webpackIgnore: true */",
++    ] {
++        let source = format!("const shader='some-url'; import({annotation} shader);");
++        for dce in [false, true] {
++            let (spans, code, _) = run(&source, true, dce, true);
++            for comment in annotation.split(" */ ") {
++                assert!(code.contains(comment), "{code}");
++            }
++            assert_eq!(spans[0].start, u32::try_from(source.rfind("shader").unwrap()).unwrap());
++        }
++    }
++}
++
++#[test]
++fn literal_span_default_off_and_no_sourcemap() {
++    assert!(!Minifier::new(MinifierOptions::default()).preserve_literal_spans);
++    let source = "const shader='unique shader source'; consume(shader);";
++    for sourcemap in [false, true] {
++        let (spans, default_code, _) = run(source, false, false, sourcemap);
++        assert_eq!(spans[0].start, u32::try_from(source.rfind("shader").unwrap()).unwrap());
++        let (_, preserved_code, _) = run(source, true, false, sourcemap);
++        assert_eq!(default_code, preserved_code);
++    }
++}
++
++#[test]
++#[cfg(target_pointer_width = "64")]
++fn literal_span_storage_sizes() {
++    use crate::{symbol_state::SymbolState, symbol_value::SymbolValue};
++    use std::mem::size_of;
++    // Keep dense symbol storage at its measured pre-patch sizes.
++    assert_eq!(size_of::<SymbolValue>(), 48);
++    assert_eq!(size_of::<Option<SymbolValue>>(), 48);
++    assert_eq!(size_of::<SymbolState>(), 248);
++    assert_eq!(size_of::<Span>(), 8);
++}
+diff -ruN a/src/literal_spans.rs b/src/literal_spans.rs
+--- a/src/literal_spans.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/src/literal_spans.rs	2026-12-01 02:42:49.901817535 +0000
+@@ -0,0 +1,85 @@
++//! Optional source provenance for literal inlining. Kept out of dense SymbolValue storage.
++
++use oxc_ast::ast::{Expression, Program, VariableDeclarator};
++use oxc_index::IndexVec;
++use oxc_span::{GetSpan, SPAN, Span};
++use oxc_syntax::symbol::SymbolId;
++
++pub struct LiteralSpans {
++    // Direct variable-initializer literals recorded by Normalize before any folding.
++    original: Vec<Span>,
++    comment_anchors: Vec<u32>,
++    // Allocated on the first actual donor; retained and cleared between passes.
++    symbols: Option<IndexVec<SymbolId, Span>>,
++    symbols_len: usize,
++}
++
++impl LiteralSpans {
++    pub fn new(program: &Program<'_>, symbols_len: usize) -> Self {
++        let mut comment_anchors: Vec<_> = program.comments.iter().map(|c| c.attached_to).collect();
++        comment_anchors.sort_unstable();
++        comment_anchors.dedup();
++        Self { original: Vec::new(), comment_anchors, symbols: None, symbols_len }
++    }
++
++    pub fn record_declarator(&mut self, decl: &VariableDeclarator<'_>) {
++        if let Some(init) = &decl.init
++            && is_literal(init)
++            && !init.span().is_empty()
++        {
++            self.original.push(init.span());
++        }
++    }
++
++    pub fn finish_collection(&mut self) {
++        self.original.sort_unstable();
++        self.original.dedup();
++    }
++
++    pub fn reset(&mut self) {
++        if let Some(symbols) = &mut self.symbols {
++            symbols.raw.fill(SPAN);
++        }
++    }
++
++    pub fn original_span(&self, expr: &Expression<'_>) -> Option<Span> {
++        let span = expr.span();
++        (is_literal(expr) && self.original.binary_search(&span).is_ok()).then_some(span)
++    }
++
++    pub fn symbol_span(&self, symbol: SymbolId) -> Option<Span> {
++        let span = *self.symbols.as_ref()?.get(symbol)?;
++        (!span.is_empty()).then_some(span)
++    }
++
++    pub fn set_symbol_span(&mut self, symbol: SymbolId, span: Option<Span>) {
++        if let Some(span) = span {
++            let symbols = self
++                .symbols
++                .get_or_insert_with(|| IndexVec::from_vec(vec![SPAN; self.symbols_len]));
++            symbols[symbol] = span;
++        } else if let Some(symbols) = &mut self.symbols {
++            symbols[symbol] = SPAN;
++        }
++    }
++
++    pub fn can_replace_span(&self, consumer: Span, donor: Span) -> bool {
++        // All comment kinds are guarded, including trailing anchors. Keeping the
++        // old consumer span preserves #8248 without mutating shared comment data.
++        // A donor anchor could duplicate a comment at multiple constant reads.
++        [consumer.start, consumer.end, donor.start, donor.end]
++            .iter()
++            .all(|anchor| self.comment_anchors.binary_search(anchor).is_err())
++    }
++}
++
++fn is_literal(expr: &Expression<'_>) -> bool {
++    matches!(
++        expr,
++        Expression::StringLiteral(_)
++            | Expression::NumericLiteral(_)
++            | Expression::BooleanLiteral(_)
++            | Expression::NullLiteral(_)
++            | Expression::BigIntLiteral(_)
++    ) || matches!(expr, Expression::TemplateLiteral(t) if t.expressions.is_empty())
++}
+diff -ruN a/src/peephole/inline.rs b/src/peephole/inline.rs
+--- a/src/peephole/inline.rs	2026-12-01 02:42:49.897820726 +0000
++++ b/src/peephole/inline.rs	2026-12-01 02:42:49.901015323 +0000
+@@ -106,6 +106,16 @@
+             .init
+             .as_ref()
+             .is_none_or(|init| Self::is_direct_implicit_undefined_alias(init, ctx));
++        if let Some(spans) = &ctx.state.literal_spans {
++            let span = decl.init.as_ref().and_then(|init| {
++                spans.original_span(init).or_else(|| {
++                    let ident = init.get_identifier_reference()?;
++                    let donor = ctx.scoping().get_reference(ident.reference_id()).symbol_id()?;
++                    spans.symbol_span(donor)
++                })
++            });
++            ctx.state.literal_spans.as_mut().unwrap().set_symbol_span(symbol_id, span);
++        }
+         ctx.init_value(symbol_id, value, kind, falsy_init, implicit_undefined);
+     }
+ 
+@@ -336,7 +346,17 @@
+             return;
+         }
+         let constant = symbol_value.initialized_constant.as_ref().unwrap();
+-        let new_expr = ctx.value_to_expr(expr.span(), constant.clone());
++        let span = ctx
++            .state
++            .literal_spans
++            .as_ref()
++            .and_then(|spans| {
++                spans
++                    .symbol_span(symbol_id)
++                    .filter(|&donor| spans.can_replace_span(expr.span(), donor))
++            })
++            .unwrap_or_else(|| expr.span());
++        let new_expr = ctx.value_to_expr(span, constant.clone());
+         ctx.replace_expression(expr, new_expr);
+     }
+ }
+diff -ruN a/src/peephole/minimize_imports_exports.rs b/src/peephole/minimize_imports_exports.rs
+--- a/src/peephole/minimize_imports_exports.rs	2026-12-01 02:42:49.897949408 +0000
++++ b/src/peephole/minimize_imports_exports.rs	2026-12-01 02:42:49.901129467 +0000
+@@ -1,377 +1,377 @@
+-use oxc_allocator::{ArenaHashMap, ArenaVec, CloneIn, GetAllocator};
+-use oxc_ast::ast::*;
+-use oxc_compat::ESFeature;
+-use oxc_span::ContentEq;
+-use oxc_str::JSStr;
+-use oxc_syntax::symbol::SymbolId;
+-
+-use crate::TraverseCtx;
+-
+-use crate::peephole::PeepholeOptimizations;
+-
+-impl<'a> PeepholeOptimizations {
+-    /// Check whether two import declarations can be merged.
+-    fn can_merge_imports(first: &ImportDeclaration<'a>, second: &ImportDeclaration<'a>) -> bool {
+-        if first.source.value != second.source.value
+-            || first.phase != second.phase
+-            || first.phase == Some(ImportPhase::Source)
+-            || first.import_kind != second.import_kind
+-            || first.import_kind.is_type()
+-            || first.with_clause.content_ne(&second.with_clause)
+-        {
+-            return false;
+-        }
+-
+-        // Additional default specifiers can be represented as named imports of
+-        // `default`. Namespace and named specifiers cannot coexist.
+-        let mut default_count = 0;
+-        let mut has_namespace = false;
+-        let mut has_named = false;
+-        for specifier in first
+-            .specifiers
+-            .iter()
+-            .flat_map(|specifiers| specifiers.iter())
+-            .chain(second.specifiers.iter().flat_map(|specifiers| specifiers.iter()))
+-        {
+-            match specifier {
+-                ImportDeclarationSpecifier::ImportSpecifier(_) => has_named = true,
+-                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => default_count += 1,
+-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {
+-                    if has_namespace {
+-                        return false;
+-                    }
+-                    has_namespace = true;
+-                }
+-            }
+-        }
+-        !(has_namespace && (has_named || default_count > 1))
+-    }
+-
+-    /// Convert a default import into a named import of the module's `default`
+-    /// export. This allows multiple default bindings in one import clause.
+-    fn default_to_named_import(
+-        default_specifier: ImportDeclarationSpecifier<'a>,
+-        ctx: &TraverseCtx<'a>,
+-    ) -> ImportDeclarationSpecifier<'a> {
+-        let ImportDeclarationSpecifier::ImportDefaultSpecifier(default_specifier) =
+-            default_specifier
+-        else {
+-            unreachable!();
+-        };
+-        let ImportDefaultSpecifier { span, local, .. } = default_specifier.unbox();
+-        ImportDeclarationSpecifier::new_import_specifier(
+-            span,
+-            ModuleExportName::IdentifierName(IdentifierName::new(span, "default", ctx)),
+-            local,
+-            ImportOrExportKind::Value,
+-            ctx,
+-        )
+-    }
+-
+-    /// Merge import declarations that load the same module request.
+-    ///
+-    /// ```js
+-    /// import { foo } from "module";
+-    /// import { bar } from "other";
+-    /// import { baz } from "module";
+-    /// // becomes
+-    /// import { foo, baz } from "module";
+-    /// import { bar } from "other";
+-    /// ```
+-    pub fn merge_imports(stmts: &mut ArenaVec<'a, Statement<'a>>, ctx: &mut TraverseCtx<'a>) {
+-        let mut import_cache: ArenaHashMap<'a, JSStr<'a>, ArenaVec<'a, usize>> =
+-            ArenaHashMap::new_in(ctx.allocator());
+-        let mut merges = ArenaVec::new_in(ctx);
+-
+-        // Merge into the target immediately so later declarations are checked
+-        // against the combined import clause. Keep every unmerged declaration
+-        // in a source group because import attributes, phases, and type/value
+-        // mode may differ between declarations with the same source string.
+-        for statement_index in 0..stmts.len() {
+-            let Statement::ImportDeclaration(import_decl) = stmts.get(statement_index).unwrap()
+-            else {
+-                continue;
+-            };
+-            let candidates = import_cache
+-                .entry(import_decl.source.value)
+-                .or_insert_with(|| ArenaVec::new_in(ctx));
+-            let target_index = candidates.iter().find_map(|&target_index| {
+-                let Some(Statement::ImportDeclaration(target)) = stmts.get(target_index) else {
+-                    return None;
+-                };
+-                Self::can_merge_imports(target, import_decl).then_some(target_index)
+-            });
+-
+-            let Some(target_index) = target_index else {
+-                candidates.push(statement_index);
+-                continue;
+-            };
+-
+-            let Statement::ImportDeclaration(source_import) =
+-                stmts.get_mut(statement_index).unwrap()
+-            else {
+-                unreachable!();
+-            };
+-            let Some(mut source_specifiers) = source_import.specifiers.take() else {
+-                merges.push(statement_index);
+-                continue;
+-            };
+-
+-            let Statement::ImportDeclaration(target_import) = stmts.get_mut(target_index).unwrap()
+-            else {
+-                unreachable!();
+-            };
+-            // default must be first specifier in import
+-            let is_default_specifier = |s: &ImportDeclarationSpecifier| {
+-                matches!(s, ImportDeclarationSpecifier::ImportDefaultSpecifier(_))
+-            };
+-            if let Some(target_specifiers) = &mut target_import.specifiers {
+-                if source_specifiers.first().is_some_and(is_default_specifier) {
+-                    let default_specifier = source_specifiers.remove(0);
+-                    if target_specifiers.first().is_some_and(is_default_specifier) {
+-                        target_specifiers
+-                            .push(Self::default_to_named_import(default_specifier, ctx));
+-                    } else {
+-                        target_specifiers.insert(0, default_specifier);
+-                    }
+-                }
+-                target_specifiers.append(&mut source_specifiers);
+-            } else {
+-                target_import.specifiers = Some(source_specifiers);
+-            }
+-            merges.push(statement_index);
+-        }
+-
+-        // Remove imports in reverse order so removing a later import does not
+-        // shift the indices of any merge that is still waiting to be applied.
+-        for &source_index in merges.iter().rev() {
+-            let source_stmt = stmts.remove(source_index);
+-            ctx.drop_statement(&source_stmt);
+-        }
+-    }
+-
+-    /// Check whether an import can be merged with a local named export.
+-    fn can_merge_import_export(
+-        import_decl: &ImportDeclaration<'a>,
+-        export_decl: &ExportNamedDeclaration<'a>,
+-        ctx: &TraverseCtx<'a>,
+-    ) -> bool {
+-        let Some(import_specifiers) = import_decl.specifiers.as_ref() else { return false };
+-        let is_namespace_import = matches!(
+-            import_specifiers.as_slice(),
+-            [ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)]
+-        );
+-
+-        if import_decl.phase.is_some()
+-            || import_decl.import_kind.is_type()
+-            || export_decl.export_kind.is_type()
+-            || import_specifiers.is_empty()
+-            || import_specifiers.len() > export_decl.specifiers.len()
+-            || (is_namespace_import && !ctx.supports_feature(ESFeature::ES2020ExportNamespaceFrom))
+-            || (is_namespace_import && export_decl.specifiers.len() != 1)
+-            || ctx.scoping().root_scope_flags().contains_direct_eval()
+-            || (!is_namespace_import
+-                && !import_specifiers.iter().all(|specifier| match specifier {
+-                    ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
+-                        !specifier.import_kind.is_type()
+-                    }
+-                    ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => true,
+-                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => false,
+-                }))
+-        {
+-            return false;
+-        }
+-
+-        // Every local export must refer to one of the imported bindings, and
+-        // every imported binding must be used exactly by this export.
+-        for import_specifier in import_specifiers {
+-            let symbol_id = import_specifier.symbol_id();
+-            let export_count = export_decl
+-                .specifiers
+-                .iter()
+-                .filter(|export_specifier| {
+-                    let ModuleExportName::IdentifierReference(id) = &export_specifier.local else {
+-                        return false;
+-                    };
+-                    ctx.scoping().get_reference(id.reference_id()).symbol_id() == Some(symbol_id)
+-                })
+-                .count();
+-            if export_count == 0
+-                || ctx.scoping().get_resolved_reference_ids(symbol_id).len() != export_count
+-            {
+-                return false;
+-            }
+-        }
+-
+-        export_decl.specifiers.iter().all(|export_specifier| {
+-            if export_specifier.export_kind.is_type() {
+-                return false;
+-            }
+-            let ModuleExportName::IdentifierReference(id) = &export_specifier.local else {
+-                return false;
+-            };
+-            let Some(symbol_id) = ctx.scoping().get_reference(id.reference_id()).symbol_id() else {
+-                return false;
+-            };
+-            import_specifiers
+-                .iter()
+-                .any(|import_specifier| import_specifier.symbol_id() == symbol_id)
+-        })
+-    }
+-
+-    /// Merge an import and a local named export into a direct
+-    /// re-export.
+-    ///
+-    /// ```js
+-    /// import { foo as bar } from "module";
+-    /// export { bar as baz };
+-    /// // becomes
+-    /// export { foo as baz } from "module";
+-    ///
+-    /// import * as namespace from "module";
+-    /// export { namespace };
+-    /// // becomes
+-    /// export * as namespace from "module";
+-    ///
+-    /// import defaultExport from "module";
+-    /// export { defaultExport };
+-    /// // becomes
+-    /// export { default as defaultExport } from "module";
+-    /// ```
+-    ///
+-    /// The import declaration can only be removed when all of its bindings are
+-    /// represented by the export and have no other references. This also keeps
+-    /// direct `eval` from observing a binding that is removed here.
+-    pub fn merge_import_export(stmts: &mut ArenaVec<'a, Statement<'a>>, ctx: &mut TraverseCtx<'a>) {
+-        let mut import_export_cache: ArenaHashMap<'a, SymbolId, usize> =
+-            ArenaHashMap::new_in(ctx.allocator());
+-        let mut merges = ArenaVec::new_in(ctx);
+-
+-        for (statement_index, stmt) in stmts.iter().enumerate() {
+-            match stmt {
+-                Statement::ImportDeclaration(import_decl) => {
+-                    if let Some(specifiers) = import_decl.specifiers.as_ref() {
+-                        import_export_cache.extend(
+-                            specifiers
+-                                .iter()
+-                                .map(|specifier| (specifier.symbol_id(), statement_index)),
+-                        );
+-                    }
+-                }
+-                Statement::ExportNamedDeclaration(export_decl) => {
+-                    let Some(import_index) = export_decl.specifiers.iter().find_map(|spec| {
+-                        let ModuleExportName::IdentifierReference(id) = &spec.local else {
+-                            return None;
+-                        };
+-                        let Some(symbol_id) =
+-                            ctx.scoping().get_reference(id.reference_id()).symbol_id()
+-                        else {
+-                            return None;
+-                        };
+-                        import_export_cache.get(&symbol_id).copied()
+-                    }) else {
+-                        continue;
+-                    };
+-                    let Some(Statement::ImportDeclaration(import_decl)) = stmts.get(import_index)
+-                    else {
+-                        continue;
+-                    };
+-                    if !Self::can_merge_import_export(import_decl, export_decl, ctx) {
+-                        continue;
+-                    }
+-
+-                    merges.push((import_index, statement_index));
+-                    if let Some(specifiers) = import_decl.specifiers.as_ref() {
+-                        for specifier in specifiers {
+-                            let symbol_id = specifier.symbol_id();
+-                            if import_export_cache.get(&symbol_id) == Some(&import_index) {
+-                                import_export_cache.remove(&symbol_id);
+-                            }
+-                        }
+-                    }
+-                }
+-                _ => {}
+-            }
+-        }
+-
+-        // Apply in reverse order so removing an export does not shift the
+-        // indices of any merge that is still waiting to be applied.
+-        for &(import_index, export_index) in merges.iter().rev() {
+-            // The old export contains references to the local import binding.
+-            // Mark those references before replacing them with the imported
+-            // module name.
+-            let old_export = stmts.remove(export_index);
+-            ctx.drop_statement(&old_export);
+-            let Statement::ExportNamedDeclaration(mut export_decl) = old_export else {
+-                unreachable!();
+-            };
+-            ctx.replace_statement_with(stmts.get_mut(import_index).unwrap(), |old_import, ctx| {
+-                ctx.drop_statement(&old_import);
+-
+-                let Statement::ImportDeclaration(import_decl) = old_import else {
+-                    unreachable!();
+-                };
+-                let ImportDeclaration {
+-                    specifiers: Some(mut import_specifiers),
+-                    source,
+-                    with_clause,
+-                    ..
+-                } = import_decl.unbox()
+-                else {
+-                    unreachable!();
+-                };
+-
+-                let is_namespace_import = matches!(
+-                    import_specifiers.as_slice(),
+-                    [ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)]
+-                );
+-                if is_namespace_import {
+-                    let exported = export_decl.specifiers.pop().unwrap().exported;
+-                    return Statement::new_export_all_declaration(
+-                        export_decl.span,
+-                        Some(exported),
+-                        source,
+-                        with_clause,
+-                        export_decl.export_kind,
+-                        ctx,
+-                    );
+-                }
+-
+-                for export_specifier in &mut export_decl.specifiers {
+-                    let ModuleExportName::IdentifierReference(id) = &export_specifier.local else {
+-                        unreachable!();
+-                    };
+-                    let symbol_id =
+-                        ctx.scoping().get_reference(id.reference_id()).symbol_id().unwrap();
+-                    let import_specifier = import_specifiers
+-                        .iter_mut()
+-                        .find(|import_specifier| import_specifier.symbol_id() == symbol_id)
+-                        .unwrap();
+-                    export_specifier.local = match import_specifier {
+-                        ImportDeclarationSpecifier::ImportSpecifier(import_specifier) => {
+-                            import_specifier.imported.clone_in(ctx.allocator())
+-                        }
+-                        ImportDeclarationSpecifier::ImportDefaultSpecifier(import_default) => {
+-                            ModuleExportName::IdentifierName(IdentifierName::new(
+-                                import_default.span,
+-                                "default",
+-                                ctx,
+-                            ))
+-                        }
+-                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => unreachable!(),
+-                    };
+-                }
+-
+-                let export_decl = export_decl.unbox();
+-                Statement::new_export_from_declaration(
+-                    export_decl.span,
+-                    export_decl.specifiers,
+-                    source,
+-                    export_decl.export_kind,
+-                    with_clause,
+-                    ctx,
+-                )
+-            });
+-        }
+-    }
+-}
++use oxc_allocator::{ArenaHashMap, ArenaVec, CloneIn, GetAllocator};
++use oxc_ast::ast::*;
++use oxc_compat::ESFeature;
++use oxc_span::ContentEq;
++use oxc_str::JSStr;
++use oxc_syntax::symbol::SymbolId;
++
++use crate::TraverseCtx;
++
++use crate::peephole::PeepholeOptimizations;
++
++impl<'a> PeepholeOptimizations {
++    /// Check whether two import declarations can be merged.
++    fn can_merge_imports(first: &ImportDeclaration<'a>, second: &ImportDeclaration<'a>) -> bool {
++        if first.source.value != second.source.value
++            || first.phase != second.phase
++            || first.phase == Some(ImportPhase::Source)
++            || first.import_kind != second.import_kind
++            || first.import_kind.is_type()
++            || first.with_clause.content_ne(&second.with_clause)
++        {
++            return false;
++        }
++
++        // Additional default specifiers can be represented as named imports of
++        // `default`. Namespace and named specifiers cannot coexist.
++        let mut default_count = 0;
++        let mut has_namespace = false;
++        let mut has_named = false;
++        for specifier in first
++            .specifiers
++            .iter()
++            .flat_map(|specifiers| specifiers.iter())
++            .chain(second.specifiers.iter().flat_map(|specifiers| specifiers.iter()))
++        {
++            match specifier {
++                ImportDeclarationSpecifier::ImportSpecifier(_) => has_named = true,
++                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => default_count += 1,
++                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {
++                    if has_namespace {
++                        return false;
++                    }
++                    has_namespace = true;
++                }
++            }
++        }
++        !(has_namespace && (has_named || default_count > 1))
++    }
++
++    /// Convert a default import into a named import of the module's `default`
++    /// export. This allows multiple default bindings in one import clause.
++    fn default_to_named_import(
++        default_specifier: ImportDeclarationSpecifier<'a>,
++        ctx: &TraverseCtx<'a>,
++    ) -> ImportDeclarationSpecifier<'a> {
++        let ImportDeclarationSpecifier::ImportDefaultSpecifier(default_specifier) =
++            default_specifier
++        else {
++            unreachable!();
++        };
++        let ImportDefaultSpecifier { span, local, .. } = default_specifier.unbox();
++        ImportDeclarationSpecifier::new_import_specifier(
++            span,
++            ModuleExportName::IdentifierName(IdentifierName::new(span, "default", ctx)),
++            local,
++            ImportOrExportKind::Value,
++            ctx,
++        )
++    }
++
++    /// Merge import declarations that load the same module request.
++    ///
++    /// ```js
++    /// import { foo } from "module";
++    /// import { bar } from "other";
++    /// import { baz } from "module";
++    /// // becomes
++    /// import { foo, baz } from "module";
++    /// import { bar } from "other";
++    /// ```
++    pub fn merge_imports(stmts: &mut ArenaVec<'a, Statement<'a>>, ctx: &mut TraverseCtx<'a>) {
++        let mut import_cache: ArenaHashMap<'a, JSStr<'a>, ArenaVec<'a, usize>> =
++            ArenaHashMap::new_in(ctx.allocator());
++        let mut merges = ArenaVec::new_in(ctx);
++
++        // Merge into the target immediately so later declarations are checked
++        // against the combined import clause. Keep every unmerged declaration
++        // in a source group because import attributes, phases, and type/value
++        // mode may differ between declarations with the same source string.
++        for statement_index in 0..stmts.len() {
++            let Statement::ImportDeclaration(import_decl) = stmts.get(statement_index).unwrap()
++            else {
++                continue;
++            };
++            let candidates = import_cache
++                .entry(import_decl.source.value)
++                .or_insert_with(|| ArenaVec::new_in(ctx));
++            let target_index = candidates.iter().find_map(|&target_index| {
++                let Some(Statement::ImportDeclaration(target)) = stmts.get(target_index) else {
++                    return None;
++                };
++                Self::can_merge_imports(target, import_decl).then_some(target_index)
++            });
++
++            let Some(target_index) = target_index else {
++                candidates.push(statement_index);
++                continue;
++            };
++
++            let Statement::ImportDeclaration(source_import) =
++                stmts.get_mut(statement_index).unwrap()
++            else {
++                unreachable!();
++            };
++            let Some(mut source_specifiers) = source_import.specifiers.take() else {
++                merges.push(statement_index);
++                continue;
++            };
++
++            let Statement::ImportDeclaration(target_import) = stmts.get_mut(target_index).unwrap()
++            else {
++                unreachable!();
++            };
++            // default must be first specifier in import
++            let is_default_specifier = |s: &ImportDeclarationSpecifier| {
++                matches!(s, ImportDeclarationSpecifier::ImportDefaultSpecifier(_))
++            };
++            if let Some(target_specifiers) = &mut target_import.specifiers {
++                if source_specifiers.first().is_some_and(is_default_specifier) {
++                    let default_specifier = source_specifiers.remove(0);
++                    if target_specifiers.first().is_some_and(is_default_specifier) {
++                        target_specifiers
++                            .push(Self::default_to_named_import(default_specifier, ctx));
++                    } else {
++                        target_specifiers.insert(0, default_specifier);
++                    }
++                }
++                target_specifiers.append(&mut source_specifiers);
++            } else {
++                target_import.specifiers = Some(source_specifiers);
++            }
++            merges.push(statement_index);
++        }
++
++        // Remove imports in reverse order so removing a later import does not
++        // shift the indices of any merge that is still waiting to be applied.
++        for &source_index in merges.iter().rev() {
++            let source_stmt = stmts.remove(source_index);
++            ctx.drop_statement(&source_stmt);
++        }
++    }
++
++    /// Check whether an import can be merged with a local named export.
++    fn can_merge_import_export(
++        import_decl: &ImportDeclaration<'a>,
++        export_decl: &ExportNamedDeclaration<'a>,
++        ctx: &TraverseCtx<'a>,
++    ) -> bool {
++        let Some(import_specifiers) = import_decl.specifiers.as_ref() else { return false };
++        let is_namespace_import = matches!(
++            import_specifiers.as_slice(),
++            [ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)]
++        );
++
++        if import_decl.phase.is_some()
++            || import_decl.import_kind.is_type()
++            || export_decl.export_kind.is_type()
++            || import_specifiers.is_empty()
++            || import_specifiers.len() > export_decl.specifiers.len()
++            || (is_namespace_import && !ctx.supports_feature(ESFeature::ES2020ExportNamespaceFrom))
++            || (is_namespace_import && export_decl.specifiers.len() != 1)
++            || ctx.scoping().root_scope_flags().contains_direct_eval()
++            || (!is_namespace_import
++                && !import_specifiers.iter().all(|specifier| match specifier {
++                    ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
++                        !specifier.import_kind.is_type()
++                    }
++                    ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => true,
++                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => false,
++                }))
++        {
++            return false;
++        }
++
++        // Every local export must refer to one of the imported bindings, and
++        // every imported binding must be used exactly by this export.
++        for import_specifier in import_specifiers {
++            let symbol_id = import_specifier.symbol_id();
++            let export_count = export_decl
++                .specifiers
++                .iter()
++                .filter(|export_specifier| {
++                    let ModuleExportName::IdentifierReference(id) = &export_specifier.local else {
++                        return false;
++                    };
++                    ctx.scoping().get_reference(id.reference_id()).symbol_id() == Some(symbol_id)
++                })
++                .count();
++            if export_count == 0
++                || ctx.scoping().get_resolved_reference_ids(symbol_id).len() != export_count
++            {
++                return false;
++            }
++        }
++
++        export_decl.specifiers.iter().all(|export_specifier| {
++            if export_specifier.export_kind.is_type() {
++                return false;
++            }
++            let ModuleExportName::IdentifierReference(id) = &export_specifier.local else {
++                return false;
++            };
++            let Some(symbol_id) = ctx.scoping().get_reference(id.reference_id()).symbol_id() else {
++                return false;
++            };
++            import_specifiers
++                .iter()
++                .any(|import_specifier| import_specifier.symbol_id() == symbol_id)
++        })
++    }
++
++    /// Merge an import and a local named export into a direct
++    /// re-export.
++    ///
++    /// ```js
++    /// import { foo as bar } from "module";
++    /// export { bar as baz };
++    /// // becomes
++    /// export { foo as baz } from "module";
++    ///
++    /// import * as namespace from "module";
++    /// export { namespace };
++    /// // becomes
++    /// export * as namespace from "module";
++    ///
++    /// import defaultExport from "module";
++    /// export { defaultExport };
++    /// // becomes
++    /// export { default as defaultExport } from "module";
++    /// ```
++    ///
++    /// The import declaration can only be removed when all of its bindings are
++    /// represented by the export and have no other references. This also keeps
++    /// direct `eval` from observing a binding that is removed here.
++    pub fn merge_import_export(stmts: &mut ArenaVec<'a, Statement<'a>>, ctx: &mut TraverseCtx<'a>) {
++        let mut import_export_cache: ArenaHashMap<'a, SymbolId, usize> =
++            ArenaHashMap::new_in(ctx.allocator());
++        let mut merges = ArenaVec::new_in(ctx);
++
++        for (statement_index, stmt) in stmts.iter().enumerate() {
++            match stmt {
++                Statement::ImportDeclaration(import_decl) => {
++                    if let Some(specifiers) = import_decl.specifiers.as_ref() {
++                        import_export_cache.extend(
++                            specifiers
++                                .iter()
++                                .map(|specifier| (specifier.symbol_id(), statement_index)),
++                        );
++                    }
++                }
++                Statement::ExportNamedDeclaration(export_decl) => {
++                    let Some(import_index) = export_decl.specifiers.iter().find_map(|spec| {
++                        let ModuleExportName::IdentifierReference(id) = &spec.local else {
++                            return None;
++                        };
++                        let Some(symbol_id) =
++                            ctx.scoping().get_reference(id.reference_id()).symbol_id()
++                        else {
++                            return None;
++                        };
++                        import_export_cache.get(&symbol_id).copied()
++                    }) else {
++                        continue;
++                    };
++                    let Some(Statement::ImportDeclaration(import_decl)) = stmts.get(import_index)
++                    else {
++                        continue;
++                    };
++                    if !Self::can_merge_import_export(import_decl, export_decl, ctx) {
++                        continue;
++                    }
++
++                    merges.push((import_index, statement_index));
++                    if let Some(specifiers) = import_decl.specifiers.as_ref() {
++                        for specifier in specifiers {
++                            let symbol_id = specifier.symbol_id();
++                            if import_export_cache.get(&symbol_id) == Some(&import_index) {
++                                import_export_cache.remove(&symbol_id);
++                            }
++                        }
++                    }
++                }
++                _ => {}
++            }
++        }
++
++        // Apply in reverse order so removing an export does not shift the
++        // indices of any merge that is still waiting to be applied.
++        for &(import_index, export_index) in merges.iter().rev() {
++            // The old export contains references to the local import binding.
++            // Mark those references before replacing them with the imported
++            // module name.
++            let old_export = stmts.remove(export_index);
++            ctx.drop_statement(&old_export);
++            let Statement::ExportNamedDeclaration(mut export_decl) = old_export else {
++                unreachable!();
++            };
++            ctx.replace_statement_with(stmts.get_mut(import_index).unwrap(), |old_import, ctx| {
++                ctx.drop_statement(&old_import);
++
++                let Statement::ImportDeclaration(import_decl) = old_import else {
++                    unreachable!();
++                };
++                let ImportDeclaration {
++                    specifiers: Some(mut import_specifiers),
++                    source,
++                    with_clause,
++                    ..
++                } = import_decl.unbox()
++                else {
++                    unreachable!();
++                };
++
++                let is_namespace_import = matches!(
++                    import_specifiers.as_slice(),
++                    [ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)]
++                );
++                if is_namespace_import {
++                    let exported = export_decl.specifiers.pop().unwrap().exported;
++                    return Statement::new_export_all_declaration(
++                        export_decl.span,
++                        Some(exported),
++                        source,
++                        with_clause,
++                        export_decl.export_kind,
++                        ctx,
++                    );
++                }
++
++                for export_specifier in &mut export_decl.specifiers {
++                    let ModuleExportName::IdentifierReference(id) = &export_specifier.local else {
++                        unreachable!();
++                    };
++                    let symbol_id =
++                        ctx.scoping().get_reference(id.reference_id()).symbol_id().unwrap();
++                    let import_specifier = import_specifiers
++                        .iter_mut()
++                        .find(|import_specifier| import_specifier.symbol_id() == symbol_id)
++                        .unwrap();
++                    export_specifier.local = match import_specifier {
++                        ImportDeclarationSpecifier::ImportSpecifier(import_specifier) => {
++                            import_specifier.imported.clone_in(ctx.allocator())
++                        }
++                        ImportDeclarationSpecifier::ImportDefaultSpecifier(import_default) => {
++                            ModuleExportName::IdentifierName(IdentifierName::new(
++                                import_default.span,
++                                "default",
++                                ctx,
++                            ))
++                        }
++                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => unreachable!(),
++                    };
++                }
++
++                let export_decl = export_decl.unbox();
++                Statement::new_export_from_declaration(
++                    export_decl.span,
++                    export_decl.specifiers,
++                    source,
++                    export_decl.export_kind,
++                    with_clause,
++                    ctx,
++                )
++            });
++        }
++    }
++}
+diff -ruN a/src/peephole/minimize_statements.rs b/src/peephole/minimize_statements.rs
+--- a/src/peephole/minimize_statements.rs	2026-12-01 02:42:49.898020290 +0000
++++ b/src/peephole/minimize_statements.rs	2026-12-01 02:42:49.901202634 +0000
+@@ -1462,7 +1462,13 @@
+                     let target_span = target_expr.span();
+                     let mut new_expr = replacement.take_in(ctx);
+                     // Span fix-up on the still-owned new node before the slot replacement, not the slot replacement itself.
+-                    *new_expr.span_mut() = target_span;
++                    let preserve = ctx.state.literal_spans.as_ref().is_some_and(|spans| {
++                        spans.original_span(&new_expr)
++                            .is_some_and(|donor| spans.can_replace_span(target_span, donor))
++                    });
++                    if !preserve {
++                        *new_expr.span_mut() = target_span;
++                    }
+                     ctx.replace_expression(target_expr, new_expr);
+                     return Some(true);
+                 }
+diff -ruN a/src/peephole/mod.rs b/src/peephole/mod.rs
+--- a/src/peephole/mod.rs	2026-12-01 02:42:49.898111687 +0000
++++ b/src/peephole/mod.rs	2026-12-01 02:42:49.901258497 +0000
+@@ -307,6 +307,9 @@
+ 
+ impl<'a> Traverse<'a> for PeepholeOptimizations {
+     fn enter_program(&mut self, program: &mut Program<'a>, ctx: &mut TraverseCtx<'a>) {
++        if let Some(spans) = &mut ctx.state.literal_spans {
++            spans.reset();
++        }
+         // Any module loader (`import`, `export * from`, `export … from`) can, on a
+         // cycle, evaluate a foreign module that observes a not-yet-assigned binding
+         // our exports close over. So the program root starts its prelude "unsafe"
+diff -ruN a/src/peephole/normalize.rs b/src/peephole/normalize.rs
+--- a/src/peephole/normalize.rs	2026-12-01 02:42:49.898136880 +0000
++++ b/src/peephole/normalize.rs	2026-12-01 02:42:49.901283396 +0000
+@@ -74,6 +74,16 @@
+         symbol_liveness::register_using_declaration(node, ctx);
+     }
+ 
++    fn enter_variable_declarator(
++        &mut self,
++        node: &mut VariableDeclarator<'a>,
++        ctx: &mut TraverseCtx<'a>,
++    ) {
++        if let Some(spans) = &mut ctx.state.literal_spans {
++            spans.record_declarator(node);
++        }
++    }
++
+     fn enter_export_named_declaration(
+         &mut self,
+         node: &mut ExportNamedDeclaration<'a>,
+diff -ruN a/src/state.rs b/src/state.rs
+--- a/src/state.rs	2026-12-01 02:42:49.898349707 +0000
++++ b/src/state.rs	2026-12-01 02:42:49.901480185 +0000
+@@ -103,6 +103,9 @@
+     /// the lifetime of this run.
+     config: CompressionConfig,
+ 
++    /// Absent by default: no provenance recording or buffers without source-map opt-in.
++    pub(crate) literal_spans: Option<Box<crate::literal_spans::LiteralSpans>>,
++
+     /// Dense per-pass values, sparse persistent metadata, and optional
+     /// reachability data indexed by semantic symbols.
+     pub(crate) symbols: SymbolState<'a>,
+@@ -132,6 +135,7 @@
+         let symbols = SymbolState::new(source_type, &options, scoping, allocator);
+         Self {
+             config: CompressionConfig { source_type, options, mode },
++            literal_spans: None,
+             symbols,
+             private_member_usage: PrivateMemberUsageStack::new(),
+             body_frames: NonEmptyStack::new(BodyFrame {

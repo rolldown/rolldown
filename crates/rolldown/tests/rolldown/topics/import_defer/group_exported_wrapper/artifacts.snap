@@ -28,6 +28,7 @@ var bridge_exports = /* @__PURE__ */ __exportAll({ load: () => load });
 function load() {
 	return Promise.resolve().then(() => (init_barrel(), barrel_exports));
 }
+
 // leaf.js
 function f() {
 	return __requireESM(bridge_exports).value;
@@ -35,11 +36,13 @@ function f() {
 function init_leaf() {
 	return (init_leaf = __esmMin((() => {})))();
 }
+
 // barrel.js
 var barrel_exports = /* @__PURE__ */ __exportAll({ f: () => f });
 function init_barrel() {
 	return (init_barrel = __esmState((() => {}), () => []))(arguments[0]);
 }
+
 export { __esmState as a, __esmDefer as i, f as n, __exportAll as o, init_leaf as r, init_barrel as t };
 
 ```
@@ -48,6 +51,7 @@ export { __esmState as a, __esmDefer as i, f as n, __exportAll as o, init_leaf a
 
 ```js
 import { a as __esmState, i as __esmDefer, n as f, o as __exportAll, t as init_barrel } from "./barrel.js";
+
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ f: () => f });
 function init_d() {
@@ -55,6 +59,7 @@ function init_d() {
 		init_barrel(init_d);
 	}), () => [init_barrel]))(arguments[0]);
 }
+
 // main.js
 function run() {
 	return typeof (__esmDefer(init_d), f);
@@ -62,6 +67,7 @@ function run() {
 function dynamic() {
 	return Promise.resolve().then(() => (init_d(), d_exports));
 }
+
 export { dynamic, run };
 
 ```

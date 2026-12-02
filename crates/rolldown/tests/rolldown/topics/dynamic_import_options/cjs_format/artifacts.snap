@@ -7,6 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
+
 // main.js
 import("./target.js").then((target) => {
 	assert.strictEqual(target.value, 42);
@@ -19,6 +20,7 @@ import("./target.js").then((target) => {
 ```js
 // target.js
 const value = 42;
+
 export { value };
 
 ```
@@ -30,9 +32,31 @@ export { value };
 ### main.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
+	}
+	return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+	value: mod,
+	enumerable: true
+}) : target, mod));
 let node_assert = require("node:assert");
 node_assert = __toESM(node_assert);
+
 // main.js
 Promise.resolve().then(() => require("./target.js")).then((target) => {
 	node_assert.default.strictEqual(target.value, 42);
@@ -45,6 +69,7 @@ Promise.resolve().then(() => require("./target.js")).then((target) => {
 ```js
 // target.js
 const value = 42;
+
 exports.value = value;
 
 ```

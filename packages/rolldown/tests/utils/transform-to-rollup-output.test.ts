@@ -44,6 +44,36 @@ test('SourceMap.toUrl encodes non-ASCII UTF-8 in multiple chunks without Buffer'
   }
 });
 
+test('SourceMap.toString returns the JSON from Rust until a field changes', () => {
+  const json = JSON.stringify({
+    version: 3,
+    file: 'a.js',
+    sources: ['a.ts', null],
+    sourcesContent: ['let a', null],
+    names: ['a'],
+    mappings: 'AAAA',
+    ignoreList: [1],
+  });
+  const changes: [string, (map: any) => void][] = [
+    ['an array item', (map) => (map.sources[0] = 'b.ts')],
+    ['a pushed array item', (map) => map.names.push('b')],
+    ['a new array', (map) => (map.sources = ['c.ts', null])],
+    ['a string field', (map) => (map.mappings = 'AACA')],
+    ['the legacy ignore list', (map) => (map.x_google_ignoreList = [0])],
+    ['a new field', (map) => (map.debugId = 'id')],
+    ['a deleted field', (map) => delete map.file],
+  ];
+  const unchanged = transformToRollupSourceMap(json);
+  expect(unchanged.toString()).toBe(json);
+  expect(unchanged.toString()).toBe(JSON.stringify(unchanged));
+  for (const [name, change] of changes) {
+    const map = transformToRollupSourceMap(json);
+    change(map);
+    expect(map.toString(), name).not.toBe(json);
+    expect(map.toString(), name).toBe(JSON.stringify(map));
+  }
+});
+
 // Stands in for the native `BindingOutputChunk` and records which of its getters run, that is,
 // which values are copied out of Rust.
 function nativeChunk(fileName: string, imports: string[], calls: string[]) {

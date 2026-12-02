@@ -22,7 +22,8 @@ export function transformToRollupSourceMap(map: string): SourceMap {
   const obj: SourceMap = {
     ...parsed,
     toString() {
-      return JSON.stringify(obj);
+      // Rust writes the same JSON as `JSON.stringify`, so an unchanged map needs no serializing.
+      return isUnchangedSourcemap(obj, snapshot) ? map : JSON.stringify(obj);
     },
     toUrl() {
       const json = obj.toString();
@@ -48,7 +49,40 @@ export function transformToRollupSourceMap(map: string): SourceMap {
       obj.ignoreList = value;
     },
   });
+  const snapshot = snapshotSourcemap(obj);
   return obj;
+}
+
+/** The own enumerable fields of a sourcemap in order, with a copy of each array. */
+type SourcemapSnapshot = { key: string; value: unknown; items: unknown[] | undefined }[];
+
+function snapshotSourcemap(map: SourceMap): SourcemapSnapshot {
+  const snapshot: SourcemapSnapshot = [];
+  for (const key in map) {
+    const value = map[key as keyof SourceMap];
+    snapshot.push({ key, value, items: Array.isArray(value) ? value.slice() : undefined });
+  }
+  return snapshot;
+}
+
+/** Whether `JSON.stringify(map)` still gives what it gave when `snapshot` was taken. */
+function isUnchangedSourcemap(map: SourceMap, snapshot: SourcemapSnapshot): boolean {
+  let index = 0;
+  for (const key in map) {
+    const entry = snapshot[index++];
+    if (entry === undefined || entry.key !== key) return false;
+    const value = map[key as keyof SourceMap];
+    if (value !== entry.value) return false;
+    const items = entry.items;
+    if (items !== undefined) {
+      const array = value as unknown[];
+      if (array.length !== items.length) return false;
+      for (let i = 0; i < items.length; i++) {
+        if (array[i] !== items[i]) return false;
+      }
+    }
+  }
+  return index === snapshot.length;
 }
 
 function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputChunk {

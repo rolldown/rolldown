@@ -14,7 +14,6 @@ const PREFIX: &str = "__ROLLDOWN_ASSET__#";
 #[derive(Debug)]
 pub struct AssetModulePlugin {
   asset_extensions: FxHashSet<String>,
-  has_emitted_assets: std::sync::atomic::AtomicBool,
 }
 
 impl AssetModulePlugin {
@@ -26,7 +25,7 @@ impl AssetModulePlugin {
         asset_extensions.insert(ext.to_string());
       }
     }
-    Self { asset_extensions, has_emitted_assets: std::sync::atomic::AtomicBool::new(false) }
+    Self { asset_extensions }
   }
 }
 
@@ -62,9 +61,6 @@ impl Plugin for AssetModulePlugin {
     ctx: &rolldown_plugin::PluginContext,
     args: &HookRenderChunkArgs<'_>,
   ) -> HookRenderChunkReturn {
-    if !self.has_emitted_assets.load(std::sync::atomic::Ordering::Acquire) {
-      return Ok(None);
-    }
     Ok(rewrite_emitted_asset_references(ctx, args, PREFIX))
   }
 }
@@ -94,7 +90,6 @@ impl AssetModulePlugin {
       anyhow::anyhow!("Failed to read asset module {clean_id}: {e}")
     })
     .await?;
-    self.has_emitted_assets.store(true, std::sync::atomic::Ordering::Release);
     ctx.associate_module_with_file_ref(args.id, &reference_id);
     // Through LoadPluginContext, which also records the module's HMR transform dependency.
     ctx.add_watch_file(clean_id);

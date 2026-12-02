@@ -32,10 +32,8 @@ pub struct RawTransformOptions {
   /// Cache key: tsconfig path, or empty PathBuf for files without tsconfig
   pub cache: FxDashMap<PathBuf, Arc<OxcTransformOptions>>,
   /// Derived from the main resolver and shares its cache, so tsconfig
-  /// lookups here and in module resolution stay consistent. Wrapped so one-shot
-  /// `close()` can detach and drop the heavy resolver cache off the critical path
-  /// while still dropping JS option callbacks synchronously.
-  resolver: Arc<std::sync::RwLock<Option<Arc<ResolverGeneric<OsFileSystem>>>>>,
+  /// lookups here and in module resolution stay consistent.
+  resolver: Arc<ResolverGeneric<OsFileSystem>>,
   /// Every tsconfig file discovered so far. Survives `clear_cache` so
   /// watchers can still recognize tsconfig files when routing file changes.
   known_tsconfig_paths: FxDashSet<PathBuf>,
@@ -49,7 +47,7 @@ impl RawTransformOptions {
     Self {
       base_options: Arc::new(base_options),
       cache: FxDashMap::default(),
-      resolver: Arc::new(std::sync::RwLock::new(Some(resolver))),
+      resolver,
       known_tsconfig_paths: FxDashSet::default(),
     }
   }
@@ -64,9 +62,7 @@ impl RawTransformOptions {
     &self,
     file_path: &Path,
   ) -> Result<Option<Arc<oxc_resolver::TsConfig>>, oxc_resolver::ResolveError> {
-    let guard = self.resolver.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(resolver) = guard.as_ref() else { return Ok(None) };
-    let found = resolver.find_tsconfig(file_path)?;
+    let found = self.resolver.find_tsconfig(file_path)?;
     if let Some(tsconfig) = &found
       && !self.known_tsconfig_paths.contains(&tsconfig.path)
     {
@@ -244,16 +240,6 @@ impl TransformOptions {
     if let TransformOptionsInner::Raw(raw) = &self.inner {
       raw.clear_cache();
     }
-  }
-
-  /// Detaches pure-Rust resolver/tsconfig caches on final one-shot `close()` so
-  /// they can be dropped off the critical path while `NormalizedBundlerOptions`
-  /// drops its JS callbacks synchronously.
-  pub fn take_heavy_caches(&self) -> Option<impl Send + 'static> {
-    let TransformOptionsInner::Raw(raw) = &self.inner else {
-      return None;
-    };
-    raw.resolver.write().unwrap_or_else(std::sync::PoisonError::into_inner).take()
   }
 }
 

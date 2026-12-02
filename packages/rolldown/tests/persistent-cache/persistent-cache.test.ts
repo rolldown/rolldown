@@ -2,6 +2,7 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   type InputOptions,
   type OutputOptions,
@@ -2289,6 +2290,37 @@ describe('persistent cache', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('experimental.cache'));
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  test('replayed asset modules rewrite their placeholder URL and emit the asset', async () => {
+    const entry = path.join(src, 'entry.mjs');
+    const logo = path.join(src, 'logo.png');
+    writeOld(entry, 'import url from "./logo.png";\nexport default url;\n');
+    writeOld(logo, 'a test logo');
+    const outDir = path.join(root, 'out');
+
+    for (let i = 0; i < 2; i++) {
+      const bundle = await rolldown({
+        cwd: root,
+        input: entry,
+        moduleTypes: { '.png': 'asset' },
+        experimental: { cache: { dir: cacheDir } },
+      });
+      const { output } = await bundle.write({
+        format: 'esm',
+        entryFileNames: 'bundle.mjs',
+        assetFileNames: '[name][extname]',
+        dir: outDir,
+      });
+      await bundle.close();
+
+      expect(output.map((item) => item.fileName).sort()).toEqual(['bundle.mjs', 'logo.png']);
+      expect(fs.existsSync(path.join(outDir, 'logo.png'))).toBe(true);
+      const exported = (
+        await import(`${pathToFileURL(path.join(outDir, 'bundle.mjs')).href}?i=${i}`)
+      ).default;
+      expect(exported).toBe('./logo.png');
     }
   });
 });

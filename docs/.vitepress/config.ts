@@ -282,10 +282,11 @@ const config = defineConfig({
     nav: [
       {
         text: 'Guide',
-        activeMatch: '/(guide|in-depth|glossary|apis|builtin-plugins)',
+        activeMatch: '/(guide|in-depth|glossary|apis)',
         link: '/guide/introduction.md',
       },
       { text: 'Reference', activeMatch: '/reference', link: '/reference' },
+      { text: 'Plugins', activeMatch: '/builtin-plugins', link: '/builtin-plugins/' },
       { text: 'REPL', link: 'https://repl.rolldown.rs/' },
       {
         text: 'Resources',

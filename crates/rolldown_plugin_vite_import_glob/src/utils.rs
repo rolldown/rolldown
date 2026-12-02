@@ -730,20 +730,14 @@ impl GlobImportVisit<'_> {
       };
 
       match key {
-        "base" => match &p.value {
-          Expression::StringLiteral(str) if !str.value.is_empty() => {
-            options.base = Some(to_usv_str(str.value).into_owned());
+        "base" => {
+          if let Some(base) = p.value.as_static_module_request().filter(|base| !base.is_empty()) {
+            options.base = Some(base.into_owned());
           }
-          Expression::TemplateLiteral(str)
-            if str.is_no_substitution_template() && !str.quasis[0].value.raw.is_empty() =>
-          {
-            options.base = Some(str.quasis[0].value.raw.as_str().to_string());
-          }
-          _ => {}
-        },
+        }
         "import" => {
-          if let Expression::StringLiteral(str) = &p.value {
-            options.import = Some(to_usv_str(str.value).into_owned());
+          if let Some(import) = p.value.as_static_module_request() {
+            options.import = Some(import.into_owned());
           }
         }
         "eager" => {
@@ -767,22 +761,12 @@ impl GlobImportVisit<'_> {
               ImportAttributes::from_entries(attributes.properties.iter().filter_map(|property| {
                 let property = property.as_property()?;
                 let key = property.key.literal_name()?;
-                let Expression::StringLiteral(value) = property.value.get_inner_expression() else {
-                  return None;
-                };
-                Some((to_usv_str(key.as_js_str()).into_owned(), to_usv_str(value.value)))
+                let value = property.value.get_inner_expression().as_static_module_request()?;
+                Some((to_usv_str(key.as_js_str()).into_owned(), value))
               }));
           }
         }
         "query" => match &p.value {
-          Expression::StringLiteral(str) => {
-            let query = to_usv_str(str.value);
-            options.query = if query.starts_with('?') {
-              Some(query.into_owned())
-            } else {
-              Some(format!("?{query}"))
-            }
-          }
           Expression::ObjectExpression(expr) => {
             let mut query_string = String::from("?");
             for prop in &expr.properties {
@@ -796,18 +780,16 @@ impl GlobImportVisit<'_> {
                 _ => continue,
               };
 
-              let value: &str = match &p.value {
-                Expression::StringLiteral(v) => &to_usv_str(v.value),
+              let value = match &p.value {
                 Expression::BooleanLiteral(v) => {
-                  if v.value {
-                    "true"
-                  } else {
-                    "false"
-                  }
+                  Cow::Borrowed(if v.value { "true" } else { "false" })
                 }
-                Expression::NumericLiteral(v) => &v.value.to_string(),
-                Expression::NullLiteral(_) => "null",
-                _ => continue,
+                Expression::NumericLiteral(v) => Cow::Owned(v.value.to_string()),
+                Expression::NullLiteral(_) => Cow::Borrowed("null"),
+                value => match value.as_static_module_request() {
+                  Some(value) => value,
+                  None => continue,
+                },
               };
 
               if query_string.len() != 1 {
@@ -820,7 +802,15 @@ impl GlobImportVisit<'_> {
               options.query = Some(query_string);
             }
           }
-          _ => {}
+          value => {
+            if let Some(query) = value.as_static_module_request() {
+              options.query = if query.starts_with('?') {
+                Some(query.into_owned())
+              } else {
+                Some(format!("?{query}"))
+              }
+            }
+          }
         },
         _ => {}
       }

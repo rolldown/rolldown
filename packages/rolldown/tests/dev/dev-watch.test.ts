@@ -6,7 +6,11 @@ import type { InputOptions, OutputOptions, RolldownOutput } from 'rolldown';
 import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev } from 'rolldown/experimental';
 import { sleep } from 'rolldown-tests/utils';
-import { test, vi } from 'vitest';
+import { isSingleThread } from '@tests/runtime-flavor';
+import { test as vitestTest, vi } from 'vitest';
+
+// `dev()` needs MultiThread (`devSupported`).
+const test = vitestTest.skipIf(isSingleThread);
 
 const TEST_RETRY = 3;
 const TEST_TIMEOUT = 60_000;

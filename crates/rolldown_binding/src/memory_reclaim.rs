@@ -7,9 +7,11 @@
 mod imp {
   use std::{
     cell::Cell,
+    convert::Infallible,
     sync::{
-      Arc, Condvar, LazyLock, Mutex, Once, OnceLock, PoisonError,
+      Condvar, LazyLock, Mutex, Once, OnceLock, PoisonError,
       atomic::{AtomicBool, AtomicU64, Ordering},
+      mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant},
   };
@@ -19,7 +21,6 @@ mod imp {
   use napi::{
     Env, Status,
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
-    tokio::runtime::Handle,
   };
 
   const DEFAULT_DELAY: Duration = Duration::from_millis(500);
@@ -45,12 +46,9 @@ mod imp {
     lock: Mutex<()>,
     notified: Condvar,
     delay: Duration,
-    tokio: Handle,
   }
 
-  static DELAY: OnceLock<Duration> = OnceLock::new();
   static RECLAIMER: OnceLock<Reclaimer> = OnceLock::new();
-  static NEXT_ROUND: AtomicU64 = AtomicU64::new(1);
   /// Set by `notify`, cleared by the reclaim thread before it checks `LAST_NOTIFIED`.
   static NOTIFIED: AtomicBool = AtomicBool::new(false);
   /// When `notify` last ran, in nanoseconds since `START`.
@@ -66,7 +64,6 @@ mod imp {
     Mutex::new(Vec::new());
 
   thread_local! {
-    static RECLAIMED_ROUND: Cell<u64> = const { Cell::new(0) };
     static JS_THREAD_REGISTERED: Cell<bool> = const { Cell::new(false) };
   }
 
@@ -94,7 +91,7 @@ mod imp {
     }
   }
 
-  pub fn configure() -> bool {
+  pub fn init() {
     // SAFETY: plain call with no arguments.
     let version = unsafe { mi_version() };
     debug_assert_eq!(
@@ -102,25 +99,16 @@ mod imp {
       "mimalloc changed, check the declarations and option numbers in memory_reclaim.rs"
     );
     if version < 30600 {
-      return false;
+      return;
     }
     let delay = match std::env::var("ROLLDOWN_MEMORY_RECLAIM_DELAY").as_deref() {
-      Ok("off") => return false,
+      Ok("off") => return,
       Ok(value) => value.parse().map_or(DEFAULT_DELAY, Duration::from_millis),
       Err(_) => DEFAULT_DELAY,
     };
-    let _ = DELAY.set(delay);
     #[cfg(any(windows, target_os = "linux"))]
     set_allocator_options(version);
-    true
-  }
-
-  pub fn init(tokio: Handle) {
-    let Some(&delay) = DELAY.get() else {
-      return;
-    };
-    let _ =
-      RECLAIMER.set(Reclaimer { lock: Mutex::new(()), notified: Condvar::new(), delay, tokio });
+    let _ = RECLAIMER.set(Reclaimer { lock: Mutex::new(()), notified: Condvar::new(), delay });
     rolldown::set_memory_released_hook(notify);
   }
 
@@ -168,7 +156,7 @@ mod imp {
             let backoff =
               if retry == 0 { Duration::ZERO } else { Duration::from_secs(1 << (retry - 1)) };
             wait_until_quiet(reclaimer, reclaimer.delay + backoff);
-            if reclaim(reclaimer) {
+            if reclaim() {
               break;
             }
           }
@@ -207,10 +195,8 @@ mod imp {
     }
   }
 
-  fn reclaim(reclaimer: &Reclaimer) -> bool {
-    // Blocking threads are skipped. They hold only a few MB after a build and exit when idle.
-    let workers_reached = reclaim_tokio_workers(&reclaimer.tokio, THREAD_DEADLINE);
-    rayon::broadcast(|_| release_thread_pages());
+  fn reclaim() -> bool {
+    let workers_reached = reclaim_runtime_workers(THREAD_DEADLINE);
     purge_arenas();
     // mimalloc skips a purge while another thread purges. Each JS thread purges its own pages, so it
     // is called only after this purge ends.
@@ -231,62 +217,20 @@ mod imp {
     unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
   }
 
-  struct Round {
-    id: u64,
-    pending: Mutex<usize>,
-    all_reached: Condvar,
-    deadline: Instant,
-  }
-
-  impl Round {
-    fn new(threads: usize, deadline: Duration) -> Arc<Self> {
-      Arc::new(Self {
-        id: NEXT_ROUND.fetch_add(1, Ordering::Relaxed),
-        pending: Mutex::new(threads),
-        all_reached: Condvar::new(),
-        deadline: Instant::now() + deadline,
-      })
-    }
-
-    fn settle_this_thread(&self) {
-      if RECLAIMED_ROUND.get() == self.id {
-        return;
-      }
-      RECLAIMED_ROUND.set(self.id);
-      let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-      *pending -= 1;
-      if *pending == 0 {
-        self.all_reached.notify_all();
-      } else {
-        let timeout = self.deadline.saturating_duration_since(Instant::now());
-        pending = self
-          .all_reached
-          .wait_timeout_while(pending, timeout, |pending| *pending > 0)
-          .unwrap_or_else(PoisonError::into_inner)
-          .0;
-      }
-      drop(pending);
-      release_thread_pages();
-    }
-
-    fn all_reached(&self) -> bool {
-      *self.pending.lock().unwrap_or_else(PoisonError::into_inner) == 0
-    }
-  }
-
-  fn reclaim_tokio_workers(tokio: &Handle, deadline: Duration) -> bool {
-    let workers = tokio.metrics().num_workers();
-    let round = Round::new(workers, deadline);
-    let tasks: Vec<_> = (0..workers)
-      .map(|_| {
-        let round = Arc::clone(&round);
-        tokio.spawn(async move { round.settle_this_thread() })
-      })
-      .collect();
-    for task in tasks {
-      let _ = tokio.block_on(task);
-    }
-    round.all_reached()
+  /// The runtime polls its tasks on its own Rayon pool, so a broadcast from a task reaches every
+  /// worker. A broadcast from this thread would go to the global pool instead and create it.
+  fn reclaim_runtime_workers(deadline: Duration) -> bool {
+    let (pending, all_settled) = mpsc::channel::<Infallible>();
+    let broadcast = async move {
+      rayon::spawn_broadcast(move |_| {
+        let _pending = &pending;
+        release_thread_pages();
+      });
+    };
+    // A stopped runtime has no worker left to settle.
+    drop(rolldown_utils::futures::try_spawn_detached(broadcast));
+    // The last worker drops the sender.
+    all_settled.recv_timeout(deadline) == Err(RecvTimeoutError::Disconnected)
   }
 }
 
@@ -295,7 +239,7 @@ mod imp {
   not(feature = "default_global_allocator"),
   not(target_env = "ohos")
 ))]
-pub use imp::{configure, init, notify, register_js_thread};
+pub use imp::{init, notify, register_js_thread};
 
 #[cfg(not(all(
   not(target_family = "wasm"),
@@ -315,12 +259,4 @@ pub fn register_js_thread(_env: &napi::Env) {}
   not(target_family = "wasm"),
   any(feature = "default_global_allocator", target_env = "ohos")
 ))]
-pub fn configure() -> bool {
-  false
-}
-
-#[cfg(all(
-  not(target_family = "wasm"),
-  any(feature = "default_global_allocator", target_env = "ohos")
-))]
-pub fn init(_tokio: napi::tokio::runtime::Handle) {}
+pub fn init() {}

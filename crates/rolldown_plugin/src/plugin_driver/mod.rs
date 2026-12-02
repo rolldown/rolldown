@@ -21,7 +21,6 @@ use rolldown_common::{
   SharedModuleSideEffectsOverrides, WatchPath,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
-use rolldown_devtools::trace_action_enabled;
 use rolldown_utils::{IndexBitSet, dashmap::FxDashSet};
 use rustc_hash::FxHashSet;
 
@@ -53,7 +52,7 @@ fn skipped_by_hook_filter(
   ctx: &PluginContext,
   args: HookFilterArgs<'_>,
 ) -> bool {
-  trace_action_enabled!() && !plugin.call_hook_filter_matches(ctx, args)
+  !plugin.call_hook_filter_matches(ctx, args)
 }
 
 pub struct PluginDriver {

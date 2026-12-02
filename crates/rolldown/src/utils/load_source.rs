@@ -6,7 +6,6 @@ use rolldown_common::{
 };
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{HookLoadArgs, PluginDriver, SharedModuleCacheRecorder};
-use rolldown_utils::futures::spawn_blocking;
 use rolldown_utils::url::clean_url;
 use rustc_hash::FxHashMap;
 
@@ -211,7 +210,10 @@ async fn read_string<Fs: FileSystem + 'static>(
   #[cfg(not(target_family = "wasm"))]
   {
     let id = id.clone();
-    Ok(spawn_blocking(move || fs.read_to_string(Path::new(id.raw_id()))).await??)
+    Ok(
+      rolldown_utils::futures::read_on_io_pool(move || fs.read_to_string(Path::new(id.raw_id())))
+        .await?,
+    )
   }
   #[cfg(target_family = "wasm")]
   {
@@ -227,11 +229,14 @@ async fn read_bytes<Fs: FileSystem + 'static>(
   if let Some(bytes) = preloaded {
     return Ok(bytes);
   }
-  if cfg!(target_family = "wasm") {
+  #[cfg(target_family = "wasm")]
+  {
     Ok(fs.read(Path::new(id.raw_id()))?)
-  } else {
+  }
+  #[cfg(not(target_family = "wasm"))]
+  {
     let id = id.clone();
-    Ok(spawn_blocking(move || fs.read(Path::new(id.raw_id()))).await??)
+    Ok(rolldown_utils::futures::read_on_io_pool(move || fs.read(Path::new(id.raw_id()))).await?)
   }
 }
 
@@ -247,7 +252,7 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
       _ => Ok(StrOrBytes::Str(string_from_bytes(bytes)?)),
     };
   }
-  let path = path.as_ref().to_path_buf();
+  let path = path.as_ref();
   match ty {
     ModuleType::Js
     | ModuleType::Jsx
@@ -259,10 +264,14 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
     | ModuleType::Copy
     | ModuleType::Custom(_)
     | ModuleType::Text => Ok(StrOrBytes::Str({
-      if cfg!(target_family = "wasm") {
-        fs.read_to_string(&path)?
-      } else {
-        spawn_blocking(move || fs.read_to_string(&path)).await??
+      #[cfg(target_family = "wasm")]
+      {
+        fs.read_to_string(path)?
+      }
+      #[cfg(not(target_family = "wasm"))]
+      {
+        let path = path.to_path_buf();
+        rolldown_utils::futures::read_on_io_pool(move || fs.read_to_string(&path)).await?
       }
     })),
     ModuleType::Asset => Err(anyhow::format_err!(
@@ -270,10 +279,14 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
          Asset modules should be handled by the builtin asset-module plugin."
     ))?,
     ModuleType::Base64 | ModuleType::Binary | ModuleType::Dataurl => Ok(StrOrBytes::Bytes({
-      if cfg!(target_family = "wasm") {
-        fs.read(&path)?
-      } else {
-        spawn_blocking(move || fs.read(&path)).await??
+      #[cfg(target_family = "wasm")]
+      {
+        fs.read(path)?
+      }
+      #[cfg(not(target_family = "wasm"))]
+      {
+        let path = path.to_path_buf();
+        rolldown_utils::futures::read_on_io_pool(move || fs.read(&path)).await?
       }
     })),
   }

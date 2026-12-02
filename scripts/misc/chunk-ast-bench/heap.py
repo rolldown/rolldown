@@ -44,6 +44,22 @@ CONFIGS = (
         ]
     ]
     + [("three10x/dce/renderChunk-noop", "three10x", "dce", {"DEFER": "unchanged"})]
+    + [
+        (f"chunk-{size}-16/{minify}", f"tmp/bench/chunk-{size}:entry-0.js", minify, dict(HOOK))
+        for size in ["tiny", "small"]
+        for minify in ["dce", "full"]
+    ]
+    + [
+        (f"{fmt}/{name}/{minify}", bench, minify, {"FORMAT": fmt})
+        for fmt in ["cjs", "iife", "umd"]
+        for name, bench in [("three10x", "three10x"), ("antd", "tmp/bench/antd:antd.js")]
+        for minify in ["dce", "full"]
+    ]
+    + [
+        (f"{scenario}/chunk-hook-16/{minify}", "tmp/bench/chunk-hook:entry-0.js", minify, dict(HOOK, DEFER=scenario))
+        for scenario in ["inline", "dev"]
+        for minify in ["dce", "full"]
+    ]
 )
 
 HEAP = re.compile(r"peak_heap=([\d.]+)MiB")
@@ -52,7 +68,7 @@ RSS = re.compile(r"max_rss=([\d.]+)MiB")
 
 def run(binary, bench, minify, env):
     e = dict(os.environ, **env)
-    for key in ["RUST_BACKTRACE", "NO_MAP", "BENCH_ENTRIES", "DEFER"]:
+    for key in ["RUST_BACKTRACE", "NO_MAP", "BENCH_ENTRIES", "DEFER", "FORMAT"]:
         if key not in env:
             e.pop(key, None)
     p = subprocess.run(

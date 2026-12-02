@@ -72,6 +72,20 @@ CONFIGS = CONFIGS_SERIAL + CONFIGS_HOOK + [
     ("chunk-hook-16/dce/map/renderChunk-noop", "tmp/bench/chunk-hook:entry-0.js", "dce", {"BENCH_ENTRIES": hook_entries, "DEFER": "unchanged"}),
     ("chunk-hook-16/full/map/renderChunk-noop", "tmp/bench/chunk-hook:entry-0.js", "full", {"BENCH_ENTRIES": hook_entries, "DEFER": "unchanged"}),
     ("chunk-hook-16/full/map/replaced", "tmp/bench/chunk-hook:entry-0.js", "full", {"BENCH_ENTRIES": hook_entries, "DEFER": "replaced"}),
+] + [
+    # Smaller chunks of the same shape (chunk-hook-workload.mjs --modules 2 --functions 5 / 4 15).
+    (f"chunk-{size}-16/{minify}/map", f"tmp/bench/chunk-{size}:entry-0.js", minify, {"BENCH_ENTRIES": hook_entries})
+    for size in ["tiny", "small"]
+    for minify in ["dce", "full"]
+] + [
+    (f"{fmt}/{name}/{minify}/map", bench, minify, {"FORMAT": fmt})
+    for fmt in ["cjs", "iife", "umd"]
+    for name, bench in [("three10x", "three10x"), ("antd", "tmp/bench/antd:antd.js")]
+    for minify in ["dce", "full"]
+] + [
+    (f"{scenario}/chunk-hook-16/{minify}/map", "tmp/bench/chunk-hook:entry-0.js", minify, {"BENCH_ENTRIES": hook_entries, "DEFER": scenario})
+    for scenario in ["inline", "dev"]
+    for minify in ["dce", "full"]
 ]
 
 LINE = re.compile(r"wall=([\d.]+)ms proc_cpu=([\d.]+)ms max_rss=([\d.]+)MiB")
@@ -99,7 +113,8 @@ def output_size(directory):
 
 only = sys.argv[1:]
 for name, bench, minify, env in CONFIGS:
-    if only and not any(o in name for o in only):
+    # An argument starting with `=` names one config exactly; others match as substrings.
+    if only and not any(name == o[1:] if o.startswith("=") else o in name for o in only):
         continue
     sizes = {}
     for binary in BIN:
@@ -124,6 +139,7 @@ for name, bench, minify, env in CONFIGS:
             "wall_max": max(v[0] for v in values),
             "cpu_ms": statistics.median(v[1] for v in values),
             "rss_mib": statistics.median(v[2] for v in values),
+            "samples": values,
         }
     with OUT.open("a") as f:
         f.write(json.dumps(rec) + "\n")

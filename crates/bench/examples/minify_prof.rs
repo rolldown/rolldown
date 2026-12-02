@@ -205,6 +205,7 @@ fn main() {
   let format = std::env::var("FORMAT").unwrap_or_else(|_| "esm".to_string());
   match format.as_str() {
     "esm" => {}
+    "cjs" => opts.format = Some(OutputFormat::Cjs),
     "iife" | "umd" => {
       opts.format = Some(if format == "iife" { OutputFormat::Iife } else { OutputFormat::Umd });
       opts.name = Some("DeferredBenchmark".to_string());

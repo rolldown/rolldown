@@ -7,13 +7,14 @@ import type {
   ParserOptions,
 } from '../binding.cjs';
 import type { LogHandler } from '../log/log-handler';
-import { LOG_LEVEL_WARN, type LogLevelOption } from '../log/logging';
+import { LOG_LEVEL_WARN } from '../log/logging';
 import { error, logCycleLoading, logFailedValidation } from '../log/logs';
 import type { OutputOptions } from '../options/output-options';
 import { parseAst } from '../parse-ast-index';
 import {
   type MinimalPluginContext,
   MinimalPluginContextImpl,
+  createPluginContextSharedParts,
 } from '../plugin/minimal-plugin-context';
 import type { Extends, TypeAssert } from '../types/assert';
 import type { ModuleInfo } from '../types/module-info';
@@ -33,8 +34,10 @@ import {
 } from '../utils/module-id';
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { fsModule, type RolldownFsModule } from './fs';
-import type { CustomPluginOptions, ModuleOptions, Plugin, ResolvedId } from './index';
+import type { CustomPluginOptions, ModuleOptions, ResolvedId } from './index';
 import type { PluginContextData } from './plugin-context-data';
+// oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
+import type { Plugin } from './index';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { InputOptions } from '../options/input-options';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
@@ -373,25 +376,39 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
   fs: RolldownFsModule = fsModule;
   getModuleInfo: GetModuleInfo;
   private onLog: LogHandler;
+  private outputOptions: OutputOptions;
+  private data: PluginContextData;
   constructor(
-    private outputOptions: OutputOptions,
-    private context: BindingPluginContext,
-    plugin: Plugin,
-    private data: PluginContextData,
-    onLog: LogHandler,
-    logLevel: LogLevelOption,
-    watchMode: boolean,
+    args: BindingifyPluginArgs,
+    /** `undefined` until needed in subclasses that create it lazily. See `nativeContext`. */
+    protected context: BindingPluginContext | undefined,
     private currentLoadingModule?: string,
   ) {
-    if (data.persistentCache) {
-      onLog = recordLogs(onLog, context);
+    let onLog = args.onLog;
+    let shared = args.contextSharedParts;
+    if (args.pluginContextData.persistentCache) {
+      // Logs are recorded through the context of this hook call.
+      onLog = recordLogs(onLog, context!);
+      shared = createPluginContextSharedParts(
+        onLog,
+        args.logLevel,
+        args.plugin.name!,
+        args.watchMode,
+      );
     }
-    super(onLog, logLevel, plugin.name!, watchMode);
+    super(args.plugin.name!, shared);
+    this.outputOptions = args.outputOptions;
+    this.data = args.pluginContextData;
     this.onLog = onLog;
     this.getModuleInfo = (id: string) =>
-      this.data.getModuleInfo(id, context, (moduleId) =>
+      this.data.getModuleInfo(id, this.nativeContext, (moduleId) =>
         this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
       );
+  }
+
+  /** @internal The native context of this hook call. */
+  get nativeContext(): BindingPluginContext {
+    return this.context!;
   }
 
   public async load(
@@ -402,7 +419,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
   ): Promise<ModuleInfo> {
     // The loaded module is an input of this hook call that the persistent cache does not track.
     this.data.markNotCacheable(
-      this.context,
+      this.nativeContext,
       () => `plugin \`${this.pluginName}\` called \`this.load\``,
     );
     const { rawId, attributes } = normalizeUniqueModuleId(options.id);
@@ -411,7 +428,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
       this.onLog(LOG_LEVEL_WARN, logCycleLoading(this.pluginName, this.currentLoadingModule));
     }
     const resolveDependencies = options.resolveDependencies === true;
-    const moduleInfo = this.data.getModuleInfo(id, this.context, (moduleId) =>
+    const moduleInfo = this.data.getModuleInfo(id, this.nativeContext, (moduleId) =>
       this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
     );
     // The code is set once the module is parsed, which can be before its imports are resolved.
@@ -426,7 +443,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     if (!loadPromise) {
       // The options apply only when this call creates the module.
       const moduleOptionsReceipt = this.data.saveResolutionOptions({ meta: options.meta || {} });
-      loadPromise = this.context
+      loadPromise = this.nativeContext
         .load(rawId, attributes, options.moduleSideEffects ?? undefined, resolveDependencies, {
           packageJsonPath: options.packageJsonPath ?? undefined,
           moduleOptionsReceipt,
@@ -440,7 +457,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     }
 
     await loadPromise;
-    return this.data.getModuleInfo(id, this.context, (moduleId) =>
+    return this.data.getModuleInfo(id, this.nativeContext, (moduleId) =>
       this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
     )!;
   }
@@ -468,7 +485,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     );
     let res: BindingPluginContextResolvedId | null;
     try {
-      res = await this.context.resolve(source, importer, {
+      res = await this.nativeContext.resolve(source, importer, {
         importKind: options?.kind,
         custom: receipt,
         isEntry: options?.isEntry,
@@ -518,7 +535,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
           ),
         );
       }
-      return this.context.emitPrebuiltChunk({
+      return this.nativeContext.emitPrebuiltChunk({
         fileName: file.fileName,
         immutable: file.immutable,
         name: file.name,
@@ -540,7 +557,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
       );
     }
     if (file.type === 'chunk') {
-      return this.context.emitChunk({
+      return this.nativeContext.emitChunk({
         preserveEntrySignatures: bindingifyPreserveEntrySignatures(file.preserveSignature),
         ...file,
       });
@@ -550,7 +567,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
         ? undefined
         : this.outputOptions.sanitizeFileName!(file.name || 'asset');
     const filename = file.fileName ? undefined : this.getAssetFileNames(file);
-    return this.context.emitFile(
+    return this.nativeContext.emitFile(
       {
         ...file,
         originalFileName: file.originalFileName || undefined,
@@ -575,19 +592,19 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
   }
 
   public getFileName(referenceId: string): string {
-    return this.context.getFileName(referenceId);
+    return this.nativeContext.getFileName(referenceId);
   }
 
   public getModuleIds(): IterableIterator<string> {
-    return this.data.getModuleIds(this.context);
+    return this.data.getModuleIds(this.nativeContext);
   }
 
   public addWatchFile(id: string): void {
-    this.context.addWatchFile(id);
+    this.nativeContext.addWatchFile(id);
   }
 
   public markNotCacheable(reason?: string): void {
-    this.data.markNotCacheable(this.context, () =>
+    this.data.markNotCacheable(this.nativeContext, () =>
       typeof reason === 'string'
         ? reason
         : `plugin \`${this.pluginName}\` called \`this.markNotCacheable\``,
@@ -620,15 +637,7 @@ export function createPluginContext(
   args: BindingifyPluginArgs,
   ctx: BindingPluginContext,
 ): PluginContextImpl {
-  return new PluginContextImpl(
-    args.outputOptions,
-    ctx,
-    args.plugin,
-    args.pluginContextData,
-    args.onLog,
-    args.logLevel,
-    args.watchMode,
-  );
+  return new PluginContextImpl(args, ctx);
 }
 
 function _assert() {

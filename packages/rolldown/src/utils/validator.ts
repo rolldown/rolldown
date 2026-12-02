@@ -73,6 +73,166 @@ function vFunction<T extends AnyFn>(): v.GenericSchema<T> {
   return v.function() as unknown as v.GenericSchema<T>;
 }
 
+const createChecksOptionsSchema = () =>
+  v.strictObject({
+    circularDependency: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when detecting circular dependency'),
+    ),
+    eval: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when detecting uses of direct `eval`s'),
+    ),
+    missingGlobalName: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when the `output.globals` option is missing when needed',
+      ),
+    ),
+    missingNameOptionForIifeExport: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when the `output.name` option is missing when needed',
+      ),
+    ),
+    invalidAnnotation: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a `#__PURE__` / `@__PURE__` annotation has no effect due to its position',
+      ),
+    ),
+    mixedExports: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when the way to export values is ambiguous'),
+    ),
+    unresolvedEntry: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when an entrypoint cannot be resolved'),
+    ),
+    unresolvedImport: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when an import cannot be resolved'),
+    ),
+    filenameConflict: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when files generated have the same name with different contents',
+      ),
+    ),
+    moduleLevelDirective: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings for module-level directives other than `use strict`'),
+    ),
+    commonJsVariableInEsm: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when a CommonJS variable is used in an ES module'),
+    ),
+    importIsUndefined: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when an imported variable is not exported'),
+    ),
+    emptyImportMeta: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when `import.meta` is not supported with the output format and is replaced with an empty object (`{}`)',
+      ),
+    ),
+    toleratedTransform: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when detecting tolerated transform'),
+    ),
+    cannotCallNamespace: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when a namespace is called as a function'),
+    ),
+    configurationFieldConflict: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a config value is overridden by another config value with a higher priority',
+      ),
+    ),
+    preferBuiltinFeature: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a plugin that is covered by a built-in feature is used',
+      ),
+    ),
+    couldNotCleanDirectory: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when Rolldown could not clean the output directory'),
+    ),
+    bundlerTimings: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when plugins and option callbacks take significant time during the build process',
+      ),
+    ),
+    pluginTimings: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.',
+      ),
+    ),
+    duplicateShebang: v.pipe(
+      v.optional(v.boolean()),
+      v.description('Whether to emit warnings when both the code and postBanner contain shebang'),
+    ),
+    unsupportedTsconfigOption: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a tsconfig option or combination of options is not supported',
+      ),
+    ),
+    ineffectiveDynamicImport: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting',
+      ),
+    ),
+    largeBarrelModules: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000)',
+      ),
+    ),
+    sourcemapBroken: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a plugin transforms code without generating a sourcemap',
+      ),
+    ),
+    namespaceConflict: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when multiple star re-exports provide the same name from different modules',
+      ),
+    ),
+    shimmedExport: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when a missing export is replaced with an undefined binding',
+      ),
+    ),
+    deprecatedImportAssertion: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when an import uses the legacy `assert` keyword instead of `with`',
+      ),
+    ),
+    invalidImportAttribute: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when the options of a dynamic import are not statically analyzable while `experimental.importAttributes` is on',
+      ),
+    ),
+    droppedImportAttribute: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM',
+      ),
+    ),
+  });
+
 function createSchemas() {
   const StringOrRegExpSchema = v.union([v.string(), v.instance(RegExp)]);
   isTypeTrue<IsSchemaSubType<typeof StringOrRegExpSchema, StringOrRegExp>>();
@@ -317,164 +477,7 @@ function createSchemas() {
   });
   isTypeTrue<IsSchemaSubType<typeof WatcherOptionsSchema, WatcherOptions>>();
 
-  const ChecksOptionsSchema = v.strictObject({
-    circularDependency: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when detecting circular dependency'),
-    ),
-    eval: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when detecting uses of direct `eval`s'),
-    ),
-    missingGlobalName: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when the `output.globals` option is missing when needed',
-      ),
-    ),
-    missingNameOptionForIifeExport: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when the `output.name` option is missing when needed',
-      ),
-    ),
-    invalidAnnotation: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a `#__PURE__` / `@__PURE__` annotation has no effect due to its position',
-      ),
-    ),
-    mixedExports: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when the way to export values is ambiguous'),
-    ),
-    unresolvedEntry: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when an entrypoint cannot be resolved'),
-    ),
-    unresolvedImport: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when an import cannot be resolved'),
-    ),
-    filenameConflict: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when files generated have the same name with different contents',
-      ),
-    ),
-    moduleLevelDirective: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings for module-level directives other than `use strict`'),
-    ),
-    commonJsVariableInEsm: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when a CommonJS variable is used in an ES module'),
-    ),
-    importIsUndefined: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when an imported variable is not exported'),
-    ),
-    emptyImportMeta: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when `import.meta` is not supported with the output format and is replaced with an empty object (`{}`)',
-      ),
-    ),
-    toleratedTransform: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when detecting tolerated transform'),
-    ),
-    cannotCallNamespace: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when a namespace is called as a function'),
-    ),
-    configurationFieldConflict: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a config value is overridden by another config value with a higher priority',
-      ),
-    ),
-    preferBuiltinFeature: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a plugin that is covered by a built-in feature is used',
-      ),
-    ),
-    couldNotCleanDirectory: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when Rolldown could not clean the output directory'),
-    ),
-    bundlerTimings: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when plugins and option callbacks take significant time during the build process',
-      ),
-    ),
-    pluginTimings: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.',
-      ),
-    ),
-    duplicateShebang: v.pipe(
-      v.optional(v.boolean()),
-      v.description('Whether to emit warnings when both the code and postBanner contain shebang'),
-    ),
-    unsupportedTsconfigOption: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a tsconfig option or combination of options is not supported',
-      ),
-    ),
-    ineffectiveDynamicImport: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting',
-      ),
-    ),
-    largeBarrelModules: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000)',
-      ),
-    ),
-    sourcemapBroken: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a plugin transforms code without generating a sourcemap',
-      ),
-    ),
-    namespaceConflict: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when multiple star re-exports provide the same name from different modules',
-      ),
-    ),
-    shimmedExport: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when a missing export is replaced with an undefined binding',
-      ),
-    ),
-    deprecatedImportAssertion: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when an import uses the legacy `assert` keyword instead of `with`',
-      ),
-    ),
-    invalidImportAttribute: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when the options of a dynamic import are not statically analyzable while `experimental.importAttributes` is on',
-      ),
-    ),
-    droppedImportAttribute: v.pipe(
-      v.optional(v.boolean()),
-      v.description(
-        'Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM',
-      ),
-    ),
-  });
+  const ChecksOptionsSchema = createChecksOptionsSchema();
   isTypeTrue<IsSchemaSubType<typeof ChecksOptionsSchema, ChecksOptions>>();
 
   const CompressOptionsKeepNamesSchema = v.strictObject({

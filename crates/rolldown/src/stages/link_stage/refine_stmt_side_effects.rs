@@ -241,7 +241,8 @@ impl LinkStage<'_> {
             .then_some(local_ref.symbol)
           })
           .collect();
-        let refined = ast.program.with_dependent(|_owner, dep| {
+        // SAFETY: Each worker analyzes a distinct module in this pass.
+        let refined = unsafe { ast.shared_program_cell() }.with_dependent(|_owner, dep| {
           candidates
             .into_iter()
             .filter_map(|stmt_idx| {

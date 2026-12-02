@@ -13,6 +13,12 @@ There is no rolldown wrapper type around `AstBuilder` anymore. Rolldown holds an
 
 See also `internal-docs/ast-mutation/implementation.md` for the span/`NodeId`-as-identity contract that constrains synthesized nodes.
 
+## Arena ownership across workers
+
+An `EcmaAst` moves between workers with its allocator. Rust lifetimes ensure that a node lives long enough, but a longer-lived arena can also satisfy the lifetime. A custom builder or an edit must therefore allocate every arena-backed field in the owning AST's arena. For example, transferred imports use `clone_in` with the recipient allocator.
+
+Oxc stores semantic IDs in `Cell`s and can allocate through a shared allocator reference. Safe raw access takes an exclusive borrow of the `EcmaAst`. Parallel passes that use `shared_program_cell` must establish why their accesses cannot conflict. Cross-module constant evaluation visits each sorted module once per pass, so each worker can allocate in its module's arena. Inline common chunk finalization can read the same donor from several workers, but each worker edits its own clone.
+
 ## Prior state
 
 Before this convention, the same kind of node could be built four different ways, and the entry points overlapped:

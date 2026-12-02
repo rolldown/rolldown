@@ -211,13 +211,17 @@ impl GenerateStage<'_> {
           ConcatenateWrappedModuleKind::None
         ));
         // Prepend in `insert_map` order.
-        ast.program.with_mut(|fields| {
+        // SAFETY: Each donated statement is cloned into the recipient arena before insertion.
+        unsafe { ast.program_cell_mut() }.with_mut(|fields| {
           fields.program.body.splice(
             0..0,
             recs
               .iter()
               .filter_map(|key| transferred_imports.get(key))
-              .flat_map(|fragment| fragment.program().body.iter())
+              .flat_map(|fragment| {
+                // SAFETY: The transfer map is read-only throughout recipient finalization.
+                unsafe { fragment.shared_program_cell() }.program().body.iter()
+              })
               .map(|stmt| stmt.clone_in(fields.allocator)),
           );
         });
@@ -245,7 +249,7 @@ impl GenerateStage<'_> {
       u32::from(matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd));
     ModuleRenderOutput {
       group_body,
-      ..render_normal_module(module, self.options, &ast, initial_indent)
+      ..render_normal_module(module, self.options, &mut ast, initial_indent)
     }
   }
 }

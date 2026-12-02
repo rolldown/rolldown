@@ -114,7 +114,12 @@ pub(super) fn order_wrapper_is_reexport_transparent(
   meta.shimmed_missing_exports.is_empty()
     && meta.execution_dependencies.is_empty()
     && ast.is_some_and(|ast| {
-      ast.program().body.iter().all(|stmt| statement_has_no_local_wrapper_body(stmt, keep_names))
+      // SAFETY: Order analysis only inspects the scanned programs.
+      unsafe { ast.shared_program_cell() }
+        .program()
+        .body
+        .iter()
+        .all(|stmt| statement_has_no_local_wrapper_body(stmt, keep_names))
     })
 }
 
@@ -206,8 +211,10 @@ pub(super) fn consumer_local_reexport_plan(
       let Some(ast) = input.asts[module_idx].as_ref() else {
         continue;
       };
-      if ast.program().body.is_empty()
-        || !ast.program().body.iter().enumerate().all(|(stmt_idx, stmt)| {
+      // SAFETY: Order analysis only inspects the scanned programs.
+      let program = unsafe { ast.shared_program_cell() }.program();
+      if program.body.is_empty()
+        || !program.body.iter().enumerate().all(|(stmt_idx, stmt)| {
           !meta.stmt_info_included.has_bit(StmtInfoIdx::from(stmt_idx + 1))
             || statement_is_direct_reexport(stmt)
         })
@@ -376,9 +383,10 @@ fn consumer_local_reexport_records(
             | ModuleNamespaceIncludedReason::ReExportDynamicExports,
         )
         && input.asts[module.idx].as_ref().is_some_and(|ast| {
-          ast.program().body.iter().any(statement_is_direct_reexport)
-            && !ast
-              .program()
+          // SAFETY: This pass only reads the ASTs to identify direct reexports.
+          let program = unsafe { ast.shared_program_cell() }.program();
+          program.body.iter().any(statement_is_direct_reexport)
+            && !program
               .body
               .iter()
               .all(|stmt| statement_has_no_local_wrapper_body(stmt, input.keep_names))
@@ -581,7 +589,9 @@ impl FrozenReexportUsage {
 
 impl GenerateStage<'_> {
   fn top_level_awaits_import(&self, &(importer, stmt, node, _): &DynamicImportSite) -> Option<()> {
-    let body = &self.ast_table[importer].as_ref()?.program().body;
+    let ast = self.ast_table[importer].as_ref()?;
+    // SAFETY: Order analysis only inspects the top-level await expression.
+    let body = &unsafe { ast.shared_program_cell() }.program().body;
     let expr = match &body[stmt.index() - 1] {
       Statement::VariableDeclaration(decl) => {
         let [decl] = decl.declarations.as_slice() else { return None };

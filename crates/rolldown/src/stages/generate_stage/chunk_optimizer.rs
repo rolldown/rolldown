@@ -522,7 +522,9 @@ impl GenerateStage<'_> {
   ) -> Option<ChunkIdx> {
     let module = self.link_output.module_table[module_idx].as_normal()?;
     let meta = &self.link_output.metas[module_idx];
-    let program = self.ast_table[module_idx].as_ref()?.program();
+    let ast = self.ast_table[module_idx].as_ref()?;
+    // SAFETY: Chunk optimization only inspects the scanned ASTs.
+    let program = unsafe { ast.shared_program_cell() }.program();
     if self.link_output.entries.contains_key(&module_idx)
       || !module.exports_kind.is_esm()
       || matches!(module.side_effects, DeterminedSideEffects::NoTreeshake)
@@ -1117,7 +1119,10 @@ impl GenerateStage<'_> {
                             m.import_records.iter().all(|r| r.resolved_module == Some(module))
                           })
                           .and_then(|m| self.ast_table[m.idx].as_ref())
-                          .is_some_and(|ast| is_reexport_body(&ast.program().body))
+                          .is_some_and(|ast| {
+                            // SAFETY: Chunk optimization only inspects the scanned ASTs.
+                            is_reexport_body(&unsafe { ast.shared_program_cell() }.program().body)
+                          })
                     })
                     && target_chunk.modules.iter().all(|&idx| {
                       let meta = &self.link_output.metas[idx];

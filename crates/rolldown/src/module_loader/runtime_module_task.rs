@@ -248,7 +248,8 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
     let mut ast = EcmaCompiler::parse(filename, source.clone(), source_type)?;
 
-    ast.program.with_mut(|fields| {
+    // SAFETY: PreProcessor allocates new nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       let mut pre_processor = PreProcessor::new(fields.allocator, false, None, false);
       pre_processor.visit_program(fields.program);
     });
@@ -258,7 +259,8 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     // Always respect annotations in the runtime module, regardless of user config.
     // The runtime is trusted internal code.
     let runtime_flat_options = self.flat_options - FlatOptions::IgnoreAnnotations;
-    let scan_result = ast.program.with_mut(|fields| {
+    // SAFETY: The scanner borrows the program and does not replace any nodes.
+    let scan_result = unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       let program = &*fields.program;
       let scanner = AstScanner::new(
         self.module_idx,

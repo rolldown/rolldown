@@ -112,23 +112,26 @@ fn transferred_import_ast(stmt: &Statement<'_>) -> EcmaAst {
 
   // Each fragment holds one initializer; avoid reserving the default 16 KiB chunk for it.
   let allocator = Allocator::with_capacity(512);
-  EcmaAst::from_allocator_and_source(arcstr::ArcStr::new(), allocator, |allocator| {
-    // Plain `clone_in` clears semantic IDs; the recipient must never query the donor's side
-    // tables with them.
-    let mut stmt = stmt.clone_in(allocator);
-    // Reset every span so donor offsets are never attributed to the recipient's source.
-    SpanRewriter(SPAN).visit_statement(&mut stmt);
-    ast::Program::new(
-      SPAN,
-      oxc::span::SourceType::mjs(),
-      "",
-      [],
-      None,
-      [],
-      [stmt],
-      &AstBuilder::new(allocator),
-    )
-  })
+  // SAFETY: The statement is cloned into the allocator used for the program.
+  unsafe {
+    EcmaAst::from_allocator_and_source(arcstr::ArcStr::new(), allocator, |allocator| {
+      // Plain `clone_in` clears semantic IDs; the recipient must never query the donor's side
+      // tables with them.
+      let mut stmt = stmt.clone_in(allocator);
+      // Reset every span so donor offsets are never attributed to the recipient's source.
+      SpanRewriter(SPAN).visit_statement(&mut stmt);
+      ast::Program::new(
+        SPAN,
+        oxc::span::SourceType::mjs(),
+        "",
+        [],
+        None,
+        [],
+        [stmt],
+        &AstBuilder::new(allocator),
+      )
+    })
+  }
 }
 
 /// Finalizer for emitting output code with scope hoisting.

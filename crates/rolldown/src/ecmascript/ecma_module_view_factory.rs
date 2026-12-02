@@ -52,7 +52,8 @@ pub async fn create_ecma_view(
   let repr_name = module_id.representative_name();
   let repr_name = legitimize_identifier_name(&repr_name);
 
-  let scan_result = ast.program.with_mut(|fields| {
+  // SAFETY: The scanner borrows the program and does not replace any nodes.
+  let scan_result = unsafe { ast.program_cell_mut() }.with_mut(|fields| {
     let program = &*fields.program;
     let scanner = AstScanner::new(
       ctx.module_idx,

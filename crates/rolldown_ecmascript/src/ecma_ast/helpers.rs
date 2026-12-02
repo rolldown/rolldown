@@ -1,5 +1,5 @@
 use oxc::{
-  ast::ast::Program,
+  ast::ast::{Declaration, Program, Statement},
   semantic::{Scoping, Semantic, SemanticBuilder},
 };
 
@@ -20,19 +20,35 @@ pub fn semantic_builder_for_transform<'a>() -> SemanticBuilder<'a> {
 }
 
 impl EcmaAst {
+  /// Checks whether the body consists of source-less export clauses and, when allowed,
+  /// function declarations (including `export function`). Only statement kinds are read.
+  #[inline]
+  pub fn contains_only_named_exports_and_functions(&self, allow_functions: bool) -> bool {
+    self.program.program().body.iter().all(|stmt| match stmt {
+      Statement::ExportNamedDeclaration(_) => true,
+      Statement::FunctionDeclaration(_) => allow_functions,
+      Statement::ExportDeclaration(export) => {
+        matches!(export.declaration, Declaration::FunctionDeclaration(_)) && allow_functions
+      }
+      _ => false,
+    })
+  }
+
   pub fn make_semantic<'ast>(program: &'ast Program<'ast>) -> Semantic<'ast> {
     SemanticBuilder::new().build(program).semantic
   }
 
-  pub fn make_scoping(&self) -> Scoping {
-    self.program.with_dependent(|_owner, dep| Self::make_semantic(&dep.program).into_scoping())
+  pub fn make_scoping(&mut self) -> Scoping {
+    self
+      .program_cell()
+      .with_dependent(|_owner, dep| Self::make_semantic(&dep.program).into_scoping())
   }
 
   pub fn make_symbol_table_and_scope_tree_with_semantic_builder<'a>(
-    &'a self,
+    &'a mut self,
     semantic_builder: SemanticBuilder<'a>,
   ) -> Scoping {
-    self.program.with_dependent::<'a, Scoping>(|_owner, dep| {
+    self.program_cell().with_dependent::<'a, Scoping>(|_owner, dep| {
       semantic_builder.build(&dep.program).semantic.into_scoping()
     })
   }

@@ -247,7 +247,8 @@ impl LinkStage<'_> {
           self.ast_table[module_idx].as_ref().expect("ast should be set in a normal module");
         // A dummy map to fits the api of `ConstEvalCtx`
         let constant_map = FxHashMap::default();
-        ast.program.with_dependent(|owner, dep| {
+        // SAFETY: sort_modules emits each module once, so this worker has its own arena.
+        unsafe { ast.shared_program_cell() }.with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));

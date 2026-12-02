@@ -80,7 +80,8 @@ impl PreProcessEcmaAst {
 
     // Step 0: Move directive comments attached to 0 so that it's not removed when the directives are removed
     if !ast.program().directives.is_empty() && !ast.program().comments.is_empty() {
-      ast.program.with_mut(|WithMutFields { program, .. }| {
+      // SAFETY: Only comment offsets are changed.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
         let mut i = 0;
         for directive in &program.directives {
           while i < program.comments.len() {
@@ -97,7 +98,8 @@ impl PreProcessEcmaAst {
     }
 
     // Step 1: Build initial semantic data and check for semantic errors.
-    let semantic_ret = ast.program.with_dependent(|_owner, dep| {
+    let cell = ast.program_cell();
+    let semantic_ret = cell.with_dependent(|_owner, dep| {
       semantic_builder_for_transform().with_check_syntax_error(true).build(&dep.program)
     });
 
@@ -126,9 +128,7 @@ impl PreProcessEcmaAst {
     // respective `NotApplied` variants when the parser cannot apply them.
     // Aligns with Rollup's `INVALID_ANNOTATION` log code.
     if should_warn_on_invalid_annotation {
-      warnings.extend(ast.program.with_dependent(|_owner, dep| {
-        invalid_annotation_warnings(&dep.program, &source, resolved_id)
-      }));
+      warnings.extend(invalid_annotation_warnings(cell.program(), &source, resolved_id));
     }
 
     self.stats = semantic_ret.semantic.stats();
@@ -190,9 +190,13 @@ impl PreProcessEcmaAst {
       FxHashMap::default()
     };
 
+    // SAFETY: The Oxc transforms and PreProcessor below all build replacement nodes
+    // with the allocator supplied by this program cell.
+    let cell = unsafe { ast.program_cell_mut() };
+
     // Step 2: Run define plugin.
     if let Some(replace_global_define_config) = replace_global_define_config {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      cell.with_mut(|WithMutFields { program, allocator, .. }| {
         let ret = ReplaceGlobalDefines::new(allocator, replace_global_define_config.clone())
           .build(scoping.take().unwrap(), program);
         if !ret.changed {
@@ -211,9 +215,9 @@ impl PreProcessEcmaAst {
     if is_not_js
       || bundle_options.transform_options.should_transform_js
       // Run transformer on JS files containing `</script` to handle tagged template literals.
-      || contains_script_closing_tag(ast.source().as_bytes())
+      || contains_script_closing_tag(source.as_bytes())
     {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      cell.with_mut(|WithMutFields { program, allocator, .. }| {
         // Pass file path only for non-JS modules (TS/TSX/JSX) to enable tsconfig discovery.
         // For plain JS files, we skip tsconfig lookup since they don't need TS-specific transformations.
         let transform_options = bundle_options
@@ -252,13 +256,13 @@ impl PreProcessEcmaAst {
     }
 
     debug_assert!(
-      ast.program().source_type.is_javascript(),
+      cell.program().source_type.is_javascript(),
       "ECMAScript transform must produce a JavaScript AST"
     );
 
     // Step 4: Run inject plugin.
     if !bundle_options.inject.is_empty() {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      cell.with_mut(|WithMutFields { program, allocator, .. }| {
         let new_scoping = self.recreate_scoping(&mut scoping, program);
         let inject_config = bundle_options.oxc_inject_global_variables_config.clone();
         let ret = InjectGlobalVariables::new(allocator, inject_config).build(new_scoping, program);
@@ -271,7 +275,7 @@ impl PreProcessEcmaAst {
     // Step 5: Run DCE.
     // Avoid DCE for lazy export.
     if bundle_options.treeshake.is_some() && !has_lazy_export {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      cell.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
         let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
         treeshake.invalid_import_side_effects = true;
@@ -286,7 +290,7 @@ impl PreProcessEcmaAst {
 
     // Step 6: Modify AST for Rolldown.
     let (scoping, import_defer_spans, facade_symbol_reserve) =
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      cell.with_mut(|WithMutFields { program, allocator, .. }| {
         let mut pre_processor = PreProcessor::new(
           allocator,
           bundle_options.keep_names,
@@ -356,7 +360,8 @@ impl PreProcessEcmaAst {
     if symbols.is_empty() {
       return;
     }
-    ast.program.with_mut(|WithMutFields { program, .. }| {
+    // SAFETY: The visitor only clears annotations and rebuilds semantic IDs.
+    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
       ClearNoSideEffects { symbols: &symbols }.visit_program(program);
       *scoping = Some(self.recreate_scoping(&mut None, program));
     });
@@ -528,16 +533,14 @@ mod tests {
 
   #[test]
   fn invalid_annotations_have_warning_severity_and_matching_guidance() {
-    let ast = EcmaCompiler::parse(
+    let mut ast = EcmaCompiler::parse(
       "main.js",
       "/* #__PURE__ */ globalThis.foo; /* #__NO_SIDE_EFFECTS__ */ globalThis.bar;",
       SourceType::default(),
     )
     .unwrap();
     let source = ast.source().clone();
-    let warnings = ast
-      .program
-      .with_dependent(|_owner, dep| invalid_annotation_warnings(&dep.program, &source, "main.js"));
+    let warnings = invalid_annotation_warnings(ast.program(), &source, "main.js");
 
     assert_eq!(warnings.len(), 2);
     for (warning, anchor) in warnings.iter().zip(["pure", "no-side-effects"]) {

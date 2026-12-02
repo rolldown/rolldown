@@ -32,7 +32,8 @@ impl Plugin for IsolatedDeclarationPlugin {
     mut args: rolldown_plugin::HookTransformAstArgs<'_>,
   ) -> rolldown_plugin::HookTransformAstReturn {
     if matches!(args.module_type, ModuleType::Ts | ModuleType::Tsx) {
-      let type_import_specifiers = args.ast.program.with_mut(|fields| {
+      // SAFETY: The visitor collects type specifiers without replacing nodes.
+      let type_import_specifiers = unsafe { args.ast.program_cell_mut() }.with_mut(|fields| {
         let mut visitor = TypeImportVisitor { imported: vec![].into_in(fields.allocator) };
         visitor.visit_program(fields.program);
         visitor.imported
@@ -56,12 +57,12 @@ impl Plugin for IsolatedDeclarationPlugin {
         }
       }
 
-      let ret = args.ast.program.with_mut(|fields| {
+      let ret = args.ast.program_cell().with_dependent(|owner, dep| {
         IsolatedDeclarations::new(
-          fields.allocator,
+          &owner.allocator,
           IsolatedDeclarationsOptions { strip_internal: self.strip_internal },
         )
-        .build(fields.program)
+        .build(&dep.program)
       });
 
       if !ret.diagnostics.is_empty() {

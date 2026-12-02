@@ -128,7 +128,8 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
     ast: &'me mut EcmaAst,
     ast_scope: &'me AstScopes,
   ) -> FinalizerMutableFields {
-    ast.program.with_mut(move |fields| {
+    // SAFETY: The finalizer creates replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(move |fields| {
       let (oxc_program, alloc) = (fields.program, fields.allocator);
 
       let module_namespace_included = self.linking_info.namespace_included;

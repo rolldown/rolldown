@@ -30,7 +30,8 @@ impl LinkStage<'_> {
           return;
         }
         let Some(ast) = self.ast_table[module_idx].as_ref() else { return };
-        ast.program.with_dependent(|owner, dep| {
+        // SAFETY: The enumerated per-module slots give each worker a distinct module arena.
+        unsafe { ast.shared_program_cell() }.with_dependent(|owner, dep| {
           let scope = self.symbols.local_db(module_idx).scoping();
           let constants = FxHashMap::default();
           let get_constant = |reference_id: ReferenceId| {

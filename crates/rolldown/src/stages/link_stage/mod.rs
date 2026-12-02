@@ -1,7 +1,7 @@
 use arcstr::ArcStr;
 use itertools::Itertools;
 use oxc::span::Span;
-use oxc_index::IndexVec;
+use oxc_index::{IndexVec, index_vec};
 #[cfg(debug_assertions)]
 use rolldown_common::common_debug_symbol_ref;
 use rolldown_common::{
@@ -104,7 +104,7 @@ pub struct LinkStage<'a> {
   /// Per-module runtime-helper-dependency map. Detached from `EcmaView` so the
   /// parallel walk in `reference_needed_symbols` can mutate it through `&mut`
   /// from a zipped iterator without aliasing tricks.
-  pub depended_runtime_helper: IndexVec<ModuleIdx, Box<DependedRuntimeHelperMap>>,
+  pub depended_runtime_helper: IndexVec<ModuleIdx, DependedRuntimeHelperMap>,
   /// Per-module statement-info table. Detached from `EcmaView` at `LinkStage::new`
   /// (the field on `EcmaView` is left as an empty placeholder) so the parallel
   /// walk in `reference_needed_symbols` can mutate it through `&mut` from a
@@ -203,12 +203,10 @@ impl<'a> LinkStage<'a> {
       relaxed_side_effect_modules: FxHashSet::default(),
       import_cycles: refine_stmt_side_effects::ImportCycles::default(),
       global_constant_symbol_map: constant_symbol_map,
-      depended_runtime_helper: scan_stage_output
-        .module_table
-        .modules
-        .iter()
-        .map(|_| Box::default())
-        .collect::<IndexVec<ModuleIdx, _>>(),
+      depended_runtime_helper: index_vec![
+        DependedRuntimeHelperMap::default();
+        scan_stage_output.module_table.modules.len()
+      ],
       // `stmt_infos` is produced by the scan stage on the side (in
       // `NormalizedScanStageOutput.stmt_infos`) rather than living on each
       // `EcmaView`, so we can move it directly here.

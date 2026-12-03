@@ -80,6 +80,10 @@ impl Plugin for JsPlugin {
     Cow::Owned(self.name.clone())
   }
 
+  fn is_js(&self) -> bool {
+    true
+  }
+
   // --- Build hooks ---
 
   async fn build_start(

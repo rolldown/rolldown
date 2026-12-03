@@ -694,7 +694,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .enumerate()
           .map(|(idx, p)| action::PluginItem {
             name: p.call_name().into_owned(),
-            plugin_id: idx.try_into().unwrap()
+            plugin_id: idx.try_into().unwrap(),
+            is_js: p.is_js(),
           })
           .collect(),
         cwd: self.options.cwd.to_string_lossy().to_string(),

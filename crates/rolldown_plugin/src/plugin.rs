@@ -40,6 +40,11 @@ pub trait Plugin: Any + Debug + Send + Sync + 'static {
 
   fn name(&self) -> Cow<'static, str>;
 
+  /// Whether this plugin's hooks run in JavaScript. Devtools records it per plugin.
+  fn is_js(&self) -> bool {
+    false
+  }
+
   // The `option` hook consider call at node side.
 
   // --- Build hooks ---

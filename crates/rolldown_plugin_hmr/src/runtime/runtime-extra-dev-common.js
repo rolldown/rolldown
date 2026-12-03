@@ -798,6 +798,9 @@ export class DevRuntime {
       for (const id of entry.staleIds) this.markStaleAt(id, entry.gen);
       if (entry.gen > this.appliedGen) {
         for (const id of entry.changedIds ?? []) {
+          // A module that did not run yet runs the code of this payload or newer, so it needs no
+          // walk.
+          if (!this.moduleCache.has(id)) continue;
           if (entry.gen > (this.caughtUpChangedIds.get(id) ?? 0)) {
             this.caughtUpChangedIds.set(id, entry.gen);
           }

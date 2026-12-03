@@ -142,7 +142,8 @@ class TestDevRuntime extends BaseDevRuntime {
     if (gen <= this.appliedGen) return { status: 'stale-only', pulls: 0 };
     const noncesBefore = this.requestNonce;
     let walkFrom = changedIds;
-    for (let walks = 1; ; walks++) {
+    let catchUps = 0;
+    for (;;) {
       const { updateSet, boundaries } = this.__testWalk(walkFrom);
       // Called for an empty update too, as in Vite: a push that skipped a generation pulls the
       // catch-up.
@@ -154,8 +155,12 @@ class TestDevRuntime extends BaseDevRuntime {
         throw new Error(`[test-hmr] full reload: ${ready.reason}`);
       }
       if (ready.type === 'caught-up') {
-        if (walks === 2) throw new Error('[test-hmr] full reload: caught up twice');
-        walkFrom = [...new Set([...walkFrom, ...ready.changedIds])];
+        // A pull that left before this push can bring the push's changes again.
+        const added = ready.changedIds.filter((id) => !walkFrom.includes(id));
+        if (added.length > 0 && ++catchUps === 2) {
+          throw new Error('[test-hmr] full reload: caught up twice');
+        }
+        walkFrom = [...walkFrom, ...added];
         continue;
       }
       if (updateSet.size === 0) {

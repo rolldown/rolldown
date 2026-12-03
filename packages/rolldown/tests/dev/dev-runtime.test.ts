@@ -969,8 +969,8 @@ test('a refetch whose payload is not newer does not run again', async () => {
 });
 
 /**
- * A client at gen 1 that holds the factory of `lazy.js` and then missed the update of gen 2:
- * the push of gen 3 skips it.
+ * A client at gen 1 that ran `main.js`, holds the factory of `lazy.js`, and then missed the
+ * update of gen 2: the push of gen 3 skips it.
  */
 async function createRuntimeThatMissedAnUpdate() {
   const { runtime } = await createRuntime();
@@ -989,10 +989,12 @@ async function createRuntimeThatMissedAnUpdate() {
     );
   runtime.markStale([], 3);
   expect(runtime.missedUpdate()).toBe(true);
-  /** The catch-up: gen 2 changed `lazy.js`. */
+  /** The catch-up: gen 2 changed `main.js` and `lazy.js`. */
   const catchUp = () => {
     const payload = runtime.beginPayload(3);
-    payload.catchUp([{ gen: 2, changedIds: ['lazy.js'], staleIds: ['lazy.js'] }]);
+    payload.catchUp([
+      { gen: 2, changedIds: ['main.js', 'lazy.js'], staleIds: ['main.js', 'lazy.js'] },
+    ]);
     payload.registerFactory('lazy.js', (id: string) =>
       runtime.registerModule(id, { exports: { value: 'new' } }),
     );
@@ -1013,6 +1015,21 @@ test('requestLazy gets the catch-up before it runs a held factory', async () => 
   expect(loads).toEqual(['lazy.js?rolldown-lazy=1']);
   expect(runtime.knownGen).toBe(3);
   expect(onCaughtUp).toHaveBeenCalledTimes(1);
+});
+
+test('a catch-up reports no change of a module that did not run yet', async () => {
+  const { runtime, onCaughtUp } = await createRuntimeThatMissedAnUpdate();
+  runtime.importPatch = async () => {
+    const payload = runtime.beginPayload(3);
+    payload.catchUp([{ gen: 2, changedIds: ['lazy.js'], staleIds: ['lazy.js'] }]);
+    payload.registerFactory('lazy.js', (id: string) =>
+      runtime.registerModule(id, { exports: { value: 'new' } }),
+    );
+  };
+  // `lazy.js` runs the code of gen 3, so walking from it would run it a second time.
+  expect(await runtime.loadDynamic('lazy.js')).toEqual({ value: 'new' });
+  expect(onCaughtUp).not.toHaveBeenCalled();
+  expect(runtime.hasCaughtUpChanges()).toBe(false);
 });
 
 test('loadDynamic gets the catch-up before it runs a held factory', async () => {

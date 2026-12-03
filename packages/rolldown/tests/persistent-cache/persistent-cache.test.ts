@@ -1037,7 +1037,7 @@ describe('persistent cache', () => {
               // `transform` ended long ago. Also a value that cannot be saved.
               keptInfo.meta.icons = ['home'];
               keptInfo.meta.late = new Set(['late']);
-              void keptInfo.moduleSideEffects;
+              expect(keptInfo.moduleSideEffects).toBe(true);
               keptInfo.moduleSideEffects = 'no-treeshake';
               keptGetModuleInfo(keptInfo.id)!.meta.fromKeptContext = true;
             },

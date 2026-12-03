@@ -287,16 +287,35 @@ impl ScanStageCache {
     });
 
     for entry_point in scan_stage_output.entry_points {
-      if let Some(old_entry_point) = cache
-        .entry_points
-        .iter_mut()
-        .find(|old_entry| old_entry.kind == entry_point.kind && old_entry.idx == entry_point.idx)
-      {
+      let reference_ids = scan_stage_output.entry_point_to_reference_ids.remove(&entry_point);
+      // Like the full scan, only dynamic entries of one module collapse into one row.
+      let merged_entry_point = if let Some(old_entry_point) =
+        cache.entry_points.iter_mut().find(|old_entry| {
+          if entry_point.kind.is_dynamic_import() {
+            old_entry.kind == entry_point.kind && old_entry.idx == entry_point.idx
+          } else {
+            **old_entry == entry_point
+          }
+        }) {
         old_entry_point.related_stmt_infos.extend(entry_point.related_stmt_infos);
+        reference_ids.is_some().then(|| old_entry_point.clone())
       } else {
+        let merged_entry_point = reference_ids.is_some().then(|| entry_point.clone());
         cache.entry_points.push(entry_point);
+        merged_entry_point
+      };
+      if let (Some(merged_entry_point), Some(reference_ids)) = (merged_entry_point, reference_ids) {
+        let cached_ids = cache.entry_point_to_reference_ids.entry(merged_entry_point).or_default();
+        for reference_id in reference_ids {
+          if !cached_ids.contains(&reference_id) {
+            cached_ids.push(reference_id);
+          }
+        }
       }
     }
+    cache
+      .overrode_preserve_entry_signature_map
+      .extend(std::mem::take(&mut scan_stage_output.overrode_preserve_entry_signature_map));
 
     // Update barrel module resolved import records
     let resolved_barrel_modules = std::mem::take(&mut self.barrel_state.resolved_barrel_modules);
@@ -397,7 +416,6 @@ impl ScanStageCache {
       runtime: cache.runtime.clone(),
       // TODO: cache warning
       warnings: vec![],
-      dynamic_import_exports_usage_map: cache.dynamic_import_exports_usage_map.clone(),
       overrode_preserve_entry_signature_map: cache.overrode_preserve_entry_signature_map.clone(),
       async_fallback_importers: Vec::new(),
       entry_point_to_reference_ids: cache.entry_point_to_reference_ids.clone(),

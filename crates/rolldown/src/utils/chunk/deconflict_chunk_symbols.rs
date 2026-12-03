@@ -149,6 +149,9 @@ pub fn deconflict_chunk_symbols(
     "modules must be in ascending exec_order for deconfliction"
   );
 
+  let cjs_ns_maps = chunks.iter().map(|idx| &finalized_cjs_ns_maps[*idx]);
+  let nonempty_cjs_ns_maps = cjs_ns_maps.filter(|map| !map.is_empty()).collect::<Vec<_>>();
+
   modules
     .iter()
     .copied()
@@ -198,9 +201,9 @@ pub fn deconflict_chunk_symbols(
             // Import statement declared some symbols that come from other module, those symbol should be skipped
             // The first importer of a merged CommonJS namespace declares it (`merge_cjs_namespace`),
             // so the namespace is named there, also when a later importer owns its canonical symbol.
-            let naming_owner = chunks
+            let naming_owner = nonempty_cjs_ns_maps
               .iter()
-              .find_map(|chunk_idx| finalized_cjs_ns_maps[*chunk_idx].get(&canonical_ref))
+              .find_map(|map| map.get(&canonical_ref))
               .map_or(canonical_ref.owner, |first| first.owner);
             if naming_owner != module.idx {
               continue;

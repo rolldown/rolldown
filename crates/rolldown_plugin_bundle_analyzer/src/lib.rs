@@ -4,7 +4,7 @@ use std::{borrow::Cow, path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use rolldown_common::{EmittedAsset, Output, OutputChunk};
-use rolldown_plugin::{HookNoopReturn, HookUsage, LogWithoutPlugin, Plugin, PluginContext};
+use rolldown_plugin::{HookNoopReturn, HookUsage, Plugin, PluginContext};
 use rolldown_std_utils::relative_path_to_slash;
 use rolldown_utils::rustc_hash::FxHashMapExt;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -111,12 +111,6 @@ impl Plugin for BundleAnalyzerPlugin {
     ctx: &PluginContext,
     args: &mut rolldown_plugin::HookGenerateBundleArgs<'_>,
   ) -> HookNoopReturn {
-    ctx.warn(LogWithoutPlugin {
-      message: "`bundleAnalyzerPlugin` is deprecated. Use `devtools: { mode: 'report' }` for build reports."
-        .into(),
-      ..Default::default()
-    });
-
     let analyze_data = self.build_analyze_data(ctx, args.bundle);
     let is_markdown = self.format.as_deref() == Some("md");
 

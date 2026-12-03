@@ -105,6 +105,7 @@ impl PluginDriverFactory {
         should_skip_user_plugins_for_lazy_proxy_modules,
         lazy_compilation_plugin_idx,
         file_emitter: Arc::clone(file_emitter),
+        resolver: Arc::clone(&self.resolver),
         watch_files,
         module_infos,
         module_side_effects_overrides,

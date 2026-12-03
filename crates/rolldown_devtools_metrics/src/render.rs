@@ -864,9 +864,12 @@ by hand; confirm the effect after the change via `baselineDelta` on
 
 A no-op call returned nothing, or a transform returned the code unchanged. Each no-op call of
 a JavaScript plugin still crosses from Rust to JavaScript. A hook filter lets Rolldown skip the
-call without that crossing.
+call without that crossing. Expect a small gain: each skipped call saves only microseconds, so
+it shows mainly when a hook wastes tens of thousands of calls. A build that is slow because
+plugins do real work gains little from filters.
 
-1. Read `metrics.json` → `noopHooks` (or `timing.md`, "Hooks that did no work"). Work on the
+1. Read `metrics.json` → `noopHooks`: it lists the top N hooks, and `timing.md` shows only the
+   first 10 of them. Re-read it after each fix, since hidden rows move up. Work on the
    JavaScript rows, the most `noopCalls` first. Skip `builtin:*` and `rolldown:*` rows: those
    plugins run in Rust and cost little. A hook with a few hundred no-op calls is rarely worth a
    change.
@@ -875,9 +878,10 @@ call without that crossing.
 3. Read the hook and find the condition under which it returns early, such as
    `if (!id.endsWith('.svg')) return null`. That condition is the filter. `resolveId` and
    `load` filter on `id`; `transform` on `id`, `moduleType` and `code`; `renderChunk` on
-   `code`. In `resolveId`, `id` must be a RegExp. A string `id` is a glob, a RegExp is tested
-   against the full id, query included. The filter must match every id the hook handles; one
-   that is too narrow changes the output, so when in doubt keep it wider.
+   `code`. In `resolveId`, use a RegExp: `id` there is the raw import specifier, so a glob
+   rarely matches. Elsewhere a string `id` is a glob, and a RegExp is tested against the full
+   id, query included. The filter must match every id the hook handles; one that is too
+   narrow changes the output, so when in doubt keep it wider.
 4. Apply it:
    - A plugin you own: use the object form,
      `load: { filter: { id: /\.svg$/ }, handler(id) { ... } }`.
@@ -890,8 +894,9 @@ call without that crossing.
      and the hook's row in `noopHooks` drops or shrinks.
    - The output must be byte-identical: diff the output folder against a copy taken from the
      baseline build. `output.total_bytes` unchanged is not enough. Run the project's tests.
-   - Do not judge build time from one `build.total_ms`: it is noisy. Compare several builds
-     of each version, alternating them.
+   - Time builds with report mode off, since it adds its own overhead. Do not judge build
+     time from one build: it is noisy. Compare several builds of each version, alternating
+     them.
 
 Sizes are raw (pre-compression) bytes. Durations are wall-clock, measured at event emission;
 plugin hook time is summed across concurrent calls and can exceed wall-clock on parallel builds.

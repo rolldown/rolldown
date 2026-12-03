@@ -29,7 +29,7 @@ use rolldown_std_utils::discard_panic_payload;
 use rolldown_utils::commondir;
 use rolldown_utils::dashmap::FxDashSet;
 use rolldown_utils::futures::try_spawn_detached;
-use rolldown_utils::indexmap::FxIndexSet;
+use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rolldown_utils::rayon::{IntoParallelIterator, ParallelIterator};
 use rolldown_utils::rustc_hash::FxHashSetExt;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -118,6 +118,16 @@ enum PendingEntry {
   Emitted { index: usize, msg: Box<AddEntryModuleMsg> },
 }
 
+/// A `new URL()` target whose task waits until the `input` entries resolve. See
+/// `ModuleLoader::deferred_new_url_targets`.
+struct DeferredNewUrlTarget {
+  idx: ModuleIdx,
+  resolved_id: ResolvedId,
+  owner: Option<ModuleTaskOwner>,
+  asserted_module_type: ModuleType,
+  is_new_module: bool,
+}
+
 #[derive(Default)]
 #[expect(clippy::type_complexity)]
 struct ResolvedEntries {
@@ -168,6 +178,12 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   /// such as `try_spawn_new_task` add errors to it. `fetch_modules` returns the
   /// list after the scan.
   errors: Vec<BuildDiagnostic>,
+  /// The `input` entries whose resolution has not finished.
+  pending_user_defined_entries: usize,
+  /// `new URL()` targets reached while `input` entries still resolve. A target that is also an
+  /// entry must load as the entry, not as an asset, so its task waits for the entries.
+  /// See internal-docs/plugin-asset-module/implementation.md.
+  deferred_new_url_targets: FxIndexMap<ModuleId, DeferredNewUrlTarget>,
 }
 
 pub struct ModuleLoaderOutput {
@@ -343,6 +359,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       tla_keyword_span_map: FxHashMap::default(),
       external_module_idxs: FxHashSet::default(),
       errors: Vec::new(),
+      pending_user_defined_entries: 0,
+      deferred_new_url_targets: FxIndexMap::default(),
     })
   }
 
@@ -514,6 +532,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         if self.flat_options.is_lazy_barrel_enabled() && owner.is_none() {
           self.request_all_exports_for_entry(idx);
         }
+        // An entry or `this.load()` reached a deferred `new URL()` target, so its task starts
+        // now: an entry loads it as the entry, and `this.load()` must not wait for the entries.
+        if owner.is_none()
+          && let Some(deferred) = self.deferred_new_url_targets.shift_remove(&resolved_id.id)
+        {
+          if is_user_defined_entry {
+            self.spawn_task(idx, resolved_id, None, true, None, deferred.is_new_module);
+          } else {
+            self.spawn_deferred_new_url_target(deferred);
+          }
+        }
         return idx;
       }
       Some(VisitState::Invalidate(idx)) => {
@@ -541,6 +570,49 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if self.flat_options.is_lazy_barrel_enabled() && owner.is_none() {
       self.request_all_exports_for_entry(idx);
     }
+    // Only a `new URL()` record asserts a module type. See `deferred_new_url_targets`.
+    if let Some(asserted_module_type) = assert_module_type
+      && self.pending_user_defined_entries > 0
+      && !resolved_id.external.is_external()
+    {
+      self.deferred_new_url_targets.insert(
+        resolved_id.id.clone(),
+        DeferredNewUrlTarget {
+          idx,
+          resolved_id,
+          owner,
+          asserted_module_type: asserted_module_type.clone(),
+          is_new_module,
+        },
+      );
+      return idx;
+    }
+    self.spawn_task(
+      idx,
+      resolved_id,
+      owner,
+      is_user_defined_entry,
+      assert_module_type.cloned(),
+      is_new_module,
+    );
+    idx
+  }
+
+  fn spawn_deferred_new_url_target(&mut self, deferred: DeferredNewUrlTarget) {
+    let DeferredNewUrlTarget { idx, resolved_id, owner, asserted_module_type, is_new_module } =
+      deferred;
+    self.spawn_task(idx, resolved_id, owner, false, Some(asserted_module_type), is_new_module);
+  }
+
+  fn spawn_task(
+    &mut self,
+    idx: ModuleIdx,
+    resolved_id: ResolvedId,
+    owner: Option<ModuleTaskOwner>,
+    is_user_defined_entry: bool,
+    assert_module_type: Option<ModuleType>,
+    is_new_module: bool,
+  ) {
     // A full scan starts with no JS module options, so JS needs the call only for a module that a
     // JS resolution created, live or reused. A partial scan may still hold options for the id.
     let create_js_module_options = is_new_module
@@ -567,7 +639,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         resolved_id,
         owner,
         is_user_defined_entry,
-        assert_module_type.cloned(),
+        assert_module_type,
         self.flat_options,
         self.magic_string_tx.clone(),
         create_js_module_options,
@@ -580,7 +652,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       );
     }
     self.remaining += 1;
-    idx
   }
 
   /// For `fetch_modules` we need to support three scenarios:
@@ -658,6 +729,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         pending_entries.push(resolve_entry(input_item.import.clone(), None, entry));
       }
     }
+    self.pending_user_defined_entries = resolved_entries.user_defined.len();
 
     let entries_count = resolved_entries.user_defined.len() + /* runtime */ 1;
     self.intermediate_normal_modules.modules.reserve(entries_count);
@@ -764,6 +836,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             PendingEntry::UserDefined { index, name } => {
               resolved_entries.user_defined[index] =
                 Some(result.map(|(resolved_id, idx)| (name, resolved_id, idx)));
+              self.pending_user_defined_entries -= 1;
+              if self.pending_user_defined_entries == 0 {
+                for (_, deferred) in std::mem::take(&mut self.deferred_new_url_targets) {
+                  self.spawn_deferred_new_url_target(deferred);
+                }
+              }
             }
             PendingEntry::Emitted { index, msg } => {
               resolved_entries.emitted[index] = Some(result.map(|(_, idx)| (msg, idx)));
@@ -1053,6 +1131,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         }
       }
     }
+
+    debug_assert!(self.deferred_new_url_targets.is_empty());
 
     // The entries are in input and emit order, whatever order their resolution finished in.
     let mut errors = vec![];

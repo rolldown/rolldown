@@ -263,8 +263,10 @@ Direct `eval` and static cycles involving a chunk that is not inlined can also p
 
 - An inlined module appears in the [`moduleIds`](/reference/Interface.RenderedChunk#moduleids) and [`modules`](/reference/Interface.RenderedChunk#modules) of every chunk containing a copy. CSS extraction and SSR manifest plugins must account for a module belonging to multiple chunks.
 
-  ::: info Vite
-  For Vite builds, add this `exclude` matcher to `experimentalInlineCommonChunks` to prevent CSS from being duplicated across output stylesheets:
+  ::: tip Vite
+  When a common chunk is inlined, its CSS is copied into the stylesheet of each chunk that uses it. Since Vite 8.4.1, CSS larger than `maxSize` is not copied. With older versions, CSS of any size can be copied.
+
+  These copies cause a problem only when one page loads the stylesheets of more than one entry. This happens when a page loads a layout entry and its own page entry, or when an SSR framework adds the CSS of several routes to one page. On such a page, a copied rule can come after an entry's own rule and override it. To prevent it, add this `exclude` matcher to `experimentalInlineCommonChunks`:
 
   ```js
   exclude: /\.(css|scss|sass|less|styl|stylus|pcss|postcss|sss)(\?|$)/,

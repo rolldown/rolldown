@@ -163,6 +163,8 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         lowered_external_dynamic_defer_imports: Vec::new(),
       };
       finalizer.visit_program(oxc_program);
+      #[cfg(debug_assertions)]
+      debug_assert_reanalyzable(finalizer.ctx.module, oxc_program);
 
       let mut diagnostics = {
         let module = finalizer.ctx.module;
@@ -257,4 +259,24 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
       )
     })
   }
+}
+
+/// The finalized AST is printed and re-parsed, so a malformed node does not change the output.
+/// It does break anything that analyzes the finalized AST directly. Running a semantic pass over
+/// it catches node types that no longer match their position, e.g. a `Class` reused as an
+/// expression but still typed `ClassDeclaration`, which declares its name a second time in the
+/// enclosing scope.
+#[cfg(debug_assertions)]
+fn debug_assert_reanalyzable(module: &NormalModule, program: &oxc::ast::ast::Program<'_>) {
+  use oxc::allocator::{Allocator, CloneIn as _};
+  // Analyze a clone so the semantic IDs stored in the finalized AST are left untouched.
+  let allocator = Allocator::default();
+  let program = program.clone_in(&allocator);
+  let ret = oxc::semantic::SemanticBuilder::new().with_check_syntax_error(true).build(&program);
+  let errors = ret.diagnostics.errors().map(ToString::to_string).collect::<Vec<_>>();
+  assert!(
+    errors.is_empty(),
+    "finalized AST of {} fails semantic analysis: {errors:?}",
+    module.stable_id
+  );
 }

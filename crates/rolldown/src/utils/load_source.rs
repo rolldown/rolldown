@@ -121,8 +121,8 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
 }
 
 /// Emits the file of a `new URL()` target in `importer` as an asset and returns the reference id
-/// of the file. `None` when the target is not a file on disk, such as an external or virtual
-/// module. See internal-docs/plugin-asset-module/implementation.md
+/// of the file. `None` for an external or ignored target.
+/// See internal-docs/plugin-asset-module/implementation.md
 pub async fn emit_new_url_asset<Fs: FileSystem + 'static>(
   plugin_driver: &PluginDriver,
   options: &NormalizedBundlerOptions,
@@ -130,13 +130,10 @@ pub async fn emit_new_url_asset<Fs: FileSystem + 'static>(
   resolved_id: &ResolvedId,
   fs: Fs,
 ) -> anyhow::Result<Option<ArcStr>> {
-  let clean_id = clean_url(resolved_id.id.raw_id());
-  if resolved_id.external.is_external()
-    || !resolved_id.id.is_path()
-    || !fs.exists(Path::new(clean_id))
-  {
+  if resolved_id.external.is_external() || resolved_id.id.is_empty_module() {
     return Ok(None);
   }
+  let clean_id = clean_url(resolved_id.id.raw_id());
   plugin_driver.watch_files.insert(clean_id.into());
   // A change to the file rebuilds the importer, which emits the file again.
   plugin_driver.add_transform_dependency(importer, WatchPath::new(clean_id, &options.cwd));

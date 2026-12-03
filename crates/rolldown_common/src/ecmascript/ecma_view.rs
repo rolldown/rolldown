@@ -81,8 +81,8 @@ pub struct RolldownFileUrlReference {
 #[derive(Debug, Clone)]
 pub struct NewUrlReference {
   pub import_record_idx: ImportRecordIdx,
-  /// The file emitted for the target. `None` when the target is not a file on disk, such as an
-  /// external or virtual module; the URL is then left as written.
+  /// The file emitted for the target. `None` for an external or ignored target, whose URL is left
+  /// as written.
   pub file_ref: Option<ArcStr>,
 }
 

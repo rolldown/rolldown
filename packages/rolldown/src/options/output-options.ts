@@ -1078,6 +1078,13 @@ export type InlineChunksOptions = {
 };
 
 /**
+ * @deprecated Use {@linkcode InlineChunksOptions}.
+ *
+ * @category Code Splitting
+ */
+export type ExperimentalInlineCommonChunksOptions = InlineChunksOptions;
+
+/**
  * Configuration options for advanced code splitting.
  *
  * @category Code Splitting
@@ -1143,6 +1150,10 @@ export type CodeSplittingOptions = {
    * ```
    */
   inlineChunks?: InlineChunksOptions;
+  /**
+   * @deprecated Use [`inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
+   */
+  experimentalInlineCommonChunks?: ExperimentalInlineCommonChunksOptions;
 };
 
 /**

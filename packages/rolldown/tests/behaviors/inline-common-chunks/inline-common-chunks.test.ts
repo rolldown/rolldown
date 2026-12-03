@@ -1,7 +1,7 @@
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
-import type { InlineChunksOptions, Plugin } from 'rolldown';
+import type { CodeSplittingOptions, InlineChunksOptions, InputOptions, Plugin } from 'rolldown';
 import { rolldown } from 'rolldown';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import {
   assertRegistrationOrder,
   buildBoth,
@@ -1408,6 +1408,72 @@ describe('kept as a file', () => {
     const pair = await buildBoth(`kept-${label.replace(/[^a-z0-9]+/gi, '-')}`, options);
     compareRoots(pair);
     expectKeptAsFile(pair, moduleSuffix);
+  });
+});
+
+describe('deprecated inline chunks option', () => {
+  const enabled = { maxSize: Infinity };
+  const ignored =
+    '`output.codeSplitting.experimentalInlineCommonChunks` is ignored because `output.codeSplitting.inlineChunks` is set.';
+  const deprecated =
+    '`output.codeSplitting.experimentalInlineCommonChunks` is deprecated. Use `output.codeSplitting.inlineChunks`.';
+
+  test.each<
+    [string, CodeSplittingOptions, InputOptions['preserveEntrySignatures'], number, string]
+  >([
+    [
+      'a new zero threshold disables inlining',
+      { inlineChunks: { maxSize: 0 }, experimentalInlineCommonChunks: enabled },
+      'exports-only',
+      1,
+      ignored,
+    ],
+    [
+      'a new threshold skips the old callback',
+      {
+        inlineChunks: enabled,
+        experimentalInlineCommonChunks: {
+          ...enabled,
+          exclude() {
+            throw new Error('deprecated exclude ran');
+          },
+        },
+      },
+      false,
+      2,
+      ignored,
+    ],
+    [
+      'a new threshold skips the old regex',
+      { inlineChunks: enabled, experimentalInlineCommonChunks: { ...enabled, exclude: '[' } },
+      false,
+      2,
+      ignored,
+    ],
+    [
+      'an undefined new value falls back to the old threshold',
+      { inlineChunks: undefined, experimentalInlineCommonChunks: enabled },
+      false,
+      2,
+      deprecated,
+    ],
+  ])('%s', async (_name, codeSplitting, preserveEntrySignatures, sharedCopies, warning) => {
+    const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const bundle = await rolldown({
+      input: { a: './a.js', b: './b.js' },
+      plugins: [virtualPlugin(twoEntries)],
+      preserveEntrySignatures,
+    });
+    try {
+      const chunks = getOutputChunk(await bundle.generate({ codeSplitting }));
+      expect(chunks.filter((chunk) => chunk.moduleIds.includes('./shared.js'))).toHaveLength(
+        sharedCopies,
+      );
+      expect(warn.mock.calls).toEqual([[warning]]);
+    } finally {
+      warn.mockRestore();
+      await bundle.close();
+    }
   });
 });
 

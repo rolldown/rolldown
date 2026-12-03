@@ -981,6 +981,7 @@ function createSchemas() {
   const CodeSplittingSchema = v.strictObject({
     ...codeSplittingEntries,
     inlineChunks: v.optional(InlineChunksSchema),
+    experimentalInlineCommonChunks: v.optional(InlineChunksSchema),
   });
   isTypeTrue<IsSchemaSubType<typeof CodeSplittingSchema, CodeSplittingOptions>>();
 

@@ -7,7 +7,6 @@ import type {
   CodeSplittingNameFunction,
   CodeSplittingOptions,
   CodeSplittingTestFunction,
-  InlineChunksOptions,
   OutputOptions,
 } from '../options/output-options';
 import type { PluginContextData } from '../plugin/plugin-context-data';
@@ -70,19 +69,26 @@ export function bindingifyOutputOptions(
     strictExecutionOrder,
   } = outputOptions;
 
+  const codeSplitting = outputOptions.codeSplitting;
+  const hasDeprecatedInlineChunks =
+    codeSplitting != null &&
+    typeof codeSplitting === 'object' &&
+    'experimentalInlineCommonChunks' in codeSplitting;
+
   if (legalComments != null) {
     logger.warn('`legalComments` option is deprecated, please use `comments.legal` instead.');
   }
 
   // Handle codeSplitting and inlineDynamicImports
   const { inlineDynamicImports, advancedChunks } = bindingifyCodeSplitting(
-    outputOptions.codeSplitting,
+    codeSplitting,
     outputOptions.inlineDynamicImports,
     outputOptions.advancedChunks,
     manualChunks,
     pluginContextData,
     onLog,
     timings,
+    hasDeprecatedInlineChunks,
   );
 
   return {
@@ -262,14 +268,13 @@ function bindingifyCodeSplitting(
   pluginContextData: PluginContextData,
   onLog: LogHandler,
   timings: PluginTimingsRecorder | undefined,
+  hasDeprecatedInlineChunks: boolean,
 ): {
   inlineDynamicImports: BindingOutputOptions['inlineDynamicImports'];
   advancedChunks: BindingOutputOptions['manualCodeSplitting'];
 } {
   let inlineDynamicImports: boolean | undefined;
-  let effectiveChunksOption:
-    | (CodeSplittingOptions & { experimentalInlineCommonChunks?: InlineChunksOptions })
-    | undefined;
+  let effectiveChunksOption: CodeSplittingOptions | undefined;
   let migratedManualChunksGroup: CodeSplittingGroup | undefined;
   // Rows name the option the user actually wrote, not the one they were migrated into.
   let chunksOptionName: 'codeSplitting' | 'advancedChunks' | 'manualChunks' = 'codeSplitting';
@@ -379,10 +384,23 @@ function bindingifyCodeSplitting(
   if (effectiveChunksOption != null) {
     const options = effectiveChunksOption;
     const { groups } = options;
-    const inlineChunks =
+    let inlineChunks =
       chunksOptionName === 'advancedChunks'
         ? options.experimentalInlineCommonChunks
         : options.inlineChunks;
+    if (hasDeprecatedInlineChunks) {
+      if (inlineChunks === undefined) {
+        logger.warn(
+          '`output.codeSplitting.experimentalInlineCommonChunks` is deprecated. Use `output.codeSplitting.inlineChunks`.',
+        );
+        inlineChunks = options.experimentalInlineCommonChunks;
+      } else {
+        logger.warn(
+          '`output.codeSplitting.experimentalInlineCommonChunks` is ignored because `output.codeSplitting.inlineChunks` is set.',
+        );
+      }
+    }
+    // Filter the inlining keys before reading the remaining values.
     const restOptions = Object.fromEntries(
       Object.keys(options)
         .filter(

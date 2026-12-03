@@ -10,6 +10,8 @@ import { BuiltinPlugin } from './utils';
  * - Import dependencies between chunks
  * - Reachable modules from each entry point
  *
+ * @deprecated Use `devtools: { mode: 'report' }` for build reports.
+ *
  * @example
  * ```js
  * import { bundleAnalyzerPlugin } from 'rolldown/experimental';

@@ -2209,10 +2209,19 @@ export interface BindingBuiltinPlugin {
 
 export type BindingBuiltinPluginName = 'builtin:bundle-analyzer' | 'builtin:esm-external-require' | 'builtin:inject' | 'builtin:isolated-declaration' | 'builtin:replace' | 'builtin:vite-alias' | 'builtin:vite-build-import-analysis' | 'builtin:vite-dynamic-import-vars' | 'builtin:vite-import-glob' | 'builtin:vite-json' | 'builtin:vite-load-fallback' | 'builtin:vite-manifest' | 'builtin:vite-module-preload-polyfill' | 'builtin:vite-react-refresh-wrapper' | 'builtin:vite-reporter' | 'builtin:vite-resolve' | 'builtin:vite-transform' | 'builtin:vite-web-worker-post' | 'builtin:oxc-runtime'
 
+/** @deprecated Use `devtools: { mode: 'report' }` for build reports. */
 export interface BindingBundleAnalyzerPluginConfig {
-  /** Output filename for the bundle analysis data (default: "analyze-data.json") */
+  /**
+   * Output filename for the bundle analysis data (default: "analyze-data.json")
+   *
+   * @deprecated Devtools report mode manages its own output filenames.
+   */
   fileName?: string
-  /** Output format: "json" (default) or "md" for LLM-friendly markdown */
+  /**
+   * Output format: "json" (default) or "md" for LLM-friendly markdown
+   *
+   * @deprecated Devtools report mode writes both JSON and Markdown.
+   */
   format?: 'json' | 'md'
 }
 

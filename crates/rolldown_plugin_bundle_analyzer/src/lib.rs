@@ -1,8 +1,10 @@
+//! Deprecated bundle analyzer plugin. Use Rolldown's devtools report mode for build reports.
+
 use std::{borrow::Cow, path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use rolldown_common::{EmittedAsset, Output, OutputChunk};
-use rolldown_plugin::{HookNoopReturn, HookUsage, Plugin, PluginContext};
+use rolldown_plugin::{HookNoopReturn, HookUsage, LogWithoutPlugin, Plugin, PluginContext};
 use rolldown_std_utils::relative_path_to_slash;
 use rolldown_utils::rustc_hash::FxHashMapExt;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -12,6 +14,7 @@ mod render_markdown;
 use render_markdown::render_markdown;
 
 /// Plugin configuration
+#[deprecated(note = "Use `devtools: { mode: 'report' }` for build reports.")]
 #[derive(Debug, Default)]
 pub struct BundleAnalyzerPlugin {
   /// Output filename for the bundle analysis data
@@ -93,6 +96,7 @@ pub(crate) struct ModuleData {
   pub(crate) importers: Option<Vec<usize>>,
 }
 
+#[expect(deprecated)]
 impl Plugin for BundleAnalyzerPlugin {
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:bundle-analyzer")
@@ -107,6 +111,12 @@ impl Plugin for BundleAnalyzerPlugin {
     ctx: &PluginContext,
     args: &mut rolldown_plugin::HookGenerateBundleArgs<'_>,
   ) -> HookNoopReturn {
+    ctx.warn(LogWithoutPlugin {
+      message: "`bundleAnalyzerPlugin` is deprecated. Use `devtools: { mode: 'report' }` for build reports."
+        .into(),
+      ..Default::default()
+    });
+
     let analyze_data = self.build_analyze_data(ctx, args.bundle);
     let is_markdown = self.format.as_deref() == Some("md");
 
@@ -128,6 +138,7 @@ impl Plugin for BundleAnalyzerPlugin {
   }
 }
 
+#[expect(deprecated)]
 impl BundleAnalyzerPlugin {
   fn build_analyze_data(&self, ctx: &PluginContext, bundle: &[Output]) -> AnalyzeData {
     let cwd = ctx.cwd();

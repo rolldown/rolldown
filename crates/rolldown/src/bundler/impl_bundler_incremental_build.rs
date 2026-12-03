@@ -40,13 +40,13 @@ impl Bundler {
     bundle_mode: BundleMode,
     with_fn: impl AsyncFnOnce(&mut Bundle) -> BuildResult<T>,
   ) -> BuildResult<T> {
-    let (result, close_hooks_completed) = self
-      .with_cached_bundle(bundle_mode, async |bundle| {
-        Ok((with_fn(bundle).await, bundle.close_hooks_completed))
-      })
-      .await?;
-    let handle = self.last_bundle_handle.as_ref().expect("bundle was created");
-    handle.closed.fetch_or(close_hooks_completed, Ordering::SeqCst);
+    let result = self.with_cached_bundle(bundle_mode, with_fn).await;
+    // Closing the result of a failed watch build keeps its driver.
+    if let Some(handle) = &self.last_bundle_handle
+      && handle.close_hooks_completed()
+    {
+      handle.closed.store(true, Ordering::SeqCst);
+    }
     result
   }
 

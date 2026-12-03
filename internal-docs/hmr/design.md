@@ -380,8 +380,10 @@ scope-hoisted code only at boot.
 
 If a payload brought a catch-up (principle 6), `ensureRunnable` returns
 `caught-up` with the extra changed ids. The Vite client walks again with
-them added and calls `ensureRunnable` once more. A second `caught-up` is
-a full reload. After apply, the client sets `appliedGen` to the
+them added and calls `ensureRunnable` once more. A second `caught-up`
+that adds ids is a full reload. One that adds none is walked again but
+not counted: a pull that left before the push can bring the push's own
+changes again. After apply, the client sets `appliedGen` to the
 `knownGen` it had when `ensureRunnable` returned `ready`. For
 `import.meta.hot.invalidate()`, the caught-up ids are walked without
 `firstInvalidatedBy`: a new edit of the module that invalidated is a
@@ -395,6 +397,12 @@ request failed after the catch-up landed), the runtime calls
 caught-up ids (`catchUpMissedUpdates`). The new module ran against the
 old code of those modules for that short time, as a module that runs
 right before a push does.
+
+Limit: a push that arrives after such a request, for a module that the
+request ran for the first time, walks from that module although it
+already runs the pushed code. The module runs a second time, or the page
+reloads when no boundary accepts it. When the push was lost instead, the
+catch-up does not list the module (see "Catch-up").
 
 Lazy loads and `loadDynamic` are not queued behind the update. A module
 can run while the client waits for a pull or for a `vite:beforeUpdate`
@@ -457,7 +465,9 @@ its stale ids stale at the entry's `gen`. Each id is listed only under
 the newest entry that names it, so its floor is its current stamp. An
 entry with no ids left is left out, and so is an empty `changedIds`. The
 changed ids of entries newer than `appliedGen` go to the caller of
-`ensureRunnable` (principle 5). The runtime keeps each such id with the
+`ensureRunnable` (principle 5), but only of modules that are in the
+module cache when the catch-up runs. Any other module has not run yet,
+and it runs the code of this payload or newer. The runtime keeps each such id with the
 generation of its entry, and drops it once `appliedGen` reaches that
 generation. Example: the update of gen 2 is `ready`, and the client
 waits for a `vite:beforeUpdate` listener. A lazy chunk asked for at
@@ -649,7 +659,10 @@ them for its base path. Its module runner overrides `importPatch` and
 replaces its runtime, and a request of the old runtime can still be on
 the way. So the runner runs each payload against the runtime that asked
 for it (`_importPayload` in `runner.ts`), and the hooks of a replaced
-runtime do not ask for a reload. The Node test client overrides
+runtime do not ask for a reload. A runner without HMR gets no full
+reload. So after a Reload answer or a missing factory, its next
+`import()` replaces the runtime in the same way, and Vite builds the
+output first when it is stale. The Node test client overrides
 `importPatch` too.
 
 The runtime is a plain export (`rolldown/experimental/runtime`), and
@@ -781,6 +794,13 @@ page. One exception: on the first update after the page loaded with a
 build error already on screen, the shared Vite client hook
 (`clearOverlayOrReloadOnFirstUpdate`) reloads directly, because the
 page never fully loaded.
+
+An update clears the error overlay only when it is newer than the
+error. A pull can wait behind the next build, and when that build fails,
+its error reaches the page before the older update is applied. So when
+an error arrives, the Vite client keeps the newest generation it knows
+(`recordError`), and an update at or below it leaves the overlay and the
+first-update reload alone.
 
 The engine emits a full reload on its own only when the graph must be
 rebuilt from scratch: a tsconfig change, an update that failed after

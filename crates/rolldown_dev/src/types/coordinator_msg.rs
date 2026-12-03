@@ -4,7 +4,7 @@ use arcstr::ArcStr;
 use rolldown_fs_watcher::FsEvent;
 use rolldown_utils::dashmap::FxDashSet;
 
-use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender};
+use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender, ModuleChangedSender};
 #[cfg(feature = "testing")]
 use crate::type_aliases::{GetWatchedFilesSender, ScheduleBuildIfStaleSender};
 use crate::types::error_stage::ErrorStage;
@@ -47,6 +47,9 @@ pub enum CoordinatorMsg {
     /// Whether a lost HMR update is pending. Then the coordinator queues a `Rebuild`, and the
     /// task upgrades it to a full build that reloads every client (`BundlingTask::run_inner`).
     rebuild: bool,
+    /// Answered once the coordinator watches `watch_files`. `compile_lazy_entry` waits for it
+    /// before it returns the code, because the page can edit the route as soon as it runs it.
+    reply: ModuleChangedSender,
   },
   Close,
 }

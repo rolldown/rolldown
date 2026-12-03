@@ -212,6 +212,7 @@ pub enum CoordinatorMsg {
     module_id: String,
     watch_files: Arc<FxDashSet<ArcStr>>,     // the lazy compile's watch list; see §15
     rebuild: bool,                           // a lost HMR update is pending, so queue a Rebuild
+    reply: …,                                // answered once the files are watched; see §15
   },
   Close,                                     // shut the coordinator down
 }
@@ -219,17 +220,17 @@ pub enum CoordinatorMsg {
 
 Routing happens in `BundleCoordinator::run` (`bundle_coordinator.rs:98-150`):
 
-| Message                    | Handler                                                       |
-| -------------------------- | ------------------------------------------------------------- |
-| `WatchEvent`               | `handle_watch_event` → `handle_file_changes`                  |
-| `BundleCompleted`          | `handle_bundle_completed`                                     |
-| `ScheduleBuildIfStale`     | `schedule_build_if_stale`, reply with result                  |
-| `GetState`                 | `create_state_snapshot`, reply                                |
-| `EnsureLatestBundleOutput` | `ensure_latest_bundle_output`, reply                          |
-| `TriggerFullBuild`         | `trigger_full_build` (no reply)                               |
-| `GetWatchedFiles`          | reply with the watched paths of the watcher                   |
-| `ModuleChanged`            | watch its files; if `rebuild`, queue a `Rebuild` and schedule |
-| `Close`                    | await running task, then `break` the loop                     |
+| Message                    | Handler                                                              |
+| -------------------------- | -------------------------------------------------------------------- |
+| `WatchEvent`               | `handle_watch_event` → `handle_file_changes`                         |
+| `BundleCompleted`          | `handle_bundle_completed`                                            |
+| `ScheduleBuildIfStale`     | `schedule_build_if_stale`, reply with result                         |
+| `GetState`                 | `create_state_snapshot`, reply                                       |
+| `EnsureLatestBundleOutput` | `ensure_latest_bundle_output`, reply                                 |
+| `TriggerFullBuild`         | `trigger_full_build` (no reply)                                      |
+| `GetWatchedFiles`          | reply with the watched paths of the watcher                          |
+| `ModuleChanged`            | watch its files, reply; if `rebuild`, queue a `Rebuild` and schedule |
+| `Close`                    | await running task, then `break` the loop                            |
 
 The producers:
 
@@ -1325,28 +1326,28 @@ the factories the client already holds (see
 Beyond `ensure_latest_bundle_output`, the public methods on `DevEngine`
 (`dev_engine.rs`):
 
-| Method                                           | Purpose                                                                                        |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `new(config, options)`                           | builds the `Bundler`, normalizes options, creates the watcher and coordinator                  |
-| `run()`                                          | spawns the coordinator task, awaits the initial build via `ensure_latest_bundle_output`        |
-| `trigger_full_build()`                           | sends `TriggerFullBuild` (fire-and-forget, compose with `ensure_latest_bundle_output` to wait) |
-| `wait_for_close()`                               | awaits the coordinator's join handle                                                           |
-| `wait_for_ongoing_bundle()`                      | `GetState`, awaits any running future                                                          |
-| `get_bundle_state()`                             | `GetState` → `BundleState { last_build_errored, has_stale_output }`                            |
-| `register_client(client_id)`                     | hello: new `ClientSession`, empty ship map, boot-evaluated map frozen in (`dev_engine.rs:306`) |
-| `remove_client(client_id)`                       | disconnect: drops the session and its pending payloads (`dev_engine.rs:318`)                   |
-| `notify_payload_delivered(filename)`             | delivery ack: max-merges the pending payload's stamps into `shipped[C]` (`dev_engine.rs:332`)  |
-| `compile_lazy_entry(proxy_module_id, client_id)` | compiles a lazy entry, records it as a pending payload, then sends `ModuleChanged`             |
-| `close()`                                        | sends `Close`, runs `closeBundle`, awaits coordinator shutdown                                 |
-| `is_closed()` / `bundler_options()`              | accessors                                                                                      |
+| Method                                           | Purpose                                                                                                    |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `new(config, options)`                           | builds the `Bundler`, normalizes options, creates the watcher and coordinator                              |
+| `run()`                                          | spawns the coordinator task, awaits the initial build via `ensure_latest_bundle_output`                    |
+| `trigger_full_build()`                           | sends `TriggerFullBuild` (fire-and-forget, compose with `ensure_latest_bundle_output` to wait)             |
+| `wait_for_close()`                               | awaits the coordinator's join handle                                                                       |
+| `wait_for_ongoing_bundle()`                      | `GetState`, awaits any running future                                                                      |
+| `get_bundle_state()`                             | `GetState` → `BundleState { last_build_errored, has_stale_output }`                                        |
+| `register_client(client_id)`                     | hello: new `ClientSession`, empty ship map, boot-evaluated map frozen in (`dev_engine.rs:306`)             |
+| `remove_client(client_id)`                       | disconnect: drops the session and its pending payloads (`dev_engine.rs:318`)                               |
+| `notify_payload_delivered(filename)`             | delivery ack: max-merges the pending payload's stamps into `shipped[C]` (`dev_engine.rs:332`)              |
+| `compile_lazy_entry(proxy_module_id, client_id)` | compiles a lazy entry, sends `ModuleChanged` and waits for its reply, then records it as a pending payload |
+| `close()`                                        | sends `Close`, runs `closeBundle`, awaits coordinator shutdown                                             |
+| `is_closed()` / `bundler_options()`              | accessors                                                                                                  |
 
 `compile_lazy_entry` sends `ModuleChanged` after a compile that returns,
 and after a compile that fails past its `merge` (the graph keeps the
 route, so its files must be watched). `rebuild` is
 `Bundler::has_lost_hmr_update()`.
 
-`ModuleChanged` handling (`bundle_coordinator.rs:150-172`): registers the
-watch files the message carries. When `rebuild` is true, it also queues a
+`ModuleChanged` handling (`bundle_coordinator.rs:150-175`): registers the
+watch files the message carries, then replies. When `rebuild` is true, it also queues a
 `TaskInput::Rebuild` for the proxy id, sets
 `has_stale_bundle_output = true`, and schedules. The task upgrades to the
 full build that reloads every client (§9b). Otherwise only the watch files
@@ -1373,6 +1374,24 @@ loaded again, so no later build adds `lazy.js` back, and edits to it go
 unseen for the rest of the session. So `compile_lazy_entry` sends the
 `Arc` of list A (`Bundler::watch_files()`, read under the same lock), and
 the coordinator registers list A, whichever build is the latest by then.
+
+Why the compile waits for the reply: the page runs the route as soon as
+it gets the code, and the user (or a test) can edit the route right
+after that. An edit made before the coordinator watches the file sends
+no event, so it is never seen:
+
+```
+compile_lazy_entry       page                    coordinator
+sends ModuleChanged
+returns the code   ───►  runs lazy.js
+                         edit of lazy.js (no event: not watched yet)
+                                                 handles ModuleChanged, watches lazy.js
+```
+
+So `compile_lazy_entry` returns only after the reply. The coordinator
+handles messages one by one, and no handler waits long: only
+`update_watch_paths` waits for the bundler lock, after a task has
+finished. The compile does not hold the bundler lock while it waits.
 
 The three client-session methods are the engine's whole view of a
 client. Vite's server calls them from three client messages: the hello

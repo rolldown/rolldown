@@ -1,4 +1,4 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { $, execa } from 'execa';
 import fs from 'node:fs';
 import os from 'node:os';

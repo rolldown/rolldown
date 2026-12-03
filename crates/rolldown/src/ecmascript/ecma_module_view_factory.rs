@@ -52,19 +52,19 @@ pub async fn create_ecma_view(
   let repr_name = module_id.representative_name();
   let repr_name = legitimize_identifier_name(&repr_name);
 
-  let scan_result = ast.program.with_mut(|fields| {
-    let program = &*fields.program;
+  let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+    let program = &dep.program;
     let scanner = AstScanner::new(
       ctx.module_idx,
       scoping,
       facade_symbol_reserve,
       &repr_name,
       ctx.resolved_id.module_def_format,
-      fields.source,
+      &owner.source,
       &module_id,
       &program.comments,
       ctx.options,
-      fields.allocator,
+      &owner.allocator,
       ctx.flat_options,
     );
     scanner.scan(program)

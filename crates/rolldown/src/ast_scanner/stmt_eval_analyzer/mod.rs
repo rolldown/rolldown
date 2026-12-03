@@ -1368,14 +1368,15 @@ mod test {
 
   fn has_side_effect_for_tree_shaking(code: &str) -> bool {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast.program().body.iter().any(|stmt| {
+    program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
         .analyze_stmt(stmt)
         .has_side_effect_for_tree_shaking()
@@ -1384,8 +1385,9 @@ mod test {
 
   fn has_side_effect_for_tree_shaking_with_target(code: &str, target: &str) -> bool {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
@@ -1394,7 +1396,7 @@ mod test {
       oxc::transformer::EngineTargets::from_target(target).expect("valid target");
     let options = Arc::new(options);
     let flags = FlatOptions::from_shared_options(&options);
-    ast.program().body.iter().any(|stmt| {
+    program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
         .analyze_stmt(stmt)
         .has_side_effect_for_tree_shaking()
@@ -1403,15 +1405,15 @@ mod test {
 
   fn get_stmt_eval_flags(code: &str) -> Vec<StmtEvalFlags> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1428,8 +1430,9 @@ mod test {
     constants: &[(&str, ConstantValue)],
   ) -> Vec<StmtEvalFlags> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
     let constant_map: FxHashMap<_, _> = constants
@@ -1445,8 +1448,7 @@ mod test {
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1459,15 +1461,15 @@ mod test {
 
   fn get_stmt_order_sensitivity(code: &str) -> Vec<bool> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1483,14 +1485,14 @@ mod test {
     options: &Arc<NormalizedBundlerOptions>,
   ) -> Vec<(StmtEvalFlags, bool)> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let flags = FlatOptions::from_shared_options(options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1506,14 +1508,14 @@ mod test {
     options: &Arc<NormalizedBundlerOptions>,
   ) -> Vec<(StmtEvalFlags, bool)> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let flags = FlatOptions::from_shared_options(options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {

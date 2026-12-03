@@ -101,6 +101,7 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   - A target that stays in the output still gets its init call from the importer. The finalizer emits the excluded-statement targets (`transitive_init_targets`) in place of the excluded statement. These targets are the wrapped modules that are included and in the chunk of the importer, so the call order is unchanged.
   - One chunk means: code splitting is off, and at most one module has a user-defined or emitted entry point. Do not count `entries` here: before `include_statements`, it also holds each `import()` target.
   - Why one chunk only: the excluded-statement targets do not include a module in another chunk. With more chunks, a target in another chunk would lose its init call, and its init would run later than in native ESM.
+  - A barrel that has a state record and dominates a target stays in the output, because the wrapper of the target references the wrapper of the barrel (`reference_tracked_dominators`). A deferred read must see that the barrel is evaluating while the target evaluates. See [the import defer design](../../import-defer/design.md#cycles).
 
 - **`Require`, `WrapKind::None`** — nothing; a `require` against a flat-ESM importee that wasn't promoted is a no-op at this layer.
 

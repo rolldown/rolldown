@@ -32,6 +32,16 @@ pub struct DeferredCjsNamespace {
   pub stmt_info_idx: StmtInfoIdx,
 }
 
+/// The readiness list shared by importers of a removed wrapper. Requests for the original
+/// module never evaluate this lookup. See internal-docs/import-defer/implementation.md.
+#[derive(Debug, Clone, Copy)]
+pub struct SharedDeferredDeps {
+  pub symbol: SymbolRef,
+  pub stmt: StmtInfoIdx,
+  /// The lookup is the only output of an otherwise excluded module.
+  pub lookup_only: bool,
+}
+
 /// Module metadata about linking
 #[derive(Debug, Default)]
 #[expect(clippy::struct_excessive_bools)]
@@ -138,6 +148,7 @@ pub struct LinkingMetadata {
   /// source order. A tracked wrapper (`__esmState`) exposes its state and these dependencies
   /// for the `__esmDefer` readiness walk. See internal-docs/import-defer/implementation.md.
   pub import_defer_tracked_deps: Option<Vec<ModuleIdx>>,
+  pub shared_deferred_deps: Option<SharedDeferredDeps>,
   /// Only this synchronous wrapper can be active at a read; no graph record is necessary.
   pub deferred_self_check: bool,
   /// The local bindings of `import defer * as ns from './x'` in this module where `./x` is a
@@ -184,6 +195,14 @@ pub struct LinkingMetadata {
 }
 
 impl LinkingMetadata {
+  pub fn has_included_wrapper(&self) -> bool {
+    self.wrapper_stmt_info.is_some_and(|stmt| self.stmt_info_included.has_bit(stmt))
+  }
+
+  pub fn deferred_readiness_ref(&self) -> Option<SymbolRef> {
+    self.shared_deferred_deps.map(|lookup| lookup.symbol).or(self.wrapper_ref)
+  }
+
   pub fn commonjs_wrapper_helper(&self, profiler_names: bool) -> &'static str {
     if self.shared_deferred_cjs_target {
       "__commonJSShared"

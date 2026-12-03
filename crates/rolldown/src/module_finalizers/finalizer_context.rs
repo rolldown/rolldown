@@ -92,10 +92,7 @@ pub(super) enum ModuleWrapperMode {
 
 impl<'me> ScopeHoistingFinalizerContext<'me> {
   pub(super) fn wrapper_mode(&self) -> ModuleWrapperMode {
-    let legacy_wrapper_is_included = self
-      .linking_info
-      .wrapper_stmt_info
-      .is_some_and(|stmt_idx| self.linking_info.stmt_info_included.has_bit(stmt_idx));
+    let legacy_wrapper_is_included = self.linking_info.has_included_wrapper();
 
     if matches!(self.linking_info.wrap_kind(), WrapKind::Cjs) && legacy_wrapper_is_included {
       return ModuleWrapperMode::InteropCjs(
@@ -162,7 +159,18 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         dropped_import_attributes: Vec::new(),
         lowered_external_dynamic_defer_imports: Vec::new(),
       };
-      finalizer.visit_program(oxc_program);
+      // Hashbangs and directives belong to the chunk.
+      oxc_program.hashbang.take();
+      oxc_program.directives.clear();
+      let lookup = finalizer.ctx.linking_info.shared_deferred_deps;
+      if lookup.is_some_and(|lookup| lookup.lookup_only) {
+        oxc_program.body.clear();
+      } else {
+        finalizer.visit_program(oxc_program);
+      }
+      if let Some(lookup) = lookup {
+        oxc_program.body.push(finalizer.shared_deferred_deps_stmt(lookup.symbol));
+      }
 
       let mut diagnostics = {
         let module = finalizer.ctx.module;

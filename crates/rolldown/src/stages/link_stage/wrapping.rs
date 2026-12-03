@@ -13,7 +13,9 @@ use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
-use crate::types::linking_metadata::{DeferredCjsNamespace, LinkingMetadata, LinkingMetadataVec};
+use crate::types::linking_metadata::{
+  DeferredCjsNamespace, LinkingMetadata, LinkingMetadataVec, SharedDeferredDeps,
+};
 
 use super::LinkStage;
 
@@ -658,18 +660,152 @@ impl LinkStage<'_> {
     }
   }
 
-  /// The wrapper of a tracked module lists the init functions of its tracked dependencies, for the
-  /// ready check: `__esmState(() => { ... }, () => [init_y, init_z])`. This pass runs after tree
-  /// shaking, so that a list does not keep a module: a list names only the modules whose wrapper
-  /// stays. When tree shaking removes the tracked module `y`, the list names the modules that the
+  /// Completing a module with a deferred request can hide a still-evaluating dependency
+  /// from a later readiness check. Keep its wrapper along a live readiness path, even
+  /// through a side-effect-free barrel. See internal-docs/import-defer/design.md.
+  pub(super) fn reference_deferred_completions(&mut self) {
+    let candidates = || {
+      self.module_table.modules.iter().filter_map(Module::as_normal).filter(|m| {
+        !m.side_effects.has_side_effects() && self.metas[m.idx].import_defer_tracked_deps.is_some()
+      })
+    };
+    let mut stack: Vec<_> = candidates()
+      .filter(|m| {
+        m.import_records.iter().any(|rec| {
+          rec.kind == ImportKind::Import
+            && rec.is_defer_phase()
+            && rec
+              .resolved_module
+              .is_some_and(|dep| self.metas[dep].import_defer_tracked_deps.is_some())
+        })
+      })
+      .map(|m| m.idx)
+      .collect();
+    if stack.is_empty() {
+      return;
+    }
+    let mut eager_importers = FxHashMap::<_, Vec<_>>::default();
+    for m in candidates() {
+      for rec in &m.import_records {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(dep) = rec.resolved_module
+        {
+          eager_importers.entry(dep).or_default().push(m.idx);
+        }
+      }
+    }
+    let mut effects = IndexBitSet::new(self.metas.len());
+    while let Some(idx) = stack.pop() {
+      if effects.set_bit(idx)
+        && let Some(importers) = eager_importers.get(&idx)
+      {
+        stack.extend(importers);
+      }
+    }
+    for (idx, meta) in self.metas.iter_enumerated() {
+      let Some(deps) = &meta.import_defer_tracked_deps else { continue };
+      let Some(stmt) = meta.wrapper_stmt_info else { continue };
+      let wrappers = deps
+        .iter()
+        .copied()
+        .filter(|&dep| effects.has_bit(dep))
+        .filter_map(|dep| self.metas[dep].wrapper_ref)
+        .map(Into::into);
+      self.stmt_infos[idx][stmt].referenced_symbols.extend(wrappers);
+    }
+  }
+
+  /// Find removed lists with several live requesters and several live dependencies. Stop
+  /// propagation at each live wrapper, where the runtime already shares the rest of the walk.
+  fn shared_deferred_lists(&self) -> Vec<ModuleIdx> {
+    // Sharing n lists of m references saves about (n - 1) * (m - 1) references and adds a
+    // hoisted function. Leave short lists inline. Counts above the threshold need no exact size.
+    const MIN_SAVED_REFS: usize = 8;
+    const LIMIT: usize = MIN_SAVED_REFS + 1;
+
+    let metas = &self.metas;
+    if !metas.iter().any(|meta| {
+      meta.import_defer_tracked_deps.as_ref().is_some_and(|deps| deps.len() > 1)
+        && !meta.has_included_wrapper()
+    }) {
+      return Vec::new();
+    }
+    let mut graph = DiGraphMap::<ModuleIdx, ()>::new();
+    let mut live = Vec::new();
+    for (idx, meta) in metas.iter_enumerated() {
+      let Some(deps) = &meta.import_defer_tracked_deps else { continue };
+      if meta.has_included_wrapper() {
+        live.push(idx);
+      }
+      for &dep in deps {
+        graph.add_edge(idx, dep, ());
+      }
+    }
+    let endpoints = |direction| {
+      let mut ends = FxHashMap::<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>>::default();
+      let mut stack: Vec<_> = live.iter().map(|&idx| (idx, idx)).collect();
+      while let Some((idx, endpoint)) = stack.pop() {
+        for next in graph.neighbors_directed(idx, direction) {
+          if metas[next].has_included_wrapper() {
+            continue;
+          }
+          let set = ends.entry(next).or_default();
+          if set.len() < LIMIT && !set.contains(&endpoint) {
+            set.push(endpoint);
+            stack.push((next, endpoint));
+          }
+        }
+      }
+      ends
+    };
+    let requesters = endpoints(petgraph::Direction::Outgoing);
+    let mut forks: Vec<_> = requesters
+      .into_iter()
+      .filter_map(|(idx, ends)| {
+        (ends.len() > 1 && graph.neighbors(idx).nth(1).is_some()).then_some((idx, ends.len()))
+      })
+      .collect();
+    if forks.is_empty() {
+      return Vec::new();
+    }
+    let dependencies = endpoints(petgraph::Direction::Incoming);
+    forks.retain(|(idx, count)| {
+      dependencies.get(idx).is_some_and(|deps| (count - 1) * (deps.len() - 1) >= MIN_SAVED_REFS)
+    });
+    forks.into_iter().map(|(idx, _)| idx).collect()
+  }
+
+  /// A tracked wrapper lists its dependencies for the readiness check, e.g. `__esmState(() => { ... }, () => [init_y, init_z])`. This pass runs after tree
+  /// shaking. When tree shaking removes the tracked module `y`, the list names the modules that the
   /// list of `y` names in its place, in the same order. In `x -> y -> z`, a read must still see
   /// that `z` is evaluating (spec `ReadyForSyncExecution`). A removed module never evaluates, so
-  /// the walk of a read always enters its dependencies.
+  /// the walk of a read always enters its dependencies. A shared lookup represents that walk
+  /// without restoring an eager initializer or a completion state for the removed module.
   /// See internal-docs/import-defer/design.md ("Cycles").
   pub(super) fn contract_tracked_dependencies(&mut self) {
+    for idx in self.shared_deferred_lists() {
+      let module = self.module_table[idx].as_normal().unwrap();
+      let symbol =
+        self.symbols.create_facade_root_symbol_ref(idx, &format!("deps_{}", module.repr_name));
+      let stmt = self.stmt_infos[idx].add_stmt_info(StmtInfo {
+        declared_symbols: smallvec![TaggedSymbolRef::normal(symbol)],
+        referenced_symbols: vec![self.runtime.resolve_symbol("__esmState").into()],
+        ..Default::default()
+      });
+      let meta = &mut self.metas[idx];
+      let mut included = IndexBitSet::new(self.stmt_infos[idx].len());
+      included.extend(meta.stmt_info_included.index_of_one());
+      included.set_bit(stmt);
+      meta.stmt_info_included = included;
+      meta.shared_deferred_deps =
+        Some(SharedDeferredDeps { symbol, stmt, lookup_only: !meta.is_included });
+      meta.is_included = true;
+      self.used_symbol_refs_builder.insert(symbol);
+    }
     let metas = &self.metas;
-    let has_wrapper = |idx: ModuleIdx| {
-      metas[idx].wrapper_stmt_info.is_some_and(|stmt| metas[idx].stmt_info_included.has_bit(stmt))
+    let has_record = |idx: ModuleIdx| {
+      metas[idx].shared_deferred_deps.is_some() || metas[idx].has_included_wrapper()
     };
     let mut seen = IndexBitSet::new(metas.len());
     let mut touched = Vec::new();
@@ -677,7 +813,7 @@ impl LinkStage<'_> {
     let mut lists = Vec::new();
     for (idx, meta) in metas.iter_enumerated() {
       let Some(deps) = &meta.import_defer_tracked_deps else { continue };
-      if !has_wrapper(idx) {
+      if !has_record(idx) {
         continue;
       }
       let mut list = Vec::with_capacity(deps.len());
@@ -693,7 +829,7 @@ impl LinkStage<'_> {
           continue;
         }
         touched.push(dep);
-        if has_wrapper(dep) {
+        if has_record(dep) {
           list.push(dep);
         } else if let Some(dep_deps) = &metas[dep].import_defer_tracked_deps {
           stack.push(dep_deps.iter());
@@ -705,8 +841,15 @@ impl LinkStage<'_> {
       lists.push((idx, list));
     }
     for (idx, list) in lists {
-      let Some(stmt_idx) = self.metas[idx].wrapper_stmt_info else { continue };
-      let wrappers = list.iter().filter_map(|&dep| self.metas[dep].wrapper_ref).map(Into::into);
+      let Some(stmt_idx) = self.metas[idx]
+        .shared_deferred_deps
+        .map(|lookup| lookup.stmt)
+        .or(self.metas[idx].wrapper_stmt_info)
+      else {
+        continue;
+      };
+      let wrappers =
+        list.iter().filter_map(|&dep| self.metas[dep].deferred_readiness_ref()).map(Into::into);
       self.stmt_infos[idx][stmt_idx].referenced_symbols.extend(wrappers);
       self.metas[idx].import_defer_tracked_deps = Some(list);
     }

@@ -389,13 +389,6 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    // Drop the hashbang since we already store them in ast_scan phase and
-    // we don't want oxc to generate hashbang statement and directives in module level since we already handle
-    // them in chunk level
-    program.hashbang.take();
-    program.directives.clear();
-    // init namespace_alias_symbol_id
-
     let last_import_stmt_idx = self.remove_unused_top_level_stmt(program);
 
     // Runs after `remove_unused_top_level_stmt` so statement-position init calls already sit in
@@ -1146,14 +1139,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `__esmEnd` and `__esmFail`.
   fn esm_wrapper_state(&self, dependency_count: usize) -> Option<EsmWrapperState<'ast>> {
     let deps = self.ctx.linking_info.import_defer_tracked_deps.as_ref()?;
-    let elements = deps.iter().filter_map(|&dep| {
-      let wrapper_ref = self.ctx.linking_infos[dep].wrapper_ref?;
-      Some(self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into())
-    });
-    let array =
-      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
     Some(EsmWrapperState {
-      deps: Expression::new_arrow_returning(array, self),
+      deps: self.deferred_deps_callback(deps),
       dependency_count,
       own_tla: self.ctx.module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
       end_and_fail: self.ctx.linking_info.is_tla_or_contains_tla_dependency.then(|| {
@@ -1163,6 +1150,41 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         )
       }),
     })
+  }
+
+  /// The readiness walk asks this hoisted function for its record. Eager initialization uses
+  /// only real module wrappers, so the record always leads to its dependencies, even in a cycle.
+  pub(super) fn shared_deferred_deps_stmt(&self, symbol: SymbolRef) -> Statement<'ast> {
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements: allocator::Vec::new_in(self),
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: EsmWrapperBodyKind::Sync,
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback(
+            self.ctx.linking_info.import_defer_tracked_deps.as_ref().unwrap(),
+          ),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: None,
+        }),
+      },
+      self,
+    )
+  }
+
+  fn deferred_deps_callback(&self, deps: &[rolldown_common::ModuleIdx]) -> Expression<'ast> {
+    let elements = deps.iter().filter_map(|&dep| {
+      let wrapper_ref = self.ctx.linking_infos[dep].deferred_readiness_ref()?;
+      Some(self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into())
+    });
+    let array =
+      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
+    Expression::new_arrow_returning(array, self)
   }
 
   /// The deferred access of `expr`, if any. For `'foo' in ns` with a CommonJS module, it also

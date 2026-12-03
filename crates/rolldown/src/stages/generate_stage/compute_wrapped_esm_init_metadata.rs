@@ -104,7 +104,7 @@ impl GenerateStage<'_> {
     let results = metas
       .par_iter_enumerated()
       .filter_map(|(module_idx, meta)| {
-        if !meta.is_included {
+        if !meta.is_included || meta.shared_deferred_deps.is_some_and(|lookup| lookup.lookup_only) {
           return None;
         }
         let init_target = order_state.esm_init_target(module_idx, meta)?;
@@ -551,7 +551,11 @@ fn collect_legacy_esm_init_targets(
       continue;
     }
 
-    if importee_linking_info.is_included && module_to_chunk[importee.idx] == Some(chunk_idx) {
+    // A removed barrel can own a shared readiness lookup. Eager imports still forward
+    // through it to the surviving initializers.
+    if importee_linking_info.has_included_wrapper()
+      && module_to_chunk[importee.idx] == Some(chunk_idx)
+    {
       targets.push(WrappedEsmInitTarget::Module(importee.idx));
     } else {
       for rec in importee.import_records.iter().rev() {

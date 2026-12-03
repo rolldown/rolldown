@@ -88,7 +88,7 @@ impl GenerateStage<'_> {
           // Concatenation would put the body inside the root's hoisted function.
           && !meta.needs_lexical_esm_wrapper
           && matches!(meta.wrap_kind(), WrapKind::Esm)
-          && meta.wrapper_ref.is_some()
+          && meta.has_included_wrapper()
           && !meta.is_tla_or_contains_tla_dependency
           && !meta.dynamic_defer_target
           && !chunk_graph.deferred_modules_run_at_load.contains(&idx)

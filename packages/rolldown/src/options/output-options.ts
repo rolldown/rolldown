@@ -1126,10 +1126,13 @@ export type CodeSplittingOptions = {
    * This duplicates code and adds runtime overhead.
    *
    * Set `maxSize` above `0` to enable it. Requires {@linkcode OutputOptions.format | output.format: 'es'}
-   * and an explicit {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures: false}.
+   * and an explicit {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures} of
+   * `false` to allow removing unused entry exports or `'exports-only'` to preserve them.
    * Requires {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder},
    * which is enabled automatically when omitted.
    * Incompatible with {@linkcode OutputOptions.preserveModules | output.preserveModules}.
+   *
+   * With `'exports-only'`, a shared chunk stays a file when it declares a binding that an entry exports.
    *
    * Plugins must support modules appearing in multiple output chunks. See the
    * [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)

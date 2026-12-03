@@ -1171,8 +1171,8 @@ test.for([
     expect(main).toContain(`, ${JSON.stringify(proxyId)}`);
     expect(main).not.toMatch(/import\(\s*["'][^"']*route/);
 
-    await engine.registerClient('build-after-fetch-second-client');
-    const again = await engine.compileEntry(proxyId, 'build-after-fetch-second-client');
+    // A new tab loads this output, in which the route has no chunk, and asks for the route.
+    const again = await compileChunk(engine, proxyId, await lazyQuery(readBuild(dir)));
     expect(again.code).toContain('route-value');
   },
 );
@@ -1260,8 +1260,11 @@ test.for([
     await engine.run();
     await engine.ensureCurrentBuildFinish();
     expect(builds.at(-1)!.join('\n')).toContain('route-value');
-    await engine.registerClient('keep-route-client');
-    await engine.compileEntry(`${path.join(dir, 'route.js')}?rolldown-lazy=1`, 'keep-route-client');
+    await compileChunk(
+      engine,
+      `${path.join(dir, 'route.js')}?rolldown-lazy=1`,
+      await lazyQuery(readBuild(dir)),
+    );
 
     // An edit of `main.js` starts a build. The watcher can miss an event, so each poll edits
     // the file again.

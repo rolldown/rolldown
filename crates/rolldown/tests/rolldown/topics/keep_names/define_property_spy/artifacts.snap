@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// dep.js
+function Capture() {
+	return "outside";
+}
+// main.js
+function read(Capture$1 = /* @__PURE__ */ __name(() => {}, "Capture")) {
+	return [Capture(), Capture$1.name];
+}
+export { read };
+
+```
+
+# Variant: [minify: true]
+
+## Assets
+
+### main.js
+
+```js
+var e=Object.defineProperty;function __name(t,n){return(e||Object.defineProperty)(t,`name`,{value:n,configurable:!0})}function Capture(){return`outside`}function read(e=/* @__PURE__ */ __name(()=>{},`Capture`)){return[Capture(),e.name]}export{read};
+```

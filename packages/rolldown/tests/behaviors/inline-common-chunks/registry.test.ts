@@ -21,7 +21,7 @@ interface Registry {
 }
 
 function loadRegistry(): Registry {
-  const body = runtimeSource.replace(/^export var /gm, 'var ');
+  const body = runtimeSource.replace(/^export (var|function) /gm, '$1 ');
   return vm.runInNewContext(
     `${body}\n({ __share, __share_require, __share_export })`,
     {},

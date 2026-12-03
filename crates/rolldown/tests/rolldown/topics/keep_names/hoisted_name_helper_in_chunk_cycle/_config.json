@@ -1,0 +1,28 @@
+{
+  "config": {
+    "keepNames": true,
+    "format": "esm",
+    "platform": "node",
+    "preserveEntrySignatures": "allow-extension",
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "early",
+          "test": "early\\.mjs$",
+          "includeDependenciesRecursively": false
+        }
+      ]
+    }
+  },
+  "configVariants": [
+    {
+      "minify": true
+    },
+    {
+      "strictExecutionOrder": true
+    },
+    {
+      "topLevelVar": true
+    }
+  ]
+}

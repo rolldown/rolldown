@@ -1,0 +1,12 @@
+{
+  "config": {
+    "keepNames": true,
+    "format": "esm",
+    "platform": "node"
+  },
+  "configVariants": [
+    {
+      "minify": true
+    }
+  ]
+}

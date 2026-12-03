@@ -1,6 +1,9 @@
 export var __create = Object.create;
 export var __defProp = Object.defineProperty;
-export var __name = (target, value) => __defProp(target, 'name', { value, configurable: true });
+// See internal-docs/runtime-helpers/implementation.md.
+export function __name(target, value) {
+  return (__defProp || Object.defineProperty)(target, 'name', { value, configurable: true });
+}
 export var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;

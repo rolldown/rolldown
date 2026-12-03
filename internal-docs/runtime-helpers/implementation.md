@@ -1,5 +1,14 @@
 # Runtime Helpers
 
+## `__name`: hoisted function declaration for ESM cycles
+
+`__name` is declared as an `export function` in `crates/rolldown/src/runtime/runtime-base.js` and invokes `(__defProp || Object.defineProperty)`:
+
+- In an ESM import cycle (between bundled chunks or with an external module), another module can call a hoisted exported function before the chunk holding `__name` — or a standalone `rolldown-runtime` chunk — has evaluated its top-level statements.
+- A `var __name = ...` binding is still `undefined` during module linking, which throws `TypeError: __name is not a function` when the hoisted function evaluates a renamed parameter default, local function/class initializer, or inner declaration under `keepNames: true`. A top-level `function __name` declaration is instantiated during ESM linking before any module body runs.
+- Because `var __defProp = Object.defineProperty` is also `undefined` until top-level evaluation runs, `(__defProp || Object.defineProperty)` falls back to `Object.defineProperty` during early cycle calls while still using the load-time captured `__defProp` intrinsic once initialized — so spying on or patching `Object.defineProperty` after importing the bundle does not observe synthetic `"name"` writes from `__name`.
+- `ScopeHoistingFinalizer::process_fn` exempts the runtime module's `__name` symbol itself from `keepNames` wrapping (in case user code also declares `__name` and renames the helper), while still allowing plugin-added declarations in `\0rolldown/runtime.js` to keep their names. `ToplevelItemName` in `tasks/generator/src/utils/mod.rs` collects top-level `FunctionDeclaration`s so `RuntimeHelper::Name` keeps its generated bit.
+
 ## `__commonJS` and `__commonJSMin`: release `cb` after initialization
 
 After the first call in either helper, `mod` is set and `cb` is never accessed again. Without an explicit `cb = null`, the factory is permanently retained in the closure — a memory leak in long-lived processes (e.g. SSR servers loading bundles via `vm.createContext`).

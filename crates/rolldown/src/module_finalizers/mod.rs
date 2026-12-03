@@ -3835,7 +3835,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     symbol_binding_id: Option<KeepNameId>,
     name_binding_id: Option<KeepNameId>,
   ) -> Option<(usize, CompactStr, CompactStr)> {
-    if !self.ctx.options.keep_names {
+    if !self.ctx.options.keep_names
+      || (self.ctx.runtime.id() == self.ctx.idx
+        && matches!(symbol_binding_id, Some(KeepNameId::SymbolId(id)) if id == self.ctx.runtime.resolve_symbol("__name").symbol))
+    {
       return None;
     }
     let (original_name, _) = self.get_keep_name_info(name_binding_id?)?;

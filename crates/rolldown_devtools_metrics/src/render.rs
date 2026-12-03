@@ -860,10 +860,11 @@ by hand; confirm the effect after the change via `baselineDelta` on
 4. Trying N configs? Judge each attempt by `baselineDelta`, not the chain `delta`;
    `history.jsonl` accumulates one line per build for the whole series.
 
-## Fixing hooks that did no work
+## Skipping hook calls that return nothing
 
 A no-op call returned nothing, or a transform returned the code unchanged. Each no-op call of
-a JavaScript plugin still crosses from Rust to JavaScript. A hook filter lets Rolldown skip the
+a JavaScript plugin still crosses from Rust to JavaScript. Returning nothing does not mean the
+call had no effect: a hook can emit a file or record state and still return nothing. A hook filter lets Rolldown skip the
 call without that crossing. Expect a small gain: each skipped call saves only microseconds, so
 it shows mainly when a hook wastes tens of thousands of calls. A build that is slow because
 plugins do real work gains little from filters.
@@ -876,7 +877,10 @@ plugins do real work gains little from filters.
 2. Find the plugin by the `plugin` name: in the build config, or in a dependency (search
    `node_modules` for the name).
 3. Read the hook and find the condition under which it returns early, such as
-   `if (!id.endsWith('.svg')) return null`. That condition is the filter. `resolveId` and
+   `if (!id.endsWith('.svg')) return null`. That condition is the filter. If the hook does
+   work before it returns nothing (for example calls `this.emitFile` or updates a cache, as
+   Vite's `vite:css-post` does in `renderChunk`), a filter would skip that work: leave the hook
+   alone. `resolveId` and
    `load` filter on `id`; `transform` on `id`, `moduleType` and `code`; `renderChunk` on
    `code`. In `resolveId`, use a RegExp: `id` there is the raw import specifier, so a glob
    rarely matches. Elsewhere a string `id` is a glob, and a RegExp is tested against the full
@@ -887,7 +891,12 @@ plugins do real work gains little from filters.
      `load: { filter: { id: /\.svg$/ }, handler(id) { ... } }`.
    - A dependency: check whether a newer version declares filters. Otherwise wrap it:
      `withFilter(plugin(), { load: { id: /\.svg$/ } })`, imported from `rolldown/filter`
-     (Vite re-exports it from `vite`).
+     (Vite re-exports it from `vite`). `withFilter` replaces a filter the plugin declares, and
+     a plugin that sets its own filter at build start (such as `@vitejs/plugin-vue` in its
+     `options` hook) overrides it without a warning. Prefer the plugin's own `include` /
+     `exclude` options when it has them, and confirm the row changed in step 5.
+   - A plugin that the framework creates itself, such as Vite's `vite:css` or `vite:asset`,
+     cannot be wrapped from your config.
 5. Verify, as in "Running a config experiment": pin the build before the change as the
    baseline, then rebuild.
    - `baselineDelta` → `plugins.hook_noop_call_count` falls by about the hook's `noopCalls`,

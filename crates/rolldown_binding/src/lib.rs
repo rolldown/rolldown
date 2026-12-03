@@ -126,6 +126,7 @@ fn init() {
       .max_blocking_threads(max_blocking_threads)
       .worker_threads(runtime::worker_threads())
       .thread_name("rolldown-worker")
+      .on_thread_stop(crate::memory_reclaim::collect_exiting_thread)
       .enable_all()
       .build()
       .expect("Failed to create tokio runtime");

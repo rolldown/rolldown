@@ -142,6 +142,10 @@ impl ClassicBundler {
             return Err(anyhow::anyhow!("closeBundle hook panicked: {message}"));
           }
         }
+        // No later build uses this resolver. Clear its cache off the JS thread, which otherwise
+        // frees it when V8 finalizes the plugin contexts, for the CLI at exit.
+        let resolver = Arc::clone(&handle.plugin_driver().resolver);
+        rolldown::spawn_deferred_job(move || resolver.clear_cache());
         rolldown::notify_memory_released();
       }
       if let Some(rx) = devtools_flush_rx {

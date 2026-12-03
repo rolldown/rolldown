@@ -32,6 +32,7 @@ mod imp {
     fn mi_theap_get_default() -> *mut c_void;
     fn mi_theap_quiescent_abandon(theap: *mut c_void);
     fn mi_arenas_purge();
+    fn mi_collect(force: bool);
     fn mi_version() -> c_int;
     #[cfg(any(windows, target_os = "linux"))]
     fn mi_option_set_default(option: c_int, value: std::ffi::c_long);
@@ -235,6 +236,12 @@ mod imp {
     unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
   }
 
+  /// Runs on a Tokio thread right before it exits.
+  pub fn collect_exiting_thread() {
+    // SAFETY: called on the owner thread, outside any other mimalloc call.
+    unsafe { mi_collect(false) };
+  }
+
   struct Round {
     id: u64,
     pending: Mutex<usize>,
@@ -299,7 +306,7 @@ mod imp {
   not(feature = "default_global_allocator"),
   not(target_env = "ohos")
 ))]
-pub use imp::{configure, init, notify, register_js_thread};
+pub use imp::{collect_exiting_thread, configure, init, notify, register_js_thread};
 
 #[cfg(not(all(
   not(target_family = "wasm"),
@@ -328,3 +335,9 @@ pub fn configure() -> bool {
   any(feature = "default_global_allocator", target_env = "ohos")
 ))]
 pub fn init(_tokio: napi::tokio::runtime::Handle) {}
+
+#[cfg(all(
+  not(target_family = "wasm"),
+  any(feature = "default_global_allocator", target_env = "ohos")
+))]
+pub fn collect_exiting_thread() {}

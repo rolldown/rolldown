@@ -39,6 +39,19 @@ patch a prototype, and the runtime prints regexp flags in a fixed order. With `m
 nothing else removes such a branch, so a wrong decision here changes behavior. The pass uses the
 same rule as `try_extract_const_literal` (`contains_object_literal`).
 
+A condition that contains a call or an `instanceof` that oxc folds is not decided either
+(`contains_builtin_fold`). oxc folds such a node with the built-in behavior of `Math`, `Number`,
+`String`, the global functions, the string methods and the global constructors, but a program can
+replace each of them. A call that oxc cannot fold does not stop the decision, so `FLAG && check()`
+is still decided. Three other steps make the same assumption about builtins:
+
+- The per-module DCE in `pre_process_ecma_ast` folds a condition that reads no import, for
+  example `if (Math.abs(0))`, also with `minify: false`.
+- The chunk DCE of the default `minify` folds such a condition after the finalizer inlines the
+  constants.
+- `try_extract_const_literal` keeps the result of a builtin call as a constant, so
+  `export const X = Math.abs(-5)` is 5 in each importer, and a condition on `X` is decided.
+
 Statements containing import records are skipped: import lowering adds synthetic symbol and
 runtime-helper dependencies, and these cannot be removed by merely revisiting identifier
 references. Namespace helper references in dead branches are pruned by their semantic reference
@@ -124,3 +137,5 @@ Limits:
 - `crates/rolldown/tests/rolldown/optimization/inline_const/dead_function_branch_safety`
 - `crates/rolldown/tests/rolldown/optimization/inline_const/dead_function_object_coercion` (only
   `minify: false`: the oxc minifier makes the same `toString` assumption)
+- `crates/rolldown/tests/rolldown/optimization/inline_const/dead_function_replaced_builtin` (only
+  `minify: false`: the chunk DCE folds the same builtin calls)

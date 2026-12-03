@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// replace-builtins.js
+Math.abs = () => 1;
+globalThis.isNaN = () => true;
+globalThis.parseInt = () => void 0;
+String.prototype.toUpperCase = () => "";
+
+// env.js
+const VALUE = "value";
+
+// main.js
+function effect() {
+	globalThis.effects = (globalThis.effects ?? 0) + 1;
+}
+if (Math.abs(0)) globalThis.ifStatement = VALUE;
+globalThis.conditional = isNaN(1) ? VALUE : "alternate";
+Math.abs(void effect()) && (globalThis.logical = "value");
+globalThis.coalesce = parseInt(1) ?? "value";
+function stringMethod() {
+	return "value".toUpperCase() ? "consequent" : VALUE;
+}
+
+export { stringMethod };
+```

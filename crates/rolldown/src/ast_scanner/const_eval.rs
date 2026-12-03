@@ -1,7 +1,7 @@
 use oxc::{
   allocator::{Allocator, GetAllocator},
   ast::{
-    ast::{Expression, TemplateLiteral},
+    ast::{BinaryOperator, Expression, TemplateLiteral},
     builder::GetAstBuilder,
   },
   ast_visit::{VisitJs, walk_js},
@@ -130,6 +130,37 @@ pub fn contains_object_literal(expr: &Expression) -> bool {
   finder.0
 }
 
+/// Returns whether `expr` contains a call or an `instanceof` that oxc folds.
+///
+/// oxc folds such a node with the built-in behavior of `Math`, `Number`, `String`, the global
+/// functions, the string methods and the global constructors. A program can replace each of them.
+pub fn contains_builtin_fold<'me>(ctx: &ConstEvalCtx<'me, '_>, expr: &Expression<'me>) -> bool {
+  struct Finder<'c, 'me, 'ast> {
+    ctx: &'c ConstEvalCtx<'me, 'ast>,
+    found: bool,
+  }
+  impl<'me> VisitJs<'me> for Finder<'_, 'me, '_> {
+    fn visit_expression(&mut self, it: &Expression<'me>) {
+      if self.found {
+        return;
+      }
+      self.found = match it {
+        Expression::CallExpression(_) => it.evaluate_value(self.ctx).is_some(),
+        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Instanceof => {
+          it.evaluate_value(self.ctx).is_some()
+        }
+        _ => false,
+      };
+      if !self.found {
+        walk_js::walk_expression(self, it);
+      }
+    }
+  }
+  let mut finder = Finder { ctx, found: false };
+  finder.visit_expression(expr);
+  finder.found
+}
+
 /// Returns whether direct `eval` in the module can assign `symbol_id`.
 ///
 /// Direct `eval` can assign a `let`, a `var`, or an `exports` property without a write reference,
@@ -207,6 +238,67 @@ mod tests {
 
   fn string(text: &str) -> ConstantValue {
     ConstantValue::String(text.to_string())
+  }
+
+  /// Returns `contains_builtin_fold` for the last statement of `code`, an expression statement.
+  /// Earlier root bindings that evaluate are in the constant map, as in `extract`.
+  fn folds_builtin(code: &str) -> bool {
+    let allocator = Allocator::default();
+    let program = Parser::new(&allocator, code, SourceType::default()).parse().program;
+    let ast_scopes = AstScopes::new(SemanticBuilder::new().build(&program).semantic.into_scoping());
+    let mut constant_map = FxHashMap::default();
+    let (last, declarations) = program.body.split_last().expect("code has a statement");
+    for stmt in declarations {
+      let Statement::VariableDeclaration(decl) = stmt else { continue };
+      for declarator in &decl.declarations {
+        let BindingPattern::BindingIdentifier(id) = &declarator.id else { continue };
+        let value = {
+          let ctx = ConstEvalCtx {
+            ast: oxc::ast::builder::AstBuilder::new(&allocator),
+            scope: ast_scopes.scoping(),
+            constant_map: &constant_map,
+            overrode_get_constant_value_from_reference_id: None,
+          };
+          declarator.init.as_ref().and_then(|init| try_extract_const_literal(&ctx, init))
+        };
+        if let Some(value) = value {
+          constant_map.insert(id.symbol_id(), ConstExportMeta::new(value, false));
+        }
+      }
+    }
+    let Statement::ExpressionStatement(last) = last else {
+      panic!("the last statement of {code:?} is not an expression")
+    };
+    let ctx = ConstEvalCtx {
+      ast: oxc::ast::builder::AstBuilder::new(&allocator),
+      scope: ast_scopes.scoping(),
+      constant_map: &constant_map,
+      overrode_get_constant_value_from_reference_id: None,
+    };
+    contains_builtin_fold(&ctx, &last.expression)
+  }
+
+  #[test]
+  fn test_builtin_fold_is_found_in_a_condition() {
+    assert!(folds_builtin("Math.abs(0);"));
+    assert!(folds_builtin("isNaN(1);"));
+    assert!(folds_builtin("parseInt('1') ?? x;"));
+    assert!(folds_builtin("const VALUE = 'value'; VALUE.toUpperCase();"));
+    assert!(folds_builtin("1 instanceof Number;"));
+    assert!(folds_builtin("x && Math.abs(0);"));
+  }
+
+  #[test]
+  fn test_condition_without_a_builtin_fold() {
+    // A call that oxc cannot fold does not stop the decision of the other operand.
+    assert!(!folds_builtin("const FLAG = false; FLAG && check();"));
+    assert!(!folds_builtin("Math.abs(x);"));
+    assert!(!folds_builtin("const Math = { abs: () => 1 }; Math.abs(0);"));
+    assert!(!folds_builtin("x instanceof Foo;"));
+    // The program cannot replace these.
+    assert!(!folds_builtin("const VALUE = 'value'; VALUE.length;"));
+    assert!(!folds_builtin("typeof x === 'string';"));
+    assert!(!folds_builtin("x === undefined || x !== NaN || x < Infinity;"));
   }
 
   #[test]

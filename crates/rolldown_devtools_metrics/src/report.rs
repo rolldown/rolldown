@@ -91,7 +91,7 @@ pub(crate) struct Report {
   pub plugins: Vec<PluginSection>,
   pub transform_hotspots: Vec<TransformHotspot>,
   /// Hooks with no-op calls: JavaScript plugin hooks first, then Rust plugin hooks, each group
-  /// with the most no-op calls first — see [`NoopHookRow`] and [`is_rust_plugin`].
+  /// with the most no-op calls first — see [`NoopHookRow`].
   pub noop_hooks: Vec<NoopHookRow>,
   /// Change vs the immediately previous build (`.state.json`).
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -279,14 +279,6 @@ pub(crate) struct HookRow {
   pub noop_calls: usize,
 }
 
-/// Rust plugins skip the Rust→JavaScript crossing, so their no-op calls cost little. Rolldown
-/// names them `builtin:*` (builtin plugins) or `rolldown:*` (such as `rolldown:vite-resolve`,
-/// which Vite uses). The devtools events carry only the plugin name, so the prefix decides; every
-/// other plugin is ranked as a JavaScript plugin.
-pub(crate) fn is_rust_plugin(name: &str) -> bool {
-  name.starts_with("builtin:") || name.starts_with("rolldown:")
-}
-
 /// A JavaScript plugin hook at or above this no-op share counts as "mostly no-op" in
 /// `plugins.js_noop_hook_count`: a hook filter that skips its no-op calls removes at least nine
 /// in ten of its calls. The timing view marks the same share "most".
@@ -298,6 +290,10 @@ pub(crate) const NOOP_MOST_RATIO: f64 = 0.9;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NoopHookRow {
   pub plugin: String,
+  /// Whether the plugin runs in JavaScript (`SessionMeta`'s `is_js`). Rust plugins skip the
+  /// Rust→JavaScript crossing, so their no-op calls cost little. A plugin without the flag
+  /// counts as JavaScript.
+  pub is_js: bool,
   pub hook: String,
   pub calls: usize,
   pub noop_calls: usize,
@@ -529,12 +525,8 @@ impl MetricsAggregator {
       self.hook_calls.values().filter(|s| s.count > 0 && s.noop_calls == s.count).count();
     let js_noop_hooks = self
       .hook_calls
-      .iter()
-      .filter(|((plugin, _), s)| {
-        !is_rust_plugin(plugin)
-          && s.count > 0
-          && s.noop_calls as f64 >= NOOP_MOST_RATIO * s.count as f64
-      })
+      .values()
+      .filter(|s| s.is_js && s.count > 0 && s.noop_calls as f64 >= NOOP_MOST_RATIO * s.count as f64)
       .count();
     let initial_load_max = entries.iter().map(|e| e.initial_load_bytes).max().unwrap_or(0);
     let as_u64 = |v: usize| Int(v as u64);
@@ -723,6 +715,7 @@ impl MetricsAggregator {
       .filter(|(_, stat)| stat.noop_calls > 0)
       .map(|((plugin, hook), stat)| NoopHookRow {
         plugin: plugin.clone(),
+        is_js: stat.is_js,
         hook: (*hook).to_string(),
         calls: stat.count,
         noop_calls: stat.noop_calls,
@@ -730,8 +723,8 @@ impl MetricsAggregator {
       })
       .collect();
     rows.sort_by(|a, b| {
-      is_rust_plugin(&a.plugin)
-        .cmp(&is_rust_plugin(&b.plugin))
+      b.is_js
+        .cmp(&a.is_js)
         .then_with(|| b.noop_calls.cmp(&a.noop_calls))
         .then_with(|| b.calls.cmp(&a.calls))
         .then_with(|| a.plugin.cmp(&b.plugin))

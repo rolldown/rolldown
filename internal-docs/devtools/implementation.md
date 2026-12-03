@@ -78,10 +78,12 @@ builtin hooks filled the top-N list and pushed a 99.8% no-op JavaScript `resolve
 path off it. For the same reason the `entry.md` headline reads
 `plugins.js_noop_hook_count` (JavaScript hooks with at least 9 in 10 no-op calls, the timing
 view's "most"), while `plugins.noop_hook_count` (every call a no-op, builtin included) stays
-for existing readers. `is_rust_plugin` in `report.rs` tells the two groups apart by name: `builtin:*` and
-`rolldown:*` (`rolldown:vite-resolve`, which Vite uses) are Rust plugins. The devtools
-events carry only the plugin name; a field that records whether a plugin is JavaScript would
-make this exact.
+for existing readers. The two groups come from `SessionMeta`'s per-plugin `is_js`, looked up
+by the `plugin_id` on each hook start event, never from the name: a JavaScript plugin may be
+called `rolldown:my-loader`. A plugin without the flag counts as JavaScript, since ranking a
+Rust hook too high costs a look while hiding a JavaScript hook loses the finding. Two plugins
+with one name share a row, which is JavaScript if either is. `noopHooks` rows carry the flag
+as `isJs`.
 
 In `module-graph.json`, `entryModuleIndices`, import targets, and `idom` refer to
 positions in the `modules` array. `entryModules` and each module's `id` are display

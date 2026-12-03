@@ -124,7 +124,7 @@ These are the first rows of the hook table:
 `my-css-plugin` returned the code unchanged in all of its 10012 calls, so this is the hook to check. Three details are important:
 
 - The time of 307.99 s is much larger than the build time of 843.6 ms. The column is the sum of all calls. Each call also includes the time that it waits for the JavaScript thread. Do not read this column as build time.
-- `builtin:*` hooks run in Rust, so their no-op calls cost little. The summary line counts only JavaScript plugin hooks, and the "Hooks that returned nothing" table in `timing.md` lists JavaScript plugin hooks first, with the most no-op calls first, and Rust plugin hooks after them.
+- Builtin hooks run in Rust, so their no-op calls cost little. The summary line counts only JavaScript plugin hooks, and the "Hooks that returned nothing" table in `timing.md` lists JavaScript plugin hooks first, with the most no-op calls first, and Rust plugin hooks after them.
 - A call that returns nothing can still do work: it can emit a file, or record data that a later hook uses. Before you add a filter, read the hook. Here the hook returns at once for any id that does not end in `.css`, so a filter on that condition skips only calls that do nothing.
 
 ### Check the result in `delta.md`
@@ -209,7 +209,7 @@ Start with `entry.md`. It summarizes the build and tells you which file to open 
 - A direct package is a package that a module under `cwd` and outside `node_modules` imports. All other packages are transitive. Rolldown uses the import graph for this, not the dependency fields of `package.json`.
 - Most lists keep the top 20 items. `module-graph.json` has every module, and `chunk-graph.json` has every chunk.
 - Plugin timings include `resolveId`, `load`, `transform` and `renderChunk`. Each timing is the sum of calls that run at the same time, so it can be much larger than the build time. The `Transform hotspots` table in `timing.md` does not include the TypeScript and JSX transformation in Rolldown core.
-- A no-op call is a hook call that returned nothing: `resolveId`, `load` or `renderChunk` returned nothing, or `transform` returned nothing or the same code. Such a call can still have side effects. For example, Vite's `vite:css-post` plugin emits the CSS file of each chunk from `renderChunk` and returns nothing. For a JavaScript plugin, each no-op call still crosses from Rust to JavaScript. A [hook filter](/apis/plugin-api/hook-filters) skips the call, and the report does not include it. Plugins written in Rust skip that crossing, so their no-op calls cost little. The report treats plugins named `builtin:*` (builtin plugins) or `rolldown:*` (such as `rolldown:vite-resolve`, which Vite uses) as Rust plugins.
+- A no-op call is a hook call that returned nothing: `resolveId`, `load` or `renderChunk` returned nothing, or `transform` returned nothing or the same code. Such a call can still have side effects. For example, Vite's `vite:css-post` plugin emits the CSS file of each chunk from `renderChunk` and returns nothing. For a JavaScript plugin, each no-op call still crosses from Rust to JavaScript. A [hook filter](/apis/plugin-api/hook-filters) skips the call, and the report does not include it. Plugins written in Rust skip that crossing, so their no-op calls cost little. Rolldown records for each plugin whether it runs in JavaScript, so the report tells the two apart by how the plugin is implemented, not by its name.
 
 ### Retained size
 
@@ -296,18 +296,18 @@ $ jq -e '.metrics["output.total_bytes"] < 2000000' metrics.json
 true
 
 # Show the JavaScript plugin hooks with the most no-op calls
-$ jq -r '.noopHooks[] | select(.plugin | test("^(builtin|rolldown):") | not) | "\(.plugin) \(.hook) \(.noopCalls)/\(.calls)"' metrics.json
+$ jq -r '.noopHooks[] | select(.isJs) | "\(.plugin) \(.hook) \(.noopCalls)/\(.calls)"' metrics.json
 my-css-plugin transform 10012/10012
 ```
 
 The other JSON data has these fields:
 
-| Data                                                | Fields                                                                                                                                          |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delta.metrics` and `baselineDelta.metrics`, per id | `prev`, `curr`, `delta`, `pct`                                                                                                                  |
-| `modules` in `module-graph.json`                    | `id`, `bytes`, `retainedBytes`, `retainedModuleCount`, `idom`, `staticReachable`, `dynamicOnly`, `imports` (each is `[targetIndex, isDynamic]`) |
-| `chunks` in `chunk-graph.json`                      | `fileName`, `name`, `bytes`, `isEntry`, `facadeModuleId`, `imports`, `dynamicImports`                                                           |
-| `noopHooks` in `metrics.json`                       | `plugin`, `hook`, `calls`, `noopCalls`, `ratio`. JavaScript plugin hooks come first, with the most `noopCalls` first, then Rust plugin hooks    |
+| Data                                                | Fields                                                                                                                                               |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delta.metrics` and `baselineDelta.metrics`, per id | `prev`, `curr`, `delta`, `pct`                                                                                                                       |
+| `modules` in `module-graph.json`                    | `id`, `bytes`, `retainedBytes`, `retainedModuleCount`, `idom`, `staticReachable`, `dynamicOnly`, `imports` (each is `[targetIndex, isDynamic]`)      |
+| `chunks` in `chunk-graph.json`                      | `fileName`, `name`, `bytes`, `isEntry`, `facadeModuleId`, `imports`, `dynamicImports`                                                                |
+| `noopHooks` in `metrics.json`                       | `plugin`, `isJs`, `hook`, `calls`, `noopCalls`, `ratio`. JavaScript plugin hooks come first, with the most `noopCalls` first, then Rust plugin hooks |
 
 ## Limitations
 

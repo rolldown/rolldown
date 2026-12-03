@@ -127,10 +127,14 @@ pub(crate) struct HookStat {
   /// "check this hook for a hook filter" signal; the call may still have side effects
   /// (span-level equivalent: PR #10154's `result_kind`).
   pub(crate) noop_calls: usize,
+  /// Whether the plugin runs in JavaScript, from `SessionMeta`'s `is_js` for the call's
+  /// `plugin_id`. Unused for per-module transform stats.
+  pub(crate) is_js: bool,
 }
 
 struct PendingCall {
   plugin: String,
+  is_js: bool,
   hook: &'static str,
   /// Emit-time instant of the `*CallStart` event.
   start: Instant,
@@ -151,6 +155,8 @@ pub struct MetricsAggregator {
   format: Option<String>,
   input_count: usize,
   plugin_count: usize,
+  /// `plugin_id` -> whether the plugin runs in JavaScript, from `SessionMeta`.
+  plugin_is_js: FxHashMap<u32, bool>,
   /// 1-based index of the current build within the session (watch mode reuses a session).
   build_index: usize,
 
@@ -270,7 +276,9 @@ impl MetricsAggregator {
       self.plugin_count,
       self.build_index,
     );
+    let plugin_is_js = std::mem::take(&mut self.plugin_is_js);
     *self = Self::new(config);
+    self.plugin_is_js = plugin_is_js;
     self.cwd = cwd;
     self.platform = platform;
     self.format = format;
@@ -287,6 +295,8 @@ impl MetricsAggregator {
       self.format = Some(meta.format);
       self.input_count = meta.inputs.len();
       self.plugin_count = meta.plugins.len();
+      self.plugin_is_js =
+        meta.plugins.iter().filter_map(|plugin| Some((plugin.plugin_id?, plugin.is_js?))).collect();
     }
   }
 
@@ -458,10 +468,20 @@ impl MetricsAggregator {
     // Only transform needs the input fingerprint (its End always carries `Some(content)`, so
     // "no-op" means "output == input" rather than "returned nothing").
     let content_fingerprint = if hook == "transform" { content_fingerprint(value) } else { None };
+    // A plugin that `SessionMeta` does not mark (no `is_js` for its `plugin_id`) counts as
+    // JavaScript: ranking a Rust hook too high costs a look, hiding a JavaScript hook costs the
+    // finding. Plugin names are free-form, so they never decide.
+    let is_js = value
+      .get("plugin_id")
+      .and_then(serde_json::Value::as_u64)
+      .and_then(|id| u32::try_from(id).ok())
+      .and_then(|id| self.plugin_is_js.get(&id).copied())
+      .unwrap_or(true);
     self.pending.insert(
       call_id,
       PendingCall {
         plugin,
+        is_js,
         hook,
         start: at,
         module_id: str_field(value, "module_id"),
@@ -494,6 +514,8 @@ impl MetricsAggregator {
     stat.count += 1;
     stat.micros += micros;
     stat.noop_calls += usize::from(is_noop);
+    // Two plugins can share a name; if either runs in JavaScript, the row does.
+    stat.is_js |= call.is_js;
     if call.hook == "transform"
       && let Some(module_id) = call.module_id
     {
@@ -529,13 +551,21 @@ struct MSessionMeta {
   #[serde(default)]
   inputs: Vec<serde_json::Value>,
   #[serde(default)]
-  plugins: Vec<serde_json::Value>,
+  plugins: Vec<MPluginItem>,
   #[serde(default)]
   cwd: String,
   #[serde(default)]
   platform: String,
   #[serde(default)]
   format: String,
+}
+
+#[derive(Deserialize)]
+struct MPluginItem {
+  #[serde(default)]
+  plugin_id: Option<u32>,
+  #[serde(default)]
+  is_js: Option<bool>,
 }
 
 #[derive(Deserialize)]

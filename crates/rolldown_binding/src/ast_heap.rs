@@ -9,17 +9,32 @@
 //!
 //! This needs mimalloc v3: a v3 heap can allocate and free from any thread.
 //! (A v2 heap belongs to the thread that created it.)
+//!
+//! A thread which allocates from the heap gets its own thread-local part of
+//! the heap (a "theap"). `memory_reclaim` gives up the pages of these theaps
+//! when rolldown is idle, as it does for the default theaps.
 
 use std::{
   alloc::{GlobalAlloc, Layout},
+  cell::Cell,
   ffi::c_void,
   sync::OnceLock,
 };
 
-use libmimalloc_sys2::{mi_free, mi_heap_malloc_aligned, mi_heap_new, mi_heap_t};
+use libmimalloc_sys2::{
+  mi_free, mi_heap_collect, mi_heap_malloc_aligned, mi_heap_new, mi_heap_t, mi_heap_theap,
+  mi_theap_quiescent_abandon,
+};
 
 /// A mimalloc heap which is never deleted.
 struct AstHeap(*mut mi_heap_t);
+
+thread_local! {
+  /// Whether the calling thread has a theap of the AST heap. mimalloc creates
+  /// the theap on the thread's first allocation from the heap. A free does not
+  /// create one.
+  static HAS_THEAP: Cell<bool> = const { Cell::new(false) };
+}
 
 // SAFETY: A mimalloc v3 heap can be used to allocate from any thread, and the
 // memory can be freed from any thread ("Heaps: first-class. Can allocate from
@@ -36,8 +51,9 @@ unsafe impl GlobalAlloc for AstHeap {
   unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
     // SAFETY: `self.0` is a live heap that was returned by `mi_heap_new`.
     let ptr = unsafe { mi_heap_malloc_aligned(self.0, layout.size(), layout.align()) }.cast::<u8>();
-    #[cfg(feature = "tracking_allocator")]
     if !ptr.is_null() {
+      HAS_THEAP.set(true);
+      #[cfg(feature = "tracking_allocator")]
       rolldown_tracking_allocator::record_alloc(layout.size());
     }
     ptr
@@ -55,6 +71,42 @@ unsafe impl GlobalAlloc for AstHeap {
 }
 
 static AST_HEAP: OnceLock<AstHeap> = OnceLock::new();
+
+/// Get the AST heap if the calling thread has a theap of it.
+///
+/// `mi_heap_theap` and `mi_heap_collect` create a theap on a thread that has
+/// none, and most threads that `memory_reclaim` reaches never allocate from
+/// the AST heap.
+fn heap_of_current_thread() -> Option<*mut mi_heap_t> {
+  if !HAS_THEAP.get() {
+    return None;
+  }
+  AST_HEAP.get().map(|ast_heap| ast_heap.0)
+}
+
+/// Give up the pages of the calling thread's theap of the AST heap, so that
+/// `mi_arenas_purge` can return the free ones to the OS.
+///
+/// Call this outside any other mimalloc call.
+pub fn abandon_current_thread_pages() {
+  let Some(heap) = heap_of_current_thread() else {
+    return;
+  };
+  // SAFETY: `heap` is the AST heap, which is never deleted. The calling thread
+  // has a theap of it, so `mi_heap_theap` returns that theap, and
+  // `mi_theap_quiescent_abandon` runs on its owner thread.
+  unsafe { mi_theap_quiescent_abandon(mi_heap_theap(heap)) };
+}
+
+/// Collect the calling thread's theap of the AST heap, as `mi_collect` does
+/// for the default theap.
+pub fn collect_current_thread() {
+  let Some(heap) = heap_of_current_thread() else {
+    return;
+  };
+  // SAFETY: `heap` is the AST heap, which is never deleted.
+  unsafe { mi_heap_collect(heap, false) };
+}
 
 /// Create the AST heap, and register it as the chunk allocator for the arenas
 /// of module ASTs.

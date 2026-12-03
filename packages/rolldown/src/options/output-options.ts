@@ -789,7 +789,7 @@ export interface OutputOptions {
    * > [!WARNING]
    * > Enabling this option increases bundle size because wrapped modules need runtime init helpers.
    *
-   * {@linkcode CodeSplittingOptions.experimentalInlineCommonChunks | experimentalInlineCommonChunks}
+   * [`inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks)
    * with a `maxSize` above `0` turns this option on when it is omitted.
    *
    * @default false
@@ -1037,16 +1037,14 @@ export type CodeSplittingGroup = {
 export type AdvancedChunksGroup = CodeSplittingGroup;
 
 /**
- * Options for [`output.codeSplitting.experimentalInlineCommonChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#experimentalinlinecommonchunks).
+ * Options for [`output.codeSplitting.inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
  *
  * See the [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
  * for how inlining works, its tradeoffs, and compatibility with plugins.
  *
- * @experimental This feature is experimental. Its behavior and option shape may change in any release.
- *
  * @category Code Splitting
  */
-export type ExperimentalInlineCommonChunksOptions = {
+export type InlineChunksOptions = {
   /**
    * Inline eligible automatic common chunks whose size is strictly smaller than this value.
    * Size is the sum of their modules' sizes in bytes, before rendering, minification and
@@ -1136,17 +1134,15 @@ export type CodeSplittingOptions = {
    *   output: {
    *     format: 'es',
    *     codeSplitting: {
-   *       experimentalInlineCommonChunks: {
+   *       inlineChunks: {
    *         maxSize: 10 * 1024, // Example threshold in bytes.
    *       },
    *     },
    *   },
    * });
    * ```
-   *
-   * @experimental This feature is experimental. Its behavior and option shape may change in any release.
    */
-  experimentalInlineCommonChunks?: ExperimentalInlineCommonChunksOptions;
+  inlineChunks?: InlineChunksOptions;
 };
 
 /**

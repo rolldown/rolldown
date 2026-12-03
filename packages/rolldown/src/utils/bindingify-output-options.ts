@@ -5,7 +5,9 @@ import { LOG_LEVEL_WARN } from '../log/logging';
 import type {
   CodeSplittingGroup,
   CodeSplittingNameFunction,
+  CodeSplittingOptions,
   CodeSplittingTestFunction,
+  InlineChunksOptions,
   OutputOptions,
 } from '../options/output-options';
 import type { PluginContextData } from '../plugin/plugin-context-data';
@@ -265,7 +267,9 @@ function bindingifyCodeSplitting(
   advancedChunks: BindingOutputOptions['manualCodeSplitting'];
 } {
   let inlineDynamicImports: boolean | undefined;
-  let effectiveChunksOption: Exclude<OutputOptions['codeSplitting'], boolean> | undefined;
+  let effectiveChunksOption:
+    | (CodeSplittingOptions & { experimentalInlineCommonChunks?: InlineChunksOptions })
+    | undefined;
   let migratedManualChunksGroup: CodeSplittingGroup | undefined;
   // Rows name the option the user actually wrote, not the one they were migrated into.
   let chunksOptionName: 'codeSplitting' | 'advancedChunks' | 'manualChunks' = 'codeSplitting';
@@ -373,31 +377,44 @@ function bindingifyCodeSplitting(
   // Transform effectiveChunksOption to binding format
   let advancedChunksResult: BindingOutputOptions['manualCodeSplitting'];
   if (effectiveChunksOption != null) {
-    const { groups, experimentalInlineCommonChunks, ...restOptions } = effectiveChunksOption;
+    const options = effectiveChunksOption;
+    const { groups } = options;
+    const inlineChunks =
+      chunksOptionName === 'advancedChunks'
+        ? options.experimentalInlineCommonChunks
+        : options.inlineChunks;
+    const restOptions = Object.fromEntries(
+      Object.keys(options)
+        .filter(
+          (key) =>
+            key !== 'groups' && key !== 'inlineChunks' && key !== 'experimentalInlineCommonChunks',
+        )
+        .map((key) => [key, options[key as keyof typeof options]]),
+    );
     let chunkingContext: ChunkingContextImpl | undefined;
     const getChunkingContext = (bindingContext: BindingChunkingContext) =>
       (chunkingContext ??= new ChunkingContextImpl(bindingContext, pluginContextData));
     advancedChunksResult = {
       ...restOptions,
       experimentalInlineCommonChunks:
-        experimentalInlineCommonChunks == null
+        inlineChunks == null
           ? undefined
           : {
-              maxSize: experimentalInlineCommonChunks.maxSize,
-              maxDuplicatedSize: experimentalInlineCommonChunks.maxDuplicatedSize,
+              maxSize: inlineChunks.maxSize,
+              maxDuplicatedSize: inlineChunks.maxDuplicatedSize,
               exclude:
-                experimentalInlineCommonChunks.exclude == null
+                inlineChunks.exclude == null
                   ? undefined
-                  : arraify(experimentalInlineCommonChunks.exclude).map((matcher) =>
+                  : arraify(inlineChunks.exclude).map((matcher) =>
                       typeof matcher === 'function'
                         ? batchTest(
                             measureHookCost(
                               timings,
                               OUTPUT_OPTIONS_OWNER,
-                              'codeSplitting.experimentalInlineCommonChunks.exclude',
+                              'codeSplitting.inlineChunks.exclude',
                               matcher,
                             ),
-                            'output.codeSplitting.experimentalInlineCommonChunks.exclude',
+                            'output.codeSplitting.inlineChunks.exclude',
                           )
                         : matcher,
                     ),

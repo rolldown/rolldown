@@ -1,5 +1,5 @@
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
-import type { ExperimentalInlineCommonChunksOptions, Plugin } from 'rolldown';
+import type { InlineChunksOptions, Plugin } from 'rolldown';
 import { rolldown } from 'rolldown';
 import { describe, expect, test } from 'vitest';
 import {
@@ -72,7 +72,7 @@ async function differential(name: string, options: CaseOptions) {
   return pair;
 }
 
-describe('experimentalInlineCommonChunks', () => {
+describe('inlineChunks', () => {
   test('two entries share one record, loaded in either order and interleaved', async () => {
     const pair = await differential('two-entries', {
       input: { a: './a.js', b: './b.js', 'a-then-b': './a-then-b.js', 'b-then-a': './b-then-a.js' },
@@ -963,7 +963,7 @@ describe('experimentalInlineCommonChunks', () => {
         getOutputChunk(generated).map((chunk) => [chunk.fileName, chunk.code]),
       );
     };
-    const zero = await generate({ experimentalInlineCommonChunks: { maxSize: 0 } });
+    const zero = await generate({ inlineChunks: { maxSize: 0 } });
     const absent = await generate(undefined);
     expect(Object.keys(zero).length).toBeGreaterThan(2);
     expect(zero).toEqual(absent);
@@ -1115,7 +1115,7 @@ describe('experimentalInlineCommonChunks', () => {
 
   test('`exclude` accepts a string, a RegExp, a function and an array of them', async () => {
     const base: CaseOptions = { input: { a: './a.js', b: './b.js' }, modules: twoEntries };
-    const matchers: Array<[string, ExperimentalInlineCommonChunksOptions['exclude']]> = [
+    const matchers: Array<[string, InlineChunksOptions['exclude']]> = [
       ['string', 'shared\\.js$'],
       ['regexp', /shared\.js$/],
       ['function', (id: string) => id.endsWith('shared.js')],
@@ -1425,7 +1425,7 @@ describe('preconditions', () => {
       const generated = await bundle.generate({
         format: 'esm',
         strictExecutionOrder: true,
-        codeSplitting: { experimentalInlineCommonChunks: inline },
+        codeSplitting: { inlineChunks: inline },
         ...output,
       });
       return getOutputChunk(generated);
@@ -1449,27 +1449,30 @@ describe('preconditions', () => {
       {},
       /preserveEntrySignatures/,
     ],
+    [
+      'preserveEntrySignatures exports-only',
+      { preserveEntrySignatures: 'exports-only' },
+      {},
+      /preserveEntrySignatures/,
+    ],
     ['preserveModules', {}, { preserveModules: true }, /preserveModules/],
     ['onDemandWrapping', { experimental: { onDemandWrapping: true } }, {}, /onDemandWrapping/],
   ])('%s is a configuration error', async (_label, input, output, message) => {
-    await expect(attempt(input, output)).rejects.toThrow(/experimentalInlineCommonChunks/);
+    await expect(attempt(input, output)).rejects.toThrow(/inlineChunks/);
     await expect(attempt(input, output)).rejects.toThrow(message);
   });
 
   test.each([-1, 1.5, Number.NaN, Number.NEGATIVE_INFINITY, 2 ** 53])(
     'maxSize %p is a configuration error',
     async (maxSize) => {
-      await expect(
-        attempt({}, { codeSplitting: { experimentalInlineCommonChunks: { maxSize } } }),
-      ).rejects.toThrow(/maxSize/);
+      await expect(attempt({}, { codeSplitting: { inlineChunks: { maxSize } } })).rejects.toThrow(
+        /output\.codeSplitting\.inlineChunks\.maxSize/,
+      );
     },
   );
 
   test('Infinity removes the size limit', async () => {
-    const chunks = await attempt(
-      {},
-      { codeSplitting: { experimentalInlineCommonChunks: { maxSize: Infinity } } },
-    );
+    const chunks = await attempt({}, { codeSplitting: { inlineChunks: { maxSize: Infinity } } });
     expect(chunks).toHaveLength(3);
     expect(chunks.filter((chunk) => chunk.moduleIds.includes('./shared.js'))).toHaveLength(2);
   });
@@ -1480,10 +1483,7 @@ describe('preconditions', () => {
   });
 
   test('`maxSize: 0` skips the preconditions', async () => {
-    await attempt(
-      {},
-      { format: 'cjs', codeSplitting: { experimentalInlineCommonChunks: { maxSize: 0 } } },
-    );
+    await attempt({}, { format: 'cjs', codeSplitting: { inlineChunks: { maxSize: 0 } } });
   });
 });
 

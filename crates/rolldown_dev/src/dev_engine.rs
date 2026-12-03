@@ -732,7 +732,6 @@ mod tests {
     std::fs::write(dir.join("main.js"), "import('./lazy.js');\n").unwrap();
     std::fs::write(dir.join("lazy.js"), "export { dep } from './dep.js';\n").unwrap();
     std::fs::write(dir.join("dep.js"), "export const dep = 1;\n").unwrap();
-    let lazy = dir.join("lazy.js").to_string_lossy().into_owned();
     let calls = Arc::new(Mutex::new(vec![]));
 
     let session = async || {
@@ -762,11 +761,11 @@ mod tests {
       .unwrap();
       engine.run().await.unwrap();
       engine.ensure_latest_bundle_output().await.unwrap();
-      visit(&engine, &format!("{lazy}?rolldown-lazy=1")).await.unwrap();
+      visit(&engine, "lazy.js").await.unwrap();
       let after_first_compile = calls.lock().unwrap().len();
       // A browser reload asks for the same entry again. Its modules are in memory now, so the
       // compile reuses them and runs no hook, without reading the cache.
-      visit(&engine, &format!("{lazy}?rolldown-lazy=1")).await.unwrap();
+      visit(&engine, "lazy.js").await.unwrap();
       assert_eq!(calls.lock().unwrap().len(), after_first_compile);
       engine.close().await.unwrap();
       let mut calls = std::mem::take(&mut *calls.lock().unwrap());
@@ -2922,22 +2921,21 @@ mod tests {
     );
 
     engine.run().await.unwrap();
-    let proxy = lazy_proxy_id(&dir);
 
     // First visit: on_log promotes UNRESOLVED_IMPORT to an error.
-    let first = visit(&engine, &proxy).await;
+    let first = visit(&engine, "lazy.js").await;
     let first_err = format!("{:?}", first.expect_err("promoted warning must fail lazy compile"));
     assert!(first_err.contains("promoted lazy unresolved import"), "{first_err}");
 
     // Repeat visit while still promoting: must not silently serve the merged route.
-    let second = visit(&engine, &proxy).await;
+    let second = visit(&engine, "lazy.js").await;
     let second_err = format!("{:?}", second.expect_err("repeat visit must re-check warnings"));
     assert!(second_err.contains("promoted lazy unresolved import"), "{second_err}");
 
     // Once on_log stops throwing, lazy compile succeeds and emits both warnings.
     logs.lock().unwrap().clear();
     promote.store(false, Ordering::Relaxed);
-    visit(&engine, &proxy).await.unwrap();
+    visit(&engine, "lazy.js").await.unwrap();
 
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -3218,9 +3216,8 @@ mod tests {
     .unwrap();
 
     engine.run().await.unwrap();
-    let proxy = lazy_proxy_id(&dir);
 
-    let first = visit(&engine, &proxy).await;
+    let first = visit(&engine, "lazy.js").await;
     let first_err = format!("{:?}", first.expect_err("promoted warning must fail lazy compile"));
     assert!(first_err.contains("promoted lazy filename conflict"), "{first_err}");
 
@@ -3235,7 +3232,7 @@ mod tests {
     );
 
     // Repeat visit serves the already-merged route without re-scanning; assets were already delivered.
-    visit(&engine, &proxy).await.unwrap();
+    visit(&engine, "lazy.js").await.unwrap();
 
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

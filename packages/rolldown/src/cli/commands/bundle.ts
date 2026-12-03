@@ -70,7 +70,7 @@ export async function bundleWithCliOptions(cliOptions: NormalizedCliOptions): Pr
     if (outputs.length > 1) {
       logger.log(`\n${styleText(['cyan', 'bold'], `|→ ${file.fileName}:`)}\n`);
     }
-    // avoid consola since it doesn't print it as raw string
+    // Print the code as is, since the logger colors text in backticks.
     // eslint-disable-next-line no-console
     console.log(file.type === 'asset' ? file.source : file.code);
   }

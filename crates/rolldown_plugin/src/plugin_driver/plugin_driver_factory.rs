@@ -46,6 +46,7 @@ impl PluginDriverFactory {
     let meta = Arc::new(PluginContextMeta::default());
     let tx = Arc::new(std::sync::Mutex::new(None));
     let log_hook_tasks = crate::plugin_driver::SharedLogHookTasks::default();
+    let js_self_times = Arc::new(crate::JsSelfTimes::default());
     let mut plugin_usage_vec = IndexVec::new();
 
     let bundle_span = initial_bundle_span.clone();
@@ -91,6 +92,7 @@ impl PluginDriverFactory {
           bundle_span: bundle_span.clone(),
           manual_resolve_span: manual_resolve_span.clone(),
           log_hook_tasks: Arc::clone(&log_hook_tasks),
+          js_self_times: Arc::clone(&js_self_times),
           cache_recorder: None,
           module_meta: Arc::clone(&module_meta),
           module_meta_build,
@@ -115,6 +117,7 @@ impl PluginDriverFactory {
         // presence is what says a report is coming and the clocks are worth keeping.
         build_timings: Arc::new(BuildTimings::new(options.plugin_timings.is_some())),
         log_hook_tasks,
+        js_self_times,
         module_meta,
         module_meta_build,
       }

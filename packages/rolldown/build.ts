@@ -338,7 +338,8 @@ function removeBuiltModules(): Plugin {
           id === 'node:fs/promises' ||
           id === 'node:fs' ||
           id === 'node:events' ||
-          id === 'node:util'
+          id === 'node:util' ||
+          id === 'node:v8'
         ) {
           // conditional import
           return { id, external: true, moduleSideEffects: false };

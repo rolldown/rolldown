@@ -22,6 +22,7 @@ pub mod hook_transform_args;
 pub mod hook_transform_ast_args;
 pub mod hook_transform_output;
 pub mod hook_write_bundle_args;
+pub mod js_self_times;
 pub mod module_cache_recorder;
 pub mod module_meta_store;
 pub mod plugin_context_resolve_options;

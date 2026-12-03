@@ -63,6 +63,11 @@ fn round1(v: f64) -> f64 {
   (v * 10.0).round() / 10.0
 }
 
+/// `HookStat::js_self_micros` in ms, or `None` when no call reported JS thread time.
+fn js_self_ms(stat: &crate::HookStat) -> Option<f64> {
+  (stat.js_calls > 0).then(|| ms_value(stat.js_self_micros))
+}
+
 fn ms_value(micros: u64) -> f64 {
   round3(micros as f64 / 1000.0)
 }
@@ -90,6 +95,10 @@ pub(crate) struct Report {
   pub packages: PackagesSection,
   pub plugins: Vec<PluginSection>,
   pub transform_hotspots: Vec<TransformHotspot>,
+  /// JS plugin hooks by time on the JS thread, the most first — see [`JsSelfHookRow`].
+  pub js_self_hooks: Vec<JsSelfHookRow>,
+  /// Modules by the JS thread time of their `transform` calls, the most first.
+  pub js_self_transform_hotspots: Vec<TransformHotspot>,
   /// Hooks with no-op calls, the highest no-op share first — see [`NoopHookRow`].
   pub noop_hooks: Vec<NoopHookRow>,
   /// Change vs the immediately previous build (`.state.json`).
@@ -262,6 +271,9 @@ pub(crate) struct PluginSection {
   pub name: String,
   pub calls: usize,
   pub ms: f64,
+  /// Time on the JS thread, summed across hooks — see [`HookRow::js_self_ms`].
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub js_self_ms: Option<f64>,
   /// Calls that did no work, summed across hooks — see [`HookRow::noop_calls`].
   pub noop_calls: usize,
   pub hooks: BTreeMap<String, HookRow>,
@@ -271,7 +283,13 @@ pub(crate) struct PluginSection {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HookRow {
   pub calls: usize,
+  /// From each call's start event to its end event, summed across calls. For a JS plugin it
+  /// includes the time the call waited for the JS thread while other calls ran on it.
   pub ms: f64,
+  /// Time the calls of a JS plugin's hook ran on the JS thread: the handler and the promise
+  /// continuations it scheduled, until its result settled. Absent for native plugins.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub js_self_ms: Option<f64>,
   /// Calls that did no work: `resolveId`/`load`/`renderChunk` returned nothing, `transform`
   /// returned nothing or the code unchanged. High no-op share on a hot hook ⇒ the plugin
   /// should declare a hook filter.
@@ -295,6 +313,22 @@ pub(crate) struct NoopHookRow {
 pub(crate) struct TransformHotspot {
   pub module: String,
   pub calls: usize,
+  pub ms: f64,
+  /// JS thread time of the module's `transform` calls by JS plugins — see
+  /// [`HookRow::js_self_ms`]. Absent when no JS plugin transformed it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub js_self_ms: Option<f64>,
+}
+
+/// One `(plugin, hook)` of a JS plugin with its time on the JS thread.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct JsSelfHookRow {
+  pub plugin: String,
+  pub hook: String,
+  pub calls: usize,
+  pub js_self_ms: f64,
+  /// Start-to-end time of the same calls, see [`HookRow::ms`].
   pub ms: f64,
 }
 
@@ -474,6 +508,8 @@ impl MetricsAggregator {
       packages: self.packages_section(),
       plugins: self.plugins_section(),
       transform_hotspots: self.transform_hotspots_section(),
+      js_self_hooks: self.js_self_hooks_section(),
+      js_self_transform_hotspots: self.js_self_transform_hotspots_section(),
       noop_hooks: self.noop_hooks_section(),
       delta,
       baseline_delta,
@@ -511,6 +547,7 @@ impl MetricsAggregator {
     let hook_calls: usize = self.hook_calls.values().map(|s| s.count).sum();
     let hook_micros: u64 = self.hook_calls.values().map(|s| s.micros).sum();
     let hook_noops: usize = self.hook_calls.values().map(|s| s.noop_calls).sum();
+    let js_self_micros: u64 = self.hook_calls.values().map(|s| s.js_self_micros).sum();
     let noop_hooks =
       self.hook_calls.values().filter(|s| s.count > 0 && s.noop_calls == s.count).count();
     let initial_load_max = entries.iter().map(|e| e.initial_load_bytes).max().unwrap_or(0);
@@ -542,6 +579,7 @@ impl MetricsAggregator {
     put("plugins.hook_noop_call_count", as_u64(hook_noops));
     put("plugins.noop_hook_count", as_u64(noop_hooks));
     put("plugins.hook_time_ms", Float(ms_value(hook_micros)));
+    put("plugins.js_self_time_ms", Float(ms_value(js_self_micros)));
     metrics
   }
 
@@ -666,20 +704,31 @@ impl MetricsAggregator {
         name: plugin.clone(),
         calls: 0,
         ms: 0.0,
+        js_self_ms: None,
         noop_calls: 0,
         hooks: BTreeMap::new(),
       });
       entry.calls += stat.count;
       entry.ms += stat.micros as f64 / 1000.0;
+      let js_self_ms = js_self_ms(stat);
+      if let Some(ms) = js_self_ms {
+        *entry.js_self_ms.get_or_insert(0.0) += ms;
+      }
       entry.noop_calls += stat.noop_calls;
       entry.hooks.insert(
         (*hook).to_string(),
-        HookRow { calls: stat.count, ms: ms_value(stat.micros), noop_calls: stat.noop_calls },
+        HookRow {
+          calls: stat.count,
+          ms: ms_value(stat.micros),
+          js_self_ms,
+          noop_calls: stat.noop_calls,
+        },
       );
     }
     let mut plugins: Vec<PluginSection> = by_plugin.into_values().collect();
     for plugin in &mut plugins {
       plugin.ms = round3(plugin.ms);
+      plugin.js_self_ms = plugin.js_self_ms.map(round3);
     }
     plugins.sort_by(|a, b| {
       b.ms.partial_cmp(&a.ms).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.name.cmp(&b.name))
@@ -722,11 +771,60 @@ impl MetricsAggregator {
         module: self.stabilize(id),
         calls: stat.count,
         ms: ms_value(stat.micros),
+        js_self_ms: js_self_ms(stat),
       })
       .collect();
     modules.sort_by(|a, b| {
       b.ms
         .partial_cmp(&a.ms)
+        .unwrap_or(std::cmp::Ordering::Equal)
+        .then_with(|| a.module.cmp(&b.module))
+    });
+    modules.truncate(self.config.top_n);
+    modules
+  }
+
+  /// JS plugin hooks by time on the JS thread, the most first.
+  fn js_self_hooks_section(&self) -> Vec<JsSelfHookRow> {
+    let mut rows: Vec<JsSelfHookRow> = self
+      .hook_calls
+      .iter()
+      .filter(|(_, stat)| stat.js_calls > 0)
+      .map(|((plugin, hook), stat)| JsSelfHookRow {
+        plugin: plugin.clone(),
+        hook: (*hook).to_string(),
+        calls: stat.count,
+        js_self_ms: ms_value(stat.js_self_micros),
+        ms: ms_value(stat.micros),
+      })
+      .collect();
+    rows.sort_by(|a, b| {
+      b.js_self_ms
+        .partial_cmp(&a.js_self_ms)
+        .unwrap_or(std::cmp::Ordering::Equal)
+        .then_with(|| a.plugin.cmp(&b.plugin))
+        .then_with(|| a.hook.cmp(&b.hook))
+    });
+    rows.truncate(self.config.top_n);
+    rows
+  }
+
+  /// Modules by the JS thread time of their `transform` calls, the most first.
+  fn js_self_transform_hotspots_section(&self) -> Vec<TransformHotspot> {
+    let mut modules: Vec<TransformHotspot> = self
+      .module_transform
+      .iter()
+      .filter(|(_, stat)| stat.js_calls > 0)
+      .map(|(id, stat)| TransformHotspot {
+        module: self.stabilize(id),
+        calls: stat.count,
+        ms: ms_value(stat.micros),
+        js_self_ms: js_self_ms(stat),
+      })
+      .collect();
+    modules.sort_by(|a, b| {
+      b.js_self_ms
+        .partial_cmp(&a.js_self_ms)
         .unwrap_or(std::cmp::Ordering::Equal)
         .then_with(|| a.module.cmp(&b.module))
     });

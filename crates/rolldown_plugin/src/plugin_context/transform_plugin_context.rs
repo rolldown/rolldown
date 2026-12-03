@@ -59,6 +59,11 @@ impl TransformPluginContext {
     }
   }
 
+  /// The id of the module that this `transform` call runs for.
+  pub fn id(&self) -> &ArcStr {
+    &self.id
+  }
+
   pub fn get_combined_sourcemap(&self) -> anyhow::Result<SourceMap> {
     let map = self.sourcemap_chain.try_with_inner(|sourcemap_chain| {
       let empty_map = empty_sourcemap();

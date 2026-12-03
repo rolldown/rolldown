@@ -246,6 +246,19 @@ pub(crate) fn render_entry(report: &Report) -> String {
     .unwrap();
   }
 
+  if let Some(top) = report.js_self_hooks.first() {
+    writeln!(
+      out,
+      "Most JS thread time: `{}` {} {} of {} for all JS hooks (`timing.md`, \"Time on the JS \
+       thread\")\n",
+      top.plugin,
+      top.hook,
+      format_ms(top.js_self_ms),
+      format_ms(metric_f64(report, "plugins.js_self_time_ms")),
+    )
+    .unwrap();
+  }
+
   let noop_hooks = metric_u64(report, "plugins.noop_hook_count");
   if noop_hooks > 0 {
     writeln!(
@@ -263,7 +276,7 @@ pub(crate) fn render_entry(report: &Report) -> String {
     "| `metrics.json` | you need one precise number or the `delta`/`baselineDelta` sections — query it (jq/grep a metric id), don't read it wholesale |\n",
   );
   out.push_str(
-    "| `timing.md` | investigating slow builds: stage split, plugin & hook cost, hooks that did no work |\n",
+    "| `timing.md` | investigating slow builds: stage split, JS thread time by plugin hook, plugin & hook cost, hooks that did no work |\n",
   );
   out.push_str(
     "| `chunks.md` | bundle size: chunk composition, reasons & cross-chunk duplication |\n",
@@ -317,10 +330,15 @@ pub(crate) fn render_timing(report: &Report) -> String {
   )
   .unwrap();
 
+  render_js_self_time(&mut out, report);
+
   out.push_str("## Hook cost by plugin & type\n\n");
   out.push_str(
-    "Durations are measured at event emission and summed across concurrent calls, so they can \
-     exceed wall-clock on parallel builds. No-op = the hook ran but did nothing (resolveId/\
+    "Time runs from a call's start event to its end event, measured in Rust and summed across \
+     concurrent calls, so it can exceed wall-clock on parallel builds. For a JS plugin it also \
+     counts the time the call waited for the JS thread while other calls ran on it, so it ranks \
+     queueing as much as work; JS self is the time the call itself ran on the JS thread (see \
+     above; empty for native plugins). No-op = the hook ran but did nothing (resolveId/\
      load/renderChunk returned nothing; transform returned the code unchanged) — a high no-op \
      share on a hot hook means the plugin should declare a hook filter.\n\n",
   );
@@ -340,14 +358,17 @@ pub(crate) fn render_timing(report: &Report) -> String {
   if rows.is_empty() {
     out.push_str("_No plugin hook calls recorded._\n\n");
   } else {
-    out.push_str("| Plugin | Hook | Calls | No-op | Time |\n| --- | --- | --- | --- | --- |\n");
+    out.push_str(
+      "| Plugin | Hook | Calls | No-op | Time | JS self |\n| --- | --- | --- | --- | --- | --- |\n",
+    );
     for (plugin, hook, row) in rows {
       writeln!(
         out,
-        "| `{plugin}` | {hook} | {} | {} | {} |",
+        "| `{plugin}` | {hook} | {} | {} | {} | {} |",
         row.calls,
         format_noop(row.noop_calls, row.calls),
         format_ms(row.ms),
+        format_js_self(row.js_self_ms),
       )
       .unwrap();
     }
@@ -391,9 +412,17 @@ pub(crate) fn render_timing(report: &Report) -> String {
   if report.plugins.is_empty() {
     out.push_str("_None recorded._\n\n");
   } else {
-    out.push_str("| Plugin | Calls | Time |\n| --- | --- | --- |\n");
+    out.push_str("| Plugin | Calls | Time | JS self |\n| --- | --- | --- | --- |\n");
     for plugin in &report.plugins {
-      writeln!(out, "| `{}` | {} | {} |", plugin.name, plugin.calls, format_ms(plugin.ms)).unwrap();
+      writeln!(
+        out,
+        "| `{}` | {} | {} | {} |",
+        plugin.name,
+        plugin.calls,
+        format_ms(plugin.ms),
+        format_js_self(plugin.js_self_ms),
+      )
+      .unwrap();
     }
     out.push('\n');
   }
@@ -405,13 +434,82 @@ pub(crate) fn render_timing(report: &Report) -> String {
        rolldown, not via a plugin hook, so it isn't attributed per-module here.)_\n",
     );
   } else {
-    out.push_str("| Time | Calls | Module |\n| --- | --- | --- |\n");
+    out.push_str("| Time | JS self | Calls | Module |\n| --- | --- | --- | --- |\n");
     for hotspot in &report.transform_hotspots {
-      writeln!(out, "| {} | {} | `{}` |", format_ms(hotspot.ms), hotspot.calls, hotspot.module)
-        .unwrap();
+      writeln!(
+        out,
+        "| {} | {} | {} | `{}` |",
+        format_ms(hotspot.ms),
+        format_js_self(hotspot.js_self_ms),
+        hotspot.calls,
+        hotspot.module
+      )
+      .unwrap();
+    }
+  }
+  if !report.js_self_transform_hotspots.is_empty() {
+    out.push_str("\n### By JS thread time\n\n");
+    out.push_str("| JS self | Time | Calls | Module |\n| --- | --- | --- | --- |\n");
+    for hotspot in &report.js_self_transform_hotspots {
+      writeln!(
+        out,
+        "| {} | {} | {} | `{}` |",
+        format_js_self(hotspot.js_self_ms),
+        format_ms(hotspot.ms),
+        hotspot.calls,
+        hotspot.module
+      )
+      .unwrap();
     }
   }
   out
+}
+
+/// The JS thread section of `timing.md`. See internal-docs/devtools/design.md, "JS Thread Self
+/// Time".
+fn render_js_self_time(out: &mut String, report: &Report) {
+  out.push_str("## Time on the JS thread\n\n");
+  if report.js_self_hooks.is_empty() {
+    out.push_str("_No JavaScript plugin hook ran._\n\n");
+    return;
+  }
+  let total = metric_f64(report, "plugins.js_self_time_ms");
+  let wall = metric_f64(report, "build.total_ms");
+  write!(
+    out,
+    "JavaScript plugins share one JS thread. JS self is the time a hook's calls ran on it: \
+     the handler plus the promise continuations it scheduled, until its result settled. Waiting \
+     for the thread is not counted, so this ranks the work worth cutting. All JS hooks: {}",
+    format_ms(total),
+  )
+  .unwrap();
+  if wall > 0.0 {
+    write!(out, " ({:.0}% of the build's wall time)", total / wall * 100.0).unwrap();
+  }
+  out.push_str(
+    ". Not counted: GC is charged to whichever call was running; plain callbacks (timers, \
+     `fs` callbacks) count only once they resolve a promise; work after the result settled is \
+     dropped.\n\n",
+  );
+  out.push_str("| Plugin | Hook | Calls | JS self | Time |\n| --- | --- | --- | --- | --- |\n");
+  for row in &report.js_self_hooks {
+    writeln!(
+      out,
+      "| `{}` | {} | {} | {} | {} |",
+      row.plugin,
+      row.hook,
+      row.calls,
+      format_ms(row.js_self_ms),
+      format_ms(row.ms),
+    )
+    .unwrap();
+  }
+  out.push('\n');
+}
+
+/// `-` for a native plugin, which reports no JS thread time.
+fn format_js_self(ms: Option<f64>) -> String {
+  ms.map_or_else(|| "-".to_string(), format_ms)
 }
 
 pub(crate) fn render_chunks(report: &Report) -> String {
@@ -799,7 +897,7 @@ don't load the whole file into context.
 | --- | --- |
 | `entry.md` | One-paragraph summary + file index. Start here for orientation. |
 | `metrics.json` | Canonical machine-readable report (schema-versioned): flat `metrics` id map, sections, `delta`, `baselineDelta`. For tools and precise lookups. |
-| `timing.md` | Where build time went: scan/generate split, per-plugin hook cost, hooks that did no work, transform hotspots. |
+| `timing.md` | Where build time went: scan/generate split, JS thread time by plugin hook, per-plugin hook cost, hooks that did no work, transform hotspots. |
 | `chunks.md` | Output composition: chunk reasons/sizes, largest assets, cross-chunk duplication. |
 | `modules.md` | Module graph: import kinds, most-imported, shared-across-entries. |
 | `packages.md` | Dependency bloat: largest packages, duplicate versions. |
@@ -830,7 +928,8 @@ otherwise).
 | `chunks.duplicated_module_count` | Modules bundled into >1 chunk (shipped multiple times). |
 | `packages.count` / `packages.direct_count` / `packages.transitive_count` | Package graph size. |
 | `packages.duplicate_version_count` | Packages shipped at multiple versions (dedupe = size win). |
-| `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume and cost (summed across concurrent calls). |
+| `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume, and time from each call's start to its end summed across concurrent calls. For JS plugins that includes waiting for the JS thread, so it overstates their work. |
+| `plugins.js_self_time_ms` | Time JS plugin hooks ran on the JS thread (handler plus the promise continuations it scheduled, until its result settled), summed over calls. It cannot exceed wall time; `metrics.json` → `jsSelfHooks` and `jsSelfTransformHotspots` rank hooks and modules by it. Rank JS plugin cost by this, not by `hook_time_ms`. |
 | `plugins.hook_noop_call_count` | Hook calls that did no work (returned nothing, or transform returned the code unchanged). High share ⇒ plugins should declare hook filters; compare across builds to verify a filter change. |
 | `plugins.noop_hook_count` | Hooks whose every call was a no-op. Each one is a hook filter the plugin should declare; `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls, highest share first. |
 
@@ -860,4 +959,5 @@ by hand; confirm the effect after the change via `baselineDelta` on
 
 Sizes are raw (pre-compression) bytes. Durations are wall-clock, measured at event emission;
 plugin hook time is summed across concurrent calls and can exceed wall-clock on parallel builds.
+For a JS plugin, hook time also counts waiting for the JS thread; its JS self time does not.
 "#;

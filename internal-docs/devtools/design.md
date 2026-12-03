@@ -175,6 +175,93 @@ Missing a single `.with_current_subscriber()` silently drops the subscriber cont
 
 Regardless of which approach is chosen for subscriber scoping, a **pre-emit check in `trace_action!`** should be added as a complementary optimization so disabled sessions skip serialization entirely.
 
+## JS Thread Self Time
+
+> Implementation: [implementation.md](./implementation.md), "JS thread self time".
+
+### Problem
+
+The report's hook "Time" runs from a call's start event to its end event, both emitted in
+Rust. JavaScript plugins share one JS thread, and Rolldown calls them from many Rust tasks at
+once, so for a JS plugin that span is mostly the wait for the thread while other calls run on
+it, summed over concurrent calls. On n8n's editor-ui build (16 s) it showed `vite:css` at
+11,470 s and `unplugin-icons` at 24,228 s, while a CPU profile put `unplugin-icons` under
+0.1 s. The column ranks queueing, so the plugin that blocks the thread the most lengthens
+everyone else's spans and looks no worse than the cheapest one.
+
+What an agent needs instead is each call's own work on the JS thread: the handler's
+synchronous part plus the promise continuations the call scheduled, until its result settled.
+
+### Options
+
+| Option                                                                     | What it misses                                                                                                                                                      | Cost                                                                                                                                                                                    |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Time the synchronous part only (call to first `await`)                     | All work after the first `await`. `@vitejs/plugin-vue` compiles the template and styles after awaits; postcss is promise-based throughout.                          | One clock read per call                                                                                                                                                                 |
+| Start-to-settle inside the callback (what `checks.pluginTimings` measures) | Counts the time other calls run during the awaits; its overlap rule then refuses to rank the hooks that matter, which overlap                                       | Two clock reads per call                                                                                                                                                                |
+| `async_hooks` `before`/`after` with `AsyncLocalStorage`                    | Nothing more than the chosen option                                                                                                                                 | Enables Node's full async resource tracking for every promise and callback                                                                                                              |
+| `AsyncLocalStorage` read from a `node:v8` promise hook                     | Works only where `AsyncLocalStorage` uses `AsyncContextFrame` (Node 24 by default); on Node 22 the store is not visible inside the hook                             | Similar to the chosen option                                                                                                                                                            |
+| In-process sampling profiler (`node:inspector`)                            | Samples name functions, not plugin calls: postcss frames cannot be charged to `vite:css`, and continuations start from the microtask queue, not from the call       | Profiler overhead, large data                                                                                                                                                           |
+| **`node:v8` promise hooks with a tag on each promise (chosen)**            | GC runs are charged to the running call; a plain callback (timer, `fs` callback) counts only from the promise it resolves; work after the result settled is dropped | A property store per promise created during a call, a hook call per reaction, a clock read only where the running call changes; hook registered only while measured calls are in flight |
+
+The chosen tracker tags each promise created while a call runs with that call, and charges
+each reaction of a tagged promise to it. `await` creates its promise in the awaiting code, so
+continuations are charged to the right call however many calls interleave. It works the same
+on every supported Node version.
+
+### Where the number travels
+
+The JS thread is the bottleneck this measures, so the path from JS must stay cheap there.
+
+- **Per call, as a devtools action from the JS thread (rejected).** The wrapper called a
+  plugin-context method that emitted `HookJsSelfTime` right away. Each emit serializes the
+  action and walks the span tree on the JS thread: about 14 µs per call, 1.4 s of n8n's 20 s
+  build.
+- **On the hook's return value (rejected).** It would change every binding hook signature,
+  and a `null` result would need a wrapper object.
+- **Pulled once per build through an option callback, like `checks.pluginTimings` (rejected).**
+  JS would keep the sums, but that needs a new option threaded through the bundler options
+  into the bundle, and a per-build pull point.
+- **Chosen: summed in Rust, emitted at build end.** The wrapper passes the hook index and the
+  microseconds to the plugin context it already receives (`ctx.recordJsSelfTime`), which adds
+  them to the build's sums behind a mutex. The bundle emits one `HookJsSelfTime` per
+  `(plugin, hook)`, or per `(plugin, module)` for `transform`, before its last `BuildEnd`, on
+  its own thread. The JS side never sees the Rust `call_id`, and the report needs only sums,
+  so no call identity crosses. A new action rather than a field on the end events keeps the
+  existing actions and their consumers unchanged.
+
+The wrapper sits on the binding function, so a call's time includes Rolldown's own argument
+and result conversion for that call. That conversion is work the plugin's hook causes on the
+JS thread, and it is one wrapper site instead of one per hook.
+
+### Accuracy and cost
+
+Measured on n8n's editor-ui build (Vite 8, release binding, 4 cores, 2026-12-03).
+
+Against a CPU profile of the same run, with every profile sample mapped onto the call that
+the tracker had running at that moment: `vite:vue` `transform` 8.17 s reported vs 8.16 s of
+samples, `vite:css` `transform` 3.94 s vs 3.97 s, `svg-loader` `load` 0.57 s vs 0.58 s. The
+tracker's segments agree with the profiler to about 1%.
+
+Against an earlier profile grouped by package (`@vitejs/plugin-vue` 5.4–6.4 s, postcss via
+`vite:css` 2.5–2.9 s), the report shows more because it counts by call, not by package:
+`vite:vue` `transform` also includes GC that ran during it (1.1 s), postcss that
+`@vue/compiler-sfc` runs for scoped styles (0.4 s) and tsconfig lookups (0.3 s); `vite:css`
+includes Vite's own CSS code and autoprefixer. Over 5 runs without the profiler:
+`vite:vue` 7.6–8.1 s, `vite:css` 3.5–3.8 s, all JS hooks 12.7–13.1 s of a 18.8–20.0 s build.
+
+Cost, 5 alternating rounds against `main` (wall time of `vite build`, medians): with devtools
+off 18.03 s vs 18.07 s, and in report mode 22.05 s vs 22.56 s; both differences are inside
+the run-to-run noise (standard deviation 0.4–0.6 s). In a CPU profile the recording calls
+take 0.18 s of JS thread time for about 100k hook calls.
+
+### Open questions
+
+- `checks.pluginTimings` (the `PLUGIN_TIMINGS` warning) measures start-to-settle inside the
+  callback and refuses to rank async hooks that overlap. The same tracker could give it a
+  number for those hooks, at the cost of registering the promise hook in every build.
+- Calls of other hooks (`buildStart`, `generateBundle`, ...) and JS callbacks outside plugins
+  (`external`, `manualChunks`, ...) are not measured.
+
 ## Unresolved Questions
 
 - **Incremental/watch mode:** Only `ClassicBundler` (the `rolldown()` API) opens a devtools session. The core `Bundler` that `watch()` uses keeps `Session::dummy()`, so watch builds emit no events and write no report. Successive builds of one `ClassicBundler` append to the same `logs.json`. No explicit "rebuild boundary" action exists yet.

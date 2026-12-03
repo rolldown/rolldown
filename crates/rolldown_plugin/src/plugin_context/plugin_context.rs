@@ -75,6 +75,7 @@ impl PluginContext {
         tx: Arc::clone(&ctx.tx),
         session: ctx.session.clone(),
         log_hook_tasks: Arc::clone(&ctx.log_hook_tasks),
+        js_self_times: Arc::clone(&ctx.js_self_times),
         bundle_span: ctx.bundle_span.clone(),
         manual_resolve_span: ctx.manual_resolve_span.clone(),
         cache_recorder: cache_recorder.cloned().or_else(|| ctx.cache_recorder.clone()),
@@ -97,6 +98,14 @@ impl PluginContext {
   pub fn mark_not_cacheable(&self, reason: impl FnOnce() -> String) {
     if let Some(recorder) = self.cache_recorder() {
       recorder.mark_not_cacheable(reason);
+    }
+  }
+
+  /// Adds one JavaScript hook call of this plugin to the build's JS thread time.
+  /// See [`crate::JsSelfTimes`].
+  pub fn record_js_self_time(&self, hook: u32, module_id: Option<ArcStr>, micros: u32) {
+    if let PluginContext::Native(ctx) = self {
+      ctx.record_js_self_time(hook, module_id, micros);
     }
   }
 

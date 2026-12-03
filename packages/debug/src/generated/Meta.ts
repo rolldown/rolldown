@@ -3,6 +3,7 @@ import type { AssetsReady } from "./AssetsReady";
 import type { BuildEnd } from "./BuildEnd";
 import type { BuildStart } from "./BuildStart";
 import type { ChunkGraphReady } from "./ChunkGraphReady";
+import type { HookJsSelfTime } from "./HookJsSelfTime";
 import type { HookLoadCallEnd } from "./HookLoadCallEnd";
 import type { HookLoadCallStart } from "./HookLoadCallStart";
 import type { HookRenderChunkEnd } from "./HookRenderChunkEnd";
@@ -17,4 +18,4 @@ import type { OutputChunkGraphReady } from "./OutputChunkGraphReady";
 import type { PackageGraphReady } from "./PackageGraphReady";
 import type { SessionMeta } from "./SessionMeta";
 
-export type Meta = HookTransformCallStart | HookTransformCallEnd | HookLoadCallStart | HookLoadCallEnd | BuildStart | BuildEnd | HookResolveIdCallStart | HookResolveIdCallEnd | ModuleGraphReady | ModuleRenderedReady | SessionMeta | ChunkGraphReady | PackageGraphReady | HookRenderChunkStart | HookRenderChunkEnd | AssetsReady | OutputChunkGraphReady;
+export type Meta = HookTransformCallStart | HookTransformCallEnd | HookLoadCallStart | HookLoadCallEnd | BuildStart | BuildEnd | HookResolveIdCallStart | HookResolveIdCallEnd | ModuleGraphReady | ModuleRenderedReady | SessionMeta | ChunkGraphReady | PackageGraphReady | HookRenderChunkStart | HookRenderChunkEnd | AssetsReady | OutputChunkGraphReady | HookJsSelfTime;

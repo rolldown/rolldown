@@ -2,6 +2,7 @@ pub mod assets_ready;
 pub mod build_end;
 pub mod build_start;
 pub mod chunk_graph_ready;
+pub mod hook_js_self_time;
 pub mod hook_load_call_end;
 pub mod hook_load_call_start;
 pub mod hook_render_chunk_end;
@@ -37,4 +38,5 @@ pub enum Meta {
   HookRenderChunkEnd(hook_render_chunk_end::HookRenderChunkEnd),
   AssetsReady(assets_ready::AssetsReady),
   OutputChunkGraphReady(output_chunk_graph_ready::OutputChunkGraphReady),
+  HookJsSelfTime(hook_js_self_time::HookJsSelfTime),
 }

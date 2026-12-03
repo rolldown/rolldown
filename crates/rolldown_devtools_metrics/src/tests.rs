@@ -169,6 +169,10 @@ fn fold_build(agg: &mut MetricsAggregator, base: Instant, start_ms: u64, a_size:
     t(5),
   );
   agg.fold(
+    &json!({"action": "HookJsSelfTime", "calls": 1, "hook": "resolveId", "plugin_name": "test-plugin", "self_micros": 1000}),
+    t(7),
+  );
+  agg.fold(
     &json!({"action": "HookResolveIdCallEnd", "call_id": "c1", "resolved_id": "/app/src/shared.ts"}),
     t(7),
   );
@@ -184,6 +188,10 @@ fn fold_build(agg: &mut MetricsAggregator, base: Instant, start_ms: u64, a_size:
     t(10),
   );
   agg.fold(
+    &json!({"action": "HookJsSelfTime", "calls": 1, "hook": "transform", "plugin_name": "test-plugin", "self_micros": 3000, "module_id": "/app/src/a.ts"}),
+    t(15),
+  );
+  agg.fold(
     &json!({
       "action": "HookTransformCallEnd",
       "call_id": "c2",
@@ -195,6 +203,10 @@ fn fold_build(agg: &mut MetricsAggregator, base: Instant, start_ms: u64, a_size:
   agg.fold(
     &json!({"action": "HookResolveIdCallStart", "call_id": "c3", "plugin_name": "test-plugin"}),
     t(20),
+  );
+  agg.fold(
+    &json!({"action": "HookJsSelfTime", "calls": 1, "hook": "resolveId", "plugin_name": "test-plugin", "self_micros": 100}),
+    t(21),
   );
   agg.fold(&json!({"action": "HookResolveIdCallEnd", "call_id": "c3", "resolved_id": null}), t(21));
   // c4: transform that returned the code unchanged (no-op) — End always carries Some(content).
@@ -209,6 +221,10 @@ fn fold_build(agg: &mut MetricsAggregator, base: Instant, start_ms: u64, a_size:
     t(25),
   );
   agg.fold(
+    &json!({"action": "HookJsSelfTime", "calls": 1, "hook": "transform", "plugin_name": "test-plugin", "self_micros": 500, "module_id": "/app/src/b.ts"}),
+    t(27),
+  );
+  agg.fold(
     &json!({
       "action": "HookTransformCallEnd",
       "call_id": "c4",
@@ -220,6 +236,10 @@ fn fold_build(agg: &mut MetricsAggregator, base: Instant, start_ms: u64, a_size:
   agg.fold(
     &json!({"action": "HookLoadCallStart", "call_id": "c5", "plugin_name": "test-plugin", "module_id": "/app/src/lazy.ts"}),
     t(30),
+  );
+  agg.fold(
+    &json!({"action": "HookJsSelfTime", "calls": 1, "hook": "load", "plugin_name": "test-plugin", "self_micros": 50, "module_id": "/app/src/lazy.ts"}),
+    t(31),
   );
   agg.fold(&json!({"action": "HookLoadCallEnd", "call_id": "c5", "content": null}), t(31));
   agg.fold(&module_graph(), t(55));
@@ -270,6 +290,8 @@ fn report_metrics_and_sections() {
   // returned nothing); c1/c2 did work.
   assert_eq!(m("plugins.hook_noop_call_count"), int(3));
   assert_eq!(m("plugins.hook_time_ms"), MetricValue::Float(11.0));
+  // 1000 + 3000 + 100 + 500 + 50 µs reported by `HookJsSelfTime`.
+  assert_eq!(m("plugins.js_self_time_ms"), MetricValue::Float(4.65));
 
   let plugin = &report.plugins[0];
   assert_eq!(plugin.name, "test-plugin");
@@ -280,6 +302,11 @@ fn report_metrics_and_sections() {
   assert_eq!(plugin.hooks["transform"].noop_calls, 1);
   assert_eq!(plugin.hooks["load"].calls, 1);
   assert_eq!(plugin.hooks["load"].noop_calls, 1);
+  assert_eq!(plugin.js_self_ms, Some(4.65));
+  assert_eq!(plugin.hooks["transform"].js_self_ms, Some(3.5));
+  let js_hooks: Vec<(&str, f64, f64)> =
+    report.js_self_hooks.iter().map(|r| (r.hook.as_str(), r.js_self_ms, r.ms)).collect();
+  assert_eq!(js_hooks, vec![("transform", 3.5, 7.0), ("resolveId", 1.1, 3.0), ("load", 0.05, 1.0)]);
   // Only `load` was a no-op in every call; resolveId and transform did work once each.
   assert_eq!(m("plugins.noop_hook_count"), int(1));
   let noop: Vec<(&str, &str, usize, usize, f64)> = report
@@ -307,6 +334,8 @@ fn report_metrics_and_sections() {
   assert_eq!(report.transform_hotspots[0].module, "src/a.ts");
   assert_eq!(report.transform_hotspots[0].ms, 5.0);
   assert_eq!(report.transform_hotspots[1].module, "src/b.ts");
+  assert_eq!(report.transform_hotspots[0].js_self_ms, Some(3.0));
+  assert_eq!(report.js_self_transform_hotspots[0].module, "src/a.ts");
   assert!(report.delta.is_none());
 
   // Dominator retained sizes: foo is only reachable through a (retained under a); shared is a
@@ -552,4 +581,81 @@ fn report_dir_is_one_folder_per_output() {
     report_dir_for(cwd, Some("../shared/dist"), None),
     "node_modules/.rolldown/report/__/shared/dist"
   );
+}
+
+/// A JS plugin that keeps the JS thread busy for 50 ms per call, and one that only awaits a
+/// 50 ms timer. Both calls of each overlap, so the start-to-end time of the waiting plugin is
+/// the larger one; JS self time ranks the busy plugin first.
+#[test]
+fn js_self_time_ranks_work_not_waiting() {
+  let base = Instant::now();
+  let t = |ms: u64| at(base, ms);
+  let mut agg = agg();
+  agg.fold(&session_meta(), t(0));
+  agg.fold(&json!({"action": "BuildStart"}), t(0));
+  for (i, plugin, end_ms, self_micros) in [
+    (1, "busy", 100, 50_000),
+    (2, "busy", 100, 50_000),
+    (3, "waiting", 250, 200),
+    (4, "waiting", 250, 150),
+  ] {
+    let call_id = format!("c{i}");
+    let module_id = format!("/app/src/m{i}.ts");
+    agg.fold(
+      &json!({"action": "HookTransformCallStart", "call_id": call_id, "plugin_name": plugin, "module_id": module_id, "content": "a"}),
+      t(0),
+    );
+    agg.fold(
+      &json!({"action": "HookJsSelfTime", "calls": 1, "hook": "transform", "plugin_name": plugin, "module_id": module_id, "self_micros": self_micros}),
+      t(end_ms),
+    );
+    agg.fold(
+      &json!({"action": "HookTransformCallEnd", "call_id": call_id, "content": "b"}),
+      t(end_ms),
+    );
+  }
+  agg.fold(&json!({"action": "BuildEnd"}), t(260));
+  agg.fold(&json!({"action": "BuildEnd"}), t(300));
+  let report = agg.build_report(None, None);
+
+  // Start-to-end time ranks the plugin that waited first.
+  assert_eq!(report.plugins[0].name, "waiting");
+  assert_eq!(report.plugins[0].ms, 500.0);
+  let rows: Vec<(&str, f64)> =
+    report.js_self_hooks.iter().map(|r| (r.plugin.as_str(), r.js_self_ms)).collect();
+  assert_eq!(rows, vec![("busy", 100.0), ("waiting", 0.35)]);
+  assert_eq!(report.js_self_transform_hotspots[0].js_self_ms, Some(50.0));
+  assert_eq!(report.metrics["plugins.js_self_time_ms"], MetricValue::Float(100.35));
+
+  let timing = render::render_timing(&report);
+  let section = timing.split("## Time on the JS thread").nth(1).unwrap();
+  let section = section.split("## Hook cost").next().unwrap();
+  assert!(section.contains("All JS hooks: 100.3 ms (33% of the build's wall time)"), "{section}");
+  assert!(section.contains("| `busy` | transform | 2 | 100.0 ms | 200.0 ms |"), "{section}");
+  assert!(
+    render::render_entry(&report).contains("Most JS thread time: `busy` transform 100.0 ms"),
+    "{}",
+    render::render_entry(&report)
+  );
+}
+
+/// A native plugin reports no JS thread time: its rows show `-`, and no JS section rows exist.
+#[test]
+fn native_plugin_has_no_js_self_time() {
+  let base = Instant::now();
+  let t = |ms: u64| at(base, ms);
+  let mut agg = agg();
+  agg.fold(&json!({"action": "BuildStart"}), t(0));
+  agg.fold(
+    &json!({"action": "HookLoadCallStart", "call_id": "c1", "plugin_name": "native", "module_id": "/app/a.ts"}),
+    t(0),
+  );
+  agg.fold(&json!({"action": "HookLoadCallEnd", "call_id": "c1", "content": "x"}), t(5));
+  agg.fold(&json!({"action": "BuildEnd"}), t(10));
+  let report = agg.build_report(None, None);
+  assert!(report.js_self_hooks.is_empty());
+  assert_eq!(report.plugins[0].js_self_ms, None);
+  let timing = render::render_timing(&report);
+  assert!(timing.contains("_No JavaScript plugin hook ran._"), "{timing}");
+  assert!(timing.contains("| `native` | load | 1 | 0 | 5.0 ms | - |"), "{timing}");
 }

@@ -1742,6 +1742,13 @@ export declare class BindingDevEngine {
 }
 
 export declare class BindingLoadPluginContext {
+  /**
+   * @internal Adds the time one call of this plugin's `load` hook ran on the JS thread to
+   * the build's devtools data. `hook` indexes `JS_SELF_TIME_HOOKS`. The plugin wrappers call it
+   * only when devtools is enabled.
+   * See internal-docs/devtools/implementation.md, "JS thread self time".
+   */
+  recordJsSelfTime(hook: number, micros: number): void
   inner(): BindingPluginContext
   addWatchFile(file: string): void
 }
@@ -2022,6 +2029,13 @@ export declare class BindingOutputChunk {
 
 export declare class BindingPluginContext {
   /**
+   * @internal Adds the time one call of this plugin's `resolveId` or `renderChunk` hook ran on the JS thread to
+   * the build's devtools data. `hook` indexes `JS_SELF_TIME_HOOKS`. The plugin wrappers call it
+   * only when devtools is enabled.
+   * See internal-docs/devtools/implementation.md, "JS thread self time".
+   */
+  recordJsSelfTime(hook: number, micros: number): void
+  /**
    * The module task of this hook call gets no saved result in the persistent cache. The
    * JavaScript side calls it for what Rust cannot see, such as a hook that returns `meta`.
    */
@@ -2121,6 +2135,13 @@ export declare class BindingSourceMap {
 }
 
 export declare class BindingTransformPluginContext {
+  /**
+   * @internal Adds the time one call of this plugin's `transform` hook ran on the JS thread to
+   * the build's devtools data. `hook` indexes `JS_SELF_TIME_HOOKS`. The plugin wrappers call it
+   * only when devtools is enabled.
+   * See internal-docs/devtools/implementation.md, "JS thread self time".
+   */
+  recordJsSelfTime(hook: number, micros: number): void
   getCombinedSourcemap(): string
   inner(): BindingPluginContext
   addWatchFile(file: string): void

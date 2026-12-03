@@ -83,14 +83,91 @@ test('report mode counts no-op calls and leaves out calls that the filter skips'
     // The runtime module also goes through `transform`, so count at least the two sources.
     const { calls } = transform('same-code');
     expect(calls).toBeGreaterThanOrEqual(2);
-    expect(transform('same-code')).toEqual({ calls, ms: expect.any(Number), noopCalls: calls });
-    expect(transform('no-code')).toEqual({ calls, ms: expect.any(Number), noopCalls: calls });
-    expect(transform('changes-dep')).toEqual({
-      calls,
-      ms: expect.any(Number),
-      noopCalls: calls - 1,
-    });
+    const timed = { ms: expect.any(Number), jsSelfMs: expect.any(Number) };
+    expect(transform('same-code')).toEqual({ calls, ...timed, noopCalls: calls });
+    expect(transform('no-code')).toEqual({ calls, ...timed, noopCalls: calls });
+    expect(transform('changes-dep')).toEqual({ calls, ...timed, noopCalls: calls - 1 });
     expect(metrics.plugins.map((p) => p.name)).not.toContain('filtered');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+// The start-to-end time of a hook call also counts the wait for the JS thread. JS self time is
+// what the call ran on it, also after an `await`: a plugin that keeps the thread busy shows the
+// time, and one that only awaits a timer shows almost none.
+test('report mode ranks JS plugins by their time on the JS thread', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'rolldown-report-js-self-'));
+  const ids = ['a', 'b', 'c', 'd'];
+  const sources = {
+    entry: ids.map((id) => `import "${id}";`).join('\n'),
+    ...Object.fromEntries(ids.map((id) => [id, `console.log("${id}");`])),
+  };
+  const busy = (ms) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end);
+  };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const isLeaf = (id) => ids.includes(id);
+  try {
+    const bundle = await rolldown({
+      cwd,
+      input: 'entry',
+      devtools: { mode: 'report' },
+      plugins: [
+        {
+          name: 'virtual',
+          resolveId: (id) => (id in sources ? id : null),
+          load: (id) => sources[id],
+        },
+        {
+          name: 'busy',
+          transform: (code, id) => (isLeaf(id) ? (busy(50), null) : null),
+        },
+        {
+          name: 'waiting',
+          async transform(code, id) {
+            if (isLeaf(id)) await sleep(50);
+            return null;
+          },
+        },
+        {
+          name: 'busy-after-await',
+          async transform(code, id) {
+            if (!isLeaf(id)) return null;
+            await sleep(5);
+            busy(20);
+            await Promise.resolve();
+            busy(10);
+            return null;
+          },
+        },
+      ],
+    });
+    await bundle.write({});
+    await bundle.close();
+    const metrics = JSON.parse(
+      readFileSync(join(cwd, 'node_modules/.rolldown/report/dist/metrics.json'), 'utf8'),
+    );
+    const row = (plugin) => metrics.jsSelfHooks.find((r) => r.plugin === plugin);
+    expect(metrics.jsSelfHooks[0]).toMatchObject({ plugin: 'busy', hook: 'transform' });
+    expect(row('busy').jsSelfMs).toBeGreaterThanOrEqual(4 * 50);
+    // The waiting plugin's calls take longer from start to end than they ran.
+    expect(row('waiting').ms).toBeGreaterThanOrEqual(4 * 50);
+    expect(row('waiting').jsSelfMs).toBeLessThan(4 * 10);
+    // The work after each `await` is charged to the call.
+    expect(row('busy-after-await').jsSelfMs).toBeGreaterThanOrEqual(4 * 30);
+    expect(row('busy-after-await').jsSelfMs).toBeLessThan(4 * 30 + 4 * 15);
+    // `plugins` carries the same number per hook.
+    expect(metrics.plugins.find((p) => p.name === 'busy').hooks.transform.jsSelfMs).toBe(
+      row('busy').jsSelfMs,
+    );
+    // The runtime module also goes through `transform`.
+    expect(metrics.jsSelfTransformHotspots.length).toBeGreaterThanOrEqual(5);
+    // One JS thread: the calls' JS self time cannot exceed the build's wall time.
+    const selfTotal = metrics.metrics['plugins.js_self_time_ms'];
+    expect(selfTotal).toBeGreaterThanOrEqual(4 * 80);
+    expect(selfTotal).toBeLessThanOrEqual(metrics.metrics['build.total_ms']);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

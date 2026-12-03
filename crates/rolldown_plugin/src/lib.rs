@@ -56,6 +56,7 @@ pub use crate::{
   types::hook_transform_ast_args::HookTransformAstArgs,
   types::hook_transform_output::{HookTransformOutput, HookTransformOutputMap},
   types::hook_write_bundle_args::HookWriteBundleArgs,
+  types::js_self_times::{JsSelfTime, JsSelfTimes},
   types::module_cache_recorder::{
     ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
     TransformDependencyObserver,

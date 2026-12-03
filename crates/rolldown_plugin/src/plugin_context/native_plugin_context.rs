@@ -51,6 +51,8 @@ pub struct NativePluginContextImpl {
   #[debug(skip)]
   pub(crate) log_hook_tasks: crate::plugin_driver::SharedLogHookTasks,
   pub(crate) bundle_span: tracing::Span,
+  /// The build's JS thread time of JS plugin hook calls, shared with the plugin driver.
+  pub(crate) js_self_times: Arc<crate::JsSelfTimes>,
   // `resolve_id` hook not only will be triggered by the rolldown's resolve process, but also could be triggered
   // by manual calls of `PluginContext.resolve()`. We use a dedicated span here to distinguish whether the call is
   // - automatic (by rolldown) or manual (by `PluginContext.resolve()`)
@@ -64,6 +66,14 @@ pub struct NativePluginContextImpl {
 }
 
 impl NativePluginContextImpl {
+  /// Adds one JavaScript hook call of this plugin to the build's JS thread time. The JS plugin
+  /// wrappers call it on the JS thread, so it only adds to [`crate::JsSelfTimes`]; the bundle
+  /// emits the sums when the build ends.
+  /// See internal-docs/devtools/implementation.md, "JS thread self time".
+  pub fn record_js_self_time(&self, hook: u32, module_id: Option<ArcStr>, micros: u32) {
+    self.js_self_times.record(self.plugin_idx, hook, module_id, micros);
+  }
+
   pub async fn load(
     &self,
     raw_id: &str,

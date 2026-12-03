@@ -110,6 +110,48 @@ verdict. The profile ends when FCP is observed, so its polling tail can include
 post-paint work. Use the result to choose experiments, then compare timed FCP
 and LCP against the pinned baseline.
 
+### JS thread self time
+
+Why this exists and the options it was chosen over: [design.md](./design.md), "JS thread
+self time". The data flow:
+
+1. `wrapHandlers` in `packages/rolldown/src/plugin/bindingify-plugin.ts` wraps the binding
+   function of `resolveId`, `load`, `transform` and `renderChunk` with `measureJsSelfTime`
+   (`packages/rolldown/src/plugin/js-self-time.ts`) when `devtools` is set and the build is not
+   a watch build. It is the innermost wrapper, inside the `checks.pluginTimings` one. Without
+   `devtools` nothing is wrapped and no promise hook exists.
+2. The wrapper starts a clock for the call, runs the binding function (the user's handler plus
+   Rolldown's argument and result conversion), and charges the synchronous part to the call.
+   While any measured call is in flight, a `node:v8` promise hook tags each promise created
+   while a call runs with that call, and charges each reaction of a tagged promise to it. The
+   clock is read only where the running call changes. The hook is removed one event-loop turn
+   after the last measured call settled.
+3. When the result settles, before it goes back to Rust, the wrapper calls
+   `ctx.recordJsSelfTime(hookIndex, micros)`. `ctx` is the first argument of every binding
+   hook function: `BindingPluginContext`, `BindingLoadPluginContext` or
+   `BindingTransformPluginContext`, which all have the method. The transform context adds its
+   module id on the Rust side, so no string crosses the binding.
+4. That call runs on the JS thread, the one JS-heavy builds wait for, so it only adds the
+   time to the build's `JsSelfTimes` (`crates/rolldown_plugin/src/types/js_self_times.rs`),
+   which the plugin driver and every plugin context of the build share. Emitting one devtools
+   action per call there cost about 14 µs per call on the JS thread (1.4 s on n8n's 20 s
+   build), as each emit serializes the action and walks the span tree.
+5. Before its last `BuildEnd`, `Bundle::trace_action_js_self_times` takes the sums and emits one
+   `HookJsSelfTime` per `(plugin, hook)`, or per `(plugin, module)` for `transform`, with the
+   call count and the summed microseconds.
+6. `MetricsAggregator::fold_js_self_time` adds them to `HookStat::js_self_micros` per
+   `(plugin, hook)` and, for `transform`, per module. `report.rs` exposes it as `jsSelfMs` on
+   `plugins[]`, `plugins[].hooks`, `transformHotspots[]`, and in the two lists ranked by it,
+   `jsSelfHooks` and `jsSelfTransformHotspots`; the metric is `plugins.js_self_time_ms`.
+   `render.rs` writes the "Time on the JS thread" section of `timing.md` and the top row in
+   `entry.md`.
+
+Invariants: the JS thread runs one segment at a time and each segment is charged to at most
+one call, so `plugins.js_self_time_ms` cannot exceed the build's wall time. A call that its
+hook filter skips never reaches JS and adds nothing. A build that fails before its last
+`BuildEnd` emits no `HookJsSelfTime`. In `full` mode the actions are written to `logs.json`
+like any other.
+
 ### Read-after-close contract
 
 `meta.json` and `logs.json` are only guaranteed to be complete and readable **after `await bundle.close()` resolves**. Internally, events flow through a channel to a background writer thread and are buffered via `BufWriter`, so reading the files immediately after `generate()`/`write()` may return empty or truncated content. `bundle.close()` sends a `CloseSession` command with an ack channel and awaits the writer thread's signal, establishing the happens-before edge consumers depend on. The threadless `wasm32-wasip1` build cannot create OS threads, so its writer handles each command inline under a mutex and sends the ack before `flush_session` returns.
@@ -224,6 +266,7 @@ A call that the plugin's own hook filter skips logs no events. In devtools mode 
 | `HookRenderChunkStart/End`   | Per plugin per renderChunk call           | chunk_id, plugin_name, plugin_id, call_id, content                                                                             |
 | `AssetsReady`                | After final asset generation              | assets[]{chunk_id, content, size, filename}                                                                                    |
 | `OutputChunkGraphReady`      | After `generateBundle` hooks finish       | chunks[]{file_name, name, bytes, is_entry, facade_module_id, imports, dynamic_imports}                                         |
+| `HookJsSelfTime`             | Before the last `BuildEnd`                | hook, plugin_name, plugin_id, module_id (transform only), calls, self_micros; sums per hook (see "JS thread self time")        |
 | `StringRef`                  | Before any action with large strings      | id (blake3 hash), content                                                                                                      |
 
 All actions except `StringRef` carry injected `session_id`, `build_id`, and `timestamp` fields. `StringRef` entries contain only `action`, `id`, and `content`.

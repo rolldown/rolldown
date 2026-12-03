@@ -61,6 +61,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
       let ret = self.bundle_write(scan_stage_output).await;
       self.wait_for_persistent_cache_flush().await;
+      self.trace_action_js_self_times();
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
@@ -80,6 +81,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
       let ret = self.bundle_generate(scan_stage_output).await;
       self.wait_for_persistent_cache_flush().await;
+      self.trace_action_js_self_times();
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
@@ -674,6 +676,28 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         })
         .collect();
       trace_action!(action::ModuleGraphReady { action: "ModuleGraphReady", modules });
+    }
+  }
+
+  /// Emits the JS thread time that the JS plugin wrappers recorded during this build, once all
+  /// of its hook calls have ended. See internal-docs/devtools/implementation.md, "JS thread self
+  /// time".
+  fn trace_action_js_self_times(&self) {
+    let sums = self.plugin_driver.js_self_times.take();
+    if !trace_action_enabled!() {
+      return;
+    }
+    let plugins = self.plugin_driver.plugins();
+    for (plugin_idx, hook, module_id, sum) in sums {
+      trace_action!(action::HookJsSelfTime {
+        action: "HookJsSelfTime",
+        hook,
+        plugin_name: plugins[plugin_idx].call_name().into_owned(),
+        plugin_id: plugin_idx.raw(),
+        module_id: module_id.map(|id| id.to_string()),
+        calls: sum.calls,
+        self_micros: sum.micros,
+      });
     }
   }
 

@@ -37,6 +37,7 @@ import {
   type PluginTimingsRecorder,
   type TimingOwner,
 } from '../utils/plugin-timings';
+import { JS_SELF_TIME_HOOKS, type JsSelfTimeHook, measureJsSelfTime } from './js-self-time';
 import type { Plugin, RolldownPlugin } from './index';
 import type { PluginWithInternalHooks } from './internal-hooks';
 import type { PluginContextData } from './plugin-context-data';
@@ -197,13 +198,21 @@ export function bindingifyPlugin(
   };
   // Keyed on the user's plugin object rather than its name: the same plugin configured
   // twice is two culprits, and `normalizePlugins` allows the duplicate name.
-  return wrapHandlers(result, { key: plugin, name: result.name, kind: 'plugin' }, timings);
+  // Watch builds open no devtools session, so there is nothing to report the time to.
+  const measureJsThread = options.devtools != null && !watchMode;
+  return wrapHandlers(
+    result,
+    { key: plugin, name: result.name, kind: 'plugin' },
+    timings,
+    measureJsThread,
+  );
 }
 
 function wrapHandlers(
   plugin: BindingPluginOptions,
   owner: TimingOwner,
   timings: PluginTimingsRecorder | undefined,
+  measureJsThread: boolean,
 ): BindingPluginOptions {
   for (const hookName of [
     'buildStart',
@@ -229,8 +238,12 @@ function wrapHandlers(
     'hotUpdate',
     'closeWatcher',
   ] as const) {
-    const raw = plugin[hookName] as any;
+    let raw = plugin[hookName] as any;
     if (raw) {
+      if (measureJsThread && (JS_SELF_TIME_HOOKS as readonly string[]).includes(hookName)) {
+        // Innermost, so the devtools time leaves out the `checks.pluginTimings` wrapper.
+        raw = measureJsSelfTime(hookName as JsSelfTimeHook, raw);
+      }
       const onError = (e: any, args: any[]) =>
         error(
           logPluginError(e, plugin.name, {

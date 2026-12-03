@@ -40,6 +40,15 @@ pub struct BindingPluginContext {
 
 #[napi]
 impl BindingPluginContext {
+  /// @internal Adds the time one call of this plugin's `resolveId` or `renderChunk` hook ran on the JS thread to
+  /// the build's devtools data. `hook` indexes `JS_SELF_TIME_HOOKS`. The plugin wrappers call it
+  /// only when devtools is enabled.
+  /// See internal-docs/devtools/implementation.md, "JS thread self time".
+  #[napi]
+  pub fn record_js_self_time(&self, hook: u32, micros: u32) {
+    self.inner.record_js_self_time(hook, None, micros);
+  }
+
   /// The module task of this hook call gets no saved result in the persistent cache. The
   /// JavaScript side calls it for what Rust cannot see, such as a hook that returns `meta`.
   #[napi]

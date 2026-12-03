@@ -72,6 +72,8 @@ pub struct PluginDriver {
   /// Shared, so the binding can keep the clocks of every build until the bundler closes
   /// without keeping the driver of every build.
   pub build_timings: Arc<BuildTimings>,
+  /// JS thread time of JS plugin hook calls in this build, for devtools.
+  pub js_self_times: Arc<crate::JsSelfTimes>,
   /// Pending `onLog` callback tasks spawned by `PluginContext::{info,warn,debug}`.
   pub(crate) log_hook_tasks: SharedLogHookTasks,
   pub(crate) cacheable_hooks: CacheableHooks,

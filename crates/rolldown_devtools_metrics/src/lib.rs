@@ -127,6 +127,12 @@ pub(crate) struct HookStat {
   /// "this plugin should declare a hook filter" signal (span-level equivalent: PR #10154's
   /// `result_kind`).
   pub(crate) noop_calls: usize,
+  /// Calls whose time on the JS thread `HookJsSelfTime` reported: only calls of plugins
+  /// written in JavaScript have it. 0 for a native plugin.
+  pub(crate) js_calls: usize,
+  /// Summed JS thread time of those calls. Unlike `micros`, it excludes the time a call
+  /// waited for the JS thread, so it ranks work rather than queueing.
+  pub(crate) js_self_micros: u64,
 }
 
 struct PendingCall {
@@ -241,6 +247,7 @@ impl MetricsAggregator {
       "HookLoadCallStart" => self.hook_start(value, "load", at),
       "HookTransformCallStart" => self.hook_start(value, "transform", at),
       "HookRenderChunkStart" => self.hook_start(value, "renderChunk", at),
+      "HookJsSelfTime" => self.fold_js_self_time(value),
       "HookResolveIdCallEnd"
       | "HookLoadCallEnd"
       | "HookTransformCallEnd"
@@ -500,6 +507,39 @@ impl MetricsAggregator {
       let entry = self.module_transform.entry(module_id).or_default();
       entry.count += 1;
       entry.micros += micros;
+    }
+  }
+}
+
+impl MetricsAggregator {
+  /// Folds `HookJsSelfTime`: the JS thread time of the calls of one JS plugin hook (for
+  /// `transform`, of one module), which the bundle emits before its last `BuildEnd`.
+  /// See internal-docs/devtools/implementation.md, "JS thread self time".
+  fn fold_js_self_time(&mut self, value: &serde_json::Value) {
+    let (Some(plugin), Some(micros), Some(calls)) = (
+      str_field(value, "plugin_name"),
+      value.get("self_micros").and_then(serde_json::Value::as_u64),
+      value.get("calls").and_then(serde_json::Value::as_u64),
+    ) else {
+      return;
+    };
+    let calls = usize::try_from(calls).unwrap_or(usize::MAX);
+    let hook = match value.get("hook").and_then(serde_json::Value::as_str) {
+      Some("resolveId") => "resolveId",
+      Some("load") => "load",
+      Some("transform") => "transform",
+      Some("renderChunk") => "renderChunk",
+      _ => return,
+    };
+    let stat = self.hook_calls.entry((plugin, hook)).or_default();
+    stat.js_calls += calls;
+    stat.js_self_micros += micros;
+    if hook == "transform"
+      && let Some(module_id) = str_field(value, "module_id")
+    {
+      let entry = self.module_transform.entry(module_id).or_default();
+      entry.js_calls += calls;
+      entry.js_self_micros += micros;
     }
   }
 }

@@ -35,7 +35,7 @@ mod imp {
 
   /// The mimalloc whose `mimalloc.h` the declarations above and the option numbers below match.
   /// Debug builds, which CI tests with, stop on any other version, so an update checks them again.
-  const CHECKED_MIMALLOC: c_int = 30700;
+  const CHECKED_MIMALLOC: c_int = 30702;
 
   struct Reclaimer {
     lock: Mutex<()>,

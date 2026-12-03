@@ -190,13 +190,10 @@ impl PreProcessEcmaAst {
       FxHashMap::default()
     };
 
-    // SAFETY: The Oxc transforms and PreProcessor below all build replacement nodes
-    // with the allocator supplied by this program cell.
-    let cell = unsafe { ast.program_cell_mut() };
-
     // Step 2: Run define plugin.
     if let Some(replace_global_define_config) = replace_global_define_config {
-      cell.with_mut(|WithMutFields { program, allocator, .. }| {
+      // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let ret = ReplaceGlobalDefines::new(allocator, replace_global_define_config.clone())
           .build(scoping.take().unwrap(), program);
         if !ret.changed {
@@ -217,7 +214,8 @@ impl PreProcessEcmaAst {
       // Run transformer on JS files containing `</script` to handle tagged template literals.
       || contains_script_closing_tag(source.as_bytes())
     {
-      cell.with_mut(|WithMutFields { program, allocator, .. }| {
+      // SAFETY: Transformer allocates new nodes in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|fields| {
         // Pass file path only for non-JS modules (TS/TSX/JSX) to enable tsconfig discovery.
         // For plain JS files, we skip tsconfig lookup since they don't need TS-specific transformations.
         let transform_options = bundle_options
@@ -227,12 +225,12 @@ impl PreProcessEcmaAst {
           preserve_jsx = true;
         }
 
-        let scoping = self.recreate_scoping(&mut scoping, program);
+        let scoping = self.recreate_scoping(&mut scoping, fields.program);
         // Import attributes are not part of the file name, e.g. `_jsxFileName`.
         let stable_path =
           stable_id.strip_suffix(module_id.attributes_suffix()).unwrap_or(stable_id);
-        let ret = Transformer::new(allocator, Path::new(stable_path), &transform_options)
-          .build_with_scoping(scoping, program);
+        let ret = Transformer::new(fields.allocator, Path::new(stable_path), &transform_options)
+          .build_with_scoping(scoping, fields.program);
 
         let diagnostics = ret.diagnostics;
         if diagnostics.has_errors() {
@@ -255,14 +253,16 @@ impl PreProcessEcmaAst {
       })?;
     }
 
+    let program = ast.program();
     debug_assert!(
-      cell.program().source_type.is_javascript(),
+      program.source_type.is_javascript(),
       "ECMAScript transform must produce a JavaScript AST"
     );
 
     // Step 4: Run inject plugin.
     if !bundle_options.inject.is_empty() {
-      cell.with_mut(|WithMutFields { program, allocator, .. }| {
+      // SAFETY: InjectGlobalVariables builds its imports and references in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let new_scoping = self.recreate_scoping(&mut scoping, program);
         let inject_config = bundle_options.oxc_inject_global_variables_config.clone();
         let ret = InjectGlobalVariables::new(allocator, inject_config).build(new_scoping, program);
@@ -275,7 +275,8 @@ impl PreProcessEcmaAst {
     // Step 5: Run DCE.
     // Avoid DCE for lazy export.
     if bundle_options.treeshake.is_some() && !has_lazy_export {
-      cell.with_mut(|WithMutFields { program, allocator, .. }| {
+      // SAFETY: Compressor uses the program's arena for replacement nodes.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
         let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
         treeshake.invalid_import_side_effects = true;
@@ -289,8 +290,9 @@ impl PreProcessEcmaAst {
     }
 
     // Step 6: Modify AST for Rolldown.
-    let (scoping, import_defer_spans, facade_symbol_reserve) =
-      cell.with_mut(|WithMutFields { program, allocator, .. }| {
+    // SAFETY: PreProcessor builds new nodes in the program's arena.
+    let (scoping, import_defer_spans, facade_symbol_reserve) = unsafe { ast.program_cell_mut() }
+      .with_mut(|WithMutFields { program, allocator, .. }| {
         let mut pre_processor = PreProcessor::new(
           allocator,
           bundle_options.keep_names,

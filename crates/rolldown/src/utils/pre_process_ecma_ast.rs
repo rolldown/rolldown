@@ -250,7 +250,8 @@ impl PreProcessEcmaAst {
 
     // Step 0: Move directive comments attached to 0 so that it's not removed when the directives are removed
     if !ast.program().directives.is_empty() && !ast.program().comments.is_empty() {
-      ast.program.with_mut(|WithMutFields { program, .. }| {
+      // SAFETY: Only comment offsets are changed.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
         let mut i = 0;
         for directive in &program.directives {
           while i < program.comments.len() {
@@ -268,7 +269,8 @@ impl PreProcessEcmaAst {
 
     // Step 1: Build initial semantic data and check for semantic errors.
     let mut reserved_facade_symbols: u32 = 0;
-    let semantic_ret = ast.program.with_dependent(|_owner, dep| {
+    let cell = ast.program_cell();
+    let semantic_ret = cell.with_dependent(|_owner, dep| {
       let builder = semantic_builder_for_transform().with_check_syntax_error(true);
       if may_reuse_initial_scoping {
         reserved_facade_symbols = facade_symbol_reserve(&dep.program, is_dev_mode);
@@ -306,9 +308,7 @@ impl PreProcessEcmaAst {
     // respective `NotApplied` variants when the parser cannot apply them.
     // Aligns with Rollup's `INVALID_ANNOTATION` log code.
     if should_warn_on_invalid_annotation {
-      warnings.extend(ast.program.with_dependent(|_owner, dep| {
-        invalid_annotation_warnings(&dep.program, &source, resolved_id)
-      }));
+      warnings.extend(invalid_annotation_warnings(cell.program(), &source, resolved_id));
     }
 
     self.stats = semantic_ret.semantic.stats();
@@ -348,7 +348,8 @@ impl PreProcessEcmaAst {
     // full list `should_transform_js` is decided from.
     let mut preserve_jsx = false;
     if should_run_transformer {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      // SAFETY: Transformer allocates new nodes in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|fields| {
         // Pass file path only for non-JS modules (TS/TSX/JSX) to enable tsconfig discovery.
         // For plain JS files, we skip tsconfig lookup since they don't need TS-specific transformations.
         let transform_options = bundle_options
@@ -358,13 +359,13 @@ impl PreProcessEcmaAst {
           preserve_jsx = true;
         }
 
-        let scoping = self.recreate_scoping(&mut scoping, program);
+        let scoping = self.recreate_scoping(&mut scoping, fields.program);
         reserved_facade_symbols = 0;
         // Import attributes are not part of the file name, e.g. `_jsxFileName`.
         let stable_path =
           stable_id.strip_suffix(module_id.attributes_suffix()).unwrap_or(stable_id);
-        let ret = Transformer::new(allocator, Path::new(stable_path), &transform_options)
-          .build_with_scoping(scoping, program);
+        let ret = Transformer::new(fields.allocator, Path::new(stable_path), &transform_options)
+          .build_with_scoping(scoping, fields.program);
 
         let diagnostics = ret.diagnostics;
         if diagnostics.has_errors() {
@@ -387,8 +388,9 @@ impl PreProcessEcmaAst {
       })?;
     }
 
+    let program = ast.program();
     debug_assert!(
-      ast.program().source_type.is_javascript(),
+      program.source_type.is_javascript(),
       "ECMAScript transform must produce a JavaScript AST"
     );
 
@@ -407,7 +409,8 @@ impl PreProcessEcmaAst {
     // Step 5: Run DCE.
     // Avoid DCE for lazy export.
     if should_run_dce {
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+      // SAFETY: Compressor uses the program's arena for replacement nodes.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
         let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
         treeshake.invalid_import_side_effects = true;
@@ -421,8 +424,9 @@ impl PreProcessEcmaAst {
     }
 
     // Step 6: Modify AST for Rolldown.
-    let (scoping, import_defer_spans, facade_symbol_reserve) =
-      ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+    // SAFETY: PreProcessor builds new nodes in the program's arena.
+    let (scoping, import_defer_spans, facade_symbol_reserve) = unsafe { ast.program_cell_mut() }
+      .with_mut(|WithMutFields { program, allocator, .. }| {
         self.run_pre_processor(program, allocator, scoping, reserved_facade_symbols, bundle_options)
       });
 
@@ -463,7 +467,8 @@ impl PreProcessEcmaAst {
     reserved_facade_symbols: &mut u32,
     define_config: &GlobalDefineConfig,
   ) {
-    ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+    // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
+    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
       let prev_scoping = scoping.take().unwrap();
       let prev_references_len = prev_scoping.references_len();
       let ret = ReplaceGlobalDefines::new(allocator, define_config.config().clone())
@@ -489,7 +494,8 @@ impl PreProcessEcmaAst {
     should_run_dce: bool,
     is_dev_mode: bool,
   ) {
-    ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+    // SAFETY: InjectGlobalVariables builds its imports and references in the program's arena.
+    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
       let new_scoping = if let Some(existing) = scoping.take() {
         existing
       } else if !should_run_dce {
@@ -572,7 +578,8 @@ impl PreProcessEcmaAst {
     if symbols.is_empty() {
       return;
     }
-    ast.program.with_mut(|WithMutFields { program, .. }| {
+    // SAFETY: The visitor only clears annotations and rebuilds semantic IDs.
+    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
       ClearNoSideEffects { symbols: &symbols }.visit_program(program);
       *scoping = Some(self.build_scoping(program, extra_symbols));
     });
@@ -773,7 +780,7 @@ mod tests {
     }
   }
 
-  fn collect_node_ids(ast: &EcmaAst) -> Vec<NodeId> {
+  fn collect_node_ids(ast: &mut EcmaAst) -> Vec<NodeId> {
     let mut collector = NodeIdCollector { ids: Vec::new() };
     collector.visit_program(ast.program());
     collector.ids
@@ -781,16 +788,14 @@ mod tests {
 
   #[test]
   fn invalid_annotations_have_warning_severity_and_matching_guidance() {
-    let ast = EcmaCompiler::parse(
+    let mut ast = EcmaCompiler::parse(
       "main.js",
       "/* #__PURE__ */ globalThis.foo; /* #__NO_SIDE_EFFECTS__ */ globalThis.bar;",
       SourceType::default(),
     )
     .unwrap();
     let source = ast.source().clone();
-    let warnings = ast
-      .program
-      .with_dependent(|_owner, dep| invalid_annotation_warnings(&dep.program, &source, "main.js"));
+    let warnings = invalid_annotation_warnings(ast.program(), &source, "main.js");
 
     assert_eq!(warnings.len(), 2);
     for (warning, anchor) in warnings.iter().zip(["pure", "no-side-effects"]) {
@@ -839,10 +844,8 @@ mod tests {
       OxcParseType::Ts => SourceType::ts(),
       OxcParseType::Tsx => SourceType::tsx(),
     };
-    let ast = EcmaCompiler::parse("test.js", case.source, source_type).unwrap();
-    let scoping = ast.program.with_dependent(|_owner, dep| {
-      semantic_builder_for_transform().build(&dep.program).semantic.into_scoping()
-    });
+    let mut ast = EcmaCompiler::parse("test.js", case.source, source_type).unwrap();
+    let scoping = semantic_builder_for_transform().build(ast.program()).semantic.into_scoping();
     let (_, has_ambient) =
       extract_ts_enum_values_and_ambient_match(&scoping, &case.parsed_type, Some(&config));
     let actual = config.may_match(
@@ -1089,7 +1092,7 @@ mod tests {
     let ast = EcmaCompiler::parse(filename, case.source, source_type).unwrap();
     let module_id = ModuleId::new(filename);
 
-    let res = PreProcessEcmaAst::default()
+    let mut res = PreProcessEcmaAst::default()
       .build(
         ast,
         filename,
@@ -1118,9 +1121,9 @@ mod tests {
       case.name
     );
 
-    let actual_node_ids = collect_node_ids(&res.ast);
+    let actual_node_ids = collect_node_ids(&mut res.ast);
     let fresh_scoping = EcmaAst::make_semantic(res.ast.program()).into_scoping();
-    let expected_node_ids = collect_node_ids(&res.ast);
+    let expected_node_ids = collect_node_ids(&mut res.ast);
 
     assert_eq!(actual_node_ids, expected_node_ids, "NodeId mismatch for case: {}", case.name);
     assert_eq!(

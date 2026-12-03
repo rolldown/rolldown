@@ -68,7 +68,8 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
   ) -> HookTransformAstReturn {
     let mut ast = args.ast;
     let preload_marker_module_id = args.stable_id.to_owned();
-    ast.program.with_mut(|fields| {
+    // SAFETY: The visitor builds replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       let ast_builder = AstBuilder::new(fields.allocator);
       let mut visitor = BuildImportAnalysisVisitor::new(
         ast_builder,

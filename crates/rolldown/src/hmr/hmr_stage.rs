@@ -1074,7 +1074,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       self.options.optimization.is_pife_for_module_wrappers_enabled();
     let modules = &self.module_table().modules;
 
-    ast.program.with_mut(|fields| {
+    // SAFETY: The finalizer builds replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       // Re-running semantic re-stamps every NodeId. The NodeId-keyed side-table lookups
       // below still hit only because the clone is unmutated at this point: identical tree
       // shape re-derives exactly the scan-time ids (see internal-docs/ast-mutation/implementation.md).

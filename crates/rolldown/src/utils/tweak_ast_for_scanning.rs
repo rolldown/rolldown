@@ -449,7 +449,8 @@ mod tests {
     let drop_labels: FxHashSet<String> = case.drop_label.into_iter().map(str::to_string).collect();
     let drop_labels_opt = (!drop_labels.is_empty()).then_some(&drop_labels);
 
-    ast.program.with_mut(|WithMutFields { program, allocator, .. }| {
+    // SAFETY: PreProcessor builds new nodes in the program's arena.
+    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
       let mut pre_processor = PreProcessor::new(allocator, case.keep_names, drop_labels_opt, false);
       pre_processor.visit_program(program);
       assert_eq!(

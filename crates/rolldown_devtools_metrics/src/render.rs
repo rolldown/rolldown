@@ -250,8 +250,8 @@ pub(crate) fn render_entry(report: &Report) -> String {
   if js_noop_hooks > 0 {
     writeln!(
       out,
-      "{} did no work in at least 9 of 10 calls — a hook filter would skip those calls \
-       (`timing.md`, \"Hooks that did no work\")\n",
+      "{} returned nothing in at least 9 of 10 calls — check whether a hook filter can skip \
+       those calls (`timing.md`, \"Hooks that returned nothing\")\n",
       plural(js_noop_hooks as usize, "JavaScript plugin hook"),
     )
     .unwrap();
@@ -263,7 +263,7 @@ pub(crate) fn render_entry(report: &Report) -> String {
     "| `metrics.json` | you need one precise number or the `delta`/`baselineDelta` sections — query it (jq/grep a metric id), don't read it wholesale |\n",
   );
   out.push_str(
-    "| `timing.md` | investigating slow builds: stage split, plugin & hook cost, hooks that did no work |\n",
+    "| `timing.md` | investigating slow builds: stage split, plugin & hook cost, hooks that returned nothing |\n",
   );
   out.push_str(
     "| `chunks.md` | bundle size: chunk composition, reasons & cross-chunk duplication |\n",
@@ -318,9 +318,9 @@ pub(crate) fn render_timing(report: &Report) -> String {
   out.push_str("## Hook cost by plugin & type\n\n");
   out.push_str(
     "Durations are measured at event emission and summed across concurrent calls, so they can \
-     exceed wall-clock on parallel builds. No-op = the hook ran but did nothing (resolveId/\
-     load/renderChunk returned nothing; transform returned the code unchanged) — a high no-op \
-     share on a hot hook means the plugin should declare a hook filter.\n\n",
+     exceed wall-clock on parallel builds. No-op = the call returned nothing (resolveId/\
+     load/renderChunk returned nothing; transform returned the code unchanged). A high no-op \
+     share on a hot hook can mean the plugin should declare a hook filter.\n\n",
   );
   let mut rows: Vec<(&str, &str, &crate::report::HookRow)> = report
     .plugins
@@ -352,7 +352,7 @@ pub(crate) fn render_timing(report: &Report) -> String {
     out.push('\n');
   }
 
-  out.push_str("## Hooks that did no work\n\n");
+  out.push_str("## Hooks that returned nothing\n\n");
   let noop_rows: Vec<&crate::report::NoopHookRow> =
     report.noop_hooks.iter().take(NOOP_VIEW_LEN).collect();
   if noop_rows.is_empty() {
@@ -364,9 +364,10 @@ pub(crate) fn render_timing(report: &Report) -> String {
        no-op calls first, then Rust plugin hooks (`builtin:*`, `rolldown:*`), which cost \
        little per call. \
        A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook \
-       still paid the Rust→JavaScript crossing. \"all\" = every call; \"most\" = at least \
-       nine calls in ten. The fix is a hook filter that skips the modules the hook does not \
-       change, or dropping the hook.\n",
+       still paid the Rust→JavaScript crossing. Returning nothing does not mean the call had \
+       no effect: a hook can emit files or record state and still return nothing. \"all\" = \
+       every call; \"most\" = at least nine calls in ten. A hook filter can skip the calls \
+       where the hook returns before doing anything.\n",
     )
     .unwrap();
     out.push_str("| Plugin | Hook | Calls | No-op | Share |\n| --- | --- | --- | --- | --- |\n");
@@ -800,7 +801,7 @@ don't load the whole file into context.
 | --- | --- |
 | `entry.md` | One-paragraph summary + file index. Start here for orientation. |
 | `metrics.json` | Canonical machine-readable report (schema-versioned): flat `metrics` id map, sections, `delta`, `baselineDelta`. For tools and precise lookups. |
-| `timing.md` | Where build time went: scan/generate split, per-plugin hook cost, hooks that did no work, transform hotspots. |
+| `timing.md` | Where build time went: scan/generate split, per-plugin hook cost, hooks that returned nothing, transform hotspots. |
 | `chunks.md` | Output composition: chunk reasons/sizes, largest assets, cross-chunk duplication. |
 | `modules.md` | Module graph: import kinds, most-imported, shared-across-entries. |
 | `packages.md` | Dependency bloat: largest packages, duplicate versions. |
@@ -832,7 +833,7 @@ otherwise).
 | `packages.count` / `packages.direct_count` / `packages.transitive_count` | Package graph size. |
 | `packages.duplicate_version_count` | Packages shipped at multiple versions (dedupe = size win). |
 | `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume and cost (summed across concurrent calls). |
-| `plugins.hook_noop_call_count` | Hook calls that did no work (returned nothing, or transform returned the code unchanged). High share ⇒ plugins should declare hook filters; compare across builds to verify a filter change. |
+| `plugins.hook_noop_call_count` | Hook calls that returned nothing, or transforms that returned the code unchanged. Such a call can still have side effects, such as emitting a file. High share on JavaScript hooks ⇒ check whether hook filters can skip them; compare across builds to verify a filter change. |
 | `plugins.noop_hook_count` | Hooks whose every call was a no-op, Rust plugin hooks included. |
 | `plugins.js_noop_hook_count` | JavaScript plugin hooks (not `builtin:*` or `rolldown:*`, which run in Rust) where at least 9 in 10 calls were no-ops. Each one is a hook filter the plugin should declare; `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then Rust plugin hooks. |
 

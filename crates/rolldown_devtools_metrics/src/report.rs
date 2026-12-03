@@ -263,7 +263,7 @@ pub(crate) struct PluginSection {
   pub name: String,
   pub calls: usize,
   pub ms: f64,
-  /// Calls that did no work, summed across hooks — see [`HookRow::noop_calls`].
+  /// No-op calls (returned nothing), summed across hooks — see [`HookRow::noop_calls`].
   pub noop_calls: usize,
   pub hooks: BTreeMap<String, HookRow>,
 }
@@ -273,9 +273,9 @@ pub(crate) struct PluginSection {
 pub(crate) struct HookRow {
   pub calls: usize,
   pub ms: f64,
-  /// Calls that did no work: `resolveId`/`load`/`renderChunk` returned nothing, `transform`
-  /// returned nothing or the code unchanged. High no-op share on a hot hook ⇒ the plugin
-  /// should declare a hook filter.
+  /// No-op calls: `resolveId`/`load`/`renderChunk` returned nothing, `transform` returned
+  /// nothing or the code unchanged. Such a call can still have side effects (emitting a file,
+  /// recording state), so a high no-op share is a reason to check for a hook filter, not proof.
   pub noop_calls: usize,
 }
 

@@ -230,12 +230,14 @@ mod imp {
   fn release_thread_pages() {
     // SAFETY: called on the owner thread, outside any other mimalloc call.
     unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
+    crate::ast_heap::abandon_current_thread_pages();
   }
 
   /// Runs on a Tokio thread right before it exits.
   pub fn collect_exiting_thread() {
     // SAFETY: called on the owner thread, outside any other mimalloc call.
     unsafe { mi_collect(false) };
+    crate::ast_heap::collect_current_thread();
   }
 
   struct Round {

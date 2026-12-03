@@ -25,7 +25,7 @@ use rolldown_common::{
 use rolldown_utils::{concat_string, ecmascript::legitimize_identifier_name};
 use rustc_hash::FxHashMap;
 
-/// What `experimentalInlineCommonChunks` adds to one file's naming. The modules and synthetic
+/// What `inlineChunks` adds to one file's naming. The modules and synthetic
 /// statements of every record the file carries are named in the file's namespace, because their
 /// factories are printed into it; the file also declares one bridge per record it reads, one per
 /// record each carried factory reads, and the factories' `exports` parameter. See

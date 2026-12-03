@@ -1427,7 +1427,7 @@ impl GenerateStage<'_> {
     cascade: RuntimeMergeCascade,
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
   ) {
-    // `experimentalInlineCommonChunks` registers registry demand on the files that read records
+    // `inlineChunks` registers registry demand on the files that read records
     // after every merge proof below has run, so a merged runtime could end up imported by files
     // the proof never counted. The runtime stays a standalone chunk while the feature is on.
     if self.options.inline_common_chunks.is_some() {

@@ -1520,7 +1520,7 @@
       ]
     },
     "InlineCommonChunksOptions": {
-      "description": "`output.codeSplitting.experimentalInlineCommonChunks`, as the user wrote it.\n\nSee internal-docs/inline-common-chunks/design.md.",
+      "description": "`output.codeSplitting.inlineChunks`, as the user wrote it.\n\nSee internal-docs/inline-common-chunks/design.md.",
       "type": "object",
       "properties": {
         "maxSize": {

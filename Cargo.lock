@@ -2958,7 +2958,6 @@ name = "rolldown_plugin_inject"
 version = "1.4.0"
 dependencies = [
  "oxc",
- "rolldown",
  "rolldown_common",
  "rolldown_ecmascript",
  "rolldown_plugin",
@@ -3013,7 +3012,7 @@ dependencies = [
  "anyhow",
  "oxc",
  "regex",
- "rolldown",
+ "rolldown_common",
  "rolldown_plugin",
  "rolldown_testing",
  "rolldown_utils",

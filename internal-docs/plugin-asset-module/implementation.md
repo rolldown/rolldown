@@ -77,6 +77,10 @@ The asset plugin's `load` runs `Post`, so a user plugin can answer first, for ex
 
 This only applies when a `new URL()` record is the first to reach the module, because the asserted type comes from that record. A module first reached by a plain `import` has no asserted type, so its `new URL()` is left unrewritten.
 
+### A `new URL()` target that is also an entry
+
+The target loads as the entry, and the `new URL()` points at its chunk (`topics/new_url/entry_target`). Entries resolve while other modules load, so a parsed importer can reach the target before its entry resolves. The module loader therefore holds the task of a `new URL()` target until every `input` entry resolves (`ModuleLoader::deferred_new_url_targets`). An entry that resolves to the target starts the task as the entry. A `this.load()` of the target starts it at once, so a `resolveId` hook that loads the target does not wait forever.
+
 ## Related
 
 - `crates/rolldown_plugin_asset_module/` — plugin implementation

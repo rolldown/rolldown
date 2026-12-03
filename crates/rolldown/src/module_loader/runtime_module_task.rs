@@ -5,8 +5,8 @@ use oxc::ast_visit::VisitJsMut;
 use oxc::span::SourceType;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  EcmaView, ExportsKind, FlatOptions, ImportAttributes, ModuleDefFormat, ModuleIdx, ModuleType,
-  NormalModule, StableModuleId, StmtEvalFlags, side_effects::DeterminedSideEffects,
+  EcmaView, ExportsKind, FlatOptions, ImportAttributes, ModuleDefFormat, ModuleIdList, ModuleIdx,
+  ModuleType, NormalModule, StableModuleId, StmtEvalFlags, side_effects::DeterminedSideEffects,
   side_effects::HookSideEffects,
 };
 use rolldown_common::{
@@ -185,12 +185,12 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         import_records: IndexVec::default(),
         sourcemap_chain: Arc::new(sourcemap_chain),
         // The internal runtime module `importers/imported` should be skip.
-        importers: FxIndexSet::default(),
+        importers: ModuleIdList::default(),
         importers_idx: FxIndexSet::default(),
-        dynamic_importers: FxIndexSet::default(),
+        dynamic_importers: ModuleIdList::default(),
         dynamic_importers_idx: FxIndexSet::default(),
-        imported_ids: FxIndexSet::default(),
-        dynamically_imported_ids: FxIndexSet::default(),
+        imported_ids: ModuleIdList::default(),
+        dynamically_imported_ids: ModuleIdList::default(),
         side_effects: determined_side_effects,
         named_imports,
         named_exports,

@@ -4,9 +4,11 @@ mod source_joiner;
 
 use std::borrow::Cow;
 
-use oxc_sourcemap::{LookupCursor, SourceMapParts, Token};
+use oxc_sourcemap::LookupCursor;
 
-pub use oxc_sourcemap::{JSONSourceMap, OwnedSourceMap, SourceMapBuilder, SourcemapVisualizer};
+pub use oxc_sourcemap::{
+  JSONSourceMap, OwnedSourceMap, SourceMapBuilder, SourceMapParts, SourcemapVisualizer, Token,
+};
 pub use resolve_sources::{resolve_sources_against_module, source_names_module};
 pub use source_joiner::SourceJoiner;
 
@@ -24,7 +26,7 @@ pub fn sourcemap_from_json(json: &str) -> Option<SourceMap> {
   oxc_sourcemap::SourceMap::from_json_string(json).ok().map(oxc_sourcemap::SourceMap::into_owned)
 }
 
-pub use crate::source::{Source, SourceMapSource};
+pub use crate::source::{SharedSourceMapSource, Source, SourceMapSource};
 
 /// Strips the first `lines` destination lines from the sourcemap, decrementing all remaining
 /// destination line numbers accordingly. Used to re-anchor a sourcemap after removing a
@@ -83,6 +85,163 @@ pub fn collapse_sourcemaps(sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>]) ->
   let (sources, source_contents) = copy_sources(sourcemap_chain[0], None);
   let names = copy_names(sourcemap_chain, None);
   SourceMap::new(None, names, None, sources, source_contents, tokens, None)
+}
+
+/// Collapses `[origin_map, second_map]` while consuming `origin_map` by value so its `sources`,
+/// `source_contents`, and `names` allocations are moved directly without cloning.
+pub fn collapse_two_sourcemaps_owned(
+  origin_map: SourceMap,
+  second_map: &oxc_sourcemap::SourceMap<'_>,
+) -> SourceMap {
+  #[expect(clippy::cast_possible_truncation)]
+  let origin_name_count = origin_map.get_names().len() as u32;
+  let mut chain_with_offsets = [(origin_map.lookup_cursor(), 0u32)];
+  let tokens = if origin_name_count == 0 {
+    remap_tokens::<false, false>(second_map, &mut chain_with_offsets, 0, &mut [])
+  } else {
+    remap_tokens::<true, false>(second_map, &mut chain_with_offsets, origin_name_count, &mut [])
+  };
+  drop(chain_with_offsets);
+  let mut parts = origin_map.into_parts();
+  parts.names.reserve(second_map.get_names().len());
+  parts.names.extend(second_map.get_names().map(owned));
+  SourceMap::new(None, parts.names, None, parts.sources, parts.source_contents, tokens, None)
+}
+
+/// Stateless/cursor-assisted single-token trace against a pre-built `generate_lookup_table()`
+/// slice (`origin_lines`), enabling callers with Rayon to trace large token slices in parallel.
+#[inline]
+pub fn trace_token_in_lookup_table(
+  token: Token,
+  origin_lines: &[&[Token]],
+  origin_name_count: u32,
+  prev: &mut Option<(u32, usize)>,
+) -> Option<Token> {
+  token.get_source_id()?;
+  let line = token.get_src_line();
+  let col = token.get_src_col();
+  let line_tokens = *origin_lines.get(line as usize)?;
+  let mut next = match *prev {
+    Some((prev_line, index))
+      if prev_line == line && (index == 0 || line_tokens[index - 1].get_dst_col() < col) =>
+    {
+      index
+    }
+    _ => 0,
+  };
+  let end = line_tokens.len().min(next + 8);
+  while next < end && line_tokens[next].get_dst_col() < col {
+    next += 1;
+  }
+  if next == end {
+    next += line_tokens[next..].partition_point(|t| t.get_dst_col() < col);
+  }
+  let idx = if line_tokens.get(next).is_some_and(|t| t.get_dst_col() == col) {
+    next
+  } else {
+    next.saturating_sub(1)
+  };
+  let traced = *line_tokens.get(idx)?;
+  *prev = Some((line, idx));
+  traced.get_source_id()?;
+  let name_id = if origin_name_count == 0 {
+    token.get_name_id()
+  } else {
+    traced.get_name_id().or_else(|| token.get_name_id().map(|id| id + origin_name_count))
+  };
+  Some(Token::new(
+    token.get_dst_line(),
+    token.get_dst_col(),
+    traced.get_src_line(),
+    traced.get_src_col(),
+    traced.get_source_id(),
+    name_id,
+  ))
+}
+
+/// Applies the exact per-line unmapped-segment compaction rules of `remap_tokens` to pre-traced
+/// tokens.
+pub fn compact_traced_tokens(second_tokens: &[Token], traced: &[Option<Token>]) -> Box<[Token]> {
+  debug_assert_eq!(second_tokens.len(), traced.len());
+  let mut remapped = Vec::with_capacity(second_tokens.len());
+  let mut dst_line = None;
+  let mut has_mapping = false;
+  let mut is_mapped = false;
+  let mut leading_unmapped = None;
+
+  for (token, mapped_token) in second_tokens.iter().zip(traced.iter()) {
+    if dst_line != Some(token.get_dst_line()) {
+      dst_line = Some(token.get_dst_line());
+      has_mapping = false;
+      is_mapped = false;
+      leading_unmapped = None;
+    }
+
+    if let Some(mapped_token) = *mapped_token {
+      if !has_mapping {
+        if let Some(leading_unmapped) = leading_unmapped.take() {
+          remapped.push(leading_unmapped);
+        }
+        has_mapping = true;
+      }
+      remapped.push(mapped_token);
+      is_mapped = true;
+    } else if is_mapped {
+      remapped.push(Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None));
+      is_mapped = false;
+    } else if !has_mapping && leading_unmapped.is_none() {
+      leading_unmapped =
+        Some(Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None));
+    }
+  }
+
+  remapped.into_boxed_slice()
+}
+
+/// Like [`compact_traced_tokens`], but consumes chunked trace results directly, freeing each
+/// chunk as it goes instead of allocating a second full-length `Vec<Option<Token>>`.
+pub fn compact_traced_token_chunks(
+  second_tokens: &[Token],
+  traced_chunks: Vec<Vec<Option<Token>>>,
+) -> Box<[Token]> {
+  let mut remapped = Vec::with_capacity(second_tokens.len());
+  let mut dst_line = None;
+  let mut has_mapping = false;
+  let mut is_mapped = false;
+  let mut leading_unmapped = None;
+  let mut offset = 0usize;
+
+  for chunk in traced_chunks {
+    let second_slice = &second_tokens[offset..offset + chunk.len()];
+    offset += chunk.len();
+    for (token, mapped_token) in second_slice.iter().zip(chunk.iter()) {
+      if dst_line != Some(token.get_dst_line()) {
+        dst_line = Some(token.get_dst_line());
+        has_mapping = false;
+        is_mapped = false;
+        leading_unmapped = None;
+      }
+
+      if let Some(mapped_token) = *mapped_token {
+        if !has_mapping {
+          if let Some(leading_unmapped) = leading_unmapped.take() {
+            remapped.push(leading_unmapped);
+          }
+          has_mapping = true;
+        }
+        remapped.push(mapped_token);
+        is_mapped = true;
+      } else if is_mapped {
+        remapped.push(Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None));
+        is_mapped = false;
+      } else if !has_mapping && leading_unmapped.is_none() {
+        leading_unmapped =
+          Some(Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None));
+      }
+    }
+  }
+  debug_assert_eq!(offset, second_tokens.len());
+  remapped.into_boxed_slice()
 }
 
 /// Like `collapse_sourcemaps`, but keeps only the sources and names that a traced token

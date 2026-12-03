@@ -59,7 +59,6 @@ catalog:
   chalk: ^5.3.0
   change-case: ^5.4.4
   connect: ^3.7.0
-  consola: ^3.4.2
   dedent: ^1.5.3
   diff: ^9.0.0
   # `overrides.emnapi` above pins the same version; keep both in sync.
@@ -129,7 +128,6 @@ trustPolicyExcludePrune: true
 trustPolicyExclude:
   - chokidar@4.0.3
   - rxjs@7.8.2
-  - tsrs@7.1.0-beta.tsrs4
 
 verifyDepsBeforeRun: install
 minimumReleaseAgeExcludePrune: true

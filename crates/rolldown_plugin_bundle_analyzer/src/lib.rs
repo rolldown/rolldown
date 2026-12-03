@@ -177,13 +177,13 @@ impl BundleAnalyzerPlugin {
     for (module_id, &module_idx) in &module_id_to_idx {
       if let Some(info) = ctx.get_module_info(module_id) {
         // Static importers
-        for importer_id in &info.importers {
+        for importer_id in info.importers.iter() {
           if let Some(&importer_idx) = module_id_to_idx.get(importer_id.as_str()) {
             module_importers.entry(module_idx).or_default().insert(importer_idx);
           }
         }
         // Dynamic importers
-        for importer_id in &info.dynamic_importers {
+        for importer_id in info.dynamic_importers.iter() {
           if let Some(&importer_idx) = module_id_to_idx.get(importer_id.as_str()) {
             module_importers.entry(module_idx).or_default().insert(importer_idx);
           }
@@ -301,14 +301,14 @@ impl BundleAnalyzerPlugin {
         let mut deps = FxHashSet::default();
 
         // Static imports
-        for imported_id in &info.imported_ids {
+        for imported_id in info.imported_ids.iter() {
           if let Some(&imported_idx) = module_id_to_idx.get(imported_id.as_str()) {
             deps.insert(imported_idx);
           }
         }
 
         // Dynamic imports
-        for imported_id in &info.dynamically_imported_ids {
+        for imported_id in info.dynamically_imported_ids.iter() {
           if let Some(&imported_idx) = module_id_to_idx.get(imported_id.as_str()) {
             deps.insert(imported_idx);
           }

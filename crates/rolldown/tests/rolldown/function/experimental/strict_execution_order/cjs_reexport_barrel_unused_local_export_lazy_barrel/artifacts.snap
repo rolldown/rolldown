@@ -1,0 +1,69 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// barrel/pure.js
+var pure;
+function init_pure() {
+	return (init_pure = __esmMin((() => {
+		pure = "pure";
+	})))();
+}
+// barrel/dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.cjs = "cjs";
+}));
+var import_dep;
+function init_barrel_cjs_0() {
+	return (init_barrel_cjs_0 = __esmMin((() => {
+		import_dep = require_dep();
+	})))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_pure(), init_barrel_cjs_0();
+		assert.deepStrictEqual([import_dep.cjs, pure], ["cjs", "pure"]);
+	})))();
+}
+init_main();
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// barrel/pure.js
+const pure = "pure";
+// barrel/dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.cjs = "cjs";
+}));
+var import_dep;
+function init_barrel_cjs_0() {
+	return (init_barrel_cjs_0 = __esmMin((() => {
+		import_dep = require_dep();
+	})))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_barrel_cjs_0();
+		assert.deepStrictEqual([import_dep.cjs, pure], ["cjs", "pure"]);
+	})))();
+}
+init_main();
+
+```

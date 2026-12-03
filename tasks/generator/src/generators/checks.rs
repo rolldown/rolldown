@@ -334,15 +334,16 @@ fn generate_validate_check_options(
   }
   let replaced_code = format!(
     r"
-const ChecksOptionsSchema = v.strictObject({{
-  {}
-}})
+const createChecksOptionsSchema = () =>
+  v.strictObject({{
+    {}
+  }});
       ",
     fields.join("\n    ")
   )
   .trim()
   .to_string();
 
-  let span = extract_toplevel_item_span(source, path, "ChecksOptionsSchema").unwrap();
+  let span = extract_toplevel_item_span(source, path, "createChecksOptionsSchema").unwrap();
   (replaced_code, span)
 }

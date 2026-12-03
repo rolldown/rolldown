@@ -124,6 +124,7 @@ impl GenerateStage<'_> {
             rendered_concatenated_wrapped_module_parts,
             mut module_diagnostics,
             hoisted_names,
+            external_imports,
           ) = ctx.finalize_normal_module(&mut ast, ast_scope);
           if let Some(callees) = bridge_callees.get(&chunk_idx) {
             module_diagnostics.extend(bare_bridge_callee(
@@ -144,7 +145,15 @@ impl GenerateStage<'_> {
           let payload = (!transferred_import_record.is_empty()
             || !matches!(concatenated_wrapped_module_kind, ConcatenateWrappedModuleKind::None))
           .then_some((idx, transferred_import_record, rendered_concatenated_wrapped_module_parts));
-          Some((payload, module_diagnostics, idx, hoisted_names, printed))
+          Some((
+            payload,
+            module_diagnostics,
+            idx,
+            hoisted_names,
+            chunk_idx,
+            external_imports,
+            printed,
+          ))
         })
         .collect::<Vec<_>>()
     });
@@ -152,8 +161,11 @@ impl GenerateStage<'_> {
     let mut transferred_imports = FxHashMap::default();
     let mut diagnostics = vec![];
     let mut printed_modules: IndexModuleRenderOutput = ast_table.iter().map(|_| None).collect();
-    for (payload, module_diagnostics, idx, hoisted_names, printed) in finalized {
+    for (payload, module_diagnostics, idx, hoisted_names, chunk_idx, external_imports, printed) in
+      finalized
+    {
       printed_modules[idx] = printed;
+      chunk_graph.chunk_table[chunk_idx].body_external_imports.extend(external_imports);
       diagnostics.extend(module_diagnostics);
       if !hoisted_names.is_empty() {
         self.hoisted_keep_names.insert(idx, hoisted_names);

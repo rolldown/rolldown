@@ -21,6 +21,7 @@ use rolldown_common::{
   SharedModuleSideEffectsOverrides, WatchPath,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
+use rolldown_resolver::Resolver;
 use rolldown_utils::{IndexBitSet, dashmap::FxDashSet};
 use rustc_hash::FxHashSet;
 
@@ -62,6 +63,8 @@ pub struct PluginDriver {
   pub(crate) should_skip_user_plugins_for_lazy_proxy_modules: bool,
   pub(crate) lazy_compilation_plugin_idx: Option<PluginIdx>,
   pub file_emitter: SharedFileEmitter,
+  /// The resolver that the plugin contexts share.
+  pub resolver: Arc<Resolver>,
   pub watch_files: Arc<FxDashSet<ArcStr>>,
   pub module_infos: SharedModuleInfoDashMap,
   pub module_side_effects_overrides: SharedModuleSideEffectsOverrides,

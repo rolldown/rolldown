@@ -122,7 +122,7 @@ pub(crate) struct AssetAgg {
 pub(crate) struct HookStat {
   pub(crate) count: usize,
   pub(crate) micros: u64,
-  /// Calls that did no work: `resolveId`/`load`/`renderChunk` returned nothing, or `transform`
+  /// No-op calls: `resolveId`/`load`/`renderChunk` returned nothing, or `transform`
   /// returned nothing / the code unchanged. A high no-op share on a hot hook is the primary
   /// "this plugin should declare a hook filter" signal (span-level equivalent: PR #10154's
   /// `result_kind`).

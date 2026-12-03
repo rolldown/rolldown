@@ -8,7 +8,7 @@ expression: "render::render_timing(&report)"
 
 ## Hook cost by plugin & type
 
-Durations are measured at event emission and summed across concurrent calls, so they can exceed wall-clock on parallel builds. No-op = the hook ran but did nothing (resolveId/load/renderChunk returned nothing; transform returned the code unchanged) — a high no-op share on a hot hook means the plugin should declare a hook filter.
+Durations are measured at event emission and summed across concurrent calls, so they can exceed wall-clock on parallel builds. No-op = the call returned nothing (resolveId/load/renderChunk returned nothing; transform returned the code unchanged). A high no-op share on a hot hook can mean the plugin should declare a hook filter.
 
 | Plugin | Hook | Calls | No-op | Time |
 | --- | --- | --- | --- | --- |
@@ -16,9 +16,9 @@ Durations are measured at event emission and summed across concurrent calls, so 
 | `test-plugin` | resolveId | 2 | 1 (50%) | 3.0 ms |
 | `test-plugin` | load | 1 | 1 (100%) | 1.0 ms |
 
-## Hooks that did no work
+## Hooks that returned nothing
 
-Hooks with no-op calls (top 10): JavaScript plugin hooks first, the most no-op calls first, then Rust plugin hooks (`builtin:*`, `rolldown:*`), which cost little per call. A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook still paid the Rust→JavaScript crossing. "all" = every call; "most" = at least nine calls in ten. The fix is a hook filter that skips the modules the hook does not change, or dropping the hook.
+Hooks with no-op calls (top 10): JavaScript plugin hooks first, the most no-op calls first, then Rust plugin hooks (`builtin:*`, `rolldown:*`), which cost little per call. A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook still paid the Rust→JavaScript crossing. Returning nothing does not mean the call had no effect: a hook can emit files or record state and still return nothing. "all" = every call; "most" = at least nine calls in ten. A hook filter can skip the calls where the hook returns before doing anything.
 
 | Plugin | Hook | Calls | No-op | Share |
 | --- | --- | --- | --- | --- |

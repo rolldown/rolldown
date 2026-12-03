@@ -108,7 +108,7 @@ The summary shows the main numbers and the file to open next:
 ```text [entry.md]
 Build 843.6 ms · output 1.8 MB · 20014 modules (10002 external) / 1 chunk / 1 asset / 4 packages · browser / es · build #1
 
-1 JavaScript plugin hook did no work in at least 9 of 10 calls — a hook filter would skip those calls (`timing.md`, "Hooks that did no work")
+1 JavaScript plugin hook returned nothing in at least 9 of 10 calls — check whether a hook filter can skip those calls (`timing.md`, "Hooks that returned nothing")
 ```
 
 ### Find the cause in `timing.md`
@@ -121,10 +121,11 @@ These are the first rows of the hook table:
 | `builtin:data-url`    | resolveId | 50013 | 50013 (100%) | 812.4 ms |
 | `builtin:oxc-runtime` | resolveId | 50013 | 50013 (100%) | 763.7 ms |
 
-`my-css-plugin` did no work in any of its 10012 calls, so this is the hook to fix. Two details are important:
+`my-css-plugin` returned the code unchanged in all of its 10012 calls, so this is the hook to check. Three details are important:
 
 - The time of 307.99 s is much larger than the build time of 843.6 ms. The column is the sum of all calls. Each call also includes the time that it waits for the JavaScript thread. Do not read this column as build time.
-- `builtin:*` hooks run in Rust, so their no-op calls cost little. The summary line counts only JavaScript plugin hooks, and the "Hooks that did no work" table in `timing.md` lists JavaScript plugin hooks first, with the most no-op calls first, and Rust plugin hooks after them.
+- `builtin:*` hooks run in Rust, so their no-op calls cost little. The summary line counts only JavaScript plugin hooks, and the "Hooks that returned nothing" table in `timing.md` lists JavaScript plugin hooks first, with the most no-op calls first, and Rust plugin hooks after them.
+- A call that returns nothing can still do work: it can emit a file, or record data that a later hook uses. Before you add a filter, read the hook. Here the hook returns at once for any id that does not end in `.css`, so a filter on that condition skips only calls that do nothing.
 
 ### Check the result in `delta.md`
 
@@ -182,21 +183,21 @@ digraph {
 
 Start with `entry.md`. It summarizes the build and tells you which file to open next.
 
-| File                | Contents                                                                                                                                |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `entry.md`          | Build time, output size, module, chunk and package counts, and the change since the previous build.                                     |
-| `timing.md`         | Scan and generate times, plugin timings for each hook, the hooks that did no work, and the slowest modules in plugin `transform` hooks. |
-| `chunks.md`         | The largest chunks, the reason each chunk exists, and modules that are in more than one chunk.                                          |
-| `modules.md`        | Import kinds, the most-imported modules, and modules that several entries share.                                                        |
-| `packages.md`       | The largest packages, direct and transitive dependencies, and packages with more than one version.                                      |
-| `graph.md`          | Entry points, the chunk import graph, the initial load of each entry, and retained sizes.                                               |
-| `delta.md`          | The change since the previous build and since the pinned baseline. Rolldown writes this file from the second build on.                  |
-| `metrics.json`      | The numbers of the build, with stable metric ids such as `output.total_bytes` and `build.total_ms`. Use this file in scripts.           |
-| `module-graph.json` | The complete module graph: every module with its size, its imports and its retained size.                                               |
-| `chunk-graph.json`  | Every output chunk with its file name, size, entry flag and imports.                                                                    |
-| `history.jsonl`     | One summary line per build.                                                                                                             |
-| `AGENTS.md`         | Instructions for a coding agent that reads the folder.                                                                                  |
-| `.state.json`       | The numbers of this build. Rolldown compares the next build with this file.                                                             |
+| File                | Contents                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entry.md`          | Build time, output size, module, chunk and package counts, and the change since the previous build.                                          |
+| `timing.md`         | Scan and generate times, plugin timings for each hook, the hooks that returned nothing, and the slowest modules in plugin `transform` hooks. |
+| `chunks.md`         | The largest chunks, the reason each chunk exists, and modules that are in more than one chunk.                                               |
+| `modules.md`        | Import kinds, the most-imported modules, and modules that several entries share.                                                             |
+| `packages.md`       | The largest packages, direct and transitive dependencies, and packages with more than one version.                                           |
+| `graph.md`          | Entry points, the chunk import graph, the initial load of each entry, and retained sizes.                                                    |
+| `delta.md`          | The change since the previous build and since the pinned baseline. Rolldown writes this file from the second build on.                       |
+| `metrics.json`      | The numbers of the build, with stable metric ids such as `output.total_bytes` and `build.total_ms`. Use this file in scripts.                |
+| `module-graph.json` | The complete module graph: every module with its size, its imports and its retained size.                                                    |
+| `chunk-graph.json`  | Every output chunk with its file name, size, entry flag and imports.                                                                         |
+| `history.jsonl`     | One summary line per build.                                                                                                                  |
+| `AGENTS.md`         | Instructions for a coding agent that reads the folder.                                                                                       |
+| `.state.json`       | The numbers of this build. Rolldown compares the next build with this file.                                                                  |
 
 ## How to read the numbers
 
@@ -208,7 +209,7 @@ Start with `entry.md`. It summarizes the build and tells you which file to open 
 - A direct package is a package that a module under `cwd` and outside `node_modules` imports. All other packages are transitive. Rolldown uses the import graph for this, not the dependency fields of `package.json`.
 - Most lists keep the top 20 items. `module-graph.json` has every module, and `chunk-graph.json` has every chunk.
 - Plugin timings include `resolveId`, `load`, `transform` and `renderChunk`. Each timing is the sum of calls that run at the same time, so it can be much larger than the build time. The `Transform hotspots` table in `timing.md` does not include the TypeScript and JSX transformation in Rolldown core.
-- A no-op call is a hook call that did no work: `resolveId`, `load` or `renderChunk` returned nothing, or `transform` returned nothing or the same code. For a JavaScript plugin, each no-op call still crosses from Rust to JavaScript. A [hook filter](/apis/plugin-api/hook-filters) skips the call, and the report does not include it. Plugins written in Rust skip that crossing, so their no-op calls cost little. The report treats plugins named `builtin:*` (builtin plugins) or `rolldown:*` (such as `rolldown:vite-resolve`, which Vite uses) as Rust plugins.
+- A no-op call is a hook call that returned nothing: `resolveId`, `load` or `renderChunk` returned nothing, or `transform` returned nothing or the same code. Such a call can still have side effects. For example, Vite's `vite:css-post` plugin emits the CSS file of each chunk from `renderChunk` and returns nothing. For a JavaScript plugin, each no-op call still crosses from Rust to JavaScript. A [hook filter](/apis/plugin-api/hook-filters) skips the call, and the report does not include it. Plugins written in Rust skip that crossing, so their no-op calls cost little. The report treats plugins named `builtin:*` (builtin plugins) or `rolldown:*` (such as `rolldown:vite-resolve`, which Vite uses) as Rust plugins.
 
 ### Retained size
 

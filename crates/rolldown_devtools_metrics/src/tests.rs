@@ -334,7 +334,7 @@ fn noop_hooks_view_marks_all_and_most() {
   fold_build(&mut agg, base, 0, 1000, 800);
   let report = agg.build_report(None, None);
   let timing = render::render_timing(&report);
-  let section = timing.split("## Hooks that did no work").nth(1).unwrap();
+  let section = timing.split("## Hooks that returned nothing").nth(1).unwrap();
   let section = section.split("## Slowest plugins").next().unwrap();
   assert!(section.contains("| `test-plugin` | load | 1 | 1 | all |"), "{section}");
   // Below the "most" share a hook is still listed, with its percentage.
@@ -342,7 +342,7 @@ fn noop_hooks_view_marks_all_and_most() {
   assert!(!section.contains("| most |"), "{section}");
   assert!(
     render::render_entry(&report)
-      .contains("1 JavaScript plugin hook did no work in at least 9 of 10 calls")
+      .contains("1 JavaScript plugin hook returned nothing in at least 9 of 10 calls")
   );
 }
 

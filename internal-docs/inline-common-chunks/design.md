@@ -2,7 +2,7 @@
 
 ## Summary
 
-`output.codeSplitting.inlineChunks` lets a small common chunk stop being a file. Its modules are printed, in full, into every file that reads them (unless every known entry loading path to that file already registers them), inside a registry factory (`__share(id, (exports) => { ... })`), each copy finalized and named as part of the file it lands in, and each reading file obtains the shared exports object with `__share_require(id)`. The registry lives in the runtime module, so however many copies of the factory a page loads, the modules run once and every reader sees the same live bindings. A common chunk that an `import()` also loads can be selected too: the files that import it statically carry it like any record, and the `import()` loads a file that only registers it ([Chunks an `import()` loads](#chunks-an-import-loads)). The option trades duplicated bytes for one fewer request per removed chunk. It is available for ESM output under `strictExecutionOrder`, which the feature turns on when the user omits it ([backlog #14](https://github.com/rolldown/backlog/issues/14)), with `preserveEntrySignatures: false` ([backlog #15](https://github.com/rolldown/backlog/issues/15)).
+`output.codeSplitting.inlineChunks` lets a small common chunk stop being a file. Its modules are printed, in full, into every file that reads them (unless every known entry loading path to that file already registers them), inside a registry factory (`__share(id, (exports) => { ... })`), each copy finalized and named as part of the file it lands in, and each reading file obtains the shared exports object with `__share_require(id)`. The registry lives in the runtime module, so however many copies of the factory a page loads, the modules run once and every reader sees the same live bindings. A common chunk that an `import()` also loads can be selected too: the files that import it statically carry it like any record, and the `import()` loads a file that only registers it ([Chunks an `import()` loads](#chunks-an-import-loads)). The option trades duplicated bytes for one fewer request per removed chunk. It is available for ESM output under `strictExecutionOrder`, which the feature turns on when the user omits it ([backlog #14](https://github.com/rolldown/backlog/issues/14)), with `preserveEntrySignatures` explicitly set to `false` or `'exports-only'` ([backlog #15](https://github.com/rolldown/backlog/issues/15)).
 
 The contract the feature keeps, and that the differential cases in `packages/rolldown/tests/behaviors/inline-common-chunks/` check against the same build with the option off:
 
@@ -39,7 +39,7 @@ export function loadPlugin(name) {
 }
 ```
 
-A module that must be independently loaded by URL can be emitted as an entry. In a plugin's `buildStart` hook, preserve its exports explicitly even though the build uses `preserveEntrySignatures: false`:
+A module that must be independently loaded by URL can be emitted as an entry. In a plugin's `buildStart` hook, preserve that entry's exports explicitly in a build with `preserveEntrySignatures: false`:
 
 ```js
 this.emitFile({
@@ -50,7 +50,7 @@ this.emitFile({
 });
 ```
 
-The entry starts with no assumed prior registrations. Configured `input` entries have the same independent starting path, but `preserveEntrySignatures: false` permits their unused exports to be removed. An alternative is to exclude all shared dependencies of the runtime-loaded module, including transitive dependencies, from inlining. Excluding only the lazy module keeps its own chunk a file but does not preserve those dependencies. Setting `maxSize: 0` disables inlining for the build.
+The entry starts with no assumed prior registrations. Configured `input` entries have the same independent starting path. Set `preserveEntrySignatures: 'exports-only'` explicitly to preserve their exports. With `'exports-only'`, a shared chunk stays a file when it declares a binding that an entry exports. For an exported CommonJS binding, the chunk that declares the namespace it reads also stays a file. An alternative is to exclude all shared dependencies of the runtime-loaded module, including transitive dependencies, from inlining. Excluding only the lazy module keeps its own chunk a file but does not preserve those dependencies. Setting `maxSize: 0` disables inlining for the build.
 
 ## Design principles / Goals
 
@@ -172,7 +172,7 @@ Under `experimental.devMode` (Vite's bundled dev mode), two points differ from o
 - [backlog #9](https://github.com/rolldown/backlog/issues/9): what plugins and Vite's CSS handling observe; the reason for `exclude`.
 - [backlog #12](https://github.com/rolldown/backlog/issues/12): record ids.
 - [backlog #13](https://github.com/rolldown/backlog/issues/13) and [#14](https://github.com/rolldown/backlog/issues/14): downstream execution order, solved by making strict execution order mandatory.
-- [backlog #15](https://github.com/rolldown/backlog/issues/15): only `preserveEntrySignatures: false`.
+- [backlog #15](https://github.com/rolldown/backlog/issues/15): explicit `false` allows removal of unused entry exports. Explicit `'exports-only'` preserves entry exports.
 - [backlog #17](https://github.com/rolldown/backlog/issues/17): registration before `__share_require`; principles 5 and 6.
 - [backlog #18](https://github.com/rolldown/backlog/issues/18): the runtime chunk stays standalone during analysis; principles 3 and 7.
 - [backlog #20](https://github.com/rolldown/backlog/issues/20): chunks an `import()` loads are inlined into their static importers and keep a file that only registers them.

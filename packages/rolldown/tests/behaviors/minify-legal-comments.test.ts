@@ -37,6 +37,29 @@ test('minify.codegen.legalComments none strips legal comments', async () => {
   expect(entry.code).not.toContain(entryLicense);
 });
 
+test('minify.codegen.legalComments none preserves ordinary JSDoc when keeping whitespace', async () => {
+  const legalJsdoc = '/** @license MIT */';
+  const jsdoc = '/** doc */';
+  const testSources: Record<string, string> = {
+    entry: `${legalJsdoc}\n${jsdoc}\nexport function answer() { return 42; }`,
+  };
+  const bundle = await rolldown({
+    input: 'entry',
+    plugins: [{ name: 'virtual', resolveId: (id) => id, load: (id) => testSources[id] }],
+  });
+  try {
+    const {
+      output: [entry],
+    } = await bundle.generate({
+      minify: { codegen: { legalComments: 'none', removeWhitespace: false } },
+    });
+    expect(entry.code).not.toContain(legalJsdoc);
+    expect(entry.code).toContain(jsdoc);
+  } finally {
+    await bundle.close();
+  }
+});
+
 test('minify.codegen.legalComments inline keeps legal comments when comments.legal is false', async () => {
   const banner = '/*! banner license */';
   const [entry] = await generate('inline', undefined, { banner, comments: { legal: false } });

@@ -614,11 +614,6 @@ impl GenerateStage<'_> {
     {
       return None;
     }
-    let mut positions = index_vec![0; self.link_output.module_table.modules.len()];
-    let modules = chunk_graph.chunk_table.iter().flat_map(|chunk| &chunk.modules);
-    for (position, &module) in modules.enumerate() {
-      positions[module] = position;
-    }
     let runtime = self.link_output.runtime.id();
     let mut plan = OrderWrapPlan::default();
     for (&target, entries) in &self.link_output.entries {
@@ -642,10 +637,7 @@ impl GenerateStage<'_> {
           .iter()
           .any(|&dep| dep != target && dep != runtime && (module.meta.has_eval() || is_kept(dep)))
         || !self.is_order_wrap_eligible(target)
-        || !sites.clone().any(|&(importer, ..)| {
-          chunk_graph.module_to_chunk[importer] == Some(host)
-            && positions[importer] < positions[target]
-        })
+        || !sites.clone().any(|&(importer, ..)| chunk_graph.module_to_chunk[importer] == Some(host))
         || sites.clone().any(|site| self.top_level_awaits_import(site).is_none())
         || self.dynamic_entry_extraction_skip_reason(chunk_graph, facade, target).is_some()
       {

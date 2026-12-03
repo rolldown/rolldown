@@ -835,7 +835,7 @@ otherwise).
 | `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume and cost (summed across concurrent calls). |
 | `plugins.hook_noop_call_count` | Hook calls that returned nothing, or transforms that returned the code unchanged. Such a call can still have side effects, such as emitting a file. High share on JavaScript hooks ⇒ check whether hook filters can skip them; compare across builds to verify a filter change. |
 | `plugins.noop_hook_count` | Hooks whose every call was a no-op, Rust plugin hooks included. |
-| `plugins.js_noop_hook_count` | JavaScript plugin hooks (not `builtin:*` or `rolldown:*`, which run in Rust) where at least 9 in 10 calls were no-ops. Each one is a hook filter the plugin should declare; `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then Rust plugin hooks. |
+| `plugins.js_noop_hook_count` | JavaScript plugin hooks (not `builtin:*` or `rolldown:*`, which run in Rust) where at least 9 in 10 calls were no-ops. Each one is a candidate for a hook filter: read the hook first, since a call that returns nothing can still have side effects (emitting a file, recording state), and a filter would skip them. `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then Rust plugin hooks. |
 
 Per-entry numbers live in `metrics.json` → `entries`, joined across builds by `entry`.
 

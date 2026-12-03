@@ -124,8 +124,8 @@ pub(crate) struct HookStat {
   pub(crate) micros: u64,
   /// No-op calls: `resolveId`/`load`/`renderChunk` returned nothing, or `transform`
   /// returned nothing / the code unchanged. A high no-op share on a hot hook is the primary
-  /// "this plugin should declare a hook filter" signal (span-level equivalent: PR #10154's
-  /// `result_kind`).
+  /// "check this hook for a hook filter" signal; the call may still have side effects
+  /// (span-level equivalent: PR #10154's `result_kind`).
   pub(crate) noop_calls: usize,
 }
 

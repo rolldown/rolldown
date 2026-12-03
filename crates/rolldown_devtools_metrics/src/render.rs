@@ -361,8 +361,7 @@ pub(crate) fn render_timing(report: &Report) -> String {
     writeln!(
       out,
       "Hooks with no-op calls (top {NOOP_VIEW_LEN}): JavaScript plugin hooks first, the most \
-       no-op calls first, then Rust plugin hooks (`builtin:*`, `rolldown:*`), which cost \
-       little per call. \
+       no-op calls first, then Rust plugin hooks, which cost little per call. \
        A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook \
        still paid the Rust→JavaScript crossing. Returning nothing does not mean the call had \
        no effect: a hook can emit files or record state and still return nothing. \"all\" = \
@@ -835,7 +834,7 @@ otherwise).
 | `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume and cost (summed across concurrent calls). |
 | `plugins.hook_noop_call_count` | Hook calls that returned nothing, or transforms that returned the code unchanged. Such a call can still have side effects, such as emitting a file. High share on JavaScript hooks ⇒ check whether hook filters can skip them; compare across builds to verify a filter change. |
 | `plugins.noop_hook_count` | Hooks whose every call was a no-op, Rust plugin hooks included. |
-| `plugins.js_noop_hook_count` | JavaScript plugin hooks (not `builtin:*` or `rolldown:*`, which run in Rust) where at least 9 in 10 calls were no-ops. Each one is a candidate for a hook filter: read the hook first, since a call that returns nothing can still have side effects (emitting a file, recording state), and a filter would skip them. `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then Rust plugin hooks. |
+| `plugins.js_noop_hook_count` | JavaScript plugin hooks where at least 9 in 10 calls were no-ops. Each one is a candidate for a hook filter: read the hook first, since a call that returns nothing can still have side effects (emitting a file, recording state), and a filter would skip them. `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then Rust plugin hooks; `isJs` tells them apart. |
 
 Per-entry numbers live in `metrics.json` → `entries`, joined across builds by `entry`.
 

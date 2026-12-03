@@ -350,14 +350,19 @@ fn noop_hooks_view_marks_all_and_most() {
 fn fold_load_calls(
   agg: &mut MetricsAggregator,
   base: Instant,
-  plugin: &str,
+  (plugin, plugin_id): (&str, u32),
   calls: usize,
   noop: usize,
 ) {
   for i in 0..calls {
     let call_id = format!("{plugin}-{i}");
     agg.fold(
-      &json!({"action": "HookLoadCallStart", "call_id": call_id, "plugin_name": plugin}),
+      &json!({
+        "action": "HookLoadCallStart",
+        "call_id": call_id,
+        "plugin_name": plugin,
+        "plugin_id": plugin_id,
+      }),
       base,
     );
     let content = if i < noop { serde_json::Value::Null } else { json!("export {}") };
@@ -370,27 +375,72 @@ fn noop_hooks_rank_javascript_hooks_by_wasted_calls_before_rust_hooks() {
   let base = Instant::now();
   let mut agg =
     MetricsAggregator::new(MetricsConfig { dir: "ignored".to_string(), top_n: 3, delta: true });
-  agg.fold(&session_meta(), base);
+  agg.fold(
+    &json!({
+      "action": "SessionMeta",
+      "plugins": [
+        {"name": "builtin:a", "plugin_id": 0, "is_js": false},
+        {"name": "vite-rust-b", "plugin_id": 1, "is_js": false},
+        {"name": "js-hot", "plugin_id": 2, "is_js": true},
+        {"name": "js-rare", "plugin_id": 3, "is_js": true},
+        {"name": "js-half", "plugin_id": 4, "is_js": true},
+      ],
+    }),
+    base,
+  );
   agg.fold(&json!({"action": "BuildStart"}), base);
-  // Rust plugin hooks (`builtin:*`, `rolldown:*`) with a 100% share and more no-op calls than any JavaScript hook.
-  fold_load_calls(&mut agg, base, "builtin:a", 1000, 1000);
-  fold_load_calls(&mut agg, base, "rolldown:b", 900, 900);
+  // Rust plugin hooks with a 100% share and more no-op calls than any JavaScript hook. The flag
+  // decides, not the name.
+  fold_load_calls(&mut agg, base, ("builtin:a", 0), 1000, 1000);
+  fold_load_calls(&mut agg, base, ("vite-rust-b", 1), 900, 900);
   // A 99.8% JavaScript hook on a hot path, and a 100% JavaScript hook that ran twice.
-  fold_load_calls(&mut agg, base, "js-hot", 500, 499);
-  fold_load_calls(&mut agg, base, "js-rare", 2, 2);
+  fold_load_calls(&mut agg, base, ("js-hot", 2), 500, 499);
+  fold_load_calls(&mut agg, base, ("js-rare", 3), 2, 2);
   // A JavaScript hook below the "mostly no-op" share.
-  fold_load_calls(&mut agg, base, "js-half", 10, 5);
+  fold_load_calls(&mut agg, base, ("js-half", 4), 10, 5);
   agg.fold(&json!({"action": "BuildEnd"}), base);
   let report = agg.build_report(None, None);
 
-  let order: Vec<&str> = report.noop_hooks.iter().map(|r| r.plugin.as_str()).collect();
+  let order: Vec<(&str, bool)> =
+    report.noop_hooks.iter().map(|r| (r.plugin.as_str(), r.is_js)).collect();
   // JavaScript hooks by no-op calls, then Rust plugin hooks; top_n cuts the Rust rows first.
-  assert_eq!(order, vec!["js-hot", "js-half", "js-rare"]);
+  assert_eq!(order, vec![("js-hot", true), ("js-half", true), ("js-rare", true)]);
   // js-hot (99.8%) and js-rare (100%) count; js-half (50%) and Rust plugin hooks do not.
   assert_eq!(report.metrics["plugins.js_noop_hook_count"], int(2));
   assert_eq!(report.metrics["plugins.noop_hook_count"], int(3));
   let timing = render::render_timing(&report);
   assert!(timing.contains("| `js-hot` | load | 500 | 499 | most |"), "{timing}");
+}
+
+#[test]
+fn noop_hooks_use_the_session_meta_flag_not_the_plugin_name() {
+  let base = Instant::now();
+  let mut agg = agg();
+  agg.fold(
+    &json!({
+      "action": "SessionMeta",
+      "plugins": [
+        {"name": "rolldown:my-loader", "plugin_id": 0, "is_js": true},
+        {"name": "builtin:a", "plugin_id": 1, "is_js": false},
+        // An event stream without the flag.
+        {"name": "unflagged", "plugin_id": 2},
+      ],
+    }),
+    base,
+  );
+  agg.fold(&json!({"action": "BuildStart"}), base);
+  fold_load_calls(&mut agg, base, ("builtin:a", 1), 30, 30);
+  // A JavaScript plugin with a Rust-looking name counts as JavaScript.
+  fold_load_calls(&mut agg, base, ("rolldown:my-loader", 0), 20, 20);
+  // A plugin without the flag counts as JavaScript.
+  fold_load_calls(&mut agg, base, ("unflagged", 2), 10, 10);
+  agg.fold(&json!({"action": "BuildEnd"}), base);
+  let report = agg.build_report(None, None);
+
+  let order: Vec<(&str, bool)> =
+    report.noop_hooks.iter().map(|r| (r.plugin.as_str(), r.is_js)).collect();
+  assert_eq!(order, vec![("rolldown:my-loader", true), ("unflagged", true), ("builtin:a", false)]);
+  assert_eq!(report.metrics["plugins.js_noop_hook_count"], int(2));
 }
 
 #[test]

@@ -18,7 +18,7 @@ Durations are measured at event emission and summed across concurrent calls, so 
 
 ## Hooks that returned nothing
 
-Hooks with no-op calls (top 10): JavaScript plugin hooks first, the most no-op calls first, then Rust plugin hooks (`builtin:*`, `rolldown:*`), which cost little per call. A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook still paid the Rust→JavaScript crossing. Returning nothing does not mean the call had no effect: a hook can emit files or record state and still return nothing. "all" = every call; "most" = at least nine calls in ten. A hook filter can skip the calls where the hook returns before doing anything.
+Hooks with no-op calls (top 10): JavaScript plugin hooks first, the most no-op calls first, then Rust plugin hooks, which cost little per call. A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook still paid the Rust→JavaScript crossing. Returning nothing does not mean the call had no effect: a hook can emit files or record state and still return nothing. "all" = every call; "most" = at least nine calls in ten. A hook filter can skip the calls where the hook returns before doing anything.
 
 | Plugin | Hook | Calls | No-op | Share |
 | --- | --- | --- | --- | --- |

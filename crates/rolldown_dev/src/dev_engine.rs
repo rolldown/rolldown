@@ -2493,6 +2493,7 @@ mod tests {
         rebuild_strategy: Some(crate::RebuildStrategy::Always),
         on_hmr_updates: Some(Arc::new(move |res| {
           hmr_results_clone.lock().unwrap().push(res.map(|_| ()).map_err(|err| format!("{err:?}")));
+          Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
         })),
         on_output: Some(Arc::new(move |res| {
           let entry = res
@@ -2638,6 +2639,7 @@ mod tests {
             std::fs::write(&a_path, "import { c } from './c.js';\nexport const a = c + '-a3';\n")
               .unwrap();
           }
+          Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
         })),
         on_output: Some(Arc::new(move |res| {
           let entry = res
@@ -2804,6 +2806,7 @@ mod tests {
             .map(|(update, _)| matches!(update, HmrUpdate::Noop))
             .map_err(|err| format!("{err:?}"));
           hmr_all_noop_clone.lock().unwrap().push(entry);
+          Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
         })),
         on_output: Some(Arc::new(move |res| {
           let entry = res
@@ -3068,6 +3071,7 @@ mod tests {
         on_hmr_updates: Some(Arc::new(move |res| {
           let recorded = res.map(|(update, _)| vec![update]).map_err(|err| format!("{err:?}"));
           hmr_events_clone.lock().unwrap().push(recorded);
+          Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
         })),
         on_output: Some(Arc::new(move |res| {
           if let Ok(output) = res {
@@ -3400,6 +3404,7 @@ mod tests {
             .map(|(update, changed_files)| (vec![update], changed_files))
             .map_err(|err| format!("{err:?}"));
           on_hmr_updates.0.lock().unwrap().push(DevEvent::Hmr(result));
+          Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
         })),
         on_output: Some(Arc::new(move |result| {
           let code = result

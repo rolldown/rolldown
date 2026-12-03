@@ -77,6 +77,15 @@ pub struct RolldownFileUrlReference {
   pub url_id: Option<CompactStr>,
 }
 
+/// One `new URL('path', import.meta.url)`.
+#[derive(Debug, Clone)]
+pub struct NewUrlReference {
+  pub import_record_idx: ImportRecordIdx,
+  /// The file emitted for the target. `None` when the target is not a file on disk, such as an
+  /// external or virtual module; the URL is then left as written.
+  pub file_ref: Option<ArcStr>,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ThisExprReplaceKind {
   /// It depends on `context` set by the user. If it's unset, replace it with `undefined`.
@@ -196,8 +205,8 @@ pub struct EcmaView {
   pub hashbang_range: Option<Span>,
   pub directive_range: Vec<Span>,
   pub meta: EcmaViewMeta,
-  /// `NodeId` of `new URL('path', import.meta.url)` -> `ImportRecordIdx`
-  pub new_url_references: FxHashMap<NodeId, ImportRecordIdx>,
+  /// `NodeId` of `new URL('path', import.meta.url)` -> its reference.
+  pub new_url_references: FxHashMap<NodeId, NewUrlReference>,
   /// `NodeId` of `'key' in ns`, where `ns` is a namespace import -> `key`.
   pub namespace_in_checks: FxHashMap<NodeId, CompactStr>,
   /// Occurrences of `import.meta.ROLLDOWN_FILE_URL_<referenceId>[_<urlId>]`, in source order.

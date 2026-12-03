@@ -6,7 +6,7 @@ use std::{
 use oxc::{semantic::NodeId, span::Span};
 use oxc_str::CompactStr;
 
-use crate::{ImportAttributes, ImportKind, ModuleIdx, ModuleType, StmtInfoIdx, SymbolRef};
+use crate::{ImportAttributes, ImportKind, ModuleIdx, StmtInfoIdx, SymbolRef};
 
 oxc_index::define_index_type! {
   pub struct ImportRecordIdx = u32;
@@ -28,8 +28,6 @@ pub struct ImportRecordStateInit {
   pub span: Span,
   /// Span of the import site that created this record.
   pub importer_span: Span,
-  /// The importee of this import record is asserted to be this specific module type.
-  pub asserted_module_type: Option<ModuleType>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -151,7 +149,7 @@ impl RawImportRecord {
       kind,
       namespace_ref,
       meta: ImportRecordMeta::empty(),
-      state: ImportRecordStateInit { span, importer_span, asserted_module_type: None },
+      state: ImportRecordStateInit { span, importer_span },
       attributes: ImportAttributes::default(),
       dynamic_import_expr_info,
     }

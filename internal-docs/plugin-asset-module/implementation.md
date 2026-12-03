@@ -8,7 +8,7 @@ Asset modules (`ModuleType::Asset`) are handled by a built-in Rust plugin (`roll
 
 **`renderChunk` hook (Pre order):** Scans for `__ROLLDOWN_ASSET__#` placeholders using `memchr::memmem`, resolves each ref_id to an asset filename via `ctx.get_file_name()`, and replaces placeholders with relative paths.
 
-**`new URL()` bridge:** The `FileEmitter` has a `module_to_file_ref` map so the `new URL('./asset', import.meta.url)` finalizer can look up the emitted asset by module ID. See [new URL() Design Tradeoff](#new-url-design-tradeoff) for why this is handled in core.
+**`new URL()`:** handled in core, not by this plugin. See [`new URL()`](#new-url).
 
 ## `has_lazy_export` and CJS Interop
 
@@ -39,8 +39,8 @@ This is optimal for both CJS and ESM consumers. Plugins cannot replicate this �
 
 - CJS `require()`: correct, `__commonJSMin` returns `module.exports` directly (the string)
 - ESM imports: works via `__toESM` interop, adds small wrapping overhead
-- `new URL()` only: **safe** — `LinkStage::new` excludes `ImportKind::NewUrl` from `LinkingMetadata::dependencies`, so a URL reference never includes the module or its `module.exports` assignment, with or without tree shaking; the finalizer gets the filename from the `FileEmitter` bridge (above). An `import` or `require` of the same asset includes its module as usual. The load hook's `side_effects: false` separately allows unused imports to be tree-shaken.
-- Chosen: CJS correctness preserved, ESM works with minor overhead, `new URL()` is safe
+- The load hook's `side_effects: false` allows unused imports to be tree-shaken.
+- Chosen: CJS correctness preserved, ESM works with minor overhead
 
 **Option 3: `has_lazy_export` via plugin API (future)**
 
@@ -51,7 +51,7 @@ This is optimal for both CJS and ESM consumers. Plugins cannot replicate this �
 
 ### Decision
 
-**Use `module.exports = "..."` (Option 2).** This preserves CJS `require()` correctness — the returned value is the string directly, matching the old built-in behavior. ESM `import` works correctly via `__toESM` interop with a small overhead. The `new URL()` only case is safe because URL references do not create execution dependencies, independently of tree shaking.
+**Use `module.exports = "..."` (Option 2).** This preserves CJS `require()` correctness — the returned value is the string directly, matching the old built-in behavior. ESM `import` works correctly via `__toESM` interop with a small overhead.
 
 The remaining ESM overhead gap (compared to the old `has_lazy_export` approach) can be addressed in the future through Option 3 — a `LoadOutput::LazyDefaultExportExpr` plugin API that defers the wrapping decision to the linker.
 
@@ -61,25 +61,21 @@ The remaining ESM overhead gap (compared to the old `has_lazy_export` approach) 
 2. **Chunk-relative paths (bug fix)** — `compute_relative_path()` computes paths relative to the chunk, not the output root. The old code used `preliminary.as_str()` directly (output-root-relative), which was wrong when chunks are in subdirectories (e.g. `entries/entry.js` → `png/image.png` was `"png/image.png"` instead of `"../png/image.png"`). New behavior matches esbuild.
 3. **ESM-only imports** — for modules that only `import` an asset (never `require()`), the old `has_lazy_export` inlined directly (`var x = "path"`). The plugin approach uses `__toESM(require_asset())` since `module.exports` makes the module CJS. Functionally identical, small code size overhead.
 
-## `new URL()` Design Tradeoff
+## `new URL()`
 
-`new URL('./asset', import.meta.url)` requires rewriting the first argument to the resolved asset path. Rollup and rolldown handle this differently:
+`new URL('./file', import.meta.url)` is rewritten to the URL of a copy of the file.
 
-**Rollup:** No core `new URL()` support. A community plugin (`@web/rollup-plugin-import-meta-assets`) uses the `transform` hook to re-parse each module's AST, detect `new URL()` patterns, call `this.emitFile()`, and rewrite to `import.meta.ROLLUP_FILE_URL_<ref>`. Rollup's core then resolves `ROLLUP_FILE_URL_<ref>` during rendering. This is purely plugin-driven but requires **extra AST parsing** in the transform hook.
+**Rollup:** No core support. The community plugin `@web/rollup-plugin-import-meta-assets` finds `new URL()` in `transform`, reads the file, emits it with `this.emitFile()` and rewrites the URL to `import.meta.ROLLUP_FILE_URL_<ref>`. Vite's `assetImportMetaUrl` plugin works the same way and watches the file with `addWatchFile`.
 
-**Rolldown:** The core scanner detects `new URL()` during the **initial parse** (zero extra parsing cost), creating an import record with `ImportKind::NewUrl`. The core finalizer resolves the asset path via `FileEmitter.file_ref_for_module()` — a bridge API that maps module IDs to emitted file reference IDs. The plugin's `load` hook populates this mapping via `ctx.associate_module_with_file_ref()`.
+**Rolldown:** The scanner finds `new URL()` during the initial parse, so no extra parse is needed, and adds an `ImportKind::NewUrl` record that resolves like an import. After the module task resolves the records, it reads each target file, emits it through the `FileEmitter` (`emit_new_url_asset` in `crates/rolldown/src/utils/load_source.rs`) and keeps the reference id in `NewUrlReference::file_ref`. The finalizer rewrites the URL from that reference. A target with no file on disk, such as an external, virtual or ignored module, has nothing to emit, so its `new URL()` is left as written.
 
-This is a balanced tradeoff: a small bridge API on the `FileEmitter` (`associate_module_with_file_ref` / `file_ref_for_module`) avoids the cost of re-parsing modules in a plugin `transform` hook. The core handles detection and rewriting; the plugin handles asset emission and filename generation.
+### The target is not a module
 
-### A user plugin loads the `new URL()` target first
+The module loader starts no task for a `new URL()` record. As with Rollup and Vite, the target's `load`, `transform` and `moduleParsed` hooks do not run for the URL, and a JS file is copied as it is. Issue #7258 discusses bundling such a file instead.
 
-The asset plugin's `load` runs `Post`, so a user plugin can answer first, for example a wasm loader that handles every `.wasm` file. When no file is associated with the module after `load`, `load_source` (`crates/rolldown/src/utils/load_source.rs`) emits the file itself through the `FileEmitter` and associates it with the module, so the `new URL()` finalizer finds the asset as usual. The plugin's code stays the module's code: a returned `moduleType` is kept, and without one the asserted `asset` type, which the parser rejects, is not applied. A target with no file on disk, such as a virtual or ignored module, has nothing to emit, so its `new URL()` is left unrewritten.
+A module would make the content depend on which record reaches the file first, because one id is one module. A `new URL()` used to load its target as an asset. If it reached the file first, an `import` of the same file got the asset's placeholder code. If an `import` or an entry reached it first, the `new URL()` was left unrewritten. Entries resolve while other modules load, so the order was not even fixed (`topics/new_url/entry_target` was flaky, #12072). `topics/new_url/imported_target` covers both orders.
 
-This only applies when a `new URL()` record is the first to reach the module, because the asserted type comes from that record. A module first reached by a plain `import` has no asserted type, so its `new URL()` is left unrewritten.
-
-### A `new URL()` target that is also an entry
-
-The target loads as the entry, and the `new URL()` points at its chunk (`topics/new_url/entry_target`). Entries resolve while other modules load, so a parsed importer can reach the target before its entry resolves. The module loader therefore holds the task of a `new URL()` target until every `input` entry resolves (`ModuleLoader::deferred_new_url_targets`). An entry that resolves to the target starts the task as the entry. A `this.load()` of the target starts it at once, so a `resolveId` hook that loads the target does not wait forever.
+The importer adds the file as a transform dependency, so a change to the file rebuilds the importer, which emits the file again. A file that is also imported as an asset module is emitted once, because the `FileEmitter` dedupes assets with the same content.
 
 ## Related
 

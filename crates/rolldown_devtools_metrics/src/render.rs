@@ -871,8 +871,8 @@ plugins do real work gains little from filters.
 
 1. Read `metrics.json` → `noopHooks`: it lists the top N hooks, and `timing.md` shows only the
    first 10 of them. Re-read it after each fix, since hidden rows move up. Work on the
-   JavaScript rows, the most `noopCalls` first. Skip `builtin:*` and `rolldown:*` rows: those
-   plugins run in Rust and cost little. A hook with a few hundred no-op calls is rarely worth a
+   JavaScript rows (`isJs: true`), the most `noopCalls` first. Skip rows with `isJs: false`:
+   those plugins run in Rust and cost little. A hook with a few hundred no-op calls is rarely worth a
    change.
 2. Find the plugin by the `plugin` name: in the build config, or in a dependency (search
    `node_modules` for the name).

@@ -10,10 +10,7 @@ use rolldown_common::{
   ConstExportMeta, ConstantValue, ExportsKind, GetLocalDb, IndexModules, ModuleIdx, Specifier,
   StmtEvalFlags, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
 };
-use rolldown_utils::{
-  IndexBitSet,
-  rayon::{IntoParallelRefIterator, ParallelIterator},
-};
+use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -192,11 +189,10 @@ impl LinkStage<'_> {
     }
 
     let refined_flags: Vec<(ModuleIdx, Vec<(StmtInfoIdx, StmtEvalFlags)>)> = self
-      .module_table
-      .modules
-      .par_iter()
-      .filter_map(|module| {
-        let module = module.as_normal()?;
+      .ast_table
+      .par_iter_mut_enumerated()
+      .filter_map(|(module_idx, ast)| {
+        let module = self.module_table[module_idx].as_normal()?;
         let lookup_for_stmt = |stmt_idx| LinkedConstantLookup {
           module_idx: module.idx,
           stmt_idx,
@@ -228,7 +224,7 @@ impl LinkStage<'_> {
           return None;
         }
 
-        let ast = self.ast_table[module.idx].as_ref()?;
+        let program = ast.as_mut()?.program();
         let ast_scopes = &self.symbols.local_db(module.idx).ast_scopes;
         // The scanner does not persist its `add_star_import` set, so rebuild it here.
         let namespace_object_symbol_ids: FxHashSet<SymbolId> = module
@@ -241,29 +237,26 @@ impl LinkStage<'_> {
             .then_some(local_ref.symbol)
           })
           .collect();
-        // SAFETY: Each worker analyzes a distinct module in this pass.
-        let refined = unsafe { ast.shared_program_cell() }.with_dependent(|_owner, dep| {
-          candidates
-            .into_iter()
-            .filter_map(|stmt_idx| {
-              // `stmt_infos[0]` is the namespace statement. The program body starts at index 1.
-              let stmt = &dep.program.body[stmt_idx.index() - 1];
-              let constants = lookup_for_stmt(stmt_idx);
-              let flags = StmtEvalAnalyzer::new(
-                ast_scopes,
-                self.flat_options,
-                self.options,
-                None,
-                Some(&namespace_object_symbol_ids),
-                Some(&constants),
-              )
-              .with_top_level_return_ends_module(!matches!(module.exports_kind, ExportsKind::Esm))
-              .analyze_stmt(stmt)
-              .tree_shaking_flags();
-              (!flags.has_side_effect_for_tree_shaking()).then_some((stmt_idx, flags))
-            })
-            .collect::<Vec<_>>()
-        });
+        let refined = candidates
+          .into_iter()
+          .filter_map(|stmt_idx| {
+            // `stmt_infos[0]` is the namespace statement. The program body starts at index 1.
+            let stmt = &program.body[stmt_idx.index() - 1];
+            let constants = lookup_for_stmt(stmt_idx);
+            let flags = StmtEvalAnalyzer::new(
+              ast_scopes,
+              self.flat_options,
+              self.options,
+              None,
+              Some(&namespace_object_symbol_ids),
+              Some(&constants),
+            )
+            .with_top_level_return_ends_module(!matches!(module.exports_kind, ExportsKind::Esm))
+            .analyze_stmt(stmt)
+            .tree_shaking_flags();
+            (!flags.has_side_effect_for_tree_shaking()).then_some((stmt_idx, flags))
+          })
+          .collect::<Vec<_>>();
         (!refined.is_empty()).then_some((module.idx, refined))
       })
       .collect();

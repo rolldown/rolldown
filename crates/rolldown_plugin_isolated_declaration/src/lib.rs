@@ -2,8 +2,7 @@ use std::{borrow::Cow, path::Path};
 
 use arcstr::ArcStr;
 use oxc::{
-  allocator::IntoIn,
-  ast_visit::VisitJsMut,
+  ast_visit::VisitJs,
   codegen::Codegen,
   isolated_declarations::{IsolatedDeclarations, IsolatedDeclarationsOptions},
 };
@@ -32,14 +31,10 @@ impl Plugin for IsolatedDeclarationPlugin {
     mut args: rolldown_plugin::HookTransformAstArgs<'_>,
   ) -> rolldown_plugin::HookTransformAstReturn {
     if matches!(args.module_type, ModuleType::Ts | ModuleType::Tsx) {
-      // SAFETY: The visitor collects type specifiers without replacing nodes.
-      let type_import_specifiers = unsafe { args.ast.program_cell_mut() }.with_mut(|fields| {
-        let mut visitor = TypeImportVisitor { imported: vec![].into_in(fields.allocator) };
-        visitor.visit_program(fields.program);
-        visitor.imported
-      });
+      let mut visitor = TypeImportVisitor::default();
+      visitor.visit_program(args.ast.program());
 
-      for specifier in type_import_specifiers {
+      for specifier in visitor.imported {
         let resolved_id = ctx.resolve(&to_usv_str(specifier), Some(args.id), None).await??;
         if matches!(resolved_id.external, ResolvedExternal::Bool(false)) {
           // Like Rollup's `this.load({ ...resolved })`: a module that this call creates starts

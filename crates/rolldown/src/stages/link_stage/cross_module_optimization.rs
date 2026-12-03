@@ -20,7 +20,7 @@ use rolldown_common::{
   StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -234,21 +234,23 @@ impl LinkStage<'_> {
     all_unreachable_node_ids: &mut FxHashSet<(ModuleIdx, NodeId)>,
     modules_to_process: Option<&FxHashSet<ModuleIdx>>,
   ) -> FxHashSet<SymbolRef> {
+    // Each worker reads the previous pass's constants and returns updates for its own module.
+    // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
-      .sorted_modules
-      .par_iter()
-      .filter_map(|item| {
-        if modules_to_process.is_some_and(|filter| !filter.contains(item)) {
+      .ast_table
+      .par_iter_mut_enumerated()
+      .filter_map(|(module_idx, ast)| {
+        if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
         }
-        let module = self.module_table[*item].as_normal()?;
-        let module_idx = module.idx;
-        let ast =
-          self.ast_table[module_idx].as_ref().expect("ast should be set in a normal module");
-        // A dummy map to fits the api of `ConstEvalCtx`
+        let module = self.module_table[module_idx].as_normal()?;
+        // sort_modules assigns an execution order to each reachable module.
+        if module.exec_order == u32::MAX {
+          return None;
+        }
+        let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        // SAFETY: sort_modules emits each module once, so this worker has its own arena.
-        unsafe { ast.shared_program_cell() }.with_dependent(|owner, dep| {
+        ast.program_cell().with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));

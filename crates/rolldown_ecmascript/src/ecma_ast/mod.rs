@@ -4,7 +4,7 @@ use crate::EcmaCompiler;
 use arcstr::ArcStr;
 use oxc::{
   allocator::{Allocator, CloneIn},
-  ast::ast::Program,
+  ast::ast::{Program, Statement},
   span::SourceType,
 };
 use program_cell::{ProgramCellDependent, ProgramCellOwner};
@@ -78,17 +78,6 @@ impl EcmaAst {
     &self.program
   }
 
-  /// Borrows the raw program and arena from a shared AST.
-  ///
-  /// # Safety
-  /// For the lifetime of the returned reference, the caller must exclude concurrent reads
-  /// and writes to any AST cells or arena metadata it mutates, and concurrent writes to
-  /// anything it reads. This includes allocations through the shared allocator.
-  #[inline]
-  pub unsafe fn shared_program_cell(&self) -> &ProgramCell {
-    &self.program
-  }
-
   /// Borrows the program cell for an in-place edit.
   ///
   /// # Safety
@@ -103,6 +92,14 @@ impl EcmaAst {
   #[inline]
   pub unsafe fn program_cell_mut(&mut self) -> &mut ProgramCell {
     &mut self.program
+  }
+
+  /// Clones each statement into the destination arena as the caller consumes it.
+  pub fn clone_body_in<'a>(
+    &self,
+    allocator: &'a Allocator,
+  ) -> impl ExactSizeIterator<Item = Statement<'a>> {
+    self.program.program().body.iter().map(move |stmt| stmt.clone_in(allocator))
   }
 
   /// Copies the program and its semantic IDs to an independent arena for caching or finalization.
@@ -141,6 +138,5 @@ impl Default for EcmaAst {
 unsafe impl Send for EcmaAst {}
 
 // SAFETY: Safe shared operations only read the source, program, and allocator.
-// Access to Oxc's interior-mutable IDs and allocator requires an exclusive borrow
-// or the caller's synchronization proof in `shared_program_cell`.
+// Raw access to Oxc's interior-mutable IDs and allocator requires an exclusive borrow.
 unsafe impl Sync for EcmaAst {}

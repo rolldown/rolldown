@@ -259,9 +259,8 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     // Always respect annotations in the runtime module, regardless of user config.
     // The runtime is trusted internal code.
     let runtime_flat_options = self.flat_options - FlatOptions::IgnoreAnnotations;
-    // SAFETY: The scanner borrows the program and does not replace any nodes.
-    let scan_result = unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-      let program = &*fields.program;
+    let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+      let program = &dep.program;
       let scanner = AstScanner::new(
         self.module_idx,
         scoping,
@@ -272,7 +271,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         &facade_path,
         &program.comments,
         &self.ctx.options,
-        fields.allocator,
+        &owner.allocator,
         runtime_flat_options,
       );
       scanner.scan(program)

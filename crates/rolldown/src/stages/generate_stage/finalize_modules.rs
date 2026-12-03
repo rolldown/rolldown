@@ -1,4 +1,3 @@
-use oxc::allocator::CloneIn as _;
 use rolldown_common::{
   ChunkIdx, ConcatenateWrappedModuleKind, ModuleIdx, ModuleRenderOutput, NormalModule,
   OutputFormat, UsedSymbolRefs,
@@ -218,11 +217,7 @@ impl GenerateStage<'_> {
             recs
               .iter()
               .filter_map(|key| transferred_imports.get(key))
-              .flat_map(|fragment| {
-                // SAFETY: The transfer map is read-only throughout recipient finalization.
-                unsafe { fragment.shared_program_cell() }.program().body.iter()
-              })
-              .map(|stmt| stmt.clone_in(fields.allocator)),
+              .flat_map(|fragment| fragment.clone_body_in(fields.allocator)),
           );
         });
         let module = self.link_output.module_table[idx].as_normal().unwrap();

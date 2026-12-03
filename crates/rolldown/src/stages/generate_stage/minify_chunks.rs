@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
 
 use oxc::{
   codegen::{self, CodegenOptions, CommentOptions},
@@ -9,7 +9,11 @@ use oxc_allocator::AllocatorPool;
 use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
 use rolldown_ecmascript::EcmaCompiler;
 use rolldown_error::{BuildDiagnostic, BuildResult, InvalidOptionType};
-use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
+use rolldown_sourcemap::{
+  SourceMap, collapse_two_sourcemaps_owned, compact_traced_token_chunks,
+  trace_token_in_lookup_table,
+};
+use rolldown_utils::rayon::{ParallelIterator, ParallelSlice, current_num_threads};
 
 use crate::type_alias::IndexInstantiatedChunks;
 
@@ -66,7 +70,7 @@ impl ChunkMinifier {
       minify_options: minify_options.clone(),
       codegen_options,
       source_type: options.format.source_type().with_jsx(true),
-      allocator_pool: AllocatorPool::new(rayon::current_num_threads()),
+      allocator_pool: AllocatorPool::new(current_num_threads()),
       property_mangle_cache: OnceLock::new(),
     }))
   }
@@ -79,34 +83,45 @@ impl ChunkMinifier {
   #[tracing::instrument(level = "debug", skip_all)]
   pub fn minify(
     &self,
-    content: &str,
-    map: Option<&SourceMap>,
+    content: String,
+    map: Option<SourceMap>,
     filename: &str,
   ) -> BuildResult<(String, Option<SourceMap>)> {
+    let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
-    // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
-    let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
-      &allocator_guard,
-      content,
-      self.source_type,
-      map.is_some(),
-      filename,
-      self.compress,
-      self.minify_options.clone(),
-      self.codegen_options.clone(),
-    )?;
+    let (minified_content, detached_new_map, chunk_property_mangle_cache) = {
+      // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
+      let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
+        &allocator_guard,
+        &content,
+        self.source_type,
+        has_map,
+        filename,
+        self.compress,
+        self.minify_options.clone(),
+        self.codegen_options.clone(),
+      )?;
+      let detached = new_map.map(|m| {
+        let p = m.into_parts();
+        let names = p.names.into_iter().map(|n| Cow::Owned(n.into_owned())).collect();
+        SourceMap::new(None, names, None, vec![], vec![], p.tokens, None)
+      });
+      (minified_content, detached, chunk_property_mangle_cache)
+    };
+    // Release the Oxc AST arena and unminified chunk string before sourcemap composition allocates.
+    drop(allocator_guard);
+    drop(content);
+
     if let Some(cache) = chunk_property_mangle_cache {
       self
         .property_mangle_cache
         .set(cache)
         .expect("property mangling is limited to one JavaScript chunk");
     }
-    let collapsed_map = match (map, &new_map) {
-      (Some(origin_map), Some(new_map)) => Some(collapse_sourcemaps(&[origin_map, new_map])),
-      _ => {
-        // TODO: Map is dirty. Should we reset the `chunk.map` to `None`?
-        None
-      }
+    let collapsed_map = match (map, detached_new_map) {
+      (Some(origin_map), Some(new_map)) => Some(collapse_minified_sourcemap(origin_map, new_map)),
+      (origin_map, None) => origin_map,
+      (None, Some(_)) => None,
     };
     Ok((minified_content, collapsed_map))
   }
@@ -167,6 +182,37 @@ fn chunk_minify_options(
 
 fn is_minifiable_ecma_chunk(chunk: &InstantiatedChunk) -> bool {
   !test_d_ts_pattern(chunk.preliminary_filename.as_str())
+}
+
+fn collapse_minified_sourcemap(origin_map: SourceMap, new_map: SourceMap) -> SourceMap {
+  if new_map.get_tokens().len() < 16_384 || current_num_threads() <= 1 {
+    return collapse_two_sourcemaps_owned(origin_map, &new_map);
+  }
+  #[expect(clippy::cast_possible_truncation)]
+  let origin_name_count = origin_map.get_names().len() as u32;
+
+  let new_parts = new_map.into_parts();
+  let tokens = {
+    let origin_lines = origin_map.generate_lookup_table();
+    let traced_chunks: Vec<Vec<Option<rolldown_sourcemap::Token>>> = new_parts
+      .tokens
+      .par_chunks(8192)
+      .map(|chunk| {
+        let mut prev = None;
+        chunk
+          .iter()
+          .map(|&token| {
+            trace_token_in_lookup_table(token, &origin_lines, origin_name_count, &mut prev)
+          })
+          .collect()
+      })
+      .collect();
+    compact_traced_token_chunks(&new_parts.tokens, traced_chunks)
+  };
+  let mut parts = origin_map.into_parts();
+  parts.names.reserve(new_parts.names.len());
+  parts.names.extend(new_parts.names);
+  SourceMap::new(None, parts.names, None, parts.sources, parts.source_contents, tokens, None)
 }
 
 fn test_d_ts_pattern(input: &str) -> bool {

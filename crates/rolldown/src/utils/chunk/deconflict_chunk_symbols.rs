@@ -47,7 +47,7 @@ pub struct InlineNamingInput {
 /// `inline` is `Some` for a file that reads the records of inline common chunks (see
 /// [`InlineNamingInput`]).
 #[tracing::instrument(level = "trace", skip_all)]
-#[expect(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn deconflict_chunk_symbols(
   chunk_idx: ChunkIdx,
   chunk: &mut Chunk,
@@ -78,11 +78,18 @@ pub fn deconflict_chunk_symbols(
       .iter()
       .filter_map(|&idx| {
         let scoping = link_output.symbol_db[idx].as_ref()?.ast_scopes.scoping();
-        Some((scoping, matches!(link_output.metas[idx].wrap_kind(), WrapKind::Cjs)))
+        let root_is_inner = matches!(link_output.metas[idx].wrap_kind(), WrapKind::Cjs);
+        // Modules with no inner scopes cannot contribute any inner binding names.
+        (root_is_inner || scoping.scopes_len() > 1).then_some((scoping, root_is_inner))
       })
       .collect(),
   );
-  let mut renamer = Renamer::new(&link_output.symbol_db, format, inner_binding_names);
+  let mut renamer = Renamer::with_capacity(
+    &link_output.symbol_db,
+    format,
+    inner_binding_names,
+    modules.len().saturating_mul(2),
+  );
   for &module_idx in modules {
     if let Some(db) = &link_output.symbol_db[module_idx] {
       renamer.add_catch_var_name_groups(module_idx, db.ast_scopes.scoping());
@@ -355,7 +362,7 @@ fn reserve_fixed_names(
     })
     .flatten()
     .for_each(|name| {
-      renamer.reserve(CompactStr::new(name));
+      renamer.reserve_str(name);
     });
   modules.iter().filter_map(|&idx| link_output.module_table[idx].as_normal()).for_each(|module| {
     let wrapper_params = if matches!(link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs) {
@@ -367,7 +374,7 @@ fn reserve_fixed_names(
       .into_iter()
       .chain(wrapper_params.iter().copied())
     {
-      renamer.reserve(CompactStr::new_const(name));
+      renamer.reserve_str(name);
     }
   });
 }
@@ -470,15 +477,24 @@ fn rename_shadowing_symbols_in_nested_scopes<'a>(
     let Some(db) = &link_output.symbol_db[module_idx] else {
       continue;
     };
-
-    let mut ctx = NestedScopeRenamer {
-      module_idx,
-      module,
-      db,
-      scoping: db.ast_scopes.scoping(),
-      link_output,
-      renamer,
+    let scoping = db.ast_scopes.scoping();
+    let root_scope_is_inner = matches!(link_output.metas[module_idx].wrap_kind(), WrapKind::Cjs);
+    if !root_scope_is_inner && scoping.scopes_len() <= 1 {
+      continue;
+    }
+    let root_scope_id = scoping.root_scope_id();
+    let has_inner_bindings = if root_scope_is_inner {
+      scoping.iter_bindings().any(|(_, bindings)| !bindings.is_empty())
+    } else {
+      scoping
+        .iter_bindings()
+        .any(|(scope_id, bindings)| scope_id != root_scope_id && !bindings.is_empty())
     };
+    if !has_inner_bindings {
+      continue;
+    }
+
+    let mut ctx = NestedScopeRenamer { module_idx, module, db, scoping, link_output, renamer };
 
     ctx.rename_bindings_shadowing_star_imports();
     ctx.rename_bindings_shadowing_named_imports();

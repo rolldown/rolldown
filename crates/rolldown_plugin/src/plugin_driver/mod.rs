@@ -21,7 +21,7 @@ use rolldown_common::{
   SharedModuleSideEffectsOverrides, WatchPath,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
-use rolldown_devtools::trace_action_enabled;
+use rolldown_resolver::Resolver;
 use rolldown_utils::{IndexBitSet, dashmap::FxDashSet};
 use rustc_hash::FxHashSet;
 
@@ -53,7 +53,7 @@ fn skipped_by_hook_filter(
   ctx: &PluginContext,
   args: HookFilterArgs<'_>,
 ) -> bool {
-  trace_action_enabled!() && !plugin.call_hook_filter_matches(ctx, args)
+  !plugin.call_hook_filter_matches(ctx, args)
 }
 
 pub struct PluginDriver {
@@ -63,6 +63,8 @@ pub struct PluginDriver {
   pub(crate) should_skip_user_plugins_for_lazy_proxy_modules: bool,
   pub(crate) lazy_compilation_plugin_idx: Option<PluginIdx>,
   pub file_emitter: SharedFileEmitter,
+  /// The resolver that the plugin contexts share.
+  pub resolver: Arc<Resolver>,
   pub watch_files: Arc<FxDashSet<ArcStr>>,
   pub module_infos: SharedModuleInfoDashMap,
   pub module_side_effects_overrides: SharedModuleSideEffectsOverrides,
@@ -124,8 +126,12 @@ impl CacheableHooks {
 
 impl PluginDriver {
   pub fn clear(&self) {
-    self.watch_files.clear();
-    self.module_infos.clear();
+    if !self.watch_files.is_empty() {
+      self.watch_files.clear();
+    }
+    if !self.module_infos.is_empty() {
+      self.module_infos.clear();
+    }
     self.module_side_effects_overrides.clear();
     // Note: transform_dependencies is NOT cleared here - it's preserved across incremental builds
     // by BundleFactory which manages its lifecycle (reset on full builds only)
@@ -435,6 +441,8 @@ impl ContextLoadCompletionManager {
   }
 
   pub fn clear(&self) {
-    self.states.clear();
+    if !self.states.is_empty() {
+      self.states.clear();
+    }
   }
 }

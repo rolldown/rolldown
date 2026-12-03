@@ -60,6 +60,8 @@ Data that survives across all builds. It is either immutable configuration or in
 
 **Reset rules:** `module_infos` and `transform_dependencies` are reset to fresh `Arc::default()` on `FullBuild` and `IncrementalFullBuild` (via `BundleFactory::create_bundle`). They are preserved across `IncrementalBuild`.
 
+**Resolver cache at close:** `ClassicBundler::close()` (`rolldown()`) clears the resolver cache on the deferred-drop worker after `closeBundle`, since no later build uses it. Plugin contexts that JS still holds keep the resolver and the options, and the options keep a tsconfig resolver that shares the same cache. Without the clear, the JS thread frees the cache when V8 finalizes those contexts. For the CLI that happens at exit and took about 9 ms on a 25k-module build.
+
 ### Tier 2: Bundle-Level (Per-Build)
 
 Data created fresh for each build and discarded (or consumed) when the build completes.
@@ -132,6 +134,10 @@ permanently broken:
 | Ownership          | `with_cached_bundle` `mem::take`s `Bundler::cache`, leaving `default()` (`snapshot: None`)  | moves `Bundle::cache` back into `Bundler`                                 |
 | Scoping            | `create_output` / `make_copy` clone `symbol_ref_db` _without_ scoping (a perf optimization) | `merge_immutable_fields_for_cache` reinstates scoping from the link stage |
 | Side-effect writes | `ScanStageCache::apply_module_side_effects_overrides` `take`s the snapshot out              | `set_snapshot` puts it back                                               |
+
+Once a large native build has instantiated its chunks, each module's linking metadata and statement table have had their last reader. Rayon frees them while `renderChunk` hooks and chunk minification run. A non-incremental build releases its symbol scopes in that job too. An incremental build keeps the scopes through generation so it can restore the scan cache even when a render hook fails. Small builds use the ordinary end-of-generation cleanup path.
+
+The scan graph and plugin `ModuleInfo` snapshots share immutable slices of dependency IDs. Outgoing IDs keep the order of first import. Incoming IDs are sorted and deduplicated when the scan rebuilds the importer lists. A rebuild replaces the slices and keeps the separate module-index sets used for graph traversal. Full scans rebuild and publish incoming lists in parallel after every `moduleParsed` hook finishes. Dependency resolution updates the published snapshot’s outgoing lists using copy-on-write, so an earlier reader keeps its original view. Full scans with lazy barrel disabled can also update just the incoming lists and entry flag. Partial scans and lazy barrels rebuild the snapshot from the final import records. A plugin that retains its context may keep the module-info map after the build closes. Only its last owner releases the map. For large native graphs, the caller and up to three scoped helpers free disjoint shards, so a JavaScript finalizer can complete independently of other builds on Rayon.
 
 Each repair therefore runs **unconditionally**:
 
@@ -299,7 +305,7 @@ That loop would keep every plugin of a build alive (rolldown/rolldown#11444). Th
 
 3. **Mixed module infos between IncrementalFullBuild calls** (rolldown/rolldown#6894) — If too many files changed, dev mode triggers a second `IncrementalFullBuild`, but the code only cleared `module_infos` in `create_bundle()` (for `FullBuild`), not in the incremental bundle creation path. Two builds' metadata got mixed. Fix: single `create_bundle(BundleMode, Option<ScanStageCache>)` method that handles all modes.
 
-4. **Unnecessary `ScanStageCache` materialization in non-incremental watch mode** (rolldown/rolldown#6894) — Earlier versions materialized scan-stage state even when watch mode ran with `incremental: false`, making the separation problem visible. `BundleMode` made this explicit. Current code resets `ScanStageCache` when incremental build is disabled (see `Bundle::scan_modules()`), so it is no longer retained across non-incremental builds.
+4. **Unnecessary `ScanStageCache` materialization in non-incremental watch mode** (rolldown/rolldown#6894) — Earlier versions materialized scan-stage state even when watch mode ran with `incremental: false`, making the separation problem visible. `BundleMode` made this explicit. After `buildEnd`, a non-incremental build defers the drop of its owned `ScanStageCache`. Output hooks share the bundler’s resolver and can still call `this.resolve()`. Watch mode clears the resolver cache before a rebuild.
 
 ## JS callback lifetime
 

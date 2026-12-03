@@ -6,7 +6,8 @@ use rolldown_common::{
   IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
   NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags,
   StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, side_effects::DeterminedSideEffects,
+  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy,
+  side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -59,6 +60,89 @@ bitflags::bitflags! {
     }
 }
 
+const SYM_VISITED: u8 = 1 << 5;
+const SYM_CJS_CHECKED: u8 = 1 << 6;
+const SYM_FORWARDING_RETAINED: u8 = 1 << 7;
+
+const CAN_VISITED: u8 = 1 << 5;
+const CAN_CJS_CHECKED: u8 = 1 << 6;
+const CAN_NEEDS_SLOW_PATH: u8 = 1 << 7;
+
+/// Converts `SymbolIncludeReason` into a monotone 5-bit mask where 1-bits always represent
+/// strictly broader inclusion obligations (inverting negative modifier flags like
+/// `SimulatedFacadeChunk` and `JsonDefaultExportSelfReference`).
+#[inline]
+fn effective_reason_mask(reason: SymbolIncludeReason) -> u8 {
+  let mut mask = 0u8;
+  if !reason.contains(SymbolIncludeReason::SimulatedFacadeChunk) {
+    mask |= 1 << 0;
+  }
+  if !reason.contains(SymbolIncludeReason::JsonDefaultExportSelfReference) {
+    mask |= 1 << 1;
+  }
+  if reason.intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport) {
+    mask |= 1 << 2;
+  }
+  if reason.contains(SymbolIncludeReason::EntryExport) {
+    mask |= 1 << 3;
+  }
+  if reason.contains(SymbolIncludeReason::ReExportDynamicExports) {
+    mask |= 1 << 4;
+  }
+  mask
+}
+
+/// Dense flat per-symbol state table avoiding repeated hash-map lookups, queue pushes, and
+/// canonical work on hot shared symbols (such as `jsx` or `React` referenced tens of thousands
+/// of times).
+pub(in crate::stages) struct SymbolInclusionCache {
+  module_offsets: Vec<u32>,
+  symbol_state: Vec<u8>,
+  canonical_state: Vec<u8>,
+}
+
+impl SymbolInclusionCache {
+  fn new(
+    symbols: &SymbolRefDb,
+    constant_symbol_map: &FxHashMap<SymbolRef, ConstExportMeta>,
+  ) -> Self {
+    let inner = symbols.inner();
+    let mut module_offsets = Vec::with_capacity(inner.len() + 1);
+    let mut total = 0u32;
+    for db in inner {
+      module_offsets.push(total);
+      if let Some(db) = db {
+        #[expect(clippy::cast_possible_truncation)]
+        {
+          total += db.classic_data.len() as u32;
+        }
+      }
+    }
+    module_offsets.push(total);
+    let total_usize = total as usize;
+    let mut cache = Self {
+      module_offsets,
+      symbol_state: vec![0u8; total_usize],
+      canonical_state: vec![0u8; total_usize],
+    };
+    for &sym in constant_symbol_map.keys() {
+      if let Some(idx) = cache.idx_of(sym) {
+        cache.canonical_state[idx] |= CAN_NEEDS_SLOW_PATH;
+      }
+    }
+    cache
+  }
+
+  #[inline]
+  fn idx_of(&self, sym: SymbolRef) -> Option<usize> {
+    let owner = sym.owner.index();
+    let start = *self.module_offsets.get(owner)? as usize;
+    let end = *self.module_offsets.get(owner + 1)? as usize;
+    let idx = start + sym.symbol.index();
+    (idx < end).then_some(idx)
+  }
+}
+
 pub struct IncludeContext<'a> {
   pub modules: &'a IndexModules,
   /// Per-module statement-info table, detached from `EcmaView` and held on
@@ -69,6 +153,7 @@ pub struct IncludeContext<'a> {
   pub is_module_included_vec: &'a mut ModuleInclusionVec,
   pub tree_shaking: bool,
   pub inline_const_smart: bool,
+  pub has_enum_inlining: bool,
   pub runtime_idx: ModuleIdx,
   pub metas: &'a LinkingMetadataVec,
   pub used_symbol_refs_builder: &'a mut UsedSymbolRefsBuilder,
@@ -112,10 +197,9 @@ pub struct IncludeContext<'a> {
   /// Work queue of the inclusion engine (see [`drain_work_items`]). Edge producers push typed
   /// work items here instead of recursing; the public `include_*` entry points drain it to
   /// empty before returning. Invariant (debug-asserted at every public entry point): empty
-  /// whenever control is outside the engine. Visible outside this module only because
-  /// `chunk_optimizer` constructs `IncludeContext` with a struct literal; nothing outside this
-  /// module should touch it.
+  /// whenever control is outside the engine.
   pub(in crate::stages) pending: Vec<WorkItem>,
+  pub(in crate::stages) symbol_cache: Option<SymbolInclusionCache>,
 }
 
 impl<'a> IncludeContext<'a> {
@@ -136,7 +220,11 @@ impl<'a> IncludeContext<'a> {
     module_namespace_included_reason: &'a mut ModuleNamespaceReasonVec,
     entry_module_idxs: &'a FxHashSet<ModuleIdx>,
     body_demand_keys: &'a FxHashMap<SymbolRef, ModuleIdx>,
+    has_enum_inlining: bool,
+    enable_symbol_cache: bool,
   ) -> Self {
+    let symbol_cache =
+      enable_symbol_cache.then(|| SymbolInclusionCache::new(symbols, constant_symbol_map));
     Self {
       modules,
       stmt_infos,
@@ -145,6 +233,7 @@ impl<'a> IncludeContext<'a> {
       is_module_included_vec,
       tree_shaking: options.treeshake.is_some(),
       inline_const_smart: options.optimization.is_inline_const_smart_mode(),
+      has_enum_inlining,
       runtime_idx,
       metas,
       used_symbol_refs_builder,
@@ -164,6 +253,7 @@ impl<'a> IncludeContext<'a> {
       body_demand_swept: FxHashSet::default(),
       deferred_forwarding_refs: FxHashMap::default(),
       pending: Vec::new(),
+      symbol_cache,
     }
   }
 }
@@ -214,6 +304,24 @@ pub(super) fn include_symbol_and_check_cjs_bailout(
   debug_assert!(ctx.pending.is_empty(), "public entry points must drain the queue to empty");
 }
 
+#[inline]
+fn push_symbol_work_item(
+  ctx: &mut IncludeContext,
+  symbol_ref: SymbolRef,
+  include_reason: SymbolIncludeReason,
+) {
+  if let Some(cache) = &ctx.symbol_cache
+    && let Some(idx) = cache.idx_of(symbol_ref)
+  {
+    let state = cache.symbol_state[idx];
+    let req = SYM_VISITED | effective_reason_mask(include_reason);
+    if (state & req) == req {
+      return;
+    }
+  }
+  ctx.pending.push(WorkItem::Symbol(symbol_ref, include_reason));
+}
+
 /// Engine-internal variant of [`include_symbol_and_check_cjs_bailout`]: enqueues the symbol and
 /// runs the (order-independent) bailout check immediately, without draining. Handlers and edge
 /// producers must use this — only the public entry points drain.
@@ -222,7 +330,7 @@ fn push_symbol_and_check_cjs_bailout(
   symbol_ref: SymbolRef,
   include_reason: SymbolIncludeReason,
 ) {
-  ctx.pending.push(WorkItem::Symbol(symbol_ref, include_reason));
+  push_symbol_work_item(ctx, symbol_ref, include_reason);
   check_cjs_bailout(ctx, symbol_ref);
 }
 
@@ -233,7 +341,24 @@ fn push_symbol_and_check_cjs_bailout(
 /// (member expression with `target_commonjs_exported_symbol`), we skip this check
 /// to allow CJS tree-shaking.
 fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
+  if let Some(cache) = &mut ctx.symbol_cache
+    && let Some(sym_idx) = cache.idx_of(symbol_ref)
+  {
+    if (cache.symbol_state[sym_idx] & SYM_CJS_CHECKED) != 0 {
+      return;
+    }
+    cache.symbol_state[sym_idx] |= SYM_CJS_CHECKED;
+  }
+
   let canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
+  if let Some(cache) = &mut ctx.symbol_cache
+    && let Some(can_idx) = cache.idx_of(canonical_ref)
+  {
+    if (cache.canonical_state[can_idx] & CAN_CJS_CHECKED) != 0 {
+      return;
+    }
+    cache.canonical_state[can_idx] |= CAN_CJS_CHECKED;
+  }
 
   // If the symbol is a CJS namespace import ref, bail out the target CJS module.
   if let Some(idx) =
@@ -276,7 +401,8 @@ impl LinkStage<'_> {
         m.as_normal().map_or(IndexBitSet::default(), |_| IndexBitSet::new(stmt_infos.len()))
       })
       .collect::<IndexVec<ModuleIdx, _>>();
-    let mut used_symbol_refs_builder = UsedSymbolRefsBuilder::default();
+    let mut used_symbol_refs_builder =
+      UsedSymbolRefsBuilder::with_module_count(self.module_table.modules.len());
     let mut used_external_symbols = UsedExternalSymbols::default();
     let mut is_module_included_vec: ModuleInclusionVec =
       IndexBitSet::new(self.module_table.modules.len());
@@ -311,6 +437,8 @@ impl LinkStage<'_> {
       &mut module_namespace_included_reason,
       &entry_module_idxs,
       &body_demand_keys,
+      self.has_enum_inlining,
+      true,
     );
 
     let (user_defined_entries, mut dynamic_entries): (Vec<_>, Vec<_>) =
@@ -397,23 +525,16 @@ impl LinkStage<'_> {
       })
       .for_each(|(module, meta, depended_helper)| {
         let idx = module.idx;
-        let mut normalized_runtime_helper = RuntimeHelper::default();
-        for (helper, stmt_info_idxs) in depended_helper.iter() {
-          if stmt_info_idxs.is_empty() {
-            continue;
-          }
-          let any_included = stmt_info_idxs
-            .iter()
-            .any(|stmt_info_idx| is_stmt_info_included_vec[module.idx].has_bit(*stmt_info_idx));
-          // We also need to process the runtime helper of an eliminated module so that we
-          // can propagate it to its importers later.
-          normalized_runtime_helper.set(
-            helper,
-            any_included
-              || (module.id != RUNTIME_MODULE_ID && !is_module_included_vec.has_bit(idx)),
-          );
-        }
-        meta.depended_runtime_helper = normalized_runtime_helper;
+        // We also need to process the runtime helper of an eliminated module so that we
+        // can propagate it to its importers later.
+        let eliminated = module.id != RUNTIME_MODULE_ID && !is_module_included_vec.has_bit(idx);
+        meta.depended_runtime_helper = depended_helper
+          .iter()
+          .filter(|(_, stmt_info_idx)| {
+            eliminated || is_stmt_info_included_vec[idx].has_bit(*stmt_info_idx)
+          })
+          .map(|(helper, _)| helper)
+          .collect();
         meta.module_namespace_included_reason = module_namespace_included_reason[module.idx];
       });
 
@@ -446,6 +567,8 @@ impl LinkStage<'_> {
       &mut module_namespace_included_reason,
       &entry_module_idxs,
       &body_demand_keys,
+      self.has_enum_inlining,
+      false,
     );
     include_runtime_symbol(context, &self.runtime, depended_runtime_helper);
 
@@ -498,6 +621,14 @@ fn enqueue_declaring_statements(ctx: &mut IncludeContext, symbol_ref: &SymbolRef
 /// retained only once its owner module is included; until then it waits in
 /// `deferred_forwarding_refs`. See internal-docs/linking/reference-needed-symbols/implementation.md.
 fn retain_forwarding_declarations(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
+  if let Some(cache) = &mut ctx.symbol_cache
+    && let Some(idx) = cache.idx_of(symbol_ref)
+  {
+    if (cache.symbol_state[idx] & SYM_FORWARDING_RETAINED) != 0 {
+      return;
+    }
+    cache.symbol_state[idx] |= SYM_FORWARDING_RETAINED;
+  }
   retain_forwarding_declaration(ctx, symbol_ref);
   if let Some(forwarding_refs) = ctx.normal_symbol_exports_chain_map.get(&symbol_ref) {
     for forwarding_ref in forwarding_refs {
@@ -658,7 +789,7 @@ pub fn include_symbol(
   include_reason: SymbolIncludeReason,
 ) {
   debug_assert!(ctx.pending.is_empty(), "engine queue must be empty between public entry points");
-  ctx.pending.push(WorkItem::Symbol(symbol_ref, include_reason));
+  push_symbol_work_item(ctx, symbol_ref, include_reason);
   drain_work_items(ctx);
   debug_assert!(ctx.pending.is_empty(), "public entry points must drain the queue to empty");
 }
@@ -668,9 +799,46 @@ fn handle_include_symbol(
   symbol_ref: SymbolRef,
   include_reason: SymbolIncludeReason,
 ) {
-  let mut canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
+  let req_mask = effective_reason_mask(include_reason);
+  if let Some(cache) = &mut ctx.symbol_cache
+    && let Some(sym_idx) = cache.idx_of(symbol_ref)
+  {
+    let state = cache.symbol_state[sym_idx];
+    let req = SYM_VISITED | req_mask;
+    if (state & req) == req {
+      return;
+    }
+    cache.symbol_state[sym_idx] = state | req;
+  }
 
-  if is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
+  let initial_canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
+  let mut can_cache_idx = None;
+  if let Some(cache) = &ctx.symbol_cache
+    && let Some(can_idx) = cache.idx_of(initial_canonical_ref)
+  {
+    let can_state = cache.canonical_state[can_idx];
+    let req = CAN_VISITED | req_mask;
+    if (can_state & CAN_NEEDS_SLOW_PATH) == 0 && (can_state & req) == req {
+      // Fast path: `initial_canonical_ref` already completed canonical inclusion for a superset
+      // of `include_reason`, and does not require per-reference-site slow paths (constant bypass,
+      // CJS namespace alias, non-ESM external interop, or wrapped-ESM forwarding retention).
+      ctx.used_symbol_refs_builder.insert(symbol_ref);
+      if ctx.modules[symbol_ref.owner].is_external() {
+        ctx.used_external_symbols.insert(symbol_ref);
+      }
+      include_property_write_referencing_stmts(ctx, symbol_ref);
+      return;
+    }
+    can_cache_idx = Some((can_idx, can_state));
+  }
+
+  let mut canonical_ref = initial_canonical_ref;
+
+  let may_be_inlined_constant = match can_cache_idx {
+    Some((_, can_state)) => (can_state & CAN_NEEDS_SLOW_PATH) != 0,
+    None => true,
+  };
+  if may_be_inlined_constant && is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
     // Reading the constant still evaluates its module, so the module's side effects and those of
     // its dependencies stay, as when the constant is not inlined.
     let owner = canonical_ref.owner;
@@ -688,7 +856,9 @@ fn handle_include_symbol(
       // when the reader calls its `init_*`.
       drain_body_demand_stmts(ctx, canonical_ref);
       demand_esm_initialization(ctx, symbol_ref, canonical_ref);
-      ctx.pending.push(WorkItem::Module(owner));
+      if !ctx.is_module_included_vec.has_bit(owner) {
+        ctx.pending.push(WorkItem::Module(owner));
+      }
     }
     return;
   }
@@ -715,22 +885,39 @@ fn handle_include_symbol(
   // `follow_cjs_namespace_alias` rewrites `canonical_ref` past it.
   let alias_holder_ref = canonical_ref;
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
+  let followed_alias = canonical_ref != alias_holder_ref;
 
   let is_simulated_facade_chunk =
     note_namespace_inclusion_reason(ctx, canonical_ref, include_reason);
 
   ctx.used_symbol_refs_builder.insert(canonical_ref);
-  if ctx.modules[canonical_ref.owner].is_external() {
+  let canonical_is_external = ctx.modules[canonical_ref.owner].is_external();
+  if canonical_is_external {
     ctx.used_external_symbols.insert(canonical_ref);
     note_external_interop_use(ctx, symbol_ref, alias_holder_ref, canonical_ref);
   }
+  let mut is_wrapped_esm = false;
   if let Module::Normal(module) = &ctx.modules[canonical_ref.owner] {
+    is_wrapped_esm = matches!(ctx.metas[canonical_ref.owner].wrap_kind(), WrapKind::Esm);
     demand_esm_initialization(ctx, symbol_ref, canonical_ref);
     note_json_self_reference(ctx, module, canonical_ref, include_reason);
     enqueue_declaring_statements(ctx, &canonical_ref);
-    if !is_simulated_facade_chunk {
+    if !is_simulated_facade_chunk && !ctx.is_module_included_vec.has_bit(module.idx) {
       ctx.pending.push(WorkItem::Module(module.idx));
     }
+  }
+
+  if let Some((can_idx, _)) = can_cache_idx
+    && let Some(cache) = &mut ctx.symbol_cache
+  {
+    let mut flags = CAN_VISITED | req_mask;
+    if followed_alias
+      || is_wrapped_esm
+      || (canonical_is_external && !ctx.options.format.keep_esm_import_export_syntax())
+    {
+      flags |= CAN_NEEDS_SLOW_PATH;
+    }
+    cache.canonical_state[can_idx] |= flags;
   }
 
   include_property_write_referencing_stmts(ctx, symbol_ref);
@@ -806,7 +993,7 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
           return;
         };
         if namespace_alias.property_name.as_str() != "default" {
-          ctx.pending.push(WorkItem::Symbol(export_symbol.symbol_ref, SymbolIncludeReason::Normal));
+          push_symbol_work_item(ctx, export_symbol.symbol_ref, SymbolIncludeReason::Normal);
         }
       });
     }
@@ -963,7 +1150,7 @@ fn demand_esm_initialization(
       .filter(|wrapper_ref| *wrapper_ref != canonical_ref)
   };
   if let Some(wrapper_ref) = wrapper_ref {
-    ctx.pending.push(WorkItem::Symbol(wrapper_ref, SymbolIncludeReason::Normal));
+    push_symbol_work_item(ctx, wrapper_ref, SymbolIncludeReason::Normal);
     retain_forwarding_declarations(ctx, symbol_ref);
   }
 }
@@ -994,11 +1181,8 @@ fn include_property_write_referencing_stmts(ctx: &mut IncludeContext, symbol_ref
     ctx.options.treeshake.property_write_side_effects(),
     rolldown_common::PropertyWriteSideEffects::False
   ) {
-    let stmt_ids: &[StmtInfoIdx] = ctx.stmt_infos[symbol_ref.owner]
-      .symbol_ref_to_referenced_stmt_idx()
-      .get(&symbol_ref)
-      .map(Vec::as_slice)
-      .unwrap_or(&[]);
+    let stmt_ids: &[StmtInfoIdx] =
+      ctx.stmt_infos[symbol_ref.owner].referenced_stmts_by_symbol(&symbol_ref);
     if ctx.modules[symbol_ref.owner].as_normal().is_some() {
       for stmt_info_id in stmt_ids.iter().copied() {
         ctx.pending.push(WorkItem::Statement(symbol_ref.owner, stmt_info_id));
@@ -1069,7 +1253,7 @@ fn handle_include_statement(
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
         });
-        ctx.pending.push(WorkItem::Symbol(resolved_ref, include_kind));
+        push_symbol_work_item(ctx, resolved_ref, include_kind);
         // When the member expression resolves to a specific CJS export property
         // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
         // and CJS tree-shaking can work. Otherwise, the full namespace may be used
@@ -1084,10 +1268,11 @@ fn handle_include_statement(
       // For enum member accesses (e.g., `B.member`), check if the member will be inlined
       // by the finalizer. If so, skip including the enum's declaration — it's dead code
       // after inlining. This mirrors the `constant_symbol_map` bypass in `include_symbol`.
-      if let SymbolOrMemberExprRef::MemberExpr(member_expr_ref) = reference_ref {
-        if is_inlined_enum_member_access(ctx.modules, ctx.symbols, member_expr_ref) {
-          return;
-        }
+      if ctx.has_enum_inlining
+        && let SymbolOrMemberExprRef::MemberExpr(member_expr_ref) = reference_ref
+        && is_inlined_enum_member_access(ctx.modules, ctx.symbols, member_expr_ref)
+      {
+        return;
       }
       let original_ref = *reference_ref.symbol_ref();
       retain_forwarding_declarations(ctx, original_ref);
@@ -1106,6 +1291,7 @@ fn scan_import_records_for_cjs_bailout(
   module: &NormalModule,
   stmt_info: &StmtInfo,
 ) {
+  let importer_is_lazy_proxy = ctx.options.is_dev_mode_enabled() && is_lazy_proxy(&module.id);
   stmt_info
     .import_records
     .iter()
@@ -1132,6 +1318,12 @@ fn scan_import_records_for_cjs_bailout(
       if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
         && !m.side_effects.has_side_effects()
       {
+        return;
+      }
+      // A lazy proxy's `import()` never runs: pages load the route through `requestLazy`. The
+      // route's entry may be dropped (`drop_fetched_lazy_routes`), and a bailout here would still
+      // include the route, with no entry left to give it a chunk.
+      if importer_is_lazy_proxy && import_record.kind == ImportKind::DynamicImport {
         return;
       }
       // A `require()` result is read opaquely, so its module keeps all exports. Only the target of

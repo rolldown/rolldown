@@ -20,8 +20,8 @@ export type GeneratedCodePreset = 'es5' | 'es2015';
 
 export interface GeneratedCodeOptions {
   /**
-   * Whether to use Symbol.toStringTag for namespace objects.
-   * @default false
+   * Whether to use `Symbol.toStringTag` for namespace objects.
+   * @default `true` with the `'es2015'` preset and `false` with the `'es5'` preset
    */
   symbols?: boolean;
   /**
@@ -531,9 +531,11 @@ export interface OutputOptions {
    */
   paths?: Record<string, string> | PathsFunction;
   /**
-   * Which language features Rolldown can safely use in generated code.
+   * Controls language features in the wrappers and helpers Rolldown generates.
+   * To lower syntax in input code, use {@linkcode https://rolldown.rs/reference/InputOptions.transform#target | transform.target}.
    *
-   * This will not transpile any user code but only change the code Rolldown uses in wrappers and helpers.
+   * Rolldown does not support ES5 output. Its runtime helpers can use ES2015 syntax such as
+   * arrow functions even with ES5 input and `preset` set to `'es5'`.
    */
   generatedCode?: Partial<GeneratedCodeOptions>;
   /**

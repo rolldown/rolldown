@@ -1,0 +1,89 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] flag.js is dynamically imported by node.js but also statically imported by node.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## cli.js
+
+```js
+import { a as flag_default, n as loadFlag, r as loadLazy, t as loadCjs } from "./node.js";
+import { n as a } from "./vendor.js";
+// cli.js
+const loadNode = () => import("./node.js").then((n) => n.i);
+export { a, flag_default as flag, loadCjs, loadFlag, loadLazy, loadNode };
+
+```
+
+## lazy.js
+
+```js
+import "./node.js";
+import "./vendor.js";
+// lazy.js
+const lazy = "a";
+export { lazy };
+
+```
+
+## main.js
+
+```js
+import { a as flag_default, n as loadFlag, r as loadLazy, t as loadCjs } from "./node.js";
+import { n as a } from "./vendor.js";
+export { a, flag_default as flag, loadCjs, loadFlag, loadLazy };
+
+```
+
+## node.js
+
+```js
+import { n as __exportAll, r as __toESM } from "./rolldown-runtime.js";
+import "./vendor.js";
+// flag.js
+var flag_exports = /* @__PURE__ */ __exportAll({ default: () => false });
+var flag_default = false;
+// node.js
+var node_exports = /* @__PURE__ */ __exportAll({
+	a: () => "a",
+	flag: () => false,
+	loadCjs: () => loadCjs,
+	loadFlag: () => loadFlag,
+	loadLazy: () => loadLazy
+});
+const loadFlag = () => Promise.resolve().then(() => flag_exports);
+const loadLazy = () => import("./lazy.js");
+const loadCjs = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.t()));
+export { flag_default as a, node_exports as i, loadFlag as n, loadLazy as r, loadCjs as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __toESM as r, __commonJSMin as t };
+
+```
+
+## vendor.js
+
+```js
+import { t as __commonJSMin } from "./rolldown-runtime.js";
+// vendor/a.js
+const a = "a";
+// vendor/b.cjs
+var require_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { b: "b" };
+}));
+export { a as n, require_b as t };
+
+```

@@ -9,6 +9,7 @@ console.log(hello());
 console.log(duplicateA, duplicateB);
 console.log(directGraphValue);
 console.log(metaInfo);
+// oxlint-disable-next-line typescript/no-meaningless-void-operator -- a value use keeps the TS transform from dropping this import
 void unusedValue;
 void import('./async');
 

@@ -9,18 +9,21 @@ use oxc::{
   span::GetSpan,
 };
 use rolldown_common::{
-  AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions,
+  AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions, RenderedModuleCode,
   SourcemapChainElement,
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_sourcemap::{
-  Source, SourceMap, SourceMapSource, collapse_sourcemaps_traced, empty_sourcemap,
+  SharedSourceMapSource, Source, SourceMap, collapse_sourcemaps_traced, empty_sourcemap,
 };
 use rolldown_utils::concat_string;
 
 pub struct RenderEcmaModuleOutput {
-  pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+  pub code: RenderedModuleCode,
+  pub sources: Vec<Box<dyn Source + Send + Sync>>,
   pub warnings: Vec<BuildDiagnostic>,
+  /// Number of declaration sources when a deferred group body follows them.
+  pub group_split: Option<usize>,
 }
 
 /// Prints `ast` and collapses the module sourcemap chain against the
@@ -160,11 +163,23 @@ pub fn render_ecma_module(
     // Match Rollup: `SOURCEMAP_BROKEN` is reported only for modules whose
     // code actually reaches a chunk. A module rewritten to imports only
     // prints an empty body and must not warn.
-    return RenderEcmaModuleOutput { sources: None, warnings: vec![] };
+    return RenderEcmaModuleOutput {
+      code: RenderedModuleCode::Empty,
+      sources: vec![],
+      warnings: vec![],
+      group_split: None,
+    };
   }
-  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(6);
-  let warnings = push_module_sources(module, options, render_output, true, &mut sources);
-  RenderEcmaModuleOutput { sources: Some(Arc::from(sources.into_boxed_slice())), warnings }
+  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(2);
+  let mut code_pieces = Vec::with_capacity(2);
+  let warnings =
+    push_module_sources(module, options, render_output, true, &mut sources, &mut code_pieces);
+  RenderEcmaModuleOutput {
+    code: RenderedModuleCode::from_pieces(code_pieces),
+    sources,
+    warnings,
+    group_split: None,
+  }
 }
 
 /// Renders a root or a member of a deferred group in two parts: its top-level declarations, and
@@ -176,27 +191,34 @@ pub fn render_grouped_ecma_module(
   module: &NormalModule,
   options: &NormalizedBundlerOptions,
   mut declarations: ModuleRenderOutput,
-) -> (RenderEcmaModuleOutput, usize) {
-  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(6);
+) -> RenderEcmaModuleOutput {
+  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(4);
+  let mut code_pieces = Vec::with_capacity(4);
   let mut warnings = vec![];
-  let body = declarations.group_body.take();
+  let body = declarations.group_body.take().map(|b| *b);
   let declarations = without_end_newline(declarations);
   if !declarations.code.is_empty() {
-    warnings = push_module_sources(module, options, declarations, true, &mut sources);
+    warnings =
+      push_module_sources(module, options, declarations, true, &mut sources, &mut code_pieces);
   }
   let declarations_len = sources.len();
-  if let Some(body) = body.map(|body| without_end_newline(*body))
+  if let Some(body) = body.map(without_end_newline)
     && !body.code.trim().is_empty()
   {
     // The chunk renderer adds the debug comment of the body, because only it knows if a member
     // body comes before it. The two parts have the same sourcemap warnings.
-    let body_warnings = push_module_sources(module, options, body, false, &mut sources);
+    let body_warnings =
+      push_module_sources(module, options, body, false, &mut sources, &mut code_pieces);
     if declarations_len == 0 {
       warnings = body_warnings;
     }
   }
-  let sources = (!sources.is_empty()).then(|| Arc::from(sources.into_boxed_slice()));
-  (RenderEcmaModuleOutput { sources, warnings }, declarations_len)
+  RenderEcmaModuleOutput {
+    code: RenderedModuleCode::from_pieces(code_pieces),
+    sources,
+    warnings,
+    group_split: Some(declarations_len),
+  }
 }
 
 /// The source joiner adds a newline between two sources.
@@ -207,15 +229,19 @@ fn without_end_newline(mut output: ModuleRenderOutput) -> ModuleRenderOutput {
 }
 
 /// Pushes the code of `render_output` to `sources`, and returns its sourcemap warnings.
+#[expect(clippy::rc_buffer, reason = "Arc<String> wraps owned codegen String without copying")]
 fn push_module_sources(
   module: &NormalModule,
   options: &NormalizedBundlerOptions,
   render_output: ModuleRenderOutput,
   debug_comment: bool,
   sources: &mut Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>>,
+  code_pieces: &mut Vec<Arc<String>>,
 ) -> Vec<BuildDiagnostic> {
   // Mark only where a module starts, like esbuild and bun.
   if debug_comment && let Some(comment) = module_debug_comment(module, options) {
+    let comment = Arc::new(comment);
+    code_pieces.push(Arc::clone(&comment));
     sources.push(Box::new(comment));
   }
 
@@ -223,11 +249,13 @@ fn push_module_sources(
   // Chain collapse (and its `SOURCEMAP_BROKEN` warnings) already ran in
   // `render_normal_module` while the codegen map was still borrowed.
   let ModuleRenderOutput { code, map, warnings, .. } = render_output;
+  let code = Arc::new(code);
+  code_pieces.push(Arc::clone(&code));
 
   if enable_sourcemap {
     if let Some(sourcemap) = map {
       sources.push(Box::new(
-        SourceMapSource::new(code, sourcemap)
+        SharedSourceMapSource::new(code, sourcemap)
           .with_pre_compute_sourcemap_data(options.is_sourcemap_enabled()),
       ));
     } else {

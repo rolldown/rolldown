@@ -129,3 +129,38 @@ test('a build that runs during close still calls the option functions', async ()
   expect(output[0].code).toContain('from "ext"');
   expect(closeBundleCalls).toBe(1);
 });
+
+test('a build paused in renderStart during close still exposes module info in generateBundle', async () => {
+  let renderStarted!: () => void;
+  const started = new Promise<void>((resolve) => (renderStarted = resolve));
+  let releaseRender!: () => void;
+  const paused = new Promise<void>((resolve) => (releaseRender = resolve));
+  let exportsInGenerateBundle: string[] | null = null;
+  let hasEntryInModuleIds = false;
+
+  const bundle = await rolldown({
+    input,
+    plugins: [
+      {
+        name: 'close-during-render',
+        async renderStart() {
+          renderStarted();
+          await paused;
+        },
+        generateBundle() {
+          exportsInGenerateBundle = this.getModuleInfo(input)?.exports ?? null;
+          hasEntryInModuleIds = [...this.getModuleIds()].includes(input);
+        },
+      },
+    ],
+  });
+
+  const pending = bundle.generate({ format: 'es' });
+  await started;
+  await bundle.close();
+  releaseRender();
+  await pending;
+
+  expect(exportsInGenerateBundle).not.toBeNull();
+  expect(hasEntryInModuleIds).toBe(true);
+});

@@ -196,7 +196,9 @@ pub use crate::{
   types::member_expr_ref_resolution::MemberExprRefResolution,
   types::module_def_format::ModuleDefFormat,
   types::module_id::{ModuleId, ModuleIdKind},
-  types::module_info::{ModuleInfo, ModuleInfoSideEffects, SideEffectsWithoutHook},
+  types::module_info::{
+    ModuleIdList, ModuleInfo, ModuleInfoMap, ModuleInfoSideEffects, SideEffectsWithoutHook,
+  },
   types::module_namespace_included_reason::ModuleNamespaceIncludedReason,
   types::module_render_output::ModuleRenderOutput,
   types::module_side_effects_overrides::{
@@ -212,7 +214,7 @@ pub use crate::{
   types::output_chunk::{Modules, OutputChunk},
   types::package_json::PackageJson,
   types::plugin_idx::PluginIdx,
-  types::rendered_module::RenderedModule,
+  types::rendered_module::{RenderedModule, RenderedModuleCode},
   types::resolved_export::ResolvedExport,
   types::resolved_id::{ResolvedExternal, ResolvedId},
   types::retained_export_symbols::RetainedExportSymbols,

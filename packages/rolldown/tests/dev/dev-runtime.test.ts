@@ -1247,7 +1247,9 @@ test('requestLazy reports a catch-up when the module it loaded throws', async ()
 test('requestLazy reports a catch-up when the pull lacks the module', async () => {
   const { runtime, onCaughtUp } = await createRuntimeThatMissedAnUpdate();
   runtime.importPatch = async () => {
-    runtime.beginPayload(3).catchUp([{ gen: 2, changedIds: ['lazy.js'], staleIds: ['lazy.js'] }]);
+    runtime
+      .beginPayload(3)
+      .catchUp([{ gen: 2, changedIds: ['main.js', 'lazy.js'], staleIds: ['main.js', 'lazy.js'] }]);
   };
   await expect(runtime.requestLazy('lazy.js')).rejects.toThrow('lazy.js');
   expect(onCaughtUp).toHaveBeenCalledTimes(1);

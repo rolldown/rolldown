@@ -439,10 +439,10 @@ pub fn render_chunk_exports(
             .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
           // The CommonJS lexer recognizes this re-export pattern with function syntax.
-          let (for_each, getter_start, getter_end) = if !matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
-            (").forEach((k) => {\n", "() => ", ",\n")
-          } else {
+          let (for_each, getter_start, getter_end) = if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
             (").forEach(function (k) {\n", "function () { return ", "; }\n")
+          } else {
+            (").forEach((k) => {\n", "() => ", ",\n")
           };
           let import_stmt = if ctx.options.external_live_bindings {
             concat_string!(
@@ -515,10 +515,10 @@ pub fn render_object_define_property(
 ) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   // Keep the function-expression getter syntax supported by Node's CommonJS lexer.
-  let (getter_start, getter_end) = if !matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
-    ("() => ", "")
-  } else {
+  let (getter_start, getter_end) = if matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
     ("function () {\n    return ", ";\n  }")
+  } else {
+    ("() => ", "")
   };
   concat_string!(
     "Object.defineProperty(exports, ",

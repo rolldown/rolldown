@@ -1,4 +1,6 @@
-use crate::{ConstExportMeta, ImportAttribute, SourcemapChainElement};
+use std::sync::Arc;
+
+use crate::{ConstExportMeta, DeferredWriteConstant, SourcemapChainElement};
 use arcstr::ArcStr;
 use bitflags::bitflags;
 use oxc::{
@@ -11,10 +13,35 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat, ModuleId,
-  ModuleIdx, NamedImport, ResolvedImportRecord, SourceMutation, SymbolRef,
-  side_effects::DeterminedSideEffects, types::source_mutation::ArcSourceMutation,
+  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
+  ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
+  SymbolRef, side_effects::DeterminedSideEffects,
 };
+
+/// The scan results of a module that change when the build keeps the deferred evaluation of
+/// `import defer`. The other fields of `EcmaView` and `StmtInfo` keep the results of an eager
+/// import, as with `experimental.importDefer` off. Thus a build that does not support the deferral
+/// can lower each deferred import to a normal import. See internal-docs/import-defer/implementation.md.
+#[derive(Debug, Default, Clone)]
+pub struct ImportDeferScan {
+  /// The flags of each statement whose flags change when a property read of a deferred namespace
+  /// is not pure. Such a read evaluates the deferred module. `StmtInfo::eval_flags` keeps the
+  /// flags of an eager import.
+  pub eval_flags: Vec<(StmtInfoIdx, StmtEvalFlags)>,
+  /// The writes to a property of a deferred namespace (`ns.x = 1`). With an eager import, each
+  /// write is an `assign_to_import` error. A build that keeps the deferral keeps the write: the
+  /// namespace object rejects it at run time, and the write does not evaluate the module.
+  pub namespace_writes: Vec<DeferredNamespaceWrite>,
+}
+
+/// The data of the `assign_to_import` error of a write to a deferred namespace.
+#[derive(Debug, Clone)]
+pub struct DeferredNamespaceWrite {
+  pub span: Span,
+  pub name: ArcStr,
+  pub import_decl_span: Span,
+  pub imported_name: ArcStr,
+}
 
 bitflags! {
     #[derive(Debug, Default, Clone, Copy)]
@@ -28,13 +55,37 @@ bitflags! {
         /// If the module has top-level empty function, if any module has top level empty function, we need
         /// to apply cross module optimization.
         const TopExportedSideEffectsFreeFunction = 1 << 5;
+        /// Module evaluation reads at least one imported binding.
+        const TopLevelImportRead = 1 << 6;
+        /// Local initialization creates data and functions without observing outside state.
+        const IndependentInitialization = 1 << 7;
     }
+}
+
+/// One occurrence of `import.meta.ROLLDOWN_FILE_URL_<referenceId>`.
+#[derive(Debug, Clone)]
+pub struct RolldownFileUrlReference {
+  /// Cross-pass identity of the member expression; the key the module finalizer
+  /// looks the replacement up by (see internal-docs/ast-mutation/implementation.md).
+  pub node_id: NodeId,
+  /// The enclosing top-level statement, so occurrences whose statement is
+  /// tree-shaken away can be skipped when invoking the `resolveFileUrl` hook.
+  pub stmt_info_idx: StmtInfoIdx,
+  /// The `<referenceId>` suffix, as handed out by `emitFile`.
+  pub reference_id: CompactStr,
+  /// Optional `urlId`
+  pub url_id: Option<CompactStr>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ThisExprReplaceKind {
   /// It depends on `context` set by the user. If it's unset, replace it with `undefined`.
   Context,
+  /// The top-level `this` of a CommonJS module, which is the initial exports object of the module.
+  /// If the finalizer prints the module inside a CJS closure, it prints `this` as
+  /// `EcmaView::cjs_this_ref`. If the module is an unwrapped CommonJS entry, the finalizer keeps
+  /// `this`, which is the module `this` of Node. The HMR finalizer prints its own exports reference
+  /// instead.
   Exports,
 }
 
@@ -97,29 +148,47 @@ impl EcmaView {
 pub struct EcmaView {
   pub dummy_record_set: FxHashSet<NodeId>,
   pub source: ArcStr,
+  /// A declared module size that [`crate::Module::size`] uses instead of the length of the code.
+  /// It is not specific to plugins.
+  ///
+  /// It has two sources: `declaredModuleSize` returned by a `load` or `transform` hook, and Rolldown itself for native JSON, whose AST keeps no source text.
+  ///
+  /// When another kind of module cannot be measured by its code length, declare its size here too, rather than adding a field or a fallback.
+  pub declared_module_size: Option<usize>,
   pub def_format: ModuleDefFormat,
   /// Represents [Module Namespace Object](https://tc39.es/ecma262/#sec-module-namespace-exotic-objects)
   pub namespace_object_ref: SymbolRef,
   pub named_imports: FxIndexMap<SymbolRef, NamedImport>,
   pub named_exports: FxHashMap<CompactStr, LocalExport>,
+  pub cjs_literal_export_names: FxIndexSet<CompactStr>,
   pub import_records: IndexVec<ImportRecordIdx, ResolvedImportRecord>,
   /// Cross-pass AST-node side tables use post-semantic `NodeId`. See internal-docs/ast-mutation/implementation.md.
   ///
-  /// The key is the `NodeId` of `ImportDeclaration`, `ImportExpression`, `ExportNamedDeclaration`, `ExportAllDeclaration`
+  /// The key is the `NodeId` of `ImportDeclaration`, `ImportExpression`,
+  /// `ExportFromDeclaration`, or `ExportAllDeclaration`.
   /// and `CallExpression`(only when the callee is `require`).
   pub imports: FxHashMap<NodeId, ImportRecordIdx>,
   pub exports_kind: ExportsKind,
   pub default_export_ref: SymbolRef,
-  pub sourcemap_chain: Vec<SourcemapChainElement>,
-  // the ids of all modules that statically import this module
-  pub importers: FxIndexSet<ModuleId>,
+  /// Built once by the scan and only read after it. Shared so that cloning the
+  /// module table for every incremental build does not deep-copy each module's
+  /// source maps.
+  #[expect(
+    clippy::rc_buffer,
+    reason = "the scan extends and reorders a fresh chain in place through `Arc::make_mut`, which `Arc<[T]>` cannot do"
+  )]
+  pub sourcemap_chain: Arc<Vec<SourcemapChainElement>>,
+  /// Sorted, unique IDs shared with plugin module info. Rebuilds replace the whole slice.
+  pub importers: ModuleIdList,
   pub importers_idx: FxIndexSet<ModuleIdx>,
-  // the ids of all modules that import this module via dynamic import()
-  pub dynamic_importers: FxIndexSet<ModuleId>,
+  /// Sorted, unique IDs of dynamic importers, shared with plugin module info.
+  pub dynamic_importers: ModuleIdList,
+  // the idx of all modules that import this module via dynamic import()
+  pub dynamic_importers_idx: FxIndexSet<ModuleIdx>,
   // the module ids statically imported by this module
-  pub imported_ids: FxIndexSet<ModuleId>,
+  pub imported_ids: ModuleIdList,
   // the module ids imported by this module via dynamic import()
-  pub dynamically_imported_ids: FxIndexSet<ModuleId>,
+  pub dynamically_imported_ids: ModuleIdList,
   pub side_effects: DeterminedSideEffects,
   pub ast_usage: EcmaModuleAstUsage,
   pub self_referenced_class_decl_symbol_ids: FxHashSet<SymbolId>,
@@ -127,39 +196,72 @@ pub struct EcmaView {
   pub hashbang_range: Option<Span>,
   pub directive_range: Vec<Span>,
   pub meta: EcmaViewMeta,
-  pub mutations: Vec<ArcSourceMutation>,
   /// `NodeId` of `new URL('path', import.meta.url)` -> `ImportRecordIdx`
   pub new_url_references: FxHashMap<NodeId, ImportRecordIdx>,
+  /// `NodeId` of `'key' in ns`, where `ns` is a namespace import -> `key`.
+  pub namespace_in_checks: FxHashMap<NodeId, CompactStr>,
+  /// Occurrences of `import.meta.ROLLDOWN_FILE_URL_<referenceId>[_<urlId>]`, in source order.
+  /// One entry per occurrence: the `resolveFileUrl` hook is called per occurrence,
+  /// matching Rollup, so duplicates are meaningful.
+  pub rolldown_file_url_references: Vec<RolldownFileUrlReference>,
   pub this_expr_replace_map: FxHashMap<NodeId, ThisExprReplaceKind>,
+  /// The facade symbol for the top-level `this` of a CommonJS module. The scanner makes it for each
+  /// CommonJS module that reads its top-level `this`, and `determine_module_exports_kind` makes it
+  /// for a module that reads its top-level `this` when it promotes the module from
+  /// `ExportsKind::None` to `ExportsKind::CommonJs`. If the finalizer prints the module inside a
+  /// CJS closure, the renamer gives the symbol a name, and the finalizer prints it as the third
+  /// parameter of the closure. The runtime passes the initial exports object of the module to that
+  /// parameter. The name is synthesized, so no binding of the module can capture it. An unwrapped
+  /// CommonJS entry does not use this symbol. See internal-docs/renaming/design.md.
+  pub cjs_this_ref: Option<SymbolRef>,
 
   pub hmr_hot_ref: Option<SymbolRef>,
   pub hmr_info: HmrInfo,
   pub constant_export_map: FxHashMap<SymbolId, ConstExportMeta>,
-  /// Enum member constant values, keyed by enum name → member name → value.
+  /// Exported `let`s that become constants when no code can call their writers.
+  /// See internal-docs/constant-branches/implementation.md.
+  pub deferred_write_constants: Vec<DeferredWriteConstant>,
+  /// Enum member constant values, keyed by the symbol of a top-level enum → member name → value.
   /// Used by the finalizer to inline `Direction.Up` style accesses across modules.
   /// Contains both const and regular enums.
-  pub enum_member_value_map: FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>>,
-  pub import_attribute_map: FxHashMap<ImportRecordIdx, ImportAttribute>,
+  pub enum_member_value_map: FxHashMap<SymbolId, FxHashMap<CompactStr, ConstExportMeta>>,
   /// Use `Box` since it is rarely used also it could reduce the size of `EcmaView`, .
   pub json_module_none_self_reference_included_symbol: Option<Box<FxHashSet<SymbolRef>>>,
   /// Import record indices for `module.exports = require(...)` patterns.
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
+  /// Members called on a dynamic import's namespace, e.g. `foo` in
+  /// `import('mod').then(ns => ns.foo())`.
+  pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
+  /// `Some` only for a module with an `import defer` that the scanner kept.
+  pub import_defer_scan: Option<Box<ImportDeferScan>>,
 }
 
 impl EcmaView {
   /// Re-derives the importer sets from this module's `ImporterRecord`s.
   pub fn rebuild_importer_sets(&mut self, records: &[ImporterRecord]) {
-    self.importers.clear();
+    let mut importers = Vec::new();
     self.importers_idx.clear();
-    self.dynamic_importers.clear();
+    let mut dynamic_importers = Vec::new();
+    self.dynamic_importers_idx.clear();
     for record in records {
       if record.kind.is_static() {
-        self.importers.insert(record.importer_path.clone());
+        importers.push(record.importer_path.clone());
         self.importers_idx.insert(record.importer_idx);
       } else {
-        self.dynamic_importers.insert(record.importer_path.clone());
+        dynamic_importers.push(record.importer_path.clone());
+        // Only real `import()` edges join the walkable dynamic-importer set; `HotAccept`
+        // and other non-static records are not import edges.
+        if record.kind.is_dynamic() {
+          self.dynamic_importers_idx.insert(record.importer_idx);
+        }
       }
     }
+    importers.sort_unstable();
+    importers.dedup();
+    dynamic_importers.sort_unstable();
+    dynamic_importers.dedup();
+    self.importers = importers.into_iter().collect();
+    self.dynamic_importers = dynamic_importers.into_iter().collect();
   }
 }
 
@@ -178,17 +280,8 @@ bitflags! {
         const UnknownExportsRead = 1 << 7;
         /// Top-level return statement (only valid in CommonJS)
         const TopLevelReturn = 1 << 8;
+        /// `import.meta.hot.acceptExports(...)` is called somewhere in the module
+        const HmrAcceptExports = 1 << 9;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
-}
-
-#[derive(Debug, Default)]
-pub struct PrependRenderedImport {
-  pub intro: String,
-}
-
-impl SourceMutation for PrependRenderedImport {
-  fn apply(&self, magic_string: &mut string_wizard::MagicString<'_>) {
-    magic_string.append_intro(self.intro.clone());
-  }
 }

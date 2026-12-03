@@ -1,6 +1,6 @@
 [package]
 name = "rolldown"
-version = "1.1.4"
+version = "1.4.0"
 edition.workspace = true
 homepage.workspace = true
 license.workspace = true
@@ -13,8 +13,6 @@ readme = "../../README.md"
 workspace = true
 
 [features]
-default = ["serde"]
-serde = ["dep:serde", "oxc_index/serde"]
 testing = []
 experimental = []
 
@@ -36,8 +34,10 @@ oxc_ecmascript = { workspace = true }
 oxc_index = { workspace = true }
 oxc_str = { workspace = true }
 oxc_traverse = { workspace = true }
+percent-encoding = { workspace = true }
 petgraph = { workspace = true }
 rayon = { workspace = true }
+rolldown_cache_store = { workspace = true }
 rolldown_common = { workspace = true }
 rolldown_dev_common = { workspace = true }
 rolldown_devtools = { workspace = true }
@@ -59,12 +59,9 @@ rolldown_std_utils = { workspace = true }
 rolldown_tracing = { workspace = true }
 rolldown_utils = { workspace = true }
 rustc-hash = { workspace = true }
-serde = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 smallvec = { workspace = true }
-string_wizard = { workspace = true }
 sugar_path = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 tracing = { workspace = true }
 url = { workspace = true }
 xxhash-rust = { workspace = true, features = ["xxh3"] }
@@ -75,19 +72,32 @@ dunce = { workspace = true }
 insta = { workspace = true }
 regex = { workspace = true }
 rolldown_common = { workspace = true }
-rolldown_testing = { path = "../rolldown_testing" }
+rolldown_plugin_esm_external_require = { workspace = true }
+rolldown_plugin_inject = { workspace = true }
+rolldown_plugin_replace = { workspace = true }
+rolldown_testing = { workspace = true }
 rolldown_workspace = { workspace = true }
+saphyr = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
+string_wizard = { workspace = true }
 sugar_path = { workspace = true }
 testing_macros = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "sync", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "rt-multi-thread", "time"] }
 walkdir = { workspace = true }
 
 [lib]
 doctest = false
 
 [package.metadata.cargo-shear]
-# `serde` is used via feature flag.
-ignored = ["serde"]
+# `serde_json` is used by the `trace_action` macro and enables `preserve_order`.
+# The other crates are used only by `tests/rolldown/topics` (`transferred_imports` and
+# `persistent_cache`), which the integration test loads through `#[path]`. cargo-shear does not
+# see these uses.
+ignored = [
+  "serde_json",
+  "string_wizard",
+  "rolldown_plugin_esm_external_require",
+  "rolldown_plugin_inject",
+  "rolldown_plugin_replace",
+]

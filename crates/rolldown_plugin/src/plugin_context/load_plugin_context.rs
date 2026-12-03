@@ -1,7 +1,7 @@
 use std::{ops::Deref, sync::Arc};
 
 use crate::PluginContext;
-use rolldown_common::ModuleIdx;
+use rolldown_common::{ModuleIdx, WatchPath};
 
 #[derive(Debug)]
 pub struct LoadPluginContext {
@@ -14,17 +14,19 @@ impl LoadPluginContext {
     Self { inner, module_idx }
   }
 
-  /// Add a file as a dependency.
-  ///
-  /// * file - The file to add as a watch dependency. This should be a normalized absolute path.
+  /// Add a file or a directory as a watch dependency.
   pub fn add_watch_file(&self, file: &str) {
     // Call the parent method to add to global watch files
     self.inner.add_watch_file(file);
 
     // Also add to this module's transform dependencies for HMR invalidation
     if let crate::PluginContext::Native(ctx) = &self.inner {
+      let dependency = WatchPath::new(file, &ctx.options.cwd);
+      if let Some(recorder) = &ctx.cache_recorder {
+        recorder.record(crate::RecordedAction::TransformDependency(dependency.to_string().into()));
+      }
       if let Some(plugin_driver) = ctx.plugin_driver.upgrade() {
-        plugin_driver.add_transform_dependency(self.module_idx, file);
+        plugin_driver.add_transform_dependency(self.module_idx, dependency);
       }
     }
   }

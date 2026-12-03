@@ -1,6 +1,6 @@
 import type { Response } from 'playwright';
 import { describe, expect, test } from 'vitest';
-import { page, serverUrl } from '~utils';
+import { page, serverUrl, waitForBuildStable } from '~utils';
 
 // https://github.com/vitejs/vite/issues/22596
 // An asset that a lazily-loaded module pulls in (here a JS-imported image) must
@@ -12,8 +12,8 @@ import { page, serverUrl } from '~utils';
 // `__ROLLDOWN_ASSET__#<refId>` placeholder into the real hashed filename. So
 // the patch ships the raw placeholder, the browser requests
 // `/__ROLLDOWN_ASSET__#...`, and the image never decodes until a refresh serves
-// the fully-generated bundle. (A second, latent failure is that the asset bytes
-// are registered for serving only by the follow-up rebuild's `onOutput`.)
+// the fully-generated bundle. (The asset bytes reach the server through
+// `onAdditionalAssets`: a lazy compile runs no build, so no `onOutput`.)
 describe('lazy-compilation: emitted-asset', () => {
   test('serves a lazily-emitted asset on the first load (#vite-22596)', async () => {
     // Capture any failed asset response (a 404 on the hashed image URL).
@@ -30,6 +30,7 @@ describe('lazy-compilation: emitted-asset', () => {
 
     try {
       await page.goto(serverUrl, { waitUntil: 'domcontentloaded' });
+      await waitForBuildStable();
 
       // 1. The scenario's setup ran (its button listener is attached).
       await expect.poll(() => page.textContent('#emitted-asset-status')).toBe('ready');

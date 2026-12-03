@@ -1,1 +1,4 @@
+mod new_url_asset_loaded_by_plugin;
+mod new_url_target_entry_resolved_late;
 mod plugin_context;
+mod render_chunk_origin;

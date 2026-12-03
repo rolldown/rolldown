@@ -17,7 +17,6 @@ pub struct CreateModuleContext<'a> {
   pub module_type: ModuleType,
   pub warnings: &'a mut Vec<BuildDiagnostic>,
   pub replace_global_define_config: Option<ReplaceGlobalDefinesConfig>,
-  pub is_user_defined_entry: bool,
   pub flat_options: FlatOptions,
 }
 
@@ -25,4 +24,5 @@ pub struct CreateModuleViewArgs {
   pub source: StrOrBytes,
   pub sourcemap_chain: Vec<SourcemapChainElement>,
   pub hook_side_effects: Option<HookSideEffects>,
+  pub declared_module_size: Option<usize>,
 }

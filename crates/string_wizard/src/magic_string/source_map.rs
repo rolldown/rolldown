@@ -24,12 +24,75 @@ impl Default for SourceMapOptions {
 }
 
 impl MagicString<'_> {
-  pub fn source_map(&self, opts: SourceMapOptions) -> oxc_sourcemap::SourceMap<'static> {
-    let mut source_builder = SourcemapBuilder::new(opts.hires);
+  /// Registers a UTF-16 index in the original source for maps with [`Hires::False`].
+  /// If the index falls within a non-newline character in an unedited chunk,
+  /// the map includes a segment for that index.
+  pub fn add_sourcemap_location(&mut self, index: u32) {
+    if let Some(&last) = self.sourcemap_locations.last() {
+      if last == index {
+        return;
+      }
+      self.sourcemap_locations_sorted &= last < index;
+    }
+    self.sourcemap_locations.push(index);
+  }
+
+  /// Returns the registered UTF-16 indices in the original source.
+  /// Each index appears once. The indices are in ascending order.
+  pub fn sourcemap_locations(&mut self) -> &[u32] {
+    self.sort_sourcemap_locations();
+    &self.sourcemap_locations
+  }
+
+  fn sort_sourcemap_locations(&mut self) {
+    if !self.sourcemap_locations_sorted {
+      self.sourcemap_locations.sort_unstable();
+      self.sourcemap_locations.dedup();
+      self.sourcemap_locations_sorted = true;
+    }
+  }
+
+  /// Generates a source map.
+  /// For [`Hires::False`], this method sorts the registered indices in place if necessary.
+  pub fn source_map(&mut self, opts: SourceMapOptions) -> oxc_sourcemap::SourceMap<'static> {
+    self.build_source_map(opts).0
+  }
+
+  /// Returns the source map and the number of output lines.
+  /// The count includes lines with no mapping segments.
+  pub fn source_map_with_generated_line_count(
+    &mut self,
+    opts: SourceMapOptions,
+  ) -> (oxc_sourcemap::SourceMap<'static>, usize) {
+    let (map, line_count) = self.build_source_map(opts);
+    // The global outro adds no mapping segments, so the builder skips it.
+    // Count the newlines in the global outro separately.
+    let outro_lines = self.outro.iter().map(|frag| frag.matches('\n').count()).sum::<usize>();
+    (map, line_count + outro_lines)
+  }
+
+  fn build_source_map(
+    &mut self,
+    opts: SourceMapOptions,
+  ) -> (oxc_sourcemap::SourceMap<'static>, usize) {
+    if matches!(opts.hires, Hires::False) {
+      self.sort_sourcemap_locations();
+    }
+    let mut source_builder = SourcemapBuilder::new(opts.hires, &self.sourcemap_locations);
 
     source_builder.set_source_and_content(&opts.source, &self.source);
 
     let locator = Locator::new(&self.source);
+
+    // Seed `names` with every stored range up front, so the array reflects what was replaced
+    // rather than whatever chunks happen to line up. A chunk only carries a name when its own
+    // span is exactly one of those ranges — a range split across chunks stays in `names` with
+    // no mapping pointing at it, which is what magic-string does.
+    let name_ids: FxHashMap<&str, u32> = self
+      .stored_names_ordered()
+      .into_iter()
+      .map(|(name, _)| (name, source_builder.add_name(name)))
+      .collect();
 
     self.intro.iter().for_each(|frag| {
       source_builder.advance(frag);
@@ -42,15 +105,16 @@ impl MagicString<'_> {
       chunk.intro.iter().for_each(|frag| {
         source_builder.advance(frag);
       });
-      let name =
-        (chunk.keep_in_mappings && chunk.is_edited()).then(|| chunk.span.text(&self.source));
+      let name_id = (chunk.keep_in_mappings && chunk.is_edited())
+        .then(|| name_ids.get(chunk.span.text(&self.source)).copied())
+        .flatten();
 
       source_builder.add_chunk(
         chunk,
         utf16_index_map[&chunk.start()],
         &locator,
         &self.source,
-        name,
+        name_id,
       );
 
       chunk.outro.iter().for_each(|frag| {
@@ -58,14 +122,15 @@ impl MagicString<'_> {
       });
     });
 
+    let generated_line_count = source_builder.generated_line_count();
     let mut source_map = source_builder.into_source_map();
 
     if self.ignore_list {
       // The source is always at index 0 for a single MagicString instance.
-      source_map.set_x_google_ignore_list(vec![0]);
+      source_map.set_ignore_list(vec![0]);
     }
 
-    source_map
+    (source_map, generated_line_count)
   }
 }
 
@@ -81,13 +146,7 @@ fn precompute_utf16_index_map(
   let mut map: FxHashMap<u32, u32> =
     FxHashMap::with_capacity_and_hasher(byte_indices.len(), Default::default());
   for &i in &byte_indices {
-    let slice = &source[index as usize..i as usize];
-    // Fast path: ASCII strings have 1:1 byte-to-UTF-16 mapping
-    index_utf16 += if slice.is_ascii() {
-      slice.len() as u32
-    } else {
-      slice.chars().map(|c| c.len_utf16() as u32).sum::<u32>()
-    };
+    index_utf16 += simd_utf16_len::utf16_len(&source[index as usize..i as usize]) as u32;
     index = i;
     map.insert(i, index_utf16);
   }

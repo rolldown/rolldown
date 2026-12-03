@@ -1,0 +1,21 @@
+{
+  "_comment": "`m.js` is a code-less barrel, so `x.js`, which imports it without using it, still shares a common chunk with it. No file imports that chunk; only `import()` loads it, and the chunk stays a file.",
+  "config": {
+    "input": [
+      {
+        "name": "x",
+        "import": "./x.js"
+      },
+      {
+        "name": "y",
+        "import": "./y.js"
+      }
+    ],
+    "preserveEntrySignatures": "false",
+    "codeSplitting": {
+      "experimentalInlineCommonChunks": {
+        "maxSize": 4096
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@ type OverrideFilterObject = {
   transform?: HookFilterExtension<'transform'>['filter'];
   resolveId?: HookFilterExtension<'resolveId'>['filter'];
   load?: HookFilterExtension<'load'>['filter'];
+  renderChunk?: HookFilterExtension<'renderChunk'>['filter'];
   pluginNamePattern?: StringOrRegExp[];
 };
 
@@ -22,7 +23,7 @@ function withFilterImpl<A, T extends RolldownPluginOption<A>>(
   if (Array.isArray(pluginOption)) {
     return pluginOption.map((p) => withFilter(p, filterObjectList)) as T;
   }
-  // TODO: check builtin plugin and parallel plugin
+  // TODO: check builtin plugin
   let plugin = pluginOption as Plugin<A>;
   let filterObjectIndex = findMatchedFilterObject(plugin.name, filterObjectList);
   if (filterObjectIndex === -1) {
@@ -34,15 +35,14 @@ function withFilterImpl<A, T extends RolldownPluginOption<A>>(
       case 'transform':
       case 'resolveId':
       case 'load':
+      case 'renderChunk':
         if (!plugin[key]) {
           return;
         }
         if (typeof plugin[key] === 'object') {
           plugin[key].filter = filterObject[key] ?? plugin[key].filter;
         } else {
-          // We could either remove the `@ts-expect-error` and duplicate case `transform`, `resolveId` and `load`
-          // or use `@ts-expect-error` to just ignore the type error
-          // Prefer simplicity because we already checked before
+          // Avoid duplicating this branch for each hook's handler and filter types.
           plugin[key] = {
             // @ts-expect-error
             handler: plugin[key],

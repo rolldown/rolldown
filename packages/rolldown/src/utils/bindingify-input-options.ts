@@ -5,28 +5,29 @@ import {
   BindingPropertyReadSideEffects,
   BindingPropertyWriteSideEffects,
 } from '../binding.cjs';
-import type {
-  BindingDeferSyncScanData,
-  BindingExperimentalOptions,
-  BindingInjectImportNamed,
-  BindingInjectImportNamespace,
-  BindingInputOptions,
-} from '../binding.cjs';
-import { bindingifyManifestPlugin, BuiltinPlugin } from '../builtin-plugin/utils';
+import type { BindingExperimentalOptions, BindingInputOptions } from '../binding.cjs';
+import { bindingifyManifestPlugin, isBuiltinPlugin } from '../builtin-plugin/utils';
+import { VERSION } from '../constants/version';
 import { bindingifyBuiltInPlugin } from '../builtin-plugin/utils';
 import type { LogHandler } from '../log/log-handler';
 import type { LogLevelOption } from '../log/logging';
 import type { AttachDebugOptions, DevModeOptions, InputOptions } from '../options/input-options';
 import type { OutputOptions } from '../options/output-options';
-import type { RolldownPlugin } from '../plugin';
+import type { Plugin, RolldownPlugin } from '../plugin';
 import { bindingifyPlugin } from '../plugin/bindingify-plugin';
 import type { PluginContextData } from '../plugin/plugin-context-data';
+import { bindingifyInject } from './bindingify-inject';
 import { arraify } from './misc';
 import { normalizedStringOrRegex } from './normalize-string-or-regex';
+import { normalizeTransformOptions } from './normalize-transform-options';
+import { getDefaultDevRuntime } from './default-dev-runtime';
 import {
-  type NormalizedTransformOptions,
-  normalizeTransformOptions,
-} from './normalize-transform-options';
+  INPUT_OPTIONS_OWNER,
+  measureHookCost,
+  measureIfFunction,
+  type PluginTimingsRecorder,
+  summarizePluginTimings,
+} from './plugin-timings';
 
 export function bindingifyInputOptions(
   rawPlugins: RolldownPlugin[],
@@ -37,12 +38,10 @@ export function bindingifyInputOptions(
   onLog: LogHandler,
   logLevel: LogLevelOption,
   watchMode: boolean,
+  timings: PluginTimingsRecorder | undefined,
 ): BindingInputOptions {
   const plugins = rawPlugins.map((plugin) => {
-    if ('_parallel' in plugin) {
-      return undefined;
-    }
-    if (plugin instanceof BuiltinPlugin) {
+    if (isBuiltinPlugin(plugin)) {
       switch (plugin.name) {
         case 'builtin:vite-manifest':
           return bindingifyManifestPlugin(plugin, pluginContextData);
@@ -51,7 +50,7 @@ export function bindingifyInputOptions(
       }
     }
     return bindingifyPlugin(
-      plugin,
+      plugin as Plugin,
       inputOptions,
       outputOptions,
       pluginContextData,
@@ -59,53 +58,56 @@ export function bindingifyInputOptions(
       onLog,
       logLevel,
       watchMode,
+      timings,
     );
   });
 
   // Normalize transform options to extract define, inject, and oxc transform options
   const normalizedTransform = normalizeTransformOptions(inputOptions);
+  const treeshake = bindingifyTreeshakeOptions(inputOptions.treeshake, timings);
+  pluginContextData.moduleSideEffectsOption =
+    typeof treeshake?.moduleSideEffects === 'function' ? treeshake.moduleSideEffects : undefined;
 
   return {
     input: bindingifyInput(inputOptions.input),
     plugins,
-    cwd: inputOptions.cwd ?? process.cwd(),
-    external: bindingifyExternal(inputOptions.external),
+    cwd: inputOptions.cwd ?? (import.meta.browserBuild ? '/' : process.cwd()),
+    external: bindingifyExternal(inputOptions.external, timings),
     resolve: bindingifyResolve(inputOptions.resolve),
     platform: inputOptions.platform,
     shimMissingExports: inputOptions.shimMissingExports,
     logLevel: bindingifyLogLevel(logLevel),
-    onLog,
+    onLog: (level, log) => {
+      if (log.jsLogJson != null) {
+        onLog(level, JSON.parse(log.jsLogJson));
+      } else {
+        onLog(level, log);
+      }
+    },
     // After normalized, `false` will be converted to `undefined`, otherwise, default value will be assigned
     // Because it is hard to represent Enum in napi, ref: https://github.com/napi-rs/napi-rs/issues/507
     // So we use `undefined | NormalizedTreeshakingOptions` (or Option<NormalizedTreeshakingOptions> in Rust side), to represent `false | NormalizedTreeshakingOptions`
-    treeshake: bindingifyTreeshakeOptions(inputOptions.treeshake),
+    treeshake,
     moduleTypes: inputOptions.moduleTypes,
     define: normalizedTransform.define,
     inject: bindingifyInject(normalizedTransform.inject),
-    experimental: bindingifyExperimental(inputOptions.experimental),
+    experimental: bindingifyExperimental(inputOptions.experimental, watchMode),
     profilerNames: outputOptions.generatedCode?.profilerNames,
     transform: normalizedTransform.oxcTransformOptions,
     watch: bindingifyWatch(inputOptions.watch),
     dropLabels: normalizedTransform.dropLabels,
     keepNames: outputOptions.keepNames,
     checks: inputOptions.checks,
-    deferSyncScanData: () => {
-      let ret: BindingDeferSyncScanData[] = [];
-      pluginContextData.moduleOptionMap.forEach((value, key) => {
-        if (value.invalidate) {
-          ret.push({
-            id: key,
-            sideEffects: value.moduleSideEffects ?? undefined,
-          });
-        }
-      });
-      return ret;
-    },
+    // Pulled by the core while the build closes, so what it returns includes `closeBundle`.
+    // Only registered when measuring; its absence is how Rust knows to stay quiet.
+    pluginTimings: timings ? () => summarizePluginTimings(inputOptions) : undefined,
     makeAbsoluteExternalsRelative: bindingifyMakeAbsoluteExternalsRelative(
       inputOptions.makeAbsoluteExternalsRelative,
     ),
     devtools: inputOptions.devtools,
     invalidateJsSideCache: pluginContextData.clear.bind(pluginContextData),
+    resetJsModuleOptions: pluginContextData.resetModuleOptions.bind(pluginContextData),
+    createJsModuleOptions: pluginContextData.createModuleOptions.bind(pluginContextData),
     preserveEntrySignatures: bindingifyPreserveEntrySignatures(
       inputOptions.preserveEntrySignatures,
     ),
@@ -118,9 +120,13 @@ export function bindingifyInputOptions(
 function bindingifyDevMode(devMode?: DevModeOptions): BindingExperimentalOptions['devMode'] {
   if (devMode) {
     if (typeof devMode === 'boolean') {
-      return devMode ? {} : undefined;
+      return devMode ? { implement: getDefaultDevRuntime() } : undefined;
     }
-    return devMode;
+    const { host, port, ...rest } = devMode;
+    return {
+      ...rest,
+      implement: rest.implement ?? getDefaultDevRuntime(host, port),
+    };
   }
 }
 
@@ -139,12 +145,17 @@ function bindingifyAttachDebugInfo(
   }
 }
 
-function bindingifyExternal(external: InputOptions['external']): BindingInputOptions['external'] {
+function bindingifyExternal(
+  external: InputOptions['external'],
+  timings: PluginTimingsRecorder | undefined,
+): BindingInputOptions['external'] {
   if (external) {
     if (typeof external === 'function') {
+      // Runs once per import specifier, so a slow one is felt across the whole graph.
+      const measured = measureHookCost(timings, INPUT_OPTIONS_OWNER, 'external', external);
       return (id, importer, isResolved) => {
         if (id.startsWith('\0')) return false;
-        return external(id, importer, isResolved) ?? false;
+        return measured(id, importer, isResolved) ?? false;
       };
     }
     return arraify(external);
@@ -153,6 +164,7 @@ function bindingifyExternal(external: InputOptions['external']): BindingInputOpt
 
 function bindingifyExperimental(
   experimental: InputOptions['experimental'],
+  watchMode: boolean,
 ): BindingInputOptions['experimental'] {
   let chunkModulesOrder = BindingChunkModuleOrderBy.ExecOrder;
   if (experimental?.chunkModulesOrder) {
@@ -167,18 +179,49 @@ function bindingifyExperimental(
         throw new Error(`Unexpected chunkModulesOrder: ${experimental.chunkModulesOrder}`);
     }
   }
+  const chunkImportMap = experimental?.chunkImportMap;
   return {
     viteMode: experimental?.viteMode,
     resolveNewUrlToAsset: experimental?.resolveNewUrlToAsset,
     devMode: bindingifyDevMode(experimental?.devMode),
     attachDebugInfo: bindingifyAttachDebugInfo(experimental?.attachDebugInfo),
     chunkModulesOrder,
-    chunkImportMap: experimental?.chunkImportMap,
+    chunkImportMap:
+      typeof chunkImportMap === 'object'
+        ? { ...chunkImportMap, include: normalizedStringOrRegex(chunkImportMap.include) }
+        : chunkImportMap,
     onDemandWrapping: experimental?.onDemandWrapping,
     incrementalBuild: experimental?.incrementalBuild,
-    nativeMagicString: experimental?.nativeMagicString,
     chunkOptimization: experimental?.chunkOptimization,
     lazyBarrel: experimental?.lazyBarrel,
+    importAttributes: experimental?.importAttributes,
+    importDefer: experimental?.importDefer,
+    cache: bindingifyExperimentalCache(experimental?.cache, watchMode),
+  };
+}
+
+function bindingifyExperimentalCache(
+  cache: NonNullable<InputOptions['experimental']>['cache'],
+  watchMode: boolean,
+): BindingExperimentalOptions['cache'] {
+  if (cache === undefined || cache === false) {
+    return undefined;
+  }
+  if (typeof cache !== 'object' || cache === null) {
+    throw new Error(
+      `Invalid \`experimental.cache\` option: expected \`false\` or an object with a \`dir\` property, but received ${JSON.stringify(cache)}. Rolldown has no default cache directory.`,
+    );
+  }
+  return {
+    dir: cache.dir,
+    maxAge: cache.maxAge,
+    cacheKey: cache.cacheKey,
+    buildDependencies: cache.buildDependencies,
+    assumeUnchanged: normalizedStringOrRegex(cache.assumeUnchanged),
+    assumeCacheableHooks: cache.assumeCacheableHooks,
+    // Plugins can read it as `this.meta.watchMode`, so it is an input of the saved results.
+    watchMode,
+    packageVersion: VERSION,
   };
 }
 
@@ -210,52 +253,9 @@ function bindingifyResolve(resolve: InputOptions['resolve']): BindingInputOption
   }
 }
 
-function bindingifyInject(
-  inject: NormalizedTransformOptions['inject'],
-): BindingInputOptions['inject'] {
-  if (inject) {
-    return Object.entries(inject).map(
-      ([alias, item]): BindingInjectImportNamed | BindingInjectImportNamespace => {
-        if (Array.isArray(item)) {
-          // import * as fs from 'node:fs'
-          // fs: ['node:fs', '*' ],
-          if (item[1] === '*') {
-            return {
-              tagNamespace: true,
-              alias,
-              from: item[0],
-            };
-          }
-
-          // import { Promise } from 'es6-promise'
-          // Promise: [ 'es6-promise', 'Promise' ],
-
-          // import { Promise as P } from 'es6-promise'
-          // P: [ 'es6-promise', 'Promise' ],
-          return {
-            tagNamed: true,
-            alias,
-            from: item[0],
-            imported: item[1],
-          };
-        } else {
-          // import $ from 'jquery'
-          // $: 'jquery',
-
-          // 'Object.assign': path.resolve( 'src/helpers/object-assign.js' ),
-          return {
-            tagNamed: true,
-            imported: 'default',
-            alias,
-            from: item,
-          };
-        }
-      },
-    );
-  }
-}
-
-function bindingifyLogLevel(logLevel: InputOptions['logLevel']): BindingInputOptions['logLevel'] {
+export function bindingifyLogLevel(
+  logLevel: InputOptions['logLevel'],
+): BindingInputOptions['logLevel'] {
   switch (logLevel) {
     case 'silent':
       return BindingLogLevel.Silent;
@@ -290,20 +290,10 @@ function bindingifyInput(input: InputOptions['input']): BindingInputOptions['inp
 
 function bindingifyWatch(watch: InputOptions['watch']): BindingInputOptions['watch'] {
   if (watch) {
-    if (watch.notify) {
-      console.warn('The "watch.notify" option is deprecated. Please use "watch.watcher" instead.');
-    }
-    // Merge deprecated `notify` into `watcher`, with `watcher` taking precedence
-    const watcher = { ...watch.notify, ...watch.watcher };
     return {
       buildDelay: watch.buildDelay,
       skipWrite: watch.skipWrite,
-      usePolling: watcher.usePolling,
-      pollInterval: watcher.pollInterval,
-      compareContentsForPolling: watcher.compareContentsForPolling,
-      useDebounce: watcher.useDebounce,
-      debounceDelay: watcher.debounceDelay,
-      debounceTickRate: watcher.debounceTickRate,
+      watcher: watch.watcher,
       include: normalizedStringOrRegex(watch.include),
       exclude: normalizedStringOrRegex(watch.exclude),
       onInvalidate: (...args) => watch.onInvalidate?.(...args),
@@ -313,6 +303,7 @@ function bindingifyWatch(watch: InputOptions['watch']): BindingInputOptions['wat
 
 function bindingifyTreeshakeOptions(
   config: InputOptions['treeshake'],
+  timings: PluginTimingsRecorder | undefined,
 ): BindingInputOptions['treeshake'] {
   if (config === false) {
     return undefined;
@@ -358,7 +349,14 @@ function bindingifyTreeshakeOptions(
       { external: false, sideEffects: true },
     ];
   } else {
-    normalizedConfig.moduleSideEffects = config.moduleSideEffects;
+    // The function form runs only when the value is needed, once per module task. See
+    // internal-docs/cache/implementation.md.
+    normalizedConfig.moduleSideEffects = measureIfFunction(
+      timings,
+      INPUT_OPTIONS_OWNER,
+      'treeshake.moduleSideEffects',
+      config.moduleSideEffects,
+    );
   }
 
   return normalizedConfig;

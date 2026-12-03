@@ -4,13 +4,13 @@ mod ast_visit;
 use std::borrow::Cow;
 
 use arcstr::ArcStr;
-use oxc::ast_visit::VisitMut;
+use oxc::ast::builder::AstBuilder;
+use oxc::ast_visit::VisitJsMut;
 use rolldown_common::side_effects::HookSideEffects;
-use rolldown_ecmascript_utils::AstFactory;
 use rolldown_plugin::{
   HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
   HookResolveIdReturn, HookTransformAstArgs, HookTransformAstReturn, HookUsage, Plugin,
-  PluginContext, SharedLoadPluginContext,
+  PluginContext, PluginHookMeta, SharedLoadPluginContext,
 };
 
 use self::ast_visit::BuildImportAnalysisVisitor;
@@ -45,6 +45,10 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
     )
   }
 
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
   async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == PRELOAD_HELPER_ID).then_some(HookLoadOutput {
       code: self.preload_code.clone(),
@@ -53,20 +57,27 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
     }))
   }
 
+  fn load_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
   async fn transform_ast(
     &self,
     ctx: &PluginContext,
     args: HookTransformAstArgs<'_>,
   ) -> HookTransformAstReturn {
     let mut ast = args.ast;
+    let preload_marker_module_id = args.stable_id.to_owned();
     ast.program.with_mut(|fields| {
-      let ast_factory = AstFactory::new(fields.allocator);
+      let ast_builder = AstBuilder::new(fields.allocator);
       let mut visitor = BuildImportAnalysisVisitor::new(
-        ast_factory,
+        ast_builder,
         self.insert_preload,
         self.render_built_url,
         self.is_relative_base,
         ctx.options().format.is_esm(),
+        ctx.options().experimental.is_import_attributes_enabled(),
+        preload_marker_module_id,
       );
       visitor.visit_program(fields.program);
     });

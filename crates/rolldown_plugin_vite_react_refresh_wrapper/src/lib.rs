@@ -56,10 +56,12 @@ impl ViteReactRefreshWrapperPlugin {
     }
 
     let escaped_id = to_string_literal(id);
+    let runtime_path =
+      to_string_literal(&format!("{}{RUNTIME_PUBLIC_PATH}", self.react_refresh_host));
 
     let mut new_code = code.to_string();
     write!(new_code, "\
-import * as RefreshRuntime from \"{}{RUNTIME_PUBLIC_PATH}\";
+import * as RefreshRuntime from {runtime_path};
 const inWebWorker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
 import * as __vite_react_currentExports from {escaped_id};
 if (import.meta.hot && !inWebWorker) {{
@@ -79,8 +81,7 @@ if (import.meta.hot && !inWebWorker) {{
     }});
   }});
 }}
-",
-      self.react_refresh_host).unwrap();
+").unwrap();
 
     if has_refresh {
       write!(
@@ -113,7 +114,7 @@ impl Plugin for ViteReactRefreshWrapperPlugin {
   }
 
   fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
-    Some(PluginHookMeta { order: Some(PluginOrder::Pre) })
+    Some(PluginHookMeta { order: Some(PluginOrder::Pre), cache: Some(true) })
   }
 
   async fn transform(
@@ -143,6 +144,10 @@ impl Plugin for ViteReactRefreshWrapperPlugin {
       map: HookTransformOutputMap::Null,
       ..Default::default()
     }))
+  }
+
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
   }
 
   fn register_hook_usage(&self) -> HookUsage {

@@ -6,7 +6,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## entry.js
 
 ```js
-(class {
+// HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
+// entry.ts
+var Foo = class {
 	static {
 		this.prop1 = null;
 	}
@@ -20,12 +22,17 @@ source: crates/rolldown_testing/src/integration_test.rs
 		this["prop4_"] = null;
 	}
 	static {
-		this["prop5"] = null;
+		this[/* @__KEY__ */ "prop5"] = null;
 	}
 	static {
-		this["prop6_"] = null;
+		this[/* @__KEY__ */ "prop6_"] = null;
 	}
-});
-//#endregion
+};
+__decorate([dec(1)], Foo, "prop1", void 0);
+__decorate([dec(2)], Foo, "prop2_", void 0);
+__decorate([dec(3)], Foo, "prop3", void 0);
+__decorate([dec(4)], Foo, "prop4_", void 0);
+__decorate([dec(5)], Foo, "prop5", void 0);
+__decorate([dec(6)], Foo, "prop6_", void 0);
 
 ```

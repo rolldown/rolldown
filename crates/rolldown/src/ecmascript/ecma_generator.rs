@@ -1,103 +1,229 @@
 use std::sync::Arc;
 
 use crate::{
-  types::generator::{GenerateContext, GenerateOutput, Generator},
-  utils::{chunk::generate_rendered_chunk, render_ecma_module::render_ecma_module},
+  stages::link_stage::LinkStageOutput,
+  types::generator::{GenerateContext, GenerateOutput},
+  utils::{
+    chunk::generate_rendered_chunk,
+    render_ecma_module::{RenderEcmaModuleOutput, render_ecma_module},
+  },
 };
 
 use anyhow::Result;
+use oxc_str::CompactStr;
 use rolldown_common::{
-  AddonRenderContext, EcmaAssetMeta, InstantiatedChunk, InstantiationKind, ModuleId, ModuleIdx,
-  OutputFormat, RenderedModule, StrictMode,
+  AddonRenderContext, ChunkIdx, EcmaAssetMeta, InstantiatedChunk, ModuleId, ModuleIdx,
+  OutputFormat, RenderedModule, RollupRenderedChunk, StaticImport, StrictMode,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::HookAddonArgs;
-use rolldown_sourcemap::Source;
-#[cfg(not(target_family = "wasm"))]
-use rolldown_utils::rayon::IndexedParallelIterator;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_sourcemap::{Source, SourceJoiner, SourceMap};
+use rolldown_utils::{concat_string, ecmascript::escape_line_terminators, indexmap::FxIndexSet};
 use rustc_hash::FxHashMap;
 
-use super::format::utils::is_use_strict_directive;
+use super::format::utils::{external_import_kind, is_use_strict_directive};
 use super::format::{cjs::render_cjs, esm::render_esm, iife::render_iife, umd::render_umd};
 
 pub type RenderedModuleSources = Vec<RenderedModuleSource>;
 
+/// The export names of a module that survive tree shaking, reported on its `RenderedModule`.
+fn retained_export_names(link_output: &LinkStageOutput, module_idx: ModuleIdx) -> Vec<CompactStr> {
+  link_output.metas[module_idx]
+    .resolved_exports
+    .iter()
+    .filter(|(_, export)| link_output.retained_export_symbols.contains(&export.symbol_ref))
+    .map(|(name, _)| name.clone())
+    .collect()
+}
+
 pub struct RenderedModuleSource {
   pub module_idx: ModuleIdx,
-  pub module_id: ModuleId,
-  pub exec_order: u32,
-  pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+  pub declarations: Vec<Box<dyn Source + Send + Sync>>,
+  /// For a root or a member of a deferred group: the sources of its body, which goes in the init
+  /// wrapper of the root (`render_esm`). Empty otherwise.
+  pub body: Vec<Box<dyn Source + Send + Sync>>,
 }
 
 impl RenderedModuleSource {
   pub fn new(
     module_idx: ModuleIdx,
-    module_id: ModuleId,
-    exec_order: u32,
-    sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+    mut sources: Vec<Box<dyn Source + Send + Sync>>,
+    group_split: Option<usize>,
   ) -> Self {
-    Self { module_idx, module_id, exec_order, sources }
+    let body = match group_split {
+      Some(split) => sources.split_off(split.min(sources.len())),
+      None => Vec::new(),
+    };
+    Self { module_idx, declarations: sources, body }
+  }
+
+  /// Moves all owned sources of this module into `out`, preserving zero-copy `take_sourcemap`.
+  pub fn append_all_to(&mut self, out: &mut SourceJoiner<'_>) {
+    for source in self.declarations.drain(..) {
+      out.append_source_dyn(source);
+    }
+    for source in self.body.drain(..) {
+      out.append_source_dyn(source);
+    }
+  }
+
+  /// Moves the declaration sources into `out`; returns `true` if at least one source was appended.
+  pub fn append_declarations_to(&mut self, out: &mut SourceJoiner<'_>) -> bool {
+    let had_any = !self.declarations.is_empty();
+    for source in self.declarations.drain(..) {
+      out.append_source_dyn(source);
+    }
+    had_any
+  }
+
+  pub fn has_body(&self) -> bool {
+    !self.body.is_empty()
+  }
+
+  /// Moves the deferred-group body sources into `out`.
+  pub fn append_body_to(&mut self, out: &mut SourceJoiner<'_>) {
+    for source in self.body.drain(..) {
+      out.append_source_dyn(source);
+    }
   }
 }
 
-pub struct EcmaGenerator;
+pub struct ChunkAddons<'a> {
+  hashbang: Option<&'a str>,
+  directives: Vec<&'a str>,
+  banner: Option<String>,
+  intro: Option<String>,
+  outro: Option<String>,
+  footer: Option<String>,
+  post_banner: Option<String>,
+  post_footer: Option<String>,
+}
 
-impl Generator for EcmaGenerator {
-  #[expect(clippy::too_many_lines)]
-  async fn instantiate_chunk(ctx: &mut GenerateContext<'_>) -> Result<BuildResult<GenerateOutput>> {
-    let module_id_to_codegen_ret = std::mem::take(&mut ctx.module_id_to_codegen_ret);
-    let rendered_pairs: Vec<(RenderedModuleSource, Vec<BuildDiagnostic>)> = ctx
+impl ChunkAddons<'_> {
+  fn render_context(&self) -> AddonRenderContext<'_> {
+    AddonRenderContext {
+      hashbang: self.hashbang,
+      banner: self.banner.as_deref(),
+      intro: self.intro.as_deref(),
+      outro: self.outro.as_deref(),
+      footer: self.footer.as_deref(),
+      directives: &self.directives,
+    }
+  }
+}
+
+pub struct EcmaGenerator<'a> {
+  ctx: GenerateContext<'a>,
+  rendered_chunk: Arc<RollupRenderedChunk>,
+  static_imports: Vec<StaticImport>,
+  rendered_module_sources: RenderedModuleSources,
+  carried_sources: Vec<(ChunkIdx, RenderedModuleSources)>,
+  warnings: Vec<BuildDiagnostic>,
+}
+
+impl<'a> EcmaGenerator<'a> {
+  pub fn new(
+    mut ctx: GenerateContext<'a>,
+    module_renders: Vec<Option<RenderEcmaModuleOutput>>,
+  ) -> Self {
+    let mut sourcemap_broken_warnings = Vec::new();
+    let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> =
+      FxHashMap::with_capacity_and_hasher(ctx.chunk.modules.len(), rustc_hash::FxBuildHasher);
+    let mut rendered_module_sources: RenderedModuleSources = ctx
       .chunk
       .modules
-      .par_iter()
-      .copied()
-      .zip(module_id_to_codegen_ret)
-      .filter_map(|(id, codegen_ret)| {
-        ctx.link_output.module_table[id]
-          .as_normal()
-          .map(|m| (m, codegen_ret.expect("should have codegen_ret")))
-      })
-      .map(|(m, codegen_ret)| {
-        let render = render_ecma_module(m, ctx.options, codegen_ret);
-        (
-          RenderedModuleSource::new(m.idx, m.id.clone(), m.exec_order, render.sources),
-          render.warnings,
-        )
-      })
-      .collect::<Vec<_>>();
-
-    let mut sourcemap_broken_warnings: Vec<BuildDiagnostic> = Vec::new();
-    let rendered_module_sources: RenderedModuleSources = rendered_pairs
-      .into_iter()
-      .map(|(source, warnings)| {
-        sourcemap_broken_warnings.extend(warnings);
-        source
-      })
-      .collect();
-
-    let rendered_modules: FxHashMap<ModuleId, RenderedModule> = rendered_module_sources
       .iter()
-      .map(|rendered_module_source| {
-        let RenderedModuleSource { module_idx, module_id, exec_order, sources } =
-          rendered_module_source;
-        let rendered_exports = ctx.link_output.metas[*module_idx]
-          .resolved_exports
+      .copied()
+      .zip(module_renders)
+      .filter_map(|(idx, render)| {
+        let render = render?;
+        let module = &ctx.link_output.module_table[idx];
+        let module_id = module.id().clone();
+        let exec_order = module.exec_order();
+        sourcemap_broken_warnings.extend(render.warnings);
+        let rendered_exports = retained_export_names(ctx.link_output, idx);
+        rendered_modules
+          .insert(module_id, RenderedModule::new(render.code, rendered_exports, exec_order));
+        Some(RenderedModuleSource::new(idx, render.sources, render.group_split))
+      })
+      .collect();
+    if !ctx.options.is_strict_execution_order_enabled() && ctx.order_wrap_state.has_order_wrappers()
+    {
+      rendered_module_sources.sort_by_key(|source| {
+        source.module_idx != ctx.link_output.runtime.id()
+          && !ctx.order_wrap_state.has_order_wrapper(source.module_idx)
+      });
+    }
+
+    // The inline common chunk records this file carries were finalized and printed for it; their
+    // modules are part of this file like its own.
+    let carried_renders = std::mem::take(&mut ctx.carried_renders);
+    let carried_sources: Vec<(ChunkIdx, RenderedModuleSources)> = carried_renders
+      .into_iter()
+      .map(|carried| {
+        let sources = ctx.chunk_graph.chunk_table[carried.record]
+          .modules
           .iter()
-          .filter_map(|(key, export)| {
-            if ctx.link_output.retained_export_symbols.contains(&export.symbol_ref) {
-              Some(key.clone())
-            } else {
-              None
-            }
+          .zip(carried.modules)
+          .map(|(module_idx, codegen_ret)| {
+            let module = ctx.link_output.module_table[*module_idx]
+              .as_normal()
+              .expect("a record holds only normal modules");
+            let render = render_ecma_module(module, ctx.options, codegen_ret);
+            sourcemap_broken_warnings.extend(render.warnings);
+            let rendered_exports = retained_export_names(ctx.link_output, *module_idx);
+            rendered_modules.insert(
+              module.id.clone(),
+              RenderedModule::new(render.code, rendered_exports, module.exec_order),
+            );
+            RenderedModuleSource::new(module.idx, render.sources, render.group_split)
           })
-          .collect::<Vec<_>>();
-        (module_id.clone(), RenderedModule::new(sources.clone(), rendered_exports, *exec_order))
+          .collect();
+        (carried.record, sources)
       })
       .collect();
 
-    let rendered_chunk = Arc::new(generate_rendered_chunk(ctx, rendered_modules));
+    let chunk = ctx.chunk;
+    let indirect = &chunk.import_symbol_from_external_modules;
+    let mut emitted: FxIndexSet<_> = chunk.body_external_imports.iter().copied().collect();
+    let mut stars: FxIndexSet<_> = chunk.entry_level_external_module_idx.iter().copied().collect();
+    stars.retain(|id| ctx.options.format.is_esm() || !indirect.contains(id));
+    let emitted_id = |id: ModuleIdx, names: &[(ModuleIdx, rolldown_common::NamedImport)]| {
+      let importee = ctx.link_output.module_table[id].as_external().unwrap();
+      let kind = external_import_kind(&ctx, importee, names.iter().map(|(_, i)| i.imported_as))?;
+      (!matches!(ctx.options.format, OutputFormat::Iife) || kind.is_used()).then_some(id)
+    };
+    for (id, names) in &chunk.direct_imports_from_external_modules {
+      if !ctx.options.format.is_esm() {
+        stars.swap_remove(id);
+      }
+      emitted.extend(emitted_id(*id, names));
+    }
+    if matches!(ctx.options.format, OutputFormat::Cjs) {
+      emitted.extend(indirect.iter().filter_map(|&id| emitted_id(id, &[])));
+    }
+    emitted.extend(stars);
+    emitted.extend(chunk.node_require_import().map(|(id, _)| id));
+    let mut static_imports = chunk.static_imports.clone();
+    static_imports.retain(|import| match import {
+      StaticImport::External(id) => emitted.swap_remove(id),
+      StaticImport::Chunk(_) => true,
+    });
+    emitted.sort_unstable_by_key(|&id| ctx.link_output.module_table[id].exec_order());
+    static_imports.extend(emitted.into_iter().map(StaticImport::External));
+    let rendered_chunk = Arc::new(generate_rendered_chunk(&ctx, rendered_modules, &static_imports));
+    Self {
+      ctx,
+      rendered_chunk,
+      static_imports,
+      rendered_module_sources,
+      carried_sources,
+      warnings: sourcemap_broken_warnings,
+    }
+  }
 
+  pub(crate) async fn addons(&mut self) -> Result<ChunkAddons<'a>> {
+    let ctx = &self.ctx;
     let hashbang = ctx.chunk.user_defined_entry_module(&ctx.link_output.module_table).and_then(
       |normal_module| {
         normal_module
@@ -142,59 +268,69 @@ impl Generator for EcmaGenerator {
 
     let banner = {
       let injection = match ctx.options.banner.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .banner(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .banner(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let intro = {
       let injection = match ctx.options.intro.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .intro(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .intro(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let outro = {
       let injection = match ctx.options.outro.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .outro(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .outro(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let footer = {
       let injection = match ctx.options.footer.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .footer(HookAddonArgs { chunk: Arc::clone(&rendered_chunk) }, injection.unwrap_or_default())
+        .footer(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let post_banner = match ctx.options.post_banner.as_ref() {
-      Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
       None => None,
     };
 
     let post_footer = match ctx.options.post_footer.as_ref() {
-      Some(hook) => hook.call(Arc::clone(&rendered_chunk)).await?,
+      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
       None => None,
     };
-
-    let mut warnings = sourcemap_broken_warnings;
 
     // Warn when multiple shebang sources would produce duplicate shebangs in the output.
     // UMD format silently drops the entry hashbang, so it doesn't count as a shebang source.
@@ -212,60 +348,112 @@ impl Generator for EcmaGenerator {
         .expect("chunk file name should be generated before rendering")
         .to_string();
       if entry_has_shebang && banner_has_shebang {
-        warnings.push(
+        self.warnings.push(
           BuildDiagnostic::duplicate_shebang(filename.clone(), "banner").with_severity_warning(),
         );
       }
       if entry_has_shebang && post_banner_has_shebang {
-        warnings.push(
+        self.warnings.push(
           BuildDiagnostic::duplicate_shebang(filename.clone(), "postBanner")
             .with_severity_warning(),
         );
       }
       if banner_has_shebang && post_banner_has_shebang {
-        warnings.push(
+        self.warnings.push(
           BuildDiagnostic::duplicate_shebang(filename, "banner and postBanner")
             .with_severity_warning(),
         );
       }
     }
 
-    let addon_render_context = AddonRenderContext {
-      hashbang,
-      banner: banner.as_deref(),
-      intro: intro.as_deref(),
-      outro: outro.as_deref(),
-      footer: footer.as_deref(),
-      directives: &directives,
-    };
-    let mut source_joiner = match ctx.options.format {
-      OutputFormat::Esm => render_esm(ctx, addon_render_context, &rendered_module_sources),
-      OutputFormat::Cjs => {
-        render_cjs(ctx, addon_render_context, &rendered_module_sources, &mut warnings)
-      }
-      OutputFormat::Iife => {
-        match render_iife(ctx, addon_render_context, &rendered_module_sources, &mut warnings).await
-        {
-          Ok(source_joiner) => source_joiner,
-          Err(errors) => return Ok(Err(errors)),
-        }
-      }
-      OutputFormat::Umd => {
-        match render_umd(ctx, addon_render_context, &rendered_module_sources, &mut warnings).await {
-          Ok(source_joiner) => source_joiner,
-          Err(errors) => return Ok(Err(errors)),
-        }
-      }
-    };
+    Ok(ChunkAddons { hashbang, directives, banner, intro, outro, footer, post_banner, post_footer })
+  }
 
+  pub(crate) fn assemble_module(mut self, addons: ChunkAddons<'_>) -> GenerateOutput {
+    let joiner = match self.ctx.options.format {
+      OutputFormat::Esm => render_esm(
+        &self.ctx,
+        addons.render_context(),
+        &mut self.rendered_module_sources,
+        &mut self.carried_sources,
+      ),
+      OutputFormat::Cjs => {
+        render_cjs(&self.ctx, addons.render_context(), &mut self.rendered_module_sources)
+      }
+      _ => unreachable!("module assembly requires ESM or CommonJS"),
+    };
+    let (code, map) = self.join_sources(joiner);
+    self.finish(code, map, addons)
+  }
+
+  pub(crate) async fn instantiate_wrapped(mut self) -> Result<BuildResult<GenerateOutput>> {
+    let addons = self.addons().await?;
+    let (code, map) = {
+      let rendered = match self.ctx.options.format {
+        OutputFormat::Iife => {
+          render_iife(
+            &self.ctx,
+            addons.render_context(),
+            &mut self.rendered_module_sources,
+            &mut self.warnings,
+          )
+          .await
+        }
+        OutputFormat::Umd => {
+          render_umd(
+            &self.ctx,
+            addons.render_context(),
+            &mut self.rendered_module_sources,
+            &mut self.warnings,
+          )
+          .await
+        }
+        _ => unreachable!("wrapped assembly requires IIFE or UMD"),
+      };
+      let joiner = match rendered {
+        Ok(joiner) => joiner,
+        Err(errors) => return Ok(Err(errors)),
+      };
+      self.join_sources(joiner)
+    };
+    Ok(Ok(self.finish(code, map, addons)))
+  }
+
+  fn join_sources(&self, mut source_joiner: SourceJoiner<'_>) -> (String, Option<SourceMap>) {
+    let ctx = &self.ctx;
     if ctx.options.experimental.is_attach_debug_info_full() && !ctx.chunk.debug_info.is_empty() {
-      let debug_info_str =
-        ctx.chunk.debug_info.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n//! ");
-      source_joiner.prepend_source(format!("//! {debug_info_str}"));
+      // Module ids and chunk names can hold line terminators. Escape them, so that each item
+      // stays on its own `//!` line.
+      let debug_info_str = ctx
+        .chunk
+        .debug_info
+        .iter()
+        .map(|info| escape_line_terminators(info.to_string()))
+        .collect::<Vec<_>>()
+        .join("\n//! ");
+      source_joiner.prepend_source(concat_string!("//! ", debug_info_str));
     }
 
-    let (content, map) = source_joiner.join();
+    source_joiner.join()
+  }
 
+  fn finish(
+    self,
+    content: String,
+    map: Option<SourceMap>,
+    addons: ChunkAddons<'_>,
+  ) -> GenerateOutput {
+    let Self {
+      ctx,
+      rendered_chunk,
+      static_imports,
+      rendered_module_sources,
+      carried_sources,
+      warnings,
+    } = self;
+    let ChunkAddons { post_banner, post_footer, .. } = addons;
+    drop(rendered_module_sources);
+    drop(carried_sources);
     // Here file path is generated by chunk file name template, it maybe including path segments.
     // So here need to read it's parent directory as file_dir.
     let file_path = ctx.options.cwd.as_path().join(&ctx.options.out_dir).join(
@@ -278,15 +466,16 @@ impl Generator for EcmaGenerator {
     );
     let file_dir = file_path.parent().expect("chunk file name should have a parent");
 
-    Ok(Ok(GenerateOutput {
-      chunks: vec![InstantiatedChunk {
+    GenerateOutput {
+      chunk: InstantiatedChunk {
         originate_from: ctx.chunk_idx,
         content: content.into(),
         map,
-        kind: InstantiationKind::from(EcmaAssetMeta {
+        ecma_meta: Box::new(EcmaAssetMeta {
           rendered_chunk,
           debug_id: 0,
           imports: vec![],
+          static_imports,
           dynamic_imports: vec![],
           file_dir: file_dir.to_path_buf(),
           sourcemap_filename: None,
@@ -301,12 +490,12 @@ impl Generator for EcmaGenerator {
           .preliminary_filename
           .clone()
           .expect("should have preliminary filename"),
+        preliminary_sourcemap_filename: ctx.chunk.preliminary_sourcemap_filename.clone(),
         augment_chunk_hash: None,
-
         post_banner,
         post_footer,
-      }],
+      },
       warnings,
-    }))
+    }
   }
 }

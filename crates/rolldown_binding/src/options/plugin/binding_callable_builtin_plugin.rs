@@ -1,27 +1,25 @@
 use std::sync::Arc;
 
 use arcstr::ArcStr;
-use napi::{
-  Env,
-  bindgen_prelude::{AsyncBlock, AsyncBlockBuilder},
-};
+use napi::{Env, bindgen_prelude::PromiseRaw};
 use napi_derive::napi;
 use rolldown::ModuleType;
-use rolldown_common::WatcherChangeKind;
+use rolldown_common::{ImportAttributes, WatcherChangeKind};
 use rolldown_plugin::{
-  CustomField, HookLoadArgs, HookLoadOutput, HookResolveIdArgs, HookResolveIdOutput,
-  HookTransformArgs, LoadPluginContext, PluginIdx, PluginOrder, Pluginable,
-  SharedTransformPluginContext, TransformPluginContext,
+  __inner::SharedPluginable, CustomField, HookLoadArgs, HookResolveIdArgs, HookResolveIdOutput,
+  HookTransformArgs, LoadPluginContext, PluginOrder, SharedTransformPluginContext,
+  TransformPluginContext,
 };
 use rolldown_plugin_vite_resolve::ResolveIdOptionsScan;
 use rolldown_utils::unique_arc::UniqueArc;
 
 use crate::options::plugin::types::{
+  binding_hook_load_output::BindingHookLoadOutput,
   binding_hook_side_effects::BindingHookSideEffects,
   binding_hook_transform_output::BindingHookTransformOutput,
   binding_plugin_transform_extra_args::BindingTransformHookExtraArgs,
-  binding_shared_string::BindingSharedString,
 };
+use crate::utils::spawn_boxed_future;
 
 use super::{
   binding_builtin_plugin::BindingBuiltinPlugin,
@@ -31,7 +29,7 @@ use super::{
 
 #[napi]
 pub struct BindingCallableBuiltinPlugin {
-  inner: Arc<dyn Pluginable>,
+  inner: SharedPluginable,
   context: SharedTransformPluginContext,
 }
 
@@ -39,7 +37,7 @@ pub struct BindingCallableBuiltinPlugin {
 impl BindingCallableBuiltinPlugin {
   #[napi(constructor)]
   pub fn new(plugin: BindingBuiltinPlugin) -> napi::Result<Self> {
-    let inner: Arc<dyn Pluginable> = plugin.try_into()?;
+    let inner: SharedPluginable = plugin.try_into()?;
 
     Ok(Self {
       inner,
@@ -49,8 +47,7 @@ impl BindingCallableBuiltinPlugin {
         ArcStr::default(),
         ArcStr::default(),
         rolldown_common::ModuleIdx::new(0),
-        PluginIdx::new(0),
-        None,
+        false,
       )),
     })
   }
@@ -80,17 +77,26 @@ impl BindingCallableBuiltinPlugin {
   }
 
   #[napi]
-  pub fn resolve_id(
+  pub fn resolve_id<'env>(
     &self,
-    env: Env,
+    env: &'env Env,
     id: String,
     importer: Option<String>,
     options: Option<BindingHookJsResolveIdOptions>,
-  ) -> napi::Result<AsyncBlock<Option<BindingHookJsResolveIdOutput>>> {
+  ) -> napi::Result<PromiseRaw<'env, Option<BindingHookJsResolveIdOutput>>> {
+    let kind = options
+      .as_ref()
+      .and_then(|options| options.kind.as_deref())
+      .map_or(Ok(rolldown_common::ImportKind::Import), TryInto::try_into)
+      .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?;
     let plugin = Arc::clone(&self.inner);
     let context = Arc::clone(&self.context);
-    crate::start_async_runtime();
-    AsyncBlockBuilder::with(async move {
+    spawn_boxed_future(env, async move {
+      let (importer_raw_id, importer_attributes) =
+        match importer.as_deref().and_then(ImportAttributes::parse_module_id) {
+          Some((raw_id, attributes)) => (Some(raw_id), attributes),
+          None => (importer.as_deref(), ImportAttributes::default()),
+        };
       plugin
         .call_resolve_id(
           &context.inner,
@@ -98,98 +104,97 @@ impl BindingCallableBuiltinPlugin {
             specifier: &id,
             importer: importer.as_deref(),
             is_entry: options.as_ref().is_some_and(|options| options.is_entry.unwrap_or_default()),
-            kind: rolldown_common::ImportKind::Import,
+            kind,
             custom: options.map(Into::into).unwrap_or_default(),
+            attributes: &ImportAttributes::default(),
+            importer_raw_id,
+            importer_attributes: &importer_attributes,
           },
         )
         .await
         .map_err(AnyHowMaybeNapiError::into_napi_error)
         .map(|result| result.map(Into::into))
     })
-    .with_dispose(|_| {
-      crate::shutdown_async_runtime();
-      Ok(())
-    })
-    .build(&env)
   }
 
   #[napi]
-  pub fn load(
+  pub fn load<'env>(
     &self,
-    env: Env,
+    env: &'env Env,
     id: String,
-  ) -> napi::Result<AsyncBlock<Option<BindingHookJsLoadOutput>>> {
+  ) -> napi::Result<PromiseRaw<'env, Option<BindingHookLoadOutput>>> {
     let plugin = Arc::clone(&self.inner);
     let context = Arc::clone(&self.context);
-    crate::start_async_runtime();
-    AsyncBlockBuilder::with(async move {
+    spawn_boxed_future(env, async move {
       let module_idx = rolldown_common::ModuleIdx::new(0);
       let load_ctx = Arc::new(LoadPluginContext::new(context.inner.clone(), module_idx));
+      let (raw_id, attributes) =
+        ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
       plugin
-        .call_load(load_ctx, &HookLoadArgs { id: &id, module_idx, asserted_module_type: None })
-        .await
-        .map_err(AnyHowMaybeNapiError::into_napi_error)
-        .map(|result| result.map(Into::into))
-    })
-    .with_dispose(|_| {
-      crate::shutdown_async_runtime();
-      Ok(())
-    })
-    .build(&env)
-  }
-
-  #[napi]
-  pub fn transform(
-    &self,
-    env: Env,
-    code: String,
-    id: String,
-    options: BindingTransformHookExtraArgs,
-  ) -> napi::Result<AsyncBlock<Option<BindingHookTransformOutput>>> {
-    let module_type = ModuleType::from_known_str(&options.module_type)?;
-    let plugin = Arc::clone(&self.inner);
-    let context = Arc::clone(&self.context);
-    crate::start_async_runtime();
-    AsyncBlockBuilder::with(async move {
-      let code_arc = ArcStr::from(code.as_str());
-      plugin
-        .call_transform(
-          context,
-          &HookTransformArgs { id: &id, code: &code_arc, module_type: &module_type },
+        .call_load(
+          load_ctx,
+          &HookLoadArgs {
+            id: &id,
+            raw_id,
+            attributes: &attributes,
+            module_idx,
+            asserted_module_type: None,
+          },
         )
         .await
         .map_err(AnyHowMaybeNapiError::into_napi_error)
         .map(|result| result.map(Into::into))
     })
-    .with_dispose(|_| {
-      crate::shutdown_async_runtime();
-      Ok(())
-    })
-    .build(&env)
   }
 
   #[napi]
-  pub fn watch_change(
+  pub fn transform<'env>(
     &self,
-    env: Env,
+    env: &'env Env,
+    code: String,
+    id: String,
+    options: BindingTransformHookExtraArgs,
+  ) -> napi::Result<PromiseRaw<'env, Option<BindingHookTransformOutput>>> {
+    let module_type = ModuleType::from_known_str(&options.module_type)?;
+    let plugin = Arc::clone(&self.inner);
+    let context = Arc::clone(&self.context);
+    spawn_boxed_future(env, async move {
+      let code_arc = ArcStr::from(code.as_str());
+      let (raw_id, attributes) =
+        ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
+      plugin
+        .call_transform(
+          context,
+          &HookTransformArgs {
+            id: &id,
+            raw_id,
+            attributes: &attributes,
+            code: &code_arc,
+            module_type: &module_type,
+          },
+        )
+        .await
+        .map_err(AnyHowMaybeNapiError::into_napi_error)
+        .map(|result| result.map(Into::into))
+    })
+  }
+
+  #[napi]
+  pub fn watch_change<'env>(
+    &self,
+    env: &'env Env,
     path: String,
     event: BindingJsWatchChangeEvent,
-  ) -> napi::Result<AsyncBlock<()>> {
+  ) -> napi::Result<PromiseRaw<'env, ()>> {
     let kind = event.bindingify_watcher_change_kind()?;
     let plugin = Arc::clone(&self.inner);
     let context = Arc::clone(&self.context);
-    crate::start_async_runtime();
-    AsyncBlockBuilder::with(async move {
+    spawn_boxed_future(env, async move {
       plugin
         .call_watch_change(&context.inner, &path, kind)
         .await
         .map_err(AnyHowMaybeNapiError::into_napi_error)
     })
-    .with_dispose(|_| {
-      crate::shutdown_async_runtime();
-      Ok(())
-    })
-    .build(&env)
   }
 }
 
@@ -197,6 +202,18 @@ impl BindingCallableBuiltinPlugin {
 #[napi_derive::napi(object, object_to_js = false)]
 pub struct BindingHookJsResolveIdOptions {
   pub is_entry: Option<bool>,
+  // Refer to crates/rolldown_common/src/types/import_kind.rs
+  /// - `import-statement`: `import { foo } from './lib.js';`
+  /// - `dynamic-import`: `import('./lib.js')`
+  /// - `require-call`: `require('./lib.js')`
+  /// - `import-rule`: `@import 'bg-color.css'`
+  /// - `url-token`: `url('./icon.png')`
+  /// - `new-url`: `new URL('./worker.js', import.meta.url)`
+  /// - `hot-accept`: `import.meta.hot.accept('./lib.js', () => {})`
+  #[napi(
+    ts_type = "'import-statement' | 'dynamic-import' | 'require-call' | 'import-rule' | 'url-token' | 'new-url' | 'hot-accept'"
+  )]
+  pub kind: Option<String>,
   pub scan: Option<bool>,
   pub custom: Option<BindingVitePluginCustom>,
 }
@@ -205,12 +222,15 @@ impl From<BindingHookJsResolveIdOptions> for Arc<CustomField> {
   fn from(value: BindingHookJsResolveIdOptions) -> Self {
     let mut map = CustomField::default();
     map.insert(ResolveIdOptionsScan, value.scan.unwrap_or(false));
-    if let Some(is_sub_imports_pattern) =
-      value.custom.and_then(|v| v.vite_import_glob.and_then(|v| v.is_sub_imports_pattern))
-    {
+    // Only mark the call as an `import.meta.glob` resolution when the caller actually passed
+    // `custom['vite:import-glob']`. Plugins routinely pass unrelated `custom` metadata, and the
+    // presence of this key alone changes how `builtin:vite-resolve` resolves the specifier.
+    if let Some(vite_import_glob) = value.custom.and_then(|custom| custom.vite_import_glob) {
       map.insert(
         rolldown_plugin_utils::constants::ViteImportGlob,
-        rolldown_plugin_utils::constants::ViteImportGlobValue(is_sub_imports_pattern),
+        rolldown_plugin_utils::constants::ViteImportGlobValue(
+          vite_import_glob.is_sub_imports_pattern.unwrap_or(false),
+        ),
       );
     }
     Arc::new(map)
@@ -224,6 +244,9 @@ pub struct BindingHookJsResolveIdOutput {
   pub external: Option<BindingResolvedExternal>,
   #[napi(ts_type = "boolean | 'no-treeshake'")]
   pub module_side_effects: Option<BindingHookSideEffects>,
+  /// @internal The package json path resolved by oxc resolver, so that the caller can hand it
+  /// back to rolldown instead of making it infer the module format from the id alone.
+  pub package_json_path: Option<String>,
 }
 
 impl From<HookResolveIdOutput> for BindingHookJsResolveIdOutput {
@@ -232,25 +255,7 @@ impl From<HookResolveIdOutput> for BindingHookJsResolveIdOutput {
       id: value.id.to_string(),
       external: value.external.map(Into::into),
       module_side_effects: value.side_effects.map(Into::into),
-    }
-  }
-}
-
-#[napi_derive::napi(object, object_from_js = false)]
-pub struct BindingHookJsLoadOutput {
-  #[napi(ts_type = "string")]
-  pub code: BindingSharedString,
-  pub map: Option<String>,
-  #[napi(ts_type = "boolean | 'no-treeshake'")]
-  pub module_side_effects: Option<BindingHookSideEffects>,
-}
-
-impl From<HookLoadOutput> for BindingHookJsLoadOutput {
-  fn from(value: HookLoadOutput) -> Self {
-    Self {
-      code: BindingSharedString::from(value.code),
-      map: value.map.map(|map| map.to_json_string()),
-      module_side_effects: value.side_effects.map(Into::into),
+      package_json_path: value.package_json_path,
     }
   }
 }

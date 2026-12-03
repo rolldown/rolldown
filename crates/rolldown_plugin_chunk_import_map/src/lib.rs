@@ -10,6 +10,7 @@ use rolldown_plugin::{HookRenderChunkOutput, HookTransformOutputMap, HookUsage, 
 use rolldown_utils::{
   dashmap::FxDashMap,
   hash_placeholder::{HASH_PLACEHOLDER_LEFT_FINDER, find_hash_placeholders},
+  pattern_filter::StringOrRegex,
   rustc_hash::FxHashMapExt as _,
   xxhash::encode_hash_with_base,
 };
@@ -20,8 +21,20 @@ use xxhash_rust::xxh3::Xxh3;
 pub struct ChunkImportMapPlugin {
   pub base_url: Option<String>,
   pub file_name: Option<String>,
+  pub include: Option<Vec<StringOrRegex>>,
   pub initialized: AtomicBool,
   pub chunk_import_map: FxDashMap<ArcStr, String>,
+}
+
+impl ChunkImportMapPlugin {
+  fn is_included(&self, chunk_name: &str) -> bool {
+    self.include.as_ref().is_none_or(|patterns| {
+      patterns.iter().any(|pattern| match pattern {
+        StringOrRegex::String(name) => name == chunk_name,
+        StringOrRegex::Regex(regex) => regex.matches(chunk_name),
+      })
+    })
+  }
 }
 
 impl Plugin for ChunkImportMapPlugin {
@@ -44,22 +57,39 @@ impl Plugin for ChunkImportMapPlugin {
       for chunk in args.chunks.values() {
         let mut hash_placeholders =
           find_hash_placeholders(&chunk.filename, &HASH_PLACEHOLDER_LEFT_FINDER).peekable();
-        if hash_placeholders.peek().is_none() {
+        if hash_placeholders.peek().is_none() || !self.is_included(&chunk.name) {
           continue;
         }
         let hasher = match &chunk.facade_module_id {
           Some(module_id) => {
             let mut hasher = Xxh3::with_seed(0);
-            module_id.as_str().hash(&mut hasher);
+            let is_path = module_id.is_path();
+            if is_path {
+              (is_path, module_id.stabilize(&args.options.cwd).as_str()).hash(&mut hasher);
+            } else {
+              (is_path, module_id.as_str()).hash(&mut hasher);
+            }
             hasher
           }
           None => {
-            // Fallback logic for common chunk
             let mut hasher = Xxh3::with_seed(1);
             if used_names.contains(&chunk.name) {
-              // Reduce the impact factor
-              let Some(module_id) = chunk.module_ids.iter().min() else { continue };
-              module_id.as_str().hash(&mut hasher);
+              // See internal-docs/inline-common-chunks/implementation.md.
+              let logical_chunk = &args.chunk_table[chunk.originate_from];
+              let Some(module_key) = logical_chunk
+                .modules
+                .iter()
+                .map(|&idx| {
+                  let module = &args.module_table[idx];
+                  let is_path = module.id().is_path();
+                  let id = if is_path { module.stable_id().as_str() } else { module.id().as_str() };
+                  (is_path, id)
+                })
+                .min()
+              else {
+                continue;
+              };
+              module_key.hash(&mut hasher);
             } else {
               used_names.insert(chunk.name.clone());
               chunk.name.hash(&mut hasher);
@@ -98,7 +128,10 @@ impl Plugin for ChunkImportMapPlugin {
   }
 
   fn render_chunk_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
-    Some(rolldown_plugin::PluginHookMeta { order: Some(rolldown_plugin::PluginOrder::PinPost) })
+    Some(rolldown_plugin::PluginHookMeta {
+      order: Some(rolldown_plugin::PluginOrder::PinPost),
+      cache: None,
+    })
   }
 
   async fn generate_bundle(
@@ -137,6 +170,9 @@ impl Plugin for ChunkImportMapPlugin {
   }
 
   fn generate_bundle_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
-    Some(rolldown_plugin::PluginHookMeta { order: Some(rolldown_plugin::PluginOrder::Pre) })
+    Some(rolldown_plugin::PluginHookMeta {
+      order: Some(rolldown_plugin::PluginOrder::Pre),
+      cache: None,
+    })
   }
 }

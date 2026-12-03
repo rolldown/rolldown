@@ -1,16 +1,14 @@
 #![expect(clippy::inherent_to_string)]
-use std::borrow::Cow;
 
-use napi::bindgen_prelude::{Either, This};
+use napi::bindgen_prelude::{Array, Either, This, Undefined};
 use napi::{Env, JsString};
 use napi_derive::napi;
+use oxc_napi::JsRegExp;
 use rolldown_sourcemap::{JSONSourceMap, SourceMap};
 use rolldown_utils::base64::to_standard_base64;
-use rolldown_utils::js_regex::HybridRegex;
+use rolldown_utils::js_regex::{HybridMatch, HybridRegex};
 use serde::Serialize;
 use string_wizard::{MagicString, MagicStringOptions, SourceMapOptions, UpdateOptions};
-
-use super::js_regex::JsRegExp;
 
 /// Internal representation preserving the original JS format (flat `[start, end]` vs nested
 /// `[[start, end], ...]`) so the getter returns the same shape the user passed in.
@@ -77,7 +75,7 @@ struct SerializableSourceMap<'a> {
   version: u32,
   #[serde(skip_serializing_if = "Option::is_none")]
   file: Option<&'a String>,
-  sources: &'a Vec<String>,
+  sources: &'a Vec<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   sources_content: Option<&'a Vec<Option<String>>>,
   names: &'a Vec<String>,
@@ -155,6 +153,20 @@ impl Utf16ToByteMapper {
     self.get(utf16_offset).map(|e| e.byte_offset)
   }
 
+  /// For a UTF-16 index that lands on a low surrogate — i.e. strictly inside a surrogate
+  /// pair — returns the byte span of the supplementary character containing it.
+  /// Character-boundary indices return `None`.
+  fn surrogate_interior_char_span(&self, utf16_offset: u32) -> Option<(u32, u32)> {
+    let entry = self.get(utf16_offset)?;
+    if !entry.is_low_surrogate() {
+      return None;
+    }
+    // A low surrogate is always preceded by its high surrogate, whose byte offset is the
+    // character's start; the low surrogate's own byte offset is the character's end.
+    let start = self.entries[utf16_offset as usize - 1].byte_offset;
+    Some((start, entry.byte_offset))
+  }
+
   /// Returns the UTF-16 code unit count of the original string.
   /// This matches JavaScript's `String.prototype.length`.
   fn utf16_len(&self) -> i64 {
@@ -198,26 +210,45 @@ pub struct BindingMagicStringOptions {
   pub offset: Option<i64>,
   pub indent_exclusion_ranges: Option<Either<Vec<Vec<i64>>, Vec<i64>>>,
   pub ignore_list: Option<bool>,
+  /// The resolution of the sourcemaps generated from this instance: `true`, `false` or
+  /// `"boundary"`. It applies to the map that Rolldown generates when a hook returns this
+  /// instance without a `map`, and to `generateMap()` without `hires`. When it is not set,
+  /// Rolldown uses `"boundary"` and `generateMap()` uses `false`.
+  #[napi(ts_type = "boolean | 'boundary'")]
+  pub hires: Option<Either<bool, String>>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingUpdateOptions {
+  /// Whether anything that was appended/prepended to the range will be overwritten along with the original content.
   pub overwrite: Option<bool>,
+  /// Stores the replaced content in the generated sourcemap's `names` field.
+  pub store_name: Option<bool>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingOverwriteOptions {
+  /// Whether only the content is overwritten, or anything that was appended/prepended to the range as well.
   pub content_only: Option<bool>,
+  /// Stores the replaced content in the generated sourcemap's `names` field.
+  pub store_name: Option<bool>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingIndentOptions {
+  /// An array of [start, end] character ranges to be excluded from the indentation.
+  ///
+  /// This is useful for (e.g.) multiline strings.
   pub exclude: Option<Either<Vec<Vec<i64>>, Vec<i64>>>,
 }
 
+/// @inline
 #[napi(object)]
 #[derive(Default)]
 pub struct BindingSourceMapOptions {
@@ -225,6 +256,7 @@ pub struct BindingSourceMapOptions {
   pub file: Option<String>,
   /// The filename of the original source (goes into `map.sources`)
   pub source: Option<String>,
+  /// Whether to include the original content in `map.sourcesContent` array
   pub include_content: Option<bool>,
   /// Accepts boolean or string: true, false, "boundary"
   /// - true: high-resolution sourcemaps (character-level)
@@ -244,6 +276,7 @@ pub struct BindingSourceMap {
 pub struct BindingDecodedMap {
   inner: SourceMap,
   json: JSONSourceMap,
+  generated_line_count: usize,
 }
 
 #[napi]
@@ -263,7 +296,7 @@ impl BindingSourceMap {
   /// The list of original source files.
   #[napi(getter)]
   pub fn sources(&self) -> Vec<String> {
-    self.json.sources.clone()
+    self.json.sources.iter().map(|source| source.clone().unwrap_or_default()).collect()
   }
 
   /// The original source contents (if `includeContent` was true).
@@ -284,10 +317,11 @@ impl BindingSourceMap {
     self.json.mappings.clone()
   }
 
-  /// The list of source indices that should be excluded from debugging.
+  /// The list of source indices that should be excluded from debugging, or `undefined` when
+  /// the map has none. `magic-string` leaves the field out in that case.
   #[napi(getter, js_name = "x_google_ignoreList")]
-  pub fn x_google_ignore_list(&self) -> Option<Vec<u32>> {
-    self.json.x_google_ignore_list.clone()
+  pub fn x_google_ignore_list(&self) -> Either<Vec<u32>, Undefined> {
+    self.json.ignore_list.clone().map_or(Either::B(()), Either::A)
   }
 
   /// Returns the source map as a JSON string.
@@ -300,7 +334,7 @@ impl BindingSourceMap {
       sources_content: self.json.sources_content.as_ref(),
       names: &self.json.names,
       mappings: &self.json.mappings,
-      x_google_ignore_list: self.json.x_google_ignore_list.as_ref(),
+      x_google_ignore_list: self.json.ignore_list.as_ref(),
     };
     serde_json::to_string(&serializable).expect("should be able to serialize source map")
   }
@@ -331,7 +365,7 @@ impl BindingDecodedMap {
   /// The list of original source files.
   #[napi(getter)]
   pub fn sources(&self) -> Vec<String> {
-    self.json.sources.clone()
+    self.json.sources.iter().map(|source| source.clone().unwrap_or_default()).collect()
   }
 
   /// The original source contents (if `includeContent` was true).
@@ -350,14 +384,9 @@ impl BindingDecodedMap {
   /// Each line is an array of segments, where each segment is [generatedColumn, sourceIndex, originalLine, originalColumn, nameIndex?].
   #[napi(getter)]
   pub fn mappings(&self) -> Vec<Vec<Vec<i64>>> {
-    let mut lines: Vec<Vec<Vec<i64>>> = Vec::new();
+    let mut lines: Vec<Vec<Vec<i64>>> = vec![Vec::new(); self.generated_line_count];
 
     for token in self.inner.get_tokens() {
-      // Fill in empty lines if needed
-      while lines.len() <= token.get_dst_line() as usize {
-        lines.push(Vec::new());
-      }
-
       let current_line = token.get_dst_line();
 
       let mut segment: Vec<i64> = vec![i64::from(token.get_dst_col())];
@@ -378,67 +407,166 @@ impl BindingDecodedMap {
     lines
   }
 
-  /// The list of source indices that should be excluded from debugging.
+  /// The list of source indices that should be excluded from debugging, or `undefined` when
+  /// the map has none. `magic-string` leaves the field out in that case.
   #[napi(getter, js_name = "x_google_ignoreList")]
-  pub fn x_google_ignore_list(&self) -> Option<Vec<u32>> {
-    self.json.x_google_ignore_list.clone()
+  pub fn x_google_ignore_list(&self) -> Either<Vec<u32>, Undefined> {
+    self.json.ignore_list.clone().map_or(Either::B(()), Either::A)
   }
 }
 
 #[napi]
 pub struct BindingMagicString<'a> {
-  pub(crate) inner: MagicString<'a>,
+  inner: MagicString<'a>,
   utf16_to_byte_mapper: Utf16ToByteMapper,
   pub(crate) offset: i64,
   indent_exclusion_ranges: Option<IndentExclusionRanges>,
   ignore_list: bool,
+  /// Set once `sendMagicString` has moved `inner` out to the native sourcemap channel.
+  /// The JS object outlives that move, so every method that touches `inner` has to refuse
+  /// rather than silently operate on the empty `MagicString` left behind.
+  consumed: bool,
+}
+
+impl<'a> BindingMagicString<'a> {
+  /// Moves the inner `MagicString` out for delivery to the sourcemap worker, marking this
+  /// instance unusable. Errors if the instance was already consumed: repeating the transfer
+  /// would hand the empty `MagicString` left behind by the first move to the sourcemap
+  /// channel, silently replacing the real map. See [`Self::consumed`].
+  pub(crate) fn take_inner(&mut self) -> napi::Result<MagicString<'a>> {
+    self.ensure_live()?;
+    self.consumed = true;
+    // Every method that reads the UTF-16 mapping table refuses a consumed instance, so free it
+    // now rather than when the JS wrapper is garbage collected: it holds 8 bytes per byte of the
+    // original source.
+    self.utf16_to_byte_mapper.entries = Vec::new();
+    Ok(std::mem::take(&mut self.inner))
+  }
+
+  /// Errors if this instance was already consumed by `sendMagicString`.
+  fn ensure_live(&self) -> napi::Result<()> {
+    if self.consumed {
+      return Err(napi::Error::from_reason(
+        "This MagicString was already passed to `sendMagicString()`, which moves its contents \
+         into the native sourcemap channel. Finish reading and editing it before returning it \
+         from the `transform` hook.",
+      ));
+    }
+    Ok(())
+  }
+
+  /// Resolves the `hires` of a `generateMap()` call: the value of the call, else the `hires`
+  /// option of this instance, else `false`. A string other than `"boundary"` counts as `false`.
+  fn resolve_hires(&self, hires: Option<&Either<bool, String>>) -> string_wizard::Hires {
+    match hires {
+      None => self.inner.hires().unwrap_or(string_wizard::Hires::False),
+      Some(Either::A(true)) => string_wizard::Hires::True,
+      Some(Either::B(s)) if s == "boundary" => string_wizard::Hires::Boundary,
+      Some(_) => string_wizard::Hires::False,
+    }
+  }
+
+  fn build_source_map(
+    &mut self,
+    options: Option<BindingSourceMapOptions>,
+  ) -> napi::Result<(SourceMap, usize)> {
+    self.ensure_live()?;
+    let opts = options.unwrap_or_default();
+    let hires = self.resolve_hires(opts.hires.as_ref());
+    let (mut source_map, generated_line_count) =
+      self.inner.source_map_with_generated_line_count(SourceMapOptions {
+        source: opts.source.map(Into::into).unwrap_or_else(|| "".into()),
+        include_content: opts.include_content.unwrap_or(false),
+        hires,
+      });
+
+    if let Some(file) = opts.file {
+      source_map.set_file(&file);
+    }
+
+    Ok((source_map, generated_line_count))
+  }
 }
 
 #[napi]
 impl BindingMagicString<'_> {
   #[napi(constructor)]
-  pub fn new(source: String, options: Option<BindingMagicStringOptions>) -> Self {
+  pub fn new(source: String, options: Option<BindingMagicStringOptions>) -> napi::Result<Self> {
     let utf16_to_byte_mapper = Utf16ToByteMapper::new(&source);
     let opts = options.unwrap_or_default();
     let offset = opts.offset.unwrap_or(0);
     let indent_exclusion_ranges =
       opts.indent_exclusion_ranges.map(IndentExclusionRanges::from_either);
     let ignore_list = opts.ignore_list.unwrap_or(false);
-    let magic_string_options = MagicStringOptions { filename: opts.filename, ignore_list };
-    Self {
+    // Unlike the `hires` of `generateMap()`, an unknown string is an error here: the value
+    // stays on the instance, so a typo would silently change every map generated from it.
+    let hires = match opts.hires {
+      None => None,
+      Some(Either::A(true)) => Some(string_wizard::Hires::True),
+      Some(Either::A(false)) => Some(string_wizard::Hires::False),
+      Some(Either::B(s)) if s == "boundary" => Some(string_wizard::Hires::Boundary),
+      Some(Either::B(s)) => {
+        return Err(napi::Error::from_reason(format!(
+          "Invalid `hires` option {s:?}. Expected `true`, `false` or `\"boundary\"`."
+        )));
+      }
+    };
+    let magic_string_options = MagicStringOptions { filename: opts.filename, ignore_list, hires };
+    Ok(Self {
       inner: MagicString::with_options(source, magic_string_options),
       utf16_to_byte_mapper,
       offset,
       indent_exclusion_ranges,
       ignore_list,
-    }
+      consumed: false,
+    })
   }
 
+  /// @group Properties
   #[napi(getter)]
-  pub fn original(&self) -> &str {
-    self.inner.source()
+  pub fn original(&self) -> napi::Result<&str> {
+    self.ensure_live()?;
+    Ok(self.inner.source())
   }
 
+  /// @group Properties
   #[napi(getter)]
-  pub fn filename(&self) -> Option<&str> {
-    self.inner.filename()
+  pub fn filename(&self) -> napi::Result<Option<&str>> {
+    self.ensure_live()?;
+    Ok(self.inner.filename())
   }
 
+  /// @internal
   #[napi(getter)]
   pub fn indent_exclusion_ranges(&self) -> Option<Either<Vec<Vec<i64>>, Vec<i64>>> {
     self.indent_exclusion_ranges.as_ref().map(IndentExclusionRanges::to_either)
   }
 
+  /// @internal
   #[napi(getter)]
   pub fn ignore_list(&self) -> bool {
     self.ignore_list
   }
 
+  /// The `hires` option of this instance, or `null` when it is not set.
+  /// @internal
+  #[napi(getter, ts_return_type = "boolean | 'boundary' | null")]
+  pub fn hires(&self) -> napi::Result<Option<Either<bool, &'static str>>> {
+    self.ensure_live()?;
+    Ok(self.inner.hires().map(|hires| match hires {
+      string_wizard::Hires::True => Either::A(true),
+      string_wizard::Hires::False => Either::A(false),
+      string_wizard::Hires::Boundary => Either::B("boundary"),
+    }))
+  }
+
+  /// @internal
   #[napi(getter)]
   pub fn get_offset(&self) -> i64 {
     self.offset
   }
 
+  /// @internal
   #[napi(setter)]
   pub fn set_offset(&mut self, offset: i64) {
     self.offset = offset;
@@ -449,9 +577,9 @@ impl BindingMagicString<'_> {
   /// Handles `$&`, `$$`, and `$N` substitution patterns in the replacement string.
   ///
   /// NOTE: Uses `HybridRegex` which tries `regex::Regex` first (orders of magnitude
-  /// faster) and only falls back to `regress::Regex` when the pattern uses syntax
+  /// faster) and only falls back to the ECMAScript engine when the pattern uses syntax
   /// not supported by the `regex` crate (e.g. backreferences, lookaround).
-  /// Sticky (`y`) flag always uses the `regress` path since `regex` doesn't support it,
+  /// Sticky (`y`) flag always uses the ECMAScript path since `regex` doesn't support it,
   /// and `lastIndex` is respected via `find_from`.
   fn regex_replace(&mut self, js_regex: &JsRegExp, replacement: &str) -> napi::Result<Option<u32>> {
     let global = js_regex.flags.contains('g');
@@ -466,10 +594,10 @@ impl BindingMagicString<'_> {
 
     // Collect into Vec to release the borrow on `source` before mutating `self.inner`.
     #[expect(clippy::cast_possible_truncation)]
-    let overwrites: Vec<(u32, u32, String)> = match &reg {
-      HybridRegex::Optimize(r) => {
-        // The `regex` crate path is only used for non-sticky patterns (the `y` flag
-        // causes `regex::Regex::new` to fail, falling back to regress).
+    let overwrites: Vec<(u32, u32, String)> = match reg.as_optimized() {
+      Some(r) => {
+        // The `regex` crate path is only used for non-sticky patterns
+        // (`HybridRegex::with_flags` sends the `y` flag to the ECMAScript engine).
         // For non-sticky regexes, JS resets `lastIndex` before matching, so we
         // always start from the beginning.
         let iter = r.captures_iter(source);
@@ -489,7 +617,7 @@ impl BindingMagicString<'_> {
           })
           .collect()
       }
-      HybridRegex::Ecma(r) => {
+      None => {
         let is_sticky = js_regex.flags.contains('y');
         // For global regexes, JS resets lastIndex to 0 before matching.
         // For non-global sticky, use the caller's lastIndex (converted from UTF-16 to byte offset).
@@ -497,7 +625,7 @@ impl BindingMagicString<'_> {
         let start = if global || !is_sticky {
           0
         } else {
-          match self.utf16_to_byte_mapper.utf16_to_byte(js_regex.last_index as u32) {
+          match self.utf16_to_byte_mapper.utf16_to_byte(js_regex.last_index) {
             Some(byte_offset) => byte_offset as usize,
             None => return Ok(None),
           }
@@ -508,16 +636,19 @@ impl BindingMagicString<'_> {
           // For non-global sticky, this is at most one match.
           let mut results = Vec::new();
           let mut pos = start;
-          for m in r.find_from(source, start) {
-            if m.range.start != pos {
+          let matches =
+            reg.find_from(source, start).expect("fallback regex should use the ECMAScript engine");
+          for m in matches {
+            let range = m.range();
+            if range.start != pos {
               break; // non-contiguous — stop
             }
-            pos = m.range.end;
-            last_match_end = Some(m.range.end as u32);
-            let matched = &source[m.range.clone()];
-            let rep = apply_replacement_regress(replacement, matched, &m, source);
+            pos = range.end;
+            last_match_end = Some(range.end as u32);
+            let matched = &source[range.clone()];
+            let rep = apply_replacement_ecma(replacement, matched, &m, source);
             if rep != matched {
-              results.push((m.range.start as u32, m.range.end as u32, rep));
+              results.push((range.start as u32, range.end as u32, rep));
             }
             if !global {
               break; // non-global: one match only
@@ -526,7 +657,8 @@ impl BindingMagicString<'_> {
           results
         } else {
           // Non-sticky
-          let iter = r.find_from(source, 0);
+          let iter =
+            reg.find_from(source, 0).expect("fallback regex should use the ECMAScript engine");
           let iter = if global {
             itertools::Either::Left(iter)
           } else {
@@ -534,10 +666,11 @@ impl BindingMagicString<'_> {
           };
           iter
             .filter_map(|m| {
-              last_match_end = Some(m.range.end as u32);
-              let matched = &source[m.range.clone()];
-              let rep = apply_replacement_regress(replacement, matched, &m, source);
-              (rep != matched).then_some((m.range.start as u32, m.range.end as u32, rep))
+              let range = m.range();
+              last_match_end = Some(range.end as u32);
+              let matched = &source[range.clone()];
+              let rep = apply_replacement_ecma(replacement, matched, &m, source);
+              (rep != matched).then_some((range.start as u32, range.end as u32, rep))
             })
             .collect()
         }
@@ -579,6 +712,21 @@ impl BindingMagicString<'_> {
     index.saturating_add(self.offset)
   }
 
+  /// A UTF-16 index inside a surrogate pair has no byte equivalent. `magic-string` splits
+  /// the chunk there (into lone surrogates, which UTF-8 cannot hold), so on unedited content
+  /// we round to the character boundary instead — but on an edited chunk `magic-string`
+  /// throws, and rounding would swallow that error and place content at a boundary the
+  /// caller never named. `utf16_index` must already have `self.offset` applied.
+  fn reject_surrogate_split_of_edited_chunk(&self, utf16_index: u32) -> napi::Result<()> {
+    if let Some((start, end)) = self.utf16_to_byte_mapper.surrogate_interior_char_span(utf16_index)
+    {
+      if self.inner.is_range_within_edited_chunk(start, end) {
+        return Err(napi::Error::from_reason("Cannot split a chunk that has already been edited"));
+      }
+    }
+    Ok(())
+  }
+
   #[napi]
   pub fn replace<'s>(
     &'s mut self,
@@ -586,6 +734,7 @@ impl BindingMagicString<'_> {
     from: String,
     to: String,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.replace(&from, to).map_err(napi::Error::from_reason)?;
     Ok(this)
   }
@@ -597,6 +746,7 @@ impl BindingMagicString<'_> {
     from: String,
     to: String,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.replace_all(&from, to).map_err(napi::Error::from_reason)?;
     Ok(this)
   }
@@ -604,29 +754,36 @@ impl BindingMagicString<'_> {
   /// Returns the UTF-16 offset past the last match, or -1 if no match was found.
   /// The JS wrapper uses this to update `lastIndex` on the caller's RegExp.
   /// Global/sticky behavior is derived from the regex's own flags.
+  /// @internal
   #[napi(js_name = "replaceRegex")]
   pub fn replace_regex(
     &mut self,
     #[napi(ts_arg_type = "RegExp")] from: JsRegExp,
     to: String,
   ) -> napi::Result<i32> {
+    self.ensure_live()?;
     let last_end = self.regex_replace(&from, &to)?;
     #[expect(clippy::cast_possible_wrap)]
     Ok(last_end.map_or(-1, |v| v as i32))
   }
 
+  /// Prepends the string with the specified content.
   #[napi]
-  pub fn prepend<'s>(&'s mut self, this: This<'s>, content: String) -> This<'s> {
+  pub fn prepend<'s>(&'s mut self, this: This<'s>, content: String) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.prepend(content);
-    this
+    Ok(this)
   }
 
+  /// Appends the specified content to the end of the string.
   #[napi]
-  pub fn append<'s>(&'s mut self, this: This<'s>, content: String) -> This<'s> {
+  pub fn append<'s>(&'s mut self, this: This<'s>, content: String) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.append(content);
-    this
+    Ok(this)
   }
 
+  /// Same as `s.appendLeft(...)`, except that the inserted content will go before any previous appends or prepends at index
   #[napi]
   pub fn prepend_left<'s>(
     &'s mut self,
@@ -634,10 +791,13 @@ impl BindingMagicString<'_> {
     index: u32,
     content: String,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to prepend_intro
-    match self.utf16_to_byte_mapper.utf16_to_byte(self.apply_offset_u32(index)?) {
+    let index = self.apply_offset_u32(index)?;
+    self.reject_surrogate_split_of_edited_chunk(index)?;
+    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
       Some(byte_index) => {
-        self.inner.prepend_left(byte_index, content);
+        self.inner.prepend_left(byte_index, content).map_err(napi::Error::from_reason)?;
       }
       None => {
         self.inner.prepend(content);
@@ -646,6 +806,7 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Same as `s.appendRight(...)`, except that the inserted content will go before any previous appends or prepends at index
   #[napi]
   pub fn prepend_right<'s>(
     &'s mut self,
@@ -653,10 +814,13 @@ impl BindingMagicString<'_> {
     index: u32,
     content: String,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to prepend_outro
-    match self.utf16_to_byte_mapper.utf16_to_byte(self.apply_offset_u32(index)?) {
+    let index = self.apply_offset_u32(index)?;
+    self.reject_surrogate_split_of_edited_chunk(index)?;
+    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
       Some(byte_index) => {
-        self.inner.prepend_right(byte_index, content);
+        self.inner.prepend_right(byte_index, content).map_err(napi::Error::from_reason)?;
       }
       None => {
         self.inner.prepend_outro(content);
@@ -665,6 +829,9 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Appends the specified `content` at the `index` in the original string.
+  ///
+  /// If a range *ending* with `index` is subsequently moved, the insert will be moved with it.
   #[napi]
   pub fn append_left<'s>(
     &'s mut self,
@@ -672,10 +839,13 @@ impl BindingMagicString<'_> {
     index: u32,
     content: String,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to append_intro
-    match self.utf16_to_byte_mapper.utf16_to_byte(self.apply_offset_u32(index)?) {
+    let index = self.apply_offset_u32(index)?;
+    self.reject_surrogate_split_of_edited_chunk(index)?;
+    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
       Some(byte_index) => {
-        self.inner.append_left(byte_index, content);
+        self.inner.append_left(byte_index, content).map_err(napi::Error::from_reason)?;
       }
       None => {
         self.inner.append_intro(content);
@@ -684,6 +854,9 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Appends the specified `content` at the `index` in the original string.
+  ///
+  /// If a range *starting* with `index` is subsequently moved, the insert will be moved with it.
   #[napi]
   pub fn append_right<'s>(
     &'s mut self,
@@ -691,10 +864,13 @@ impl BindingMagicString<'_> {
     index: u32,
     content: String,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to append_outro
-    match self.utf16_to_byte_mapper.utf16_to_byte(self.apply_offset_u32(index)?) {
+    let index = self.apply_offset_u32(index)?;
+    self.reject_surrogate_split_of_edited_chunk(index)?;
+    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
       Some(byte_index) => {
-        self.inner.append_right(byte_index, content);
+        self.inner.append_right(byte_index, content).map_err(napi::Error::from_reason)?;
       }
       None => {
         self.inner.append(content);
@@ -703,6 +879,11 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Replaces the characters from `start` to `end` with content, along with the appended/prepended content in that range.
+  ///
+  /// The same restrictions as `s.remove()` apply.
+  ///
+  /// It may be preferred to use `s.update(...)` instead if you wish to avoid overwriting the appended/prepended content.
   #[napi]
   pub fn overwrite<'s>(
     &'s mut self,
@@ -712,6 +893,7 @@ impl BindingMagicString<'_> {
     content: String,
     options: Option<BindingOverwriteOptions>,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     let start_byte = self
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(start)?)
@@ -720,45 +902,62 @@ impl BindingMagicString<'_> {
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
-    let content_only = options.and_then(|o| o.content_only).unwrap_or(false);
+    let (content_only, store_name) = options
+      .map_or((false, false), |o| (o.content_only.unwrap_or(false), o.store_name.unwrap_or(false)));
     self
       .inner
       .update_with(
         start_byte,
         end_byte,
         content,
-        string_wizard::UpdateOptions { overwrite: !content_only, keep_original: false },
+        string_wizard::UpdateOptions { overwrite: !content_only, keep_original: store_name },
       )
       .map_err(napi::Error::from_reason)?;
     Ok(this)
   }
 
+  /// Returns the generated string.
   #[napi]
-  pub fn to_string(&self) -> String {
-    self.inner.to_string()
+  pub fn to_string(&self) -> napi::Result<String> {
+    self.ensure_live()?;
+    Ok(self.inner.to_string())
   }
 
+  /// Indicates if the string has been changed.
   #[napi]
-  pub fn has_changed(&self) -> bool {
-    self.inner.has_changed()
+  pub fn has_changed(&self) -> napi::Result<bool> {
+    self.ensure_live()?;
+    Ok(self.inner.has_changed())
   }
 
+  /// Returns the length of the generated string, counting only content attached to the original characters.
+  ///
+  /// Content that sits outside the string body is not counted, so `s.length()` and `s.toString().length` can disagree.
+  /// `s.prepend()` and `s.append()` always land outside the body, as do inserts made before the first character or after the last one.
   #[napi]
-  pub fn length(&self) -> u32 {
-    // MagicString::len() returns usize (length of generated output)
+  pub fn length(&self) -> napi::Result<u32> {
+    self.ensure_live()?;
+    // JS measures string length in UTF-16 code units, so this must use `len_utf16` rather
+    // than `len`, which counts UTF-8 bytes and over-reports for any non-ASCII source.
     #[expect(clippy::cast_possible_truncation, reason = "files are < 4GB")]
     {
-      self.inner.len() as u32
+      Ok(self.inner.len_utf16() as u32)
     }
   }
 
+  /// Returns `true` if the resulting source is empty (disregarding white space).
   #[napi]
-  pub fn is_empty(&self) -> bool {
-    self.inner.is_empty()
+  pub fn is_empty(&self) -> napi::Result<bool> {
+    self.ensure_live()?;
+    Ok(self.inner.is_empty())
   }
 
+  /// Removes the characters from `start` to `end` (of the original string, not the generated string).
+  ///
+  /// Content appended or prepended at positions strictly inside the range is removed along with it, while content attached at `start` or `end` is preserved. Use `s.overwrite( start, end, '' )` to remove the range including its edge inserts. Repeated removals and removals with partially overlapping ranges are allowed.
   #[napi]
   pub fn remove<'s>(&'s mut self, this: This<'s>, start: i64, end: i64) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Apply offset, then handle negative indices (matching reset/slice pattern)
     let start = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(start));
     let end = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(end));
@@ -785,6 +984,13 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
+  /// Replaces the characters from `start` to `end` with content.
+  ///
+  /// The same restrictions as `s.remove()` apply.
+  ///
+  /// Without `overwrite`, all of that content is kept, no matter how earlier edits have split the range: content attached at start stays in front of the new content, and the rest follows it in its original order.
+  ///
+  /// `s.update(start, end, content)` is equivalent to `s.overwrite(start, end, content, { contentOnly: true })`.
   #[napi]
   pub fn update<'s>(
     &'s mut self,
@@ -794,6 +1000,7 @@ impl BindingMagicString<'_> {
     content: String,
     options: Option<BindingUpdateOptions>,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     let start_byte = self
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(start)?)
@@ -802,19 +1009,21 @@ impl BindingMagicString<'_> {
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
-    let overwrite = options.and_then(|o| o.overwrite).unwrap_or(false);
+    let (overwrite, store_name) = options
+      .map_or((false, false), |o| (o.overwrite.unwrap_or(false), o.store_name.unwrap_or(false)));
     self
       .inner
       .update_with(
         start_byte,
         end_byte,
         content,
-        string_wizard::UpdateOptions { overwrite, keep_original: false },
+        string_wizard::UpdateOptions { overwrite, keep_original: store_name },
       )
       .map_err(napi::Error::from_reason)?;
     Ok(this)
   }
 
+  /// @internal
   #[napi]
   pub fn relocate<'s>(
     &'s mut self,
@@ -823,6 +1032,7 @@ impl BindingMagicString<'_> {
     end: u32,
     to: u32,
   ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     let start_byte = self
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(start)?)
@@ -839,9 +1049,8 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
-  /// Alias for `relocate` to match the original magic-string API.
   /// Moves the characters from `start` to `end` to `index`.
-  /// Returns `this` for method chaining.
+  // Alias for `relocate` to match the original magic-string API.
   #[napi(js_name = "move")]
   pub fn move_<'s>(
     &'s mut self,
@@ -853,13 +1062,17 @@ impl BindingMagicString<'_> {
     self.relocate(this, start, end, index)
   }
 
+  /// Prefixes each line of the string with prefix.
+  ///
+  /// If prefix is not supplied, the value of `s.getIndentString()` is used.
   #[napi]
   pub fn indent<'s>(
     &'s mut self,
     this: This<'s>,
     indentor: Option<String>,
     options: Option<BindingIndentOptions>,
-  ) -> This<'s> {
+  ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Per-call exclude takes priority; fall back to constructor's indentExclusionRanges.
     let explicit_exclude = options.and_then(|opts| opts.exclude);
     let exclude_ranges = if let Some(ref e) = explicit_exclude {
@@ -870,39 +1083,64 @@ impl BindingMagicString<'_> {
       vec![]
     };
 
-    self.inner.indent_with(string_wizard::IndentOptions {
-      indentor: indentor.as_deref(),
-      exclude: &exclude_ranges,
-    });
-    this
+    self
+      .inner
+      .indent_with(string_wizard::IndentOptions {
+        indentor: indentor.as_deref(),
+        exclude: &exclude_ranges,
+      })
+      .map_err(napi::Error::from_reason)?;
+    Ok(this)
   }
 
   /// Trims whitespace or specified characters from the start and end.
+  ///
+  /// @param charType defaults to `\s`
   #[napi]
-  pub fn trim<'s>(&'s mut self, this: This<'s>, char_type: Option<String>) -> This<'s> {
+  pub fn trim<'s>(
+    &'s mut self,
+    this: This<'s>,
+    char_type: Option<String>,
+  ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.trim(char_type.as_deref());
-    this
+    Ok(this)
   }
 
   /// Trims whitespace or specified characters from the start.
+  ///
+  /// @param charType defaults to `\s`
   #[napi]
-  pub fn trim_start<'s>(&'s mut self, this: This<'s>, char_type: Option<String>) -> This<'s> {
+  pub fn trim_start<'s>(
+    &'s mut self,
+    this: This<'s>,
+    char_type: Option<String>,
+  ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.trim_start(char_type.as_deref());
-    this
+    Ok(this)
   }
 
   /// Trims whitespace or specified characters from the end.
+  ///
+  /// @param charType defaults to `\s`
   #[napi]
-  pub fn trim_end<'s>(&'s mut self, this: This<'s>, char_type: Option<String>) -> This<'s> {
+  pub fn trim_end<'s>(
+    &'s mut self,
+    this: This<'s>,
+    char_type: Option<String>,
+  ) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.trim_end(char_type.as_deref());
-    this
+    Ok(this)
   }
 
   /// Trims newlines from the start and end.
   #[napi]
-  pub fn trim_lines<'s>(&'s mut self, this: This<'s>) -> This<'s> {
+  pub fn trim_lines<'s>(&'s mut self, this: This<'s>) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     self.inner.trim_lines();
-    this
+    Ok(this)
   }
 
   /// Deprecated method that throws an error directing users to use prependRight or appendLeft.
@@ -914,40 +1152,51 @@ impl BindingMagicString<'_> {
     ))
   }
 
-  /// Returns a clone of the MagicString instance.
+  /// Returns an independent copy of the MagicString instance, including edits, intro/outro, sourcemap locations, stored names, indent exclusion ranges, offset, filename and ignoreList.
+  ///
+  /// Later edits to either string do not affect the other.
   #[napi(js_name = "clone")]
-  #[must_use]
-  pub fn clone_instance(&self) -> Self {
-    Self {
+  pub fn clone_instance(&self) -> napi::Result<Self> {
+    self.ensure_live()?;
+    Ok(Self {
       inner: self.inner.clone(),
       utf16_to_byte_mapper: self.utf16_to_byte_mapper.clone(),
       offset: self.offset,
       indent_exclusion_ranges: self.indent_exclusion_ranges.clone(),
       ignore_list: self.ignore_list,
-    }
+      consumed: false,
+    })
   }
 
   /// Returns the last character of the generated string, or an empty string if empty.
   #[napi]
-  pub fn last_char(&self) -> String {
-    self.inner.last_char().map(|c| c.to_string()).unwrap_or_default()
+  pub fn last_char(&self) -> napi::Result<String> {
+    self.ensure_live()?;
+    Ok(self.inner.last_char().map(|c| c.to_string()).unwrap_or_default())
   }
 
   /// Returns the content after the last newline in the generated string.
+  ///
+  /// This returns the whole string if there is no newline.
   #[napi]
-  pub fn last_line(&self) -> String {
-    self.inner.last_line()
+  pub fn last_line(&self) -> napi::Result<String> {
+    self.ensure_live()?;
+    Ok(self.inner.last_line())
   }
 
   /// Returns the guessed indentation string, or `\t` if none is found.
+  ///
+  /// This is the value `s.indent()` uses when no prefix is supplied.
   #[napi]
-  pub fn get_indent_string(&self) -> &str {
-    self.inner.get_indent_string()
+  pub fn get_indent_string(&self) -> napi::Result<&str> {
+    self.ensure_live()?;
+    Ok(self.inner.get_indent_string())
   }
 
   /// Returns a clone with content outside the specified range removed.
   #[napi]
   pub fn snip(&self, start: u32, end: u32) -> napi::Result<Self> {
+    self.ensure_live()?;
     let start_byte = self
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(start)?)
@@ -962,14 +1211,17 @@ impl BindingMagicString<'_> {
       offset: self.offset,
       indent_exclusion_ranges: self.indent_exclusion_ranges.clone(),
       ignore_list: self.ignore_list,
+      consumed: false,
     })
   }
 
   /// Resets the portion of the string from `start` to `end` to its original content.
+  ///
   /// This undoes any modifications made to that range.
   /// Supports negative indices (counting from the end).
   #[napi]
   pub fn reset<'s>(&'s mut self, this: This<'s>, start: i64, end: i64) -> napi::Result<This<'s>> {
+    self.ensure_live()?;
     // Apply offset, then handle negative indices (matching original magic-string behavior)
     let start = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(start));
     let end = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(end));
@@ -993,11 +1245,12 @@ impl BindingMagicString<'_> {
   }
 
   /// Returns the content between the specified UTF-16 code unit positions (JS string indices).
-  /// Supports negative indices (counting from the end).
   ///
-  /// When an index falls in the middle of a surrogate pair, the lone surrogate is
-  /// included in the result (matching the original magic-string / JS behavior).
-  /// This is done by returning a UTF-16 encoded JS string via `napi_create_string_utf16`.
+  /// Supports negative indices (counting from the end).
+  //
+  // When an index falls in the middle of a surrogate pair, the lone surrogate is
+  // included in the result (matching the original magic-string / JS behavior).
+  // This is done by returning a UTF-16 encoded JS string via `napi_create_string_utf16`.
   #[napi]
   pub fn slice<'env>(
     &self,
@@ -1005,6 +1258,7 @@ impl BindingMagicString<'_> {
     start: Option<i64>,
     end: Option<i64>,
   ) -> napi::Result<JsString<'env>> {
+    self.ensure_live()?;
     // Apply offset to both start and end (including defaults), then normalize negatives
     let start = self.apply_offset_i64(start.unwrap_or(0));
 
@@ -1103,84 +1357,65 @@ impl BindingMagicString<'_> {
     env.create_string_utf16(&utf16_buf)
   }
 
+  /// Returns the UTF-16 indices in the original source that `addSourcemapLocation()` registers.
+  /// Each index appears once. The indices are in ascending order.
+  /// @internal
+  #[napi(getter, ts_return_type = "Array<number>")]
+  pub fn sourcemap_locations<'env>(&mut self, env: &'env Env) -> napi::Result<Array<'env>> {
+    self.ensure_live()?;
+    let locations = self.inner.sourcemap_locations();
+    let length = u32::try_from(locations.len()).map_err(|_| {
+      napi::Error::from_reason("Too many sourcemap locations for a JavaScript array")
+    })?;
+    let mut array = env.create_array(length)?;
+    for (index, &location) in (0..length).zip(locations) {
+      array.set(index, location)?;
+    }
+    Ok(array)
+  }
+
+  /// Registers a UTF-16 index in the original source for maps with `hires: false`.
+  /// If the index falls within a non-newline character in an unedited piece,
+  /// the map includes a segment for that index.
+  /// The `offset` option does not change this index.
+  #[napi]
+  pub fn add_sourcemap_location(&mut self, index: u32) -> napi::Result<()> {
+    self.ensure_live()?;
+    self.inner.add_sourcemap_location(index);
+    Ok(())
+  }
+
   /// Generates a source map for the transformations applied to this MagicString.
   /// Returns a BindingSourceMap object with version, file, sources, sourcesContent, names, mappings.
   #[napi]
-  pub fn generate_map(&self, options: Option<BindingSourceMapOptions>) -> BindingSourceMap {
-    let opts = options.unwrap_or_default();
-    let hires = match &opts.hires {
-      Some(Either::A(true)) => string_wizard::Hires::True,
-      Some(Either::B(s)) if s == "boundary" => string_wizard::Hires::Boundary,
-      _ => string_wizard::Hires::False,
-    };
-    let source_map = self.inner.source_map(SourceMapOptions {
-      source: opts.source.map(Into::into).unwrap_or_else(|| "".into()),
-      include_content: opts.include_content.unwrap_or(false),
-      hires,
-    });
+  pub fn generate_map(
+    &mut self,
+    options: Option<BindingSourceMapOptions>,
+  ) -> napi::Result<BindingSourceMap> {
+    let (source_map, generated_line_count) = self.build_source_map(options)?;
 
-    // If file option is provided, reconstruct the source map with the file field
-    let source_map = if let Some(file) = opts.file {
-      let mut m = SourceMap::new(
-        Some(Cow::Owned(file)),
-        source_map.get_names().map(|n| Cow::Owned(n.to_owned())).collect(),
-        None,
-        source_map.get_sources().map(|s| Cow::Owned(s.to_owned())).collect(),
-        source_map.get_source_contents().map(|x| x.map(|s| Cow::Owned(s.to_owned()))).collect(),
-        source_map.get_tokens().collect::<Vec<_>>().into_boxed_slice(),
-        None,
-      );
-      if self.ignore_list {
-        m.set_x_google_ignore_list(vec![0]);
-      }
-      m
-    } else {
-      source_map
-    };
-
-    BindingSourceMap { json: source_map.to_json() }
+    // The encoder stops at the last token. An empty `mappings` string represents one line.
+    let mut tokens = source_map.get_tokens();
+    let encoded_line_count = tokens
+      .nth(tokens.len().saturating_sub(1))
+      .map_or(1, |token| token.get_dst_line() as usize + 1);
+    let mut json = source_map.to_json();
+    json.mappings.extend(std::iter::repeat_n(';', generated_line_count - encoded_line_count));
+    Ok(BindingSourceMap { json })
   }
 
   /// Generates a decoded source map for the transformations applied to this MagicString.
-  /// Returns a BindingDecodedMap object with mappings as an array of arrays.
+  /// Returns a BindingDecodedMap object with raw mappings in array form, rather than encoded as a string.
+  ///
+  /// Useful if you need to manipulate the sourcemap further, but most of the time you will use generateMap instead.
   #[napi]
   pub fn generate_decoded_map(
-    &self,
+    &mut self,
     options: Option<BindingSourceMapOptions>,
-  ) -> BindingDecodedMap {
-    let opts = options.unwrap_or_default();
-    let hires = match &opts.hires {
-      Some(Either::A(true)) => string_wizard::Hires::True,
-      Some(Either::B(s)) if s == "boundary" => string_wizard::Hires::Boundary,
-      _ => string_wizard::Hires::False,
-    };
-    let source_map = self.inner.source_map(SourceMapOptions {
-      source: opts.source.map(Into::into).unwrap_or_else(|| "".into()),
-      include_content: opts.include_content.unwrap_or(false),
-      hires,
-    });
-
-    // If file option is provided, reconstruct the source map with the file field
-    let source_map = if let Some(file) = opts.file {
-      let mut m = SourceMap::new(
-        Some(Cow::Owned(file)),
-        source_map.get_names().map(|n| Cow::Owned(n.to_owned())).collect(),
-        None,
-        source_map.get_sources().map(|s| Cow::Owned(s.to_owned())).collect(),
-        source_map.get_source_contents().map(|x| x.map(|s| Cow::Owned(s.to_owned()))).collect(),
-        source_map.get_tokens().collect::<Vec<_>>().into_boxed_slice(),
-        None,
-      );
-      if self.ignore_list {
-        m.set_x_google_ignore_list(vec![0]);
-      }
-      m
-    } else {
-      source_map
-    };
-
+  ) -> napi::Result<BindingDecodedMap> {
+    let (source_map, generated_line_count) = self.build_source_map(options)?;
     let json = source_map.to_json();
-    BindingDecodedMap { inner: source_map, json }
+    Ok(BindingDecodedMap { inner: source_map, json, generated_line_count })
   }
 }
 
@@ -1266,13 +1501,13 @@ fn apply_replacement_regex(
   apply_replacement(replacement, matched, group_count, |n| caps.get(n).map(|m| m.as_str()))
 }
 
-/// `apply_replacement` adapter for `regress::Match` (slow/fallback path).
-fn apply_replacement_regress(
+/// `apply_replacement` adapter for an ECMAScript match (slow/fallback path).
+fn apply_replacement_ecma(
   replacement: &str,
   matched: &str,
-  m: &regress::Match,
+  m: &HybridMatch,
   source: &str,
 ) -> String {
-  let group_count = 1 + m.captures.len();
+  let group_count = m.group_count();
   apply_replacement(replacement, matched, group_count, |n| m.group(n).map(|range| &source[range]))
 }

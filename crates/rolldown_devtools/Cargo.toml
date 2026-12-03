@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_devtools"
-version = "1.1.4"
+version = "1.4.0"
 edition.workspace = true
 homepage.workspace = true
 license.workspace = true
@@ -13,12 +13,12 @@ readme = "../../README.md"
 workspace = true
 
 [lib]
-test = false
 doctest = false
 
 [dependencies]
 blake3 = { workspace = true }
 rolldown_devtools_action = { workspace = true }
+rolldown_devtools_metrics = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true }

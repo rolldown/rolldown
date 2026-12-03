@@ -6,6 +6,12 @@ Manual code splitting lets users define chunk boundaries via `manualCodeSplittin
 
 ## Important features
 
+### JavaScript module information cache
+
+All dynamic group-name callbacks in one manual splitting pass share a `ChunkingContextImpl`. It caches complete JavaScript `ModuleInfo` objects by module ID after their first native lookup. Scanning has completed before this pass, so dependency arrays and entry flags are stable. `meta` retains its shared JavaScript reference, `moduleSideEffects` reads and writes the value that Rust keeps for `getModuleInfo`, with one binding call each time (see [cache/implementation.md](../cache/implementation.md)), and `code` remains a lazy getter.
+
+The binding supplies a private `internalInvalidateModuleInfoCache` callback on the manual splitting options. `apply_manual_code_splitting` invokes it after `split` returns, including errors. If both splitting and invalidation fail, the splitting error takes precedence. The callback drops the cache and disables caching on retained contexts; `moduleSideEffects` still reads and writes the value in Rust. The next splitting pass creates a fresh context. The plugin-context API and graph construction do not use this cache.
+
 ### `entriesAware`
 
 When `entriesAware: true`, a group's modules are further split by **which entry points can reach them**. This produces per-entry-set chunks instead of one monolithic group chunk.
@@ -77,6 +83,8 @@ Inflated sizes break `entriesAwareMergeThreshold` — subgroups that should merg
 
 #### `entriesAwareMergeThreshold`
 
+For groups containing deferred modules, the splitter checks the load dependencies between the merged subgroups. If they form a cycle, it keeps the original entry sets. Otherwise an entry can load one of its own importers, which reads an uninitialized binding even when the runtime helpers are in a separate chunk.
+
 Splitting by bitset can produce many tiny subgroups. `entriesAwareMergeThreshold` merges subgroups below a size threshold into their nearest neighbor (by bitset similarity):
 
 ```
@@ -92,7 +100,7 @@ After merge:
   {A, B}  → [lib-a, lib-b, shared-dep]  size: 160
 ```
 
-The merge algorithm uses a min-heap to process smallest subgroups first. For each candidate, it finds the best target by minimizing **symmetric difference** of bitsets (prefer similar entry-point patterns), with size as tiebreaker.
+The merge algorithm uses a min-heap to process smallest subgroups first. For each candidate, it finds the best target by minimizing **symmetric difference** of bitsets (prefer similar entry-point patterns), with size as tiebreaker. Both candidate and target ties are finally resolved by subgroup key. When merging is enabled, the group's modules are sorted by execution order before assigning subgroup keys, so module loading order cannot affect merge decisions. Sorting is limited to the group's modules and skipped when the merge threshold is disabled.
 
 ## Related
 

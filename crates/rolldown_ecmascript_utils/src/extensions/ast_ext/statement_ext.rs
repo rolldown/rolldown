@@ -2,11 +2,8 @@ use oxc::ast::ast;
 
 pub trait StatementExt<'me, 'ast> {
   fn as_import_declaration(&'me self) -> Option<&'me ast::ImportDeclaration<'ast>>;
-  fn as_export_default_declaration_mut(
-    &'me mut self,
-  ) -> Option<&'me mut ast::ExportDefaultDeclaration<'ast>>;
   fn as_export_all_declaration(&self) -> Option<&ast::ExportAllDeclaration<'ast>>;
-  fn as_export_named_declaration_mut(&mut self) -> Option<&mut ast::ExportNamedDeclaration<'ast>>;
+  fn as_export_from_declaration_mut(&mut self) -> Option<&mut ast::ExportFromDeclaration<'ast>>;
 
   fn is_module_declaration_with_source(&self) -> bool;
 }
@@ -19,15 +16,6 @@ impl<'ast> StatementExt<'_, 'ast> for ast::Statement<'ast> {
     None
   }
 
-  fn as_export_default_declaration_mut(
-    &mut self,
-  ) -> Option<&mut ast::ExportDefaultDeclaration<'ast>> {
-    if let ast::Statement::ExportDefaultDeclaration(export_default_decl) = self {
-      return Some(&mut **export_default_decl);
-    }
-    None
-  }
-
   fn as_export_all_declaration(&self) -> Option<&ast::ExportAllDeclaration<'ast>> {
     if let ast::Statement::ExportAllDeclaration(export_all_decl) = self {
       return Some(&**export_all_decl);
@@ -35,9 +23,9 @@ impl<'ast> StatementExt<'_, 'ast> for ast::Statement<'ast> {
     None
   }
 
-  fn as_export_named_declaration_mut(&mut self) -> Option<&mut ast::ExportNamedDeclaration<'ast>> {
-    if let ast::Statement::ExportNamedDeclaration(export_named_decl) = self {
-      return Some(&mut **export_named_decl);
+  fn as_export_from_declaration_mut(&mut self) -> Option<&mut ast::ExportFromDeclaration<'ast>> {
+    if let ast::Statement::ExportFromDeclaration(export_from_decl) = self {
+      return Some(&mut **export_from_decl);
     }
     None
   }

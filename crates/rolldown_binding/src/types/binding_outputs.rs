@@ -1,5 +1,5 @@
 use std::{
-  collections::{HashMap, HashSet},
+  collections::{BTreeMap, HashMap, HashSet},
   sync::Arc,
 };
 
@@ -17,10 +17,15 @@ use rustc_hash::FxBuildHasher;
 pub struct BindingOutputs {
   pub chunks: Vec<BindingOutputChunk>,
   pub assets: Vec<BindingOutputAsset>,
+  #[napi(ts_type = "Record<string, string | false>")]
+  pub mangle_cache: Option<BTreeMap<String, Either<String, bool>>>,
 }
 
-impl From<Vec<rolldown_common::Output>> for BindingOutputs {
-  fn from(outputs: Vec<rolldown_common::Output>) -> Self {
+impl BindingOutputs {
+  fn new(
+    outputs: Vec<rolldown_common::Output>,
+    mangle_cache: Option<BTreeMap<String, Option<String>>>,
+  ) -> Self {
     let mut chunks = vec![];
     let mut assets = vec![];
     outputs.into_iter().for_each(|o| match o {
@@ -31,7 +36,28 @@ impl From<Vec<rolldown_common::Output>> for BindingOutputs {
         assets.push(BindingOutputAsset::new(asset));
       }
     });
-    Self { chunks, assets }
+    let mangle_cache = mangle_cache.map(|cache| {
+      cache
+        .into_iter()
+        .map(|(original, target)| {
+          let target = target.map_or(Either::B(false), Either::A);
+          (original, target)
+        })
+        .collect()
+    });
+    Self { chunks, assets, mangle_cache }
+  }
+}
+
+impl From<Vec<rolldown_common::Output>> for BindingOutputs {
+  fn from(outputs: Vec<rolldown_common::Output>) -> Self {
+    Self::new(outputs, None)
+  }
+}
+
+impl From<rolldown::BundleOutput> for BindingOutputs {
+  fn from(output: rolldown::BundleOutput) -> Self {
+    Self::new(output.assets, output.mangle_cache)
   }
 }
 
@@ -63,8 +89,16 @@ impl JsChangedOutputs {
                 result = Err(err);
               }
             }
-            (v @ rolldown_common::Output::Asset(_), Either::B(asset)) => {
-              *v = rolldown_common::Output::Asset(Arc::new(asset.into()));
+            (rolldown_common::Output::Asset(previous), Either::B(asset)) => {
+              *previous = Arc::new(rolldown_common::OutputAsset {
+                immutable: asset.immutable.unwrap_or_else(|| {
+                  previous.immutable && previous.filename.as_str() == asset.filename
+                }),
+                names: asset.names,
+                original_file_names: asset.original_file_names,
+                filename: asset.filename.into(),
+                source: asset.source.into(),
+              });
             }
             _ => {}
           }
@@ -78,25 +112,11 @@ impl JsChangedOutputs {
 
 pub fn to_binding_error(diagnostic: &BuildDiagnostic, cwd: std::path::PathBuf) -> BindingError {
   match diagnostic.downcast_napi_error() {
-    Ok(napi_error) => {
-      // Note: In WASM workers, napi::Error objects with maybe_raw/maybe_env references cannot be
-      // safely shared across threads, which would cause try_clone() to fail. Currently, we don't
-      // guarantee full JS error consistency in WASM environments. In the future, we could enhance
-      // the BindingError fields to preserve all custom error properties and achieve complete JS
-      // error consistency across all environments.
-      #[cfg(not(target_family = "wasm"))]
-      {
-        let error = napi_error.try_clone().unwrap_or_else(|e| e);
-        BindingError::JsError(napi::JsError::from(error))
-      }
-      #[cfg(target_family = "wasm")]
-      {
-        let error = napi::Error::new(napi_error.status, napi_error.reason.clone());
-        BindingError::JsError(napi::JsError::from(error))
-      }
-    }
+    Ok(napi_error) => BindingError::from_napi_error(napi_error),
     Err(error) => {
       let diag = error.to_diagnostic_with(&DiagnosticOptions { cwd });
+      let location = diag.get_primary_location();
+      let frame = location.as_ref().and_then(|&(_, line, column, _)| diag.frame(line, column));
 
       // Extract location information from the diagnostic if available
       // Note: Line numbers, columns, and byte positions are cast to u32.
@@ -105,7 +125,7 @@ pub fn to_binding_error(diagnostic: &BuildDiagnostic, cwd: std::path::PathBuf) -
         clippy::cast_possible_truncation,
         reason = "line/column/position values are unlikely to exceed u32::MAX in practical use"
       )]
-      let (loc, pos) = if let Some((_file, line, column, position)) = diag.get_primary_location() {
+      let (loc, pos) = if let Some((_file, line, column, position)) = location {
         (
           Some(super::binding_log::BindingLogLocation {
             line: line as u32,
@@ -121,8 +141,10 @@ pub fn to_binding_error(diagnostic: &BuildDiagnostic, cwd: std::path::PathBuf) -
 
       BindingError::NativeError(super::error::native_error::NativeError {
         kind: error.kind().to_string(),
-        message: diag.to_color_string(),
+        message: diag.to_stderr_string(),
         id: error.id(),
+        plugin: error.plugin(),
+        frame,
         exporter: error.exporter(),
         loc,
         pos,

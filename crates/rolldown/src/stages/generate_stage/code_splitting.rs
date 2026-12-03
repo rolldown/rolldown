@@ -1,9 +1,18 @@
-use std::{cmp::Ordering, collections::VecDeque, path::Path};
+use std::{borrow::Cow, cmp::Ordering, collections::VecDeque, path::Path};
 
 use crate::{
   chunk_graph::ChunkGraph,
-  stages::generate_stage::{chunk_ext::ChunkDebugExt, chunk_optimizer::ChunkOptimizationGraph},
-  types::linking_metadata::LinkingMetadataVec,
+  esm_init_obligations::{
+    ObligationPurpose, WrappedEsmInitTarget, WrappedEsmInitTargetContext,
+    collect_eager_order_cjs_carriers_for_consumer_local_route,
+    collect_wrapped_esm_init_targets_for_import_record, import_record_has_live_binding_consumer,
+    record_is_init_obligation,
+  },
+  stages::generate_stage::{
+    chunk_ext::ChunkDebugExt,
+    chunk_optimizer::{ChunkOptimizationGraph, RuntimeMergeCascade},
+  },
+  types::linking_metadata::{LinkingMetadata, LinkingMetadataVec},
   utils::chunk::normalize_preserve_entry_signature,
 };
 use arcstr::ArcStr;
@@ -11,21 +20,26 @@ use itertools::Itertools;
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkMeta, EntryPointKind, ExportsKind, ImportKind, ImportRecordIdx,
-  ImportRecordMeta, IndexModules, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleTag,
-  ModuleTagBitSet, ModuleTagRegistry, PostChunkOptimizationOperation, PreserveEntrySignatures,
-  RetainedExportSymbols, SymbolRef, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
+  ImportRecordMeta, IndexModules, Module, ModuleId, ModuleIdx, ModuleNamespaceIncludedReason,
+  ModuleTag, ModuleTagBitSet, ModuleTagRegistry, ModuleType, NormalModule, OutputExports,
+  OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, RetainedExportSymbols,
+  SymbolRef, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_error::BuildResult;
+use rolldown_std_utils::PathBufExt as _;
 use rolldown_utils::{
   BitSet, IndexBitSet, commondir,
   index_vec_ext::IndexVecRefExt,
   indexmap::FxIndexMap,
+  node_style_absolute,
   rayon::ParallelIterator,
   rustc_hash::{FxHashMapExt, FxHashSetExt},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{GenerateStage, chunk_ext::ChunkCreationReason};
+use super::{
+  GenerateStage, chunk_ext::ChunkCreationReason, manual_code_splitting::ManualGroupPlan,
+};
 
 #[derive(Clone, Debug)]
 pub struct SplittingInfo {
@@ -39,10 +53,9 @@ pub type IndexSplittingInfo = IndexVec<ModuleIdx, SplittingInfo>;
 
 impl GenerateStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
-  #[expect(clippy::too_many_lines)]
   pub async fn generate_chunks(
     &mut self,
-    used_symbol_refs: &mut UsedSymbolRefsBuilder,
+    used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
   ) -> BuildResult<ChunkGraph> {
     // Count total entry points (not unique modules) to handle duplicates correctly
     let entries_len: u32 = self
@@ -54,6 +67,7 @@ impl GenerateStage<'_> {
       .try_into()
       .expect("Too many entries, u32 overflowed.");
     let mut chunk_graph = ChunkGraph::new(self.link_output.module_table.modules.len());
+    let pre_chunk_order_state = self.pre_chunk_order_state(used_symbol_refs_builder);
     chunk_graph.chunk_table.chunks.reserve(entries_len as usize);
 
     let mut index_splitting_info: IndexSplittingInfo = oxc_index::index_vec![SplittingInfo {
@@ -76,7 +90,12 @@ impl GenerateStage<'_> {
         .len()
         .try_into()
         .expect("Entry length exceeds u32::MAX");
-      for (idx, module) in self.link_output.module_table.modules.iter_enumerated() {
+      // Module indices follow the order in which modules finished loading, so the chunks are created
+      // in execution order instead. Their order decides which of two identical chunks keeps the
+      // hashed file name.
+      let mut modules = self.link_output.module_table.modules.iter_enumerated().collect::<Vec<_>>();
+      modules.sort_by_key(|(_, module)| module.exec_order());
+      for (idx, module) in modules {
         let Module::Normal(module) = module else {
           continue;
         };
@@ -112,7 +131,6 @@ impl GenerateStage<'_> {
               );
               meta
             },
-            bit: count,
             module: module.idx,
           },
           input_base.clone(),
@@ -158,40 +176,58 @@ impl GenerateStage<'_> {
           &mut chunk_graph,
           &mut bits_to_chunk,
           &input_base,
-          used_symbol_refs,
+          used_symbol_refs_builder,
+          &pre_chunk_order_state,
         )
         .await?;
     }
-    // Merge external import namespaces at chunk level.
-    for symbol_set in self.link_output.external_import_namespace_merger.values() {
-      for (_, mut group) in symbol_set
-        .iter()
-        .filter_map(|item| {
-          let module = self.link_output.module_table[item.owner].as_normal()?;
-          self.link_output.metas[module.idx].is_included.then_some(item)
-        })
-        .into_group_map_by(|item| {
-          chunk_graph.module_to_chunk[item.owner].expect("should have chunk idx")
-        })
-      {
-        if group.len() <= 1 {
-          continue;
-        }
-        group.sort_unstable_by_key(|item| self.link_output.module_table[item.owner].exec_order());
-        let Some(idx) = group.iter().position(|item| used_symbol_refs.contains(item)) else {
-          continue;
-        };
-        // In the extreme case, idx would eq to group.len() - 1, which means the first symbol is the only one that is used.
-        // `idx + 1` would eq to len of the group, the iteration is still safe,
-        // https://play.rust-lang.org/?version=stable&mode=debug&edition=2024&gist=38bb53e79b4f7aaa73ef9d6b4cfb3cc2
-        for symbol in &group[idx + 1..] {
-          self.link_output.symbol_db.link(**symbol, *group[idx]);
-        }
-      }
-    }
+    // Before the merge of the external import symbols: it groups the symbols by chunk.
+    self.split_modules_before_deferred_imports(&mut chunk_graph);
+    self.merge_external_import_symbols(&chunk_graph, used_symbol_refs_builder);
 
     chunk_graph.sort_chunk_modules(self.link_output, self.options);
 
+    self.assign_chunk_exec_orders(&mut chunk_graph);
+    chunk_graph.rebuild_sorted_chunk_idx_vec(false);
+
+    Ok(chunk_graph)
+  }
+
+  /// Assign each live chunk a render `exec_order` from the execution order of its lead module, so
+  /// that both `sorted_chunk_idx_vec` and the cross-chunk import sort (`compute_cross_chunk_links`)
+  /// reflect real evaluation order. A `Common` chunk keys on `modules[0]` — the lowest-`exec_order`
+  /// module after `sort_chunk_modules`. An `EntryPoint` chunk keys on `entry_chunk_exec_order`,
+  /// which skips the runtime module, so hosting the runtime does not move it.
+  ///
+  /// This keying is sensitive to chunk *membership*: the runtime module has `exec_order` 0 and
+  /// `sort_chunk_modules` always places it first, so any chunk hosting the runtime keys on 0. The
+  /// provisional call in `generate_chunks` runs before the post-chunking
+  /// `sweep_unused_runtime_module`, so a still-live chunk the sweep later strips the runtime out of
+  /// would otherwise keep an `exec_order` derived from a module it no longer contains — sorting
+  /// ahead of chunks it should follow. When the runtime sweep removes the runtime,
+  /// `finalize_chunk_plan` recomputes live chunk order from the current layout.
+  ///
+  /// `renumber_live_chunks` (after order-wrap
+  /// lowering) merely *compacts* existing `exec_order` values to close tombstone gaps; it never
+  /// re-derives them from `modules[0]`. The two compose by last-writer-wins: the re-run happens after
+  /// lowering, so when the sweep removes the runtime it re-derives every live chunk's order from its
+  /// current `modules[0]`, producing a dense, correctly-keyed order that supersedes any earlier
+  /// `renumber_live_chunks` compaction. (They rarely both fire anyway, for two different reasons:
+  /// an order wrapper's synthetic statements keep `required_runtime_helpers()` non-empty, which
+  /// skips the sweep outright, while the empty-plan facade path leaves that set empty and is
+  /// instead stopped inside the sweep — an empty plan makes the `plan.modules()` collection in
+  /// `create_order_wrap_entry_facades` contribute nothing, leaving only its two
+  /// `wrap_kind() != WrapKind::None` filters, and such an entry always force-includes a wrapper
+  /// statement referencing `__commonJS`/`__esm`, so `runtime_helpers_still_demanded` keeps the
+  /// runtime.)
+  ///
+  /// The esbuild-style `Chunk#bits` sort is intentionally avoided: `Chunk#bits` is not stably
+  /// ordered (e.g. `BitSet(0) 00000001_00000000` > `BitSet(8) 00000000_00000001`), so it cannot fix
+  /// the relative order of dynamic and common chunks. `Chunk#exec_order` is both cheaper and stable,
+  /// and guarantees entry chunks precede others, static chunks precede dynamic ones, and every chunk
+  /// has a stable order at the per-entry-chunk level.
+  pub(super) fn assign_chunk_exec_orders(&self, chunk_graph: &mut ChunkGraph) {
+    let module_to_chunk = &chunk_graph.module_to_chunk;
     chunk_graph
       .chunk_table
       .iter_mut_enumerated()
@@ -199,7 +235,7 @@ impl GenerateStage<'_> {
         chunk_graph.post_chunk_optimization_operations.get(chunk_idx).copied()
           != Some(PostChunkOptimizationOperation::Removed)
       })
-      .sorted_by(|(_ai, a), (_bi, b)| {
+      .sorted_by(|(ai, a), (bi, b)| {
         let a_should_be_first = Ordering::Less;
         let b_should_be_first = Ordering::Greater;
 
@@ -207,11 +243,12 @@ impl GenerateStage<'_> {
           (
             ChunkKind::EntryPoint { module: a_module_id, .. },
             ChunkKind::EntryPoint { module: b_module_id, .. },
-          ) => self.link_output.module_table[*a_module_id]
-            .exec_order()
-            .cmp(&self.link_output.module_table[*b_module_id].exec_order()),
+          ) => self
+            .entry_chunk_exec_order(module_to_chunk, *ai, a, *a_module_id)
+            .cmp(&self.entry_chunk_exec_order(module_to_chunk, *bi, b, *b_module_id)),
           (ChunkKind::EntryPoint { module: a_module_id, .. }, ChunkKind::Common) => {
-            let a_module_exec_order = self.link_output.module_table[*a_module_id].exec_order();
+            let a_module_exec_order =
+              self.entry_chunk_exec_order(module_to_chunk, *ai, a, *a_module_id);
             let b_chunk_first_module_exec_order =
               self.link_output.module_table[b.modules[0]].exec_order();
             if a_module_exec_order == b_chunk_first_module_exec_order {
@@ -221,7 +258,8 @@ impl GenerateStage<'_> {
             }
           }
           (ChunkKind::Common, ChunkKind::EntryPoint { module: b_module_id, .. }) => {
-            let b_module_exec_order = self.link_output.module_table[*b_module_id].exec_order();
+            let b_module_exec_order =
+              self.entry_chunk_exec_order(module_to_chunk, *bi, b, *b_module_id);
             let a_chunk_first_module_exec_order =
               self.link_output.module_table[a.modules[0]].exec_order();
             if a_chunk_first_module_exec_order == b_module_exec_order {
@@ -243,33 +281,71 @@ impl GenerateStage<'_> {
       .for_each(|(i, (_chunk_idx, chunk))| {
         chunk.exec_order = i.try_into().expect("Too many chunks, u32 overflowed.");
       });
-    // The esbuild using `Chunk#bits` to sorted chunks, but the order of `Chunk#bits` is not stable, eg `BitSet(0) 00000001_00000000` > `BitSet(8) 00000000_00000001`. It couldn't ensure the order of dynamic chunks and common chunks.
-    // Consider the compare `Chunk#exec_order` should be faster than `Chunk#bits`, we use `Chunk#exec_order` to sort chunks.
-    // Note Here could be make sure the order of chunks.
-    // - entry chunks are always before other chunks
-    // - static chunks are always before dynamic chunks
-    // - other chunks has stable order at per entry chunk level
-    // i.e.
-    // EntryPoint (is_user_defined: true) < EntryPoint (is_user_defined: false) or Common
-    // [order by chunk index]               [order by exec order]
+  }
 
-    let sorted_chunk_idx_vec = chunk_graph
-      .chunk_table
-      .iter_enumerated()
-      .sorted_unstable_by_key(|(index, chunk)| match &chunk.kind {
-        ChunkKind::EntryPoint { meta, .. } if meta.contains(ChunkMeta::UserDefinedEntry) => {
-          (0, index.raw())
-        }
-        _ => (1, chunk.exec_order),
+  /// The key of an `EntryPoint` chunk in `assign_chunk_exec_orders`: the earlier of its entry
+  /// module and its first non-runtime module. A chunk whose entry module is in another chunk keys
+  /// on its entry module.
+  pub(super) fn entry_chunk_exec_order(
+    &self,
+    module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
+    chunk_idx: ChunkIdx,
+    chunk: &Chunk,
+    entry_module_idx: ModuleIdx,
+  ) -> u32 {
+    let module_table = &self.link_output.module_table;
+    let runtime_idx = self.link_output.runtime.id();
+    let entry_exec_order = module_table[entry_module_idx].exec_order();
+    if module_to_chunk[entry_module_idx] != Some(chunk_idx) {
+      return entry_exec_order;
+    }
+    chunk
+      .modules
+      .iter()
+      .find(|&&module_idx| module_idx != runtime_idx)
+      .map_or(entry_exec_order, |&first_module_idx| {
+        entry_exec_order.min(module_table[first_module_idx].exec_order())
       })
-      .map(|(idx, _)| idx)
-      .collect::<Vec<_>>();
+  }
 
-    chunk_graph.sorted_chunk_idx_vec = sorted_chunk_idx_vec;
-
-    self.find_entry_level_external_module(&mut chunk_graph);
-
-    Ok(chunk_graph)
+  /// Merge symbols that import the same binding from the same external module, now that chunk
+  /// assignment is known. Merging is strictly per chunk: the canonical symbol of a group always
+  /// stays inside the chunk that declares its members, so every chunk keeps rendering its own
+  /// `import ... from 'ext'` statement and cross-chunk references keep flowing through the
+  /// regular cross-chunk import/export machinery (the constraint behind #3405).
+  fn merge_external_import_symbols(
+    &mut self,
+    chunk_graph: &ChunkGraph,
+    used_symbol_refs_builder: &UsedSymbolRefsBuilder,
+  ) {
+    // Merge external import namespaces at chunk level.
+    for symbol_set in self.link_output.external_import_namespace_merger.values() {
+      for (_, mut group) in symbol_set
+        .iter()
+        .filter_map(|item| {
+          let module = self.link_output.module_table[item.owner].as_normal()?;
+          self.link_output.metas[module.idx].is_included.then_some(item)
+        })
+        .into_group_map_by(|item| {
+          chunk_graph.module_to_chunk[item.owner].expect("should have chunk idx")
+        })
+      {
+        if group.len() <= 1 {
+          continue;
+        }
+        group.sort_unstable_by_key(|item| self.link_output.module_table[item.owner].exec_order());
+        let Some(idx) = group.iter().position(|item| used_symbol_refs_builder.contains(item))
+        else {
+          continue;
+        };
+        // In the extreme case, idx would eq to group.len() - 1, which means the first symbol is the only one that is used.
+        // `idx + 1` would eq to len of the group, the iteration is still safe,
+        // https://play.rust-lang.org/?version=stable&mode=debug&edition=2024&gist=38bb53e79b4f7aaa73ef9d6b4cfb3cc2
+        for symbol in &group[idx + 1..] {
+          self.link_output.symbol_db.link(**symbol, *group[idx]);
+        }
+      }
+    }
   }
 
   pub fn ensure_lazy_module_initialization_order(&self, chunk_graph: &mut ChunkGraph) {
@@ -278,6 +354,12 @@ impl GenerateStage<'_> {
       // guaranteed.
       return;
     }
+    // A build that keeps the deferral of `import defer` wraps each module of a deferred closure. A
+    // deferred record evaluates nothing, and a wrapped importer can come early in chunk order but
+    // run late. Thus the init position of a wrapped module is the record that starts it in an eager
+    // walk. See `eager_import_order`.
+    let keeps_deferral = self.options.experimental.is_import_defer_enabled()
+      && self.link_output.metas.iter().any(|meta| meta.wrapped_by_import_defer);
     chunk_graph.chunk_table.iter_mut().for_each(|chunk| {
       // Determine DFS roots based on chunk kind.
       // For entry chunks, the root is the entry module.
@@ -329,7 +411,7 @@ impl GenerateStage<'_> {
         })
         .filter_map(|idx| {
           let module = self.link_output.module_table[idx].as_normal()?;
-          (!self.link_output.metas[module.idx].original_wrap_kind().is_none()).then_some(idx)
+          (!self.link_output.metas[module.idx].wrap_kind().is_none()).then_some(idx)
         })
         .collect::<FxHashSet<_>>();
       let chunk_module_to_exec_order = chunk
@@ -343,11 +425,22 @@ impl GenerateStage<'_> {
       // the value is the how many wrapped modules did the none wrapped module depends on.
       // when getting all depended wrapped modules, just use wrapped_modules[0..none_wrapped_module_to_wrapped_dependency_length[none_wrap_module_idx]].
       let mut none_wrapped_module_to_wrapped_dependency_length = FxHashMap::default();
-      let js_import_order = self.js_import_order(&roots, &chunk_module_to_exec_order);
+      let (js_import_order, start_records) = if keeps_deferral {
+        self.eager_import_order(&roots, &chunk_module_to_exec_order)
+      } else {
+        (self.js_import_order(&roots, &chunk_module_to_exec_order), FxHashMap::default())
+      };
       for idx in js_import_order {
-        match self.link_output.metas[idx].original_wrap_kind() {
+        match self.link_output.metas[idx].wrap_kind() {
           WrapKind::None => {
-            if !wrapped_modules.is_empty() {
+            // An unwrapped JSON module declares only data, so it needs no other module to
+            // initialize first and is never a target (#10999). A wrapped JSON module stays a
+            // dependency: its data exists only after its wrapper runs.
+            // See internal-docs/code-splitting/implementation.md.
+            let is_json = self.link_output.module_table[idx]
+              .as_normal()
+              .is_some_and(|module| matches!(module.module_type, ModuleType::Json));
+            if !wrapped_modules.is_empty() && !is_json {
               none_wrapped_module_to_wrapped_dependency_length.insert(idx, wrapped_modules.len());
             }
           }
@@ -373,6 +466,16 @@ impl GenerateStage<'_> {
 
       // Record each module in `modules_need_to_check` first init position.
       let mut module_init_position = FxIndexMap::default();
+      let is_wrapped = |idx: ModuleIdx| !self.link_output.metas[idx].wrap_kind().is_none();
+      // With the deferral kept, a record is the init position of a wrapped module only when it
+      // starts the module and its importer has no wrapper. A start record in a wrapped importer
+      // runs inside the start of the importer, for example in a cycle, so the module needs no
+      // move of its own.
+      let is_init_position =
+        |importer: ModuleIdx, rec_idx: ImportRecordIdx, importee: ModuleIdx| {
+          !is_wrapped(importee)
+            || (!is_wrapped(importer) && start_records.get(&importee) == Some(&(importer, rec_idx)))
+        };
 
       for idx in &chunk.modules {
         let Some(module) = self.link_output.module_table[*idx].as_normal() else {
@@ -385,6 +488,12 @@ impl GenerateStage<'_> {
             rec.resolved_module.map(|module_idx| (rec_idx, rec, module_idx))
           })
           .for_each(|(rec_idx, rec, module_idx)| {
+            // With the deferral kept, a deferred record evaluates nothing.
+            if keeps_deferral
+              && (rec.is_defer_phase() || !is_init_position(*idx, rec_idx, module_idx))
+            {
+              return;
+            }
             if rec.kind == ImportKind::Import && modules_need_to_check.contains(&module_idx) {
               module_init_position.entry(module_idx).or_insert((*idx, rec_idx));
             }
@@ -402,7 +511,7 @@ impl GenerateStage<'_> {
         FxHashMap::default();
       let mut remove_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>> = FxHashMap::default();
       for (module_idx, (importer_idx, rec_idx)) in module_init_position {
-        match self.link_output.metas[module_idx].original_wrap_kind() {
+        match self.link_output.metas[module_idx].wrap_kind() {
           WrapKind::None => {
             if let Some(deps_length) =
               none_wrapped_module_to_wrapped_dependency_length.get(&module_idx)
@@ -428,6 +537,50 @@ impl GenerateStage<'_> {
       chunk.insert_map = insert_map;
       chunk.remove_map = remove_map;
     });
+  }
+
+  /// The walk of `js_import_order` for a build that keeps the deferral of `import defer`. It also
+  /// skips the deferred records, because such a record evaluates nothing. Returns the modules in
+  /// the order of the walk, and the start record of each module that is not a root: the record
+  /// through which the walk first reaches the module, as the native evaluation does.
+  ///
+  /// The first importer of a module in chunk order is not always its start. It can be a deferred
+  /// module, which comes early in chunk order through the deferred record but runs late. In a
+  /// cycle, it can be another module of the cycle, or a later module that imports a module of the
+  /// cycle other than the module that the evaluation enters first.
+  /// See internal-docs/import-defer/implementation.md ("Cycles").
+  fn eager_import_order(
+    &self,
+    roots: &[ModuleIdx],
+    chunk_modules_map: &FxHashMap<ModuleIdx, u32>,
+  ) -> (Vec<ModuleIdx>, FxHashMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
+    let mut stack: Vec<(ModuleIdx, Option<(ModuleIdx, ImportRecordIdx)>)> =
+      roots.iter().rev().map(|&idx| (idx, None)).collect();
+    let mut visited = FxHashSet::default();
+    let mut order = vec![];
+    let mut start_records = FxHashMap::default();
+    while let Some((module_idx, start_record)) = stack.pop() {
+      if !visited.insert(module_idx) {
+        continue;
+      }
+      let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+        continue;
+      };
+      order.push(module_idx);
+      if let Some(start_record) = start_record {
+        start_records.insert(module_idx, start_record);
+      }
+      for (rec_idx, rec) in module.import_records.iter_enumerated().rev() {
+        if let Some(dependency) = rec.resolved_module
+          && rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && chunk_modules_map.contains_key(&dependency)
+        {
+          stack.push((dependency, Some((module_idx, rec_idx))));
+        }
+      }
+    }
+    (order, start_records)
   }
 
   /// Only considering module eager initialization order, both `require()` and `import()` are lazy
@@ -463,13 +616,18 @@ impl GenerateStage<'_> {
     js_import_order
   }
 
-  pub fn merge_cjs_namespace(&mut self, chunk_graph: &mut ChunkGraph) {
-    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<(ModuleIdx, usize), Vec<SymbolRef>>> =
+  pub fn merge_cjs_namespace(
+    &mut self,
+    chunk_graph: &mut ChunkGraph,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
+    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<ModuleIdx, Vec<SymbolRef>>> =
       index_vec![FxHashMap::default(); chunk_graph.chunk_table.len()];
     for (k, info) in &self.link_output.safely_merge_cjs_ns_map {
       for symbol_ref in info
         .namespace_refs
         .iter()
+        .filter(|ns| !order_state.is_order_cjs_carrier_namespace(**ns))
         .filter_map(|ns| {
           // We must check statement inclusion here (not in linking stage) because
           // `include_statements` runs after the pass that populates
@@ -491,16 +649,10 @@ impl GenerateStage<'_> {
         let owner = symbol_ref.owner;
         let chunk_idx = chunk_graph.module_to_chunk[owner].expect("Module should be in chunk");
 
-        let group_idx = if self.link_output.metas[owner].wrap_kind().is_none() {
-          Some(usize::MAX)
-        } else {
-          chunk_graph.chunk_table[chunk_idx].module_idx_to_group_idx.get(&owner).copied()
-        };
-
-        let Some(group_idx) = group_idx else {
+        if !self.link_output.metas[owner].wrap_kind().is_none() {
           continue;
-        };
-        chunk_list[chunk_idx].entry((*k, group_idx)).or_default().push(*symbol_ref);
+        }
+        chunk_list[chunk_idx].entry(*k).or_default().push(*symbol_ref);
       }
     }
 
@@ -520,6 +672,103 @@ impl GenerateStage<'_> {
     }
   }
 
+  /// Links the deferred CommonJS namespaces (`import defer * as ns from './x.cjs'`) of the
+  /// unwrapped importers in one chunk, for each CommonJS module and interop mode. These importers
+  /// then read one deferred namespace object (`x_deferred`) and one namespace (`import_x`).
+  /// - The deferred records do not join the groups of `merge_cjs_namespace`: an eager import
+  ///   assigns its namespace at the import statement, and a deferred import at the first access.
+  /// - The importer gives the interop mode of `__toESM`, so two modes read two namespaces.
+  /// - A wrapped importer declares its records in its wrapper, where other modules cannot read
+  ///   them. Nothing merges with strict execution order, as in `determine_safely_merge_cjs_ns`:
+  ///   the order wraps of `finalize_chunk_plan` give the importers wrappers that `wrap_kind()`
+  ///   does not show.
+  /// - The first record by execution order keeps each declaration, so a linked record gets its
+  ///   object at the same time or earlier. `import_x` and `x_deferred` link apart, because a
+  ///   record with only static accesses keeps `import_x` and drops its object.
+  /// - The links go to the first symbol whose canonical symbol is a key of
+  ///   `exports_to_other_chunks` (another chunk imports it, or its entry chunk exports it), else
+  ///   to the first symbol. `commit_cross_chunk_links` builds that table before this merge, and a
+  ///   read in `cjs` output looks it up by the canonical symbol after it. Thus the canonical
+  ///   symbol of each key must stay a key. A second key can link to the root: the chunk then
+  ///   exports one object under two names.
+  ///
+  /// See internal-docs/import-defer/implementation.md ("Shared CommonJS namespaces").
+  pub fn merge_deferred_cjs_namespaces(&mut self, chunk_graph: &mut ChunkGraph) {
+    if !self.options.experimental.is_import_defer_enabled()
+      || self.options.is_strict_execution_order_enabled()
+    {
+      return;
+    }
+    // The group key (chunk, CommonJS module, interop mode), then the execution order of the
+    // importer, the importer and the record.
+    let mut records = vec![];
+    for (importer_idx, meta) in self.link_output.metas.iter_enumerated() {
+      if meta.deferred_cjs_namespaces.is_empty() || !meta.wrap_kind().is_none() {
+        continue;
+      }
+      let Some(chunk_idx) = chunk_graph.module_to_chunk[importer_idx] else { continue };
+      let Module::Normal(importer) = &self.link_output.module_table[importer_idx] else {
+        continue;
+      };
+      let node_mode = importer.should_consider_node_esm_spec_for_static_import();
+      for &rec_idx in meta.deferred_cjs_namespaces.keys() {
+        let Some(target) = importer.import_records[rec_idx].resolved_module else { continue };
+        if !matches!(self.link_output.module_table[target], Module::Normal(_)) {
+          continue;
+        }
+        records.push((chunk_idx, target, node_mode, importer.exec_order, importer_idx, rec_idx));
+      }
+    }
+    records.sort_unstable();
+    let chunk_table = &chunk_graph.chunk_table;
+    let merged = &mut chunk_graph.merged_deferred_cjs_namespace_refs;
+    let symbol_db = &mut self.link_output.symbol_db;
+    // Links the symbols of one group, in execution order. The first symbol keeps the declaration.
+    let mut link_group = |chunk_idx: ChunkIdx, symbols: &[SymbolRef]| {
+      let Some((&first, rest)) = symbols.split_first() else { return };
+      let exports = &chunk_table[chunk_idx].exports_to_other_chunks;
+      let root = symbols
+        .iter()
+        .copied()
+        .find(|symbol_ref| exports.contains_key(&symbol_db.canonical_ref_for(*symbol_ref)))
+        .unwrap_or(first);
+      for &symbol_ref in symbols {
+        if symbol_ref != root {
+          symbol_db.link(symbol_ref, root);
+        }
+      }
+      merged.extend(rest);
+    };
+    let (mut namespaces, mut objects) = (vec![], vec![]);
+    for group in records.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
+      namespaces.clear();
+      objects.clear();
+      for &(.., importer_idx, rec_idx) in group {
+        let Module::Normal(importer) = &self.link_output.module_table[importer_idx] else {
+          continue;
+        };
+        let meta = &self.link_output.metas[importer_idx];
+        // The import statement declares `import_x`, and a facade statement declares
+        // `x_deferred`. A statement that tree shaking drops declares nothing, so its symbol does
+        // not take part.
+        let namespace_ref = importer.import_records[rec_idx].namespace_ref;
+        if self.link_output.stmt_infos[importer_idx]
+          .declared_stmts_by_symbol(&namespace_ref)
+          .iter()
+          .all(|stmt| meta.stmt_info_included.has_bit(*stmt))
+        {
+          namespaces.push(namespace_ref);
+        }
+        let object = meta.deferred_cjs_namespaces[&rec_idx];
+        if meta.stmt_info_included.has_bit(object.stmt_info_idx) {
+          objects.push(object.symbol_ref);
+        }
+      }
+      link_group(group[0].0, &namespaces);
+      link_group(group[0].0, &objects);
+    }
+  }
+
   /// Finalizes which module namespace objects should be included in the output bundle.
   ///
   /// This method determines whether each ESM module's namespace object (e.g., `import * as ns from './module'`)
@@ -533,7 +782,11 @@ impl GenerateStage<'_> {
   ///    indirect external module re-exports optimization.
   /// 3. **All other cases**: Remove the namespace object
   ///
-  pub fn finalized_module_namespace_ref_usage(&mut self) {
+  pub fn finalized_module_namespace_ref_usage(
+    &mut self,
+    chunk_graph: &ChunkGraph,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
     let to_eliminate = self
       .link_output
       .module_table
@@ -542,32 +795,10 @@ impl GenerateStage<'_> {
         let m = module.as_normal()?;
         let meta = &self.link_output.metas[module_idx];
 
-        let module_namespace_included_reason = &meta.module_namespace_included_reason;
-        // SimulateFacadeChunk is set by the chunk optimizer when a dynamic entry is merged
-        // into a common chunk. This is an authoritative decision that the namespace must
-        // exist regardless of the module's exports_kind (e.g. empty modules have
-        // ExportsKind::None but still need their namespace declaration when exported
-        // cross-chunk).
-        let is_namespace_referenced = if module_namespace_included_reason
-          .contains(ModuleNamespaceIncludedReason::SimulateFacadeChunk)
-        {
-          true
-        } else if matches!(m.exports_kind, ExportsKind::Esm) {
-          if module_namespace_included_reason.contains(ModuleNamespaceIncludedReason::Unknown) {
-            true
-          } else if module_namespace_included_reason
-            .contains(ModuleNamespaceIncludedReason::ReExportDynamicExports)
-          {
-            // If the module namespace is only used to reexport external module,
-            // then we need to ensure if it is still has dynamic exports after flatten entry level
-            // external module, see `find_entry_level_external_module`
-            meta.has_dynamic_exports
-          } else {
-            false
-          }
-        } else {
-          false
-        };
+        let is_namespace_referenced =
+          module_namespace_is_referenced(m, meta, order_state, |importer_idx| {
+            chunk_graph.module_is_in_live_chunk(importer_idx)
+          });
         Some((module_idx, is_namespace_referenced))
       })
       .collect_vec();
@@ -609,7 +840,11 @@ impl GenerateStage<'_> {
   }
 
   /// Find all entry level external modules, and re propagate `has_dynamic_exports` for affected modules.
-  fn find_entry_level_external_module(&mut self, chunk_graph: &mut ChunkGraph) {
+  pub(super) fn find_entry_level_external_module(&mut self, chunk_graph: &mut ChunkGraph) {
+    for chunk in chunk_graph.chunk_table.iter_mut() {
+      chunk.entry_level_external_module_idx.clear();
+    }
+
     let module_to_entry_level_external_rec_list_maps = chunk_graph
       .chunk_table
       .par_iter_enumerated()
@@ -687,16 +922,21 @@ impl GenerateStage<'_> {
       vec.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
       chunk_graph.chunk_table[chunk_idx].entry_level_external_module_idx = vec;
     }
-    // re propagate `meta.has_dynamic_exports` for affect modules
+    // Re-propagate `meta.has_dynamic_exports` for affected modules: the seeds (modules whose
+    // external star re-exports were just flattened) plus every transitive importer, since any
+    // module whose own star chain passes through a seed derived its flag from the seed's
+    // pre-flattening value. Enqueue importers on first discovery — the seeds themselves are
+    // already members, so testing membership on pop would skip them and never traverse.
     let mut q = invalidated_modules.iter().copied().collect::<VecDeque<_>>();
     while let Some(idx) = q.pop_front() {
-      if !invalidated_modules.insert(idx) {
-        continue;
-      }
       let Module::Normal(module) = &self.link_output.module_table[idx] else {
         continue;
       };
-      q.extend(module.importers_idx.iter());
+      for importer_idx in module.importers_idx.iter().copied() {
+        if invalidated_modules.insert(importer_idx) {
+          q.push_back(importer_idx);
+        }
+      }
     }
 
     if invalidated_modules.is_empty() {
@@ -719,6 +959,20 @@ impl GenerateStage<'_> {
   // - https://github.com/rollup/rollup/blob/99d4bee3277b96b30e871fb471f6c7ed55f94850/src/Bundle.ts?plain=1#L267-L278
   // - https://github.com/rollup/rollup/blob/99d4bee3277b96b30e871fb471f6c7ed55f94850/src/utils/commondir.ts?plain=1#L4-L24
   pub fn get_common_dir_of_all_modules(&self, modules: &[Module]) -> Option<String> {
+    /// A module id usable for the common-dir computation: an absolute
+    /// filesystem path, with rooted-but-volume-less ids (`/favicon.ico` from a
+    /// plugin) anchored to the cwd volume root (a drive or UNC share). Such ids
+    /// are classified `Bare` on Windows even though Node treats them as
+    /// absolute; leaving them out here would make the input base and the
+    /// preserve-modules chunk names disagree about where the module lives.
+    fn common_dir_input<'a>(id: &'a ModuleId, cwd: &Path) -> Option<Cow<'a, str>> {
+      if id.is_path() {
+        return Some(Cow::Borrowed(id.raw_id()));
+      }
+      let glued = node_style_absolute(Path::new(id.raw_id()), cwd)?;
+      Some(Cow::Owned(glued.into_owned().expect_into_string()))
+    }
+
     let mut ret: Option<String> = None;
     let iter = modules.iter().filter_map(|m| match m {
       Module::Normal(item) => {
@@ -728,25 +982,25 @@ impl GenerateStage<'_> {
         if self.options.preserve_modules
           || self.link_output.user_defined_entry_modules.contains(&item.idx)
         {
-          item.id.is_path().then_some(item.id.as_ref())
+          common_dir_input(&item.id, &self.options.cwd)
         } else {
           None
         }
       }
-      Module::External(external_module) => {
-        if self.options.preserve_modules {
-          external_module.id.is_path().then_some(external_module.id.as_ref())
-        } else {
-          None
-        }
-      }
+      // External modules never produce preserved chunks, so they must not
+      // affect preserved chunk names: Rollup's `getIncludedModules` keeps
+      // internal modules only. An absolute external id (e.g. a plugin
+      // resolving `/favicon` with `external: true`) would otherwise drag the
+      // input base up to the filesystem root and nest every real chunk under
+      // the entry's absolute path.
+      Module::External(_) => None,
     });
     let mut modules_count = 0;
     for id in iter {
       if let Some(ref mut ret_id) = ret {
-        *ret_id = commondir::extract_longest_common_path(ret_id.as_str(), id);
+        *ret_id = commondir::extract_longest_common_path(ret_id.as_str(), &id);
       } else {
-        ret = Some(id.to_string());
+        ret = Some(id.into_owned());
       }
       modules_count += 1;
     }
@@ -792,12 +1046,21 @@ impl GenerateStage<'_> {
       let is_user_defined_entry = self.link_output.user_defined_entry_modules.contains(&module.idx);
       let preserve_entry_signature = if is_user_defined_entry {
         match finalized_preserve_entry_signatures {
+          // A CJS default entry returns module.exports; extra exports would overwrite that value.
+          // See internal-docs/code-splitting/implementation.md.
+          _ if matches!(entry_point.kind, EntryPointKind::UserDefined)
+            && matches!(self.options.format, OutputFormat::Cjs)
+            && matches!(self.options.exports, OutputExports::Auto | OutputExports::Default)
+            && matches!(self.link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs) =>
+          {
+            Some(PreserveEntrySignatures::Strict)
+          }
           PreserveEntrySignatures::AllowExtension
           | PreserveEntrySignatures::Strict
           | PreserveEntrySignatures::False => Some(finalized_preserve_entry_signatures),
           PreserveEntrySignatures::ExportsOnly => {
             let meta = &self.link_output.metas[module.idx];
-            if meta.sorted_and_non_ambiguous_resolved_exports.is_empty() {
+            if meta.is_canonical_exports_empty() && !meta.has_dynamic_exports {
               Some(PreserveEntrySignatures::AllowExtension)
             } else {
               Some(PreserveEntrySignatures::Strict)
@@ -823,7 +1086,6 @@ impl GenerateStage<'_> {
             meta.set(ChunkMeta::EmittedChunk, entry_point.kind.is_emitted_user_defined());
             meta
           },
-          bit: count,
           module: module_idx,
         },
         input_base.clone(),
@@ -849,16 +1111,60 @@ impl GenerateStage<'_> {
     }
   }
 
+  /// Plans the manual group chunks and runs the already-loaded fold against them. Returns the plan
+  /// for `apply_manual_code_splitting`.
+  /// See internal-docs/code-splitting/implementation.md#dynamic-already-loaded-analysis.
+  async fn avoid_redundant_chunk_loads(
+    &mut self,
+    index_splitting_info: &mut IndexSplittingInfo,
+    chunk_graph: &mut ChunkGraph,
+    used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
+    dynamic_entry_merge_targets: &mut FxHashSet<ChunkIdx>,
+    tag_registry: &ModuleTagRegistry,
+  ) -> BuildResult<Option<ManualGroupPlan>> {
+    let entries_len: u32 = self
+      .link_output
+      .entries
+      .values()
+      .map(Vec::len)
+      .sum::<usize>()
+      .try_into()
+      .expect("Too many entries, u32 overflowed.");
+    let (group_plan, fold) = Box::pin(self.plan_manual_groups_for_fold(
+      index_splitting_info,
+      chunk_graph,
+      entries_len,
+      used_symbol_refs_builder,
+      tag_registry,
+    ))
+    .await?
+    .unzip();
+    self.optimize_dynamic_entry_bits(
+      index_splitting_info,
+      chunk_graph,
+      entries_len,
+      used_symbol_refs_builder,
+      dynamic_entry_merge_targets,
+      group_plan.as_ref().zip(fold),
+    );
+    Ok(group_plan)
+  }
+
   async fn split_chunks(
     &mut self,
     index_splitting_info: &mut IndexSplittingInfo,
     chunk_graph: &mut ChunkGraph,
     bits_to_chunk: &mut FxHashMap<BitSet, ChunkIdx>,
     input_base: &ArcStr,
-    used_symbol_refs: &mut UsedSymbolRefsBuilder,
+    used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
+    pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
   ) -> BuildResult<()> {
     // Determine which modules belong to which chunk. A module could belong to multiple chunks.
     let tag_registry = ModuleTagRegistry::new();
+    let init_dependencies = self
+      .options
+      .is_strict_execution_order_enabled()
+      .then(|| self.pre_chunk_init_dependencies(used_symbol_refs_builder, pre_chunk_order_state));
     for (entry_index, (&module_idx, entry_point)) in self
       .link_output
       .entries
@@ -875,8 +1181,14 @@ impl GenerateStage<'_> {
         entry_index.try_into().expect("Too many entries, u32 overflowed."),
         index_splitting_info,
         is_user_defined_entry,
+        init_dependencies.as_ref(),
+        pre_chunk_order_state,
       );
     }
+    self.place_unselected_consumer_local_reexport_targets(
+      index_splitting_info,
+      pre_chunk_order_state,
+    );
 
     let mut module_is_assigned: IndexBitSet<ModuleIdx> =
       IndexBitSet::new(self.link_output.module_table.modules.len());
@@ -888,18 +1200,22 @@ impl GenerateStage<'_> {
     let allow_avoid_redundant_chunk_loads =
       self.options.experimental.is_avoid_redundant_chunk_loads_enabled()
         && !has_tla_or_tla_dependency;
-    // See internal-docs/code-splitting/implementation.md#dynamic-already-loaded-analysis.
-    if allow_avoid_redundant_chunk_loads {
-      let entries_len: u32 = self
-        .link_output
-        .entries
-        .values()
-        .map(Vec::len)
-        .sum::<usize>()
-        .try_into()
-        .expect("Too many entries, u32 overflowed.");
-      self.optimize_dynamic_entry_bits(index_splitting_info, chunk_graph, entries_len);
-    }
+    // The pure dynamic entry chunks that a merge gives modules of other entries. See
+    // `find_leaking_dynamic_entry_namespaces`.
+    let mut dynamic_entry_merge_targets = FxHashSet::default();
+    let group_plan = if allow_avoid_redundant_chunk_loads {
+      self
+        .avoid_redundant_chunk_loads(
+          index_splitting_info,
+          chunk_graph,
+          used_symbol_refs_builder,
+          &mut dynamic_entry_merge_targets,
+          &tag_registry,
+        )
+        .await?
+    } else {
+      None
+    };
     self.extract_standalone_runtime_chunk(
       index_splitting_info,
       &mut module_is_assigned,
@@ -907,15 +1223,15 @@ impl GenerateStage<'_> {
       input_base,
     );
 
-    self
-      .apply_manual_code_splitting(
-        index_splitting_info,
-        &mut module_is_assigned,
-        chunk_graph,
-        input_base,
-        &tag_registry,
-      )
-      .await?;
+    Box::pin(self.apply_manual_code_splitting(
+      group_plan,
+      index_splitting_info,
+      &mut module_is_assigned,
+      chunk_graph,
+      input_base,
+      &tag_registry,
+    ))
+    .await?;
 
     // If it is allow to allow that entry chunks have the different exports as the underlying entry module.
     // This is used to generate less chunks when possible.
@@ -987,24 +1303,73 @@ impl GenerateStage<'_> {
 
     if allow_merge_common_chunks {
       temp_chunk_graph.calc_chunk_dependencies(&self.link_output.metas);
+      // Empty entry facades also import the owners of their exported bindings.
+      // See internal-docs/code-splitting/implementation.md#common-module-merging-try_insert_common_module_to_exist_chunk.
+      for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+        if let Some(entry_module_idx) = chunk.entry_module_idx() {
+          let mut targets = vec![];
+          self.entry_export_service_targets(
+            entry_module_idx,
+            used_symbol_refs_builder.view(),
+            true,
+            &mut targets,
+          );
+          temp_chunk_graph.add_entry_export_dependencies(chunk_idx, &targets);
+        }
+      }
       self.try_insert_common_module_to_exist_chunk(
         chunk_graph,
         bits_to_chunk,
         input_base,
         &mut temp_chunk_graph,
+        &mut dynamic_entry_merge_targets,
+        used_symbol_refs_builder.view(),
       );
+    }
 
+    let facade_runtime_consumers = if allow_merge_common_chunks {
       self.optimize_facade_entry_chunks(
         chunk_graph,
         index_splitting_info,
         input_base,
         &mut module_is_assigned,
         &temp_chunk_graph,
-        used_symbol_refs,
+        used_symbol_refs_builder,
+      )
+    } else {
+      None
+    };
+    let namespace_extractions = self.find_leaking_dynamic_entry_namespaces(
+      chunk_graph,
+      &mut dynamic_entry_merge_targets,
+      used_symbol_refs_builder,
+    );
+    if !namespace_extractions.is_empty() {
+      self.apply_dynamic_entry_namespace_extractions(
+        chunk_graph,
+        &namespace_extractions,
+        used_symbol_refs_builder,
+      );
+      // The extraction can include `__exportAll`. Then the runtime module can need its own chunk,
+      // as after the replay in `optimize_facade_entry_chunks`.
+      self.extract_standalone_runtime_chunk(
+        index_splitting_info,
+        &mut module_is_assigned,
+        chunk_graph,
+        input_base,
       );
     }
 
-    self.try_merge_runtime_chunk(chunk_graph, None);
+    // Check the final placement of user modules while the runtime still has its own chunk.
+    self.split_async_fallback_chunks(chunk_graph);
+    for consumers in facade_runtime_consumers.iter().map(Some).chain([None]) {
+      self.try_merge_runtime_chunk(
+        chunk_graph,
+        consumers,
+        RuntimeMergeCascade::Full,
+        used_symbol_refs_builder,
+      );
+    }
 
     Ok(())
   }
@@ -1015,13 +1380,13 @@ impl GenerateStage<'_> {
     module_is_assigned: &mut IndexBitSet<ModuleIdx>,
     chunk_graph: &mut ChunkGraph,
     input_base: &ArcStr,
-  ) -> Option<ChunkIdx> {
+  ) {
     let runtime_module_idx = self.link_output.runtime.id();
     if self.options.code_splitting.is_disabled()
       || !self.link_output.metas[runtime_module_idx].is_included
       || module_is_assigned.has_bit(runtime_module_idx)
     {
-      return None;
+      return;
     }
 
     debug_assert!(
@@ -1054,7 +1419,101 @@ impl GenerateStage<'_> {
       self.link_output.metas[runtime_module_idx].depended_runtime_helper,
     );
     module_is_assigned.set_bit(runtime_module_idx);
-    Some(runtime_chunk_idx)
+  }
+
+  // See internal-docs/code-splitting/implementation.md#reachability-propagation.
+  // Init imports must affect placement before a target can be co-hosted with a lazy entry.
+  fn pre_chunk_init_dependencies(
+    &self,
+    used_symbol_refs_builder: &UsedSymbolRefsBuilder,
+    pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
+  ) -> IndexVec<ModuleIdx, Vec<ModuleIdx>> {
+    let mut dependencies = index_vec![Vec::new(); self.link_output.module_table.modules.len()];
+    for module in self.link_output.module_table.modules.iter().filter_map(Module::as_normal) {
+      let meta = &self.link_output.metas[module.idx];
+      if !meta.is_included {
+        continue;
+      }
+      let ctx = WrappedEsmInitTargetContext {
+        importer: module,
+        importer_meta: meta,
+        modules: &self.link_output.module_table.modules,
+        metas: &self.link_output.metas,
+        stmt_infos: &self.link_output.stmt_infos,
+        symbol_db: &self.link_output.symbol_db,
+        constant_value_map: &self.link_output.global_constant_symbol_map,
+        inline_const_mode: self.options.optimization.inline_const.map(|config| config.mode),
+        order_wrap_state: pre_chunk_order_state,
+        strict_execution_order: true,
+      };
+      let mut init_targets = self.pre_chunk_transitive_esm_init_targets(
+        module,
+        pre_chunk_order_state,
+        used_symbol_refs_builder.view(),
+      );
+      for (stmt_idx, stmt_info) in self.link_output.stmt_infos[module.idx].iter_enumerated() {
+        let stmt_is_included = meta.stmt_info_included.has_bit(stmt_idx);
+        for &rec_idx in &stmt_info.import_records {
+          let record = &module.import_records[rec_idx];
+          let Some(importee_idx) = record.resolved_module else {
+            continue;
+          };
+          if record.kind != ImportKind::Import {
+            continue;
+          }
+          let routes_consumer_local_importee = (pre_chunk_order_state
+            .is_consumer_local_reexport_route(importee_idx)
+            || pre_chunk_order_state.has_consumer_local_reexport_records(importee_idx))
+            && (record_is_init_obligation(
+              ObligationPurpose::Project,
+              pre_chunk_order_state,
+              module,
+              record,
+              rec_idx,
+              stmt_is_included,
+            ) || import_record_has_live_binding_consumer(&ctx, rec_idx, |symbol_ref| {
+              used_symbol_refs_builder.contains(&symbol_ref)
+            }));
+          if !routes_consumer_local_importee
+            && !record_is_init_obligation(
+              ObligationPurpose::Register,
+              pre_chunk_order_state,
+              module,
+              record,
+              rec_idx,
+              stmt_is_included,
+            )
+          {
+            continue;
+          }
+          init_targets.extend(collect_wrapped_esm_init_targets_for_import_record(
+            &ctx,
+            rec_idx,
+            |symbol_ref| used_symbol_refs_builder.contains(&symbol_ref),
+            |_| true,
+            |_| false,
+          ));
+        }
+      }
+      let targets = &mut dependencies[module.idx];
+      for target in init_targets {
+        let target_idx = match target {
+          WrappedEsmInitTarget::Module(target_idx) => target_idx,
+          WrappedEsmInitTarget::CjsCarrier(key) => {
+            pre_chunk_order_state
+              .order_cjs_carrier(key)
+              .expect("pre-chunk order CJS carrier should exist")
+              .importee
+          }
+        };
+        if !meta.load_dependencies.contains(&target_idx) {
+          targets.push(target_idx);
+        }
+      }
+      targets.sort_unstable();
+      targets.dedup();
+    }
+    dependencies
   }
 
   fn determine_reachable_modules_for_entry(
@@ -1063,6 +1522,8 @@ impl GenerateStage<'_> {
     entry_index: u32,
     index_splitting_info: &mut IndexSplittingInfo,
     is_user_defined_entry: bool,
+    init_dependencies: Option<&IndexVec<ModuleIdx, Vec<ModuleIdx>>>,
+    pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
   ) {
     debug_assert!(
       self.link_output.module_table[entry_module_idx].is_normal(),
@@ -1091,10 +1552,148 @@ impl GenerateStage<'_> {
       if is_user_defined_entry {
         index_splitting_info[module_idx].tags_bit_set.set_bit(ModuleTag::INITIAL_BIT);
       }
-      meta.dependencies.iter().copied().for_each(|dep_idx| {
+      let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+        continue;
+      };
+      let ctx = WrappedEsmInitTargetContext {
+        importer: module,
+        importer_meta: meta,
+        modules: &self.link_output.module_table.modules,
+        metas: &self.link_output.metas,
+        stmt_infos: &self.link_output.stmt_infos,
+        symbol_db: &self.link_output.symbol_db,
+        constant_value_map: &self.link_output.global_constant_symbol_map,
+        inline_const_mode: self.options.optimization.inline_const.map(|config| config.mode),
+        order_wrap_state: pre_chunk_order_state,
+        strict_execution_order: self.options.is_strict_execution_order_enabled(),
+      };
+      let is_consumer_local_barrel =
+        pre_chunk_order_state.is_consumer_local_reexport_route(module_idx);
+
+      // A carrierized direct re-export barrel has no shared executable body after order lowering.
+      // Its module-wide `load_dependencies` is the union of every re-export used by any entry, so
+      // traversing it here would couple all routes before the per-record carrier even exists. A
+      // barrel that is itself the entry still exposes its whole namespace and therefore keeps the
+      // ordinary full traversal. Otherwise preserve only consumer-local waypoint chains and
+      // effectful carriers unconditionally. Selected leaves come from the consuming modules'
+      // precomputed initialization dependencies.
+      if is_consumer_local_barrel && module_idx != entry_module_idx {
+        if module_namespace_is_referenced(module, meta, pre_chunk_order_state, |idx| {
+          self.link_output.metas[idx].is_included
+        }) {
+          // Namespace getters still reference nested namespace objects after forwarding
+          // statements disappear. Preserve those owners separately from leaf init demands.
+          for name in meta.sorted_and_non_ambiguous_resolved_exports.keys() {
+            let symbol_ref = self
+              .link_output
+              .symbol_db
+              .canonical_ref_resolving_namespace(meta.resolved_exports[name].symbol_ref);
+            if self.link_output.module_table[symbol_ref.owner]
+              .as_normal()
+              .is_some_and(|owner| owner.namespace_object_ref == symbol_ref)
+            {
+              q.push_back(symbol_ref.owner);
+            }
+          }
+        }
+        for rec in &module.import_records {
+          // A materialized namespace belongs to the consumers of that object. Adding it as an
+          // unconditional waypoint would import all its getter targets into unrelated consumers.
+          if rec.kind == ImportKind::Import
+            && let Some(importee_idx) = rec.resolved_module
+            && pre_chunk_order_state.is_consumer_local_reexport_route(importee_idx)
+            && !self.link_output.metas[importee_idx]
+              .module_namespace_included_reason
+              .contains(ModuleNamespaceIncludedReason::Unknown)
+          {
+            q.push_back(importee_idx);
+          }
+        }
+        for target in
+          collect_eager_order_cjs_carriers_for_consumer_local_route(&ctx, module_idx, |_| true)
+        {
+          let WrappedEsmInitTarget::CjsCarrier(key) = target else {
+            unreachable!("eager consumer-local target should be an order CJS carrier");
+          };
+          let carrier = pre_chunk_order_state
+            .order_cjs_carrier(key)
+            .expect("pre-chunk order CJS carrier should exist");
+          q.push_back(carrier.importee);
+        }
+        continue;
+      }
+      meta.load_dependencies.iter().copied().for_each(|dep_idx| {
         q.push_back(dep_idx);
       });
+      if let Some(dependencies) = init_dependencies {
+        q.extend(dependencies[module_idx].iter().copied());
+      }
     }
+  }
+
+  // See internal-docs/code-splitting/implementation.md#reachability-propagation.
+  fn place_unselected_consumer_local_reexport_targets(
+    &self,
+    index_splitting_info: &mut IndexSplittingInfo,
+    pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
+    if !pre_chunk_order_state.has_consumer_local_reexport_routes() {
+      return;
+    }
+    for module in self.link_output.module_table.modules.iter().filter_map(Module::as_normal) {
+      if !self.link_output.metas[module.idx].is_included
+        || !index_splitting_info[module.idx].bits.is_empty()
+      {
+        continue;
+      }
+      let mut bits = index_splitting_info[module.idx].bits.clone();
+      let mut is_initial = false;
+      for &importer_idx in &module.importers_idx {
+        if pre_chunk_order_state.is_consumer_local_reexport_route(importer_idx) {
+          let importer = &index_splitting_info[importer_idx];
+          bits.union(&importer.bits);
+          is_initial |= importer.tags_bit_set.has_bit(ModuleTag::INITIAL_BIT);
+        }
+      }
+      let info = &mut index_splitting_info[module.idx];
+      info.share_count = bits.bit_count();
+      info.bits = bits;
+      if is_initial {
+        info.tags_bit_set.set_bit(ModuleTag::INITIAL_BIT);
+      }
+    }
+  }
+}
+
+pub(super) fn module_namespace_is_referenced(
+  module: &NormalModule,
+  meta: &LinkingMetadata,
+  order_state: &super::order_wrap_state::OrderWrapState,
+  importer_is_live: impl Fn(ModuleIdx) -> bool,
+) -> bool {
+  let reason = meta.module_namespace_included_reason;
+  // A merged dynamic entry needs a namespace even when it has no exports.
+  if order_state.requires_namespace(module.namespace_object_ref, importer_is_live)
+    || reason.contains(ModuleNamespaceIncludedReason::SimulateFacadeChunk)
+  {
+    true
+  } else if meta
+    .deferred_namespace_stmt_info
+    .is_some_and(|stmt_info_idx| meta.stmt_info_included.has_bit(stmt_info_idx))
+  {
+    // The kept deferred namespace object (`x_deferred`) reads the namespace, also when the module
+    // has no exports. The finalizer declares it with the namespace.
+    true
+  } else if matches!(module.exports_kind, ExportsKind::Esm)
+    // A module of a deferred closure is wrapped as ESM also with no exports, and `import()` of it
+    // can read its namespace from its chunk (`ChunkGraph::lazy_dynamic_defer_host`).
+    || (meta.wrapped_by_import_defer && matches!(module.exports_kind, ExportsKind::None))
+  {
+    reason.contains(ModuleNamespaceIncludedReason::Unknown)
+      || (reason.contains(ModuleNamespaceIncludedReason::ReExportDynamicExports)
+        && meta.has_dynamic_exports)
+  } else {
+    false
   }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_watcher"
-version = "1.1.4"
+version = "1.4.0"
 edition.workspace = true
 homepage.workspace = true
 license.workspace = true
@@ -17,18 +17,26 @@ workspace = true
 [dependencies]
 anyhow = { workspace = true }
 arcstr = { workspace = true }
+async-lock = { workspace = true }
+event-listener = { workspace = true }
 futures = { workspace = true }
 oxc_index = { workspace = true }
 rolldown = { workspace = true, features = ["experimental"] }
 rolldown_common = { workspace = true }
 rolldown_error = { workspace = true }
 rolldown_fs_watcher = { workspace = true }
-rolldown-notify = { workspace = true }
 rolldown_utils = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
+sugar_path = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 rolldown_workspace = { workspace = true }
-sugar_path = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "sync", "rt-multi-thread", "signal"] }
+# examples/watch.rs only; library code must not depend on tokio.
+tokio = { workspace = true, features = [
+  "rt",
+  "macros",
+  "sync",
+  "rt-multi-thread",
+  "signal",
+  "time",
+] }

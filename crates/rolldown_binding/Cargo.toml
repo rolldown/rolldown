@@ -18,7 +18,6 @@ doctest = false
 [dependencies]
 anyhow = { workspace = true }
 arcstr = { workspace = true }
-async-channel = { workspace = true }
 dashmap = { workspace = true }
 derive_more = { workspace = true }
 futures = { workspace = true }
@@ -35,14 +34,17 @@ oxc_resolver = { workspace = true }
 oxc_resolver_napi = { workspace = true }
 oxc_sourcemap = { workspace = true }
 oxc_transform_napi = { workspace = true }
+rayon = { workspace = true }
 rolldown = { workspace = true, features = ["experimental"] }
 rolldown_common = { workspace = true }
 rolldown_dev = { workspace = true }
 rolldown_devtools = { workspace = true }
 rolldown_error = { workspace = true, features = ["napi"] }
+rolldown-notify-napi = { workspace = true }
 rolldown_plugin = { workspace = true }
 rolldown_plugin_bundle_analyzer = { workspace = true }
 rolldown_plugin_esm_external_require = { workspace = true }
+rolldown_plugin_inject = { workspace = true }
 rolldown_plugin_isolated_declaration = { workspace = true }
 rolldown_plugin_oxc_runtime = { workspace = true }
 rolldown_plugin_replace = { workspace = true }
@@ -61,8 +63,8 @@ rolldown_plugin_vite_resolve = { workspace = true }
 rolldown_plugin_vite_transform = { workspace = true }
 rolldown_plugin_vite_web_worker_post = { workspace = true }
 regex = { workspace = true }
-regress = { workspace = true }
 rolldown_sourcemap = { workspace = true }
+rolldown_std_utils = { workspace = true }
 rolldown_tracing = { workspace = true }
 rolldown_utils = { workspace = true }
 rolldown_watcher = { workspace = true }
@@ -75,23 +77,37 @@ tracing = { workspace = true }
 url = { workspace = true }
 
 [target.'cfg(all(not(target_os = "linux"), not(target_os = "freebsd"), not(target_family = "wasm")))'.dependencies]
-mimalloc-safe = { workspace = true, features = ["skip_collect_on_exit", "v3"] }
+mimalloc-safe = { workspace = true, optional = true, features = ["skip_collect_on_exit", "v3"] }
+rolldown_tracking_allocator = { workspace = true, optional = true }
 
 [target.'cfg(all(any(target_os = "linux", target_os = "freebsd"), not(target_arch = "aarch64"), not(target_env = "ohos")))'.dependencies]
-mimalloc-safe = { workspace = true, features = ["skip_collect_on_exit", "local_dynamic_tls", "v3"] }
+mimalloc-safe = { workspace = true, optional = true, features = [
+  "skip_collect_on_exit",
+  "local_dynamic_tls",
+  "v3",
+] }
+rolldown_tracking_allocator = { workspace = true, optional = true }
 
-[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
-mimalloc-safe = { workspace = true, features = [
+[target.'cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "android", target_os = "freebsd"), not(target_env = "ohos")))'.dependencies]
+mimalloc-safe = { workspace = true, optional = true, features = [
   "skip_collect_on_exit",
   "no_opt_arch",
   "local_dynamic_tls",
   "v3",
 ] }
+rolldown_tracking_allocator = { workspace = true, optional = true }
 
 [build-dependencies]
 napi-build = { workspace = true }
 
 [features]
+default = ["mimalloc"]
 chrome-tracing = ["rolldown_tracing/chrome-tracing"]
+# Keeps mimalloc compiled but not installed. Use `--no-default-features` to skip compiling it.
 default_global_allocator = []
 disable_panic_hook = []
+# Use mimalloc as the global allocator. Building it needs cmake.
+mimalloc = ["dep:mimalloc-safe"]
+# Wrap mimalloc with allocation counters exposed via `getNativeMemoryStats()`.
+# Costs a few atomic ops per allocation, so it is off by default.
+tracking_allocator = ["mimalloc", "dep:rolldown_tracking_allocator"]

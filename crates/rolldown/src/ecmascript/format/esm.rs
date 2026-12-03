@@ -1,29 +1,42 @@
-use arcstr::ArcStr;
 use itertools::Itertools;
 use rolldown_common::{
-  AddonRenderContext, ExportsKind, ExternalModule, ImportRecordIdx, ImportRecordMeta, ModuleIdx,
-  ModuleTable, Specifier, SymbolRef,
+  AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, ExportsKind,
+  ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
+  Specifier, StaticImport, SymbolRef, WrapKind,
 };
 use rolldown_sourcemap::SourceJoiner;
-use rolldown_utils::{concat_string, ecmascript::to_module_import_export_name};
+use rolldown_utils::{
+  concat_string,
+  ecmascript::{escape_non_ascii, to_ecma_string_literal, to_module_import_export_name_with_ascii},
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::{
+  share_factory::render_inline_records,
+  utils::{
+    external_import_kind, is_use_strict_directive, render_chunk_directives,
+    render_hoisted_keep_names, render_module_keep_names,
+  },
+};
 use crate::{
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
   types::generator::GenerateContext,
-  utils::chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
+  utils::{
+    chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
+    render_ecma_module::module_debug_comment,
+  },
 };
-use json_escape_simd::escape;
 
-use super::utils::{is_use_strict_directive, render_chunk_directives};
-
+/// `carried_sources`: the inline common chunk records this file carries, finalized and printed
+/// for it; empty unless this file carries a record.
 #[expect(clippy::needless_pass_by_value)]
 pub fn render_esm<'code>(
-  ctx: &GenerateContext<'_>,
+  ctx: &GenerateContext<'code>,
   addon_render_context: AddonRenderContext<'code>,
-  module_sources: &'code RenderedModuleSources,
+  module_sources: &mut RenderedModuleSources,
+  carried_sources: &mut [(ChunkIdx, RenderedModuleSources)],
 ) -> SourceJoiner<'code> {
-  let mut source_joiner = SourceJoiner::default();
+  let mut source_joiner = SourceJoiner::with_capacity(module_sources.len().saturating_mul(2) + 16);
   let AddonRenderContext { hashbang, banner, intro, outro, footer, directives } =
     addon_render_context;
 
@@ -51,6 +64,25 @@ pub fn render_esm<'code>(
   if let Some(imports) = render_esm_chunk_imports(ctx) {
     source_joiner.append_source(imports);
   }
+  if !ctx.chunk_graph.async_consumer_layers.contains_key(&ctx.chunk_idx)
+    && module_sources.first().is_none_or(|m| m.module_idx != ctx.link_output.runtime.id())
+  {
+    render_hoisted_keep_names(ctx, &mut source_joiner);
+  }
+
+  if let Some((_, factory)) = ctx.chunk.node_require_import() {
+    let name = ctx.link_output.symbol_db.canonical_name_for_or_original(
+      ctx.link_output.runtime.resolve_symbol("__require"),
+      &ctx.chunk.canonical_names,
+    );
+    // The function is hoisted so a wrapper in a cycle can use it before this file's body runs.
+    source_joiner.append_source(format!(
+      "function {name}() {{\n\tconst require = {factory}(import.meta.url);\n\t{name} = () => require;\n\treturn require;\n}}\n"
+    ));
+  }
+
+  // Register inline common chunk records and initialize their bridges before this file's module bodies run.
+  render_inline_records(ctx, &mut source_joiner, carried_sources);
 
   if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
     if matches!(entry_module.exports_kind, ExportsKind::Esm) {
@@ -58,37 +90,13 @@ pub fn render_esm<'code>(
         let importee = &ctx.link_output.module_table[importee_idx];
         if let Some(m) = importee.as_external() {
           let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // Preserve the `with { ... }` import attribute from the originating
-          // `export * from "..." with { ... }` record (issue #9160) instead of dropping it.
-          // Find the entry-level export-star record (in a chunk module) that resolved to this
-          // external and reuse its attribute. Notes:
-          // - If no such record carries an attribute, `with_clause` is `None` and we emit the
-          //   plain `export * from` exactly as before (safe degradation, no regression). This is
-          //   also what happens if the owning module lives in a different chunk.
-          // - If several records re-export the same external with *different* attributes (a
-          //   pathological, conflicting input), the first by chunk exec-order wins — consistent
-          //   with the existing import-side behavior (see the TODO in `render_esm_chunk_imports`).
-          let with_clause = ctx
-            .chunk
-            .modules
-            .iter()
-            .filter_map(|module_idx| ctx.link_output.module_table[*module_idx].as_normal())
-            .find_map(|module| {
-              module.import_records.iter_enumerated().find_map(|(rec_idx, rec)| {
-                (rec.resolved_module == Some(importee_idx)
-                  && rec.meta.contains(ImportRecordMeta::IsExportStar)
-                  && rec.meta.contains(ImportRecordMeta::EntryLevelExternal))
-                .then(|| module.import_attribute_map.get(&rec_idx))
-                .flatten()
-              })
-            });
-          // An absent attribute is just an empty suffix, so both cases collapse to a
-          // single `append_source` (same shape `create_import_declaration` uses below).
+          // The attributes are part of the external module in both modes, so every import and
+          // re-export of it carries them.
+          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
           source_joiner.append_source(concat_string!(
-            "export * from \"",
-            ext_name,
-            "\"",
-            with_clause.map(|attr| concat_string!(" ", attr.to_string())).unwrap_or_default(),
+            "export * from ",
+            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
+            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
             "\n"
           ));
         }
@@ -100,6 +108,10 @@ pub fn render_esm<'code>(
   render_chunk_content(ctx, module_sources, &mut source_joiner);
 
   if let Some(source) = render_wrapped_entry_chunk(ctx, None) {
+    source_joiner.append_source(source);
+  }
+
+  if let Some(source) = render_lazy_host_init_call(ctx) {
     source_joiner.append_source(source);
   }
 
@@ -118,132 +130,376 @@ pub fn render_esm<'code>(
   source_joiner
 }
 
-fn render_chunk_content<'code>(
+fn render_chunk_content(
   ctx: &GenerateContext<'_>,
-  module_sources: &'code [RenderedModuleSource],
-  source_joiner: &mut SourceJoiner<'code>,
+  module_sources: &mut [RenderedModuleSource],
+  source_joiner: &mut SourceJoiner<'_>,
 ) {
-  // If there is no concatenate_wrapping_modules, just concate all modules by exec order.
-  if ctx.chunk.module_groups.is_empty() {
-    module_sources.iter().for_each(
-      |RenderedModuleSource { sources: module_render_output, .. }| {
-        if let Some(emitted_sources) = module_render_output {
-          for source in emitted_sources.as_ref() {
-            source_joiner.append_source(source);
-          }
-        }
-      },
-    );
+  if let Some(layers) = ctx.chunk_graph.async_consumer_layers.get(&ctx.chunk_idx) {
+    render_async_consumers(ctx, layers, module_sources, source_joiner);
     return;
   }
-  let module_idx_to_source_idx = module_sources.iter().enumerate().fold(
-    FxHashMap::default(),
-    |mut acc, (idx, module_source)| {
-      acc.insert(module_source.module_idx, idx);
-      acc
-    },
-  );
-  let profiler_names = ctx.options.profiler_names;
-  let is_pife_for_module_wrappers_enabled =
-    ctx.options.optimization.is_pife_for_module_wrappers_enabled();
-  for group in &ctx.chunk.module_groups {
-    // If the group is not belong to any concatenated module, we just render it as a single module.
-    if group.modules.len() == 1 {
-      let source =
-        module_sources.get(module_idx_to_source_idx[&group.entry]).expect("should have source");
-      if let Some(emitted_sources) = source.sources.as_ref() {
-        for source in emitted_sources.as_ref() {
-          source_joiner.append_source(source);
-        }
-      }
-      continue;
+  // Dev chunks register graph rows for HMR after the runtime is available and before the user modules run.
+  let mut dev_graph_prelude = if ctx.options.is_dev_mode_enabled() {
+    crate::hmr::module_graph_delta::render_register_graph_source(
+      &ctx.link_output.module_table,
+      ctx.chunk.modules.iter().copied(),
+      &ctx.link_output.user_defined_entry_modules,
+      None,
+    )
+  } else {
+    None
+  };
+  // The per-module runtime checks below are reached through `take_if`, so they run only
+  // while a prelude is still pending — never in production, and at most until the runtime
+  // module is found in dev.
+  let is_runtime_module =
+    |idx: ModuleIdx| ctx.link_output.module_table[idx].id().as_str() == RUNTIME_MODULE_KEY;
+  let chunk_carries_runtime =
+    dev_graph_prelude.is_some() && ctx.chunk.modules.iter().copied().any(is_runtime_module);
+  if !chunk_carries_runtime {
+    if let Some(prelude) = dev_graph_prelude.take() {
+      source_joiner.append_source(prelude);
     }
-    // Concatenate hoisted functions and comma-join hoisted vars across the group's modules by
-    // appending each element directly into the accumulators, instead of allocating a temporary
-    // joined `String` per module just to append it.
-    let mut hoisted_fns = String::new();
-    let mut hoisted_vars = String::new();
-    for idx in &group.modules {
-      let Some(render_concatenated_module) =
-        ctx.chunk.module_idx_to_render_concatenated_module.get(idx)
-      else {
-        continue;
-      };
-      for hoisted_fn in &render_concatenated_module.hoisted_functions_or_module_ns_decl {
-        hoisted_fns.push_str(hoisted_fn);
+  }
+
+  // If there is no concatenate_wrapping_modules, just concate all modules by exec order.
+  if ctx.chunk.module_groups.is_empty() {
+    module_sources.iter_mut().for_each(|module_source| {
+      let module_idx = module_source.module_idx;
+      module_source.append_all_to(source_joiner);
+      if let Some(prelude) = dev_graph_prelude.take_if(|_| is_runtime_module(module_idx)) {
+        source_joiner.append_source(prelude);
       }
-      for hoisted_var in &render_concatenated_module.hoisted_vars {
-        if !hoisted_vars.is_empty() {
-          hoisted_vars.push_str(", ");
-        }
-        hoisted_vars.push_str(hoisted_var);
-      }
-    }
-
-    let entry_module_stable_id = ctx.link_output.module_table[group.entry].stable_id();
-    // render var init_entry = __esm("", () => {
-    let rendered_esm_runtime_expr = ctx.chunk.module_idx_to_render_concatenated_module
-      [&group.entry]
-      .rendered_esm_runtime_expr
-      .as_ref()
-      .unwrap()
-      .trim_end_matches([';', '\n']);
-    let wrap_name = ctx.chunk.module_idx_to_render_concatenated_module[&group.entry]
-      .wrap_ref_name
-      .as_ref()
-      .unwrap();
-
-    // The concatenated closure holds the bodies of every module in the group. If the group's
-    // entry is TLA-tainted (has top-level `await`, or awaits a TLA importee's `init` call), those
-    // `await`s land inside this closure, so it must be `async`. This mirrors the flag threaded
-    // into `make_esm_wrapper_stmt` for the non-concatenated wrapper.
-    let is_async = ctx.link_output.metas[group.entry].is_tla_or_contains_tla_dependency;
-
-    source_joiner.append_source(hoisted_fns);
-    if !hoisted_vars.is_empty() {
-      source_joiner.append_source(concat_string!("var ", hoisted_vars, ";"));
-    }
-
-    source_joiner.append_source(concat_string!(
-      "var ",
-      wrap_name,
-      " = ",
-      rendered_esm_runtime_expr,
-      "(",
-      if profiler_names {
-        concat_string!("{\"", entry_module_stable_id, "\": ")
-      } else {
-        String::new()
-      },
-      if is_pife_for_module_wrappers_enabled { "(" } else { "" },
-      if is_async { "async () => {" } else { "() => {" }
-    ));
-    // we render each module in the group by exec order.
-    group.modules.iter().for_each(|module_idx| {
-      if let Some(rendered) =
-        module_sources.get(module_idx_to_source_idx[module_idx]).and_then(|m| m.sources.as_ref())
-      {
-        for source in rendered.iter() {
-          source_joiner.append_source(source);
-        }
+      if module_idx == ctx.link_output.runtime.id() {
+        render_hoisted_keep_names(ctx, source_joiner);
       }
     });
-    let mut postfix = "}".to_string();
-    if is_pife_for_module_wrappers_enabled {
-      postfix += ")";
-    }
-    if profiler_names {
-      postfix += "}";
-    }
-    postfix += ");\n";
-    source_joiner.append_source(postfix);
+    return;
   }
+  // `group_deferred_modules` makes no groups in dev mode, so no prelude is pending here.
+  debug_assert!(dev_graph_prelude.is_none());
+  render_deferred_groups(ctx, module_sources, source_joiner);
+}
+
+/// ESM resumes the synchronous ancestors of a fulfilled async module in one job, in
+/// evaluation order. A thrown value rejects that consumer's ancestors; its ready siblings
+/// still run. See internal-docs/import-defer/implementation.md.
+fn render_async_consumers(
+  ctx: &GenerateContext<'_>,
+  widths: &[usize],
+  module_sources: &mut [RenderedModuleSource],
+  out: &mut SourceJoiner<'_>,
+) {
+  // If the runtime merged into this entry after planning, it is first in execution order.
+  let mut consumers = module_sources;
+  if consumers.first().is_some_and(|first| first.module_idx == ctx.link_output.runtime.id()) {
+    let (first, rest) = consumers.split_first_mut().expect("checked non-empty");
+    let first_idx = first.module_idx;
+    first.append_all_to(out);
+    render_module_keep_names(ctx, out, [first_idx]);
+    consumers = rest;
+  }
+  if !ctx.hoisted_keep_names.is_empty() {
+    // Only single-consumer layers declare their functions in the file scope. Siblings
+    // declare theirs inside the callbacks below.
+    let mut offset = 0;
+    let file_scope: Vec<ModuleIdx> = widths
+      .iter()
+      .filter_map(|&width| {
+        let first = offset;
+        offset += width;
+        (width == 1).then(|| consumers[first].module_idx)
+      })
+      .collect();
+    render_module_keep_names(ctx, out, file_scope);
+  }
+  for &width in widths {
+    let (layer, rest) = consumers.split_at_mut(width);
+    consumers = rest;
+    if let [module] = layer {
+      module.append_all_to(out);
+      continue;
+    }
+    out.append_source(
+      ";((inits) => {
+	let failure;
+	for (let i = 0; i < inits.length; i++) {
+		try { inits[i](); } catch (error) { if (!failure) failure = [error]; }
+	}
+	if (failure) throw failure[0];
+})([",
+    );
+    for module in layer {
+      out.append_source("() => {");
+      render_module_keep_names(ctx, out, [module.module_idx]);
+      module.append_all_to(out);
+      out.append_source("},");
+    }
+    out.append_source("]);");
+  }
+  debug_assert!(consumers.is_empty());
+}
+
+/// Renders a chunk with deferred groups (`group_deferred_modules`):
+/// - A member adds, at its own place, only its declarations.
+/// - A root adds its declarations and the start of its wrapper, then the CommonJS wrappers of
+///   the group, the bodies of the members in the order of evaluation, its own body, and the end
+///   of its wrapper.
+///
+/// See internal-docs/import-defer/implementation.md ("Deferred groups").
+fn render_deferred_groups(
+  ctx: &GenerateContext<'_>,
+  module_sources: &mut [RenderedModuleSource],
+  source_joiner: &mut SourceJoiner<'_>,
+) {
+  let idx_by_module = module_sources
+    .iter()
+    .enumerate()
+    .map(|(idx, source)| (source.module_idx, idx))
+    .collect::<FxHashMap<_, _>>();
+  // The CommonJS modules of a group keep their `require_*` wrapper, and the whole wrapper
+  // declaration goes in the wrapper of the root (`commonjs_modules_of_groups`).
+  let mut commonjs_by_root: FxHashMap<ModuleIdx, Vec<ModuleIdx>> = FxHashMap::default();
+  for group in &ctx.chunk.module_groups {
+    let commonjs = group
+      .modules
+      .iter()
+      .copied()
+      .filter(|&idx| matches!(ctx.link_output.metas[idx].wrap_kind(), WrapKind::Cjs))
+      .collect_vec();
+    if !commonjs.is_empty() {
+      commonjs_by_root.insert(group.entry, commonjs);
+    }
+  }
+  let moved_commonjs = commonjs_by_root.values().flatten().copied().collect::<FxHashSet<_>>();
+  for source_idx in 0..module_sources.len() {
+    let module_idx = module_sources[source_idx].module_idx;
+    if moved_commonjs.contains(&module_idx) {
+      continue;
+    }
+    let had_declarations = module_sources[source_idx].append_declarations_to(source_joiner);
+    if module_idx == ctx.link_output.runtime.id() {
+      render_hoisted_keep_names(ctx, source_joiner);
+    }
+    if !matches!(
+      ctx.link_output.metas[module_idx].concatenated_wrapped_module_kind,
+      ConcatenateWrappedModuleKind::Root
+    ) {
+      continue;
+    }
+    let Some((wrapper_start, wrapper_end)) = ctx
+      .chunk
+      .module_idx_to_render_concatenated_module
+      .get(&module_idx)
+      .and_then(|parts| parts.root_wrapper.as_ref())
+    else {
+      debug_assert!(false, "the finalizer gives each root the text of its wrapper");
+      continue;
+    };
+    // The debug comment of a module comes with its first source. A root with no declarations
+    // starts at its wrapper.
+    if !had_declarations && let Some(comment) = group_debug_comment(ctx, module_idx) {
+      source_joiner.append_source(comment);
+    }
+    source_joiner.append_source(wrapper_start.clone());
+    // The wrapper declarations come first: the member bodies and the pre-calls can call them.
+    let mut after_members = false;
+    for commonjs in commonjs_by_root.get(&module_idx).into_iter().flatten() {
+      if let Some(&cjs_idx) = idx_by_module.get(commonjs) {
+        let cjs_source = &mut module_sources[cjs_idx];
+        let has_any = !cjs_source.declarations.is_empty() || !cjs_source.body.is_empty();
+        cjs_source.append_all_to(source_joiner);
+        after_members |= has_any;
+      }
+    }
+    let (members_appended, root_steps) =
+      append_group_member_bodies(ctx, module_idx, &idx_by_module, module_sources, source_joiner);
+    after_members |= members_appended;
+    let has_body = module_sources[source_idx].has_body();
+    if after_members
+      && (!root_steps.is_empty() || has_body)
+      && let Some(comment) = group_debug_comment(ctx, module_idx)
+    {
+      source_joiner.append_source(comment);
+    }
+    if !root_steps.is_empty() {
+      source_joiner.append_source(root_steps.join("\n"));
+    }
+    module_sources[source_idx].append_body_to(source_joiner);
+    source_joiner.append_source(wrapper_end.clone());
+  }
+}
+
+/// The debug comment of the part of a module that is in the wrapper of a root.
+fn group_debug_comment(ctx: &GenerateContext<'_>, module_idx: ModuleIdx) -> Option<String> {
+  ctx.link_output.module_table[module_idx]
+    .as_normal()
+    .and_then(|module| module_debug_comment(module, ctx.options))
+}
+
+/// Adds the body of each member that the group of `root` evaluates, depth first in the order of
+/// the steps (`ConcatenatedGroupEvent`), as the spec `InnerModuleEvaluation` does: a member body
+/// comes after the bodies of the members that it imports. Before a member body, it adds the
+/// pending steps of the importer, in their order:
+/// - the calls of the functions outside the group that the importer calls before that member
+///   (the pre-calls), so that those modules still evaluate first. The importer calls them again
+///   in its body, and the second call does nothing. A pre-call that an earlier pre-call of the
+///   same group already made is not added again.
+/// - the statements that the finalizer moved out of the body of the importer (`Init`), so that
+///   the member body can read their bindings.
+///
+/// A moved statement with no member body after it comes before the body of its module, after
+/// the pending pre-calls before it. Returns true if it added a source, and the steps that come
+/// before the body of the root.
+fn append_group_member_bodies<'ctx>(
+  ctx: &'ctx GenerateContext<'_>,
+  root: ModuleIdx,
+  idx_by_module: &FxHashMap<ModuleIdx, usize>,
+  module_sources: &mut [RenderedModuleSource],
+  source_joiner: &mut SourceJoiner<'_>,
+) -> (bool, Vec<&'ctx str>) {
+  let mut appended = false;
+  let events_of = |module_idx: ModuleIdx| {
+    ctx
+      .chunk
+      .module_idx_to_render_concatenated_module
+      .get(&module_idx)
+      .map_or(&[][..], |parts| parts.group_events.as_slice())
+  };
+  let mut visited = FxHashSet::from_iter([root]);
+  let mut pre_called: FxHashSet<&str> = FxHashSet::default();
+  let mut root_steps = vec![];
+  // (module, index of the next step, the pending steps)
+  let mut stack: Vec<(ModuleIdx, usize, Vec<&ConcatenatedGroupEvent>)> = vec![(root, 0, vec![])];
+  while let Some(top) = stack.last_mut() {
+    let events = events_of(top.0);
+    let Some(event) = events.get(top.1) else {
+      let (module_idx, _, pending) = stack.pop().expect("the stack is not empty");
+      let steps = group_steps_to_write(&pending, &mut pre_called, true);
+      if module_idx == root {
+        root_steps = steps;
+        continue;
+      }
+      let has_body = idx_by_module
+        .get(&module_idx)
+        .is_some_and(|&member_idx| module_sources[member_idx].has_body());
+      if has_body || !steps.is_empty() {
+        if let Some(comment) = group_debug_comment(ctx, module_idx) {
+          source_joiner.append_source(comment);
+        }
+        appended = true;
+      }
+      if !steps.is_empty() {
+        source_joiner.append_source(steps.join("\n"));
+      }
+      if let Some(&member_idx) = idx_by_module.get(&module_idx) {
+        module_sources[member_idx].append_body_to(source_joiner);
+      }
+      continue;
+    };
+    top.1 += 1;
+    match event {
+      ConcatenatedGroupEvent::Call(_) | ConcatenatedGroupEvent::Init(_) => top.2.push(event),
+      ConcatenatedGroupEvent::Member(member) => {
+        if !visited.insert(*member) {
+          continue;
+        }
+        let steps = group_steps_to_write(&top.2, &mut pre_called, false);
+        top.2.clear();
+        if !steps.is_empty() {
+          source_joiner.append_source(steps.join("\n"));
+          appended = true;
+        }
+        stack.push((*member, 0, vec![]));
+      }
+    }
+  }
+  (appended, root_steps)
+}
+
+/// The texts of the pending steps of a module to write now, in their order. A pre-call that the
+/// group already made is not written again. Each moved statement is written, because each one
+/// is pending only one time. With `until_last_init`, the steps end at the last moved statement:
+/// the body of the module makes the calls after it.
+fn group_steps_to_write<'ctx>(
+  pending: &[&'ctx ConcatenatedGroupEvent],
+  pre_called: &mut FxHashSet<&'ctx str>,
+  until_last_init: bool,
+) -> Vec<&'ctx str> {
+  let end = if until_last_init {
+    pending
+      .iter()
+      .rposition(|event| matches!(event, ConcatenatedGroupEvent::Init(_)))
+      .map_or(0, |idx| idx + 1)
+  } else {
+    pending.len()
+  };
+  pending[..end]
+    .iter()
+    .filter_map(|event| match event {
+      ConcatenatedGroupEvent::Call(call) => pre_called.insert(call).then_some(call.as_str()),
+      ConcatenatedGroupEvent::Init(init) => Some(init.as_str()),
+      ConcatenatedGroupEvent::Member(_) => None,
+    })
+    .collect()
 }
 
 fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
   let mut s = String::new();
-  ctx.chunk.imports_from_other_chunks.iter().for_each(|(exporter_id, items)| {
-    let importee_chunk = &ctx.chunk_graph.chunk_table[*exporter_id];
+  let ascii_only = ctx.options.charset.is_ascii();
+  let require_import = ctx.chunk.node_require_import();
+  let local_require = require_import.map(|_| ctx.link_output.runtime.resolve_symbol("__require"));
+  let direct_external_imports = ctx
+    .chunk
+    .direct_imports_from_external_modules
+    .iter()
+    .map(|(importee_id, named_imports)| (*importee_id, named_imports))
+    .collect::<FxHashMap<_, _>>();
+  let mut rendered_external_import_namespace_modules = FxHashSet::default();
+  // The chunk imports and the external imports in the order of `static_imports`. An entry-level
+  // `export *` from an external module is written after the imports.
+  for static_import in &ctx.chunk.static_imports {
+    let exporter_id = match *static_import {
+      StaticImport::Chunk(exporter_id) => exporter_id,
+      StaticImport::External(importee_id) => {
+        let named_imports = direct_external_imports.get(&importee_id);
+        let factory = require_import.filter(|&(module, _)| module == importee_id);
+        if named_imports.is_none() && factory.is_none() {
+          continue;
+        }
+        let importee = &ctx.link_output.module_table[importee_id]
+          .as_external()
+          .expect("Should be external module here");
+        if let Some(named_imports) = named_imports {
+          let mut has_importee_imported = false;
+          s += &render_named_imports(
+            ctx,
+            importee,
+            named_imports.iter(),
+            &mut has_importee_imported,
+            &mut rendered_external_import_namespace_modules,
+            has_evaluation_phase_import(ctx, importee_id),
+          );
+        }
+        if let Some((_, name)) = factory {
+          s += &create_import_declaration(
+            vec![format!("createRequire as {name}")],
+            &[],
+            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+            importee.attributes.to_with_clause(ascii_only),
+            ascii_only,
+          );
+        }
+        continue;
+      }
+    };
+    let items = ctx
+      .chunk
+      .imports_from_other_chunks
+      .get(&exporter_id)
+      .expect("every chunk of `static_imports` is in `imports_from_other_chunks`");
+    let importee_chunk = &ctx.chunk_graph.chunk_table[exporter_id];
     let mut default_alias = vec![];
     // Track seen canonical refs to avoid duplicate imports.
     // Multiple import_refs can resolve to the same canonical_ref (e.g., re-exports from CJS modules),
@@ -253,6 +509,10 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       .iter()
       .filter_map(|item| {
         let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(item.import_ref);
+        // This chunk declares `__require` locally. The static import evaluates the runtime chunk.
+        if Some(canonical_ref) == local_require {
+          return None;
+        }
         // Skip if we've already processed this canonical symbol
         if !seen_canonical_refs.insert(canonical_ref) {
           return None;
@@ -261,72 +521,94 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
           .link_output
           .symbol_db
           .canonical_name_for_or_original(canonical_ref, &ctx.chunk.canonical_names);
-        let alias = &ctx.render_export_items_index_vec[*exporter_id]
+        let rendered_imported = escape_non_ascii(imported, ascii_only);
+        let alias = &ctx.render_export_items_index_vec[exporter_id]
           .get(&item.import_ref)
           .expect("should have export item index")[0];
         if alias.as_str() == imported {
-          Some(to_module_import_export_name(alias.as_str()))
+          Some(to_module_import_export_name_with_ascii(alias.as_str(), ascii_only))
         } else {
           if alias.as_str() == "default" {
-            default_alias.push(imported.into());
+            default_alias.push(rendered_imported.into_owned());
             return None;
           }
-          Some(concat_string!(to_module_import_export_name(alias), " as ", imported))
+          Some(concat_string!(
+            to_module_import_export_name_with_ascii(alias, ascii_only),
+            " as ",
+            rendered_imported
+          ))
         }
       })
       .collect::<Vec<_>>();
     specifiers.sort_unstable();
 
     s.push_str(&create_import_declaration(
-      &ctx.link_output.module_table,
       specifiers,
       &default_alias,
       &ctx.chunk.import_path_for(importee_chunk),
       None,
+      ascii_only,
     ));
-  });
-  let mut rendered_external_import_namespace_modules = FxHashSet::default();
-  // render external imports
-  ctx.chunk.direct_imports_from_external_modules.iter().for_each(|(importee_id, named_imports)| {
-    let importee = &ctx.link_output.module_table[*importee_id]
-      .as_external()
-      .expect("Should be external module here");
-    let mut has_importee_imported = false;
-    let mut import_attribute = None;
-    // TODO: Warning same import record has different import attributes. https://tinyurl.com/2ddnbbc8
-    named_imports.iter().for_each(|(idx, named_import)| {
-      let module = ctx.link_output.module_table[*idx].as_normal().unwrap();
-      if module.import_attribute_map.contains_key(&named_import.record_idx) {
-        if import_attribute.is_none() {
-          import_attribute = Some((module.idx, named_import.record_idx));
-        }
-      }
-    });
-    s += &render_named_imports(
-      ctx,
-      importee,
-      named_imports.iter(),
-      &mut has_importee_imported,
-      &mut rendered_external_import_namespace_modules,
-      import_attribute,
-    );
-  });
+  }
   (!s.is_empty()).then_some(s)
 }
 
+/// The call in the init chunk of a deferred module (`plan_lazy_host_inits`): `init_x();`, or
+/// `await init_x();` when the module can evaluate top-level await. The init chunk imports
+/// `init_x` from the host of the module.
+/// See internal-docs/import-defer/implementation.md ("Init after the import of a host").
+fn render_lazy_host_init_call(ctx: &GenerateContext<'_>) -> Option<String> {
+  let (_, module) = *ctx.chunk_graph.lazy_host_inits.host_by_init_chunk.get(&ctx.chunk_idx)?;
+  let target = ctx.esm_init_target(module)?;
+  let name = ctx.finalized_string_pattern_for_symbol_ref(
+    target.wrapper_ref,
+    ctx.chunk_idx,
+    &ctx.chunk.canonical_names,
+  );
+  let name = escape_non_ascii(&name, ctx.options.charset.is_ascii());
+  Some(if target.tla_tainted {
+    concat_string!("await ", name, "();\n")
+  } else {
+    concat_string!(name, "();\n")
+  })
+}
+
+/// Whether `named_import` comes from `import defer * as ns from '...'`.
+fn is_defer_phase_import(
+  ctx: &GenerateContext<'_>,
+  importer: ModuleIdx,
+  named_import: &NamedImport,
+) -> bool {
+  ctx.link_output.module_table[importer]
+    .as_normal()
+    .is_some_and(|module| module.import_records[named_import.record_idx].is_defer_phase())
+}
+
+/// Whether a module of this chunk imports the external in the evaluation phase. `import defer`
+/// does not evaluate the external when the chunk loads. Thus, an external that this chunk imports
+/// only in the defer phase gets no bare `import 'ext'` for its side effects.
+fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
+  !ctx.options.experimental.is_import_defer_enabled()
+    || ctx.chunk.modules.iter().any(|module_idx| {
+      ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
+        module.import_records.iter().any(|rec| {
+          rec.kind == ImportKind::Import
+            && rec.resolved_module == Some(external_idx)
+            && !rec.is_defer_phase()
+            && !rec.meta.contains(ImportRecordMeta::IsExportStar)
+        })
+      })
+    })
+}
+
 fn create_import_declaration(
-  module_table: &ModuleTable,
   mut specifiers: Vec<String>,
-  default_alias: &[ArcStr],
+  default_alias: &[String],
   path: &str,
-  with_clause: Option<(ModuleIdx, ImportRecordIdx)>,
+  with_clause: Option<String>,
+  ascii_only: bool,
 ) -> String {
   let mut ret = String::new();
-  let with_clause_string = with_clause.and_then(|(module_idx, record_idx)| {
-    let module = module_table[module_idx].as_normal()?;
-    let import_attribute = module.import_attribute_map.get(&record_idx)?;
-    Some(import_attribute.to_string())
-  });
   let first_default_alias = match &default_alias {
     [] => None,
     [first] => Some(first),
@@ -344,19 +626,18 @@ fn create_import_declaration(
     ret.push_str("{ ");
     ret.push_str(&specifiers.join(", "));
     ret.push_str(" } from ");
-    ret.push_str(&escape(path));
+    ret.push_str(&to_ecma_string_literal(path, ascii_only));
   } else if let Some(first_default_alias) = first_default_alias {
     ret.push_str("import ");
     ret.push_str(first_default_alias);
     ret.push_str(" from ");
-    ret.push_str(&escape(path));
+    ret.push_str(&to_ecma_string_literal(path, ascii_only));
   } else {
-    ret.push_str("import \"");
-    ret.push_str(path);
-    ret.push('"');
+    ret.push_str("import ");
+    ret.push_str(&to_ecma_string_literal(path, ascii_only));
   }
 
-  if let Some(with_clause) = with_clause_string {
+  if let Some(with_clause) = with_clause {
     ret.push(' ');
     ret.push_str(&with_clause);
   }
@@ -370,31 +651,45 @@ fn render_named_imports<'a, I>(
   named_imports: I,
   is_importee_rendered: &mut bool,
   rendered_external_import_namespace_modules: &mut FxHashSet<ModuleIdx>,
-  with_clause: Option<(ModuleIdx, ImportRecordIdx)>,
+  has_evaluation_phase_import: bool,
 ) -> String
 where
   I: Iterator<Item = &'a (ModuleIdx, rolldown_common::NamedImport)>,
 {
   let mut s = String::new();
+  let ascii_only = ctx.options.charset.is_ascii();
   let mut default_alias = vec![];
+  let mut rendered_deferred_aliases = FxHashSet::default();
   let specifiers = named_imports
-    .filter_map(|(_importer, named_import)| {
-      let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(named_import.imported_as);
-      // A named import that is itself re-exported skips the external binding merger
-      // (`bind_imports_and_exports`), so its canonical ref stays importer-local; its usage
-      // is still answered by `used_symbol_refs` until exports get their own tracking.
-      let is_used = if ctx.link_output.module_table[canonical_ref.owner].is_external() {
-        ctx.link_output.used_external_symbols.contains(&canonical_ref)
-      } else {
-        ctx.used_symbol_refs.contains(&canonical_ref)
-      };
-      if !is_used {
+    .filter_map(|(importer, named_import)| {
+      let kind = external_import_kind(ctx, importee, std::iter::once(named_import.imported_as));
+      if !kind.is_some_and(|kind| kind.is_used()) {
         return None;
       }
       let alias = ctx
         .link_output
         .symbol_db
-        .canonical_name_for_or_original(canonical_ref, &ctx.chunk.canonical_names);
+        .canonical_name_for_or_original(named_import.imported_as, &ctx.chunk.canonical_names);
+      let rendered_alias = escape_non_ascii(alias, ascii_only);
+      if is_defer_phase_import(ctx, *importer, named_import) {
+        // `import defer * as ns from 'ext'`. It is a separate declaration, and it does not
+        // evaluate the external.
+        if rendered_deferred_aliases.insert(rendered_alias.to_string()) {
+          s.push_str("import defer * as ");
+          s.push_str(&rendered_alias);
+          s.push_str(" from ");
+          s.push_str(&to_ecma_string_literal(
+            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+            ascii_only,
+          ));
+          if let Some(with_clause) = importee.attributes.to_with_clause(ascii_only) {
+            s.push(' ');
+            s.push_str(&with_clause);
+          }
+          s.push_str(";\n");
+        }
+        return None;
+      }
       match &named_import.imported {
         Specifier::Star => {
           if rendered_external_import_namespace_modules.contains(&importee.idx) {
@@ -403,22 +698,29 @@ where
           rendered_external_import_namespace_modules.insert(importee.idx);
           *is_importee_rendered = true;
           s.push_str("import * as ");
-          s.push_str(alias);
+          s.push_str(&rendered_alias);
           s.push_str(" from ");
-          s.push_str(&escape(&importee.get_import_path(ctx.chunk, ctx.resolved_paths)));
+          s.push_str(&to_ecma_string_literal(
+            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+            ascii_only,
+          ));
+          if let Some(with_clause) = importee.attributes.to_with_clause(ascii_only) {
+            s.push(' ');
+            s.push_str(&with_clause);
+          }
           s.push_str(";\n");
           None
         }
         Specifier::Literal(imported) => {
           if alias == imported.as_str() {
-            Some(alias.into())
+            Some(rendered_alias.into_owned())
           } else {
             if imported.as_str() == "default" {
-              default_alias.push(alias.into());
+              default_alias.push(rendered_alias.into_owned());
               return None;
             }
-            let imported = to_module_import_export_name(imported);
-            Some(concat_string!(imported, " as ", alias))
+            let imported = to_module_import_export_name_with_ascii(imported, ascii_only);
+            Some(concat_string!(imported, " as ", rendered_alias))
           }
         }
       }
@@ -431,15 +733,17 @@ where
 
   if !specifiers.is_empty()
     || !default_alias.is_empty()
-    || (importee.side_effects.has_side_effects() && !*is_importee_rendered)
+    || (!*is_importee_rendered
+      && has_evaluation_phase_import
+      && external_import_kind(ctx, importee, std::iter::empty()).is_some())
   {
     *is_importee_rendered = true;
     s.push_str(&create_import_declaration(
-      &ctx.link_output.module_table,
       specifiers,
       &default_alias,
       &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
-      with_clause,
+      importee.attributes.to_with_clause(ascii_only),
+      ascii_only,
     ));
   }
   s

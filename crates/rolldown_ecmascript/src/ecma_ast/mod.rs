@@ -4,7 +4,7 @@ use crate::EcmaCompiler;
 use arcstr::ArcStr;
 use oxc::{
   allocator::{Allocator, CloneIn},
-  ast::ast::{Comment, Program},
+  ast::ast::Program,
   span::SourceType,
 };
 use program_cell::{ProgramCellDependent, ProgramCellOwner};
@@ -48,10 +48,6 @@ impl EcmaAst {
 
   pub fn program(&self) -> &Program<'_> {
     &self.program.borrow_dependent().program
-  }
-
-  pub fn comments(&self) -> &oxc::allocator::Vec<'_, Comment> {
-    &self.program.borrow_dependent().program.comments
   }
 
   /// Clone the `Program` with another `Allocator`.
@@ -99,8 +95,8 @@ unsafe impl Send for EcmaAst {}
 // This invariant is *not* fully enforced by the type system: `EcmaAst.program`
 // is `pub`, and `ProgramCell::borrow_owner` / `with_dependent` expose
 // `&ProgramCellOwner`, whose `allocator` field is `pub` — so safe code
-// holding `&EcmaAst` can construct an `oxc::ast::AstBuilder` that allocates
-// into the arena.
+// holding `&EcmaAst` can construct an `oxc::ast::builder::AstBuilder` that
+// allocates into the arena.
 //
 // [`ProgramCell::with_mut`] is the preferred access pattern because its
 // `&mut self` receiver makes the invariant statically checkable. Code that

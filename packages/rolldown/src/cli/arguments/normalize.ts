@@ -2,13 +2,12 @@
  * @description This file is used for normalize the options.
  * In CLI, the input options and output options are mixed together. We need to tell them apart.
  */
-import type { InputOptions } from '../../options/input-options';
-import type { OutputOptions } from '../../options/output-options';
-import { getInputCliKeys, getOutputCliKeys, validateCliOptions } from '../../utils/validator';
-import { logger } from '../logger';
-import type { ConfigLoader } from '../../utils/load-config';
-import type { CliOptions } from './alias';
-import { setNestedProperty } from './utils';
+import type { InputOptions } from '../../options/input-options.ts';
+import type { OutputOptions } from '../../options/output-options.ts';
+import { getInputCliKeys, getOutputCliKeys, validateCliOptions } from '../../utils/validator.ts';
+import { logger } from '../logger.ts';
+import type { ConfigLoader } from '../../utils/load-config.ts';
+import type { CliOptions } from './alias.ts';
 
 const reservedKeys = new Set(['help', 'version', 'config', 'watch', 'environment', 'configLoader']);
 
@@ -27,7 +26,7 @@ export function normalizeCliOptions(
   cliOptions: CliOptions,
   positionals: string[],
 ): NormalizedCliOptions {
-  // cliOptions is already unflattened (cac's setDotProp) and prototype-safe (post-processing in arguments/index.ts)
+  // cliOptions is already unflattened by cac's setDotProp
   const [data, errors] = validateCliOptions<CliOptions>(cliOptions);
   if (errors?.length) {
     errors.forEach((error) => {
@@ -63,12 +62,10 @@ export function normalizeCliOptions(
   const keysOfOutput = new Set(getOutputCliKeys());
 
   for (let [key, value] of Object.entries(options)) {
-    const keys = key.split('.');
-    const [primary] = keys;
-    if (keysOfInput.has(primary)) {
-      setNestedProperty(result.input, key, value);
-    } else if (keysOfOutput.has(primary)) {
-      setNestedProperty(result.output, key, value);
+    if (keysOfInput.has(key)) {
+      (result.input as Record<string, unknown>)[key] = value;
+    } else if (keysOfOutput.has(key)) {
+      (result.output as Record<string, unknown>)[key] = value;
     } else if (!reservedKeys.has(key)) {
       logger.error(`Unknown option: ${key}`);
       process.exit(1);
@@ -76,11 +73,14 @@ export function normalizeCliOptions(
   }
 
   if (!result.config && positionals.length > 0) {
-    if (Array.isArray(result.input.input)) {
-      result.input.input.push(...positionals);
-    } else {
-      result.input.input = positionals;
+    // Like Rollup, `--input` and positional entries cannot be used together.
+    // `--help` and `--version` still print and exit 0, as in Rollup.
+    // See internal-docs/cli/implementation.md.
+    if (result.input.input !== undefined && !result.help && !result.version) {
+      logger.error('Either use --input, or pass input path as argument');
+      process.exit(1);
     }
+    result.input.input = positionals;
   }
 
   return result;

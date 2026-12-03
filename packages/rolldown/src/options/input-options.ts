@@ -153,10 +153,6 @@ export interface WatcherOptions {
    */
   watcher?: WatcherFileWatcherOptions;
   /**
-   * @deprecated Use {@linkcode watcher} instead.
-   */
-  notify?: WatcherFileWatcherOptions;
-  /**
    * Filter to limit the file-watching to certain files.
    *
    * Strings are treated as glob patterns.
@@ -221,6 +217,11 @@ export type DevModeOptions =
       port?: number;
       implement?: string;
       lazy?: boolean;
+      /**
+       * Call the `hotUpdate` plugin hook. The `hotUpdate` option of `dev()` also turns it on.
+       * @default false
+       */
+      hotUpdate?: boolean;
     };
 
 export type OptimizationOptions = {
@@ -242,7 +243,7 @@ export type OptimizationOptions = {
    *     4. `test1 && test2` - logical AND expressions
    *     5. `test1 ?? test2` - nullish coalescing expressions
    *  - `mode: 'all'`: Inline all imported constants wherever they are used.
-   *  - `pass`: Number of passes to perform for inlining constants.
+   *  - `pass`: Number of passes to perform for inlining constants. `0` disables constant inlining.
    *
    * @example
    * ```js
@@ -271,9 +272,13 @@ export type OptimizationOptions = {
    *
    * Enabling this option improves the start up performance of the generated bundle with the cost of a slight increase in bundle size.
    *
+   * The wrappers of the modules that `import defer` evaluates lazily (see `experimental.importDefer`) use the PIFE pattern also with `platform: 'neutral'`. Set this option to `false` to turn it off for them too.
+   *
    * {@include ./docs/optimization-pife-for-module-wrappers.md}
    *
-   * @default true
+   * @default
+   * - `false` if the platform is `'neutral'`
+   * - `true` for other platforms
    */
   pifeForModuleWrappers?: boolean;
 };
@@ -514,6 +519,9 @@ export interface InputOptions {
    *
    * See [the In-Depth Guide](https://rolldown.rs/in-depth/module-types) for more details.
    *
+   * With {@linkcode InputOptions.experimental | experimental.importAttributes}, a `type` import
+   * attribute of `json`, `text` or `bytes` wins over this option.
+   *
    * @example
    * ```js
    * import { defineConfig } from 'rolldown'
@@ -574,7 +582,7 @@ export interface InputOptions {
      *
      * Available options:
      * - `exec-order`: Almost equivalent to the topological order of the module graph, but specially handling when module graph has cycle.
-     * - `module-id`: This is more friendly for gzip compression, especially for some javascript static asset lib (e.g. icon library)
+     * - `module-id`: This is more friendly for gzip compression, especially for some JavaScript static asset lib (e.g. icon library)
      *
      * > [!NOTE]
      * > Try to sort the modules by their module id if possible (Since rolldown scope hoist all modules in the chunk, we only try to sort those modules by module id if we could ensure runtime behavior is correct after sorting).
@@ -587,8 +595,8 @@ export interface InputOptions {
      *
      * Available modes:
      * - `none`: No debug information is attached.
-     * - `simple`: Attach comments indicating which files the bundled code comes from. These comments could be removed by the minifier.
-     * - `full`: Attach detailed debug information to the output bundle. These comments are using legal comment syntax, so they won't be removed by the minifier.
+     * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. These comments could be removed by the minifier.
+     * - `full`: Same as `simple`, and also attach comments that tell why each chunk exists. These chunk comments use legal comment syntax, so they won't be removed by the minifier.
      *
      * @default 'simple'
      *
@@ -598,9 +606,17 @@ export interface InputOptions {
     /**
      * Enables automatic generation of a chunk import map asset during build.
      *
-     * This map only includes chunks with hashed filenames, where keys are derived from the facade module
-     * name or primary chunk name. It produces stable and unique hash-based filenames, effectively preventing
-     * cascading cache invalidation caused by content hashes and maximizing browser cache reuse.
+     * This map includes chunks with hashed filenames. Entry keys use their facade module ID. Common chunks
+     * use their name; later chunks with the same name use the smallest module key among their original members.
+     * Module keys distinguish cwd-relative filesystem paths from verbatim non-path IDs.
+     * Modules copied into a file by `experimentalInlineCommonChunks` remain in `moduleIds` but do not
+     * affect that file's key.
+     * Keeping these keys independent of content hashes reduces cascading cache invalidation when
+     * a dependency changes.
+     *
+     * Set `include` to map only the chunks whose name matches, which keeps the map small in a
+     * large app. A string has to equal the chunk name. A regular expression is tested against
+     * it. Chunks outside the map are imported by their content-hashed filename as usual.
      *
      * The output defaults to `importmap.json` unless overridden via `fileName`. A base URL prefix
      * (default `"/"`) can be applied to all paths. The resulting JSON is a valid import map and can be
@@ -643,10 +659,13 @@ export interface InputOptions {
      *
      * @default false
      */
-    chunkImportMap?: boolean | { baseUrl?: string; fileName?: string };
+    chunkImportMap?:
+      | boolean
+      | { baseUrl?: string; fileName?: string; include?: StringOrRegExp | StringOrRegExp[] };
 
     /**
-     * Enable on-demand wrapping of modules.
+     * Under `output.strictExecutionOrder`, derive a conservative wrapping plan from predicted
+     * chunk execution hazards instead of wrapping every eligible module.
      * @default false
      * @hidden not ready for public usage yet
      */
@@ -656,42 +675,6 @@ export interface InputOptions {
      * @default false
      */
     incrementalBuild?: boolean;
-    /**
-     * Use native Rust implementation of MagicString for source map generation.
-     *
-     * [MagicString](https://github.com/rich-harris/magic-string) is a JavaScript library commonly used by bundlers
-     * for string manipulation and source map generation. When enabled, rolldown will use a native Rust
-     * implementation of MagicString instead of the JavaScript version, providing significantly better performance
-     * during source map generation and code transformation.
-     *
-     * **Benefits**
-     *
-     * - **Improved Performance**: The native Rust implementation is typically faster than the JavaScript version,
-     *   especially for large codebases with extensive source maps.
-     * - **Background Processing**: Source map generation is performed asynchronously in a background thread,
-     *   allowing the main bundling process to continue without blocking. This parallel processing can significantly
-     *   reduce overall build times when working with JavaScript transform hooks.
-     * - **Better Integration**: Seamless integration with rolldown's native Rust architecture.
-     *
-     * @example
-     * ```js
-     * export default {
-     *   experimental: {
-     *     nativeMagicString: true
-     *   },
-     *   output: {
-     *     sourcemap: true
-     *   }
-     * }
-     * ```
-     *
-     * > [!NOTE]
-     * > This is an experimental feature. While it aims to provide identical behavior to the JavaScript
-     * > implementation, there may be edge cases. Please report any discrepancies you encounter.
-     * > For a complete working example, see [examples/native-magic-string](https://github.com/rolldown/rolldown/tree/main/examples/native-magic-string)
-     * @default false
-     */
-    nativeMagicString?: boolean;
     /**
      * Control chunk optimizations.
      *
@@ -718,6 +701,130 @@ export interface InputOptions {
      * @default true
      */
     lazyBarrel?: boolean;
+    /**
+     * Make import attributes part of module identity, aligned with Rollup 5.
+     *
+     * A module imported with attributes, e.g. `import data from './data.json' with { type: 'json' }`,
+     * gets the id `<rawId>?attributes=<encoded attributes>`, so the same file imported with
+     * different attributes becomes different modules. The `type` attribute also selects a
+     * built-in module type: `json`, `text` or `bytes`.
+     *
+     * Without this option, plugin hooks still have the `rawId` and `attributes` fields, but
+     * `attributes` is always `{}` and the attributes a `resolveId` hook returns are ignored. An
+     * external module keeps the attributes written in the source in both modes.
+     *
+     * @see {@link https://rolldown.rs/in-depth/import-attributes | Import Attributes}
+     * @see {@link https://github.com/rolldown/rolldown/discussions/11217 | RFC}
+     * @default false
+     */
+    importAttributes?: boolean;
+    /**
+     * Keep the deferred evaluation of `import defer * as ns from './x'` and `import.defer('./x')`.
+     *
+     * When this option is on, a deferred module evaluates when a property of its namespace is
+     * first accessed, not when its importer evaluates. When this option is off, Rolldown lowers
+     * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
+     *
+     * Some builds cannot keep the deferred evaluation yet, for example a build with
+     * `output.codeSplitting.experimentalInlineCommonChunks`. Then Rolldown lowers every deferred
+     * import in the build to a normal import and emits a warning with the reason. The RFC lists
+     * these builds.
+     *
+     * In `esm` output, a deferred import of an external module stays `import defer` or
+     * `import.defer()`, so the target runtime must support them.
+     *
+     * @see {@link https://github.com/rolldown/rolldown/discussions/11887 | RFC}
+     * @see {@link https://github.com/rolldown/rolldown/issues/11980 | Tracking issue}
+     * @see {@link https://github.com/tc39/proposal-defer-import-eval | Proposal}
+     * @default false
+     */
+    importDefer?: boolean;
+    /**
+     * Save the scan results of modules on disk, so that a new build can reuse them, for example
+     * after a restart.
+     *
+     * A module gets a saved result only when every `resolveId`, `resolveDynamicImport`, `load`
+     * and `transform` hook that ran for it has `cache: true`. When Rolldown reuses the result,
+     * it does not call these hooks for the module again.
+     *
+     * `false` and no value both turn the cache off.
+     *
+     * @example
+     * ```js
+     * export default {
+     *   plugins: [
+     *     {
+     *       name: 'my-plugin',
+     *       transform: {
+     *         cache: true,
+     *         handler(code, id) {},
+     *       },
+     *     },
+     *   ],
+     *   experimental: {
+     *     cache: {
+     *       dir: 'node_modules/.cache/rolldown',
+     *       buildDependencies: ['rolldown.config.js'],
+     *     },
+     *   },
+     * }
+     * ```
+     *
+     * @default false
+     * @hidden not ready for public usage yet
+     */
+    cache?:
+      | false
+      | {
+          /**
+           * The directory of the cache. A relative path is resolved against `cwd`.
+           */
+          dir: string;
+          /**
+           * Rolldown removes cache data that no build used for this many milliseconds.
+           *
+           * Without a value, Rolldown removes nothing.
+           */
+          maxAge?: number;
+          /**
+           * A string for inputs that Rolldown cannot see, such as a value that a plugin reads
+           * from `process.env`. When the string changes, no saved result is reused.
+           */
+          cacheKey?: string;
+          /**
+           * Files that the build depends on, such as the config file and the files it imports.
+           * When the content of one of them changes, no saved result is reused.
+           *
+           * Rolldown does not follow the imports of these files, so list every file.
+           */
+          buildDependencies?: string[];
+          /**
+           * Paths of files that Rolldown treats as unchanged, so it does not read them to check
+           * for changes. A string is a glob, and a `RegExp` is tested against the path with
+           * forward slashes.
+           *
+           * Use it only when a change to these files also changes a file in
+           * `buildDependencies`. For example, match the files in `node_modules` and list the
+           * lock file of the package manager. Rolldown ignores this option when
+           * `resolve.symlinks` is `false`.
+           */
+          assumeUnchanged?: (string | RegExp)[];
+          /**
+           * Treat hooks that do not set `cache` as if they had `cache: true`. A hook with
+           * `cache: false` is never cached.
+           *
+           * Rolldown cannot check this, so the build result can be wrong. Use it only for tests
+           * and measurements. The `resolveId` value also applies to `resolveDynamicImport`.
+           */
+          assumeCacheableHooks?: {
+            /** @default false */
+            resolveId?: boolean;
+            /** @default false */
+            load?: boolean;
+            /** @default false */
+            transform?: boolean;
+          };
+        };
   };
   /**
    * Configure how the code is transformed. This process happens after the `transform` hook.
@@ -763,14 +870,34 @@ export interface InputOptions {
   /**
    * Devtools integration options.
    *
-   * When enabled, Rolldown writes JSON-lines devtools output under
-   * `node_modules/.rolldown/{session_id}/`. Consumers can parse the output with
-   * `@rolldown/debug` after `await bundle.close()` resolves.
+   * In the default `'full'` mode, Rolldown writes JSON-lines devtools output under
+   * `node_modules/.rolldown/{session_id}/`, resolved against {@linkcode cwd}.
+   * Consumers can parse the output with `@rolldown/debug` after
+   * `await bundle.close()` resolves.
+   *
+   * `sessionId` replaces the generated session id. It must be one path segment: not empty, not
+   * `.` or `..`, and without `/`, `\` or NUL. Rolldown does not check that it is unique: give each
+   * bundler that runs at the same time its own `sessionId`, or their devtools output mixes.
+   * The name `unknown-session` is reserved regardless of case.
+   *
+   * In `'report'` mode, Rolldown writes a small build report instead of the multi-GB
+   * `logs.json`: Markdown views, `metrics.json` with a build-over-build `delta`,
+   * `module-graph.json`, `chunk-graph.json` and `history.jsonl`. The report goes to
+   * `node_modules/.rolldown/report/<output dir>`, resolved against {@linkcode cwd}, where
+   * `<output dir>` is the output folder relative to `cwd` (each `..` becomes `__`). Rolldown
+   * writes it when the bundle closes. `watch()` and the dev engine write no report. See the
+   * [Build Report guide](/in-depth/build-report) for the files and how to compare builds.
    *
    * @experimental
    */
   devtools?: {
     sessionId?: string;
+    /**
+     * `'full'` (default): write JSON-lines devtools logs.
+     * `'report'`: write a small build report to `node_modules/.rolldown/report/` instead.
+     * Any other value fails the build.
+     */
+    mode?: 'full' | 'report';
   };
   /**
    * Controls how entry chunk exports are preserved.
@@ -811,7 +938,6 @@ export interface InputOptions {
 
 interface OverwriteInputOptionsForCli {
   external?: string[];
-  inject?: Record<string, string>;
   treeshake?: boolean;
 }
 

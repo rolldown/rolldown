@@ -1,27 +1,34 @@
-use crate::bundle::bundle_handle::BundleHandle;
+use crate::{bundle::bundle_handle::BundleHandle, persistent_cache::SharedPersistentScanCache};
 
 use super::super::{
   SharedOptions, SharedResolver,
-  module_loader::deferred_scan_data::defer_sync_scan_data,
+  module_loader::module_side_effects_overrides::apply_module_side_effects_overrides,
   stages::{
     generate_stage::GenerateStage,
     link_stage::LinkStage,
     scan_stage::{NormalizedScanStageOutput, ScanStage, ScanStageOutput},
   },
   types::{bundle_output::BundleOutput, scan_stage_cache::ScanStageCache},
-  utils::fs_utils::clean_dir,
+  utils::{fs_utils::clean_dir, import_defer_fallback::apply_import_defer_support},
 };
 use anyhow::Context;
 use arcstr::ArcStr;
-use rolldown_common::{GetLocalDbMut, Module, ScanMode, SharedFileEmitter, SymbolRefDb};
+use rolldown_common::{
+  GetLocalDbMut, Module, Output, ResolvedId, ScanMode, SharedFileEmitter, SymbolRefDb,
+};
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
-use rolldown_error::{BuildDiagnostic, BuildResult, Severity};
+use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Severity};
 use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{
   HookBuildEndArgs, HookCloseBundleArgs, HookRenderErrorArgs, SharedPluginDriver,
 };
 use rolldown_utils::dashmap::FxDashSet;
-use std::{path::Path, sync::Arc};
+use rolldown_utils::rustc_hash::FxHashSetExt as _;
+use rustc_hash::FxHashSet;
+use std::{
+  path::{Path, PathBuf},
+  sync::Arc,
+};
 use sugar_path::SugarPath;
 
 #[expect(
@@ -37,54 +44,84 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) warnings: Vec<BuildDiagnostic>,
   pub(crate) cache: ScanStageCache,
   pub(crate) bundle_span: tracing::Span,
+  pub(crate) _activity: crate::utils::build_activity::BuildActivity,
+  pub(crate) close_hooks_completed: bool,
+  pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
 }
 
 impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
   /// This method intentionally get the ownership of `self` to show that the method cannot be called multiple times.
   pub async fn write(mut self) -> BuildResult<BundleOutput> {
-    let start = self.plugin_driver.start_timing();
+    let start = self.plugin_driver.build_timings.start();
     let result = async {
       self.trace_action_session_meta();
       trace_action!(action::BuildStart { action: "BuildStart" });
       let scan_stage_output = self.scan_modules(ScanMode::Full).await?;
 
       let ret = self.bundle_write(scan_stage_output).await;
+      self.wait_for_persistent_cache_flush().await;
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
     .await;
-    self.plugin_driver.set_total_build_time(start);
-    self.append_plugin_timings_warning(result)
+    self.plugin_driver.build_timings.record_total(start);
+    result
   }
 
   #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
   /// This method intentionally get the ownership of `self` to show that the method cannot be called multiple times.
   pub async fn generate(mut self) -> BuildResult<BundleOutput> {
-    let start = self.plugin_driver.start_timing();
+    let start = self.plugin_driver.build_timings.start();
     let result = async {
       self.trace_action_session_meta();
       trace_action!(action::BuildStart { action: "BuildStart" });
       let scan_stage_output = self.scan_modules(ScanMode::Full).await?;
 
-      let ret = self.bundle_generate(scan_stage_output).await.map(|mut output| {
-        output.warnings.append(&mut self.warnings);
-        output
-      });
+      let ret = self.bundle_generate(scan_stage_output).await;
+      self.wait_for_persistent_cache_flush().await;
       trace_action!(action::BuildEnd { action: "BuildEnd" });
       ret
     }
     .await;
-    self.plugin_driver.set_total_build_time(start);
-    self.append_plugin_timings_warning(result)
+    self.plugin_driver.build_timings.record_total(start);
+    result
   }
 
   #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
   /// This method intentionally get the ownership of `self` to show that the method cannot be called multiple times.
   pub async fn scan(mut self) -> BuildResult<()> {
-    self.scan_modules(ScanMode::Full).await?;
-
+    let result = self.scan_modules(ScanMode::Full).await;
+    self.wait_for_persistent_cache_flush().await;
+    result?;
     Ok(())
+  }
+
+  /// Await the `onLog` callback tasks spawned so far and fold any error they produced into the
+  /// result, so a throwing `onLog` fails the build. The watcher and incremental builds call
+  /// `scan_modules`, `bundle_write` and `bundle_generate` directly, so the drain lives in those
+  /// rather than in `write()` and `generate()`.
+  async fn merge_log_hook_errors<T>(&self, result: BuildResult<T>) -> BuildResult<T> {
+    let errors = self.plugin_driver.await_log_hook_tasks().await;
+    if errors.is_empty() {
+      return result;
+    }
+    let diagnostics = errors.into_iter().map(BuildDiagnostic::from);
+    match result {
+      Ok(_) => Err(BatchedBuildDiagnostic::new(diagnostics.collect())),
+      Err(mut batched) => {
+        batched.extend(diagnostics);
+        Err(batched)
+      }
+    }
+  }
+
+  /// The cache data of a build is written in the background while the build links and
+  /// generates. A one-time build waits for it, so that the process does not exit first.
+  pub async fn wait_for_persistent_cache_flush(&self) {
+    if let Some(persistent_cache) = &self.persistent_cache {
+      persistent_cache.wait_for_flush(&self.options).await;
+    }
   }
 
   #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
@@ -92,46 +129,186 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_mode: ScanMode<ArcStr>,
   ) -> BuildResult<NormalizedScanStageOutput> {
+    self.scan_modules_with_warnings_mode(scan_mode, crate::ScanWarningsMode::Keep).await
+  }
+
+  #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
+  pub async fn scan_modules_with_warnings_mode(
+    &mut self,
+    scan_mode: ScanMode<ArcStr>,
+    scan_warnings_mode: crate::ScanWarningsMode,
+  ) -> BuildResult<NormalizedScanStageOutput> {
+    // The whole scan (buildStart through buildEnd) is the build phase. Resetting on every exit
+    // means a failed scan cannot leave the emitter stuck in the build phase, where a later emit
+    // (e.g. an HMR patch after a failed rebuild) could still change an already-emitted filename.
+    self.plugin_driver.file_emitter.enter_build_phase();
+    let result = self.scan_modules_impl(scan_mode, scan_warnings_mode).await;
+    self.plugin_driver.file_emitter.enter_output_phase();
+    result
+  }
+
+  async fn scan_modules_impl(
+    &mut self,
+    scan_mode: ScanMode<ArcStr>,
+    scan_warnings_mode: crate::ScanWarningsMode,
+  ) -> BuildResult<NormalizedScanStageOutput> {
     trace_action!(action::BuildStart { action: "BuildStart" });
     let is_full_scan_mode = scan_mode.is_full();
+
+    // Clear the module options of earlier builds before `buildStart` can set new ones.
+    if is_full_scan_mode {
+      self.plugin_driver.module_side_effects_overrides.clear();
+      if let Some(reset_js_module_options) = &self.options.reset_js_module_options {
+        reset_js_module_options.call(None).await?;
+      }
+    }
+
+    if !is_full_scan_mode {
+      // See `ScanStageCache::pending_build_rescans`.
+      for resolved_id in &self.cache.pending_build_rescans {
+        if self.cache.pending_rescans.iter().all(|queued| queued.id != resolved_id.id) {
+          self.cache.pending_rescans.push(resolved_id.clone());
+        }
+      }
+    }
 
     let scan_stage_output = match ScanStage::new(
       Arc::clone(&self.options),
       Arc::clone(&self.plugin_driver),
       self.fs.clone(),
       Arc::clone(&self.resolver),
+      self.persistent_cache.clone(),
     )
-    .scan(scan_mode, &mut self.cache)
+    .scan(scan_mode, &mut self.cache, scan_warnings_mode)
     .await
     {
       Ok(v) => v,
-      Err(errs) => {
-        debug_assert!(errs.iter().all(|e| e.severity() == Severity::Error));
-        self
-          .plugin_driver
-          .build_end(Some(&HookBuildEndArgs { errors: &errs, cwd: &self.options.cwd }))
-          .await?;
-        self
-          .plugin_driver
-          .close_bundle(Some(&HookCloseBundleArgs { errors: &errs, cwd: &self.options.cwd }))
-          .await?;
-        return Err(errs);
+      Err(errors) => return Err(self.handle_build_error(errors).await),
+    };
+    self.cache.pending_build_rescans.clear();
+
+    // The files this scan fetched; `repair_cache_after_failed_build` queues them again if the
+    // build fails.
+    let fetched_resolved_ids = if is_full_scan_mode {
+      vec![]
+    } else {
+      scan_stage_output
+        .module_table
+        .iter()
+        .filter_map(Module::as_normal)
+        .map(|module| module.originative_resolved_id.clone())
+        .collect()
+    };
+
+    let mut scan_stage_output = match self
+      .normalize_scan_stage_output_and_update_cache(scan_stage_output, is_full_scan_mode)
+      .await
+    {
+      Ok(output) => output,
+      Err(errors) => {
+        self.repair_cache_after_failed_build(is_full_scan_mode, fetched_resolved_ids, None);
+        return Err(errors);
       }
     };
 
-    let scan_stage_output = self
-      .normalize_scan_stage_output_and_update_cache(scan_stage_output, is_full_scan_mode)
-      .await?;
-
-    // Make sure the cache is reset if incremental build is not enabled.
-    if !self.options.experimental.is_incremental_build_enabled() {
-      std::mem::take(&mut self.cache);
+    // See internal-docs/import-defer/implementation.md ("Whole-build fallback").
+    if let Err(errors) = apply_import_defer_support(&mut scan_stage_output, &self.options) {
+      // The same hooks as for an error of the scan, where an eager import reports these errors.
+      let errors = BatchedBuildDiagnostic::new(errors);
+      self.repair_cache_after_failed_build(
+        is_full_scan_mode,
+        fetched_resolved_ids,
+        Some(scan_stage_output.symbol_ref_db),
+      );
+      return Err(self.handle_build_error(errors).await);
     }
 
-    Self::trace_action_module_graph_ready(&scan_stage_output);
-    self.plugin_driver.build_end(None).await?;
-    trace_action!(action::BuildEnd { action: "BuildEnd" });
+    if let Err(errors) = self.end_build_phase(&mut scan_stage_output).await {
+      self.repair_cache_after_failed_build(
+        is_full_scan_mode,
+        fetched_resolved_ids,
+        Some(scan_stage_output.symbol_ref_db),
+      );
+      return Err(errors);
+    }
+
+    // Output hooks still share the resolver. Only the scan cache can be retired here.
+    // See internal-docs/bundler-data-lifecycle/implementation.md.
+    if !self.options.experimental.is_incremental_build_enabled() {
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
+    }
     Ok(scan_stage_output)
+  }
+
+  async fn end_build_phase(
+    &mut self,
+    scan_stage_output: &mut NormalizedScanStageOutput,
+  ) -> BuildResult<()> {
+    Self::trace_action_module_graph_ready(scan_stage_output);
+    // Drain before `buildEnd` so the hook receives an error thrown by `onLog` during the scan.
+    if let Err(errors) = self.merge_log_hook_errors(Ok(())).await {
+      return Err(self.handle_build_error(errors).await);
+    }
+
+    self.plugin_driver.build_end(None).await?;
+    self.plugin_driver.module_side_effects_overrides.mark_build_end_done();
+    trace_action!(action::BuildEnd { action: "BuildEnd" });
+
+    // `getModuleInfo(id).moduleSideEffects` writes in `buildEnd` reach tree shaking, and the
+    // snapshot that the next partial scan starts from.
+    let overrides = &self.plugin_driver.module_side_effects_overrides;
+    apply_module_side_effects_overrides(&self.options, overrides, scan_stage_output).await?;
+    self.cache.apply_module_side_effects_overrides(&self.options, overrides).await?;
+    Ok(())
+  }
+
+  async fn handle_build_error(
+    &mut self,
+    mut errors: BatchedBuildDiagnostic,
+  ) -> BatchedBuildDiagnostic {
+    debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
+    if let Err(error) = self
+      .plugin_driver
+      .build_end(Some(&HookBuildEndArgs { errors: &errors, cwd: &self.options.cwd }))
+      .await
+    {
+      errors.extend(BatchedBuildDiagnostic::from(error).into_vec());
+      return errors;
+    }
+    match self
+      .plugin_driver
+      .close_bundle(Some(&HookCloseBundleArgs { errors: &errors, cwd: &self.options.cwd }))
+      .await
+      .inspect(|()| self.close_hooks_completed = true)
+    {
+      Ok(()) => errors,
+      Err(error) => error.into(),
+    }
+  }
+
+  /// Leaves the cache whole after a build failed between updating it and `bundle_up`, and queues
+  /// this build's files in [`ScanStageCache::pending_build_rescans`].
+  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
+  ///
+  /// `symbol_ref_db` is the symbol table of the scan output, if
+  /// `normalize_scan_stage_output_and_update_cache` returned one.
+  fn repair_cache_after_failed_build(
+    &mut self,
+    is_full_scan_mode: bool,
+    fetched_resolved_ids: Vec<ResolvedId>,
+    symbol_ref_db: Option<SymbolRefDb>,
+  ) {
+    if is_full_scan_mode {
+      // No graph to build on: empty the cache, so the next build is a full one.
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
+      return;
+    }
+    if let Some(symbol_ref_db) = symbol_ref_db {
+      // `create_output` moved the table, scoping included, out of the cache.
+      self.cache.get_snapshot_mut().symbol_ref_db = symbol_ref_db;
+    }
+    self.cache.pending_build_rescans =
+      self.cache.still_needed(&self.cache.importers, fetched_resolved_ids);
   }
 
   #[inline]
@@ -156,6 +333,15 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_stage_output: NormalizedScanStageOutput,
   ) -> BuildResult<BundleOutput> {
+    let result = self.bundle_write_impl(scan_stage_output).await;
+    let result = self.merge_log_hook_errors(result).await;
+    self.invalidate_js_side_cache(result).await
+  }
+
+  async fn bundle_write_impl(
+    &mut self,
+    scan_stage_output: NormalizedScanStageOutput,
+  ) -> BuildResult<BundleOutput> {
     let dist_dir = self.options.cwd.join(&self.options.out_dir);
 
     if self.options.clean_dir && self.options.file.is_none() {
@@ -176,18 +362,19 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       format!("Could not create directory for output chunks: {}", dist_dir.display())
     })?;
 
+    // Validate every filename before writing anything, so an invalid name does not leave a
+    // partially written output directory behind.
     for chunk in &output.assets {
-      let filename = chunk.filename();
-      if filename.contains('\0') {
+      if chunk.filename().contains('\0') {
         let pattern_name = match chunk {
           rolldown_common::Output::Chunk(c) => {
             if c.is_entry {
-              "entryFileNames"
+              "output.entryFileNames"
             } else {
-              "chunkFileNames"
+              "output.chunkFileNames"
             }
           }
-          rolldown_common::Output::Asset(_) => "assetFileNames",
+          rolldown_common::Output::Asset(_) => "output.assetFileNames",
         };
         return Err(
           BuildDiagnostic::invalid_option(rolldown_error::InvalidOptionType::NulByteInFilename {
@@ -196,18 +383,56 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .into(),
         );
       }
-      let dest = dist_dir.join(filename);
-      if let Some(p) = dest.parent() {
-        if !self.fs.exists(p) {
-          self.fs.create_dir_all(p).with_context(|| {
-            format!("Could not create directory for output chunks: {}", p.display())
-          })?;
-        }
-      }
+    }
+
+    let destinations = output
+      .assets
+      .iter()
+      .map(|chunk| (chunk, dist_dir.join(chunk.filename())))
+      .collect::<Vec<_>>();
+
+    // Create each distinct parent directory once, instead of probing it for every file.
+    let mut parents = destinations
+      .iter()
+      .filter_map(|(_, dest)| dest.parent())
+      .filter(|parent| *parent != dist_dir.as_path())
+      .collect::<Vec<_>>();
+    parents.sort_unstable();
+    parents.dedup();
+    for parent in parents {
+      self.fs.create_dir_all(parent).with_context(|| {
+        format!("Could not create directory for output chunks: {}", parent.display())
+      })?;
+    }
+
+    let write = |(chunk, dest): &(&Output, PathBuf)| {
       self
         .fs
-        .write(&dest, chunk.content_as_bytes())
-        .with_context(|| format!("Failed to write file in {}", dest.display()))?;
+        .write(dest, chunk.content_as_bytes())
+        .with_context(|| format!("Failed to write file in {}", dest.display()))
+    };
+    let mut seen = FxHashSet::with_capacity(destinations.len());
+    // `foo.js` and `Foo.js` are one file on case-insensitive file systems, and `a/../foo.js` is
+    // `foo.js` on any file system.
+    if cfg!(not(target_family = "wasm"))
+      && destinations
+        .iter()
+        .all(|(_, dest)| seen.insert(dest.normalize().to_string_lossy().to_lowercase()))
+    {
+      // Large builds emit tens of thousands of files; writing them one at a time leaves the
+      // output stage bound by per-file syscall latency. Distinct paths are independent, so write
+      // them in parallel and report the first failure in output order to keep errors stable.
+      std::thread::scope(|scope| {
+        let odd =
+          scope.spawn(|| destinations.iter().skip(1).step_by(2).map(write).collect::<Vec<_>>());
+        let even = destinations.iter().step_by(2).map(write).collect::<Vec<_>>();
+        itertools::interleave(even, odd.join().expect("output writer thread panicked"))
+          .collect::<anyhow::Result<()>>()
+      })?;
+    } else {
+      // Write in order, so the last output that names a file wins.
+      // WebAssembly always takes this path.
+      destinations.iter().try_for_each(write)?;
     }
 
     self
@@ -225,13 +450,35 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_stage_output: NormalizedScanStageOutput,
   ) -> BuildResult<BundleOutput> {
-    self.bundle_up(scan_stage_output, false).await
+    let result = self.bundle_up(scan_stage_output, false).await.map(|mut output| {
+      output.warnings.append(&mut self.warnings);
+      output
+    });
+    let result = self.merge_log_hook_errors(result).await;
+    self.invalidate_js_side_cache(result).await
+  }
+
+  /// A plugin may read `chunk.code` in `generateBundle` or `writeBundle` before a later hook fails, so the
+  /// JS side must drop its per-build caches on every exit of the output stage, not only on success.
+  async fn invalidate_js_side_cache(
+    &self,
+    result: BuildResult<BundleOutput>,
+  ) -> BuildResult<BundleOutput> {
+    let Some(invalidate_js_side_cache) = &self.options.invalidate_js_side_cache else {
+      return result;
+    };
+    match (result, invalidate_js_side_cache.call().await) {
+      (Ok(output), Ok(())) => Ok(output),
+      // The build error is the one to report.
+      (Err(errors), _) => Err(errors),
+      (Ok(_), Err(err)) => Err(err.into()),
+    }
   }
 
   #[tracing::instrument(level = "debug", skip(self, output))]
   async fn normalize_scan_stage_output_and_update_cache(
     &mut self,
-    output: ScanStageOutput,
+    mut output: ScanStageOutput,
     is_full_scan_mode: bool,
   ) -> BuildResult<NormalizedScanStageOutput> {
     let is_incremental = self.options.experimental.is_incremental_build_enabled();
@@ -239,23 +486,33 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     if is_full_scan_mode {
       let mut output: NormalizedScanStageOutput =
         output.try_into().expect("Should be able to convert to NormalizedScanStageOutput");
-      // The scan produced a complete `output`; `defer_sync_scan_data` only
-      // mutates per-module `side_effects` best-effort, so its error doesn't
-      // invalidate `output`. Commit it rather than fall back to the stale prior
-      // snapshot.
+      // A full scan started from an empty cache, and the build fails on this error, so commit
+      // nothing: the next build is a full one, as after a failed full scan.
       // See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
-      let result =
-        defer_sync_scan_data(&self.options, &self.cache.module_id_to_idx, &mut output).await;
+      apply_module_side_effects_overrides(
+        &self.options,
+        &self.plugin_driver.module_side_effects_overrides,
+        &mut output,
+      )
+      .await?;
       if is_incremental {
         self.cache.set_snapshot(output.make_copy());
       }
-      result?;
       return Ok(output);
     }
 
+    let warnings = std::mem::take(&mut output.warnings);
     self.cache.merge(output, &self.plugin_driver)?;
-    self.cache.update_defer_sync_data(&self.options).await?;
-    Ok(self.cache.create_output())
+    self
+      .cache
+      .apply_module_side_effects_overrides(
+        &self.options,
+        &self.plugin_driver.module_side_effects_overrides,
+      )
+      .await?;
+    let mut normalized = self.cache.create_output();
+    normalized.warnings = warnings;
+    Ok(normalized)
   }
 
   async fn bundle_up(
@@ -263,14 +520,16 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     scan_stage_output: NormalizedScanStageOutput,
     is_write: bool,
   ) -> BuildResult<BundleOutput> {
-    let start = self.plugin_driver.start_timing();
-    let (mut link_stage_output, ast_table, used_symbol_refs) =
+    // The one stretch of a build with no plugin in it, which is what makes it a usable
+    // baseline for "was this build plugin-bound?" — see `BuildTimings`.
+    let link_start = self.plugin_driver.build_timings.start();
+    let (mut link_stage_output, ast_table, used_symbol_refs_builder) =
       LinkStage::new(scan_stage_output, &self.options).link();
-    self.plugin_driver.set_link_stage_time(start);
+    self.plugin_driver.build_timings.record_link_stage(link_start);
 
     let bundle_output =
       GenerateStage::new(&mut link_stage_output, ast_table, &self.options, &self.plugin_driver)
-        .generate(used_symbol_refs)
+        .generate(used_symbol_refs_builder)
         .await; // Notice we don't use `?` to break the control flow here.
 
     // `create_output`/`make_copy` strip symbol-table scoping from the cache for
@@ -280,20 +539,14 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     self.merge_immutable_fields_for_cache(std::mem::take(&mut link_stage_output.symbol_db));
 
     // `link_stage_output` is dead from here on (its `symbol_db` was just taken
-    // for the cache merge); ship the remaining heavy fields (module_table,
-    // metas, stmt_infos, ...) to a rayon worker so their free() happens off
-    // the critical path.
+    // for the cache merge); free the remaining heavy fields (module_table, metas,
+    // stmt_infos, ...) off the critical path.
     crate::utils::defer_drop::spawn_drop(link_stage_output);
 
-    if let Err(errors) = &bundle_output {
-      debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
-      self
-        .plugin_driver
-        .render_error(&HookRenderErrorArgs { errors, cwd: &self.options.cwd })
-        .await?;
-    }
-
-    let mut output = bundle_output?;
+    let mut output = match bundle_output {
+      Ok(output) => output,
+      Err(errors) => return Err(self.handle_render_error(errors).await),
+    };
 
     // Add additional files from build plugins.
     self.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
@@ -302,6 +555,12 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       .plugin_driver
       .generate_bundle(&mut output.assets, is_write, &self.options, &mut output.warnings)
       .await?;
+
+    if let Err(errors) =
+      GenerateStage::validate_mangle_properties_output(&self.options, &output.assets)
+    {
+      return Err(self.handle_render_error(errors).await);
+    }
 
     for asset in &output.assets {
       if is_filename_outside_output_dir(asset.filename()) {
@@ -312,15 +571,63 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       }
     }
 
-    if let Some(invalidate_js_side_cache) = &self.options.invalidate_js_side_cache {
-      invalidate_js_side_cache.call().await?;
-    }
-
+    Self::trace_action_output_chunk_graph_ready(&output.assets);
     Ok(output)
+  }
+
+  async fn handle_render_error(
+    &self,
+    mut errors: BatchedBuildDiagnostic,
+  ) -> BatchedBuildDiagnostic {
+    debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
+    if let Err(error) = self
+      .plugin_driver
+      .render_error(&HookRenderErrorArgs { errors: &errors, cwd: &self.options.cwd })
+      .await
+    {
+      // Report the handler failure alongside the original rendering diagnostics.
+      errors.extend(BatchedBuildDiagnostic::from(error).into_vec());
+    }
+    errors
+  }
+
+  fn trace_action_output_chunk_graph_ready(output: &[Output]) {
+    if trace_action_enabled!() {
+      // See internal-docs/devtools/implementation.md. Plugins can rename, delete,
+      // or change imports in generateBundle, so the output is the graph source.
+      let chunks = output
+        .iter()
+        .filter_map(|asset| match asset {
+          Output::Chunk(chunk) => Some(action::OutputChunk {
+            file_name: chunk.filename.to_string(),
+            name: chunk.name.to_string(),
+            bytes: chunk.code.len() as u64,
+            is_entry: chunk.is_entry || chunk.is_dynamic_entry,
+            facade_module_id: chunk.facade_module_id.as_ref().map(ToString::to_string),
+            imports: chunk.imports.iter().map(ToString::to_string).collect(),
+            dynamic_imports: chunk.dynamic_imports.iter().map(ToString::to_string).collect(),
+          }),
+          Output::Asset(_) => None,
+        })
+        .collect();
+      trace_action!(action::OutputChunkGraphReady { action: "OutputChunkGraphReady", chunks });
+    }
   }
 
   fn merge_immutable_fields_for_cache(&mut self, symbol_db: SymbolRefDb) {
     if !self.options.experimental.is_incremental_build_enabled() {
+      #[cfg(not(target_family = "wasm"))]
+      {
+        use rolldown_utils::rayon::{
+          IndexedParallelIterator, IntoParallelIterator, ParallelIterator,
+        };
+        // Release the per-module scopes before the output hooks. Large builds can free
+        // independent symbol tables concurrently without extending their lifetime.
+        const MODULES_PER_BATCH: usize = 64;
+        if symbol_db.inner().len() >= 2 * MODULES_PER_BATCH {
+          symbol_db.into_inner().raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop);
+        }
+      }
       return;
     }
     let snapshot = self.cache.get_snapshot_mut();
@@ -398,35 +705,90 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       });
     }
   }
-
-  /// Append plugin timings warning to result if applicable.
-  fn append_plugin_timings_warning(
-    &self,
-    result: BuildResult<BundleOutput>,
-  ) -> BuildResult<BundleOutput> {
-    result.map(|mut output| {
-      if let Some(plugins) = self.plugin_driver.get_plugin_timings_info() {
-        output.warnings.push(BuildDiagnostic::plugin_timings(plugins).with_severity_warning());
-      }
-      output
-    })
-  }
 }
 
 /// Check if a filename would escape the output directory.
 ///
-/// Rejects absolute paths and paths that normalize to a location outside the
-/// output directory (e.g. via `..` traversal).
+/// Rejects paths rooted in POSIX or Windows syntax and relative paths that
+/// normalize outside the output directory or to the directory itself.
 fn is_filename_outside_output_dir(filename: &str) -> bool {
-  if Path::new(filename).is_absolute() {
+  let bytes = filename.as_bytes();
+  let starts_with_path_root = bytes.first().is_some_and(|byte| matches!(*byte, b'/' | b'\\'));
+  let has_windows_drive_prefix =
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+  // Drive-relative paths can escape only on Windows; absolute drive paths are
+  // rejected on every host for cross-platform consistency.
+  let has_disallowed_windows_drive_prefix = has_windows_drive_prefix
+    && (cfg!(windows) || bytes.get(2).is_some_and(|byte| matches!(*byte, b'/' | b'\\')));
+  if starts_with_path_root || has_disallowed_windows_drive_prefix {
     return true;
   }
 
   let normalized = filename.normalize();
-  let normalized = normalized.to_string_lossy();
 
-  normalized == "."
-    || normalized == ".."
-    || normalized.starts_with("../")
-    || normalized.starts_with("..\\")
+  normalized == Path::new(".")
+    || normalized.starts_with(Path::new(".."))
+    // Preserve the existing cross-platform guard for a leading Windows parent.
+    || normalized.to_string_lossy().starts_with("..\\")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::is_filename_outside_output_dir;
+
+  #[test]
+  fn output_filename_cannot_resolve_to_or_escape_output_directory() {
+    for filename in [
+      "",
+      ".",
+      "./",
+      "foo/..",
+      "foo/../",
+      "foo/bar/../..",
+      "..",
+      "../file",
+      "..\\file",
+      "a/../../file",
+      "/file",
+      "\\file",
+      "C:/file",
+      "C:\\file",
+      "c:\\file",
+      "\\\\server\\share\\file",
+      "\\\\?\\C:\\file",
+    ] {
+      assert!(is_filename_outside_output_dir(filename), "expected {filename:?} to be rejected");
+    }
+
+    for filename in [
+      "file.js",
+      "dir/file.js",
+      "dir\\file.js",
+      "./asset.txt",
+      ".\\asset.txt",
+      "foo/",
+      "foo\\",
+      "..file.js",
+      ".hidden",
+      "foo/bar/../baz.js",
+    ] {
+      assert!(!is_filename_outside_output_dir(filename), "expected {filename:?} to be accepted");
+    }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_output_filename_cannot_use_drive_relative_or_backslash_traversal() {
+    for filename in [".\\", "C:", "C:file", "c:file", "foo\\..", "a\\..\\..\\file"] {
+      assert!(is_filename_outside_output_dir(filename), "expected {filename:?} to be rejected");
+    }
+  }
+
+  #[cfg(not(windows))]
+  #[test]
+  fn unix_output_filename_keeps_host_native_backslash_and_colon_semantics() {
+    for filename in [".\\", "C:", "C:file", "c:file", "foo\\..", "a\\..\\..\\file"] {
+      assert!(!is_filename_outside_output_dir(filename), "expected {filename:?} to be accepted");
+    }
+  }
 }

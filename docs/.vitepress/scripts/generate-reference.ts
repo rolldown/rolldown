@@ -1,6 +1,6 @@
 import { copyFile, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { Application, type TypeDocOptions } from 'typedoc';
+import { Application, OptionDefaults, type TypeDocOptions } from 'typedoc';
 import type { PluginOptions } from 'typedoc-plugin-markdown';
 
 const root = path.resolve(import.meta.dirname, '../../..');
@@ -21,7 +21,7 @@ await copyFile('.vitepress/theme/components/api.index.md', 'reference/index.md')
 console.log('📚 New index added successfully');
 
 async function discoverExports(): Promise<string[]> {
-  const excludedExports = new Set(['./experimental', './parallelPlugin']);
+  const excludedExports = new Set(['./experimental']);
 
   const pkgJsonPath = path.join(root, 'packages/rolldown/package.json');
   const pkgJson: { exports: Record<string, { dev?: string }> } = JSON.parse(
@@ -72,6 +72,9 @@ async function runTypedoc(entryPoints: string[]): Promise<void> {
     out: './reference',
     entryPoints,
     readme: 'none',
+    // `@kind` documents a plugin hook's kind, e.g. `@kind async parallel`.
+    // It is rendered by `custom-theme-plugin.ts`, not by the default comment partial.
+    blockTags: [...OptionDefaults.blockTags, '@kind'],
     excludeInternal: true,
     excludeExternals: true,
     externalPattern: ['**/packages/pluginutils/**', '**/node_modules/**/@oxc-project/types/**'],
@@ -83,6 +86,7 @@ async function runTypedoc(entryPoints: string[]): Promise<void> {
     categoryOrder: [
       'Programmatic APIs',
       'Plugin APIs',
+      'Code Splitting',
       'Config',
       'Builtin Plugins',
       'Utilities',

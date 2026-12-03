@@ -1,44 +1,63 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use oxc_index::IndexVec;
+use oxc_str::CompactStr;
 use render_chunk_to_assets::set_emitted_chunk_preliminary_filenames;
 use rolldown_common::{
-  ChunkIdx, ChunkKind, InstantiationKind, OutputExports, PackageJson, PathsOutputOption,
-  UsedSymbolRefs, UsedSymbolRefsBuilder,
+  Chunk, ChunkIdx, ChunkKind, ModuleIdx, NormalModule, OutputExports, PackageJson,
+  PathsOutputOption, StaticImport, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::SharedPluginDriver;
 use rolldown_std_utils::{
-  PathBufExt as _, representative_file_name_for_preserve_modules, strip_path_prefix_to_slash,
+  PathBufExt as _, absolutize_path_buf, path_buf_to_slash, relative_path_to_slash,
+  strip_path_prefix_to_slash,
 };
 use rolldown_utils::{
-  dashmap::FxDashMap,
-  hash_placeholder::HashPlaceholderGenerator,
-  indexmap::FxIndexSet,
-  rayon::{IntoParallelRefMutIterator as _, ParallelIterator as _},
+  dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator, index_vec_ext::IndexVecExt as _,
+  indexmap::FxIndexSet, node_style_absolute, rayon::ParallelIterator as _, url::clean_url,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath as _;
 use tracing::debug_span;
 
-const COMMON_JS_EXTENSIONS: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
+/// Extensions Rollup drops from a preserved module's chunk name and from `[name]`.
+/// Any other extension stays, so `card.json` is `card.json` in both places and emits
+/// as `card.json.js` instead of taking `card.js` from the real module.
+/// https://github.com/rollup/rollup/blob/master/src/Chunk.ts (`NON_ASSET_EXTENSIONS`)
+const NON_ASSET_EXTENSIONS: &[&str] = &["js", "jsx", "ts", "tsx", "mjs", "mts", "cjs", "cts"];
+
+/// Removes the extension of the last path segment of `name` if it is in
+/// [`NON_ASSET_EXTENSIONS`]. Rollup reads the extension of the sanitized id the same way
+/// (`getPreserveModulesChunkNameFromModule`), so another extension (`card.json`) or a trailing
+/// dot (`card.`) stays in the name.
+fn strip_non_asset_extension(name: &str) -> &str {
+  match Path::new(name).extension().and_then(|ext| ext.to_str()) {
+    Some(ext) if NON_ASSET_EXTENSIONS.contains(&ext) => {
+      name.strip_suffix(ext).and_then(|rest| rest.strip_suffix('.')).unwrap_or(name)
+    }
+    _ => name,
+  }
+}
 
 #[derive(Debug)]
 struct PreGeneratedChunkName {
   /// The representative name used for symbol deconflicting and chunk binding references.
   representative_chunk_name: ArcStr,
   /// The full chunk name including directory structure relative to `preserveModulesRoot`.
-  /// This appears in `PreRenderedChunk.name` and hooks like `entryFileNames`.
+  /// This appears in `PreRenderedChunk.name` and hooks like `entryFileNames`, and it is the
+  /// input for the `[name]` placeholder of filename templates.
   chunk_name: ArcStr,
-  /// The base filename for generating preliminary filenames.
-  /// Absolute path without extension, used as input to filename templates.
-  chunk_filename: ArcStr,
 }
 
 type DevtoolsPackageInfoEntry = (action::PackageInfo, FxIndexSet<String>, FxIndexSet<u32>);
+
+/// Representative chunk names keyed by chunk, plus the registry id of every inline common chunk
+/// record (records have a name but no file).
+type ChunkNamingResult = (FxHashMap<ChunkIdx, ArcStr>, Vec<(ChunkIdx, ArcStr)>);
 
 fn is_devtools_source_importer(module_id: &str, cwd: &str, cwd_slash: &str) -> bool {
   fn is_path_inside(path: &str, parent: &str) -> bool {
@@ -86,30 +105,53 @@ fn ensure_devtools_package_info<'a>(
 use crate::{
   BundleOutput, SharedOptions,
   chunk_graph::ChunkGraph,
-  stages::link_stage::LinkStageOutput,
+  stages::{
+    generate_stage::compute_cross_chunk_links::FinalEsmInitMetadataAvailability,
+    link_stage::LinkStageOutput,
+  },
   type_alias::IndexEcmaAst,
   types::generator::GenerateContext,
   utils::chunk::{
     deconflict_chunk_symbols::deconflict_chunk_symbols,
     determine_export_mode::determine_export_mode, generate_pre_rendered_chunk,
     render_chunk_exports::get_chunk_export_names,
-    validate_options_for_multi_chunk_output::validate_options_for_multi_chunk_output,
   },
+  utils::external_import_interop::ChunkAssignments,
 };
 
+mod async_fallback_chunks;
 mod chunk_ext;
 mod chunk_optimizer;
 mod code_splitting;
 mod compute_cross_chunk_links;
 mod compute_wrapped_esm_init_metadata;
+mod deferred_groups;
+mod deferred_import_facades;
 mod detect_ineffective_dynamic_imports;
 mod dynamic_already_loaded;
+mod dynamic_entry_namespace;
+mod entry_facades;
+mod finalize_chunk_plan;
 mod finalize_modules;
+mod inline_common_chunks;
+mod lazy_host_inits;
 mod manual_code_splitting;
-mod minify_chunks;
-mod on_demand_wrapping;
+pub mod minify_chunks;
+mod order_analysis;
+pub mod order_wrap_state;
+mod order_wrapping;
+mod place_defer_declarations;
 mod post_banner_footer;
+mod reduced_chunk_graph;
 mod render_chunk_to_assets;
+mod resolve_file_urls;
+mod runtime_module_sweep;
+mod simulated_facade_inclusion;
+
+pub use compute_wrapped_esm_init_metadata::{FinalEsmInitMetadata, Sealed};
+pub use inline_common_chunks::{
+  CarriedRender, FileInlineNames, InlineCommonChunksState, InlineReader,
+};
 
 pub struct GenerateStage<'a> {
   link_output: &'a mut LinkStageOutput,
@@ -123,6 +165,12 @@ pub struct GenerateStage<'a> {
   /// `paths` option, it is resolved asynchronously here before entering sync rendering code,
   /// avoiding the need for `invoke_sync` which can cause deadlocks.
   resolved_paths: Option<PathsOutputOption>,
+  /// Decisions of `experimentalInlineCommonChunks`; empty unless the option is on.
+  inline_state: InlineCommonChunksState,
+  /// Carrier -> the records it prints, finalized and rendered for it (`finalize_inline_copies`);
+  /// moved out when the files are instantiated.
+  inline_renders: FxHashMap<ChunkIdx, Vec<CarriedRender>>,
+  hoisted_keep_names: FxHashMap<ModuleIdx, Vec<(CompactStr, CompactStr)>>,
 }
 
 impl<'a> GenerateStage<'a> {
@@ -132,67 +180,134 @@ impl<'a> GenerateStage<'a> {
     options: &'a SharedOptions,
     plugin_driver: &'a SharedPluginDriver,
   ) -> Self {
-    Self { link_output, ast_table, options, plugin_driver, resolved_paths: None }
+    Self {
+      link_output,
+      ast_table,
+      options,
+      plugin_driver,
+      resolved_paths: None,
+      inline_state: InlineCommonChunksState::default(),
+      inline_renders: FxHashMap::default(),
+      hoisted_keep_names: FxHashMap::default(),
+    }
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
   pub async fn generate(
     &mut self,
-    mut used_symbol_refs: UsedSymbolRefsBuilder,
+    mut used_symbol_refs_builder: UsedSymbolRefsBuilder,
   ) -> BuildResult<BundleOutput> {
     self.plugin_driver.render_start(self.options).await?;
-    let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs).await?;
+    self.prepare_inline_common_chunks().await?;
+    let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs_builder).await?;
 
-    // The chunk optimizer's re-run of the inclusion pass (inside `generate_chunks`) was the
-    // last writer; sealing consumes the builder, so nothing downstream can mutate the set.
-    let used_symbol_refs = used_symbol_refs.seal();
+    let finalize_chunk_plan::FinalizedChunkPlan {
+      mut order_state,
+      final_esm_init_metadata,
+      mut link_state,
+    } = self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder)?;
 
-    // Count only live chunks. Chunks merged away during chunk optimization (e.g.
-    // the standalone runtime chunk folded back into its host) stay in
-    // `chunk_table` as tombstones but are skipped at render time, so they must
-    // not count toward the multi-chunk check that gates single-file output.
-    let live_chunk_count = chunk_graph
-      .chunk_table
-      .len()
-      .saturating_sub(chunk_graph.post_chunk_optimization_operations.len());
-    if live_chunk_count > 1 {
-      validate_options_for_multi_chunk_output(self.options)?;
-    }
-
-    self.finalized_module_namespace_ref_usage();
-
+    // Order lowering and the unused-runtime sweep have had their last chance to update liveness.
+    // Sealing consumes the builder, so nothing downstream can mutate the set.
+    let used_symbol_refs = used_symbol_refs_builder.seal();
     self.compute_retained_export_symbols(&used_symbol_refs);
 
-    self.compute_cross_chunk_links(&mut chunk_graph, &used_symbol_refs);
+    let ast_table = std::mem::take(&mut self.ast_table);
+
+    // Cross-chunk linking in two halves. `experimentalInlineCommonChunks` decides on the derived
+    // final edges and registers the registry's runtime demand; a second derivation then carries
+    // that demand (it only adds edges to the runtime chunk) into the one commit. Records stay
+    // live chunks throughout, so their own edges are derived like any other chunk's, and the
+    // projection afterwards turns the logical edges into the physical file graph.
+    // See internal-docs/inline-common-chunks/implementation.md.
+    if self.select_inline_common_chunks(&mut chunk_graph, &link_state, &mut order_state) {
+      link_state = self.compute_cross_chunk_link_state(
+        &chunk_graph,
+        used_symbol_refs.view(),
+        &order_state,
+        FinalEsmInitMetadataAvailability::Sealed(&final_esm_init_metadata),
+      );
+    }
+    self.commit_cross_chunk_links(&mut chunk_graph, link_state, &used_symbol_refs);
+    self.apply_inline_common_chunks_links(&mut chunk_graph);
 
     self.ensure_lazy_module_initialization_order(&mut chunk_graph);
 
-    self.on_demand_wrapping(&mut chunk_graph);
+    self.merge_cjs_namespace(&mut chunk_graph, &order_state);
+    self.merge_deferred_cjs_namespaces(&mut chunk_graph);
 
-    self.merge_cjs_namespace(&mut chunk_graph);
-
-    // See internal-docs/devtools/implementation.md for devtools action lifecycle.
-    self.trace_action_chunks_infos(&chunk_graph);
-
-    let mut warnings = vec![];
-    self.compute_chunk_output_exports(&mut chunk_graph, &mut warnings, &used_symbol_refs)?;
-    if !warnings.is_empty() {
-      self.link_output.warnings.extend(warnings);
+    // With `import defer`, the trace comes after the plan below, so that it lists the init chunks.
+    let import_defer = self.options.experimental.is_import_defer_enabled();
+    if !import_defer {
+      self.trace_action_chunks_infos(&chunk_graph);
     }
 
-    let index_chunk_id_to_name =
+    let mut warnings = vec![];
+    self.compute_chunk_output_exports(
+      &mut chunk_graph,
+      &mut warnings,
+      &used_symbol_refs,
+      &order_state,
+    )?;
+    if !warnings.is_empty() {
+      self.link_output.diagnostics.extend(warnings);
+    }
+    // After the export modes: in `cjs` output, a `Named` CommonJS entry runs its module in a
+    // getter. Before the names: the plan adds the init chunks.
+    self.plan_lazy_host_inits(
+      &mut chunk_graph,
+      &order_state,
+      &used_symbol_refs,
+      &final_esm_init_metadata,
+    );
+    if import_defer {
+      self.add_deferred_import_facades(&mut chunk_graph, &order_state);
+      self.trace_action_chunks_infos(&chunk_graph);
+    }
+
+    let (index_chunk_id_to_name, inline_record_ids) =
       self.generate_chunk_name_and_preliminary_filenames(&mut chunk_graph).await?;
+    for (chunk_idx, id) in inline_record_ids {
+      self.inline_state.set_record_id(chunk_idx, id);
+    }
     set_emitted_chunk_preliminary_filenames(&self.plugin_driver.file_emitter, &chunk_graph);
 
+    // A file names its carried records' modules together with its own.
+    // See internal-docs/inline-common-chunks/implementation.md ("Deconflicting").
+    let inline_naming_inputs = self.inline_naming_inputs(&chunk_graph);
+    let node_require_ref = self
+      .options
+      .polyfill_require_for_esm_format_with_node_platform()
+      .then(|| self.link_output.runtime.resolve_symbol("__require"));
     debug_span!("deconflict_chunk_symbols").in_scope(|| {
-      chunk_graph.chunk_table.par_iter_mut().for_each(|chunk| {
-        deconflict_chunk_symbols(
-          chunk,
-          self.link_output,
-          self.options.format,
-          &index_chunk_id_to_name,
-        );
-      });
+      // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
+      // deconflicting can attribute recorded external interop to the chunk it belongs to.
+      let ChunkGraph { chunk_table, module_to_chunk, post_chunk_optimization_operations, .. } =
+        &mut chunk_graph;
+      let chunk_assignments =
+        ChunkAssignments::new(&*module_to_chunk, &*post_chunk_optimization_operations);
+      let inline_names = chunk_table
+        .par_iter_mut_enumerated()
+        .filter(|(chunk_idx, _)| !self.inline_state.is_record(*chunk_idx))
+        .filter_map(|(chunk_idx, chunk)| {
+          let names = deconflict_chunk_symbols(
+            chunk_idx,
+            chunk,
+            self.link_output,
+            &order_state,
+            self.options.format,
+            self.options.experimental.chunk_modules_order.unwrap_or_default(),
+            node_require_ref,
+            &index_chunk_id_to_name,
+            chunk_assignments,
+            inline_naming_inputs.get(&chunk_idx),
+          )?;
+          Some((chunk_idx, names))
+        })
+        .collect::<Vec<_>>();
+      for (chunk_idx, names) in inline_names {
+        self.inline_state.set_file_names(chunk_idx, names);
+      }
     });
 
     // Pre-resolve paths for external modules to avoid sync JS callbacks during rendering.
@@ -203,15 +318,36 @@ impl<'a> GenerateStage<'a> {
         .module_table
         .modules
         .iter()
-        .filter_map(|m| m.as_external().map(|e| e.id.as_str()));
+        .filter_map(|m| m.as_external().map(|e| e.id.raw_id()));
       self.resolved_paths = Some(paths.resolve_all(ids).await);
     }
 
-    let mut ast_table = std::mem::take(&mut self.ast_table);
-    self.compute_wrapped_esm_init_metadata(&ast_table, &chunk_graph);
-    self.finalize_modules(&mut chunk_graph, &mut ast_table);
+    let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
+    let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
+    self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
+    let printed_modules = self.finalize_modules(
+      &mut chunk_graph,
+      ast_table,
+      &resolved_file_urls,
+      &used_symbol_refs,
+      &order_state,
+      &final_esm_init_metadata,
+    )?;
+    if node_require_ref.is_some() {
+      for chunk in chunk_graph.chunk_table.iter_mut() {
+        if let Some((module, _)) = chunk.node_require_import() {
+          let import = StaticImport::External(module);
+          if !chunk.static_imports.contains(&import) {
+            chunk.static_imports.push(import);
+          }
+        }
+      }
+    }
+    Self::place_defer_declarations(&mut chunk_graph, defer_placements);
     self.detect_ineffective_dynamic_imports(&chunk_graph);
-    self.render_chunk_to_assets(&chunk_graph, ast_table, &used_symbol_refs).await
+    self
+      .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)
+      .await
   }
 
   /// Notices:
@@ -220,124 +356,135 @@ impl<'a> GenerateStage<'a> {
   async fn generate_chunk_name_and_preliminary_filenames(
     &self,
     chunk_graph: &mut ChunkGraph,
-  ) -> BuildResult<FxHashMap<ChunkIdx, ArcStr>> {
+  ) -> BuildResult<ChunkNamingResult> {
     let modules = &self.link_output.module_table.modules;
 
     let mut index_chunk_id_to_representative_name = FxHashMap::default();
 
-    let index_pre_generated_names_futures = chunk_graph.chunk_table.iter().map(|chunk| {
+    let chunk_table = &chunk_graph.chunk_table;
+    let host_by_init_chunk = &chunk_graph.lazy_host_inits.host_by_init_chunk;
+    let index_pre_generated_names_futures = chunk_table.iter_enumerated().map(|(idx, chunk)| {
+      let is_record = self.inline_state.is_record(idx);
+      let loaded_record = self.inline_state.loaded_record(idx);
       let sanitize_filename = self.options.sanitize_filename.clone();
       let preserve_modules_root = self.options.preserve_modules_root.clone();
       let input_base = chunk.input_base.clone();
       let virtual_dirname = self.options.virtual_dirname.clone();
+      let cwd = self.options.cwd.clone();
       async move {
         if let Some(name) = &chunk.name {
           let name = sanitize_filename.call(name).await?;
           return anyhow::Ok(PreGeneratedChunkName {
             representative_chunk_name: name.clone(),
-            chunk_name: name.clone(),
-            chunk_filename: name,
+            chunk_name: name,
           });
         }
         match chunk.kind {
           ChunkKind::EntryPoint { module: entry_module_id, meta, .. } => {
             let module = &modules[entry_module_id];
             let generated = if self.options.preserve_modules {
-              let module_id = module.id().as_str();
-              let (representative_chunk_name, absolute_chunk_file_name, ext) =
-                representative_file_name_for_preserve_modules(module_id.as_path());
+              // Import attributes are not part of the file name.
+              let module_id = module.id().raw_id();
+              // The representative name keeps the file stem of the full id, as before.
+              // Rollup also derives the chunk variable name from the full id
+              // (`getAliasName(module.id)`).
+              let representative_chunk_name =
+                module_id.as_path().file_stem().and_then(|f| f.to_str()).unwrap_or(module_id);
 
-              let sanitized_absolute_filename =
-                sanitize_filename.call(absolute_chunk_file_name.as_str()).await?;
-
-              // Apply the same logic as get_preserve_modules_chunk_name to include directory structure
-              let chunk_name = {
-                let p = PathBuf::from(sanitized_absolute_filename.as_str());
-                let relative_path = if p.is_absolute() {
-                  if let Some(ref preserve_modules_root) = preserve_modules_root {
-                    // See internal-docs/module-id/implementation.md: output paths may normalize separators even
-                    // when module ids keep native separators.
-                    if let Some(relative_path) = strip_path_prefix_to_slash(
-                      absolute_chunk_file_name.as_path(),
-                      preserve_modules_root.as_path(),
-                    ) {
-                      relative_path
-                    } else {
-                      p.relative(input_base.as_str()).to_slash_lossy().into_owned()
-                    }
+              // Like Rollup, the name ignores the id after its first `?` or `#`, also in a
+              // directory name (`getPreserveModulesChunkNameFromModule`, `rollup/src/Chunk.ts`).
+              // The relative path is built from the raw id, with its extension, and sanitized
+              // once at the end: `preserveModulesRoot` and the input base are raw paths, so a
+              // sanitized id may no longer start with them, or may start with another directory
+              // that sanitizes to the same name.
+              let relative_path = {
+                let p = PathBuf::from(clean_url(module_id));
+                // Besides genuinely absolute paths, `node_style_absolute` anchors
+                // a rooted-but-volume-less id (`/favicon`, `\favicon`) to the
+                // cwd volume root (a drive or UNC share): Node and Rollup treat
+                // such ids as absolute, but Rust's
+                // `Path::is_absolute()` reports them as non-absolute on Windows,
+                // and letting them fall into the `virtual_dirname` join below
+                // would discard the prefix and leak the leading slash into
+                // `[name]`.
+                if let Some(abs) = node_style_absolute(&p, &cwd) {
+                  let stripped_by_root =
+                    preserve_modules_root.as_ref().and_then(|preserve_modules_root| {
+                      // See internal-docs/module-id/implementation.md: output paths may normalize separators even
+                      // when module ids keep native separators.
+                      strip_path_prefix_to_slash(&abs, preserve_modules_root.as_path())
+                    });
+                  if let Some(relative_path) = stripped_by_root {
+                    relative_path
                   } else {
-                    p.relative(input_base.as_str()).to_slash_lossy().into_owned()
+                    relative_path_to_slash(abs, input_base.as_str())
                   }
                 } else {
-                  PathBuf::from(virtual_dirname.as_str()).join(p).to_slash_lossy().into_owned()
-                };
-                // `p` may be an absolute or relative path without extension, depending on the module path.
-                // Now we need to add the extension back when generating the relative chunk name.
-                // skip some common extension https://github.com/rollup/rollup/pull/4565/files
-                match ext.as_deref() {
-                  Some(e) if COMMON_JS_EXTENSIONS.contains(&e) => relative_path,
-                  Some(e) if !e.is_empty() => format!("{relative_path}.{e}"),
-                  _ => relative_path,
+                  path_buf_to_slash(PathBuf::from(virtual_dirname.as_str()).join(p))
                 }
+              };
+              // The chunk name is also the `[name]` placeholder. Like Rollup, it keeps the
+              // extension unless it is a JS/TS one, and it reads the extension after sanitize:
+              // https://github.com/rollup/rollup/pull/4565/files
+              let sanitized_path = sanitize_filename.call_relative(&relative_path).await?;
+              let chunk_name = match strip_non_asset_extension(&sanitized_path) {
+                name if name.len() == sanitized_path.len() => sanitized_path,
+                name => ArcStr::from(name),
               };
 
               let sanitized_representative_chunk_name =
-                sanitize_filename.call(&representative_chunk_name).await?;
+                sanitize_filename.call(representative_chunk_name).await?;
               PreGeneratedChunkName {
                 representative_chunk_name: sanitized_representative_chunk_name,
-                chunk_name: chunk_name.into(),
-                chunk_filename: sanitized_absolute_filename,
+                chunk_name,
               }
             } else if meta.contains(rolldown_common::ChunkMeta::UserDefinedEntry) {
               // try extract meaningful input name from path
               if let Some(file_stem) =
-                module.id().as_str().as_path().file_stem().and_then(|f| f.to_str())
+                module.id().raw_id().as_path().file_stem().and_then(|f| f.to_str())
               {
                 let name = sanitize_filename.call(file_stem).await?;
-                PreGeneratedChunkName {
-                  chunk_name: name.clone(),
-                  representative_chunk_name: name.clone(),
-                  chunk_filename: name,
-                }
+                PreGeneratedChunkName { chunk_name: name.clone(), representative_chunk_name: name }
               } else {
                 let name = arcstr::literal!("input");
-                PreGeneratedChunkName {
-                  representative_chunk_name: name.clone(),
-                  chunk_name: name.clone(),
-                  chunk_filename: name,
-                }
+                PreGeneratedChunkName { representative_chunk_name: name.clone(), chunk_name: name }
               }
             } else {
               let chunk_name = sanitize_filename.call(&module.id().representative_name()).await?;
 
-              PreGeneratedChunkName {
-                representative_chunk_name: chunk_name.clone(),
-                chunk_name: chunk_name.clone(),
-                chunk_filename: chunk_name,
-              }
+              PreGeneratedChunkName { representative_chunk_name: chunk_name.clone(), chunk_name }
             };
             Ok(generated)
           }
           ChunkKind::Common => {
             // - rollup use the first entered/last executed module as the `[name]` of common chunks.
             // - esbuild always use 'chunk' as the `[name]`. However we try to make the name more meaningful here.
-            if let Some(module_id) =
-              chunk.modules.iter().rev().find(|each| **each != self.link_output.runtime.id())
-            {
+            // The file an `import()` loads for an inline common chunk record has no modules of its
+            // own and is named like the record.
+            let named_after = loaded_record.map_or(chunk, |record| &chunk_table[record]);
+            // An init chunk has no modules. It takes the name of its deferred module, and
+            // `name_lazy_host_init_chunks` adds `.init`.
+            let init_module = host_by_init_chunk.get(&idx).map(|(_, module_idx)| module_idx);
+            if let Some(module_id) = init_module.or_else(|| {
+              named_after.modules.iter().rev().find(|each| **each != self.link_output.runtime.id())
+            }) {
               let module = &modules[*module_id];
               let name = module.id().representative_name();
-              let sanitized_filename = sanitize_filename.call(&name).await?;
+              // A record is no file, so the `sanitizeFileName` hook does not run for it.
+              let sanitized_filename = if is_record {
+                ArcStr::from(name.as_ref())
+              } else {
+                sanitize_filename.call(&name).await?
+              };
               Ok(PreGeneratedChunkName {
                 representative_chunk_name: sanitized_filename.clone(),
-                chunk_name: sanitized_filename.clone(),
-                chunk_filename: sanitized_filename,
+                chunk_name: sanitized_filename,
               })
             } else {
               let name = arcstr::literal!("chunk");
               Ok(PreGeneratedChunkName {
                 representative_chunk_name: name.clone(),
-                chunk_name: name.clone(),
-                chunk_filename: name,
+                chunk_name: name,
               })
             }
           }
@@ -347,15 +494,31 @@ impl<'a> GenerateStage<'a> {
 
     let mut index_pre_generated_names: IndexVec<ChunkIdx, PreGeneratedChunkName> =
       try_join_all(index_pre_generated_names_futures).await?.into();
+    Self::name_lazy_host_init_chunks(chunk_graph, &mut index_pre_generated_names);
+    let lazy_host_init_reserved_names = self.lazy_host_init_reserved_names(chunk_graph);
+    let index_record_module_ids: FxHashMap<ChunkIdx, Vec<rolldown_common::ModuleId>> = self
+      .inline_state
+      .record_indices()
+      .map(|record_idx| {
+        let module_ids = chunk_graph.chunk_table[record_idx]
+          .modules
+          .iter()
+          .map(|module_idx| modules[*module_idx].id().as_str().into())
+          .collect();
+        (record_idx, module_ids)
+      })
+      .collect();
 
     let mut hash_placeholder_generator = HashPlaceholderGenerator::default();
 
     let used_name_counts = FxDashMap::default();
+    let output_dir = absolutize_path_buf(self.options.cwd.join(&self.options.out_dir));
+    let mut record_ids = Vec::new();
+    let mut taken_record_ids = FxHashSet::default();
 
     for chunk_id in &chunk_graph.sorted_chunk_idx_vec {
       let chunk = &mut chunk_graph.chunk_table[*chunk_id];
       if chunk.preliminary_filename.is_some() {
-        // Already generated
         continue;
       }
 
@@ -363,34 +526,139 @@ impl<'a> GenerateStage<'a> {
       // Notice we didn't used deconflict name here, chunk names are allowed to be duplicated.
       index_chunk_id_to_representative_name
         .insert(*chunk_id, pre_generated_chunk_name.representative_chunk_name.clone());
-      let pre_rendered_chunk =
+      if self.inline_state.is_record(*chunk_id) {
+        // A record is no file: no filename template runs and nothing below is assigned. Its id
+        // follows the chunk name and the record's module set, see `record_id`.
+        let chunk_name = pre_generated_chunk_name.chunk_name.clone();
+        let id = inline_common_chunks::record_id(
+          &chunk_name,
+          chunk.modules.iter().map(|module_idx| modules[*module_idx].stable_id().as_str()),
+          &mut taken_record_ids,
+        );
+        record_ids.push((*chunk_id, id));
+        chunk.name = Some(chunk_name);
+        continue;
+      }
+      let mut pre_rendered_chunk =
         generate_pre_rendered_chunk(chunk, &pre_generated_chunk_name.chunk_name, self.link_output);
-
-      let preliminary_filename = chunk
+      // The modules of every carried record are printed into this file, so `chunkFileNames` and
+      // the rendered chunk see them among `moduleIds`.
+      for record_idx in self.inline_state.carried_by(*chunk_id) {
+        pre_rendered_chunk
+          .module_ids
+          .extend(index_record_module_ids.get(record_idx).into_iter().flatten().cloned());
+      }
+      let mut preliminary_filename = chunk
         .generate_preliminary_filename(
           self.options,
           &pre_rendered_chunk,
-          &pre_generated_chunk_name.chunk_filename,
+          &pre_generated_chunk_name.chunk_name,
           &mut hash_placeholder_generator,
           &used_name_counts,
         )
         .await?;
-
+      if chunk_graph.lazy_host_inits.host_by_init_chunk.contains_key(chunk_id) {
+        preliminary_filename = lazy_host_inits::avoid_reserved_names(
+          preliminary_filename,
+          &lazy_host_init_reserved_names,
+          &used_name_counts,
+        );
+      }
       // Defer chunk name assignment to make sure at this point only entry chunk have a name
       // if user provided one.
       chunk.name = Some(pre_generated_chunk_name.chunk_name.clone());
 
-      chunk.pre_rendered_chunk = Some(pre_rendered_chunk);
-
-      chunk.absolute_preliminary_filename = Some(
-        preliminary_filename
-          .absolutize_with(self.options.cwd.join(&self.options.out_dir))
-          .into_owned()
-          .expect_into_string(),
-      );
+      chunk.absolute_preliminary_filename =
+        Some(preliminary_filename.absolutize_with(&output_dir).into_owned().expect_into_string());
       chunk.preliminary_filename = Some(preliminary_filename);
+      // Derives its `[chunkhash]` from the just-assigned `preliminary_filename`, so it must run
+      // after it.
+      let preliminary_sourcemap_filename = chunk
+        .generate_preliminary_sourcemap_filename(
+          self.options,
+          &pre_rendered_chunk,
+          &pre_generated_chunk_name.chunk_name,
+          &mut hash_placeholder_generator,
+          &used_name_counts,
+        )
+        .await?;
+      chunk.preliminary_sourcemap_filename = preliminary_sourcemap_filename;
+      chunk.pre_rendered_chunk = Some(pre_rendered_chunk);
     }
-    Ok(index_chunk_id_to_representative_name)
+    if self.options.file.is_none() {
+      self.deconflict_template_filenames(chunk_graph, &output_dir);
+    }
+    Ok((index_chunk_id_to_representative_name, record_ids))
+  }
+
+  fn deconflict_template_filenames(&self, chunk_graph: &mut ChunkGraph, output_dir: &Path) {
+    use rolldown_common::{PreliminaryFilename, SourceMapType};
+    use rolldown_std_utils::PathExt as _;
+    use rolldown_utils::make_unique_name::{
+      make_unique_name, release_unique_name, try_reserve_unique_name,
+    };
+
+    let normalize = |path: &Path| path.normalize().expect_to_slash();
+    let removed = &chunk_graph.post_chunk_optimization_operations;
+    let explicit_names: FxHashSet<_> = chunk_graph
+      .chunk_idx_to_reference_ids
+      .keys()
+      .filter(|idx| !removed.contains_key(idx))
+      .filter_map(|&idx| chunk_graph.chunk_table[idx].file_name.as_ref())
+      .map(|name| normalize(name.as_path()))
+      .collect();
+    if explicit_names.is_empty() {
+      return;
+    }
+    let map_files =
+      matches!(self.options.sourcemap, Some(SourceMapType::File | SourceMapType::Hidden));
+    let map_name = |name: &ArcStr| ArcStr::from(format!("{name}.map"));
+    let mut reserved_names = None;
+    for idx in &chunk_graph.sorted_chunk_idx_vec {
+      let chunk = &chunk_graph.chunk_table[*idx];
+      if let Some(name) = chunk.preliminary_filename.as_ref()
+        && chunk.file_name.is_none()
+        && name.hash_placeholder().is_none()
+        && !removed.contains_key(idx)
+      {
+        let name = normalize(name.as_path());
+        if !explicit_names.contains(&name) {
+          continue;
+        }
+        let reserved = reserved_names.get_or_insert_with(|| {
+          let reserved = FxDashMap::default();
+          let chunk_names = chunk_graph.chunk_table.iter_enumerated().flat_map(|(idx, chunk)| {
+            let filename = chunk.preliminary_filename.as_deref();
+            // `getFileName` can still return a removed chunk's preliminary filename.
+            if removed.contains_key(&idx) {
+              return [filename.cloned(), None];
+            }
+            let map = chunk.preliminary_sourcemap_filename.as_deref().filter(|_| map_files);
+            let map = map.cloned().or_else(|| filename.filter(|_| map_files).map(map_name));
+            [filename.cloned(), map]
+          });
+          let emitted_names = self.plugin_driver.file_emitter.asset_and_prebuilt_chunk_filenames();
+          for name in chunk_names.flatten().chain(emitted_names) {
+            for path in name.as_path().ancestors().filter(|path| !path.as_os_str().is_empty()) {
+              try_reserve_unique_name(&normalize(path).into(), &reserved);
+            }
+          }
+          reserved
+        });
+        let name = ArcStr::from(name);
+        let implicit_map = map_files && chunk.preliminary_sourcemap_filename.is_none();
+        let mut candidate = make_unique_name(&name, reserved);
+        while implicit_map && !try_reserve_unique_name(&map_name(&candidate), reserved) {
+          release_unique_name(&candidate, reserved);
+          candidate = make_unique_name(&name, reserved);
+        }
+        let name = PreliminaryFilename::new(candidate, None);
+        let chunk = &mut chunk_graph.chunk_table[*idx];
+        chunk.absolute_preliminary_filename =
+          Some(name.absolutize_with(output_dir).into_owned().expect_into_string());
+        chunk.preliminary_filename = Some(name);
+      }
+    }
   }
 
   fn compute_chunk_output_exports(
@@ -398,11 +666,18 @@ impl<'a> GenerateStage<'a> {
     chunk_graph: &mut ChunkGraph,
     warnings: &mut Vec<BuildDiagnostic>,
     used_symbol_refs: &UsedSymbolRefs,
+    order_state: &order_wrap_state::OrderWrapState,
   ) -> BuildResult<()> {
+    let cyclic_modules = if self.options.preserve_modules {
+      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
+    } else {
+      FxHashSet::default()
+    };
+
     // Collect all the chunk data we need first
     let mut chunk_export_data = Vec::new();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
-      if let Some(entry_module) = chunk.user_defined_entry_module(&self.link_output.module_table) {
+      if let Some(entry_module) = self.export_mode_module(chunk, &cyclic_modules) {
         let export_names = get_chunk_export_names(chunk, self.link_output);
         chunk_export_data.push((chunk_idx, entry_module, export_names));
       }
@@ -417,12 +692,15 @@ impl<'a> GenerateStage<'a> {
           options: self.options,
           link_output: self.link_output,
           used_symbol_refs,
+          order_wrap_state: order_state,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          module_id_to_codegen_ret: Vec::new(),
           render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),
+          inline_state: &self.inline_state,
+          carried_renders: vec![],
+          hoisted_keep_names: &self.hoisted_keep_names,
         },
         entry_module,
         &export_names,
@@ -432,12 +710,62 @@ impl<'a> GenerateStage<'a> {
 
     // Set common chunks to Named
     for chunk in chunk_graph.chunk_table.iter_mut() {
-      if chunk.user_defined_entry_module(&self.link_output.module_table).is_none() {
+      if self.export_mode_module(chunk, &cyclic_modules).is_none() {
         chunk.output_exports = OutputExports::Named;
       }
     }
 
     Ok(())
+  }
+
+  /// The module whose exports decide a chunk's `output.exports` mode.
+  ///
+  /// User-defined entries always resolve their own mode. Rollup also applies `output.exports` to
+  /// every other chunk when `preserveModules` is on, since each chunk is a facade for exactly one
+  /// module, so those chunks resolve their own mode as well, with exceptions that keep the
+  /// `Named` fallback:
+  ///
+  /// - The synthetic runtime module, an internal detail with named helpers.
+  /// - A CommonJS-wrapped module. In `Named` mode its chunk exports a lazy `default` getter, so
+  ///   the module runs when an importer reads it, as Node runs it at its `require()` call. A
+  ///   `default`-mode chunk would run it as soon as an importer's file loads.
+  /// - A chunk that also exposes bindings beyond its declared exports, because a `default`-mode
+  ///   chunk can carry nothing else: bundler-internal wrapper or namespace symbols that other
+  ///   chunks reach through it, or `export *` that reaches an external module, directly or
+  ///   through other preserved modules, whose names are installed on `exports` at runtime from
+  ///   the chunk's entry-level external list.
+  /// - A module on a static import or `require()` cycle. A `default`-mode chunk replaces
+  ///   `module.exports`, so an importer that runs while the module is still executing would keep
+  ///   the empty object `require()` returned.
+  fn export_mode_module(
+    &self,
+    chunk: &Chunk,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
+  ) -> Option<&NormalModule> {
+    if let Some(module) = chunk.user_defined_entry_module(&self.link_output.module_table) {
+      return Some(module);
+    }
+    if !self.options.preserve_modules {
+      return None;
+    }
+    let module = chunk.entry_module(&self.link_output.module_table)?;
+    if module.idx == self.link_output.runtime.id() || cyclic_modules.contains(&module.idx) {
+      return None;
+    }
+    if !chunk.entry_level_external_module_idx.is_empty() {
+      return None;
+    }
+    let meta = &self.link_output.metas[module.idx];
+    if matches!(meta.wrap_kind(), WrapKind::Cjs) {
+      return None;
+    }
+    let is_declared_export =
+      |name: &CompactStr| meta.sorted_and_non_ambiguous_resolved_exports.contains_key(name);
+    chunk
+      .exports_to_other_chunks
+      .values()
+      .all(|aliases| aliases.iter().all(is_declared_export))
+      .then_some(module)
   }
 
   fn trace_action_chunks_infos(&self, chunk_graph: &ChunkGraph) {
@@ -476,6 +804,40 @@ impl<'a> GenerateStage<'a> {
         });
       }
       trace_action!(action::ChunkGraphReady { action: "ChunkGraphReady", chunks: chunk_infos });
+    }
+  }
+
+  /// Per-module rendered sizes (post tree-shaking, pre whole-chunk minification), summed across
+  /// every chunk a module was bundled into — the byte weights the metrics sink's dominator-tree
+  /// retained-size analysis attributes over the module graph.
+  fn trace_action_module_rendered(
+    &self,
+    instantiated_chunks: &crate::type_alias::IndexInstantiatedChunks,
+  ) {
+    if trace_action_enabled!() {
+      let mut bytes_by_module: FxHashMap<&str, u64> = FxHashMap::default();
+      for chunk in instantiated_chunks {
+        let ecma_meta = &chunk.ecma_meta;
+        for (module_id, rendered_module) in ecma_meta
+          .rendered_chunk
+          .modules
+          .keys
+          .iter()
+          .zip(ecma_meta.rendered_chunk.modules.values.iter())
+        {
+          *bytes_by_module.entry(module_id.as_str()).or_default() +=
+            rendered_module.rendered_byte_length() as u64;
+        }
+      }
+      let mut modules: Vec<action::ModuleRendered> = bytes_by_module
+        .into_iter()
+        .map(|(id, bytes)| action::ModuleRendered {
+          id: id.to_string(),
+          bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+        })
+        .collect();
+      modules.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+      trace_action!(action::ModuleRenderedReady { action: "ModuleRenderedReady", modules });
     }
   }
 
@@ -537,9 +899,7 @@ impl<'a> GenerateStage<'a> {
       }
 
       for chunk in instantiated_chunks {
-        let InstantiationKind::Ecma(ecma_meta) = &chunk.kind else {
-          continue;
-        };
+        let ecma_meta = &chunk.ecma_meta;
 
         for (module_id, rendered_module) in ecma_meta
           .rendered_chunk
@@ -555,9 +915,9 @@ impl<'a> GenerateStage<'a> {
             continue;
           };
 
-          let rendered_length =
-            u32::try_from(rendered_module.rendered_length()).unwrap_or(u32::MAX);
-          package_info.size = package_info.size.saturating_add(rendered_length);
+          let rendered_byte_length =
+            u32::try_from(rendered_module.rendered_byte_length()).unwrap_or(u32::MAX);
+          package_info.size = package_info.size.saturating_add(rendered_byte_length);
         }
       }
 
@@ -571,6 +931,31 @@ impl<'a> GenerateStage<'a> {
       });
 
       trace_action!(action::PackageGraphReady { action: "PackageGraphReady", packages });
+    }
+  }
+}
+
+fn rendered_module_set(chunk_graph: &ChunkGraph) -> FxHashSet<ModuleIdx> {
+  chunk_graph
+    .chunk_table
+    .iter_enumerated()
+    .filter(|(chunk_idx, _)| chunk_graph.chunk_is_live(*chunk_idx))
+    .flat_map(|(_, chunk)| chunk.modules.iter().copied())
+    .collect()
+}
+
+#[cfg(test)]
+mod test {
+  use super::strip_non_asset_extension;
+
+  #[test]
+  fn strip_non_asset_extension_keeps_other_extensions() {
+    assert_eq!(strip_non_asset_extension("foo.js"), "foo");
+    assert_eq!(strip_non_asset_extension("a/b.mts"), "a/b");
+    // Rollup keeps each of these names: the extension is not one of the eight, or the last
+    // segment has no extension.
+    for name in ["card.json", "card.", "a/.js", "foo.JS", "a.js/b"] {
+      assert_eq!(strip_non_asset_extension(name), name);
     }
   }
 }

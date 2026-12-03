@@ -1,4 +1,9 @@
-import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../../binding.cjs';
+import {
+  BindingBundler,
+  shutdownAsyncRuntime,
+  startAsyncRuntime,
+  trackOutputExternalMemory,
+} from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
 import type { HasProperty, TypeAssert } from '../../types/assert';
@@ -6,6 +11,7 @@ import type { RolldownOutput } from '../../types/rolldown-output';
 import { RolldownOutputImpl } from '../../types/rolldown-output-impl';
 import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { unwrapBindingResult } from '../../utils/error';
+import { noop } from '../../utils/misc';
 import { validateOption } from '../../utils/validator';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { rolldown } from './index';
@@ -23,15 +29,13 @@ Symbol.asyncDispose ??= Symbol('Symbol.asyncDispose');
 export class RolldownBuild {
   #inputOptions: InputOptions;
   #bundler: BindingBundler;
-  #stopWorkers?: () => Promise<void>;
-
-  /** @internal */
-  static asyncRuntimeShutdown = false;
+  #closing?: Promise<void>;
 
   /** @hidden should not be used directly */
   constructor(inputOptions: InputOptions) {
     this.#inputOptions = inputOptions;
     this.#bundler = new BindingBundler();
+    startAsyncRuntime();
   }
 
   /**
@@ -91,11 +95,25 @@ export class RolldownBuild {
    * ```
    */
   async close(): Promise<void> {
-    await this.#stopWorkers?.();
-    await this.#bundler.close();
-    shutdownAsyncRuntime();
-    RolldownBuild.asyncRuntimeShutdown = true;
-    this.#stopWorkers = void 0;
+    // Every cleanup step (`BindingBundler.close`, release the async runtime) runs exactly once,
+    // even when the native close fails, and a repeated `close` never re-runs any of them. The first
+    // caller gets any error; a repeat only waits.
+    // See internal-docs/rust-classic-bundler/implementation.md ("Close Mechanism").
+    if (this.#closing) {
+      await this.#closing.catch(noop);
+      return;
+    }
+    this.#closing = this.#close();
+    await this.#closing;
+  }
+
+  async #close(): Promise<void> {
+    try {
+      // `BindingBundler.close` spawns onto the runtime, so release only after it settles.
+      await this.#bundler.close();
+    } finally {
+      shutdownAsyncRuntime();
+    }
   }
 
   /** @hidden documented in close method */
@@ -116,26 +134,18 @@ export class RolldownBuild {
 
   async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
     validateOption('output', outputOptions);
-    await this.#stopWorkers?.();
-    const option = await createBundlerOptions(this.#inputOptions, outputOptions, false);
-
-    if (RolldownBuild.asyncRuntimeShutdown) {
-      startAsyncRuntime();
-    }
-
-    try {
-      this.#stopWorkers = option.stopWorkers;
-      let output: Awaited<ReturnType<BindingBundler['generate']>>;
-      if (isWrite) {
-        output = await this.#bundler.write(option.bundlerOptions);
-      } else {
-        output = await this.#bundler.generate(option.bundlerOptions);
-      }
-      return new RolldownOutputImpl(unwrapBindingResult(output));
-    } catch (e) {
-      await option.stopWorkers?.();
-      throw e;
-    }
+    const bundlerOptions = await createBundlerOptions(
+      this.#inputOptions,
+      outputOptions,
+      /* watchMode */ false,
+      /* measureTimings */ true,
+    );
+    const output = isWrite
+      ? await this.#bundler.write(bundlerOptions)
+      : await this.#bundler.generate(bundlerOptions);
+    const bindingOutputs = unwrapBindingResult(output);
+    trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
+    return new RolldownOutputImpl(bindingOutputs);
   }
 }
 

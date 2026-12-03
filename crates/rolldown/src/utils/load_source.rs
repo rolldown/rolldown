@@ -1,49 +1,74 @@
 use std::{borrow::Cow, path::Path};
 
 use rolldown_common::{
-  ModuleIdx, ModuleType, NormalizedBundlerOptions, ResolvedId, SourcemapChainElement, StrOrBytes,
-  side_effects::HookSideEffects,
+  EmittedAsset, ModuleId, ModuleIdx, ModuleType, NormalizedBundlerOptions, ResolvedId,
+  SourcemapChainElement, StrOrBytes, side_effects::HookSideEffects,
 };
 use rolldown_fs::FileSystem;
-use rolldown_plugin::{HookLoadArgs, PluginDriver};
+use rolldown_plugin::{HookLoadArgs, PluginDriver, SharedModuleCacheRecorder};
+use rolldown_utils::url::clean_url;
 use rustc_hash::FxHashMap;
 
 #[expect(clippy::too_many_arguments)]
-pub async fn load_source<Fs: FileSystem + 'static>(
+pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   plugin_driver: &PluginDriver,
   resolved_id: &ResolvedId,
   fs: Fs,
   sourcemap_chain: &mut Vec<SourcemapChainElement>,
   side_effects: &mut Option<HookSideEffects>,
+  declared_module_size: &mut Option<usize>,
   options: &NormalizedBundlerOptions,
   asserted_module_type: Option<&ModuleType>,
   is_read_from_disk: &mut bool,
   module_idx: ModuleIdx,
+  cache_recorder: Option<&SharedModuleCacheRecorder>,
+  // The contents of the module file, when the persistent cache already read them for the module
+  // key. Using them makes the module key match what is loaded, also if the file changes during the
+  // build.
+  preloaded: Option<Vec<u8>>,
 ) -> anyhow::Result<(StrOrBytes, ModuleType)> {
+  let raw_id = resolved_id.id.raw_id();
   let (maybe_source, mut maybe_module_type) = if resolved_id.id.is_empty_module() {
     (Some(String::new()), Some(ModuleType::Empty))
   } else {
     plugin_driver
-      .load(&HookLoadArgs { id: &resolved_id.id, module_idx, asserted_module_type })
+      .load(
+        &HookLoadArgs {
+          id: &resolved_id.id,
+          raw_id,
+          attributes: &resolved_id.attributes,
+          module_idx,
+          asserted_module_type,
+        },
+        cache_recorder,
+      )
       .await?
       .map(|load_hook_output| {
         sourcemap_chain.extend(load_hook_output.map.map(SourcemapChainElement::Load));
         if let Some(v) = load_hook_output.side_effects {
+          plugin_driver.set_hook_side_effects(&resolved_id.id, *side_effects, v);
           *side_effects = Some(v);
+        }
+        if let Some(v) = load_hook_output.declared_module_size {
+          *declared_module_size = Some(v);
         }
         (Some(load_hook_output.code.to_string()), load_hook_output.module_type)
       })
       .unwrap_or_default()
   };
 
-  // If we're given a specific module type to use and the load hook did not provide a
-  // module_type, apply the asserted type. When a plugin's load hook returns a module_type
-  // (e.g. the asset module plugin returns Js after handling the asset), we trust the plugin's
-  // decision, even if it also returned source.
-  if let Some(asserted) = asserted_module_type {
-    if maybe_module_type.is_none() {
-      maybe_module_type = Some(asserted.clone());
-    }
+  emit_new_url_asset_if_missing(
+    plugin_driver,
+    options,
+    resolved_id,
+    asserted_module_type,
+    fs.clone(),
+  )
+  .await?;
+  // A `type` attribute with a built-in meaning beats the file extension, but not the plugin.
+  let attributes_module_type = resolved_id.attributes.module_type();
+  if maybe_module_type.is_none() {
+    maybe_module_type = attributes_module_type.clone();
   }
   if maybe_source.is_some() {
     *is_read_from_disk = false;
@@ -52,45 +77,19 @@ pub async fn load_source<Fs: FileSystem + 'static>(
   match (maybe_source, maybe_module_type) {
     (Some(source), Some(module_type)) => Ok((source.into(), module_type)),
     (source, None) => {
-      let guessed = get_module_loader_from_file_extension(&resolved_id.id, &options.module_types);
+      let guessed = get_module_loader_from_file_extension(raw_id, &options.module_types);
       match (source, guessed) {
         (None, None) => {
           // - Unknown module type,
           // - No loader to load corresponding module
           // - User don't specify moduleTypeMapping, we treated it as JS
-          Ok((
-            StrOrBytes::Str({
-              #[cfg(not(target_family = "wasm"))]
-              {
-                let id = resolved_id.id.clone();
-                tokio::runtime::Handle::current()
-                  .spawn_blocking(move || fs.read_to_string(Path::new(id.as_str())))
-                  .await??
-              }
-              #[cfg(target_family = "wasm")]
-              {
-                fs.read_to_string(Path::new(resolved_id.id.as_str()))?
-              }
-            }),
-            ModuleType::Js,
-          ))
+          Ok((StrOrBytes::Str(read_string(&resolved_id.id, fs, preloaded).await?), ModuleType::Js))
         }
         (source, Some(guessed)) => match &guessed {
           ModuleType::Base64 | ModuleType::Binary | ModuleType::Dataurl => Ok((
-            StrOrBytes::Bytes({
-              match source {
-                Some(s) => s.into_bytes(),
-                None => {
-                  if cfg!(target_family = "wasm") {
-                    fs.read(Path::new(resolved_id.id.as_str()))?
-                  } else {
-                    let id = resolved_id.id.clone();
-                    tokio::runtime::Handle::current()
-                      .spawn_blocking(move || fs.read(Path::new(id.as_str())))
-                      .await??
-                  }
-                }
-              }
+            StrOrBytes::Bytes(match source {
+              Some(s) => s.into_bytes(),
+              None => read_bytes(&resolved_id.id, fs, preloaded).await?,
             }),
             guessed,
           )),
@@ -113,22 +112,9 @@ pub async fn load_source<Fs: FileSystem + 'static>(
           | ModuleType::Empty
           | ModuleType::Css
           | ModuleType::Custom(_) => Ok((
-            StrOrBytes::Str({
-              if let Some(s) = source {
-                s
-              } else {
-                #[cfg(not(target_family = "wasm"))]
-                {
-                  let id = resolved_id.id.clone();
-                  tokio::runtime::Handle::current()
-                    .spawn_blocking(move || fs.read_to_string(Path::new(id.as_str())))
-                    .await??
-                }
-                #[cfg(target_family = "wasm")]
-                {
-                  fs.read_to_string(Path::new(resolved_id.id.as_str()))?
-                }
-              }
+            StrOrBytes::Str(match source {
+              Some(s) => s,
+              None => read_string(&resolved_id.id, fs, preloaded).await?,
             }),
             guessed,
           )),
@@ -137,10 +123,59 @@ pub async fn load_source<Fs: FileSystem + 'static>(
       }
     }
     (None, Some(ty)) => {
-      assert!(asserted_module_type.is_some(), "Invalid state");
-      Ok((read_file_by_module_type(Path::new(resolved_id.id.as_str()), &ty, fs).await?, ty))
+      assert!(asserted_module_type.is_some() || attributes_module_type.is_some(), "Invalid state");
+      Ok((read_file_by_module_type(Path::new(raw_id), &ty, fs, preloaded).await?, ty))
     }
   }
+}
+
+/// A plugin can load a `new URL()` target as code; the URL still needs its file.
+/// See internal-docs/plugin-asset-module/implementation.md
+pub async fn emit_new_url_asset_if_missing<Fs: FileSystem + 'static>(
+  plugin_driver: &PluginDriver,
+  options: &NormalizedBundlerOptions,
+  resolved_id: &ResolvedId,
+  asserted_module_type: Option<&ModuleType>,
+  fs: Fs,
+) -> anyhow::Result<()> {
+  if matches!(asserted_module_type, Some(ModuleType::Asset))
+    && resolved_id.id.is_path()
+    && fs.exists(Path::new(clean_url(resolved_id.id.raw_id())))
+    && plugin_driver.file_emitter.file_ref_for_module(&resolved_id.id).is_none()
+  {
+    emit_new_url_asset(plugin_driver, options, &resolved_id.id, fs).await?;
+  }
+  Ok(())
+}
+
+/// Emit `id` as an asset and associate it with the module, as the builtin asset-module plugin
+/// would have done if a user plugin had not loaded the module first.
+async fn emit_new_url_asset<Fs: FileSystem + 'static>(
+  plugin_driver: &PluginDriver,
+  options: &NormalizedBundlerOptions,
+  id: &str,
+  fs: Fs,
+) -> anyhow::Result<()> {
+  let clean_id = clean_url(id);
+  // The file is read from disk here, so watch it like the asset plugin does.
+  plugin_driver.watch_files.insert(clean_id.into());
+  let path = Path::new(clean_id).to_path_buf();
+  let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("asset").to_string();
+  let original_file_name =
+    path.strip_prefix(&options.cwd).unwrap_or(&path).to_string_lossy().into_owned();
+  let source = read_file_by_module_type(&path, &ModuleType::Binary, fs, None).await?;
+  let file = EmittedAsset {
+    name: Some(file_name),
+    original_file_name: Some(original_file_name),
+    source,
+    ..Default::default()
+  };
+  let asset_filename = options.asset_filename_with_file(&file).await?;
+  let sanitized_file_name = options.sanitize_file_name_with_file(&file).await?;
+  let reference_id =
+    plugin_driver.file_emitter.emit_file(file, asset_filename, sanitized_file_name)?;
+  plugin_driver.file_emitter.associate_module_with_file_ref(id, &reference_id);
+  Ok(())
 }
 
 /// ref: https://github.com/evanw/esbuild/blob/9c13ae1f06dfa909eb4a53882e3b7e4216a503fe/internal/bundler/bundler.go#L1161-L1183
@@ -157,12 +192,67 @@ fn get_module_loader_from_file_extension<S: AsRef<str>>(
   None
 }
 
+fn string_from_bytes(bytes: Vec<u8>) -> anyhow::Result<String> {
+  String::from_utf8(bytes).map_err(|_| {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8")
+      .into()
+  })
+}
+
+async fn read_string<Fs: FileSystem + 'static>(
+  id: &ModuleId,
+  fs: Fs,
+  preloaded: Option<Vec<u8>>,
+) -> anyhow::Result<String> {
+  if let Some(bytes) = preloaded {
+    return string_from_bytes(bytes);
+  }
+  #[cfg(not(target_family = "wasm"))]
+  {
+    let id = id.clone();
+    Ok(
+      rolldown_utils::futures::read_on_io_pool(move || fs.read_to_string(Path::new(id.raw_id())))
+        .await?,
+    )
+  }
+  #[cfg(target_family = "wasm")]
+  {
+    Ok(fs.read_to_string(Path::new(id.raw_id()))?)
+  }
+}
+
+async fn read_bytes<Fs: FileSystem + 'static>(
+  id: &ModuleId,
+  fs: Fs,
+  preloaded: Option<Vec<u8>>,
+) -> anyhow::Result<Vec<u8>> {
+  if let Some(bytes) = preloaded {
+    return Ok(bytes);
+  }
+  #[cfg(target_family = "wasm")]
+  {
+    Ok(fs.read(Path::new(id.raw_id()))?)
+  }
+  #[cfg(not(target_family = "wasm"))]
+  {
+    let id = id.clone();
+    Ok(rolldown_utils::futures::read_on_io_pool(move || fs.read(Path::new(id.raw_id()))).await?)
+  }
+}
+
 async fn read_file_by_module_type<Fs: FileSystem + 'static>(
   path: impl AsRef<Path>,
   ty: &ModuleType,
   fs: Fs,
+  preloaded: Option<Vec<u8>>,
 ) -> anyhow::Result<StrOrBytes> {
-  let path = path.as_ref().to_path_buf();
+  if let Some(bytes) = preloaded.filter(|_| !matches!(ty, ModuleType::Asset)) {
+    return match ty {
+      ModuleType::Base64 | ModuleType::Binary | ModuleType::Dataurl => Ok(StrOrBytes::Bytes(bytes)),
+      _ => Ok(StrOrBytes::Str(string_from_bytes(bytes)?)),
+    };
+  }
+  let path = path.as_ref();
   match ty {
     ModuleType::Js
     | ModuleType::Jsx
@@ -174,10 +264,14 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
     | ModuleType::Copy
     | ModuleType::Custom(_)
     | ModuleType::Text => Ok(StrOrBytes::Str({
-      if cfg!(target_family = "wasm") {
-        fs.read_to_string(&path)?
-      } else {
-        tokio::runtime::Handle::current().spawn_blocking(move || fs.read_to_string(&path)).await??
+      #[cfg(target_family = "wasm")]
+      {
+        fs.read_to_string(path)?
+      }
+      #[cfg(not(target_family = "wasm"))]
+      {
+        let path = path.to_path_buf();
+        rolldown_utils::futures::read_on_io_pool(move || fs.read_to_string(&path)).await?
       }
     })),
     ModuleType::Asset => Err(anyhow::format_err!(
@@ -185,10 +279,14 @@ async fn read_file_by_module_type<Fs: FileSystem + 'static>(
          Asset modules should be handled by the builtin asset-module plugin."
     ))?,
     ModuleType::Base64 | ModuleType::Binary | ModuleType::Dataurl => Ok(StrOrBytes::Bytes({
-      if cfg!(target_family = "wasm") {
-        fs.read(&path)?
-      } else {
-        tokio::runtime::Handle::current().spawn_blocking(move || fs.read(&path)).await??
+      #[cfg(target_family = "wasm")]
+      {
+        fs.read(path)?
+      }
+      #[cfg(not(target_family = "wasm"))]
+      {
+        let path = path.to_path_buf();
+        rolldown_utils::futures::read_on_io_pool(move || fs.read(&path)).await?
       }
     })),
   }

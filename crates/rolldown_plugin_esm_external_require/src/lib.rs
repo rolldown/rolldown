@@ -3,7 +3,10 @@ use std::borrow::Cow;
 use nodejs_built_in_modules::is_nodejs_builtin_module;
 use rolldown_common::{ImportKind, OutputFormat, ResolvedExternal};
 use rolldown_plugin::{HookLoadOutput, HookResolveIdOutput, HookUsage, Plugin};
-use rolldown_utils::{concat_string, pattern_filter::StringOrRegex, rustc_hash::FxHashSetExt as _};
+use rolldown_utils::{
+  concat_string, ecmascript::to_ecma_string_literal, pattern_filter::StringOrRegex,
+  rustc_hash::FxHashSetExt as _,
+};
 use rustc_hash::FxHashSet;
 
 const CJS_EXTERNAL_FACADE_PREFIX: &str = "builtin:esm-external-require-";
@@ -126,8 +129,13 @@ impl Plugin for EsmExternalRequirePlugin {
     Ok(None)
   }
 
+  // The result depends only on the arguments, the plugin options and `format`, which is in the
+  // options hash of the persistent cache.
   fn resolve_id_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
-    Some(rolldown_plugin::PluginHookMeta { order: Some(rolldown_plugin::PluginOrder::Pre) })
+    Some(rolldown_plugin::PluginHookMeta {
+      order: Some(rolldown_plugin::PluginOrder::Pre),
+      cache: Some(true),
+    })
   }
 
   async fn load(
@@ -137,13 +145,22 @@ impl Plugin for EsmExternalRequirePlugin {
   ) -> rolldown_plugin::HookLoadReturn {
     Ok(args.id.strip_prefix(CJS_EXTERNAL_FACADE_PREFIX).map(|module_id| {
       let code = concat_string!(
-        "import * as m from '",
-        module_id,
-        "';module.exports = ",
-        if is_nodejs_builtin_module(module_id) { "m.default" } else { "{ ...m }" },
+        "import * as m from ",
+        to_ecma_string_literal(module_id, false),
+        ";module.exports = ",
+        if is_nodejs_builtin_module(module_id) {
+          "m.default"
+        } else {
+          "Object.prototype.hasOwnProperty.call(m, 'module.exports') ? m['module.exports'] : { ...m }"
+        },
         ";"
       );
       HookLoadOutput { code: code.into(), ..Default::default() }
     }))
+  }
+
+  // The hook has no filter, so it is called for every module. The result depends only on the id.
+  fn load_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
+    Some(rolldown_plugin::PluginHookMeta { order: None, cache: Some(true) })
   }
 }

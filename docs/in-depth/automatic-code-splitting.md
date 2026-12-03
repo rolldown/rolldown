@@ -401,6 +401,25 @@ digraph {
 
 This example shows the problem, before bundling, the code outputs `hello, world`, but after bundling, it outputs `undefined`. Currently, there's no easy way to solve this problem, as well for other bundlers that output ESM.
 
+The same happens when all entries are static. A module that only one entry imports stays in that entry's chunk, and the code of a chunk runs after the chunks it imports. So the module runs after the modules in a common chunk that the entry imports, even when the entry imports it first:
+
+```js
+// e0.js (included in `input` option)
+import './s1.js';
+
+// e1.js (included in `input` option)
+import './s0.js';
+import './s1.js';
+
+// s0.js
+console.log('s0');
+
+// s1.js
+console.log('s1');
+```
+
+`s1.js` goes into a common chunk because both entries import it, and `s0.js` stays in the `e1.js` chunk. Before bundling, `e1.js` prints `s0` and then `s1`. After bundling, it prints `s1` and then `s0`. If your code depends on this order, enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder).
+
 ::: info Related issues for other bundlers
 
 - [evanw/esbuild#399](https://github.com/evanw/esbuild/issues/399)
@@ -408,4 +427,4 @@ This example shows the problem, before bundling, the code outputs `hello, world`
 
 :::
 
-There are some discussions on how to solve this problem. One way is to generate more common chunks once a module violates its original order. But this will generate more common chunks, which is not a good idea. Rolldown tries to solve this issue by [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder), which injects some helper code to ensure the execution order is respected while keeping esm output and avoiding additional common chunks.
+There are some discussions on how to solve this problem. One way is to move modules into additional common chunks whenever their original order would be violated, but that can fragment the output. Rolldown instead offers [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder), which wraps ESM module bodies so they can run in source order while keeping ESM output. When a wrapped dynamic entry ends up sharing its implementation chunk with other code, the rewritten `import()` triggers the implementation itself. Strict mode emits a small entry facade only where a real file is still needed — for example when another chunk statically loads the entry's chunk, or for chunks a plugin emits — so the output chunk shape can still change. By default strict mode wraps every eligible module; the experimental `onDemandWrapping` mode derives a conservative subset from predicted chunk execution hazards.

@@ -1,5 +1,4 @@
 import type { BindingBundlerOptions } from '../binding.cjs';
-import type { LogHandler } from '../log/log-handler';
 import { getLogger, getOnLog } from '../log/logger';
 import { LOG_LEVEL_INFO } from '../log/logging';
 import type { InputOptions } from '../options/input-options';
@@ -9,7 +8,11 @@ import { PluginDriver } from '../plugin/plugin-driver';
 import { getObjectPlugins } from '../plugin/plugin-driver';
 import { bindingifyInputOptions } from './bindingify-input-options';
 import { bindingifyOutputOptions } from './bindingify-output-options';
-import { initializeParallelPlugins } from './initialize-parallel-plugins';
+import {
+  measureIfFunction,
+  OUTPUT_OPTIONS_OWNER,
+  pluginTimingsRecorderFor,
+} from './plugin-timings';
 import {
   ANONYMOUS_OUTPUT_PLUGIN_PREFIX,
   ANONYMOUS_PLUGIN_PREFIX,
@@ -22,7 +25,13 @@ export async function createBundlerOptions(
   inputOptions: InputOptions,
   outputOptions: OutputOptions,
   watchMode: boolean,
-): Promise<BundlerOptionWithStopWorker> {
+  /**
+   * Whether to time plugin hooks. Only `RolldownBuild` asks for it, because it is the one
+   * caller that reaches `close()`, where the report is flushed. A recorder created for
+   * watch, dev or scan would be written to on every hook call and never read.
+   */
+  measureTimings = false,
+): Promise<BindingBundlerOptions> {
   const inputPlugins = await normalizePluginOption(inputOptions.plugins);
   const outputPlugins = await normalizePluginOption(outputOptions.plugins);
 
@@ -55,9 +64,36 @@ export async function createBundlerOptions(
     ...checkOutputPluginOption(normalizedOutputPlugins, onLog),
   ];
 
-  const parallelPluginInitResult = import.meta.browserBuild
-    ? undefined
-    : await initializeParallelPlugins(plugins);
+  // Keyed on the input options so a plugin running a nested `rolldown()` build accumulates
+  // separately from the build that spawned it, and so repeated `generate`/`write` calls on
+  // one build share a recorder — `close()` flushes it once, keyed on the same object.
+  const timings =
+    measureTimings &&
+    (inputOptions.checks?.bundlerTimings ?? inputOptions.checks?.pluginTimings ?? true)
+      ? pluginTimingsRecorderFor(inputOptions)
+      : undefined;
+
+  // `assetFileNames` and `sanitizeFileName` are read twice: once here on the way to Rust,
+  // and again by `this.emitFile` in a plugin context, which calls the user's option
+  // directly. Measuring at each consumer would count one call in two places, so these two
+  // are measured once at the source and passed on already wrapped.
+  if (timings) {
+    outputOptions = {
+      ...outputOptions,
+      assetFileNames: measureIfFunction(
+        timings,
+        OUTPUT_OPTIONS_OWNER,
+        'assetFileNames',
+        outputOptions.assetFileNames,
+      ),
+      sanitizeFileName: measureIfFunction(
+        timings,
+        OUTPUT_OPTIONS_OWNER,
+        'sanitizeFileName',
+        outputOptions.sanitizeFileName,
+      ),
+    };
+  }
 
   // Warn if deprecated experimental.strictExecutionOrder is used
   if ((inputOptions.experimental as any)?.strictExecutionOrder !== undefined) {
@@ -66,48 +102,38 @@ export async function createBundlerOptions(
     );
   }
 
-  try {
-    const pluginContextData = new PluginContextData(
-      onLog,
-      outputOptions,
-      normalizedInputPlugins,
-      normalizedOutputPlugins,
-    );
+  const pluginContextData = new PluginContextData(
+    onLog,
+    outputOptions,
+    normalizedInputPlugins,
+    normalizedOutputPlugins,
+  );
+  pluginContextData.importAttributes = inputOptions.experimental?.importAttributes ?? false;
+  pluginContextData.persistentCache = !!inputOptions.experimental?.cache;
 
-    // Convert `InputOptions` to `BindingInputOptions`
-    const bindingInputOptions = bindingifyInputOptions(
-      plugins,
-      inputOptions,
-      outputOptions,
-      pluginContextData,
-      normalizedOutputPlugins,
-      onLog,
-      logLevel,
-      watchMode,
-    );
+  // Convert `InputOptions` to `BindingInputOptions`
+  const bindingInputOptions = bindingifyInputOptions(
+    plugins,
+    inputOptions,
+    outputOptions,
+    pluginContextData,
+    normalizedOutputPlugins,
+    onLog,
+    logLevel,
+    watchMode,
+    timings,
+  );
 
-    // Convert `OutputOptions` to `BindingOutputOptions`
-    const bindingOutputOptions = bindingifyOutputOptions(outputOptions, pluginContextData);
+  // Convert `OutputOptions` to `BindingOutputOptions`
+  const bindingOutputOptions = bindingifyOutputOptions(
+    outputOptions,
+    pluginContextData,
+    onLog,
+    timings,
+  );
 
-    return {
-      bundlerOptions: {
-        inputOptions: bindingInputOptions,
-        outputOptions: bindingOutputOptions,
-        parallelPluginsRegistry: parallelPluginInitResult?.registry,
-      },
-      inputOptions,
-      onLog,
-      stopWorkers: parallelPluginInitResult?.stopWorkers,
-    };
-  } catch (e) {
-    await parallelPluginInitResult?.stopWorkers();
-    throw e;
-  }
-}
-
-export interface BundlerOptionWithStopWorker {
-  bundlerOptions: BindingBundlerOptions;
-  inputOptions: InputOptions;
-  onLog: LogHandler;
-  stopWorkers?: () => Promise<void>;
+  return {
+    inputOptions: bindingInputOptions,
+    outputOptions: bindingOutputOptions,
+  };
 }

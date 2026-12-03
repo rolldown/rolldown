@@ -16,7 +16,7 @@ bin/cli.mjs
         → register options with cac          — loop schemaInfo + alias, build rawName strings
         → cli.parse(process.argv, { run: true })
         → post-processing:
-          → delete `--` key and short-alias duplicates
+          → append `--` arguments to positionals, then delete the key and short-alias duplicates
           → prototype pollution guard
           → unknown option detection + warning
           → rawArgs snapshot
@@ -26,7 +26,7 @@ bin/cli.mjs
       → arguments/normalize.ts
         → validateCliOptions() via valibot
         → split into input/output based on schema keys
-        → merge positionals into input.input
+        → use positionals as input.input (exit with an error if `--input` is also set, like Rollup; `--help` and `--version` skip this check)
     → process --environment (KEY:VALUE → process.env)
     → if --help: showHelp()
     → if --version: print version
@@ -46,7 +46,7 @@ bin/cli.mjs
 | `cli/arguments/utils.ts`          | `setNestedProperty`, `camelCaseToKebabCase`                                       |
 | `cli/commands/help.ts`            | Custom help text generation (reads `options` export)                              |
 | `cli/commands/bundle.ts`          | `bundleWithConfig`, `bundleWithCliOptions`, watch mode                            |
-| `cli/logger.ts`                   | consola logger, replaced with plain `console.log` when `ROLLDOWN_TEST=1`          |
+| `cli/logger.ts`                   | Console logger, replaced with plain `console.log` when `ROLLDOWN_TEST=1`          |
 | `utils/validator.ts`              | valibot schemas for all CLI options, `getCliSchemaInfo()`, input/output key lists |
 | `utils/flatten-valibot-schema.ts` | Recursively flattens valibot object schemas into `{ key: { type, description } }` |
 
@@ -134,7 +134,7 @@ cli.parse(process.argv, { run: true });
 
 ## Post-Processing Order
 
-1. Delete `parsedOptions['--']` (cac-specific artifact)
+1. Append `parsedOptions['--']` to positional input, then delete the cac-specific key
 2. Delete short-alias duplicate keys
 3. Prototype pollution guard
 4. Unknown option detection + warning
@@ -176,7 +176,13 @@ After cac's `setDotProp`, parsed options already have nested structure. The obje
 
 ### `--` Delimiter
 
-`parseArgs` treats args after `--` as positionals. cac collects them into `options['--']` as an array. We delete this key in post-processing since no downstream code uses it.
+`parseArgs` treats args after `--` as positionals. cac collects them into `options['--']` as a string array. Post-processing appends them to the earlier positionals before deleting this parser-specific key. Their order is preserved, and values beginning with `-` remain entry paths rather than options.
+
+### `cli/logger.ts` Is a Small Console Logger
+
+The CLI used consola, which cost 8 to 11 ms per run. Its terminal reporter measures the width of every line with `string-width`, which creates an `Intl.Segmenter` and compiles a large emoji regex. rolldown never used that width.
+
+The logger prints one format everywhere, CI included: `✔` for success, `WARN` and `ERROR` badges, code in backticks in cyan, and error stacks with their causes. Colors follow `styleText` for each stream (TTY, `NO_COLOR`, `FORCE_COLOR`). Without colors, code keeps its backticks. The JS API imports the logger statically, for the warnings of `utils/bindingify-output-options.ts`.
 
 ## Edge Cases
 
@@ -261,15 +267,19 @@ The previous implementation used Node.js's built-in `parseArgs` with 16 hand-rol
 
 ### Behavioral Differences
 
-| Change                      | Before                                             | After                                                |
-| --------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
-| Numeric string coercion     | `--code-splitting.min-size 1000` → string `"1000"` | → number `1000` (mri coerces numeric-looking values) |
-| `--no-*` on unknown options | warns "foo is unrecognized"                        | same warning, value is `false` instead of absent     |
-| `--` delimiter              | args after `--` become positionals                 | collected into `options['--']`, deleted in post-proc |
-| Short flag stacking         | not supported                                      | `-ms` = `--minify --sourcemap`                       |
+| Change                      | Before                                             | After                                                        |
+| --------------------------- | -------------------------------------------------- | ------------------------------------------------------------ |
+| Numeric string coercion     | `--code-splitting.min-size 1000` → string `"1000"` | → number `1000` (mri coerces numeric-looking values)         |
+| `--no-*` on unknown options | warns "foo is unrecognized"                        | same warning, value is `false` instead of absent             |
+| `--` delimiter              | args after `--` become positionals                 | collected into `options['--']`, then appended to positionals |
+| Short flag stacking         | not supported                                      | `-ms` = `--minify --sourcemap`                               |
 
 ### Why `default` Was Removed From `alias.ts`
 
 The three `reverse: true` options (`treeshake`, `externalLiveBindings`, `preserveEntrySignatures`) had `default` values that were dead code on main — the token loop only used `default` for `string`/`union` types passed without a value, and these are all `boolean`/`reverse` options. With `ignoreOptionDefaultValue()`, cac never applies defaults either.
 
 </details>
+
+### Output sizes
+
+The CLI prints the byte length of each final output after plugin edits. Native output objects expose their UTF-8 or binary byte length so reporting can leave chunk code, assets and source maps in Rust. Reading their JavaScript getters would copy the output solely to count its bytes.

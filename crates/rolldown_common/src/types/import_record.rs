@@ -6,7 +6,7 @@ use std::{
 use oxc::{semantic::NodeId, span::Span};
 use oxc_str::CompactStr;
 
-use crate::{ImportKind, ModuleIdx, ModuleType, StmtInfoIdx, SymbolRef};
+use crate::{ImportAttributes, ImportKind, ModuleIdx, ModuleType, StmtInfoIdx, SymbolRef};
 
 oxc_index::define_index_type! {
   pub struct ImportRecordIdx = u32;
@@ -78,6 +78,14 @@ bitflags::bitflags! {
     /// The import record is solely for re-export purposes, created by
     /// `export { .. } from '..'` or `export * as ns from '..'`
     const IsReExportOnly = 1 << 10;
+    /// A direct CommonJS star export lowered to named re-exports for a dynamic entry.
+    const CjsStarNamedExports = 1 << 11;
+    /// The record is a deferred import: `import defer * as ns from 'mod'` or `import.defer('mod')`.
+    /// The scanner sets it only when `experimental.importDefer` is on. A build that does not
+    /// support the deferral clears it before the link stage.
+    const DeferPhase = 1 << 12;
+    /// Use the cached runtime conversion for this bundled ESM require.
+    const UseCachedEsmRequire = 1 << 13;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }
@@ -93,6 +101,8 @@ pub struct ImportRecord<State: Debug + Clone> {
   /// `namespace_ref` represent the potential `import_foo` in above example. It's useless if we imported n esm module.
   pub namespace_ref: SymbolRef,
   pub meta: ImportRecordMeta,
+  /// `{ type: 'json' }` in `import data from './data.json' with { type: 'json' }`.
+  pub attributes: ImportAttributes,
   /// Information about the dynamic import expression, if this is a dynamic import.
   /// Contains the statement index and AST node ID for tracking purposes.
   ///
@@ -104,6 +114,10 @@ pub struct ImportRecord<State: Debug + Clone> {
 impl<State: Debug + Clone> ImportRecord<State> {
   pub fn is_unspanned(&self) -> bool {
     self.meta.contains(ImportRecordMeta::IsUnspannedImport)
+  }
+
+  pub fn is_defer_phase(&self) -> bool {
+    self.meta.contains(ImportRecordMeta::DeferPhase)
   }
 }
 
@@ -130,7 +144,6 @@ impl RawImportRecord {
     namespace_ref: SymbolRef,
     span: Span,
     importer_span: Span,
-    assert_module_type: Option<ModuleType>,
     dynamic_import_expr_info: Option<Box<DynamicImportExprInfo>>,
   ) -> RawImportRecord {
     RawImportRecord {
@@ -138,11 +151,8 @@ impl RawImportRecord {
       kind,
       namespace_ref,
       meta: ImportRecordMeta::empty(),
-      state: ImportRecordStateInit {
-        span,
-        importer_span,
-        asserted_module_type: assert_module_type,
-      },
+      state: ImportRecordStateInit { span, importer_span, asserted_module_type: None },
+      attributes: ImportAttributes::default(),
       dynamic_import_expr_info,
     }
   }
@@ -159,6 +169,7 @@ impl RawImportRecord {
       kind: self.kind,
       namespace_ref: self.namespace_ref,
       meta: self.meta,
+      attributes: self.attributes,
       dynamic_import_expr_info: self.dynamic_import_expr_info,
     }
   }

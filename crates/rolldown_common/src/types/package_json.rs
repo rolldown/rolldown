@@ -45,6 +45,11 @@ impl PackageJson {
     self.r#type
   }
 
+  #[cfg(test)]
+  pub fn with_side_effects_for_test(side_effects: SideEffects, realpath: PathBuf) -> Self {
+    Self { name: None, version: None, r#type: None, side_effects: Some(side_effects), realpath }
+  }
+
   /// * `module_path`: relative path to the module from `package.json` path
   pub fn check_side_effects_for(&self, module_path: &str) -> Option<bool> {
     let side_effects = self.side_effects.as_ref()?;
@@ -56,5 +61,56 @@ impl PackageJson {
         Some(pats.iter().any(|p| glob_match_with_normalized_pattern(p.as_str(), module_path)))
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn package_with_side_effects(side_effects: SideEffects) -> PackageJson {
+    PackageJson {
+      name: None,
+      version: None,
+      r#type: None,
+      side_effects: Some(side_effects),
+      realpath: PathBuf::from("/package/package.json"),
+    }
+  }
+
+  #[test]
+  fn negative_side_effect_patterns_do_not_include_unrelated_modules() {
+    let package = package_with_side_effects(SideEffects::Array(
+      [
+        "**/*.css",
+        "**/tokens/*.{js,ts,ts.esnext}",
+        "!**/@scope/excluded/**/tokens/*.{js,ts,ts.esnext}",
+        "**/configure.{js,mjs}",
+      ]
+      .map(str::to_string)
+      .to_vec(),
+    ));
+
+    assert_eq!(package.check_side_effects_for("src/index.mjs"), Some(false));
+    assert_eq!(package.check_side_effects_for("src/configure.mjs"), Some(true));
+    assert_eq!(package.check_side_effects_for("src/styles.css"), Some(true));
+    assert_eq!(package.check_side_effects_for("src/tokens/colors.js"), Some(true));
+
+    let only_negative =
+      package_with_side_effects(SideEffects::Array(vec!["!**/excluded/**".to_string()]));
+    assert_eq!(only_negative.check_side_effects_for("src/index.mjs"), Some(false));
+
+    let negative_string =
+      package_with_side_effects(SideEffects::String("!**/excluded/**".to_string()));
+    assert_eq!(negative_string.check_side_effects_for("src/index.mjs"), Some(false));
+  }
+
+  #[test]
+  fn leading_bang_patterns_match_literally() {
+    let package =
+      package_with_side_effects(SideEffects::Array(vec!["!weird/dir/effect.js".to_string()]));
+
+    assert_eq!(package.check_side_effects_for("!weird/dir/effect.js"), Some(true));
+    assert_eq!(package.check_side_effects_for("weird/dir/effect.js"), Some(false));
   }
 }

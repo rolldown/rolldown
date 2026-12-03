@@ -24,12 +24,12 @@ const _: () = assert!(size_of::<DeclaredSymbols>() == size_of::<Vec<TaggedSymbol
 pub struct StmtInfos {
   /// The first `StmtInfo` is used to represent the statement that declares and constructs Module Namespace Object
   pub infos: IndexVec<StmtInfoIdx, StmtInfo>,
-  // only for top level symbols
-  symbol_ref_to_declared_stmt_idx: FxHashMap<SymbolRef, Vec<StmtInfoIdx>>,
+  // Top-level symbols usually have only one declaration.
+  symbol_ref_to_declared_stmt_idx: FxHashMap<SymbolRef, SmallVec<[StmtInfoIdx; 2]>>,
   /// When `PropertyWriteSideEffects` is `false`, property write access stmt should be included
   /// when the top level symbol is included.
-  /// Since they are rarely used, we box it to reduce the size of `StmtInfos`.
-  symbol_ref_to_referenced_stmt_idx: Box<FxHashMap<SymbolRef, Vec<StmtInfoIdx>>>,
+  /// Allocate the map only when the module has such a write.
+  symbol_ref_to_referenced_stmt_idx: Option<Box<FxHashMap<SymbolRef, Vec<StmtInfoIdx>>>>,
 }
 
 impl StmtInfos {
@@ -39,7 +39,7 @@ impl StmtInfos {
     Self {
       infos: IndexVec::from_iter([StmtInfo::default()]),
       symbol_ref_to_declared_stmt_idx: FxHashMap::default(),
-      symbol_ref_to_referenced_stmt_idx: Box::new(FxHashMap::default()),
+      symbol_ref_to_referenced_stmt_idx: None,
     }
   }
 
@@ -70,7 +70,12 @@ impl StmtInfos {
   /// Caller should guarantee the stmt is included in `stmts` before, or it will panic.
   #[inline]
   pub fn reference_stmt_for_symbol_id(&mut self, id: StmtInfoIdx, symbol_ref: SymbolRef) {
-    self.symbol_ref_to_referenced_stmt_idx.entry(symbol_ref).or_default().push(id);
+    self
+      .symbol_ref_to_referenced_stmt_idx
+      .get_or_insert_with(Default::default)
+      .entry(symbol_ref)
+      .or_default()
+      .push(id);
   }
 
   pub fn replace_namespace_stmt_info(&mut self, info: StmtInfo) -> StmtInfoIdx {
@@ -88,7 +93,7 @@ impl StmtInfos {
   }
 
   pub fn declared_stmts_by_symbol(&self, symbol_ref: &SymbolRef) -> &[StmtInfoIdx] {
-    self.symbol_ref_to_declared_stmt_idx.get(symbol_ref).map_or(&[], Vec::as_slice)
+    self.symbol_ref_to_declared_stmt_idx.get(symbol_ref).map_or(&[], SmallVec::as_slice)
   }
 
   pub fn iter_enumerated_without_namespace_stmt(
@@ -97,8 +102,12 @@ impl StmtInfos {
     self.infos.iter_enumerated().skip(1)
   }
 
-  pub fn symbol_ref_to_referenced_stmt_idx(&self) -> &FxHashMap<SymbolRef, Vec<StmtInfoIdx>> {
-    &self.symbol_ref_to_referenced_stmt_idx
+  pub fn referenced_stmts_by_symbol(&self, symbol_ref: &SymbolRef) -> &[StmtInfoIdx] {
+    self
+      .symbol_ref_to_referenced_stmt_idx
+      .as_ref()
+      .and_then(|refs| refs.get(symbol_ref))
+      .map_or(&[], Vec::as_slice)
   }
 }
 
@@ -132,6 +141,11 @@ bitflags! {
         const ReExportDynamicExports = 1 << 2;
         /// Statement contains non-static dynamic import like `import(foo)` or `import('a' + 'b')`
         const NonStaticDynamicImport = 1 << 3;
+        /// Statement contains `import.meta` that stays native in the output. In dev mode the
+        /// finalizer rewrites `import.meta.hot` to the module's own hot context, so it does not count.
+        const ImportMeta = 1 << 4;
+        /// Statement contains a top-level await, for await, or await using.
+        const TopLevelAwait = 1 << 5;
     }
 }
 
@@ -159,18 +173,6 @@ const _: () = {
 };
 
 impl StmtInfo {
-  pub fn to_debug_stmt_info_for_tree_shaking(
-    &self,
-    is_included: bool,
-  ) -> DebugStmtInfoForTreeShaking {
-    DebugStmtInfoForTreeShaking {
-      is_included,
-      eval_flags: self.eval_flags,
-      #[cfg(debug_assertions)]
-      source: self.debug_label.clone().unwrap_or_else(|| "<Noop>".into()),
-    }
-  }
-
   #[must_use]
   pub fn with_declared_symbols(mut self, declared_symbols: DeclaredSymbols) -> Self {
     self.declared_symbols = declared_symbols;
@@ -182,24 +184,4 @@ impl StmtInfo {
     self.referenced_symbols = referenced_symbols;
     self
   }
-
-  #[inline]
-  pub fn unwrap_debug_label(&self) -> &str {
-    #[cfg(debug_assertions)]
-    {
-      self.debug_label.as_deref().unwrap_or("<Noop>")
-    }
-    #[cfg(not(debug_assertions))]
-    {
-      "<Noop>"
-    }
-  }
-}
-
-#[derive(Debug)]
-pub struct DebugStmtInfoForTreeShaking {
-  pub is_included: bool,
-  pub eval_flags: StmtEvalFlags,
-  #[cfg(debug_assertions)]
-  pub source: String,
 }

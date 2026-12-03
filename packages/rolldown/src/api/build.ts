@@ -27,7 +27,7 @@ export type BuildOptions = InputOptions & {
  */
 async function build(options: BuildOptions): Promise<RolldownOutput>;
 /**
- * Build multiple outputs __sequentially__.
+ * Build multiple outputs __in parallel__.
  *
  * @param options The build options.
  * @returns A Promise that resolves to the build outputs for each option.
@@ -59,6 +59,11 @@ async function build(
     return Promise.all(options.map((opts) => build(opts)));
   } else {
     const { output, write = true, ...inputOptions } = options;
+    if (inputOptions.watch) {
+      console.warn(
+        '`watch` option is ignored because `build()` does not support watch mode. Please use the `watch()` API instead.',
+      );
+    }
     const build = await rolldown(inputOptions);
     try {
       if (write) {

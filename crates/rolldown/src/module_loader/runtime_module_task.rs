@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use arcstr::ArcStr;
-use oxc::ast_visit::VisitMut;
+use oxc::ast_visit::VisitJsMut;
 use oxc::span::SourceType;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  EcmaView, ExportsKind, FlatOptions, ModuleDefFormat, ModuleIdx, ModuleType, NormalModule,
-  StableModuleId, StmtEvalFlags, side_effects::DeterminedSideEffects,
+  EcmaView, ExportsKind, FlatOptions, ImportAttributes, ModuleDefFormat, ModuleIdList, ModuleIdx,
+  ModuleType, NormalModule, StableModuleId, StmtEvalFlags, side_effects::DeterminedSideEffects,
   side_effects::HookSideEffects,
 };
 use rolldown_common::{
@@ -27,20 +27,26 @@ use crate::{
 
 use rolldown_fs::FileSystem;
 
-use super::resolve_utils::resolve_dependencies;
-use super::task_context::TaskContext;
+use super::resolve_utils::{DependencyCache, resolve_dependencies};
+use super::task_context::{TaskContext, TaskMessageGuard};
 
 const RUNTIME_BASE_JS: &str = include_str!("../runtime/runtime-base.js");
+const RUNTIME_DEFER_JS: &str = include_str!("../runtime/runtime-defer.js");
 const RUNTIME_TAIL_JS: &str = include_str!("../runtime/runtime-tail.js");
 const RUNTIME_HEAD_NODE_JS: &str = include_str!("../runtime/runtime-head-node.js");
 const RUNTIME_TAIL_NODE_JS: &str = include_str!("../runtime/runtime-tail-node.js");
 
-fn get_runtime_js() -> String {
-  concat_string!(RUNTIME_BASE_JS, RUNTIME_TAIL_JS)
+/// The helpers of `import defer` are in the source only when `experimental.importDefer` is on.
+/// Each build parses and scans this source, so the helpers cost time even when a build does not
+/// use them. See internal-docs/runtime-helpers/implementation.md.
+fn get_runtime_js(import_defer: bool) -> String {
+  let defer = if import_defer { RUNTIME_DEFER_JS } else { "" };
+  concat_string!(RUNTIME_BASE_JS, defer, RUNTIME_TAIL_JS)
 }
 
-fn get_runtime_js_with_node_platform() -> String {
-  concat_string!(RUNTIME_HEAD_NODE_JS, RUNTIME_BASE_JS, RUNTIME_TAIL_NODE_JS)
+fn get_runtime_js_with_node_platform(import_defer: bool) -> String {
+  let defer = if import_defer { RUNTIME_DEFER_JS } else { "" };
+  concat_string!(RUNTIME_HEAD_NODE_JS, RUNTIME_BASE_JS, defer, RUNTIME_TAIL_NODE_JS)
 }
 
 pub struct RuntimeModuleTask<Fs: FileSystem + Clone + 'static> {
@@ -60,17 +66,23 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
   #[tracing::instrument(name = "RuntimeNormalModuleTaskResult::run", level = "debug", skip_all)]
   pub async fn run(self) {
+    let guard = TaskMessageGuard::new(&self.ctx, RUNTIME_MODULE_ID);
     if let Err(errs) = self.run_inner().await {
       // If the main thread is dead, nothing we can do to handle these send failures.
-      let _ = self.ctx.tx.send(ModuleLoaderMsg::BuildErrors(errs.into_vec().into_boxed_slice()));
+      let _ = self
+        .ctx
+        .tx
+        .unbounded_send(ModuleLoaderMsg::BuildErrors(errs.into_vec().into_boxed_slice()));
     }
+    guard.mark_sent();
   }
 
   async fn run_inner(&self) -> BuildResult<()> {
+    let import_defer = self.ctx.options.experimental.is_import_defer_enabled();
     let source: String = if self.ctx.options.is_esm_format_with_node_platform() {
-      get_runtime_js_with_node_platform()
+      get_runtime_js_with_node_platform(import_defer)
     } else {
-      get_runtime_js()
+      get_runtime_js(import_defer)
     };
 
     let original_source = source.clone();
@@ -85,14 +97,17 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       .ctx
       .plugin_driver
       .transform(
-        RUNTIME_MODULE_KEY,
+        &RUNTIME_MODULE_ID,
+        &ImportAttributes::default(),
         self.module_idx,
         source,
         &mut sourcemap_chain,
         &mut side_effects,
+        &mut None,
         &mut module_type,
         None,
         &mut code_changed_by_plugins,
+        None,
       )
       .await?
       .into();
@@ -119,6 +134,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       ast_usage,
       symbol_ref_db,
       new_url_references,
+      rolldown_file_url_references,
       dummy_record_set,
       ecma_view_meta,
       ..
@@ -139,7 +155,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     resolved_id.id = RUNTIME_MODULE_ID;
     let module_type = ModuleType::Js;
 
-    let resolved_deps = resolve_dependencies(
+    let (resolved_deps, _) = resolve_dependencies(
       &resolved_id,
       &self.ctx.options,
       &self.ctx.resolver,
@@ -147,6 +163,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       &raw_import_records,
       source.clone(),
       &mut vec![],
+      DependencyCache::Off,
     )
     .await?;
 
@@ -162,15 +179,18 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
       ecma_view: EcmaView {
         source,
+        declared_module_size: None,
+        cjs_literal_export_names: FxIndexSet::default(),
 
         import_records: IndexVec::default(),
-        sourcemap_chain,
+        sourcemap_chain: Arc::new(sourcemap_chain),
         // The internal runtime module `importers/imported` should be skip.
-        importers: FxIndexSet::default(),
+        importers: ModuleIdList::default(),
         importers_idx: FxIndexSet::default(),
-        dynamic_importers: FxIndexSet::default(),
-        imported_ids: FxIndexSet::default(),
-        dynamically_imported_ids: FxIndexSet::default(),
+        dynamic_importers: ModuleIdList::default(),
+        dynamic_importers_idx: FxIndexSet::default(),
+        imported_ids: ModuleIdList::default(),
+        dynamically_imported_ids: ModuleIdList::default(),
         side_effects: determined_side_effects,
         named_imports,
         named_exports,
@@ -183,18 +203,22 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         self_referenced_class_decl_symbol_ids: FxHashSet::default(),
         hashbang_range: None,
         meta: ecma_view_meta,
-        mutations: vec![],
         new_url_references,
+        namespace_in_checks: FxHashMap::default(),
+        rolldown_file_url_references,
         this_expr_replace_map: FxHashMap::default(),
+        cjs_this_ref: None,
         hmr_info: scan_result.hmr_info,
         hmr_hot_ref: None,
         directive_range: vec![],
         dummy_record_set,
         constant_export_map: FxHashMap::default(),
+        deferred_write_constants: Vec::new(),
         enum_member_value_map: FxHashMap::default(),
-        import_attribute_map: FxHashMap::default(),
         json_module_none_self_reference_included_symbol: None,
         cjs_reexport_import_record_ids: Vec::new(),
+        dynamic_import_called_names: FxHashMap::default(),
+        import_defer_scan: None,
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
       originative_resolved_id: resolved_id,
@@ -214,7 +238,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     }));
 
     // If the main thread is dead, nothing we can do to handle these send failures.
-    let _ = self.ctx.tx.send(result);
+    let _ = self.ctx.tx.unbounded_send(result);
 
     Ok(())
   }
@@ -225,7 +249,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     let mut ast = EcmaCompiler::parse(filename, source.clone(), source_type)?;
 
     ast.program.with_mut(|fields| {
-      let mut pre_processor = PreProcessor::new(fields.allocator, false, None);
+      let mut pre_processor = PreProcessor::new(fields.allocator, false, None, false);
       pre_processor.visit_program(fields.program);
     });
 
@@ -239,6 +263,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       let scanner = AstScanner::new(
         self.module_idx,
         scoping,
+        0,
         "rolldown_runtime",
         ModuleDefFormat::EsmMjs,
         source,

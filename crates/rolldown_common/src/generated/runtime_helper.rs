@@ -1,12 +1,10 @@
 // Auto-generated code, DO NOT EDIT DIRECTLY!
 // To edit this generated file you have to edit `tasks/generator/src/generators/runtime_helper.rs`
 
-#![expect(clippy::print_stderr)]
-
 use bitflags::bitflags;
 bitflags! {
   #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-  pub struct RuntimeHelper: u32 {
+  pub struct RuntimeHelper: u64 {
     const Create = 1 << 0;
     const DefProp = 1 << 1;
     const Name = 1 << 2;
@@ -23,9 +21,41 @@ bitflags! {
     const ReExport = 1 << 13;
     const ToEsm = 1 << 14;
     const ToCommonJs = 1 << 15;
-    const ToBinaryNode = 1 << 16;
-    const ToBinary = 1 << 17;
-    const Require = 1 << 18;
+    const ShareFactories = 1 << 16;
+    const ShareRecords = 1 << 17;
+    const Share = 1 << 18;
+    const ShareRequire = 1 << 19;
+    const ShareExport = 1 << 20;
+    const ToBinaryNode = 1 << 21;
+    const ToBinary = 1 << 22;
+    const RequireEsm = 1 << 23;
+    const Require = 1 << 24;
+    const EsmStack = 1 << 25;
+    const EsmState = 1 << 26;
+    const EsmEnd = 1 << 27;
+    const EsmFail = 1 << 28;
+    const EsmError = 1 << 29;
+    const EsmComplete = 1 << 30;
+    const EsmOnStack = 1 << 31;
+    const EsmDepDone = 1 << 32;
+    const EsmSettled = 1 << 33;
+    const EsmPrepare = 1 << 34;
+    const EsmEvaluateDependency = 1 << 35;
+    const EsmGather = 1 << 36;
+    const EsmEvaluateRoot = 1 << 37;
+    const EsmGatherDynamic = 1 << 38;
+    const EsmDefer = 1 << 39;
+    const DeferNs = 1 << 40;
+    const ToEsmCache = 1 << 41;
+    const ToEsmCached = 1 << 42;
+    const DeferNsCache = 1 << 43;
+    const DeferNsCached = 1 << 44;
+    const EsmSync = 1 << 45;
+    const CjsRecords = 1 << 46;
+    const CjsRecord = 1 << 47;
+    const CommonJsShared = 1 << 48;
+    const CjsNamespace = 1 << 49;
+    const DeferCjs = 1 << 50;
   }
 }
 
@@ -40,39 +70,23 @@ impl RuntimeHelper {
 }
 use crate::StmtInfoIdx;
 
-/// Maps each single-bit `RuntimeHelper` to the `StmtInfoIdx`s that depend on it.
-#[derive(Debug, Default, Clone)]
-pub struct DependedRuntimeHelperMap([Vec<StmtInfoIdx>; RUNTIME_HELPER_NAMES.len()]);
+/// The runtime helpers that the statements of a module depend on.
+#[derive(Debug, Clone, Default)]
+pub struct DependedRuntimeHelperMap(Vec<(RuntimeHelper, StmtInfoIdx)>);
 
 impl DependedRuntimeHelperMap {
-  /// Record that `stmt_info_idx` depends on `helper`. `helper` must have exactly one bit set.
+  /// Record that `stmt_info_idx` depends on `helper`.
   #[inline]
   pub fn push(&mut self, helper: RuntimeHelper, stmt_info_idx: StmtInfoIdx) {
-    self.0[helper.bit_index()].push(stmt_info_idx);
+    self.0.push((helper, stmt_info_idx));
   }
 
-  /// Iterate over `(single-bit helper, &statements)` pairs for each defined `RuntimeHelper` bit.
-  pub fn iter(&self) -> impl ExactSizeIterator<Item = (RuntimeHelper, &Vec<StmtInfoIdx>)> {
-    self.0.iter().enumerate().map(|(i, v)| {
-      // `i` is always within `0..RUNTIME_HELPER_NAMES.len()`, matching a defined single-bit flag.
-      (RuntimeHelper::from_bits_truncate(1 << i), v)
-    })
-  }
-
-  /// Debug function to print runtime names and their associated statement indices
-  pub fn debug_print(&self) {
-    eprintln!("DependedRuntimeHelperMap debug:");
-    for (idx, stmt_infos) in self.0.iter().enumerate() {
-      if let Some(runtime_name) = RUNTIME_HELPER_NAMES.get(idx) {
-        eprintln!("  {runtime_name} (idx: {idx}): {stmt_infos:?}");
-      } else {
-        eprintln!("  Unknown runtime (idx: {idx}): {stmt_infos:?}");
-      }
-    }
+  pub fn iter(&self) -> impl ExactSizeIterator<Item = (RuntimeHelper, StmtInfoIdx)> {
+    self.0.iter().copied()
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 19] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 51] = [
   "__create",
   "__defProp",
   "__name",
@@ -89,7 +103,69 @@ pub const RUNTIME_HELPER_NAMES: [&str; 19] = [
   "__reExport",
   "__toESM",
   "__toCommonJS",
+  "__share_factories",
+  "__share_records",
+  "__share",
+  "__share_require",
+  "__share_export",
   "__toBinaryNode",
   "__toBinary",
+  "__requireESM",
   "__require",
+  "__esmStack",
+  "__esmState",
+  "__esmEnd",
+  "__esmFail",
+  "__esmError",
+  "__esmComplete",
+  "__esmOnStack",
+  "__esmDepDone",
+  "__esmSettled",
+  "__esmPrepare",
+  "__esmEvaluateDependency",
+  "__esmGather",
+  "__esmEvaluateRoot",
+  "__esmGatherDynamic",
+  "__esmDefer",
+  "__deferNs",
+  "__toESMCache",
+  "__toESMCached",
+  "__deferNsCache",
+  "__deferNsCached",
+  "__esmSync",
+  "__cjsRecords",
+  "__cjsRecord",
+  "__commonJSShared",
+  "__cjsNamespace",
+  "__deferCJS",
+];
+
+/// The helpers that the runtime module has only when `experimental.importDefer` is on.
+pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 26] = [
+  "__esmStack",
+  "__esmState",
+  "__esmEnd",
+  "__esmFail",
+  "__esmError",
+  "__esmComplete",
+  "__esmOnStack",
+  "__esmDepDone",
+  "__esmSettled",
+  "__esmPrepare",
+  "__esmEvaluateDependency",
+  "__esmGather",
+  "__esmEvaluateRoot",
+  "__esmGatherDynamic",
+  "__esmDefer",
+  "__deferNs",
+  "__toESMCache",
+  "__toESMCached",
+  "__deferNsCache",
+  "__deferNsCached",
+  "__esmSync",
+  "__cjsRecords",
+  "__cjsRecord",
+  "__commonJSShared",
+  "__cjsNamespace",
+  "__deferCJS",
 ];

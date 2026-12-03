@@ -1,13 +1,13 @@
-import { type BindingWatcherEvent, BindingWatcher, shutdownAsyncRuntime } from '../../binding.cjs';
-import { LOG_LEVEL_WARN } from '../../log/logging';
-import { logMultipleWatcherOption } from '../../log/logs';
+import {
+  type BindingWatcherEvent,
+  BindingWatcher,
+  shutdownAsyncRuntime,
+  startAsyncRuntime,
+} from '../../binding.cjs';
 import { aggregateBindingErrorsIntoJsError } from '../../utils/error';
 import type { WatchOptions } from '../../options/watch-options';
 import { PluginDriver } from '../../plugin/plugin-driver';
-import {
-  type BundlerOptionWithStopWorker,
-  createBundlerOptions,
-} from '../../utils/create-bundler-option';
+import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { arraify } from '../../utils/misc';
 import type { WatcherEmitter } from './watch-emitter';
 
@@ -59,22 +59,13 @@ class Watcher {
   closed: boolean;
   inner: BindingWatcher;
   emitter: WatcherEmitter;
-  stopWorkers: ((() => Promise<void>) | undefined)[];
 
-  constructor(
-    emitter: WatcherEmitter,
-    inner: BindingWatcher,
-    stopWorkers: ((() => Promise<void>) | undefined)[],
-  ) {
+  constructor(emitter: WatcherEmitter, inner: BindingWatcher) {
     this.closed = false;
     this.inner = inner;
     this.emitter = emitter;
-    const originClose = emitter.close.bind(emitter);
-    emitter.close = async () => {
-      await this.close();
-      originClose();
-    };
-    this.stopWorkers = stopWorkers;
+    startAsyncRuntime();
+    emitter.close = () => this.close();
 
     // Defer so watch() returns the emitter before the first build,
     // giving the caller a chance to attach .on() handlers.
@@ -85,11 +76,11 @@ class Watcher {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    for (const stop of this.stopWorkers) {
-      await stop?.();
+    try {
+      await this.inner.close();
+    } finally {
+      shutdownAsyncRuntime();
     }
-    await this.inner.close();
-    shutdownAsyncRuntime();
   }
 
   private async run(): Promise<void> {
@@ -103,6 +94,14 @@ export async function createWatcher(
   emitter: WatcherEmitter,
   input: WatchOptions | WatchOptions[],
 ): Promise<void> {
+  // A `close()` before the watcher exists stops its creation, so emit `close` here.
+  let closed = false;
+  emitter.close = async () => {
+    if (closed) return;
+    closed = true;
+    await emitter.emit('close');
+  };
+
   const options = arraify(input);
   const bundlerOptions = await Promise.all(
     options
@@ -114,31 +113,8 @@ export async function createWatcher(
       )
       .flat(),
   );
-  warnMultiplePollingOptions(bundlerOptions);
+  if (closed) return;
   const callback = createEventCallback(emitter);
-  const bindingWatcher = new BindingWatcher(
-    bundlerOptions.map((option) => option.bundlerOptions),
-    callback,
-  );
-  new Watcher(
-    emitter,
-    bindingWatcher,
-    bundlerOptions.map((option) => option.stopWorkers),
-  );
-}
-
-function warnMultiplePollingOptions(bundlerOptions: BundlerOptionWithStopWorker[]) {
-  let found = false;
-  for (const option of bundlerOptions) {
-    const watch = option.inputOptions.watch;
-    const watcher =
-      watch && typeof watch === 'object' ? (watch.watcher ?? watch.notify) : undefined;
-    if (watcher && (watcher.usePolling != null || watcher.pollInterval != null)) {
-      if (found) {
-        option.onLog(LOG_LEVEL_WARN, logMultipleWatcherOption());
-        return;
-      }
-      found = true;
-    }
-  }
+  const bindingWatcher = new BindingWatcher(bundlerOptions, callback);
+  new Watcher(emitter, bindingWatcher);
 }

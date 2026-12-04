@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // Each entry runs in its own process: the shared chunks run once per process.
 const run = (entry) =>
@@ -9,7 +10,7 @@ const run = (entry) =>
     [
       '--input-type=module',
       '-e',
-      `globalThis.orderWorseLog = []; await import(${JSON.stringify(path.join(import.meta.dirname, 'dist', `${entry}.js`))}); console.log(JSON.stringify(globalThis.orderWorseLog));`,
+      `globalThis.orderWorseLog = []; await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'dist', `${entry}.js`)).href)}); console.log(JSON.stringify(globalThis.orderWorseLog));`,
     ],
     { encoding: 'utf8' },
   ).trim();

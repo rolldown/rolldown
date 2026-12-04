@@ -1,10 +1,10 @@
 # Resolving Imports
 
-An import names a module. Rolldown resolves that name relative to the importer, using the file system, package metadata, and your TypeScript configuration.
+Use a TypeScript path alias to share an import name across directories, or a build alias to substitute a different implementation.
 
 ## Use a path from tsconfig
 
-A notes app might import `@notes/words` from several directories. Map the name to its source once.
+Map `@notes/*` to the source directory.
 
 ```json [tsconfig.json]
 {
@@ -47,6 +47,8 @@ An `import { save } from 'notes-storage'` now reads `save` from `src/browser-sto
 
 ## Select a package export
 
-A package can publish different entry points under its `exports` conditions. Set `platform` to match the consumer. For example, `resolve: { conditionNames: ['module', 'development'] }` enables a package’s `development` condition and retains the default `module` condition for browser and Node builds. The platform and import-kind conditions still apply. Check the order of the keys in the package’s `exports` map when more than one condition matches.
+If the wrong package entry loads, check its `package.json` `exports` map. Rolldown uses the first key that matches the platform, the import kind, or an enabled condition.
+
+For example, `resolve: { conditionNames: ['module', 'development'] }` enables a development entry and keeps the usual `module` condition for browser and Node builds.
 
 For dependencies you intend to leave in the output, use [external modules](/in-depth/external-modules). The [resolve reference](/reference/InputOptions.resolve) lists extension, symlink, and package lookup options.

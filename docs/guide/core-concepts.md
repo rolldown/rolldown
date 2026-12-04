@@ -1,6 +1,6 @@
 # Core Concepts
 
-A build starts at an **entry**. Every import that Rolldown resolves to another module adds a connection to the **module graph**. Rolldown follows those connections to decide which code to include and which modules to put in each output file, or **chunk**.
+An **entry** is a starting file. Its imports and their dependencies form a **module graph**. Rolldown groups the code each entry needs into output files called **chunks**.
 
 ## Add a second entry
 
@@ -32,11 +32,11 @@ export default defineConfig({
 });
 ```
 
-Run the build and open `dist/notes.mjs` and `dist/reading.mjs`. Both use the word counter. Rolldown can put it in a shared chunk and write the imports for you. Deploy the entire `dist` directory so those imports resolve.
+Run `npm run build`. Open `dist/notes.mjs` and `dist/reading.mjs` and follow their imports into `dist/shared/` to find the word counter. Deploy the whole `dist` directory.
 
 ## Follow an export
 
-An entry’s exports are part of the bundle’s public interface. Another program can import the reading-time function directly.
+Import the reading-time function from the generated entry.
 
 ```sh
 node --input-type=module -e "import { minutesToRead } from './dist/reading.mjs'; console.log(minutesToRead('A short note'))"

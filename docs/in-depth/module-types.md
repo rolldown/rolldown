@@ -1,6 +1,6 @@
 # Assets and Module Types
 
-A module’s type determines what an import gives you. Import a JSON file to read its data, a text file to embed a string, or an image as an asset to ship it alongside the bundle.
+Import JSON as data, embed text in JavaScript, or emit a file alongside the bundle. Use `moduleTypes` to choose how to handle an extension.
 
 ## Import a file as text
 
@@ -41,14 +41,39 @@ The bundle contains the text of `welcome.md`. Rolldown emits the PNG under `dist
 | `copy`      | An import pointing to the copied file. The runtime loads it.                 |
 | `empty`     | An empty module, useful for dropping a side-effect-only import in one build. |
 
-For example, use `dataurl` for an icon you want in the JavaScript payload. Use `asset` for a cover image the browser should cache independently. For different representations of the same file, see [Import Attributes](./import-attributes).
+For example, use `dataurl` for an icon you want in the JavaScript payload. Use `asset` for a cover image the browser should cache independently. For different representations of one file, see [Import Attributes](./import-attributes). A plugin can also return a `moduleType` from `load` or `transform`, for example `{ code: JSON.stringify(data), moduleType: 'json' }` for a parsed data file.
 
 ## Import a stylesheet
 
-Rolldown’s standalone bundler does not compile CSS. Use a CSS plugin or Vite for stylesheets with `@import` and `url()` dependencies. To ship a finished stylesheet as-is, map `'.css'` to `'asset'` and import its path. A stylesheet link resolves relative URLs against the **page** URL. If the page and bundle live in different directories, use the literal `new URL()` form below for a URL based on the importing chunk. Relative URLs inside the stylesheet must resolve from the emitted CSS file’s directory.
+Use Vite or a CSS plugin to compile stylesheets and resolve their dependencies. For an already-built stylesheet, map `'.css'` to `'asset'`. A link element resolves its `href` relative to the page. If the page and chunk live in different directories, use the URL form below. Relative references inside the CSS must resolve from the emitted stylesheet.
 
 ## Resolve a URL in source
 
-With `experimental.resolveNewUrlToAsset: true`, Rolldown also emits the file in a literal `new URL('./cover.png', import.meta.url)` and updates the URL to include its output name. Files referenced this way are copied as assets. A `.ts` file referenced by URL still contains TypeScript. Use an [entry](/guide/core-concepts) to compile an independently loaded script.
+Enable `experimental.resolveNewUrlToAsset` to emit the image in `new URL('./cover.png', import.meta.url)` and rewrite the URL relative to the importing chunk. A script referenced only this way is copied as an asset, including any TypeScript syntax.
 
-A plugin can supply a module type from `load` or `transform`. For example, a parser for a custom data format can return `{ code: JSON.stringify(data), moduleType: 'json' }` and let Rolldown generate the exports.
+## Compile a worker
+
+Give a worker its own entry so Rolldown compiles its TypeScript and bundles its imports. Use a stable filename that matches the URL in the main entry.
+
+```ts [rolldown.config.ts]
+import { defineConfig } from 'rolldown';
+
+export default defineConfig({
+  input: { main: 'src/start-worker.ts', worker: 'src/worker.ts' },
+  output: { dir: 'dist', entryFileNames: '[name].js' },
+});
+```
+
+```ts [src/start-worker.ts]
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+worker.onmessage = ({ data }) => console.log(data);
+worker.postMessage('Take a short note');
+```
+
+```ts [src/worker.ts]
+import { countWords } from './words';
+
+self.onmessage = ({ data }: MessageEvent<string>) => self.postMessage(countWords(data));
+```
+
+Use `src/words.ts` from [Getting Started](/guide/getting-started) and build with `npx rolldown -c`. In an HTML page served from `dist`, load `<script type="module" src="./main.js"></script>`. The browser fetches `worker.js` and prints `4` in the console. If a plugin needs a content-hashed worker URL, [emit the worker as a chunk](/apis/plugin-api/file-urls#emit-javascript-as-a-chunk) and reference its file ID.

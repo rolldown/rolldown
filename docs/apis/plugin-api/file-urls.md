@@ -27,16 +27,16 @@ export function sampleNote() {
 }
 ```
 
-Add `sampleNote()` to `plugins`. The app can now point a download link at the emitted file.
+Add `sampleNote()` to `plugins`. Put a download link on the page and assign its URL from the virtual module.
+
+```html
+<a id="sample" download="sample.txt">Download a sample note</a>
+```
 
 ```js
 import sampleUrl from 'virtual:notes/sample';
 
-const link = document.createElement('a');
-link.href = sampleUrl;
-link.download = 'sample.txt';
-link.textContent = 'Download a sample note';
-document.body.append(link);
+document.querySelector('#sample').href = sampleUrl;
 ```
 
 The default URL expression resolves relative to the output chunk. It works in ES modules and Node CommonJS output. For IIFE or UMD output, provide the base URL or implement [`resolveFileUrl`](/reference/Interface.Plugin#resolvefileurl). Rolldown also accepts the Rollup-compatible `ROLLUP_FILE_URL_` prefix.

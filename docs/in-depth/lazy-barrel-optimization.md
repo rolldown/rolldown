@@ -1,6 +1,6 @@
 # Lazy Barrel Modules
 
-A barrel module re-exports other modules from a single path. A package might expose hundreds of icons while a screen imports only two. Tree shaking can remove the others from the output. Lazy barrel optimization can also skip loading and transforming some of those files during the build.
+An icon package might re-export hundreds of components from a single file, called a barrel. Lazy barrel optimization can skip loading and transforming unused icons during the build.
 
 ```ts [icons/index.ts]
 export { default as Edit } from './Edit';
@@ -26,7 +26,7 @@ export default defineConfig({
 });
 ```
 
-Rolldown can follow the named re-exports for `Edit` and `Search` while skipping the `Trash` implementation. A package’s `sideEffects` field, a `treeshake.moduleSideEffects` rule, or a plugin can describe the barrel’s side effects. A barrel that performs registration on import must keep that behavior.
+The build follows the `Edit` and `Search` re-exports and skips `Trash`. A plugin, `package.json`, or a build rule can mark the barrel as side-effect-free. Only do this if importing it can safely skip initialization.
 
 ## When more modules are needed
 
@@ -38,7 +38,7 @@ Rolldown can follow the named re-exports for `Edit` and `Search` while skipping 
 | A consumer uses an export the barrel defines locally                                         | All of the barrel’s imports may need to load, since its own code can read them.                                                                                                 |
 | The barrel is an entry, or the consumer uses the whole namespace, `require()`, or `import()` | The complete set of exports may be needed. A nested barrel can still skip unused re-exports.                                                                                    |
 
-Loading a module during a build does not guarantee it appears in the output. For example, an import that names `Edit` can cause its file to be loaded even if the caller never uses the binding. Tree shaking can still remove the code later.
+Naming `Edit` in an import can cause its file to load even if the caller never uses it. Tree shaking can still remove it from the output.
 
 ## Large barrel modules
 

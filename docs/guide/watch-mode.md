@@ -1,6 +1,6 @@
 # Watch Mode
 
-Run `npx rolldown -c --watch` to write an initial bundle and rebuild when an imported file changes. Use the experimental JavaScript watcher when another tool needs to react to a completed build.
+Run `npx rolldown -c --watch` to build once and rebuild on changes. Use the experimental `watch()` API to react to a build from your own script.
 
 ## Listen for a rebuild
 
@@ -25,11 +25,11 @@ watcher.on('event', async (event) => {
 process.once('SIGINT', () => watcher.close());
 ```
 
-Run `node watch.mjs` and edit an imported file. Closing a build result lets plugins release that build’s resources. Closing the watcher stops future builds. Use the `change` event when you need the changed file’s ID and whether it was created, updated, or deleted.
+Run `node watch.mjs`, edit an imported file, and look for a second build time. Close each result to release plugin resources. Press Ctrl+C to close the watcher. To identify individual file changes, listen for `change`.
 
 ## Watch generated files
 
-If a generator rewrites several imported files in succession, give it time to finish. Rolldown waits until no further change arrives during `buildDelay` before rebuilding.
+If a generator updates several imports together, set `buildDelay` to wait for a quiet interval before rebuilding.
 
 ```ts
 export default {
@@ -42,4 +42,4 @@ export default {
 
 ## Watch a mounted directory
 
-If your editor and build run on opposite sides of a container or WSL filesystem boundary, native change events may never reach the build. Use `watch: { watcher: { usePolling: true, pollInterval: 250 } }` to check for changes every 250 ms. Polling uses more CPU. [Watch options](/reference/InputOptions.watch)
+If changes on a container mount or WSL filesystem go unnoticed, try `watch: { watcher: { usePolling: true, pollInterval: 250 } }`. Polling every 250 ms uses more CPU than native file events. [Watch options](/reference/InputOptions.watch)

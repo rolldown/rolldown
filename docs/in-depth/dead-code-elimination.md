@@ -1,6 +1,6 @@
 # How Tree Shaking Works
 
-Rolldown starts at each entry and follows the exports it needs. It can remove an unused value when computing that value has no observable effect. A call can register a component, a property read can call a getter, and reading an unknown global can throw. When Rolldown can’t rule out an effect, it generally keeps the operation. To inspect a first bundle, follow the [tree-shaking guide](/guide/tree-shaking).
+Rolldown follows the exports each entry uses. It can drop unused code if doing so has no observable effect. Calls can register components, getters can run code, and unknown globals can throw. When the effect is uncertain, Rolldown generally keeps the operation. [Try tree shaking](/guide/tree-shaking)
 
 ## Mark a call as pure {#pure}
 
@@ -29,17 +29,17 @@ export function makeTag(label) {
 }
 ```
 
-Callers can now write `makeTag('draft')` without annotating each call site. A call whose result is used still runs. A function that records a metric or updates a registry should keep that work even when the caller ignores its return value. Leave the annotation off such a function.
+An unused `makeTag('draft')` call can disappear. Leave the annotation off functions that record metrics or update a registry, since callers may rely on that work even when they ignore the result.
 
 Rolldown honors annotations by default. Set [`treeshake.annotations`](/reference/InputOptions.treeshake#annotations) to `false` to ignore them. The [tree-shaking options](/reference/InputOptions.treeshake) also cover property reads and unknown globals.
 
 ## Mark side-effect-free modules {#marking-entire-modules-as-side-effect-free}
 
-Marking a module as side-effect-free gives Rolldown permission to skip its initialization. That includes imports needed only to run that module. A dependency with side effects can therefore disappear when the only path to it goes through a skipped module.
+A side-effect-free module can skip initialization. Dependencies imported only for that initialization can disappear too, even if those dependencies have side effects.
 
 ### Which entry runs the barrel? {#re-exports-and-code-splitting}
 
-Consider a module that forwards one function and defines another. The log below makes it easy to see when the module runs. Try this in a directory with no package-level `sideEffects` setting. The build rule below marks only `tools.js` as safe to skip despite its log.
+In a directory without a package-level `sideEffects` setting, create the following files. The log shows when `tools.js` runs. The build rule marks only that module as safe to skip.
 
 ```js [title.js]
 export function title(text) {
@@ -92,7 +92,7 @@ Remove the `treeshake` rule and rebuild once more. Both entries now also print `
 
 ### Which exports can Rolldown follow? {#exports-and-re-exports}
 
-A named re-export, `export *`, or an imported binding exported again can lead directly to the original definition. These two default exports look similar but give different results when the forwarding module has initialization code.
+Named re-exports, `export *`, and re-exported imports can lead straight to the original binding. Compare these two default exports.
 
 | Source in the forwarding module                                    | What the consumer needs                                                        |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |

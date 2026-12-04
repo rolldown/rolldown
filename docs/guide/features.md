@@ -1,39 +1,39 @@
 # Rolldown Features {#notable-features}
 
-Rolldown can resolve your imports, transform TypeScript and JSX, and split and minify the result in one build. If you already have a Rollup config, see [Migrating from Rollup](./migrating-from-rollup).
+Rolldown resolves, transforms, and bundles your imports in one build. Bringing an existing config? Start with [Migrating from Rollup](./migrating-from-rollup).
 
 ## Choose a platform {#platform-presets}
 
-Set `platform` to `'browser'`, `'node'`, or `'neutral'` to choose how Rolldown resolves packages for the runtime. For example, a Node build can leave Node built-ins external and still emit ES modules. [Configure a build](./configuration#choose-a-platform)
+Set `platform: 'node'` for a Node CLI or `'browser'` for a web app. Use `'neutral'` to omit platform-specific package conditions. [Configure a build](./configuration#choose-a-platform)
 
 ## Resolve imports {#module-resolution}
 
-Rolldown resolves relative imports, packages, and paths from TypeScript configuration files. Use `resolve.alias` to substitute a different implementation in one build. [Resolve imports](./resolution)
+Rolldown resolves files, npm packages, and TypeScript path aliases. Use `resolve.alias` to substitute an implementation for a particular build. [Resolve imports](./resolution)
 
 ## Transform TypeScript and JSX {#built-in-transforms}
 
-Import a `.ts` or `.tsx` file directly. Rolldown strips type annotations, transforms JSX, and can lower JavaScript syntax for a target such as ES2019. Run the TypeScript compiler separately for type checking. [TypeScript and JSX](./transforms)
+Import `.ts` and `.tsx` directly. Set `transform.target` to lower JavaScript syntax and run `tsc --noEmit` to check types. [TypeScript and JSX](./transforms)
 
 ## Bundle CommonJS {#cjs-support}
 
-An ES module can import a CommonJS dependency that assigns to `module.exports`. Rolldown handles the conversion while preserving on-demand execution for bundled `require()` calls. [CommonJS interop](/in-depth/bundling-cjs)
+Import a CommonJS dependency from an ES module or use `require()` inside a bundled dependency. [CommonJS interop](/in-depth/bundling-cjs)
 
 ## Import assets and data {#module-types}
 
-Use `moduleTypes` to choose what an import gives you. For example, `moduleTypes: { '.md': 'text' }` lets a module import a Markdown file as a string. The `asset` type emits a separate file and supplies its path. [Assets and module types](/in-depth/module-types)
+Set `moduleTypes: { '.md': 'text' }` to read Markdown as a string. Use `'asset'` to emit a file and import its path. [Assets and module types](/in-depth/module-types)
 
 ## Define build-time constants {#define}
 
-Use `transform.define` to replace a global identifier or property access with a JavaScript expression. For example, a release build can replace `__DEBUG__` with `false` so Rolldown can remove debug-only branches. [Build-time constants](./transforms#replace-a-build-time-constant)
+Set `transform.define` to replace a global with a constant, for example `__DEBUG__` with `false` to remove debug-only branches. [Build-time constants](./transforms#replace-a-build-time-constant)
 
 ## Inject imports {#inject}
 
-Use `transform.inject` when a module expects a name such as `Buffer` to be available globally. Rolldown adds the import where the name is used. To apply a shim to selected files, use the [inject plugin](/builtin-plugins/inject).
+Use `transform.inject` to supply an undeclared name such as `Buffer` from a package. To limit the shim to selected files, use the [inject plugin](/builtin-plugins/inject).
 
 ## Split code into chunks {#manual-code-splitting}
 
-A dynamic `import()` lets a browser load a feature on demand. To control which modules share an output file, set `output.codeSplitting.groups`. [Load code on demand](./code-splitting) · [Configure chunk groups](/in-depth/manual-code-splitting)
+Load a feature with `import()`. Use `output.codeSplitting.groups` to choose which modules share a file. [Code splitting](./code-splitting) · [Chunk groups](/in-depth/manual-code-splitting)
 
 ## Minify the output {#minification}
 
-Set `output.minify: true` to shrink the generated JavaScript. Enable `output.sourcemap` if you want stack traces to point back to your source. [Production output](./production)
+Set `output.minify: true` to shrink the JavaScript and `output.sourcemap: true` to map stack traces back to source. [Production output](./production)

@@ -22,7 +22,7 @@ console.log(settings.title, source);
 
 ## Module IDs
 
-The two imports above share a file on disk but produce different modules. In `load` and `transform`, `rawId` is the resolved ID before Rolldown adds the attributes. The full `id` identifies the variant.
+The imports share a file on disk. In `load` and `transform`, `rawId` is its resolved ID and `id` identifies the variant with its attributes.
 
 | Plugin operation                                       | ID to use                                                     |
 | ------------------------------------------------------ | ------------------------------------------------------------- |
@@ -31,7 +31,7 @@ The two imports above share a file on disk but produce different modules. In `lo
 | Identify the file that issued an import in `resolveId` | `options.importerRawId`                                       |
 | Delegate resolution on behalf of that importer         | Pass the original `importer` so its attributes travel with it |
 
-A cache keyed by the filename alone can return parsed JSON to the importer that asked for text. If your plugin creates a cache entry during `resolveId`, use [`stringifyModuleId(rawId, attributes)`](/reference/Function.stringifyModuleId) with the attributes your resolver returns. A later `load(id)` can look up that exact key. Hooks that receive only the full ID can recover its parts with [`parseModuleId(id)`](/reference/Function.parseModuleId).
+Key a plugin cache by full ID so the text and JSON variants cannot overwrite each other. In `resolveId`, create the key with [`stringifyModuleId(rawId, attributes)`](/reference/Function.stringifyModuleId). To recover the parts, use [`parseModuleId(id)`](/reference/Function.parseModuleId).
 
 ## Match the extension
 
@@ -57,7 +57,7 @@ export function noteCount() {
 }
 ```
 
-A raw ID can already contain a query added by another plugin. For example, adding an attribute to `./icon.svg?raw` puts another parameter after `raw` in the full ID. A check like `id.endsWith('?raw')` would miss it. Match the query in `rawId` and read the import attributes from `attributes`.
+For `./icon.svg?raw` with attributes, `id.endsWith('?raw')` misses the extra parameter. Check the original query on `rawId` and inspect `attributes` for the variant.
 
 ## Forward a resolution
 
@@ -86,7 +86,7 @@ With `First note` in `src/welcome.md`, the bundle prints `First note 2`. The res
 
 ### Load a resolved variant
 
-A plugin inspecting a module can call `this.resolve` and then `this.load`. The resolution result stores the raw ID and attributes in separate fields. Pass both **inside `id`** when loading, or Rolldown will inspect the unqualified module.
+When passing a `this.resolve` result to `this.load`, put the raw ID and attributes **inside `id`** to load the same variant.
 
 ```js
 // Inside an async transform(code, id, { rawId }) hook.

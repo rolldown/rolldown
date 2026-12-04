@@ -1,10 +1,10 @@
 # Building a Library
 
-A library build has a contract with its consumers. Choose the entry points they can import, which dependencies they must install, and which module formats they can load.
+Package the [word counter](./getting-started) so consumers can load it with either `import` or `require`.
 
 ## Publish ES modules and CommonJS
 
-Suppose a package exposes the word counter from the quickstart. Give both outputs an explicit extension so Node can identify their formats regardless of the consuming project’s settings.
+Give each output its own extension so Node can identify the format.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -34,7 +34,14 @@ Point the package’s `exports` field at the two files.
 }
 ```
 
-Both `import { countWords } from 'note-words'` and `require('note-words').countWords` now reach the same source function. Generate TypeScript declarations separately if the package ships types.
+Run `npx rolldown -c`, then try both package entries from the package directory.
+
+```sh
+node --input-type=module -e "import { countWords } from 'note-words'; console.log(countWords('Two words'))"
+node -e "console.log(require('note-words').countWords('Two words'))"
+```
+
+Both commands print `2`. Generate TypeScript declarations separately if you ship types.
 
 ## Add a public subpath
 

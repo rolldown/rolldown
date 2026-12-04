@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 // These fragments appear in published docs, diagnostics, and ecosystem guides.
 // VitePress cannot check links whose source is outside the site.
 const inboundLinks = {
+  'apis/bundler-api': ['rolldown', 'build', 'watch'],
   'apis/plugin-api': ['conventions', 'sequential-hook-execution'],
   'apis/plugin-api/hook-filters': ['composable-filters', 'combine-conditions'],
   // /guide/notable-features redirects here with its original fragment.

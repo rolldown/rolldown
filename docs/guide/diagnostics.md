@@ -1,6 +1,6 @@
 # Build Diagnostics
 
-Use `checks` to choose which conditions Rolldown reports. Use `onLog` to decide how your tool handles a diagnostic. For example, a library can allow warnings locally and fail CI if it detects a circular dependency.
+To warn about circular dependencies locally and fail CI on the same diagnostic, enable the check and handle its log code.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -18,7 +18,7 @@ export default defineConfig({
 });
 ```
 
-Enabling the check makes Rolldown report cycles. Forwarding the diagnostic at level `'error'` throws an error that retains the original diagnostic properties. Passing all other messages to `defaultHandler` keeps their normal formatting and severity.
+`defaultHandler('error', log)` throws with the diagnostic’s original properties. Forward other messages at their original level.
 
 ## Focus on one plugin
 

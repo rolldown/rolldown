@@ -1,6 +1,6 @@
 # Working with a Single File
 
-Import from `rolldown/utils` when a tool needs to parse, transform, or minify a source string. These functions operate on the supplied file. Its imports stay available for a later build step.
+Use `rolldown/utils` to parse, transform, or minify one source string without resolving its imports.
 
 ## Transform TypeScript in memory
 

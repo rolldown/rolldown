@@ -25,7 +25,7 @@ Use `src/WordCount.tsx` as an entry. Rolldown turns the JSX into calls to the Re
 
 ## Set a syntax target
 
-Set `transform.target` to the oldest syntax your runtime understands. The target controls syntax lowering. The platform controls module resolution. A target does not install polyfills for runtime APIs such as `Array.fromAsync`.
+Set `transform.target` to lower syntax for your oldest supported runtime. For example, with `es2019` Rolldown lowers optional chaining. Provide polyfills separately for missing APIs such as `Array.fromAsync`.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -35,6 +35,8 @@ export default defineConfig({
   transform: { target: 'es2019' },
 });
 ```
+
+Rolldown’s generated helpers can use ES2015 syntax even with the `'es5'` generated-code preset. If you need ES5 output, a separate tool must lower the final JavaScript. [Generated code options](/reference/OutputOptions.generatedCode)
 
 ## Replace a build-time constant
 

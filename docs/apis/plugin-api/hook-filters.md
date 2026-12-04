@@ -1,6 +1,6 @@
 # Hook Filters
 
-A plugin that reads `.note` files only needs to run when someone imports one. Declare the filter on the hook so Rolldown can skip calls for the rest of the graph.
+Filter a `load` hook by file extension so Rolldown calls it only for matching imports.
 
 ```js
 import { readFile } from 'node:fs/promises';
@@ -30,7 +30,7 @@ The query suffix matters when the build uses [import attributes](/in-depth/impor
 | `transform`   | `id`, `code`, `moduleType`                               |
 | `renderChunk` | `code`                                                   |
 
-An `id` string in a `load` or `transform` filter is a glob. A `code` string matches source text. With several properties, all properties must match. An `include` list accepts any match. An `exclude` match takes precedence.
+String IDs in `load` and `transform` are globs. String `code` filters match source text. All properties must match. Within one property, any inclusion suffices and exclusions win.
 
 ```js
 const filter = {
@@ -43,10 +43,18 @@ Use this as a transform hook’s `filter` to run the handler only for JSX or TSX
 
 ## <span id="combine-conditions">Combine conditions</span> {#composable-filters}
 
-Rolldown plugins can use composable expressions from `@rolldown/pluginutils`. For example, `filter: [include(and(id(/\.tsx$/), moduleType('tsx')))]` matches when both the filename and current module type agree. Import the named helpers from that package. Its `importerId` matcher is available in `resolveId`, and `query` can inspect a query parameter. [Filter helpers](https://github.com/rolldown/plugins/tree/main/packages/pluginutils)
+Import filter helpers from `@rolldown/pluginutils` to combine conditions. This filter requires both a TSX filename and a TSX module type.
+
+```js
+import { and, id, include, moduleType } from '@rolldown/pluginutils';
+
+const filter = [include(and(id(/\.tsx$/), moduleType('tsx')))];
+```
+
+Use `importerId` in `resolveId` to match the importing module, or `query` to match a query parameter. [Filter helpers](https://github.com/rolldown/plugins/tree/main/packages/pluginutils)
 
 ## Support other hosts
 
-For a plugin that also runs on hosts that ignore hook filters, repeat the essential condition inside the handler. Basic hook filters are supported in Rollup 4.38+ and Vite 6.3+. Keep Rolldown-specific composable or module-type filters out of code that relies on an older host enforcing them.
+Rollup 4.38+ and Vite 6.3+ support basic hook filters. If your plugin also runs on a host that ignores a filter, check the same condition inside its handler.
 
 For a plugin you already use, see [applying a filter from the config](/in-depth/why-plugin-hook-filter).

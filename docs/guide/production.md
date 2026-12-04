@@ -1,6 +1,6 @@
 # Production Output
 
-For a browser app, keep a stable name for the entry your HTML loads and use content hashes for chunks and assets referenced from it. That lets a browser reuse an unchanged editor chunk after a release that only changes the notes list.
+Give the entry loaded by your HTML a stable name. Give chunks and assets content hashes so browsers can reuse files that haven’t changed.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -18,16 +18,35 @@ export default defineConfig({
 });
 ```
 
-Load the entry with `<script type="module" src="/notes.js"></script>` when serving `dist` at the site root. Deploy its referenced chunks and assets alongside it. A cached entry can still request files from a previous release.
+Serve `dist` at the site root and load `/notes.js` with a module script. Have browsers revalidate that entry. Keep the previous release’s hashed files available during rollout. An open tab may still request its editor chunk.
+
+## Identify files to cache
+
+Since Rolldown 1.4, chunks and assets expose `immutable`. If your deployment script sets cache headers, use that flag to select files for long-lived caching.
+
+```js [build.mjs]
+import { build } from 'rolldown';
+
+const { output } = await build({
+  input: 'src/main.ts',
+  output: { dir: 'dist', chunkFileNames: 'chunks/[name]-[hash].js' },
+});
+
+for (const file of output) {
+  if (file.immutable) console.log(file.fileName);
+}
+```
+
+Run `node build.mjs` with the [lazy editor example](./code-splitting). It prints the hashed editor filename. The stable `main.js` entry has `immutable: false`. A filename template containing `[hash]` sets the flag automatically. Rolldown-generated source maps report `false`. [Output chunk metadata](/reference/Interface.OutputChunk#immutable)
 
 ## Debug a minified bundle
 
-`sourcemap: true` writes a separate map and points to it from the JavaScript. Use `'inline'` to embed the map, or `'hidden'` to generate it without a source map comment. With hidden maps, upload the `.map` files to your error reporting service and choose whether to publish them with the site. [Source map options](/reference/OutputOptions.sourcemap)
+Use `sourcemap: true` for a linked `.map` file, `'inline'` to embed it, or `'hidden'` to omit the link from the JavaScript. Upload hidden maps to your error reporter and exclude them from the public site if they should stay private. [Source maps](/reference/OutputOptions.sourcemap)
 
 ## Keep names used at runtime
 
-Minification can change function and class names. If a framework reads `Function.name`, enable `output.keepNames`. For readable output while investigating unused code, use `output.minify: 'dce-only'` to run dead code elimination without full compression. [Minification options](/reference/OutputOptions.minify)
+Enable `output.keepNames` if a framework reads `Function.name`. To inspect unused-code removal in readable output, use `output.minify: 'dce-only'`. [Minification](/reference/OutputOptions.minify)
 
 ## Clean generated files
 
-Set `output.cleanDir: true` when the output directory belongs entirely to the build. When writing to `output.dir`, Rolldown empties the directory before generating the output. A build using `output.file` leaves neighboring files in place. For sequential outputs in one directory, enable cleaning only on the first. Give concurrent builds separate directories. [Output cleanup](/reference/OutputOptions.cleanDir)
+`output.cleanDir: true` empties `output.dir` before generating files. Use it only for a dedicated output directory. For sequential outputs in one directory, clean on the first write. Give concurrent builds separate directories. A build using `output.file` leaves its neighbors alone. [Output cleanup](/reference/OutputOptions.cleanDir)

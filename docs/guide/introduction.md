@@ -1,8 +1,8 @@
 # Why Rolldown?
 
-Rolldown bundles JavaScript and TypeScript for browsers, Node.js, and libraries. Give it an entry file and it follows the imports, removes unused code, and writes the files your users will load.
+Rolldown bundles JavaScript and TypeScript for browsers and Node.js. Give it an entry file and it follows the imports, removes unused code, and writes the files your app or library needs.
 
-Consider a notes app with a list of notes and a Markdown editor. Every reader needs the list. Only someone editing a note needs the parser. You can express that boundary in the app itself.
+In a notes app, everyone needs the list of notes. Only someone editing a note needs the Markdown parser. A dynamic import lets you express that in the app itself.
 
 ```ts
 export async function editNote(text: string) {
@@ -11,10 +11,6 @@ export async function editNote(text: string) {
 }
 ```
 
-Rolldown puts the editor and the dependencies used only by the editor behind the dynamic import. A reader can open the list without downloading the parser. If another screen also opens the editor, both screens can use the same chunk.
+Opening the list downloads the entry. The first call to `editNote` loads the editor and the dependencies used only by it. See [Why Bundle JavaScript?](/in-depth/why-bundlers) for how splitting affects requests and caching.
 
-For more about the tradeoffs between fewer requests and independent cache entries, see [Why Bundle JavaScript?](/in-depth/why-bundlers).
-
-The same bundler can package the editor as a library. Choose which modules consumers can import, leave peer dependencies external, and publish ES modules or CommonJS. Rolldown includes TypeScript, JSX, package resolution, and minification. Plugins can extend how it loads modules or change what it emits.
-
-[Build your first bundle](./getting-started), or try an example in the [Rolldown REPL](https://repl.rolldown.rs/). If you're building a web app with a development server and hot updates, [Vite](https://vite.dev/guide/) integrates Rolldown. For a library build with declaration generation, see [tsdown](https://tsdown.dev/).
+[Build your first bundle](./getting-started) or try the [Rolldown REPL](https://repl.rolldown.rs/). For a web app with a dev server and hot updates, use [Vite](https://vite.dev/guide/). For library builds with TypeScript declaration generation, see [tsdown](https://tsdown.dev/).

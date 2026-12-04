@@ -1,10 +1,10 @@
 # Getting Started
 
-Let’s build a word counter for a notes app. We'll write it in TypeScript, bundle it with Rolldown, and run the JavaScript output in Node.js.
+Write a TypeScript word counter, bundle it, and run the JavaScript in Node.js.
 
 ## Install Rolldown {#installation}
 
-Start in an empty project directory with a `package.json`. If you need one, run `npm init -y`. Rolldown supports Node.js 20.19 or newer within 20.x, and Node.js 22.12 or later.
+In an empty directory, run `npm init -y`. Use Node.js 20.19+ within 20.x, or 22.12 or later.
 
 ::: code-group
 
@@ -30,13 +30,11 @@ vp add -D rolldown
 
 :::
 
-::: details Installing a preview or an alternative binary
-For a fix that has not reached npm, choose a successful commit build from [the preview registry](https://pkg.pr.new/~/rolldown/rolldown) and install its `rolldown` URL as a dev dependency. With pnpm, preview packages that depend on URL-based binaries need `blockExoticSubdeps: false` in `pnpm-workspace.yaml`. For the portable WASI build, see [native binding installation](./troubleshooting#the-native-binding-is-missing).
-:::
+<span id="release-channels"></span>Need a [preview build](./troubleshooting#try-an-unreleased-fix) or a [WASI binary](./troubleshooting#the-native-binding-is-missing)?
 
 ## Write the entry
 
-Create a `src` directory with these two files. The entry reads a note and prints its word count.
+Create these two files in a new `src` directory.
 
 ```ts [src/words.ts]
 export function countWords(text: string) {
@@ -57,7 +55,7 @@ npx rolldown src/main.ts --file dist/main.mjs
 node dist/main.mjs
 ```
 
-You should see `4`. Open `dist/main.mjs`. It contains the function and its caller. Rolldown resolved `./words` and removed the TypeScript annotation, so Node can run the bundle on its own.
+Node prints `4`. Open `dist/main.mjs` to see the word counter and its caller in one file, with the type annotation removed.
 
 ## Save the build {#using-the-config-file}
 
@@ -83,7 +81,7 @@ Merge these scripts into `package.json`.
 }
 ```
 
-Run `npm run build` to produce the same file. Or run `npm run dev`, change the note, and run `node dist/main.mjs` in a second terminal to see the new count.
+Run `npm run build`. To try watch mode, run `npm run dev`, edit the note, and rerun `node dist/main.mjs` in another terminal.
 
 ## Next steps
 

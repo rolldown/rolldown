@@ -1,8 +1,8 @@
 # JavaScript API
 
-Use `rolldown()` when a script needs access to the build result. You can inspect a bundle in memory, write one or more formats to disk, or hand the generated files to another tool.
+Use `rolldown()` to inspect files in memory or write several formats. Use `build()` for a one-off build.
 
-## Inspect an output
+## <span id="rolldown">Inspect an output</span> {#inspect-an-output}
 
 ```js [inspect.mjs]
 import { rolldown } from 'rolldown';
@@ -12,7 +12,7 @@ try {
   const { output } = await bundle.generate({ format: 'esm' });
   for (const file of output) {
     if (file.type === 'chunk') {
-      console.log(file.fileName, file.exports);
+      console.log(file.fileName, { imports: file.imports, dynamicImports: file.dynamicImports });
     }
   }
 } finally {
@@ -20,11 +20,13 @@ try {
 }
 ```
 
-Run `node inspect.mjs`. Each chunk has JavaScript in `code` and lists its imports and exports. Other emitted files have `type: 'asset'` and their content in `source`. `generate()` leaves the files in memory.
+Run `node inspect.mjs` on the [lazy editor example](/guide/code-splitting). The main chunk lists the editor in `dynamicImports`. Read `imports` for static chunk dependencies and external specifiers. If you build a preload list, match those names against the emitted chunks before treating them as local files.
+
+`generate()` returns JavaScript in `chunk.code` and asset contents in `asset.source`. It writes nothing to disk.
 
 ## Write multiple outputs
 
-Pass input options to `rolldown()` and output options to each `write()`. Rolldown builds the graph when you call `generate()` or `write()`, so each output runs the build hooks again. Close the bundle even if a write fails so plugins can release resources.
+Each `write()` or `generate()` builds the graph with its output options and runs the build hooks again. Close the bundle in `finally` to release plugin resources after a failed write.
 
 ```js
 import { rolldown } from 'rolldown';
@@ -38,9 +40,9 @@ try {
 }
 ```
 
-## Run a one-off build
+## <span id="build">Run a one-off build</span> {#run-a-one-off-build}
 
-The experimental `build()` helper accepts input options and a single `output` object. It writes by default and closes the bundle for you. Pass `write: false` for an in-memory result.
+The experimental `build()` helper writes one output and closes the bundle. Set `write: false` to inspect it in memory.
 
 ```js
 import { build } from 'rolldown';
@@ -56,4 +58,4 @@ for (const file of output) {
 }
 ```
 
-An array passed to `build()` starts independent builds concurrently. Give each build its own output paths. For rebuilds triggered by file changes, use [`watch()`](/guide/watch-mode).
+Pass an array to build independent configs concurrently, each with its own output path. To rebuild on file changes, use <a id="watch" href="/guide/watch-mode"><code>watch()</code></a>.

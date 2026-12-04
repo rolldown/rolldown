@@ -1,8 +1,6 @@
 # Deferred Imports
 
-Sometimes a module is small enough to include up front but expensive to initialize. A deferred namespace import lets Rolldown postpone evaluation until code reads a property of that namespace.
-
-This example uses `experimental.importDefer`, available in Rolldown 1.4.
+Enable `experimental.importDefer` (Rolldown 1.4+) when you want to load a module now and run its top-level code on first use.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -25,7 +23,19 @@ console.log('Notes ready');
 console.log(search.normalize('Draft'));
 ```
 
-With deferred evaluation, the bundle prints `Notes ready`, then `Preparing search`, then `draft`. A static deferred import controls when the module runs. Use regular [dynamic import](/guide/code-splitting) when the goal is to download code on demand.
+The bundle prints `Notes ready`, `Preparing search`, then `draft`. Reading `search.normalize` triggers evaluation.
+
+## Load a chunk before evaluating it
+
+Use `import.defer()` to choose when to fetch the search chunk as well. Try this version of `src/main.js`.
+
+```js
+const search = await import.defer('./search.js');
+console.log('Search loaded');
+console.log(search.normalize('Draft'));
+```
+
+You’ll see `Search loaded` before `Preparing search`. A regular [`await import()`](/guide/code-splitting) finishes evaluating the module before it returns the namespace.
 
 ## What if the target is external?
 

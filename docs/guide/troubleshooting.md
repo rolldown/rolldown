@@ -2,11 +2,11 @@
 
 ## The native binding is missing
 
-If Node reports `Cannot find module '@rolldown/binding-…'`, the JavaScript package is installed but the binary for the current OS and CPU is missing. Install dependencies on the machine that runs the build, including optional dependencies. If a shared config lives in a symlinked directory, check which copy of Rolldown it resolves. Windows and WSL need different binaries.
+If Node reports `Cannot find module '@rolldown/binding-…'`, reinstall dependencies **on the machine that runs the build**, with optional dependencies enabled. Windows and WSL need separate installs. If a shared config lives in a symlinked directory, check which installation it resolves.
 
-An npm lockfile generated with an existing `node_modules` directory can omit other platforms’ optional packages. Regenerate the lockfile from a clean install if the required binding is absent. [npm optional dependency issue](https://github.com/npm/cli/issues/4828)
+If an npm lockfile omits the binding for your platform, regenerate it from a clean install. [npm optional dependency issue](https://github.com/npm/cli/issues/4828)
 
-On platforms without a native binary, install the WASI optional dependency. For pnpm, add `wasm32` to the supported CPU architectures and rerun `pnpm install`.
+On a platform without a native binary, add the WASI build. For pnpm, add `wasm32` and rerun `pnpm install`.
 
 ```yaml [pnpm-workspace.yaml]
 supportedArchitectures:
@@ -15,9 +15,13 @@ supportedArchitectures:
 
 Rolldown falls back to WASI when the native binding is unavailable. Set `NAPI_RS_FORCE_WASI=error` to explicitly select WASI and surface loader failures.
 
+## Try an unreleased fix
+
+Choose a successful commit build from [the preview registry](https://pkg.pr.new/~/rolldown/rolldown) and install its `rolldown` URL as a dev dependency. With pnpm, preview packages that depend on URL-based binaries need `blockExoticSubdeps: false` in `pnpm-workspace.yaml`.
+
 ## A build is slow
 
-Generate a [build report](/in-depth/build-report) and check whether time goes to resolving modules, transforming files, or rendering output. A plugin with many no-op calls may benefit from a [hook filter](/in-depth/why-plugin-hook-filter). If file access dominates a WSL build, keep the checkout on the Linux filesystem.
+Open `timing.md` in a [build report](/in-depth/build-report). For plugins with many no-op calls, [filter the hook](/in-depth/why-plugin-hook-filter). If file access dominates a WSL build, keep the checkout on the Linux filesystem.
 
 For builds under CPU emulation, compare with a native builder. To diagnose a stall, try a bounded worker count for both Rolldown and Rayon.
 
@@ -27,7 +31,7 @@ ROLLDOWN_WORKER_THREADS=2 RAYON_NUM_THREADS=2 npm run build
 
 ## A stack trace points to generated code {#warning-sourcemap-is-likely-to-be-incorrect}
 
-Enable `output.sourcemap`. If Rolldown reports that the source map is likely to be incorrect, check every plugin that moved code. One missing map breaks the chain. Enable that plugin’s map generation or return the map from its transform. [Source Maps in Plugins](/apis/plugin-api/transformations)
+Enable `output.sourcemap`. If Rolldown warns that the map is likely to be incorrect, check the plugin named in the warning. Enable its map generation or return the map from its transform. [Source Maps in Plugins](/apis/plugin-api/transformations)
 
 ## A module behaves differently after bundling
 

@@ -1,12 +1,12 @@
 # Build Reports
 
-Use a build report to answer two questions about a bundle. Where did the build spend its time, and which modules reached the output? Reports are experimental and available in Rolldown 1.3.0 and later.
+Generate a build report to see where time went and what reached each entry. Reports are experimental and require Rolldown 1.3.0 or later.
 
 ```sh
 npx rolldown src/main.ts --dir dist --devtools.mode report
 ```
 
-For a config-based build, set `devtools: { mode: 'report' }`. Open `node_modules/.rolldown/report/dist/entry.md` after the build finishes. The directory follows the output path relative to `cwd`, with `..` segments written as `__`. The JavaScript API writes the report when you [close the bundle](/apis/bundler-api).
+Open `node_modules/.rolldown/report/dist/entry.md`. To enable reports in your config, set `devtools: { mode: 'report' }`. The report directory mirrors the output path relative to `cwd`, replacing `..` with `__`. In a build script, [close the bundle](/apis/bundler-api) to write the report.
 
 ## Find the source of a change {#files}
 
@@ -18,11 +18,11 @@ For a config-based build, set `devtools: { mode: 'report' }`. Open `node_modules
 | What went into a chunk?                         | `chunks.md` and `modules.md` |
 | Did two versions of the same package ship?      | `packages.md`                |
 
-For example, open `timing.md` if a Markdown plugin has many no-op calls. Add a [hook filter](/apis/plugin-api/hook-filters), rebuild the same entry, then compare the call counts and timings.
+If `timing.md` shows a Markdown plugin doing no work on most calls, [filter its hooks](/apis/plugin-api/hook-filters), rebuild, and compare the call counts.
 
 ## Read retained size
 
-Suppose the editor imports a Markdown parser and a formatter. The list also imports the formatter. Deferring the editor can move the parser out of the initial load, but the formatter must stay. The editor’s **retained size** estimates the rendered module bytes that leave the initial load when all eager paths to it are cut. It does not measure network compression or startup time. Compare the per-entry initial load in `delta.md` after moving the import.
+The editor imports a parser and a formatter. The list also needs the formatter. Making the editor lazy can move the parser out of the initial load, but the formatter stays. **Retained size** estimates the rendered module bytes that can leave the initial load across all user-defined entries when all eager paths to that module are cut. Compare `delta.md` after making the change.
 
 ## Compare against a baseline
 
@@ -35,4 +35,4 @@ cp .state.json baseline.json
 
 Subsequent reports show both comparisons. Delete `baseline.json` to unpin it. For automation, read the `metrics` object in `metrics.json`, for example `jq -e '.metrics["output.total_bytes"] < 2000000' metrics.json`. The complete graphs are in `module-graph.json` and `chunk-graph.json`.
 
-Sizes are measured before compression and before output hooks add files. Watch mode does not write reports. A bundle with several outputs uses the first output’s directory and reports on the last output. A clean install removes reports and baselines stored under `node_modules`. For runtime measurements, see [Measuring Startup](./perf-kit).
+Sizes are uncompressed and exclude files added in `generateBundle` or `writeBundle`. Watch mode produces no report. For multiple outputs, the report describes the last output in the first output’s report directory. A clean install removes stored reports and baselines. [Measure startup](./perf-kit)

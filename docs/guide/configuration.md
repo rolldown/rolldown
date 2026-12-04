@@ -1,6 +1,6 @@
 # Configuring a Build
 
-The `input` and `output` options describe different parts of a build. Input options apply when Rolldown finds and transforms modules. Output options describe how to package those modules for a runtime.
+Set `input` to the files where the build starts. Set `output` to choose the format, location, and filenames of the bundle.
 
 ## Choose a platform
 
@@ -16,11 +16,13 @@ export default defineConfig({
 });
 ```
 
-The platform affects package resolution. The Node preset recognizes Node built-ins and the browser preset prefers browser package entries. Browser builds need browser implementations of any Node APIs they use. The neutral preset omits platform-specific export conditions. The default platform is `node` for CommonJS output and `browser` otherwise. On the browser platform, Rolldown also replaces `process.env.NODE_ENV` with `'production'` for full minification and `'development'` by default. Set `transform.define['process.env.NODE_ENV']` explicitly if build mode and minification are independent in your project.
+Rolldown defaults to `node` for CommonJS output and `browser` otherwise. Choose `neutral` for a library that needs neither platform’s package conditions. Browser builds need browser implementations of any Node APIs they use.
+
+On the browser platform, full minification sets `process.env.NODE_ENV` to `'production'`. The default build uses `'development'`. To choose independently of minification, [define the value explicitly](./transforms#replace-a-build-time-constant).
 
 ## Change an option while watching
 
-Export a function to read CLI arguments. Here, development builds include source maps and production builds turn on minification.
+Export a function to select build options from the CLI arguments.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -35,7 +37,7 @@ export default defineConfig(({ watch }) => ({
 }));
 ```
 
-Run `npx rolldown -c -w` to select the development settings. You can override individual config values on the command line. For example, `npx rolldown -c --no-minify` produces a readable one-off build.
+Run `npx rolldown -c -w` for source maps or `npx rolldown -c` for minified output. To override that setting for a single build, run `npx rolldown -c --no-minify`.
 
 ## Build more than one target
 

@@ -1,6 +1,6 @@
 # Chunk Groups
 
-Start with [automatic code splitting](./automatic-code-splitting). Add a group when you know which modules should ship together. For example, a Markdown parser that changes infrequently can keep its own cached file when the editor UI changes.
+Use a chunk group when a dependency needs its own file. For example, a browser can reuse a cached Markdown parser across releases that only change the editor UI.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -36,7 +36,7 @@ Put `shared` in `output.codeSplitting.groups`. If matching modules total less th
 
 ## Group by entry
 
-Enable `entriesAware: true` on a group when grouping all matching dependencies would make one entry download modules used only by another. Rolldown subdivides the group according to which entries reach each module. Use the [build report](./build-report) to check the resulting entry and dynamic chunks.
+Set `entriesAware: true` to subdivide a group by the entries that use each module. This keeps an entry from fetching modules only another entry needs. Check the result in the [build report](./build-report).
 
 ## Group only startup dependencies
 

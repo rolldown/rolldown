@@ -1,12 +1,10 @@
 # Reducing Plugin Calls
 
-A `transform` hook that handles Markdown might see thousands of JavaScript files and just a few notes. An early return saves the Markdown work, but the bundler still has to call the hook for each file. A hook filter lets Rolldown skip the JavaScript call entirely.
+Open `timing.md` in a [build report](./build-report) and look for hooks with many no-op calls. A Markdown plugin may inspect thousands of JavaScript files just to reject them. A filter lets Rolldown skip those calls.
 
 ## Find a candidate
 
-Enable a [build report](./build-report) and open `timing.md`. Look for a `load` or `transform` hook with many calls that return without changing the module. Check which file types the plugin actually handles.
-
-For a third-party plugin, apply a filter with `withFilter`. For example, if a YAML plugin handles both `.yaml` and `.yml` in your project, include both in the filter.
+Check which files the plugin handles, then wrap it in `withFilter`. For example, install `@rollup/plugin-yaml` and limit its transform to both YAML extensions.
 
 ```js
 import yaml from '@rollup/plugin-yaml';
@@ -18,4 +16,8 @@ export default {
 };
 ```
 
-Rebuild the same entry and compare the hook counts in `timing.md`. Check the bundle still contains the expected data. When you own the plugin, [declare the filter on the hook](/apis/plugin-api/hook-filters).
+The supplied filter replaces any existing filter on that hook. Keep its exclusions when narrowing it. For a plugin array, use `pluginNamePattern` to select the plugin you intend to change.
+
+A `renderChunk` filter matches the generated `code`. For example, wrap a plugin that processes a particular marker with `withFilter(plugin, { renderChunk: { code: '__BUILD_STAMP__' } })`. The wrapper supports this hook in builds after 1.4.0. On 1.4.0, declare the filter on the plugin’s own `renderChunk` hook.
+
+Rebuild the same entry. Check that an imported YAML value still appears in the output and compare the hook counts in `timing.md`. If you own the plugin, [declare the filter on the hook](/apis/plugin-api/hook-filters).

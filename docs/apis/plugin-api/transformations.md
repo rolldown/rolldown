@@ -21,7 +21,7 @@ export function chunkHeader() {
 }
 ```
 
-Use `transform` for edits to individual modules and `renderChunk` for edits to assembled chunks. A `generateBundle` edit runs after hashing and after the map asset was created. Changing `chunk.code` there can leave both the filename hash and `.map` file stale.
+Edit modules in `transform` and assembled chunks in `renderChunk`. Changing `chunk.code` in `generateBundle` happens after hashing and map generation. The filename and `.map` can then describe the old code.
 
 ## Choose the map to return
 

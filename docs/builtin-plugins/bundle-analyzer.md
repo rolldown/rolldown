@@ -1,6 +1,6 @@
 # Bundle Analysis
 
-Use the experimental `bundleAnalyzerPlugin` to emit an inventory alongside your output. Choose Markdown to inspect the bundle or JSON to feed its chunk and module graph to another tool.
+Add the experimental `bundleAnalyzerPlugin` to write a chunk and module inventory alongside the bundle.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';

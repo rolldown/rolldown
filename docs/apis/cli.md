@@ -8,7 +8,7 @@ npx rolldown -c --minify
 npx rolldown -c --watch
 ```
 
-With a positional input and no config, `--file`, or `--dir`, the CLI prints the generated output to the terminal. Use `--dir` to write a build that produces multiple chunks.
+With only an input filename, the CLI prints the bundle to the terminal. Pass `--file` for a single output file or `--dir` for a split build.
 
 ## Configuration files
 

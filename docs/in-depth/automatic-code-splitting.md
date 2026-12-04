@@ -1,6 +1,6 @@
 # How Rolldown Splits Code
 
-An app with two entry points can share a module without running it twice. Which entry points need the module determines where Rolldown can put it. For a single-page example that loads an editor after a click, start with the [code-splitting guide](/guide/code-splitting).
+Rolldown groups modules by the entries that need them. For a first dynamic import, start with the [click-to-load editor](/guide/code-splitting).
 
 ## What loads with an entry? {#entry-chunks}
 
@@ -10,7 +10,7 @@ For normal split output, `output.entryFileNames` names the entries from `input`.
 
 ## Why more than one shared chunk? {#common-chunks}
 
-Imagine three entries: a note list, an editor, and a preview. Each exports a function that calls the helpers it imports.
+Consider the helpers used by three entries in a notes app.
 
 | Helper             | Entries that need it  |
 | ------------------ | --------------------- |
@@ -18,9 +18,9 @@ Imagine three entries: a note list, an editor, and a preview. Each exports a fun
 | Read the selection | Editor, preview       |
 | Sort the notes     | List                  |
 
-The title formatter can go in a chunk shared by all three entries. The selection helper can go in another shared by the editor and preview. Sorting can stay with the list. Combining both shared chunks would make the list load the selection helper too. If the selection helper listens for changes at the top level, that would also run code the list never imported.
+All three entries can share the formatter. Only the editor and preview need the selection helper. Putting both helpers in one chunk would make the list load selection code and run any top-level event listeners it registers.
 
-Shared modules keep a single instance in the same runtime. If the editor and preview both update a counter from the selection helper, they update the same counter. [Manual chunk groups](./manual-code-splitting) change the grouping; [inlining shared chunks](./inline-common-chunks) trades an extra request for copies of the code.
+The editor and preview see the same counter if the selection helper maintains state. [Chunk groups](./manual-code-splitting) control where modules live. [Inlining](./inline-common-chunks) can save a request by copying code.
 
 ## Preserve initialization order {#respecting-execution-order-doesn-t-take-precedence}
 

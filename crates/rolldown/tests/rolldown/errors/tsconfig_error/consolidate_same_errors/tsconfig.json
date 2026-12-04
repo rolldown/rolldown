@@ -1,3 +1,5 @@
 {
-  "extends": "./foo.json"
+  "compilerOptions": {
+    invalid json here
+  }
 }

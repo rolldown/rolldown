@@ -3,7 +3,7 @@ use std::path::Path;
 use arcstr::ArcStr;
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::{diagnostics::LabeledSpan, span::Span};
-use oxc_resolver::ResolveError;
+use oxc_resolver::{ResolveError, TsConfig};
 
 use crate::EmptyImportMetaKind;
 use crate::types::event_kind::EventKind;
@@ -538,6 +538,15 @@ impl BuildDiagnostic {
 
   pub fn tsconfig_error(reason: ResolveError) -> Self {
     Self::new_inner(TsConfigError { reason })
+  }
+
+  /// Warnings for the `extends` and `references` targets the tsconfig skipped because they could
+  /// not be loaded.
+  pub fn tsconfig_warnings(tsconfig: &TsConfig) -> impl Iterator<Item = Self> + '_ {
+    tsconfig
+      .diagnostics()
+      .iter()
+      .map(|diagnostic| Self::tsconfig_error(diagnostic.error.clone()).with_severity_warning())
   }
 
   pub fn unsupported_tsconfig_option(message: String) -> Self {

@@ -51,7 +51,7 @@ export default {
   - **CSS** - unsupported in rolldown (removed, #4271); lazy compilation _defers_ the hard error from server startup to the first `/lazy` request (HTTP 500, catchable rejection at the consumer's `await import()`)
   - **JSON / text / base64 / dataurl** - currently broken inside lazy chunks: their exports are synthesized at link time, which the lazy render path skips, so they register empty exports until a rebuild + page refresh (see implementation.md Known Limitations)
   - **Binary assets** - work only when a plugin converts them to JS in its `load` hook (e.g. the dev server's Vite-style asset plugin); emitted bytes are delivered via `onAdditionalAssets` (#9815)
-- The compiled unit includes all static deps of the lazy module, and `new URL(...)` references count as static
+- The compiled unit includes all static deps of the lazy module. A `new URL(...)` target is not a module: scanning the lazy module emits its file as an asset
 
 ## Compilation Granularity
 

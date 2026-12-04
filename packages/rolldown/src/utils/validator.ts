@@ -1,6 +1,5 @@
 import * as v from 'valibot';
 import type {
-  CodegenOptions,
   CompressOptions,
   CompressOptionsKeepNames,
   MangleOptions,
@@ -354,8 +353,6 @@ function createSchemas() {
     allowNamespaces: v.optional(v.boolean()),
     allowDeclareFields: v.optional(v.boolean()),
     removeClassFieldsWithoutInitializer: v.optional(v.boolean()),
-    optimizeConstEnums: v.optional(v.boolean()),
-    optimizeEnums: v.optional(v.boolean()),
     declaration: v.optional(
       v.object({
         stripInternal: v.optional(v.boolean()),
@@ -381,7 +378,6 @@ function createSchemas() {
 
   const TransformPluginsSchema = v.object({
     styledComponents: v.optional(v.any()),
-    taggedTemplateEscape: v.optional(v.boolean()),
   });
   isTypeTrue<
     IsSchemaSubType<typeof TransformPluginsSchema, Exclude<TransformOptions['plugins'], undefined>>
@@ -542,17 +538,13 @@ function createSchemas() {
   const CodegenOptionsSchema = v.strictObject({
     removeWhitespace: v.optional(v.boolean()),
     asciiOnly: v.optional(v.boolean()),
-    legalComments: v.optional(
-      v.union([
-        v.literal('none'),
-        v.literal('inline'),
-        v.literal('eof'),
-        v.literal('external'),
-        v.strictObject({ linked: v.string() }),
-      ]),
-    ),
   });
-  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, CodegenOptions>>();
+  isTypeTrue<
+    IsSchemaSubType<
+      typeof CodegenOptionsSchema,
+      Exclude<MinifyOptions['codegen'], boolean | undefined>
+    >
+  >();
 
   const MinifyOptionsSchema = v.strictObject({
     compress: v.optional(v.union([v.boolean(), CompressOptionsSchema])),

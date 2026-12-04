@@ -7,6 +7,9 @@ use rolldown_common::{
   SymbolRef, UsedSymbolRefsBuilder, UsedSymbolRefsView,
   dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
 };
+#[cfg(not(target_family = "wasm"))]
+use rolldown_utils::rayon::IndexedParallelIterator;
+use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
 use rolldown_utils::{BitSet, indexmap::FxIndexMap};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -693,19 +696,19 @@ impl GenerateStage<'_> {
     flattened_entry_modules: &[ModuleIdx],
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
   ) -> AtomDependencyGraphs {
-    let mut reachability = Vec::with_capacity(atoms.len());
-    let mut cycle = Vec::with_capacity(atoms.len());
-    for (atom_idx, atom) in atoms.iter().enumerate() {
-      let (reachability_deps, cycle_deps) = self.atom_dependencies_of(
-        atom_idx,
-        atom,
-        module_to_atom_idx,
-        flattened_entry_modules,
-        used_symbol_refs_builder,
-      );
-      reachability.push(reachability_deps);
-      cycle.push(cycle_deps);
-    }
+    let (reachability, cycle) = atoms
+      .par_iter()
+      .enumerate()
+      .map(|(atom_idx, atom)| {
+        self.atom_dependencies_of(
+          atom_idx,
+          atom,
+          module_to_atom_idx,
+          flattened_entry_modules,
+          used_symbol_refs_builder,
+        )
+      })
+      .unzip();
     AtomDependencyGraphs { reachability, cycle }
   }
 

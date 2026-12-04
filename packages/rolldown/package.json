@@ -180,8 +180,9 @@
     ],
     "wasm": {
       "asyncRuntime": true,
+      "stackSizeBytes": 2097152,
       "initialMemory": 16384,
-      "threadlessInitialMemory": 1040,
+      "threadlessInitialMemory": 64,
       "maximumMemory": 65536,
       "browser": {
         "fs": true,

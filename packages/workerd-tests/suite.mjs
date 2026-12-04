@@ -97,6 +97,7 @@ const {
   capabilities,
   fireAndForgetLoad,
   failedBuildReuse,
+  transformMinify,
 } = behavior.cases;
 
 // --- CASE 1: multi-module build through the high-level API -----------------
@@ -140,7 +141,7 @@ assert.equal(
 assert.equal(generated.stamp, '-transformed-by-workerd-suite');
 assert.equal(generated.moduleTag, '390-transformed-by-workerd-suite');
 console.log(
-  `  [1/7] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
+  `  [1/8] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
     `total=${generated.total}) ${elapsed()}`,
 );
 
@@ -173,7 +174,7 @@ assert.equal(
   0,
   'a failed build must leave the caller-owned instance disposable',
 );
-// `build({ module })` owns a private instance only build() can dispose, so a
+// `build({ wasmModule })` owns a private instance only build() can dispose, so a
 // failed build that forgets strands a whole Wasm instance in the 128 MiB isolate.
 const ownedFailure = errorSurface.ownedFailure;
 assert.ok(ownedFailure.caught, 'the failing build({module}) must reject');
@@ -185,7 +186,7 @@ assert.equal(
   'a FAILED build({module}) must still dispose the private instance it created',
 );
 console.log(
-  `  [2/7] error surface            ok  (${caught.errorCount} error(s), code frame ` +
+  `  [2/8] error surface            ok  (${caught.errorCount} error(s), code frame ` +
     `inlined in message, ${caught.frameCount} separate .frame, ` +
     `failed build({module}) self-disposed) ${elapsed()}`,
 );
@@ -211,7 +212,7 @@ assert.match(lifecycle.buildAfterDispose.error.message, /has been disposed/);
 assert.equal(lifecycle.instanceADisposed, true);
 assert.equal(lifecycle.instanceBDisposed, true);
 assert.equal(lifecycle.liveDelta, 0, 'the lifecycle case must leak no instance');
-console.log(`  [3/7] lifecycle contracts      ok  ${elapsed()}`);
+console.log(`  [3/8] lifecycle contracts      ok  ${elapsed()}`);
 
 // --- CASE 4: concurrency and admission -------------------------------------
 // Both promises fulfilling is not success: each build runs a distinct entry with
@@ -266,7 +267,7 @@ assert.equal(
 );
 assert.equal(concurrency.liveDelta, 0, 'the concurrency case must leak no instance');
 console.log(
-  `  [4/7] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
+  `  [4/8] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
     `${elapsed()}`,
 );
 
@@ -279,12 +280,12 @@ assert.deepEqual(
 assert.equal(capabilities.watchExported, false, 'the workerd entry must not export watch()');
 assert.deepEqual(
   capabilities.entryExports,
-  ['build', 'createInstance', 'getWorkerdRuntimeStats'],
+  ['build', 'createInstance', 'getWorkerdRuntimeStats', 'minify', 'transform'],
   'the workerd entry export surface changed',
 );
 assert.ok(capabilities.memoryBytes > 0);
 console.log(
-  `  [5/7] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
+  `  [5/8] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
     `memory=${(capabilities.memoryBytes / (1024 * 1024)).toFixed(1)}MiB) ${elapsed()}`,
 );
 
@@ -297,7 +298,7 @@ assert.equal(
   'an awaited this.load() must still deliver the module info',
 );
 assert.equal(fireAndForgetLoad.liveDelta, 0, 'build({module}) must dispose its private instance');
-console.log(`  [6/7] fire-and-forget load     ok  ${elapsed()}`);
+console.log(`  [6/8] fire-and-forget load     ok  ${elapsed()}`);
 
 // --- CASE 7: failed-build reuse --------------------------------------------
 assert.equal(failedBuildReuse.unexpectedSuccess, undefined, 'the failing builds must fail');
@@ -308,7 +309,33 @@ assert.equal(
   'the instance must still build successfully after repeated failed builds',
 );
 assert.equal(behavior.finalLiveInstances, behavior.baselineLiveInstances, 'an instance leaked');
-console.log(`  [7/7] failed-build reuse       ok  ${elapsed()}`);
+console.log(`  [7/8] failed-build reuse       ok  ${elapsed()}`);
+
+// --- CASE 8: single-file transform and minify ---------------------------------
+assert.equal(transformMinify.tsErrors, 0, 'the TypeScript transform must succeed');
+assert.ok(
+  !/: number|as number|<T>/.test(transformMinify.tsCode),
+  `types survived: ${transformMinify.tsCode}`,
+);
+assert.ok(
+  /E\[E\["A"\] = 1\]/.test(transformMinify.tsCode),
+  `the enum was not lowered: ${transformMinify.tsCode}`,
+);
+assert.ok(
+  transformMinify.jsxCode.includes('react/jsx-runtime'),
+  `the automatic JSX runtime was not used: ${transformMinify.jsxCode}`,
+);
+assert.ok(
+  !/\?\.|\?\?/.test(transformMinify.loweredCode),
+  `es2019 lowering left ?. or ??: ${transformMinify.loweredCode}`,
+);
+assert.ok(transformMinify.badErrors > 0, 'a syntax error must be reported, not thrown');
+assert.ok(
+  !transformMinify.minCode.includes('first') && transformMinify.minCode.includes('export'),
+  `minify did not mangle: ${transformMinify.minCode}`,
+);
+assert.equal(transformMinify.liveDelta, 0, 'transform({module}) must dispose its private instance');
+console.log(`  [8/8] transform + minify       ok  ${elapsed()}`);
 
 console.log(
   `\nOK: @rolldown/browser/workerd builds, fails, disposes and admits as expected ` +

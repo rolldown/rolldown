@@ -66,12 +66,12 @@ async function loadDistWorkerd(): Promise<{
 
 describe('workerd output ownership against the built dist', () => {
   distTest(
-    'chunk.modules stays fully readable after build({ module }) disposed its private instance',
+    'chunk.modules stays fully readable after build({ wasmModule }) disposed its private instance',
     async () => {
       const { workerd, wasmModule } = await loadDistWorkerd();
       const graph = makeVirtualGraph(10);
       const result = await workerd.build({
-        module: wasmModule,
+        wasmModule,
         input: 'virt:entry.js',
         plugins: [graph.plugin()],
         output: { format: 'esm' },

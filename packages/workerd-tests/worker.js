@@ -4,7 +4,7 @@
 import * as workerdApi from './workerd.browser.mjs';
 import wasmModule from './rolldown-binding.wasm32-wasip1.wasm';
 
-const { build, createInstance, getWorkerdRuntimeStats } = workerdApi;
+const { build, createInstance, getWorkerdRuntimeStats, minify, transform } = workerdApi;
 
 // ---------------------------------------------------------------------------
 // Error reporting helpers. Errors cannot cross the workerd/Node boundary, so
@@ -190,7 +190,7 @@ async function caseMultiModuleBuild() {
   const files = fanFiles();
   const before = getWorkerdRuntimeStats().liveInstances;
   const result = await build({
-    module: wasmModule,
+    wasmModule,
     input: 'fan:entry.js',
     plugins: [fanPlugin(trace, files), emitManifestPlugin(trace)],
     output: { format: 'esm' },
@@ -257,13 +257,13 @@ async function caseErrorSurface() {
   // each other.
   const callerOwnedLiveDelta = getWorkerdRuntimeStats().liveInstances - baseline;
 
-  // The half above disposes explicitly; `build({ module })` is the path that can
+  // The half above disposes explicitly; `build({ wasmModule })` is the path that can
   // leak, since only build() itself can dispose its private instance.
   const ownedBaseline = getWorkerdRuntimeStats().liveInstances;
   let ownedCaught = null;
   try {
     await build({
-      module: wasmModule,
+      wasmModule,
       input: 'fan:bad-entry.js',
       plugins: [fanPlugin(newTrace(), files)],
     });
@@ -471,7 +471,7 @@ async function caseFireAndForgetLoad() {
   const before = getWorkerdRuntimeStats().liveInstances;
   let awaitedCodeType = null;
   const result = await build({
-    module: wasmModule,
+    wasmModule,
     input: 'fan:entry.js',
     plugins: [
       {
@@ -569,6 +569,53 @@ async function caseCapabilities() {
 }
 
 // ---------------------------------------------------------------------------
+// CASE 8: single-file transform and minify, the esbuild-wasm `transform` use.
+async function caseTransformMinify() {
+  const before = getWorkerdRuntimeStats().liveInstances;
+  const ts = await transform(
+    'input.ts',
+    'enum E { A = 1 }\nexport const x: number = E.A as number;\nexport function f<T>(v: T): T { return v; }\n',
+    { wasmModule },
+  );
+  const instance = await createInstance(wasmModule);
+  let report;
+  try {
+    const jsx = await transform(
+      'app.tsx',
+      'export const App = () => <div className="a">{1 + 1}</div>;\n',
+      {
+        instance,
+        jsx: { runtime: 'automatic' },
+      },
+    );
+    const lowered = await transform('lower.js', 'export const v = a?.b ?? c;\n', {
+      instance,
+      target: 'es2019',
+    });
+    const bad = await transform('bad.ts', 'let = ;\n', { instance });
+    const min = await minify(
+      'm.js',
+      'export function add(first, second) {\n  return first + second;\n}\n',
+      {
+        instance,
+      },
+    );
+    report = {
+      tsCode: ts.code,
+      tsErrors: ts.errors.length,
+      jsxCode: jsx.code,
+      loweredCode: lowered.code,
+      badErrors: bad.errors.length,
+      minCode: min.code,
+    };
+  } finally {
+    await instance.dispose();
+  }
+  report.liveDelta = getWorkerdRuntimeStats().liveInstances - before;
+  return report;
+}
+
+// ---------------------------------------------------------------------------
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -579,7 +626,7 @@ export default {
         // pays the first-touch Wasm growth.
         const files = fanFiles();
         await build({
-          module: wasmModule,
+          wasmModule,
           input: 'fan:entry.js',
           plugins: [fanPlugin(newTrace(), files)],
         });
@@ -597,6 +644,7 @@ export default {
           ['capabilities', caseCapabilities],
           ['fireAndForgetLoad', caseFireAndForgetLoad],
           ['failedBuildReuse', caseFailedBuildReuse],
+          ['transformMinify', caseTransformMinify],
         ];
         for (const [name, fn] of steps) {
           try {

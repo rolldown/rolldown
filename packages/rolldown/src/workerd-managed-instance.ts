@@ -64,7 +64,7 @@ function stateOf(instance: WorkerdRolldownInstance): InstanceState {
   if (state === undefined) {
     throw new TypeError(
       'Expected a workerd Rolldown instance created by createInstance(); ' +
-        'pass it as the `instance` option or pass a compiled Wasm `module` instead',
+        'pass it as the `instance` option or pass a compiled `wasmModule` instead',
     );
   }
   return state;
@@ -107,7 +107,7 @@ export function exitInstance(instance: WorkerdRolldownInstance): void {
 }
 
 /**
- * @internal Dispose a private `build({ module })` instance, retrying the
+ * @internal Dispose a private `build({ wasmModule })` instance, retrying the
  * loader's retryable ERR_NAPI_WASI_CLEANUP_PENDING one macrotask apart. A
  * settlement still queued after three drains is stuck: the last error is
  * thrown and the handle is dropped. A completed loader `dispose()` destroys

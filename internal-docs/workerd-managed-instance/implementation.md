@@ -5,8 +5,8 @@
 context and unshared memory.
 
 ```
-  src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build()
-        │  build(): enterInstance → rolldown build → exitInstance
+  src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build(), transform(), minify()
+        │  each call: enterInstance → rolldown build / transformSync / minifySync → exitInstance
   src/workerd-managed-instance.ts          instance handle: build count, dispose gate
         │
   rolldown-binding.wasip1-deferred.js      cli loader: module check, fresh claimed Memory,
@@ -45,7 +45,7 @@ context and unshared memory.
    internal `instanceExports()` throw once the flag is set; `.memory` throws
    once disposal completed, and the handle drops the loader instance so it
    retains no memory.
-6. **Private instance disposal.** `build({ module })` retries a rejected
+6. **Private instance disposal.** `build({ wasmModule })` retries a rejected
    dispose of its private instance (the loader's retryable
    `ERR_NAPI_WASI_CLEANUP_PENDING`) a few macrotasks apart; if it still fails,
    the error is reported and the handle is dropped. When the build also
@@ -66,8 +66,8 @@ context and unshared memory.
    keeping a stuck handle would not free it sooner; the entry holds no
    registry of them.
 
-The public handle has no raw binding exports: only `build()` reaches them, and
-it counts every use. Objects taken through the internal `instanceExports()`
+The public handle has no raw binding exports: only `build()`, `transform()` and
+`minify()` reach them, and they count every use. Objects taken through the internal `instanceExports()`
 before disposal keep the dead instance's own Memory alive until dropped; emnapi
 refuses every `napi_*` call into the destroyed context, so they cannot reach
 any live instance. `build()` copies the

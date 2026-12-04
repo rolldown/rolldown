@@ -155,10 +155,10 @@ describe('workerd build() source entry', () => {
       /only functional from the bundled @rolldown\/browser\/workerd entry/,
     );
     await expect(build({ input: 'x' } as never)).rejects.toThrowError(
-      /exactly one of `instance` or `module`/,
+      /exactly one of `instance` or `wasmModule`/,
     );
-    await expect(build({ instance: fakeInstance, module: {} } as never)).rejects.toThrowError(
-      /exactly one of `instance` or `module`/,
+    await expect(build({ instance: fakeInstance, wasmModule: {} } as never)).rejects.toThrowError(
+      /exactly one of `instance` or `wasmModule`/,
     );
   }, 60_000);
 });
@@ -212,7 +212,9 @@ describe('workerd build() private-instance disposal', () => {
 
       // The first dispose rejects right after the build; the retry frees it.
       failDisposals = 1;
-      await expect(workerd.build({ module, input: 'x' })).resolves.toEqual({ output: [] });
+      await expect(workerd.build({ wasmModule: module, input: 'x' })).resolves.toEqual({
+        output: [],
+      });
       expect(disposeCalls).toBe(2);
       expect(liveInstances()).toBe(0);
 
@@ -221,7 +223,9 @@ describe('workerd build() private-instance disposal', () => {
       failDisposals = Number.POSITIVE_INFINITY;
       buildError = new Error('build failed');
       disposeCalls = 0;
-      const failure = await workerd.build({ module, input: 'x' }).catch((error: unknown) => error);
+      const failure = await workerd
+        .build({ wasmModule: module, input: 'x' })
+        .catch((error: unknown) => error);
       expect(failure).toBe(buildError);
       expect((failure as Error).cause).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
       expect(disposeCalls).toBe(3);
@@ -257,7 +261,7 @@ describe('workerd build() private-instance disposal', () => {
   const ownCause = new Error('own cause');
 
   // `generate()` reports `pluginError`, and every private dispose rejects with
-  // the loader's retryable error, so `build({ module })` gives up after three tries.
+  // the loader's retryable error, so `build({ wasmModule })` gives up after three tries.
   async function withStuckPrivateDispose(
     body: (workerd: typeof workerdEntryTypes, disposeCalls: () => number) => Promise<void>,
   ): Promise<void> {
@@ -315,7 +319,7 @@ describe('workerd build() private-instance disposal', () => {
       },
     };
     return workerd
-      .build({ module: {} as WebAssembly.Module, input: 'x', plugins: [plugin] })
+      .build({ wasmModule: {} as WebAssembly.Module, input: 'x', plugins: [plugin] })
       .catch((error: unknown) => error);
   }
 
@@ -323,7 +327,7 @@ describe('workerd build() private-instance disposal', () => {
   test('a failed build keeps a stuck private dispose as its `cause`', async () => {
     await withStuckPrivateDispose(async (workerd, disposeCalls) => {
       const failure = (await workerd
-        .build({ module: {} as WebAssembly.Module, input: 'x' })
+        .build({ wasmModule: {} as WebAssembly.Module, input: 'x' })
         .catch((error: unknown) => error)) as Error & { errors?: unknown[] };
       expect(failure).toBeInstanceOf(Error);
       expect(failure.message).toMatch(/^Build failed with 1 error/);
@@ -625,13 +629,13 @@ describe('workerd build() against the built dist', () => {
   );
 
   distTest(
-    'build({ module }) disposes its private instance whether the build succeeds or fails',
+    'build({ wasmModule }) disposes its private instance whether the build succeeds or fails',
     async () => {
       const { workerd, wasmModule } = await loadDistWorkerd();
       const graph = makeVirtualGraph(3);
       const before = workerd.getWorkerdRuntimeStats().liveInstances;
       const result = await workerd.build({
-        module: wasmModule,
+        wasmModule,
         input: 'virt:entry.js',
         plugins: [graph.plugin()],
       });
@@ -639,7 +643,7 @@ describe('workerd build() against the built dist', () => {
       expect(workerd.getWorkerdRuntimeStats().liveInstances).toBe(before);
 
       await expect(
-        workerd.build({ module: wasmModule, input: 'virt:missing.js', plugins: [graph.plugin()] }),
+        workerd.build({ wasmModule, input: 'virt:missing.js', plugins: [graph.plugin()] }),
       ).rejects.toThrow(/virt:missing\.js/);
       expect(workerd.getWorkerdRuntimeStats().liveInstances).toBe(before);
     },
@@ -649,12 +653,12 @@ describe('workerd build() against the built dist', () => {
   // The binding wrappers' methods close over their instance's emnapi env, so a
   // result that kept them would keep the disposed instance's Memory alive.
   distTest(
-    'a retained build({ module }) result holds no binding wrapper and stays readable',
+    'a retained build({ wasmModule }) result holds no binding wrapper and stays readable',
     async () => {
       const { workerd, wasmModule } = await loadDistWorkerd();
       const graph = makeVirtualGraph(3);
       const result = await workerd.build({
-        module: wasmModule,
+        wasmModule,
         input: 'virt:entry.js',
         plugins: [
           graph.plugin(),

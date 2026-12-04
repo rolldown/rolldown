@@ -6,7 +6,17 @@ export {
   type WorkerdModuleInput,
   type WorkerdRolldownInstance,
 } from './workerd-managed-instance';
-export { build, type WorkerdBuildOptions } from './workerd-build';
+export {
+  build,
+  minify,
+  transform,
+  type WorkerdBuildOptions,
+  type WorkerdInstanceTarget,
+  type WorkerdMinifyOptions,
+  type WorkerdTransformOptions,
+} from './workerd-build';
+export type { MinifyResult } from './utils/minify';
+export type { TransformResult } from './utils/transform';
 /**
  * Loader-local instance counts and the declared initial Wasm address space.
  * Use platform memory telemetry for committed memory and quota enforcement.

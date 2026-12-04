@@ -86,16 +86,17 @@ an already-failed handle, which a caller would not notice.
 
   | target        | default flavor | `ROLLDOWN_RUNTIME=single` | `=multi`      | `ROLLDOWN_WORKER_THREADS`                                                                     |
   | ------------- | -------------- | ------------------------- | ------------- | --------------------------------------------------------------------------------------------- |
-  | `Native`      | MultiThread    | MultiThread               | MultiThread   | default `min(physical, available) * 3 / 2`, falls back to `TOKIO_WORKER_THREADS`, at most 256 |
+  | `Native`      | MultiThread    | MultiThread               | MultiThread   | default `available`, falls back to `TOKIO_WORKER_THREADS`, at most 256                        |
   | `WasiThreads` | MultiThread    | CurrentThread             | MultiThread   | default 2, clamped to [2, 4]                                                                  |
   | `Wasi`        | CurrentThread  | CurrentThread             | CurrentThread | ignored                                                                                       |
 
   `available` is `std::thread::available_parallelism()`, the smaller of the
-  affinity mask and the cgroup quota (`num_cpus::get` returns the quota alone
-  when one is set). The extra half covers workers parked in blocking reads,
-  which run on these same workers. MultiThread runs at least 2 workers,
-  CurrentThread 1. The blocking cap is 1 on CurrentThread and
-  `min(requested, worker_threads - 1)` on MultiThread.
+  affinity mask and the cgroup quota. Source reads run on their own reader
+  threads, not on these workers. MultiThread runs at least 2 workers,
+  CurrentThread 1. `async_lanes` is `2 x readers` (8) on native macOS when that
+  is below the worker count, else unset (every worker). The blocking cap is 1
+  on CurrentThread and `min(requested, lanes - 1)` on MultiThread. Why: design.md,
+  "Sizing".
 
 - `resolved_runtime_config()` is a `OnceLock` forced by `lib.rs` `init()`, so
   a later `process.env` change cannot make the report differ from the runtime.
@@ -314,8 +315,16 @@ loader; the browser build's drift allowlist in `ci.yml` is `binding.d.cts`.
 
 ### Threadless memory
 
-The threadless loaders start at `napi.wasm.threadlessInitialMemory` (about 64
-MiB); `initialMemory` (1 GiB) is for the threaded flavor.
+The threadless loaders start at `napi.wasm.threadlessInitialMemory`: 64 pages,
+4 MiB, of which 2 MiB is the stack set by `napi.wasm.stackSizeBytes` and 1.4 MiB
+static data. `initialMemory` (1 GiB) is for the threaded flavor.
+
+Why a 2 MiB stack (napi-build's default is 64 MB): the threadless build runs
+everything on the main shadow stack, and its high-water mark is 27 KiB for a
+small bundle and 339 KiB at expression nesting depth 2000. At depth 3000 V8's
+own stack overflows first (`RangeError: Maximum call stack size exceeded`), so
+nesting can never use the shadow stack much past that. 64 MB took half of the
+128 MB Workers budget.
 The cli checks the page range and that it stays below `maximumMemory`; a value
 below the wasm's `env.memory` minimum fails at the first instantiate. `workerd-loader.test.ts` fails above 128 MiB.
 Production committed memory needs Workers telemetry.

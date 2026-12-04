@@ -7,6 +7,8 @@ import { build as rolldownBuild } from './api/build';
 import type { InputOptions } from './options/input-options';
 import type { OutputOptions } from './options/output-options';
 import { getLazyFields } from './types/plain-object-like';
+import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minify';
+import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
 import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
 import {
   createInstance,
@@ -19,19 +21,29 @@ import {
 export interface WorkerdBuildOptions extends InputOptions {
   /**
    * A live instance created by `createInstance()`. The caller keeps ownership
-   * and disposes it. Pass exactly one of `instance` or `module`.
+   * and disposes it. Pass exactly one of `instance` or `wasmModule`.
    */
   instance?: WorkerdRolldownInstance;
   /**
    * A precompiled threadless Rolldown Wasm module (for workerd: imported under
    * a `CompiledWasm` rule, e.g. `import mod from '@rolldown/browser/workerd/wasm'`).
    * `build()` creates a private instance and disposes it before returning.
-   * Pass exactly one of `instance` or `module`.
+   * Pass exactly one of `instance` or `wasmModule`.
    */
-  module?: WebAssembly.Module | PromiseLike<WebAssembly.Module>;
+  wasmModule?: WebAssembly.Module | PromiseLike<WebAssembly.Module>;
   /** Output options for the in-memory `generate()` pass. */
   output?: OutputOptions;
 }
+
+/** Where a workerd call runs: pass exactly one of `instance` or `wasmModule`. */
+export interface WorkerdInstanceTarget {
+  instance?: WorkerdRolldownInstance;
+  wasmModule?: WebAssembly.Module | PromiseLike<WebAssembly.Module>;
+}
+
+export interface WorkerdTransformOptions extends TransformOptions, WorkerdInstanceTarget {}
+
+export interface WorkerdMinifyOptions extends MinifyOptions, WorkerdInstanceTarget {}
 
 /**
  * Read every lazy output field into plain data. The fields read from the instance, which can be
@@ -56,14 +68,10 @@ function toPlainOutputItem(item: OutputChunk | OutputAsset): OutputChunk | Outpu
   return plain as unknown as OutputChunk | OutputAsset;
 }
 
-async function buildWithInstance(
-  instance: WorkerdRolldownInstance,
-  inputOptions: InputOptions,
-  output: OutputOptions,
-): Promise<RolldownOutput> {
+async function runOn<T>(instance: WorkerdRolldownInstance, run: () => T | Promise<T>): Promise<T> {
   enterInstance(instance);
   try {
-    return toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false }));
+    return await run();
   } finally {
     exitInstance(instance);
   }
@@ -104,31 +112,34 @@ function attachDisposeError(error: unknown, disposeError: unknown): void {
 }
 
 /**
- * Bundle once, in memory, with the rollup-style options (`input`, `plugins`,
- * `output`, ...). Builds on the same instance may overlap; a build on another
- * instance rejects while one is active, so share one module-scope instance.
+ * Run `run` on `target.instance`, or on a private instance made from `target.wasmModule` and disposed
+ * before returning.
  */
-export async function build(options: WorkerdBuildOptions): Promise<RolldownOutput> {
-  const { instance, module, output = {}, ...inputOptions } = options ?? {};
-  if ((instance === undefined) === (module === undefined)) {
-    throw new TypeError('Pass exactly one of `instance` or `module` to build()');
+async function onInstance<T>(
+  api: string,
+  target: WorkerdInstanceTarget,
+  run: () => T | Promise<T>,
+): Promise<T> {
+  const { instance, wasmModule } = target;
+  if ((instance === undefined) === (wasmModule === undefined)) {
+    throw new TypeError(`Pass exactly one of \`instance\` or \`wasmModule\` to ${api}()`);
   }
   if (
     (bindingNamespace as { __isWorkerdBindingProxy?: unknown }).__isWorkerdBindingProxy !== true
   ) {
     throw new Error(
-      'The workerd build() API is only functional from the bundled @rolldown/browser/workerd ' +
+      `The workerd ${api}() API is only functional from the bundled @rolldown/browser/workerd ` +
         'entry, where the binding is routed to managed instances. In Node.js or the browser, ' +
         'use the rolldown / @rolldown/browser package APIs instead.',
     );
   }
   // No await before entering: a `dispose()` made right after this call is
   // refused instead of starting first.
-  if (instance !== undefined) return buildWithInstance(instance, inputOptions, output);
-  const owned = await createInstance(module!);
-  let result: RolldownOutput;
+  if (instance !== undefined) return runOn(instance, run);
+  const owned = await createInstance(wasmModule!);
+  let result: T;
   try {
-    result = await buildWithInstance(owned, inputOptions, output);
+    result = await runOn(owned, run);
   } catch (error) {
     await disposePrivateInstance(owned).catch((disposeError: unknown) =>
       attachDisposeError(error, disposeError),
@@ -137,4 +148,43 @@ export async function build(options: WorkerdBuildOptions): Promise<RolldownOutpu
   }
   await disposePrivateInstance(owned);
   return result;
+}
+
+/**
+ * Bundle once, in memory, with the rollup-style options (`input`, `plugins`,
+ * `output`, ...). Builds on the same instance may overlap; a build on another
+ * instance rejects while one is active, so share one module-scope instance.
+ */
+export async function build(options: WorkerdBuildOptions): Promise<RolldownOutput> {
+  const { instance, wasmModule, output = {}, ...inputOptions } = options ?? {};
+  return onInstance('build', { instance, wasmModule }, async () =>
+    toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false })),
+  );
+}
+
+/**
+ * Transform one file (TypeScript, JSX, syntax lowering, `define`, ...), like esbuild's
+ * `transform`. Nothing is read from disk: pass `tsconfig` as inline options when needed.
+ */
+export async function transform(
+  filename: string,
+  sourceText: string,
+  options: WorkerdTransformOptions,
+): Promise<TransformResult> {
+  const { instance, wasmModule, ...transformOptions } = options ?? {};
+  return onInstance('transform', { instance, wasmModule }, () =>
+    transformSync(filename, sourceText, transformOptions),
+  );
+}
+
+/** Minify one file. */
+export async function minify(
+  filename: string,
+  sourceText: string,
+  options: WorkerdMinifyOptions,
+): Promise<MinifyResult> {
+  const { instance, wasmModule, ...minifyOptions } = options ?? {};
+  return onInstance('minify', { instance, wasmModule }, () =>
+    minifySync(filename, sourceText, minifyOptions),
+  );
 }

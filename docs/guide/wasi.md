@@ -84,7 +84,7 @@ export default {
 };
 ```
 
-- Pass `module: wasmModule` instead of `instance` to create a private instance
+- Pass `wasmModule` instead of `instance` to create a private instance
   for one build; `build()` disposes it before returning.
 - Each `createInstance()` call has its own Wasm memory and runtime, but only one
   instance can run builds at a time: builds on the same instance may overlap,
@@ -95,6 +95,23 @@ export default {
   itself rejects, call it again.
 - `meta.magicString` is not available on this build. Reading it in `transform`
   or `renderChunk` throws. Return `{ code }` from the hook instead.
+
+`transform()` and `minify()` work on one file, like esbuild's `transform`.
+They take the same `instance` or `wasmModule` option as `build()`. Nothing is read
+from disk, so pass `tsconfig` as inline options when you need it:
+
+```js
+import { minify, transform } from '@rolldown/browser/workerd';
+
+const { code, errors } = await transform('input.tsx', source, {
+  instance,
+  jsx: { runtime: 'automatic' },
+  target: 'es2020',
+});
+const minified = await minify('input.js', code, { instance });
+```
+
+Syntax errors come back in `errors`; they are not thrown.
 
 Configure Wrangler to import the Wasm file as a precompiled module. The loader
 rejects byte buffers, URLs and `Response` objects, because workerd does not
@@ -114,7 +131,8 @@ allow compiling Wasm at runtime.
 
 ### Memory
 
-An instance starts with about 64 MiB of Wasm memory and can grow;
+An instance starts with 4 MiB of Wasm memory (a 2 MiB stack plus static data)
+and grows as a build needs it;
 `createInstance(module, { initialMemoryPages, maximumMemoryPages })` sizes it
 in 64 KiB pages. `instance.memoryBytes` and
 `getWorkerdRuntimeStats()` report address space, not the memory the platform

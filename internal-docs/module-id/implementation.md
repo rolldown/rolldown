@@ -122,6 +122,8 @@ Hash is consistent with equality — safe to use in `HashSet`/`HashMap`.
 
 **Limitation:** `PathBuf` does not resolve `..` or symlinks. For that you need `fs::canonicalize()`, which has its own downsides (resolves symlinks, may fail for nonexistent paths).
 
+In Vite's unbundled SSR resolver, explicit `/@fs/` and `file:` URLs to existing local files follow symlinks like ordinary local imports, unless `preserveSymlinks` is enabled. Postfixes remain part of module identity. Explicit missing paths do not trigger extension or index lookup.
+
 ## Unresolved Questions
 
 - **Should module IDs be normalized at creation time?** Rollup does **not** normalize module ID separators — on Windows, plugins see `\` in module IDs. Rolldown currently matches this behavior. Should Rolldown diverge and normalize to `/` in `ModuleId::new()` for simpler cross-platform logic? This would change the observable module ID on Windows but could simplify plugin filter matching and internal comparisons.

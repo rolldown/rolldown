@@ -149,6 +149,20 @@ pub struct ViteResolvePlugin {
 }
 
 impl ViteResolvePlugin {
+  // These explicit paths still represent the same SSR module as an ordinary
+  // local import. Do not perform extension or directory-index resolution.
+  // See internal-docs/module-id/implementation.md.
+  fn ssr_real_path(&self, path: &str) -> Option<String> {
+    if self.environment_consumer != "server"
+      || self.resolve_options.is_bundled
+      || self.resolve_options.preserve_symlinks
+    {
+      return None;
+    }
+    let real = dunce::canonicalize(path).ok()?;
+    Some(normalize_path(real.to_str()?).into_owned())
+  }
+
   pub fn new(options: ViteResolveOptions) -> Self {
     let base_options = resolver::BaseOptions {
       main_fields: &options.resolve_options.main_fields,
@@ -371,6 +385,10 @@ impl Plugin for ViteResolvePlugin {
     // explicit fs paths that starts with /@fs/*
     if self.resolve_options.as_src && id.starts_with(FS_PREFIX) {
       let mut res = fs_path_from_id(&id);
+      let split = res.find(['?', '#']).unwrap_or(res.len());
+      if let Some(path) = self.ssr_real_path(&res[..split]) {
+        res = (path + &res[split..]).into();
+      }
       // We don't need to resolve these paths since they are already resolved
       // always return here even if res doesn't exist since /@fs/ is explicit
       // if the file doesn't exist it should be a 404.
@@ -384,6 +402,7 @@ impl Plugin for ViteResolvePlugin {
     // file url as path
     if id.starts_with("file://") {
       let (path, postfix) = file_url_str_to_path_and_postfix(&id)?;
+      let path = self.ssr_real_path(&path).unwrap_or(path);
       let mut res = normalize_path(&path).into_owned() + &postfix;
       if let Some(finalized) = self.finalize_other_specifiers(ctx, &res, &id).await? {
         res = finalized;

@@ -1,8 +1,8 @@
 import { execa } from 'execa';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import nodePath from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { rolldown, type Plugin } from 'rolldown';
 import { viteResolvePlugin } from 'rolldown/experimental';
 import { expect, test } from 'vitest';
@@ -40,6 +40,8 @@ type CallableResolveIdHook = (
 function createViteResolvePlugin({
   isBuild = false,
   isBundled,
+  asSrc = false,
+  preserveSymlinks = false,
   environmentConsumer = 'server',
   builtins = [],
   convertExternalRequire = false,
@@ -51,6 +53,8 @@ function createViteResolvePlugin({
 }: {
   isBuild?: boolean;
   isBundled?: boolean;
+  asSrc?: boolean;
+  preserveSymlinks?: boolean;
   environmentConsumer?: 'client' | 'server';
   builtins?: Array<string | RegExp>;
   convertExternalRequire?: boolean;
@@ -65,7 +69,7 @@ function createViteResolvePlugin({
       isBuild,
       isBundled,
       isProduction: false,
-      asSrc: false,
+      asSrc,
       preferRelative: false,
       root,
       scan: false,
@@ -74,7 +78,7 @@ function createViteResolvePlugin({
       externalConditions: ['node'],
       extensions: ['.js'],
       tryIndex: true,
-      preserveSymlinks: false,
+      preserveSymlinks,
       tsconfigPaths,
     },
     environmentConsumer,
@@ -168,6 +172,31 @@ async function bundleNodeBuiltinNamedImport(options: { isBuild: boolean; isBundl
   );
   return read;
 }
+
+test('unbundled SSR explicit paths share the ordinary local module identity', async () => {
+  const root = await realpath(await mkdtemp(nodePath.join(tmpdir(), 'rolldown-vite-symlink-')));
+  try {
+    const target = nodePath.join(root, 'pkg');
+    const link = nodePath.join(root, 'link');
+    await mkdir(target);
+    await writeFile(nodePath.join(target, 'entry.js'), 'export default 42');
+    await symlink(target, link, 'junction');
+    const path = nodePath.join(link, 'entry.js').replaceAll('\\', '/');
+    for (const preserveSymlinks of [false, true]) {
+      const resolve = createResolveIdHook({ root, asSrc: true, preserveSymlinks });
+      const expected = (await resolve(path))!.id;
+      for (const prefix of [`/@fs/${path}`, pathToFileURL(path).href]) {
+        expect((await resolve(prefix))?.id).toBe(expected);
+        expect((await resolve(prefix + '?variant#fragment'))?.id).toBe(
+          expected + '?variant#fragment',
+        );
+      }
+      expect((await resolve(`/@fs/${path}.missing`))?.id).toBe(path + '.missing');
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('resolveId forwards `options.kind` to the native resolver', async () => {
   const resolveId = createResolveIdHook();

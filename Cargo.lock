@@ -3223,6 +3223,7 @@ dependencies = [
  "cow-utils",
  "dashmap",
  "derive_more",
+ "dunce",
  "fast-glob",
  "idna_adapter",
  "nodejs-built-in-modules",

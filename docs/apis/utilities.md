@@ -2,7 +2,7 @@
 
 Use `rolldown/utils` to parse, transform, or minify one source string without resolving its imports.
 
-Use the experimental [`minify`](/reference/Function.minify) or `minifySync` for JavaScript.
+To minify JavaScript, use the experimental [`minify`](/reference/Function.minify) or `minifySync`.
 
 ## Transform TypeScript in memory
 

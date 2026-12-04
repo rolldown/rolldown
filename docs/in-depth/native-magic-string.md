@@ -1,6 +1,6 @@
 # Native MagicString
 
-Return the edited MagicString object from `transform` to preserve source mappings.
+Rolldown passes a native MagicString to `transform` as `meta.magicString`. Return the edited object as `code` to keep source mappings.
 
 ## Add an export to a generated module
 
@@ -29,8 +29,8 @@ export function generatedHeader() {
 
 Use the object supplied for this hook invocation. Returning `edits.toString()` would discard the edit history. Turn on [`output.sourcemap`](/reference/OutputOptions.sourcemap) to emit maps in the final bundle.
 
-When output source maps are enabled, Rolldown can generate the map in the background if you return the edited object without `map`.
-An explicit `edits.generateMap()` call runs synchronously.
+With output source maps enabled, return the edited object without `map` so Rolldown can generate the map in the background.
+Calling `edits.generateMap()` yourself blocks until the map is ready.
 
 ## Support other plugin hosts
 

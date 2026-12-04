@@ -12,6 +12,8 @@ const resolved = await this.resolve('notes-theme', undefined, {
 });
 ```
 
+The `notes-theme` plugin reads that option in `resolveId`.
+
 ```js [preview-theme.mjs]
 export function previewTheme() {
   const id = '\0virtual:notes/preview-theme';
@@ -45,12 +47,12 @@ return {
 
 In `generateBundle`, a second plugin can read `this.getModuleInfo(id)?.meta['notes-template']?.kind` for any module ID and find the starter note without parsing its code.
 
-Rolldown merges `meta` by top-level key.
-If `load` returns `{ note: { kind: 'starter' }, published: true }` and `transform` returns `{ note: { title: 'Untitled' } }`, the result is `{ note: { title: 'Untitled' }, published: true }`.
+Rolldown merges `meta` one level deep. A later hook replaces the value of each top-level key it returns.
+If `load` returns `{ 'notes-template': { kind: 'starter' }, 'notes-sync': true }` and `transform` returns `{ 'notes-template': { title: 'Untitled' } }`, the result keeps `'notes-sync'` and replaces the object that contained `kind`.
 
-## Describe modules for tools
+## Description fields {#describe-modules-for-tools}
 
-Use the module’s `description` or the plugin’s [`meta`](/reference/Interface.PluginMeta) for text shown in tools.
+A module’s `ModuleOptions` type and a plugin’s [`meta`](/reference/Interface.PluginMeta) both include a `description` field.
 
 ## Expose a plugin API
 

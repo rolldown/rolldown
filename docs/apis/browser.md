@@ -1,6 +1,6 @@
 # In-Browser Bundling
 
-Use `@rolldown/browser` and plugin hooks to bundle editor files without sending them to a server.
+A playground can use `@rolldown/browser` and plugin hooks to bundle code from its editor without sending it to a server.
 
 ## Set up the page
 

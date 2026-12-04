@@ -34,8 +34,6 @@ A bundled module that uses top-level `await` requires ES module output. If you n
 
 ## `import.meta` {#import-meta}
 
-Non-ESM output needs runtime equivalents for `import.meta`.
-
 <span id="well-known-import-meta-properties"></span>
 
 CommonJS output supplies equivalents for `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`. In other non-ESM formats those properties have no built-in equivalent. Other uses of `import.meta` can become an empty object with a warning.

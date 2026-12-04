@@ -1,7 +1,7 @@
 # Build Reports
 
-Build reports are experimental.
-Use Rolldown 1.3.0 or later to generate all the report files on this page.
+Generate a build report to see where the build spends time and what loads with each entry.
+Reports are experimental. Use Rolldown 1.3.0 or later for all the report files on this page.
 
 ```sh
 npx rolldown src/main.ts --dir dist --devtools.mode report
@@ -22,9 +22,10 @@ Enable reports only while investigating a build.
 | What went into a chunk?                         | `chunks.md` and `modules.md` |
 | Did two versions of the same package ship?      | `packages.md`                |
 
+Start with the slowest plugins you can change. Fast no-op rows named `builtin:*` come from Rolldown itself.
 If `timing.md` shows a Markdown plugin doing no work on most calls, [filter its hooks](/apis/plugin-api/hook-filters), rebuild, and compare the call counts.
-Start with the longest plugin rows you can change.
-Short no-op rows named `builtin:*` come from Rolldown itself.
+
+The complete graphs are in `module-graph.json` and `chunk-graph.json`.
 
 ## Check bundle size in CI
 
@@ -36,17 +37,16 @@ jq -e --argjson limit "$SIZE_LIMIT" \
 ```
 
 The check fails when the total reaches the limit.
-The complete graphs are in `module-graph.json` and `chunk-graph.json`.
 
 ## What retained size means
 
 The editor imports a parser and a formatter.
 The list also needs the formatter.
 Making the editor lazy can move the parser out of the initial load while the formatter stays.
-**Retained size** estimates how many rendered module bytes can leave the initial load across all user-defined entries when all eager paths to that module are cut.
+A module’s **retained size** estimates how many rendered bytes would leave the initial load, across all user-defined entries, if every eager import path to it were cut.
 
 For a lazy-load change, check the affected entry in **Per-entry initial load** in `delta.md`.
-`output.max_initial_load_bytes` tracks the largest initial load, which can belong to another entry or change with chunk layout.
+The `output.max_initial_load_bytes` metric tracks the largest initial load across entries, so it can describe a different entry.
 
 ## What the report measures
 
@@ -63,4 +63,4 @@ cp .state.json baseline.json
 
 Subsequent reports show both comparisons. Delete `baseline.json` to unpin it. A clean install also removes reports and baselines stored under `node_modules`.
 
-Repeat the baseline and changed builds under the same conditions before drawing a conclusion from their timings.
+Build each version a few times on the same machine to see whether the difference is consistent.

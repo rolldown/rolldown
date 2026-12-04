@@ -1,6 +1,6 @@
 # Configuring a Build
 
-Specify [`input`](/reference/InputOptions.input) and [`output`](/reference/Interface.OutputOptions) in the config.
+In your Rolldown config file, set [`input`](/reference/InputOptions.input) to the files where the build starts. Use [`output`](/reference/Interface.OutputOptions) to choose the bundle’s format, location, and filenames.
 Run `npx rolldown -c` to load it.
 See the [CLI reference](/apis/cli#configuration-files) for config file discovery and loaders.
 

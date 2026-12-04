@@ -1,6 +1,6 @@
 # Rolldown Features {#notable-features}
 
-[Migrate an existing Rollup config](./migrating-from-rollup).
+If you have a Rollup config, start with [Migrating from Rollup](./migrating-from-rollup).
 
 ## Choose a platform {#platform-presets}
 
@@ -8,7 +8,7 @@ Set [`platform: 'node'`](/reference/InputOptions.platform) for a Node CLI or `'b
 
 ## Resolve imports {#module-resolution}
 
-Rolldown resolves files, npm packages, private package imports, and TypeScript paths.
+Rolldown resolves files, npm packages, `#` imports from `package.json`, and TypeScript `paths`.
 Use [`resolve.alias`](/reference/InputOptions.resolve#alias) to remap an import for one build.
 See [Resolving Imports](./resolution) for examples.
 
@@ -38,6 +38,6 @@ Load a feature with `import()` as shown in [Code Splitting](./code-splitting).
 Set [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups) to choose which modules share a file.
 See [the chunk group example](./code-splitting#put-a-dependency-in-its-own-chunk).
 
-## Minify and map the output {#minification}
+## Minify and add source maps {#minification}
 
 Set [`output.minify: true`](/reference/OutputOptions.minify) to shrink the JavaScript and [`output.sourcemap: true`](/reference/OutputOptions.sourcemap) to map stack traces back to source. [Production output](./production)

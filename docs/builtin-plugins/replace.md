@@ -33,12 +33,12 @@ replacePlugin({ CHANNEL: 'preview' }, { delimiters: ['__', '__'] });
 
 `preventAssignment` defaults to `false`.
 Set it to `true` to skip matches directly after a `const`, `let`, or `var` keyword or before a plain `=`.
-It can still replace `DEBUG` in `let x, DEBUG;` or `DEBUG += 1`.
-Use [`transform.define`](/reference/InputOptions.transform#define) to respect JavaScript bindings.
+The plugin still replaces `DEBUG` in `let x, DEBUG;` and `DEBUG += 1`.
+When a replacement must respect JavaScript bindings, use [`transform.define`](/reference/InputOptions.transform#define).
 `objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key.
 
 ## Migrate from Rollup’s replace plugin
 
 Pass values as the first argument and options as the second.
-Compute dynamic values when constructing the plugin.
-The same values apply across modules.
+The plugin converts each replacement value to a string when you create it.
+Compute any dynamic values at that point. Rollup’s per-module replacement functions are unsupported.

@@ -1,6 +1,6 @@
 # Measuring Startup
 
-Use `@rolldown/perf-kit` to measure a production build against a fixed baseline.
+A smaller bundle can still take longer to start. Use `@rolldown/perf-kit` to measure a production build’s startup against a fixed baseline.
 It supports browser pages, Node.js or Deno servers, and Cloudflare Workers.
 
 ::: warning Experimental
@@ -10,8 +10,7 @@ Commands and reports can change between releases.
 ## Configure the build
 
 Use Node.js 22 or later.
-Use Rolldown 1.3.0 or later for checks that need the chunk graph.
-Module-graph commands can read build reports from Rolldown 1.2.16 or later.
+Use Rolldown 1.3.0 or later to include the chunk graph in the build report.
 For a browser measurement, install Chrome or Edge locally.
 Set `CHROME_PATH` to select a particular executable.
 Build the app with source maps and a [build report](./build-report).
@@ -31,7 +30,7 @@ If Vite owns the build, set `build.sourcemap: true` and `build.rolldownOptions.d
 
 ## Compare two page builds
 
-Run from the application directory.
+From the application directory, scan the routes you want to compare.
 
 ```sh
 npx @rolldown/perf-kit scan --app . --pages /notes,/settings
@@ -68,7 +67,5 @@ npx vite build --config perf-kit.vite.config.ts
 npx perf-kit worker-scan --app . --request /
 ```
 
-Use `npx @rolldown/perf-kit help` to list commands.
-
-See the [package README](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/README.md) for setup details and the command reference.
-Give your agent the prompt for a [browser page](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#browser-page-load), a [Node or Deno server](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#node-or-deno-server-startup), or a [Cloudflare Worker](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#cloudflare-worker-startup).
+Run `npx @rolldown/perf-kit help` or see the [package README](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/README.md) for the commands.
+To have an AI coding agent run the measurement, give it the prompt for a [browser page](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#browser-page-load), a [Node or Deno server](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#node-or-deno-server-startup), or a [Cloudflare Worker](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#cloudflare-worker-startup).

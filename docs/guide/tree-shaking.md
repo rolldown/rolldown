@@ -22,7 +22,7 @@ The bundle prints `First note`. Open `dist/main.mjs` and look for `toISOString`.
 
 <span id="keep-code-that-runs-on-import"></span>
 
-## Code that runs on import stays
+## Rolldown keeps side effects on import {#code-that-runs-on-import-stays}
 
 Add `console.log('Formatters loaded')` at the top of `src/format.ts` and build `src/main.ts` again. This time the bundle prints the new message before the title. The log runs when the module loads, even though `formatDate` is still unused.
 
@@ -38,8 +38,7 @@ export function formatCount(count) {
 }
 ```
 
-Rebuild `src/main.ts` and look for `NumberFormat`.
-Because the constructor call is marked safe to skip, Rolldown can drop it along with the unused `formatCount`.
+Rebuild `src/main.ts`. `NumberFormat` is gone because the annotation lets Rolldown drop the constructor call along with the unused `formatCount`.
 Arguments with side effects still run, such as `readCounter()` in `/* @__PURE__ */ format(readCounter())`.
 
 Put the comment directly before the call or `new` expression.
@@ -57,22 +56,22 @@ function makeTag(label) {
 makeTag('draft');
 ```
 
-The unused call can disappear.
+Rolldown removes the unused `makeTag('draft')` call.
 Use this annotation only if every call is safe to skip when its result is unused.
 For example, leave it off functions that record metrics.
 Set [`treeshake.annotations: false`](/reference/InputOptions.treeshake#annotations) to ignore annotations.
 
 ## Describe a package's side effects {#describe-a-packages-side-effects}
 
-In a component library that registers custom elements and loads styles through a CSS plugin, list the registration module and stylesheets in the published package.
+Suppose a component library registers custom elements and uses a CSS plugin for styles imported by `Button` and `Modal`. List the registration module and stylesheets under `sideEffects` in the published `package.json`.
 
 ```json [package.json]
 {
-  "sideEffects": ["./dist/register.js", "**/*.css"]
+  "sideEffects": ["./dist/register.js", "*.css"]
 }
 ```
 
-If a consumer imports only `Button`, its CSS can stay while `Modal` and the styles imported only by `Modal` can disappear.
-A pattern such as `*.css` matches CSS filenames at any depth.
+If a consumer uses only `Button`, Rolldown keeps the CSS that `Button` imports and can drop `Modal` and its styles.
+A pattern without `/`, such as `*.css`, matches files at any depth.
 Set `"sideEffects": false` only when initialization can be skipped for every file.
 See [which setting wins](/in-depth/dead-code-elimination#which-setting-wins) when the build or a plugin also sets module side effects.

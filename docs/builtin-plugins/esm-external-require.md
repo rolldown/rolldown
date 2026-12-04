@@ -23,8 +23,7 @@ The plugin marks the selected dependencies external and emits imports for them. 
 
 An ES import loads before the importing module’s body runs. It can also select a package’s `import` condition, which may expose a different entry from `require`. Check dependencies that run initialization code or export a callable value.
 
-When the imported namespace has its own `'module.exports'` export, the plugin uses that value.
-Node.js 23 and later add that export to CommonJS namespaces, so the converted call receives the original CommonJS export.
-Otherwise the plugin supplies a copy of the namespace.
+A converted `require()` returns the namespace’s own `'module.exports'` export when present, as it is on CommonJS namespaces in Node.js 23 and later.
+If the export is absent, the plugin returns a copy of the namespace.
 A default export alone can therefore give the caller an object with a `default` property.
 See [Bundling CommonJS](/in-depth/bundling-cjs) for CommonJS output and interop.

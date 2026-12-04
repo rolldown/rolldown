@@ -38,9 +38,8 @@ HTTP, HTTPS, and protocol-relative URLs are external by default. A supported `da
 
 ## <span id="keep-side-effect-imports">Remove external imports completely</span> {#remove-external-imports-completely}
 
-An unused binding from `import { format } from 'note-format'` can disappear while `import 'note-format'` stays.
-Rolldown leaves validation of external exports to the runtime.
-If the external does not export `format`, dropping the unused binding also removes the error the named import would have caused.
+An unused binding from `import { format } from 'note-format'` can disappear while `import 'note-format'` stays, because the package may run setup code on load.
+Rolldown leaves export validation to the runtime. Once the unused binding is gone, a missing `format` export no longer throws.
 
 If evaluating `note-format` can be skipped safely, mark it as side-effect-free.
 

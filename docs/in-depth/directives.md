@@ -12,9 +12,8 @@ Make a client-facing module an entry if its consumers need to see the directive 
 export { Editor } from './Editor.js';
 ```
 
-When bundling, Rolldown warns about module-level directives other than `'use strict'`.
-The warning can appear even when the directive survives in the output.
-If another entry imports `src/client.js` only for the re-export, `output.preserveModules` can still drop the file and its directive.
+Rolldown warns about module-level directives other than `'use strict'`, even when the output keeps the directive. Check the generated file when the framework needs the directive.
+If Rolldown combines `src/client.js` with another entry that imports it, the directive can disappear. If that entry imports the file only for the re-export, even `output.preserveModules` can drop the file and its directive.
 
 | Where the framework expects the directive | How to keep it there                                                                                        |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |

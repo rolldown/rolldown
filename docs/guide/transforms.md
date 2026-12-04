@@ -7,6 +7,7 @@ Run `tsc --noEmit` separately to check types.
 
 Install `react` for the JSX runtime.
 If you also type-check this component with TypeScript, install `@types/react` as a dev dependency.
+Select the automatic JSX runtime in the project’s `tsconfig.json`.
 
 ```json [tsconfig.json]
 {
@@ -27,7 +28,7 @@ export function WordCount({ text }: { text: string }) {
 }
 ```
 
-Use `src/WordCount.tsx` as an entry.
+Use `src/WordCount.tsx` as an entry. Rolldown turns the JSX into calls to the React runtime.
 When publishing this component, keep the runtime with the consumer’s copy of React.
 See [Building a Library](./libraries).
 

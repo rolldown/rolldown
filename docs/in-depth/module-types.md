@@ -1,6 +1,6 @@
 # Assets and Module Types
 
-Use [`moduleTypes`](/reference/InputOptions.moduleTypes) to choose how to handle an extension.
+Use [`moduleTypes`](/reference/InputOptions.moduleTypes) to choose what an import of each file extension returns.
 
 ## <span id="import-a-file-as-text">Embed text and emit an image</span> {#embed-text-and-emit-an-image}
 
@@ -37,7 +37,7 @@ The bundle contains the text of `welcome.md`. Rolldown emits the PNG under `dist
 | `dataurl`   | An inline `data:` URL, ready to use as an image source.                      |
 | `asset`     | A path to a separate emitted file.                                           |
 | `copy`      | An import pointing to the copied file. The runtime loads it.                 |
-| `empty`     | An empty module.                                                             |
+| `empty`     | An empty module. Use it to stub out an import in one build.                  |
 
 For example, use `dataurl` for an icon you want in the JavaScript payload. Use `asset` for a cover image the browser should cache independently. For different representations of one file, see [Import Attributes](./import-attributes). A plugin can also return a `moduleType` from `load` or `transform`, for example `{ code: JSON.stringify(data), moduleType: 'json' }` for a parsed data file.
 

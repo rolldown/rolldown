@@ -16,9 +16,6 @@ console.log(slug('Meeting Notes'));
 
 The bundle prints `meeting-notes`. A bundled `require()` runs a module on the first call and reuses its exports on later calls.
 
-Rolldown shadows an outer AMD `define` inside a bundled CommonJS wrapper.
-A UMD dependency that checks `define.amd` then takes its CommonJS branch.
-
 ## Requiring an external package {#require-external-modules}
 
 An external `require()` still needs a runtime that can load the dependency. For Node ESM output, set [`platform: 'node'`](/reference/InputOptions.platform) so Rolldown can use Node’s `createRequire`. If you want ES imports in the output, give the [ESM external require plugin](/builtin-plugins/esm-external-require) the packages to convert. An ES import can select a different package entry and run it earlier than the original `require()`.
@@ -73,7 +70,7 @@ In Node ESM output, `__filename` and `__dirname` inside bundled CommonJS code re
 
 ## Default imports from compiled CommonJS {#ambiguous-default-import-from-cjs-modules}
 
-When a file is explicitly ESM, Rolldown follows Node’s interpretation and gives the default import the entire `module.exports` value.
+When the importing file is explicitly ESM, Rolldown follows Node’s interpretation and gives the default import the entire `module.exports` value.
 CommonJS can assign any value to `module.exports`, including a function or an object that has a `default` property.
 
 Transpilers such as Babel can write the original default export to `exports.default` and set `__esModule: true`.
@@ -116,10 +113,14 @@ const value = unwrap ? raw.default : raw;
 console.log(value);
 ```
 
+If the dependency declares the default import as a string, TypeScript can reject the object branch with `TS2339`. In a TypeScript adapter, import the value as `imported` and set `const raw = imported as string | { __esModule?: boolean, default: string }`.
+
 If the ambiguous import is inside a dependency, report the two observed values to its author. A local dependency patch can apply the adapter until a fix ships.
 
-If the dependency declares the default import as a string, TypeScript can narrow the object branch to `never` and report `TS2339` for `__esModule` or `default`.
-Describe both shapes at the adapter boundary when the declaration covers only the transpiled default.
+## UMD dependencies on pages with AMD
+
+A bundled UMD dependency that checks `define.amd` takes its CommonJS branch even if the page loads an AMD loader.
+Rolldown hides the page’s `define` from code inside the CommonJS wrapper.
 
 ## Legacy CommonJS syntax
 

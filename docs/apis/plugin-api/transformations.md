@@ -33,7 +33,7 @@ Updating `chunk.map` alone leaves that asset unchanged.
 - Return `null` from the hook when the plugin makes no change.
 - Return `{ code, map: null }` when an edit preserves source positions and the previous mapping is still correct.
 - Return `{ code, map: { mappings: '' } }` for generated code that has no meaningful source. Its output positions will be unmapped.
-- Return a map with mappings when an edit moves existing code.
+- Return a source map that records where the moved code came from.
   For a single source Rolldown can fill in the module ID and source text.
   Multi-source maps should carry their own `sources` and `sourcesContent`.
 

@@ -1,7 +1,7 @@
 # Writing a Plugin
 
 A plugin is an object with a `name` and hooks.
-This plugin exports a build label from the app’s config.
+The plugin below adds a virtual module that exports a label set in the Rolldown config.
 
 ## Create a virtual module {#virtual-modules}
 
@@ -66,7 +66,7 @@ Hooks can be methods or objects with a `handler`. The object form accepts option
 `rolldown()` runs the `options` hook. Each `generate()` or `write()` call then applies `outputOptions`, calls `buildStart`, and builds the module graph for that output.
 
 For each module, Rolldown resolves its ID, loads its source, and applies the `transform` hooks.
-If `resolveDynamicImport` returns no result, Rolldown tries `resolveId`.
+For a dynamic `import()`, Rolldown tries `resolveDynamicImport` before falling back to `resolveId`.
 External modules skip `load`.
 By the time `moduleParsed` runs, Rolldown has resolved the module’s direct imports.
 Their modules may still be loading.
@@ -78,7 +78,7 @@ To parse that source in a plugin, pass its language to `this.parse`, for example
 ### Output generation hooks
 
 Use `renderChunk` for edits that belong in the chunk’s source map and content hash.
-`generateBundle` sees final filenames.
+Use `generateBundle` when a manifest needs the final filenames.
 Both `generate()` and `write()` run those hooks.
 Only `write()` writes the files and calls `writeBundle`.
 
@@ -98,12 +98,11 @@ generateBundle -> writeBundle: after writing to disk
 
 ## Rollup compatibility
 
-Most Rollup plugins use the same hooks in Rolldown.
+Most Rollup plugins use the same hooks in Rolldown, with a few differences in hook behavior.
 
 - In watch mode, `options` runs for each configured output when the watcher is created. Use `buildStart` for work that must happen on each rebuild.
 - `closeBundle` on a bundle requires at least one `generate()` or `write()` call.
-- Map references outside `sources` or `names` fail the build with `Failed to convert json sourcemap to struct`.
-  The error names the invalid source or name index.
+- If a hook returns a source map with a source or name index outside its `sources` or `names` array, the build fails with `Failed to convert json sourcemap to struct` and reports that index.
   See [Source Maps in Plugins](./plugin-api/transformations).
 - Enable [import attributes](/in-depth/import-attributes) to receive attributes in hooks. With the option off, hooks receive an empty attributes object.
 

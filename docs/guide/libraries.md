@@ -79,7 +79,7 @@ Declare each public module as an entry to preserve its exports. [`output.preserv
 If only a few files do work on import, list them under `sideEffects` in `package.json`.
 Bundlers can skip the other modules when their exports are unused.
 Include any registration modules and stylesheets your consumers need.
-See [`sideEffects` examples and limits](/guide/tree-shaking#describe-a-packages-side-effects).
+See [how to write `sideEffects`](/guide/tree-shaking#describe-a-packages-side-effects).
 
 ## Keep a peer dependency external
 

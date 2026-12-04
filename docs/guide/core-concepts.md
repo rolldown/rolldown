@@ -34,9 +34,9 @@ export default defineConfig({
 
 Run `npm run build`. Open `dist/notes.mjs` and `dist/reading.mjs` and follow their imports into `dist/shared/` to find the word counter. Deploy the whole `dist` directory.
 
-Use [dynamic imports](./code-splitting) to load a feature after the entry starts.
+## Run the entry {#run-an-entry-and-drop-unused-code}
 
-## Run an entry and drop unused code
+Import the reading-time function from the generated entry.
 
 ```sh
 node --input-type=module <<'JS'
@@ -48,5 +48,7 @@ JS
 You should see `1`. Now add a second, unused function to `src/words.ts`. If nothing imports it and defining it has no side effects, Rolldown can remove it. This is [tree shaking](./tree-shaking).
 
 ## Choose what to bundle
+
+A dynamic `import()` lets you [load a feature on demand](./code-splitting).
 
 Mark a dependency [external](/in-depth/external-modules) when the runtime or your library’s consumer will provide it.

@@ -14,7 +14,7 @@ import { Edit, Search } from '../icons';
 export const toolbar = [Edit, Search];
 ```
 
-The icons in this example only define and re-export components, so the build can mark their index as [side-effect-free](./dead-code-elimination#marking-entire-modules-as-side-effect-free).
+Enable `experimental.lazyBarrel`. The icons in this example only define and re-export components, so the config can mark their index as [side-effect-free](./dead-code-elimination#marking-entire-modules-as-side-effect-free).
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -47,9 +47,9 @@ The build follows the `Edit` and `Search` re-exports and skips `Trash`. A plugin
 
 Naming `Edit` in an import can cause its file to load even if the caller never uses it. Tree shaking can still remove it from the output.
 
-With lazy barrels enabled and the barrel marked side-effect-free, `import Edit from './Edit'; export default Edit;` still defines a default export in the barrel itself.
-When a consumer asks for that export, all of the barrel’s imports can be loaded during the build.
-To forward the binding, use `export { default } from './Edit'`.
+In `import Edit from './Edit'; export default Edit;`, the barrel evaluates `Edit` to define its own default export.
+Using that default can make Rolldown load all of the barrel’s imports during the build.
+To forward the binding, use `export { default } from './Edit'`. See [Which exports can Rolldown follow?](./dead-code-elimination#exports-and-re-exports).
 
 ## Large barrel modules
 

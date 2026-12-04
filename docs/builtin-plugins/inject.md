@@ -37,7 +37,7 @@ It skips `.cjs` files.
 
 Classic JSX inserts `React.createElement` after `injectPlugin` runs, so the plugin cannot supply `React` for that generated call.
 A TypeScript `declare const` also prevents `injectPlugin` from injecting the declared name.
-For either case, use [`transform.inject`](/reference/InputOptions.transform#inject) to inject across the build after JSX and TypeScript lowering.
+Use [`transform.inject`](/reference/InputOptions.transform#inject) in both cases. It runs across the build after lowering.
 
 If a plugin injects `process`, a later definition of `process.env.NODE_ENV` can no longer match the global `process`.
 Apply the replacement first or choose a narrower injection.

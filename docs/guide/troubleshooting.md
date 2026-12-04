@@ -5,9 +5,9 @@
 If Node reports `Cannot find module '@rolldown/binding-…'`, reinstall dependencies **on the machine that runs the build**, with optional dependencies enabled.
 Windows and WSL need separate installs.
 
-If a config file lives in a symlinked directory, Node.js normally resolves its dependencies from the directory’s real path.
-Move the config into the project or use `NODE_OPTIONS=--preserve-symlinks` to keep the symlink path.
-With pnpm’s isolated layout, moving the config avoids breaking dependencies that rely on pnpm’s symlinks.
+If the config file lives in a symlinked directory, Node.js resolves its imports from the directory’s real path and can reach a different installation.
+Move the config into the project, or set `NODE_OPTIONS=--preserve-symlinks` to keep the symlink path.
+With pnpm, move the config. The flag can break dependencies in pnpm’s isolated layout.
 
 If an npm lockfile omits the binding for your platform, regenerate it from a clean install. [npm optional dependency issue](https://github.com/npm/cli/issues/4828)
 
@@ -43,9 +43,9 @@ Choose a successful commit build from [the preview registry](https://pkg.pr.new/
 
 ## A build is slow
 
-Open `timing.md` in a [build report](/in-depth/build-report). For plugins with many no-op calls, [filter the hook](/in-depth/why-plugin-hook-filter). If file access dominates a WSL build, keep the checkout on the Linux filesystem.
+Open `timing.md` in a [build report](/in-depth/build-report). For plugins with many no-op calls, [filter the hook](/in-depth/why-plugin-hook-filter).
 
-On Windows 11, try moving the checkout to a [Dev Drive](https://learn.microsoft.com/en-us/windows/dev-drive/) if file access dominates the build.
+If file access dominates the build, keep the checkout on the Linux filesystem under WSL, or on a [Dev Drive](https://learn.microsoft.com/en-us/windows/dev-drive/) on Windows 11.
 
 For builds under CPU emulation, compare with a native builder. To diagnose a stall, try a bounded worker count for both Rolldown and Rayon.
 
@@ -53,16 +53,13 @@ For builds under CPU emulation, compare with a native builder. To diagnose a sta
 ROLLDOWN_WORKER_THREADS=2 RAYON_NUM_THREADS=2 npm run build
 ```
 
-By default, the number of Rolldown workers is 1.5 times the smaller of the physical CPU count and the parallelism available to the process, rounded down.
-On Linux, available parallelism accounts for CPU affinity and cgroup limits.
+Rolldown sizes its worker pool at 1.5 times the smaller of the physical core count and the CPUs available to the process, rounded down. On Linux the available count reflects CPU affinity and cgroup limits.
 
-Set `ROLLDOWN_WORKER_THREADS` before starting the process to override `TOKIO_WORKER_THREADS` and the default worker count.
-`RAYON_NUM_THREADS` configures the separate Rayon pool used by parallel Rust work.
-`UV_THREADPOOL_SIZE` applies only to Node.js’s libuv pool.
+`ROLLDOWN_WORKER_THREADS` overrides `TOKIO_WORKER_THREADS` and the default count. `RAYON_NUM_THREADS` sizes the separate Rayon pool. `UV_THREADPOOL_SIZE` applies only to Node.js’s libuv pool.
 
-### Memory after a build
+### Memory stays high between builds {#memory-after-a-build}
 
-Native builds that use mimalloc reclaim memory after 500 ms of build inactivity.
+After 500 ms without build activity, native bindings built with mimalloc ask the allocator to return unused memory to the system.
 Set `ROLLDOWN_MEMORY_RECLAIM_DELAY` to a delay in milliseconds, or use `off` to disable reclamation.
 
 ## A stack trace points to generated code {#warning-sourcemap-is-likely-to-be-incorrect}
@@ -85,7 +82,7 @@ Pass the values a function needs as arguments.
 
 <span id="avoid-relying-on-temporal-dead-zone-tdz-errors"></span>
 
-Reading a binding before its declaration can yield a different result after bundling. Rolldown can inline constants and hoist class declarations. Break the cycle or move the read into a function called after initialization.
+Reading a binding before its declaration, for example through a circular import, can yield a different result after bundling. Rolldown can inline constants and hoist class declarations. Break the cycle or move the read into a function called after initialization.
 
 ## Rolldown panicked {#panic-debug-info}
 

@@ -26,7 +26,7 @@ A side-effect-free module can skip initialization. Dependencies imported only fo
 ### Which entry runs the barrel? {#re-exports-and-code-splitting}
 
 Create these files in a directory without a package-level `sideEffects` setting.
-The build marks only `tools.js` as safe to skip.
+The config marks only `tools.js` as safe to skip.
 
 ```js [title.js]
 export function title(text) {
@@ -69,14 +69,12 @@ export default {
 };
 ```
 
-Build with `npx rolldown -c`.
+Build with `npx rolldown -c`, then run `node dist/list.mjs` and `node dist/edit.mjs`.
 
-| Entry  | Prints                    | Why                                |
-| ------ | ------------------------- | ---------------------------------- |
-| List   | `Draft`                   | Follows `title` to its definition. |
-| Editor | `Tools loaded`, `[Draft]` | Uses `label` from `tools.js`.      |
-
-Run `node dist/list.mjs` for the list and `node dist/edit.mjs` for the editor.
+| Entry  | Prints                    | Why                                                           |
+| ------ | ------------------------- | ------------------------------------------------------------- |
+| List   | `Draft`                   | Rolldown follows `title` to `title.js` and skips `tools.js`.  |
+| Editor | `Tools loaded`, `[Draft]` | The entry runs `tools.js` because it uses the `label` export. |
 
 Now add `console.log('Titles loaded')` at the top of `title.js` and rebuild.
 **Both** entries print it.

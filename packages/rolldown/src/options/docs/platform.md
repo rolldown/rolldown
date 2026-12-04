@@ -1,5 +1,5 @@
 Choose the runtime that will load the bundle.
-For Node ES modules, pair `platform: 'node'` with `format: 'esm'`.
+ES module output defaults to `'browser'`. Set `platform: 'node'` for ES modules that run in Node.
 
 | Platform    | Additional default export conditions | Default `resolve.mainFields`    |
 | ----------- | ------------------------------------ | ------------------------------- |

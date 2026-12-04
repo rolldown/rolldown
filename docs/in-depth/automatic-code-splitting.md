@@ -15,13 +15,15 @@ With [`output.preserveModules`](/reference/OutputOptions.preserveModules), the e
 
 ## Why more than one shared chunk? {#common-chunks}
 
+Consider the helpers used by three entries in a notes app.
+
 | Helper             | Entries that need it  |
 | ------------------ | --------------------- |
 | Format a title     | List, editor, preview |
 | Read the selection | Editor, preview       |
 | Sort the notes     | List                  |
 
-Putting the formatter and the selection helper in one chunk would make the list load selection code and run any top-level event listeners it registers.
+Putting the title formatter and selection helper in one chunk would make the list load the selection helper and run its top-level code, including any event listener registration.
 
 Automatic splitting keeps one copy of each module, even when putting a copy in each entry would reduce requests or preserve initialization order.
 The editor and preview see the same counter if the selection helper maintains state.
@@ -130,4 +132,4 @@ The source prints `hello, world` followed by `lazy`.
 In the default build, the loader runs the shared `show-message` chunk before `setup.mjs`, so it prints `undefined` followed by `lazy`.
 The strict build prints the source order.
 
-If a wrapped entry’s code moves into another chunk, Rolldown can leave a small file at the entry URL that imports that chunk and calls its initializer.
+With `strictExecutionOrder`, an entry file can contain just an import of another chunk and a call to the initializer. The entry’s code lives in that chunk.

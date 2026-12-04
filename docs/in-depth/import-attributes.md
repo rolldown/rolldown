@@ -23,7 +23,7 @@ import source from './settings.json' with { type: 'text' };
 console.log(settings.title, source);
 ```
 
-## Bundled values and external import attributes {#what-reaches-the-runtime}
+## What reaches the runtime? {#what-reaches-the-runtime}
 
 With `{"title":"Draft"}` in `settings.json`, the bundle prints `Draft` and the text `{"title":"Draft"}`.
 Rolldown includes both values in the bundle.
@@ -42,9 +42,9 @@ The older `assert` spelling is deprecated.
 
 ## Development and production builds
 
-In Vite 8.4, set `build.rolldownOptions.experimental.importAttributes: true` to use attributes in a production build.
-Vite’s dev server rewrites both JSON imports in the example to the same `?import` URL and serves parsed JSON for both.
-Standalone Rolldown also distinguishes the variants in development mode when the option is on.
+In Vite 8.4, set `build.rolldownOptions.experimental.importAttributes: true` for production builds.
+The Vite 8.4 dev server sends both imports in the example to the same `?import` URL, so `source` is the parsed JSON object.
+Standalone Rolldown distinguishes the two imports in development mode when `experimental.importAttributes` is enabled.
 
 ## Import attributes in plugins {#writing-a-plugin-that-reads-attributes}
 
@@ -56,6 +56,8 @@ Use the [full module ID](/guide/import-attributes-in-plugins#module-ids) to dist
 
 Filters on `load` and `transform` see the full ID, including the attribute suffix.
 See [how to write a filter that allows the suffix](/guide/import-attributes-in-plugins#match-the-extension).
+
+### Forward and load a variant
 
 <span id="forward-a-resolution"></span>
 <span id="load-a-resolved-variant"></span>

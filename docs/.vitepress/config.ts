@@ -114,7 +114,7 @@ const sidebarForGlossary: DefaultTheme.SidebarItem[] = [
   {
     text: 'Glossary',
     items: [
-      { text: 'Glossary', link: '/glossary/' },
+      { text: 'All Terms', link: '/glossary/' },
       { text: 'Entry', link: '/glossary/entry.md' },
       { text: 'User-Defined Entry', link: '/glossary/user-defined-entry.md' },
       { text: 'Entry Name', link: '/glossary/entry-name.md' },

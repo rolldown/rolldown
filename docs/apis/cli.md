@@ -18,11 +18,10 @@ With only an input filename, the CLI prints the bundle to the terminal. Pass `--
 npx rolldown -c configs/browser.ts --dir dist/preview
 ```
 
-The default loader imports JavaScript configs directly.
-It bundles TypeScript configs unless `NODE_OPTIONS` includes `--import=tsx`.
-Use `--configLoader native` to let the runtime load a TypeScript config.
-This works with Bun, Deno, or Node.js with [type stripping](https://nodejs.org/api/typescript.html#type-stripping) enabled, including Node.js 22.18 and later on the Node 22 line.
-To use `tsx` on a Node.js version without type stripping, install `tsx` and pass `--import tsx` to `node` before the Rolldown CLI script.
+The default loader imports JavaScript configs directly and bundles TypeScript configs before importing them.
+Pass `--configLoader native` to have the runtime load a TypeScript config.
+Bun and Deno can load TypeScript directly, as can Node.js with [type stripping](https://nodejs.org/api/typescript.html#type-stripping) enabled. On the Node.js 22 line, type stripping is on by default starting in 22.18.
+To load a TypeScript config directly on Node.js without type stripping enabled, install `tsx` and run `NODE_OPTIONS=--import=tsx npx rolldown -c`. The default loader then imports the TypeScript config through `tsx`.
 See [Configuring a Build](/guide/configuration) for config functions and arrays.
 
 ## Environment variables
@@ -46,7 +45,7 @@ Options with nested fields use dot notation, for example `--codeSplitting.minSiz
 Without a config file, pass an output path, for example `npx rolldown src/main.ts --dir dist --watch`.
 With `-c --watch`, the CLI sets `ROLLDOWN_WATCH` and `ROLLUP_WATCH` to `'true'`.
 Plugins can read `this.meta.watchMode`.
-See [Watch Mode](/guide/watch-mode) for more ways to watch a build.
+See [Watch Mode](/guide/watch-mode) for the `watch()` API and watcher options.
 
 ## All flags
 

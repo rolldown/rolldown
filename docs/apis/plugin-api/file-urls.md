@@ -48,7 +48,8 @@ Use `this.emitFile({ type: 'chunk', id: resolvedModuleId })` for code that needs
 
 ## Pass a URL ID {#passing-a-urlid}
 
-Append `_download` to a Rolldown file URL reference, for example `import.meta.ROLLDOWN_FILE_URL_referenceId_download`, and check `urlId === 'download'` inside `resolveFileUrl`.
+A URL ID lets `resolveFileUrl` return different URLs for the same emitted file.
+Append it to the reference. For example, `import.meta.ROLLDOWN_FILE_URL_referenceId_download` passes `'download'` as `urlId`.
 The suffix is experimental and accepts ASCII letters, digits, `_`, and `$`.
 The default resolver ignores it.
 The Rollup-compatible prefix has no URL ID.

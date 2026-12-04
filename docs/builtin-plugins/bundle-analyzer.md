@@ -39,7 +39,7 @@ for (const chunk of chunks) {
 
 | Field     | Contents                                                                                                                                                                            |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meta`    | Bundler name, version, and build timestamp when present.                                                                                                                            |
+| `meta`    | Optional bundler name, version, and build timestamp.                                                                                                                                |
 | `chunks`  | Chunk names, sizes in bytes, and types. `moduleIndices` and `entryModule` index into `modules`. `imports` records the import type and `targetChunkIndex` for each referenced chunk. |
 | `modules` | Module IDs, paths, and sizes in bytes.                                                                                                                                              |
 

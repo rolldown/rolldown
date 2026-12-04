@@ -21,6 +21,7 @@ export default defineConfig({
 ```
 
 `defaultHandler('error', log)` throws with the diagnostic’s original properties.
+See the [available checks](/reference/InputOptions.checks) for diagnostics you can enable.
 
 ## Filter logs by plugin
 
@@ -38,7 +39,6 @@ export default defineConfig({
 });
 ```
 
-The filter keeps every warning and any other visible messages from plugins whose names start with `notes-`.
+The handler forwards every warning it receives and other messages from plugins whose names start with `notes-`.
 [`logLevel`](/reference/InputOptions.logLevel) filters messages before [`onLog`](/reference/InputOptions.onLog) runs.
 Set it to `'debug'` when investigating debug messages.
-See the [available checks](/reference/InputOptions.checks) for diagnostics you can enable.

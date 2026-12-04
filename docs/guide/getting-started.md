@@ -30,7 +30,7 @@ vp add -D rolldown
 
 :::
 
-<span id="release-channels"></span>[Try a preview build](./troubleshooting#try-an-unreleased-fix) or [use a WASI binary](./troubleshooting#the-native-binding-is-missing).
+<span id="release-channels"></span>For an unreleased fix, [try a preview build](./troubleshooting#try-an-unreleased-fix). If your platform has no native binary, [use the WASI build](./troubleshooting#the-native-binding-is-missing).
 
 ## Write the entry
 
@@ -83,7 +83,7 @@ Run `npm run build`. To try watch mode, run `npm run dev`, edit the note, and re
 
 ## Next steps
 
-See [how a second entry changes the output](./core-concepts).
+Continue with [Core Concepts](./core-concepts) to add a second entry, or try one of these tasks.
 
 - <a id="using-plugins" href="/builtin-plugins/">Use a plugin</a> to load a file format such as YAML.
 - <a id="using-the-api" href="/apis/bundler-api">Build from JavaScript</a> to inspect generated files in memory or write multiple formats.

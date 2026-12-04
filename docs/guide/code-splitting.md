@@ -37,12 +37,12 @@ When several entries use the same modules, Rolldown [shares chunks between entri
 ## Produce a single script
 
 With one input, set [`output.codeSplitting: false`](/reference/OutputOptions.codeSplitting) to bundle the editor into the entry.
-In this example Rolldown replaces the bundled `import()` with a `Promise.resolve().then(...)` call that initializes the editor on click.
+Clicking **Edit note** still opens the editor asynchronously. The browser already has its code.
 External imports still load at runtime.
 
 ## Put a dependency in its own chunk
 
-If the editor uses `marked`, give the parser its own group so the browser can reuse the file across changes to the editor.
+If the editor uses `marked`, put the parser in its own [chunk group](/in-depth/manual-code-splitting) so browsers can reuse the cached file when only the editor changes.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -62,18 +62,17 @@ export default defineConfig({
 ```
 
 [`test`](/reference/TypeAlias.CodeSplittingGroup#test) matches resolved module IDs.
-Import the parser from the lazy editor to delay fetching it.
-A static import from the main entry would fetch it at startup even in its own file.
+A static import from the main entry still fetches the separate parser chunk at startup. Import `marked` from the lazy editor to delay that download.
 
-### Match overlapping groups
+### When two groups match a module {#match-overlapping-groups}
 
 If a general vendor group also matches `marked`, give the Markdown group a higher [`priority`](/reference/TypeAlias.CodeSplittingGroup#priority).
 Ties go to the earlier group.
-Rolldown splits unclaimed modules automatically.
+Rolldown splits modules left out of all groups automatically.
 
 ### Set sharing and size thresholds
 
-Add this group under [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups) to select dependencies used by at least two entries and require 20,000 bytes of matching modules.
+Add this group under [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups). It selects dependencies used by at least two entries and needs at least 20,000 bytes of matching modules.
 
 ```ts
 const sharedDependencies = {
@@ -85,26 +84,27 @@ const sharedDependencies = {
 ```
 
 If the group misses `minSize`, another group can take the modules, or Rolldown can split them automatically.
-[`maxSize`](/reference/TypeAlias.CodeSplittingGroup#maxsize) is a target in source bytes.
-A single module can exceed it, and Rolldown can keep a larger chunk when splitting it would create one below `minSize`.
+Use [`maxSize`](/reference/TypeAlias.CodeSplittingGroup#maxsize) to set a target chunk size in source bytes.
+A single module can exceed the target. Rolldown can also keep a larger chunk when splitting it would produce one smaller than `minSize`.
 
 ### Group by entry
 
-With [`entriesAware: true`](/reference/TypeAlias.CodeSplittingGroup#entriesaware), Rolldown separates modules in a group by the entries that use them.
-Use it to keep the list from downloading dependencies used only by the editor.
+With [`entriesAware: true`](/reference/TypeAlias.CodeSplittingGroup#entriesaware), Rolldown splits a group’s modules by the entries that use them.
+The lazy editor counts as an entry, so the list can skip downloading dependencies that only the editor uses.
 Check each entry’s chunks in the [build report](/in-depth/build-report).
 
 ### Group only startup dependencies
 
-Add `tags: ['$initial']` to a group to select modules that a user-defined entry reaches through static imports.
+Add `tags: ['$initial']` to a group to select modules that an [`input`](/reference/InputOptions.input) entry reaches through static imports.
 Combine it with `test: /[\\/]node_modules[\\/]/` to select startup dependencies.
-A dependency used only by a lazy route stays out of this group.
-One shared by the initial screen and the lazy route still qualifies.
+A dependency used only by the lazy editor stays out of this group.
+A dependency used by both the list and the editor still qualifies.
 
 See [how chunk groups pull in dependencies](/in-depth/manual-code-splitting#why-is-an-unmatched-module-in-the-group) before changing which modules can join the group.
 
-## Load code before evaluating it
+## Run a module on first use {#load-code-before-evaluating-it}
 
+Use `import defer` to load a module and delay its evaluation until code reads one of its exports.
 Turn on [`experimental.importDefer`](/reference/InputOptions.experimental#importdefer) in Rolldown 1.4 or later.
 
 ```js [rolldown.config.mjs]
@@ -155,6 +155,8 @@ See [when deferral is available](/in-depth/deferred-imports).
 
 ## Start independent requests together
 
+When Rolldown combines separate modules into one chunk, their top-level `await`s can run in sequence. To overlap independent requests, start them in one module and await them together.
+
 ```js
 const [settings, translations] = await Promise.all([
   fetch('/settings.json').then((response) => response.json()),
@@ -162,12 +164,12 @@ const [settings, translations] = await Promise.all([
 ]);
 ```
 
-The two fetches start before the `await`.
-Separate [top-level awaits](/in-depth/tla-in-rolldown) can run one after the other in bundled output.
+Both fetches start before the `await`. See [Top-Level Await](/in-depth/tla-in-rolldown).
 
 ## Support a CommonJS caller
 
-For a library that also ships CommonJS, put asynchronous initialization inside an exported async function and let callers await it.
+CommonJS output cannot contain top-level `await`.
+For a library that also ships CommonJS, put asynchronous setup in an exported async function and let callers await it.
 
 ```js [src/settings.js]
 export async function loadSettings(url) {

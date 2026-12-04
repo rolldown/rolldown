@@ -22,7 +22,7 @@ Serve `dist` at the site root and load `/notes.js` with a module script. Have br
 
 ## Identify files to cache
 
-In Rolldown 1.4 and later, use `immutable` on chunks and assets to select files for long-lived caching.
+Rolldown 1.4 and later mark chunks and assets with an `immutable` flag. Use it to pick files for long-lived caching.
 
 ```js [build.mjs]
 import { build } from 'rolldown';

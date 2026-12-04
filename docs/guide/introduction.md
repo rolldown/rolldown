@@ -2,10 +2,9 @@
 
 <span id="why-rolldown"></span>
 
-Rolldown bundles JavaScript and TypeScript.
-Its Rust implementation runs build work in parallel.
-Its plugin API is compatible with Rollup’s.
-Vite uses Rolldown for production builds.
+Rolldown is a JavaScript and TypeScript bundler written in Rust. It runs build work in parallel and supports Rollup’s plugin API. Vite uses it for production builds.
+
+In a notes app, everyone needs the list of notes. Only someone editing a note needs the Markdown parser.
 
 ```ts
 export async function editNote(text: string) {

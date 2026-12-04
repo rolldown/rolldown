@@ -1,8 +1,7 @@
 # Chunk Groups
 
-Automatic splitting groups modules by which entries reach them, so code that changes often can share a file with a dependency that rarely changes.
-A separate group can keep the dependency’s filename stable between releases.
-A dynamic import can delay loading that chunk until the user needs it.
+For a working config, see [Put a dependency in its own chunk](/guide/code-splitting#put-a-dependency-in-its-own-chunk).
+A chunk group selects modules to put in their own chunks. Putting a rarely changed dependency in its own chunk can give it a stable filename across releases. Import the dependency from a feature that loads on demand to delay downloading the chunk.
 
 - <span id="match-overlapping-groups"></span>[Choose which group wins](/guide/code-splitting#match-overlapping-groups)
 - <span id="set-sharing-and-size-thresholds"></span>[Set sharing and size thresholds](/guide/code-splitting#set-sharing-and-size-thresholds)
@@ -12,11 +11,10 @@ A dynamic import can delay loading that chunk until the user needs it.
 ## Why is an unmatched module in the group?
 
 By default, a group includes the dependencies of matched modules recursively.
-If `marked` imports a helper from another package, the helper can land in the `markdown` chunk without matching [`test`](/reference/TypeAlias.CodeSplittingGroup#test).
+If a group matches `marked` and `marked` imports a helper from another package, the helper can land in the group’s chunk without matching [`test`](/reference/TypeAlias.CodeSplittingGroup#test).
 
 Set [`includeDependenciesRecursively: false`](/reference/TypeAlias.CodeSplittingGroup#includedependenciesrecursively) to capture only matching modules.
 A dependency left in an entry chunk may need an extra export so the manual chunk can import it.
-Rolldown can shorten internal export names in non-entry chunks, while preserving public names at entries whose signatures it keeps.
 Adding an export to an entry requires [`preserveEntrySignatures: 'allow-extension'`](/reference/InputOptions.preserveEntrySignatures) or `false`.
 Rolldown selects `'allow-extension'` if you leave the setting unspecified.
 Check the generated exports before using this in a published library.

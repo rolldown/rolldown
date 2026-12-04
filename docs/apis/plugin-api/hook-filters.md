@@ -20,7 +20,7 @@ export function noteText() {
 ```
 
 The query suffix matters when the build uses [import attributes](/guide/import-attributes-in-plugins#match-the-extension). For plain text files that need no custom processing, use [`moduleTypes`](/in-depth/module-types).
-For a plugin you already use, see [applying a filter from the config](/in-depth/why-plugin-hook-filter).
+To filter a third-party plugin’s hooks from your config, see [Reducing Plugin Calls](/in-depth/why-plugin-hook-filter).
 
 ## Choose what to match
 
@@ -44,7 +44,7 @@ Use this as a transform hook’s `filter` to run the handler only for JSX or TSX
 
 ## <span id="combine-conditions">Combine conditions</span> {#composable-filters}
 
-Use `and` from `@rolldown/pluginutils` to require a TSX filename and module type.
+Use `and` from `@rolldown/pluginutils` to require both a `.tsx` filename and the `tsx` module type.
 
 ```js
 import { and, id, include, moduleType } from '@rolldown/pluginutils';
@@ -57,10 +57,8 @@ Use `importerId` in `resolveId` to match the importing module, or `query` to mat
 ## Support other hosts
 
 Rollup 4.38+ and Vite 6.3+ support basic hook filters.
-Vite 8.4.1 applies composable filters in production builds.
-Its dev server ignores them on plain Vite plugins.
-With unplugin 3.7.0, those filters work in both Vite modes.
+Rollup 4 and Vite versions before 8 ignore `moduleType` filters.
 
-Rollup 4 and Vite 7 and earlier ignore `moduleType` filters.
-Rollup `5.0.0-5` (prerelease) also ignores `moduleType`.
+In Vite 8.4, production builds apply composable filters. The dev server ignores them on plugins passed directly to Vite.
+The unplugin 3.7.0 Vite adapter applies filters that combine ID conditions in both production and development.
 If a host ignores a filter, check the same condition inside the handler.

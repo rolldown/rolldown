@@ -29,6 +29,7 @@ mod imp {
     fn mi_theap_get_default() -> *mut c_void;
     fn mi_theap_quiescent_abandon(theap: *mut c_void);
     fn mi_arenas_purge();
+    fn mi_collect(force: bool);
     fn mi_version() -> c_int;
     #[cfg(any(windows, target_os = "linux"))]
     fn mi_option_set_default(option: c_int, value: std::ffi::c_long);
@@ -218,6 +219,14 @@ mod imp {
     unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
   }
 
+  /// Runs on a runtime worker right before it exits. At thread exit mimalloc collects the thread's
+  /// pages again while it holds a lock every thread shares, so workers that exit together would
+  /// collect one at a time. Collecting here first leaves that locked step little to do.
+  pub fn collect_exiting_thread() {
+    // SAFETY: called on the owner thread, outside any other mimalloc call.
+    unsafe { mi_collect(false) };
+  }
+
   /// The runtime polls its tasks on its own Rayon pool, so a broadcast from a task reaches every
   /// worker. A broadcast from this thread would go to the global pool instead and create it.
   fn reclaim_runtime_workers(deadline: Duration) -> bool {
@@ -236,7 +245,10 @@ mod imp {
 }
 
 #[cfg(use_mimalloc)]
-pub use imp::{init, notify, register_js_thread};
+pub use imp::{collect_exiting_thread, init, notify, register_js_thread};
+
+#[cfg(not(use_mimalloc))]
+pub fn collect_exiting_thread() {}
 
 #[cfg(not(use_mimalloc))]
 pub fn notify() {}

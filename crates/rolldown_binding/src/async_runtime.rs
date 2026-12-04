@@ -13,8 +13,8 @@ use rolldown_utils::async_runtime::{
   RuntimeOptions, acknowledge_current_thread_task_delivery, begin_shutdown, configure,
   drive_current_thread_tasks, fail_current_thread_task_delivery, finish_shutdown,
   max_async_runtime_worker_threads, register_current_thread_task_driver,
-  request_current_thread_task_drain, runtime_work_pending, shutdown, start, try_block_on_dyn,
-  try_spawn, try_spawn_blocking, unregister_current_thread_task_driver,
+  request_current_thread_task_drain, runtime_work_pending, set_worker_exit_hook, shutdown, start,
+  try_block_on_dyn, try_spawn, try_spawn_blocking, unregister_current_thread_task_driver,
 };
 
 struct RolldownAsyncRuntime;
@@ -146,6 +146,8 @@ pub struct ResolvedRuntimeConfig {
   pub flavor: RuntimeFlavor,
   pub worker_threads: usize,
   pub max_blocking_tasks: usize,
+  /// Workers that may run futures and blocking closures at once; `None` means all of them.
+  pub async_lanes: Option<usize>,
 }
 
 const fn compiled_target() -> ResolvedRuntimeTarget {
@@ -169,29 +171,33 @@ fn resolve_runtime_flavor(raw: Option<&str>, default: RuntimeFlavor) -> RuntimeF
   }
 }
 
-/// 1.5x the CPUs this process can use: blocking file reads run on the workers
-/// themselves, so the extra half keeps CPU work running while reads wait.
-fn native_default_parallelism(physical: usize, available: usize) -> usize {
-  (physical.min(available) * 3 / 2).max(1)
+/// One worker per CPU this process can use. On Linux this is the smaller of the
+/// affinity mask and the cgroup quota. File reads run on their own reader threads.
+fn detected_native_parallelism() -> usize {
+  std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
 }
 
-fn detected_native_parallelism() -> usize {
-  let physical = num_cpus::get_physical();
-  // On Linux `get_physical` counts the host's cores; `available_parallelism` is the
-  // smaller of the affinity mask and the cgroup quota.
-  let available =
-    std::thread::available_parallelism().map_or(physical, std::num::NonZeroUsize::get);
-  native_default_parallelism(physical, available)
+/// How many workers run module tasks on native. On macOS, module tasks make the
+/// resolver's `lstat` calls, and those contend in the kernel with the readers' `open`
+/// calls, the reason macOS keeps 4 readers. Two lanes per reader keep the reads, the
+/// scan's critical path, fast while the Rayon stages still use every worker. Linux
+/// builds got slower with any cap. See internal-docs/async-runtime/design.md.
+fn native_async_lanes(worker_threads: usize, io_readers: usize, is_macos: bool) -> Option<usize> {
+  (is_macos && worker_threads > 2 * io_readers).then_some(2 * io_readers)
 }
 
 fn clamp_shared_blocking_tasks(
   flavor: RuntimeFlavor,
   worker_threads: usize,
+  async_lanes: Option<usize>,
   requested: usize,
 ) -> usize {
   match flavor {
     RuntimeFlavor::CurrentThread => 1,
-    RuntimeFlavor::MultiThread => requested.min(worker_threads.saturating_sub(1).max(1)),
+    RuntimeFlavor::MultiThread => {
+      let lanes = async_lanes.unwrap_or(worker_threads).min(worker_threads);
+      requested.min(lanes.saturating_sub(1).max(1))
+    }
   }
 }
 
@@ -241,11 +247,23 @@ fn resolve_runtime_config_for(
     RuntimeFlavor::CurrentThread => 1,
     RuntimeFlavor::MultiThread => requested_worker_threads.max(2),
   };
+  #[cfg(not(target_family = "wasm"))]
+  let async_lanes = if native {
+    native_async_lanes(
+      worker_threads,
+      rolldown_utils::futures::io_reader_count(),
+      cfg!(target_os = "macos"),
+    )
+  } else {
+    None
+  };
+  #[cfg(target_family = "wasm")]
+  let async_lanes = None;
   let requested_blocking_tasks =
     resolve_thread_count(env.max_blocking_threads.clone(), worker_threads, worker_threads);
   let max_blocking_tasks =
-    clamp_shared_blocking_tasks(flavor, worker_threads, requested_blocking_tasks);
-  ResolvedRuntimeConfig { target, flavor, worker_threads, max_blocking_tasks }
+    clamp_shared_blocking_tasks(flavor, worker_threads, async_lanes, requested_blocking_tasks);
+  ResolvedRuntimeConfig { target, flavor, worker_threads, max_blocking_tasks, async_lanes }
 }
 
 /// The per-process resolved runtime-config snapshot. lib.rs `init` forces it at module
@@ -849,10 +867,13 @@ pub fn unregister_timer_host(registration_high: u32, registration_low: u32) {
 fn install_async_runtime_backend() {
   // The same resolved snapshot `get_runtime_capabilities` reports from.
   let resolved = resolved_runtime_config();
+  // Workers exit together at shutdown; see `collect_exiting_thread`.
+  set_worker_exit_hook(crate::memory_reclaim::collect_exiting_thread);
   let options = RuntimeOptions {
     flavor: resolved.flavor,
     worker_threads: resolved.worker_threads,
     max_blocking_tasks: resolved.max_blocking_tasks,
+    async_lanes: resolved.async_lanes,
     park_deadline: None,
     drain_linger: std::time::Duration::from_micros(
       rolldown_utils::async_runtime::DEFAULT_DRAIN_LINGER_MICROS,
@@ -937,9 +958,8 @@ mod tests {
 
   use super::{
     BindingHostRegistration, ResolvedRuntimeTarget, RuntimeEnv, RuntimeFlavor,
-    claim_host_registration_id, native_default_parallelism,
-    reserve_current_thread_host_registration, resolve_runtime_config_for,
-    unregister_current_thread_task_host,
+    claim_host_registration_id, native_async_lanes, reserve_current_thread_host_registration,
+    resolve_runtime_config_for, unregister_current_thread_task_host,
   };
   use super::{
     NATIVE_TASK_HOST_AFTER_DRIVE_TEST_HOOK, NATIVE_TASK_HOST_AFTER_PAYLOAD_DROP_TEST_HOOK,
@@ -1433,13 +1453,15 @@ mod tests {
   }
 
   #[test]
-  fn native_defaults_respect_host_and_container_parallelism() {
-    assert_eq!(native_default_parallelism(128, 2), 3);
-    assert_eq!(native_default_parallelism(64, 1), 1);
-    assert_eq!(native_default_parallelism(16, 32), 24);
-    assert_eq!(native_default_parallelism(16, 16), 24);
-    assert_eq!(native_default_parallelism(1, 1), 1);
-    assert_eq!(native_default_parallelism(0, 0), 1);
+  fn native_async_lanes_cap_only_macos() {
+    // macOS: two lanes per reader, only when that is below the pool size.
+    assert_eq!(native_async_lanes(36, 4, true), Some(8));
+    assert_eq!(native_async_lanes(14, 4, true), Some(8));
+    assert_eq!(native_async_lanes(8, 4, true), None);
+    assert_eq!(native_async_lanes(4, 4, true), None);
+    // Elsewhere every worker runs module tasks.
+    assert_eq!(native_async_lanes(32, 32, false), None);
+    assert_eq!(native_async_lanes(64, 4, false), None);
   }
 
   #[test]
@@ -1450,9 +1472,11 @@ mod tests {
       resolved.worker_threads,
       super::detected_native_parallelism().min(max_async_runtime_worker_threads()).max(2)
     );
+    let lanes = resolved.async_lanes.unwrap_or(resolved.worker_threads);
+    assert!(lanes <= resolved.worker_threads);
     assert_eq!(
       resolved.max_blocking_tasks,
-      resolved.worker_threads.saturating_sub(1).max(1),
+      lanes.saturating_sub(1).max(1),
       "blocking admission must preserve one runnable execution lane"
     );
   }

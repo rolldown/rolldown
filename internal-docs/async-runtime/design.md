@@ -51,31 +51,41 @@ The machinery: [implementation.md](./implementation.md).
 
 2. **CPU and async work share a pool.** Module-task futures run on the Rayon
    pool the link and generate stages use, so nested Rayon work never creates a
-   second CPU pool.
+   second CPU pool. On native the pool has one worker per available CPU.
 
-3. **Blocking I/O cannot take every lane.** The blocking cap is
-   `worker_threads - 1`, so a burst of blocking reads cannot starve runnable
-   futures. There is no hidden reserve worker.
+3. **Async work may use fewer lanes than the pool.** `async_lanes` caps how
+   many workers run futures and blocking closures at once; the other workers
+   still run Rayon work those futures start. Native macOS uses
+   `min(workers, 2 x readers)` = 8, every other target uses the whole pool.
+   See "Sizing" below.
 
-4. **Wakeups are batched.** A wake enqueues a runnable; at most one bounded
-   drain loop per worker goes to Rayon. One Rayon job per wake would turn
-   every wake into a job submission and a thread wakeup, a context-switch
-   storm on large module graphs.
+4. **Blocking work cannot take every lane.** The blocking cap is
+   `async_lanes - 1`, so blocking closures cannot starve runnable futures.
+   There is no hidden reserve worker.
 
-5. **Configuration is frozen at load.** Flavor, worker count and blocking cap
+5. **Wakeups are batched and coalesced.** A wake enqueues a runnable; at most
+   one bounded drain loop per lane goes to Rayon. One Rayon job per wake would
+   turn every wake into a job submission and a thread wakeup, a context-switch
+   storm on large module graphs. A push also wakes nobody while an earlier
+   wake has not reached the queue yet; that drainer wakes the next one if more
+   than one runnable waits, as tokio's last searching worker does. Reader
+   completions arrive in bursts, and waking one parked drainer per completion
+   cost the PR 3 to 15% against tokio before this.
+
+6. **Configuration is frozen at load.** Flavor, worker count and blocking cap
    come from `ROLLDOWN_RUNTIME`, `ROLLDOWN_WORKER_THREADS` and
    `ROLLDOWN_MAX_BLOCKING_THREADS` (on native, `TOKIO_WORKER_THREADS` is the
    fallback worker count), read once when the binding loads, so the
    threaded WASI loader can size its Worker pool from the same snapshot.
    There is no JS configuration API.
 
-6. **Generations do not overlap.** Shutdown closes admission, cancels or
+7. **Generations do not overlap.** Shutdown closes admission, cancels or
    finishes accepted work and joins every worker thread, so TLS destructors
    retire inside the barrier, before a restart creates the next pool. Cloned
    task wakers can outlive that barrier, so napi-rs pins the native addon image
    once a module that registered a custom backend has exported.
 
-7. **Caught panic payloads are user code.** A payload's destructor can panic
+8. **Caught panic payloads are user code.** A payload's destructor can panic
    again. Drop a caught payload under its own `catch_unwind` and never let the
    nested panic out: `rolldown_std_utils::panic_payload` leaks the nested
    payload. Otherwise a second panic can escape a napi cleanup callback or
@@ -84,20 +94,20 @@ The machinery: [implementation.md](./implementation.md).
    retires its pending count from a guard built before the drop, so even a
    panic that escapes cannot wedge `drain()`.
 
-8. **Detached tasks behave like tokio.** Dropping a `JoinHandle` detaches the
+9. **Detached tasks behave like tokio.** Dropping a `JoinHandle` detaches the
    task; runtime shutdown may cancel accepted work by dropping its future. The
    module loader supervises each task until its first poll, and the task's own
    guard takes over from there. So a panic, a shutdown cancellation or a
    rejected submission becomes exactly one build diagnostic and completion
    accounting cannot hang.
 
-9. **No tokio in any shipped build.** There is no runtime feature to pick.
+10. **No tokio in any shipped build.** There is no runtime feature to pick.
    `just check-no-tokio` proves the binding (native and both WASI targets) and
    the bench harness are tokio-free. On threaded WASI, napi async work
    (`parse`, `transform`) is served by the loader's emnapi worker pool, not by
    a runtime rolldown owns.
 
-10. **No slack in timers or locks.** A timer fires at its exact deadline, so a
+11. **No slack in timers or locks.** A timer fires at its exact deadline, so a
     zero-length sleep is ready on its first poll, and the runtime's locks are
     fair only on average. Code must not depend on timer rounding or on the
     order in which waiters get a lock. The watcher enforces this with its
@@ -159,20 +169,42 @@ How the design answers each pressure:
 
 | Pressure                                             | Answer                                                                                                                                                                                |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Filesystem reads block                               | Reads go to the blocking lane (`spawn_blocking`). On MultiThread its cap keeps one lane free for futures; CurrentThread admits one blocking task and runs it inline on its sole lane. |
+| Filesystem reads block                               | Source reads go to a few native reader threads (`read_on_io_pool`: 4 on macOS, `available_parallelism().clamp(4, 32)` elsewhere); wasm reads inline.                                    |
 | CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                                                          |
 | Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads.                                           |
 | A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; deferred drops run inline on wasm.                                                                           |
 
-**Rejected: a dedicated read pool.** It brings back the second pool this
-design removes.
+**A dedicated read pool, kept from main.** Reads first ran on the blocking
+lane, to avoid a second pool. The readers wait in `open` and `read`, not on the
+CPU, so they do not compete with the workers, and macOS gets slower past about
+4 concurrent opens. See [fs-and-io-scaling](../fs-and-io-scaling/design.md).
 
-**Rejected: a small fixed blocking cap.** On a dedicated pool a small cap cuts
-the number of threads issuing kernel I/O. Here blocking work runs on existing
-workers, so the cap does not change the thread count; it only limits how many
-workers may occupy the blocking lane. On MultiThread, `worker_threads - 1` is a
+**Rejected: a small fixed blocking cap.** On MultiThread, `async_lanes - 1` is a
 liveness rule (one lane always stays runnable), not a tuned value; CurrentThread
 admits one blocking task and runs it inline.
+
+## Sizing
+
+Measured on an M4 Pro (14 cores), an M5 Ultra (36 cores, macOS) and a 32-vCPU
+Linux VM on the M5 Ultra, against main (tokio plus the global Rayon pool), with
+interleaved runs on the rolldown benchmarks:
+
+- The PR's old default, 1.5 x physical cores, lost up to 40% on the M5 Ultra
+  (react-10000 578 vs 414 ms, 2.3x the CPU): idle workers cost CPU and wakeups,
+  and more so on macOS.
+- With wake coalescing and one worker per CPU it matches main within about 1.5%
+  on all three machines.
+- What still grows with the worker count is the scan. It uses about 8 cores on
+  average, bounded by the reads and by how fast the graph is found, so extra
+  module-task workers only spread the work thinner. On macOS the resolver's
+  `lstat` calls on the workers also slow the readers' `open` calls.
+- Capping the async lanes at 8 on the 36-core Mac while the pool keeps 36 for
+  the link and render stages: react-10000 -6%, react-dashboard -4%, Vite
+  react-dashboard -13%, three -6% against main. On the M4 Pro 7 lanes is best
+  and 8 is within noise. On Linux any cap is slower (8 lanes +10 to +17%), so
+  the cap is macOS only.
+- The Linux result matches the readers: Linux reads scale with cores, so its
+  reader pool does too, and nothing in the kernel makes fewer lanes cheaper.
 
 ## Unresolved Questions
 

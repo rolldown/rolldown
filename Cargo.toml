@@ -218,7 +218,6 @@ mime = "0.3.17"
 nodejs-built-in-modules = "1.0.0"
 nom = "8.0.0"
 num-bigint = "0.5.1"
-num_cpus = "1.17"
 owo-colors = "4.4.0"
 parking_lot = "0.13.0"
 path-posix = "0.0.1"
@@ -349,4 +348,5 @@ debug = "full"
 strip = "none"
 
 [patch.crates-io]
+napi-async-runtime = { path = "../vendor/napi-async-runtime-prod" }
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }

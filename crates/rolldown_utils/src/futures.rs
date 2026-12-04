@@ -99,6 +99,10 @@ mod io_pool {
     }
   }
 
+  pub(super) fn reader_count() -> usize {
+    WORKERS.len()
+  }
+
   fn configured_io_shards() -> usize {
     let env_val = std::env::var("ROLLDOWN_MAX_BLOCKING_THREADS").ok();
     let available =
@@ -275,6 +279,12 @@ mod io_pool {
 
 #[cfg(not(target_family = "wasm"))]
 pub use io_pool::visit_io_workers;
+
+/// How many native reader threads `read_on_io_pool` may use.
+#[cfg(not(target_family = "wasm"))]
+pub fn io_reader_count() -> usize {
+  io_pool::reader_count()
+}
 
 /// Read on the platform-sized native I/O pool and resume the waiting module task on completion.
 /// See internal-docs/fs-and-io-scaling/implementation.md.

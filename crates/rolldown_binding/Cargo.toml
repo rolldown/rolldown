@@ -27,7 +27,6 @@ itertools = { workspace = true }
 # pulls in tokio.
 napi = { workspace = true, features = ["async-runtime"] }
 napi-derive = { workspace = true }
-num_cpus = { workspace = true }
 oxc = { workspace = true }
 oxc_napi = { workspace = true }
 oxc_minify_napi = { workspace = true }

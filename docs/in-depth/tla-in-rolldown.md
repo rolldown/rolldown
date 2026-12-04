@@ -1,20 +1,41 @@
 # Top-Level Await
 
-A module with top-level `await` waits for a value before its importers run. Use ES module output for this graph. Requiring a module that depends on top-level `await` is a build error.
+A top-level `await` makes the module’s importers wait. It can also change when independent work starts once Rolldown combines several modules in a chunk.
 
-```js [src/settings.js]
-export const settings = await fetch('/settings.json').then((response) => response.json());
+## When do sibling modules start?
+
+Try these three files. The resolved promise is enough to give the module loader a chance to start another module.
+
+```js [settings.mjs]
+console.log('Start settings');
+await Promise.resolve();
+console.log('Finish settings');
 ```
 
-```js [src/main.js]
-import { settings } from './settings.js';
-
-document.title = settings.title;
+```js [translations.mjs]
+console.log('Start translations');
+await Promise.resolve();
+console.log('Finish translations');
 ```
 
-## Start independent work together
+```js [main.mjs]
+import './settings.mjs';
+import './translations.mjs';
 
-Native ES modules can start independent async dependencies concurrently. When Rolldown combines those modules into the same chunk, their top-level awaits can execute in sequence. Express required concurrency directly at the point where the work starts.
+console.log('Ready');
+```
+
+```sh
+node main.mjs
+npx rolldown main.mjs --file dist/main.mjs
+node dist/main.mjs
+```
+
+In the source run, both `Start` messages appear before either `Finish` message. In the single bundled chunk, `Finish settings` can appear before `Start translations`. The `Ready` message comes last in both runs. If those promises represented network requests, the second request could start later after bundling.
+
+## Start independent requests together
+
+When two requests should overlap, start them together explicitly.
 
 ```js
 const [settings, translations] = await Promise.all([
@@ -23,4 +44,4 @@ const [settings, translations] = await Promise.all([
 ]);
 ```
 
-Both requests now start before either result is awaited. If an entry must also support CommonJS, move asynchronous initialization into an exported async function and have the caller await it.
+Use ES module output for a graph containing top-level `await`. A synchronous `require()` of a bundled module with top-level `await`, even through a dependency, is a build error. For a library that must also support CommonJS, move asynchronous initialization into an exported async function and let the caller await it.

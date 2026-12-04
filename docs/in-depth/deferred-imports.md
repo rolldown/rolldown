@@ -2,7 +2,7 @@
 
 Sometimes a module is small enough to include up front but expensive to initialize. A deferred namespace import lets Rolldown postpone evaluation until code reads a property of that namespace.
 
-This example requires a build with `experimental.importDefer`. The option was added after 1.3.4. If your installed version does not recognize it, use a [preview build](/guide/getting-started#installation) to try the feature.
+This example uses `experimental.importDefer`, available in Rolldown 1.4.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -25,6 +25,10 @@ console.log('Notes ready');
 console.log(search.normalize('Draft'));
 ```
 
-With deferred evaluation, the bundle prints `Notes ready`, then `Preparing search`, then `draft`. A static deferred import controls when the module runs. Use regular [dynamic import](./automatic-code-splitting) when the goal is to download code on demand.
+With deferred evaluation, the bundle prints `Notes ready`, then `Preparing search`, then `draft`. A static deferred import controls when the module runs. Use regular [dynamic import](/guide/code-splitting) when the goal is to download code on demand.
 
-This option is experimental and off by default. Rolldown warns when it lowers deferred imports to ordinary imports. That can happen with unsupported combinations of CommonJS, external dependencies, top-level await, or chunk groups. Check the diagnostic before relying on initialization timing. [Deferred import constraints](/reference/InputOptions.experimental#importdefer)
+## What if the target is external?
+
+In ES module output, a deferred import of an external dependency keeps its deferred-import syntax. The consuming runtime must support that syntax. For a bundled dependency, Rolldown can implement deferred evaluation itself.
+
+The option is off by default. If the build cannot preserve deferral, Rolldown warns and lowers deferred imports to ordinary imports for the build. One such combination is [inlining shared chunks](./inline-common-chunks). Check the warning before relying on a module to initialize late. [Supported build configurations](/reference/InputOptions.experimental#importdefer)

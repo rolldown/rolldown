@@ -25,7 +25,7 @@ For builds under CPU emulation, compare with a native builder. To diagnose a sta
 ROLLDOWN_WORKER_THREADS=2 RAYON_NUM_THREADS=2 npm run build
 ```
 
-## A stack trace points to generated code
+## A stack trace points to generated code {#warning-sourcemap-is-likely-to-be-incorrect}
 
 Enable `output.sourcemap`. If Rolldown reports that the source map is likely to be incorrect, check every plugin that moved code. One missing map breaks the chain. Enable that plugin’s map generation or return the map from its transform. [Source Maps in Plugins](/apis/plugin-api/transformations)
 

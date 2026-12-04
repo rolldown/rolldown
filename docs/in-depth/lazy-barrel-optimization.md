@@ -14,7 +14,7 @@ import { Edit, Search } from '../icons';
 export const toolbar = [Edit, Search];
 ```
 
-Enable the experimental option and make sure the barrel is known to be [side-effect-free](./dead-code-elimination#marking-entire-modules-as-side-effect-free).
+Enable the experimental option. The icons in this example only define and re-export components, so the build can safely mark their index as [side-effect-free](./dead-code-elimination#marking-entire-modules-as-side-effect-free).
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -22,6 +22,7 @@ import { defineConfig } from 'rolldown';
 export default defineConfig({
   input: 'src/toolbar.ts',
   experimental: { lazyBarrel: true },
+  treeshake: { moduleSideEffects: [{ test: /[\\/]icons[\\/]index\.ts$/, sideEffects: false }] },
 });
 ```
 
@@ -29,7 +30,15 @@ Rolldown can follow the named re-exports for `Edit` and `Search` while skipping 
 
 ## When more modules are needed
 
-A namespace import, dynamic import, `require()`, or barrel used as an entry can need all exports. Unmatched names can require searching every `export *`. If a barrel defines its own exports, using one can cause all its imports to load. Explicit named re-exports give the bundler a direct path to each implementation.
+| How the barrel is used                                                                       | What Rolldown needs to load                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `export { default as Edit } from './Edit'`                                                   | The named path when a consumer imports `Edit`. Importing a binding and exporting it again also works.                                                                           |
+| `export * from './icons'`                                                                    | If an explicit named export already matches, Rolldown can skip searching the star exports. Otherwise it may need to search all of them to find the binding or detect ambiguity. |
+| `export * as icons from './icons'`                                                           | The target when the namespace export is requested.                                                                                                                              |
+| A consumer uses an export the barrel defines locally                                         | All of the barrel’s imports may need to load, since its own code can read them.                                                                                                 |
+| The barrel is an entry, or the consumer uses the whole namespace, `require()`, or `import()` | The complete set of exports may be needed. A nested barrel can still skip unused re-exports.                                                                                    |
+
+Loading a module during a build does not guarantee it appears in the output. For example, an import that names `Edit` can cause its file to be loaded even if the caller never uses the binding. Tree shaking can still remove the code later.
 
 ## Large barrel modules
 

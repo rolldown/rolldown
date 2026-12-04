@@ -1,6 +1,23 @@
 # Inlining Shared Chunks
 
-Imagine two pages that share a small helper. A separate common chunk lets the browser reuse that helper. On a cold visit to just one page, fetching it separately can cost more than transferring a few extra bytes. Experimental common chunk inlining lets you measure that tradeoff.
+Suppose the notes and search entries both use a small counter. With [automatic splitting](./automatic-code-splitting), a cold visit to either entry can require a second request for the shared helper. Experimental common chunk inlining puts the helper’s code inside the entries that need it.
+
+```ts [src/counter.ts]
+let edits = 0;
+export const nextEdit = () => ++edits;
+```
+
+```ts [src/notes.ts]
+import { nextEdit } from './counter';
+
+console.log('Notes', nextEdit());
+```
+
+```ts [src/search.ts]
+import { nextEdit } from './counter';
+
+console.log('Search', nextEdit());
+```
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -11,24 +28,44 @@ export default defineConfig({
   output: {
     dir: 'dist',
     format: 'esm',
+    entryFileNames: '[name].mjs',
+    chunkFileNames: '[name]-[hash].mjs',
     codeSplitting: {
-      experimentalInlineCommonChunks: {
-        maxSize: 2048,
-        maxDuplicatedSize: 4096,
-      },
+      experimentalInlineCommonChunks: { maxSize: 2048, maxDuplicatedSize: 4096 },
     },
   },
 });
 ```
 
-`maxSize` applies to the common chunk’s transformed source size before minification and compression. It defaults to zero, which disables inlining. `maxDuplicatedSize` limits the additional copies. The feature requires ES module output, `preserveEntrySignatures: false`, and strict execution order. Rolldown enables strict execution order when you omit that option.
+Build with `npx rolldown -c`, then load both entries in **one** process.
 
-## Load a second entry
+```sh
+node --input-type=module -e "await import('./dist/notes.mjs'); await import('./dist/search.mjs')"
+```
 
-Both entries can carry the same helper. A shared runtime ensures it initializes once, so a counter incremented on both pages still has one value when both entries run in the same environment. Downloading the second entry transfers its copy even if the helper has already run. Compare cold visits and navigation between entries before increasing the size limit.
+The output is `Notes 1` followed by `Search 2`. Both entries carry code for the helper. A shared runtime registers the first copy and initializes it once, so every consumer gets the same counter. Run the entries in separate processes and each starts at `1`.
 
-## Exclude a module
+## When does inlining save a request?
 
-Entries and manual chunks stay separate. Rolldown also skips chunks when duplication could change semantics, including chunks with top-level await, external imports, surviving uses of `import.meta` other than emitted file URLs, or built-in `asset` and `copy` modules.
+A cold visit to the notes page can skip the helper request. Loading search later downloads its copy too, even if the helper is already initialized. Updating only the notes entry also makes a returning visitor download the helper again with that entry. Include the cost of the shared runtime when you [measure the result](./perf-kit).
 
-Use `exclude` for modules processed by plugins that expect each module in just one chunk. Matching one module excludes its entire common chunk. For example, a CSS extraction plugin may need `exclude: /\.css(?:\?|$)/`. An inlined module appears in each containing chunk’s `modules` and `moduleIds`. If a plugin produces different code or file URLs for each copy, the first registered copy determines the value. [Inlining options](/reference/TypeAlias.ExperimentalInlineCommonChunksOptions)
+- `maxSize` tests the chunk’s size before rendering, minification, and compression. It uses transformed source sizes unless a plugin supplies `declaredModuleSize`. The default, zero, disables inlining.
+- `maxDuplicatedSize` limits the cost of extra copies. A 1,500-byte helper copied into four files adds 4,500 bytes beyond the first copy. A limit of 4,096 keeps that helper in a separate chunk. The default is `Infinity`.
+
+If a lazy-loaded detail view can only open through an entry that already registered the helper, it can reuse that copy. A dynamic import of the helper itself may still need a small file that registers it for callers arriving by another path. The import resolves to the shared module. Use a configured or plugin-emitted entry for any file that must also load independently by URL.
+
+## Which chunks stay separate?
+
+Inlining requires ES modules, `preserveEntrySignatures: false`, and strict execution order. Rolldown enables strict execution order when you omit it. Entries and manual chunks stay separate. Even a small common chunk stays separate if, for example:
+
+- It contains or statically depends on top-level `await`, imports an external module, or has a dynamic import whose target is unknown at build time.
+- It needs its own `import.meta` after tree shaking, apart from emitted-file URL references.
+- Another chunk re-exports one of its bindings, or it contains declaration modules or built-in `asset` or `copy` modules.
+
+Direct `eval` and some cycles involving a separate chunk can also prevent inlining.
+
+## What does a plugin see?
+
+An inlined module appears in the `modules` and `moduleIds` of **each** chunk that carries a copy. Rolldown calls `resolveFileUrl` for each copy with that chunk’s ID and relative path. If a plugin makes the copies behave differently, the first one registered wins. Use `exclude` for those modules. Matching one module excludes its whole common chunk.
+
+For example, a CSS extraction plugin that expects one owner per stylesheet can exclude the file types it handles with a pattern such as `/\.css(?:\?|$)/`. [Inlining options](/reference/TypeAlias.ExperimentalInlineCommonChunksOptions)

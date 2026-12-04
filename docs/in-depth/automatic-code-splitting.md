@@ -1,42 +1,26 @@
-# Code Splitting
+# How Rolldown Splits Code
 
-Use `import()` when a feature can load after the rest of the app. A notes app can show a list immediately and load its editor when the user opens a note.
+An app with two entry points can share a module without running it twice. Which entry points need the module determines where Rolldown can put it. For a single-page example that loads an editor after a click, start with the [code-splitting guide](/guide/code-splitting).
 
-```ts [src/main.ts]
-const edit = document.querySelector<HTMLButtonElement>('#edit');
+## What loads with an entry? {#entry-chunks}
 
-edit?.addEventListener('click', async () => {
-  const { openEditor } = await import('./editor');
-  openEditor();
-});
-```
+Rolldown follows static imports and bundled `require()` calls to find the modules an entry needs. A bundled `import()` can create another entry whose code the runtime loads when that call runs. If the parent already loaded a dependency, the dynamic entry can reuse it.
 
-```ts [src/editor.ts]
-export function openEditor() {
-  const editor = document.createElement('textarea');
-  document.body.append(editor);
-  editor.focus();
-}
-```
+For normal split output, `output.entryFileNames` names the entries from `input`. `output.chunkFileNames` names shared chunks, dynamic entries, and plugin-emitted chunks without an explicit filename. With `output.preserveModules`, the emitted modules use `entryFileNames`. [Filename patterns](/reference/OutputOptions.chunkFileNames)
 
-Build the entry and put this page in `dist/index.html`.
+## Why more than one shared chunk? {#common-chunks}
 
-```sh
-npx rolldown src/main.ts --dir dist
-```
+Imagine three entries: a note list, an editor, and a preview. Each exports a function that calls the helpers it imports.
 
-```html [dist/index.html]
-<button id="edit">Edit note</button>
-<script type="module" src="./main.js"></script>
-```
+| Helper             | Entries that need it  |
+| ------------------ | --------------------- |
+| Format a title     | List, editor, preview |
+| Read the selection | Editor, preview       |
+| Sort the notes     | List                  |
 
-Serve `dist` over HTTP and open the page. In the browser’s Network panel, click **Edit note**. The browser requests the editor chunk, then the textarea appears.
+The title formatter can go in a chunk shared by all three entries. The selection helper can go in another shared by the editor and preview. Sorting can stay with the list. Combining both shared chunks would make the list load the selection helper too. If the selection helper listens for changes at the top level, that would also run code the list never imported.
 
-## Share code between entries
-
-If the list and editor both import a stateful module, they need the same instance. Rolldown can place that module in a **common chunk** imported by both. Modules used together by the same set of entries can share a chunk. Dependencies already available to the entry need no additional download when the editor opens.
-
-When naming output files, `output.entryFileNames` applies to entries supplied through `input`. Use `output.chunkFileNames` for shared chunks, dynamic entries, and entries emitted by plugins without an explicit filename. With `output.preserveModules`, the emitted modules use `entryFileNames`. [File name options](/reference/OutputOptions.chunkFileNames)
+Shared modules keep a single instance in the same runtime. If the editor and preview both update a counter from the selection helper, they update the same counter. [Manual chunk groups](./manual-code-splitting) change the grouping; [inlining shared chunks](./inline-common-chunks) trades an extra request for copies of the code.
 
 ## Preserve initialization order {#respecting-execution-order-doesn-t-take-precedence}
 
@@ -101,7 +85,3 @@ node dist/edit.js
 ```
 
 The editor now prints `Settings loaded` first. Rolldown wraps module initialization so it can run in source order across chunks. Those wrappers can increase output size.
-
-## Produce a single script
-
-With one input, set `output.codeSplitting: false` to bundle the editor into the entry. Clicking **Edit note** still calls `import()` asynchronously, but the browser has already downloaded the editor’s code. External imports still load from the runtime. To control the contents of individual chunks, use [chunk groups](./manual-code-splitting).

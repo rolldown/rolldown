@@ -13,7 +13,7 @@ export default defineConfig({
 });
 ```
 
-Run `npx rolldown -c` and open `dist/notes-analysis.md`. Start with the largest chunks, then inspect which modules they contain and how those modules are reached. A dependency used only by the editor is a candidate for a [dynamic import](/in-depth/automatic-code-splitting).
+Run `npx rolldown -c` and open `dist/notes-analysis.md`. Start with the largest chunks, then inspect which modules they contain and how those modules are reached. A dependency used only by the editor is a candidate for a [dynamic import](/guide/code-splitting).
 
 ## Read chunk sizes from JSON
 

@@ -60,6 +60,10 @@ export default defineConfig({
 
 Declare each public module as an entry to preserve its exports. `output.preserveModules` can retain the layout of included source modules, but tree shaking still removes unused exports from internal modules.
 
+## Preserve registration and styles
+
+List any distributed files that need to run when imported in the package’s `sideEffects` field. A barrel can forward a component without running its own initialization. See [which entry runs the barrel](/in-depth/dead-code-elimination#re-exports-and-code-splitting) before marking a package as side-effect-free.
+
 ## Keep a peer dependency external
 
 If the package exposes a React component, declare `react` as a peer dependency and tell Rolldown to keep React imports in the output.

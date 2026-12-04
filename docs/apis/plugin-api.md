@@ -39,7 +39,11 @@ import label from 'virtual:notes/build-label';
 console.log(label);
 ```
 
-The bundle prints `preview`. To publish a reusable plugin, export a factory that accepts its options. The `rolldown-plugin-` package prefix helps users find it.
+The bundle prints `preview`.
+
+## Plugin conventions {#conventions}
+
+Give the plugin a descriptive `name` so users can recognize it in build logs. For a published package, the `rolldown-plugin-` prefix and `rolldown-plugin` keyword make it easier to find. Export a factory if the plugin takes options. Use the [virtual module convention](#virtual-modules) for generated modules and [return a source map](./plugin-api/transformations) when moving source code.
 
 ## Choose a hook
 
@@ -84,8 +88,12 @@ generateBundle -> writeBundle: after writing to disk
 Most Rollup plugins use the same hooks in Rolldown. Account for these differences when a plugin keeps state or depends on timing.
 
 - In watch mode, `options` runs for each configured output when the watcher is created. Use `buildStart` for work that must happen on each rebuild.
-- `writeBundle` handlers run sequentially. `closeBundle` on a bundle requires at least one `generate()` or `write()` call.
+- `closeBundle` on a bundle requires at least one `generate()` or `write()` call.
 - Returned source maps must reference valid entries in `sources` and `names`. See [Source Maps in Plugins](./plugin-api/transformations).
 - Enable [import attributes](/in-depth/import-attributes) to receive attributes in hooks. With the option off, hooks receive an empty attributes object.
 
-Rolldown does not implement Rollup’s `shouldTransformCachedModule`, `resolveImportMeta`, or `renderDynamicImport` hooks. For hook support across Rollup plugins, see the [compatibility tracker](https://github.com/rolldown/rolldown/issues/819).
+Rolldown does not implement Rollup’s `shouldTransformCachedModule`, `resolveImportMeta`, or `renderDynamicImport` hooks. See the [hook compatibility tracker](https://github.com/rolldown/rolldown/issues/819) for the full list.
+
+### Which hooks run in sequence? {#sequential-hook-execution}
+
+In Rolldown, when several plugins implement `writeBundle`, each handler finishes before the next starts. For example, a second plugin can read a manifest the first one just wrote. Rollup runs these handlers in parallel by default. A plugin that also needs this ordering in Rollup can use the object form of the hook with `sequential: true`.

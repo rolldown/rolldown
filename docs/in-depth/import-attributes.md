@@ -57,6 +57,8 @@ export function noteCount() {
 }
 ```
 
+A raw ID can already contain a query added by another plugin. For example, adding an attribute to `./icon.svg?raw` puts another parameter after `raw` in the full ID. A check like `id.endsWith('?raw')` would miss it. Match the query in `rawId` and read the import attributes from `attributes`.
+
 ## Forward a resolution
 
 Suppose a plugin lets readers import the note next to their entry as `@starter`. Install the following resolver alongside `noteCount()` and set `moduleTypes: { '.md': 'text' }` for plain Markdown imports.
@@ -99,6 +101,16 @@ if (resolved && !resolved.external) {
 }
 ```
 
-Without the experimental option, plugin hooks receive empty attributes and resolution ignores returned attributes. External ES imports still retain attributes written in source. For CommonJS and script output, see [Output Formats](./non-esm-output-formats#import-attributes).
+## What reaches the runtime?
 
-The option currently applies to Rolldown builds. Vite and Rolldown’s development mode do not support it. Hook filters cannot match attribute values directly.
+With the option off, hooks receive empty attributes and Rolldown ignores attributes returned by a resolver. An external ES import still keeps the attributes written in source. With the option on, a resolver can change them. An import matched by the top-level `external` option before resolution bypasses that resolver. See [Output Formats](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
+
+A dynamic external import whose options come from a variable keeps that expression at runtime. For a bundled import, write the `with` object directly in the call so Rolldown can read its values. The older `assert` spelling is deprecated.
+
+## Using a Rollup plugin
+
+Rolldown and Rollup 5 use the same composite ID format. Rolldown gives `type: 'json'`, `'text'`, and `'bytes'` built-in meanings; other attributes are available to plugins. External static ES imports use `with`.
+
+Use `parseModuleId` to inspect the IDs in `moduleParsed` or a chunk’s `moduleIds`. Pass the full ID to `getModuleInfo`. The `external`, `output.globals`, and `output.paths` callbacks receive no separate attributes argument. A chunk passed to `emitFile` likewise has no attributes field.
+
+Hook filters can match the full ID. Check individual attribute values in the handler. The option currently applies to Rolldown builds; Vite and Rolldown’s development mode do not support it.

@@ -26,7 +26,7 @@ When investigating a noisy build, use `getLogFilter` to select messages by their
 
 ```ts
 import { defineConfig } from 'rolldown';
-import { getLogFilter } from 'rolldown/getLogFilter';
+import getLogFilter from 'rolldown/getLogFilter';
 
 const fromNotes = getLogFilter(['plugin:notes-*']);
 

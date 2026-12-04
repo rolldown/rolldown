@@ -17,7 +17,7 @@ export default defineConfig({
 });
 ```
 
-`test` matches resolved module IDs. `name` supplies the chunk name. A group changes where bytes live. To postpone loading the parser until the editor opens, the app still needs a dynamic import boundary.
+`test` matches resolved module IDs. `name` supplies the chunk name. The group determines which file contains the parser. If the main entry statically imports it, the browser still downloads that file at startup. Use a [dynamic import](/guide/code-splitting) at the editor boundary to delay the download.
 
 ## Match overlapping groups
 
@@ -32,7 +32,7 @@ const shared = {
 };
 ```
 
-Put `shared` in `output.codeSplitting.groups`. A group below `minSize` can fall back to automatic splitting. `maxSize` is a target in source bytes. A module stays intact even when it alone exceeds the target, and `minSize` can prevent a further split.
+Put `shared` in `output.codeSplitting.groups`. If matching modules total less than 20,000 bytes, this rule doesn’t create a group. They can join another matching group or go through automatic splitting. `maxSize` is a target in source bytes: a 60 kB module stays intact even in a group with a 40 kB target. Rolldown can also keep a chunk larger than the target if splitting it would put a new chunk below `minSize`.
 
 ## Group by entry
 
@@ -52,8 +52,12 @@ const startup = {
 
 Add this group to `output.codeSplitting.groups`. A dependency shared by an initial screen and a lazy route still qualifies because the initial screen needs it.
 
-## Account for dependencies and side effects
+## Why is an unmatched module in the group?
 
-Groups include matched modules’ dependencies recursively by default, so a chunk can contain a module that did not match `test`. Disabling `includeDependenciesRecursively` gives finer control but increases the chance of cycles between chunks. It requires compatible [entry signatures](/reference/InputOptions.preserveEntrySignatures).
+Suppose `marked` imports a helper from another package. By default a group also captures dependencies of the matched modules, recursively. The helper can land in the `markdown` chunk even though its path never matched `test`.
 
-Rolldown can emit a separate runtime chunk so initialization helpers are available before grouped modules run. If a dependency performs work when imported, changing the group can change when that work runs. Check startup behavior and use [strict execution order](/reference/OutputOptions.strictExecutionOrder) where needed. [Chunk group options](/reference/TypeAlias.CodeSplittingGroup)
+Set `includeDependenciesRecursively: false` to capture just the matching modules. A dependency left in an entry chunk may then need an extra export so the manual chunk can import it. This requires `preserveEntrySignatures: 'allow-extension'` or `false`. Rolldown selects `'allow-extension'` if you leave the setting unspecified. Check the generated exports before using this in a published library.
+
+## Why is there a runtime chunk?
+
+Manual groups can introduce a cycle between output files. A separate runtime chunk lets each file import the initialization helpers before it uses them. Keep that file when deploying. If grouping moves a module’s top-level work earlier than expected, run the affected entries and compare their output with [strict execution order](./automatic-code-splitting#respecting-execution-order-doesn-t-take-precedence). [Chunk group options](/reference/TypeAlias.CodeSplittingGroup)

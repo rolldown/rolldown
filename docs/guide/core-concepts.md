@@ -42,8 +42,8 @@ An entry’s exports are part of the bundle’s public interface. Another progra
 node --input-type=module -e "import { minutesToRead } from './dist/reading.mjs'; console.log(minutesToRead('A short note'))"
 ```
 
-You should see `1`. Now add a second, unused function to `src/words.ts`. If nothing imports it and defining it has no side effects, Rolldown can remove it. This is [tree shaking](/in-depth/dead-code-elimination).
+You should see `1`. Now add a second, unused function to `src/words.ts`. If nothing imports it and defining it has no side effects, Rolldown can remove it. This is [tree shaking](./tree-shaking).
 
 ## Choose what to bundle
 
-A relative import usually leads to another source file. A package import can lead into `node_modules`. Mark a dependency [external](/in-depth/external-modules) when the runtime or your library’s consumer will provide it. A dynamic `import()` lets you [load a feature on demand](/in-depth/automatic-code-splitting).
+A relative import usually leads to another source file. A package import can lead into `node_modules`. Mark a dependency [external](/in-depth/external-modules) when the runtime or your library’s consumer will provide it. A dynamic `import()` lets you [load a feature on demand](./code-splitting).

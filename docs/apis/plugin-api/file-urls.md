@@ -4,7 +4,7 @@ Use `this.emitFile` when a plugin needs to produce an asset or an additional ent
 
 ## Reference a generated asset
 
-Suppose the app lets readers download a sample note. The plugin below exposes the sample’s URL through a virtual module.
+This plugin exposes a sample note’s download URL through a virtual module.
 
 ```js [sample-note.mjs]
 export function sampleNote() {
@@ -21,13 +21,14 @@ export function sampleNote() {
         name: 'sample.txt',
         source: 'My first note\n',
       });
-      return `export default import.meta.ROLLDOWN_FILE_URL_${reference};`;
+      const url = `import.meta.ROLLDOWN_FILE_URL_${reference}`;
+      return `export default ${url};`;
     },
   };
 }
 ```
 
-Add `sampleNote()` to [`plugins`](/reference/InputOptions.plugins). Put a download link on the page and assign its URL from the virtual module.
+Add `sampleNote()` to [`plugins`](/reference/InputOptions.plugins).
 
 ```html
 <a id="sample" download="sample.txt">Download a sample note</a>
@@ -47,4 +48,7 @@ Use `this.emitFile({ type: 'chunk', id: resolvedModuleId })` for code that needs
 
 ## Pass a URL ID {#passing-a-urlid}
 
-A plugin can emit multiple kinds of reference to the same file. Append `_download` to a Rolldown file URL reference, for example `import.meta.ROLLDOWN_FILE_URL_referenceId_download`, and check `urlId === 'download'` inside `resolveFileUrl`. The suffix is experimental and accepts ASCII letters, digits, `_`, and `$`. The default resolver ignores it. The Rollup-compatible prefix has no URL ID.
+Append `_download` to a Rolldown file URL reference, for example `import.meta.ROLLDOWN_FILE_URL_referenceId_download`, and check `urlId === 'download'` inside `resolveFileUrl`.
+The suffix is experimental and accepts ASCII letters, digits, `_`, and `$`.
+The default resolver ignores it.
+The Rollup-compatible prefix has no URL ID.

@@ -14,7 +14,8 @@ const watcher = watch({
 
 watcher.on('event', async (event) => {
   if (event.code === 'BUNDLE_END') {
-    console.log(`Built ${event.output.join(', ')} in ${event.duration} ms`);
+    const files = event.output.join(', ');
+    console.log(`Built ${files} in ${event.duration} ms`);
     await event.result.close();
   } else if (event.code === 'ERROR') {
     console.error(event.error);

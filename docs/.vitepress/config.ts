@@ -12,10 +12,11 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
   {
     text: 'Start Here',
     items: [
-      { text: 'Why Rolldown?', link: '/guide/introduction.md' },
+      { text: 'Introduction', link: '/guide/introduction.md' },
       { text: 'Getting Started', link: '/guide/getting-started.md' },
       { text: 'Core Concepts', link: '/guide/core-concepts.md' },
       { text: 'Features', link: '/guide/features.md' },
+      { text: 'Migrating from Rollup', link: '/guide/migrating-from-rollup.md' },
     ],
   },
   {
@@ -26,6 +27,9 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Source Transforms', link: '/guide/transforms.md' },
       { text: 'Assets and Module Types', link: '/in-depth/module-types.md' },
       { text: 'Code Splitting', link: '/guide/code-splitting.md' },
+      { text: 'Tree Shaking', link: '/guide/tree-shaking.md' },
+      { text: 'Bundling CommonJS', link: '/in-depth/bundling-cjs.md' },
+      { text: 'Directives', link: '/in-depth/directives.md' },
       { text: 'Watch Mode', link: '/guide/watch-mode.md' },
     ],
   },
@@ -35,32 +39,25 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Building a Library', link: '/guide/libraries.md' },
       { text: 'External Modules', link: '/in-depth/external-modules.md' },
       { text: 'Production Output', link: '/guide/production.md' },
-      { text: 'Tree Shaking', link: '/guide/tree-shaking.md' },
-      { text: 'Bundling CommonJS', link: '/in-depth/bundling-cjs.md' },
       { text: 'Non-ESM Output Formats', link: '/in-depth/non-esm-output-formats.md' },
-      { text: 'Migrating from Rollup', link: '/guide/migrating-from-rollup.md' },
     ],
   },
   {
-    text: 'Plugins',
-    collapsed: true,
+    text: 'Measuring and Debugging',
     items: [
-      { text: 'Using Plugins', link: '/builtin-plugins/' },
-      { text: 'Replacing Text', link: '/builtin-plugins/replace.md' },
-      { text: 'Injecting Imports', link: '/builtin-plugins/inject.md' },
-      { text: 'Converting External Requires', link: '/builtin-plugins/esm-external-require.md' },
-      { text: 'Writing a Plugin', link: '/apis/plugin-api.md' },
-      { text: 'Hook Filters', link: '/apis/plugin-api/hook-filters.md' },
-      { text: 'Emitting Files', link: '/apis/plugin-api/file-urls.md' },
-      { text: 'Source Maps in Plugins', link: '/apis/plugin-api/transformations.md' },
-      { text: 'Native MagicString', link: '/in-depth/native-magic-string.md' },
-      { text: 'Sharing Plugin Data', link: '/apis/plugin-api/inter-plugin-communication.md' },
+      { text: 'Build Reports', link: '/in-depth/build-report.md' },
+      { text: 'Measuring Startup', link: '/in-depth/perf-kit.md' },
+      { text: 'Build Diagnostics', link: '/guide/diagnostics.md' },
+      { text: 'Troubleshooting', link: '/guide/troubleshooting.md' },
     ],
   },
+];
+
+const sidebarForInDepth: DefaultTheme.SidebarItem[] = [
   {
-    text: 'Advanced Bundling',
-    collapsed: true,
+    text: 'In Depth',
     items: [
+      { text: 'Why Bundle JavaScript?', link: '/in-depth/why-bundlers.md' },
       { text: 'How Tree Shaking Works', link: '/in-depth/dead-code-elimination.md' },
       { text: 'How Rolldown Splits Code', link: '/in-depth/automatic-code-splitting.md' },
       { text: 'Chunk Groups', link: '/in-depth/manual-code-splitting.md' },
@@ -69,33 +66,66 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Import Attributes', link: '/in-depth/import-attributes.md' },
       { text: 'Deferred Imports', link: '/in-depth/deferred-imports.md' },
       { text: 'Top-Level Await', link: '/in-depth/tla-in-rolldown.md' },
-      { text: 'Directives', link: '/in-depth/directives.md' },
-    ],
-  },
-  {
-    text: 'Measuring and Debugging',
-    collapsed: true,
-    items: [
-      { text: 'Build Reports', link: '/in-depth/build-report.md' },
-      { text: 'Bundle Analysis', link: '/builtin-plugins/bundle-analyzer.md' },
-      { text: 'Measuring Startup', link: '/in-depth/perf-kit.md' },
-      { text: 'Build Diagnostics', link: '/guide/diagnostics.md' },
-      { text: 'Troubleshooting', link: '/guide/troubleshooting.md' },
-    ],
-  },
-  {
-    text: 'API and Reference',
-    collapsed: true,
-    items: [
-      { text: 'Command Line', link: '/apis/cli.md' },
-      { text: 'JavaScript API', link: '/apis/bundler-api.md' },
-      { text: 'In-Browser Bundling', link: '/apis/browser.md' },
-      { text: 'Single-File Utilities', link: '/apis/utilities.md' },
-      { text: 'Rust Crate Support', link: '/apis/rust-crates.md' },
-      { text: 'Glossary', link: '/glossary/' },
+      { text: 'Reducing Plugin Calls', link: '/in-depth/why-plugin-hook-filter.md' },
     ],
   },
 ];
+
+const nativeMagicString = '/in-depth/native-magic-string';
+const sidebarForApi: DefaultTheme.SidebarItem[] = [
+  {
+    text: 'API',
+    items: [
+      { text: 'JavaScript API', link: '/apis/bundler-api.md' },
+      { text: 'Command Line', link: '/apis/cli.md' },
+      { text: 'In-Browser Bundling', link: '/apis/browser.md' },
+      { text: 'Single-File Utilities', link: '/apis/utilities.md' },
+      { text: 'Rust Crate Support', link: '/apis/rust-crates.md' },
+    ],
+  },
+  {
+    text: 'Plugin API',
+    items: [
+      { text: 'Writing a Plugin', link: '/apis/plugin-api.md' },
+      { text: 'Hook Filters', link: '/apis/plugin-api/hook-filters.md' },
+      { text: 'Emitting Files', link: '/apis/plugin-api/file-urls.md' },
+      { text: 'Source Maps in Plugins', link: '/apis/plugin-api/transformations.md' },
+      { text: 'Native MagicString', link: `${nativeMagicString}.md` },
+      { text: 'Sharing Plugin Data', link: '/apis/plugin-api/inter-plugin-communication.md' },
+    ],
+  },
+];
+
+const sidebarForPlugins: DefaultTheme.SidebarItem[] = [
+  {
+    text: 'Plugins',
+    items: [
+      { text: 'Using Plugins', link: '/builtin-plugins/' },
+      { text: 'Replacing Text', link: '/builtin-plugins/replace.md' },
+      { text: 'Injecting Imports', link: '/builtin-plugins/inject.md' },
+      { text: 'Converting External Requires', link: '/builtin-plugins/esm-external-require.md' },
+      { text: 'Bundle Analysis', link: '/builtin-plugins/bundle-analyzer.md' },
+    ],
+  },
+];
+
+const sidebarForGlossary: DefaultTheme.SidebarItem[] = [
+  {
+    text: 'Glossary',
+    items: [
+      { text: 'Glossary', link: '/glossary/' },
+      { text: 'Entry', link: '/glossary/entry.md' },
+      { text: 'User-Defined Entry', link: '/glossary/user-defined-entry.md' },
+      { text: 'Entry Name', link: '/glossary/entry-name.md' },
+      { text: 'Entry Chunk', link: '/glossary/entry-chunk.md' },
+      { text: 'Barrel Module', link: '/glossary/barrel-module.md' },
+    ],
+  },
+];
+
+const inDepthGuideRoutes = sidebarForGuide
+  .flatMap(({ items }) => (items ?? []).map(({ link = '' }) => link.replace(/\.md$/, '')))
+  .filter((route) => route.startsWith('/in-depth/'));
 
 const importantAPIs: (string | undefined)[] = [
   '/Function.build.md',
@@ -285,8 +315,18 @@ const config = defineConfig({
     nav: [
       {
         text: 'Guide',
-        activeMatch: '/(guide|in-depth|glossary|apis)',
+        activeMatch: `^(?:/guide/|/glossary/|(?:${inDepthGuideRoutes.join('|')})(?:[./]|$))`,
         link: '/guide/introduction.md',
+      },
+      {
+        text: 'In Depth',
+        activeMatch: `^(?!(?:${[...inDepthGuideRoutes, nativeMagicString].join('|')})(?:[./]|$))/in-depth/`,
+        link: '/in-depth/why-bundlers.md',
+      },
+      {
+        text: 'API',
+        activeMatch: `^(?:/apis/|${nativeMagicString}(?:[./]|$))`,
+        link: '/apis/bundler-api.md',
       },
       { text: 'Reference', activeMatch: '/reference', link: '/reference' },
       { text: 'Plugins', activeMatch: '/builtin-plugins', link: '/builtin-plugins/' },
@@ -310,16 +350,18 @@ const config = defineConfig({
     ],
 
     sidebar: {
-      // Guides and hand-written API documentation share one reading order.
       '/guide/': sidebarForGuide,
-      '/in-depth/': sidebarForGuide,
-      '/glossary/': sidebarForGuide,
+      // VitePress picks the first matching sidebar when route prefixes tie.
+      ...Object.fromEntries(inDepthGuideRoutes.map((route) => [route, sidebarForGuide])),
+      [nativeMagicString]: sidebarForApi,
+      '/in-depth/': sidebarForInDepth,
+      '/glossary/': sidebarForGlossary,
       // --- Reference (options + typedoc dictionary) ---
       '/reference/': sidebarForReference,
       // --- Plugins ---
-      '/builtin-plugins/': sidebarForGuide,
+      '/builtin-plugins/': sidebarForPlugins,
       // --- API ---
-      '/apis/': sidebarForGuide,
+      '/apis/': sidebarForApi,
       // --- Contribute ---
       '/contribution-guide/': sidebarForDevGuide,
       '/development-guide/': sidebarForDevGuide,

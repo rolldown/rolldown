@@ -1,5 +1,7 @@
 # Build Diagnostics
 
+## Fail CI on a diagnostic
+
 To warn about circular dependencies locally and fail CI on the same diagnostic, enable the check and handle its log code.
 
 ```ts [rolldown.config.ts]
@@ -18,11 +20,9 @@ export default defineConfig({
 });
 ```
 
-`defaultHandler('error', log)` throws with the diagnostic’s original properties. Forward other messages at their original level.
+`defaultHandler('error', log)` throws with the diagnostic’s original properties.
 
-## Focus on one plugin
-
-When investigating a noisy build, use `getLogFilter` to select messages by their structured fields.
+## Filter logs by plugin
 
 ```ts
 import { defineConfig } from 'rolldown';
@@ -38,4 +38,7 @@ export default defineConfig({
 });
 ```
 
-This prints warnings from every plugin and other visible messages from plugins whose names start with `notes-`. `logLevel` filters messages before `onLog` runs. Set it to `'debug'` when investigating debug messages. [Available checks](/reference/InputOptions.checks) · [Log handling](/reference/InputOptions.onLog)
+The filter keeps every warning and any other visible messages from plugins whose names start with `notes-`.
+[`logLevel`](/reference/InputOptions.logLevel) filters messages before [`onLog`](/reference/InputOptions.onLog) runs.
+Set it to `'debug'` when investigating debug messages.
+See the [available checks](/reference/InputOptions.checks) for diagnostics you can enable.

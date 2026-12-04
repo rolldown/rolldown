@@ -1,10 +1,13 @@
 # Configuring a Build
 
-Set [`input`](/reference/InputOptions.input) to the files where the build starts. Use [`output`](/reference/Interface.OutputOptions) to choose the format, location, and filenames of the bundle. Run `npx rolldown -c` to load the config. See the [CLI reference](/apis/cli#configuration-files) for config file discovery and loaders.
+Specify [`input`](/reference/InputOptions.input) and [`output`](/reference/Interface.OutputOptions) in the config.
+Run `npx rolldown -c` to load it.
+See the [CLI reference](/apis/cli#configuration-files) for config file discovery and loaders.
 
-## Choose a platform
+## Choose a platform and format {#choose-a-platform}
 
-Set [`platform`](/reference/InputOptions.platform) to choose how imports resolve and [`output.format`](/reference/OutputOptions.format) to choose the module syntax. Here, the Node platform leaves imports such as `node:fs` external. The `esm` format writes ES module imports and exports to `dist/notes.mjs`.
+Set [`platform`](/reference/InputOptions.platform) to choose how imports resolve and [`output.format`](/reference/OutputOptions.format) to choose the module syntax.
+The Node platform leaves imports such as `node:fs` external.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -12,17 +15,22 @@ import { defineConfig } from 'rolldown';
 export default defineConfig({
   input: 'src/main.ts',
   platform: 'node',
-  output: { file: 'dist/notes.mjs', format: 'esm' },
+  output: {
+    file: 'dist/notes.mjs',
+    format: 'esm',
+  },
 });
 ```
 
-Rolldown defaults to `node` for CommonJS output and `browser` otherwise. Choose `neutral` for a library that needs neither platform’s package conditions. Browser builds need browser implementations of any Node APIs they use.
+Rolldown defaults to `node` for CommonJS output and `browser` otherwise.
+Choose `neutral` for a library that needs neither platform’s package conditions.
+See the [`platform` reference](/reference/InputOptions.platform) for using Node APIs in browser builds.
 
 On the browser platform, Rolldown replaces `process.env.NODE_ENV` with `'production'` when [`output.minify`](/reference/OutputOptions.minify) is `true` or an options object. With `false`, `'dce-only'`, or the default, it uses `'development'`. An explicit [`transform.define`](/reference/InputOptions.transform#define) for that key takes precedence.
 
-## <span id="change-an-option-while-watching">Choose options for watch mode</span> {#choose-options-for-watch-mode}
+## <span id="change-an-option-while-watching">Use different options in watch mode</span> {#choose-options-for-watch-mode}
 
-Export a function to choose the options when the CLI loads the config. Here, `--watch` enables source maps and a one-off build enables minification.
+Export a function to choose options when the CLI loads the config.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';

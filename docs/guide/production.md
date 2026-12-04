@@ -22,7 +22,7 @@ Serve `dist` at the site root and load `/notes.js` with a module script. Have br
 
 ## Identify files to cache
 
-Since Rolldown 1.4, chunks and assets expose `immutable`. If your deployment script sets cache headers, use that flag to select files for long-lived caching.
+In Rolldown 1.4 and later, use `immutable` on chunks and assets to select files for long-lived caching.
 
 ```js [build.mjs]
 import { build } from 'rolldown';
@@ -45,7 +45,7 @@ Use `sourcemap: true` for a linked `.map` file, `'inline'` to embed it, or `'hid
 
 ## Keep names used at runtime
 
-Enable [`output.keepNames`](/reference/OutputOptions.keepNames) if a framework reads `Function.name`. To inspect unused-code removal in readable output, use [`output.minify: 'dce-only'`](/reference/OutputOptions.minify). [Minification](/reference/OutputOptions.minify)
+Enable [`output.keepNames`](/reference/OutputOptions.keepNames) if a framework reads `Function.name`.
 
 ## Clean generated files
 

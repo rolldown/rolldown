@@ -2,7 +2,7 @@
 
 Package the [word counter](./getting-started) so consumers can load it with either `import` or `require`.
 
-## Publish ES modules and CommonJS
+## Build ES module and CommonJS outputs
 
 Give each output its own extension so Node can identify the format.
 
@@ -37,7 +37,10 @@ Point the package’s `exports` field at the two files.
 Run `npx rolldown -c`, then try both package entries from the package directory.
 
 ```sh
-node --input-type=module -e "import { countWords } from 'note-words'; console.log(countWords('Two words'))"
+node --input-type=module <<'JS'
+import { countWords } from 'note-words';
+console.log(countWords('Two words'));
+JS
 node -e "console.log(require('note-words').countWords('Two words'))"
 ```
 
@@ -52,7 +55,11 @@ import { defineConfig } from 'rolldown';
 
 export default defineConfig({
   input: { index: 'src/words.ts', reading: 'src/reading-time.ts' },
-  output: { dir: 'dist', entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs' },
+  output: {
+    dir: 'dist',
+    entryFileNames: '[name].mjs',
+    chunkFileNames: '[name]-[hash].mjs',
+  },
 });
 ```
 
@@ -69,7 +76,10 @@ Declare each public module as an entry to preserve its exports. [`output.preserv
 
 ## <span id="preserve-registration-and-styles">Let consumers skip unused modules</span> {#let-consumers-skip-unused-modules}
 
-If only a few files do work on import, list those files in `package.json` under `sideEffects`. Bundlers can then skip the other modules when their exports are unused. Include any registration modules and stylesheets your consumers need. See [how to describe a package’s side effects](/in-depth/dead-code-elimination#sideeffects-in-package-json) for a package example and when `false` is safe.
+If only a few files do work on import, list them under `sideEffects` in `package.json`.
+Bundlers can skip the other modules when their exports are unused.
+Include any registration modules and stylesheets your consumers need.
+See [`sideEffects` examples and limits](/in-depth/dead-code-elimination#sideeffects-in-package-json).
 
 ## Keep a peer dependency external
 

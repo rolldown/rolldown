@@ -442,10 +442,11 @@ export interface InputOptions {
    *    - The main fields setting is empty by default. If you want to use npm-style packages, you will likely have to configure this to be something else such as main for the standard main field used by node.
    *    - The conditions setting does not automatically include any platform-specific values.
    *
+   * {@include ./docs/platform.md}
+   *
    * @default
    * - `'node'` if the format is `'cjs'`
    * - `'browser'` for other formats
-   * {@include ./docs/platform.md}
    */
   platform?: 'node' | 'browser' | 'neutral';
   /**

@@ -6,9 +6,11 @@ Use `replacePlugin` when a placeholder appears in source text, including inside 
 import { defineConfig } from 'rolldown';
 import { replacePlugin } from 'rolldown/plugins';
 
+const values = { BUILD_CHANNEL: 'preview' };
+
 export default defineConfig({
   input: 'src/main.ts',
-  plugins: [replacePlugin({ BUILD_CHANNEL: 'preview' }, { sourcemap: true })],
+  plugins: [replacePlugin(values, { sourcemap: true })],
 });
 ```
 
@@ -20,14 +22,22 @@ The built app prints `Notes (preview)`. The plugin’s `sourcemap: true` option 
 
 ## Control what matches
 
-Keys are tried longest first. The default delimiters match word boundaries and skip a key immediately followed by a dot. To match a custom placeholder such as `__CHANNEL__`, set the delimiters explicitly.
+Keys are tried longest first.
+The default delimiters are `['\\b', '\\b(?!\\.)']`.
+They match word boundaries and skip a key immediately followed by a dot.
+To match a custom placeholder such as `__CHANNEL__`, set the delimiters explicitly.
 
 ```js
 replacePlugin({ CHANNEL: 'preview' }, { delimiters: ['__', '__'] });
 ```
 
-`preventAssignment: true` skips variable declarations and matches followed by a simple assignment such as `DEBUG = false`. The plugin works on text, so use [`transform.define`](/reference/InputOptions.transform#define) when a replacement must respect JavaScript bindings. `objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key.
+`preventAssignment` defaults to `false`.
+Set it to `true` to skip variable declarations and simple assignments such as `DEBUG = false`.
+Use [`transform.define`](/reference/InputOptions.transform#define) to respect JavaScript bindings.
+`objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key.
 
 ## Migrate from Rollup’s replace plugin
 
-Pass values as the first argument and options as the second. Compute dynamic values when constructing the plugin. The built-in plugin takes static values and applies them across modules.
+Pass values as the first argument and options as the second.
+Compute dynamic values when constructing the plugin.
+The same values apply across modules.

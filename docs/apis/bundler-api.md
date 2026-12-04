@@ -12,7 +12,8 @@ try {
   const { output } = await bundle.generate({ format: 'esm' });
   for (const file of output) {
     if (file.type === 'chunk') {
-      console.log(file.fileName, { imports: file.imports, dynamicImports: file.dynamicImports });
+      const { fileName, imports, dynamicImports } = file;
+      console.log(fileName, { imports, dynamicImports });
     }
   }
 } finally {
@@ -54,7 +55,10 @@ const { output } = await build({
 });
 
 for (const file of output) {
-  if (file.type === 'chunk') console.log(file.fileName, Buffer.byteLength(file.code));
+  if (file.type === 'chunk') {
+    const bytes = Buffer.byteLength(file.code);
+    console.log(file.fileName, bytes);
+  }
 }
 ```
 

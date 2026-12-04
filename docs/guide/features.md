@@ -1,6 +1,6 @@
 # Rolldown Features {#notable-features}
 
-Rolldown resolves, transforms, and bundles your imports in one build. Bringing an existing config? Start with [Migrating from Rollup](./migrating-from-rollup).
+[Migrate an existing Rollup config](./migrating-from-rollup).
 
 ## Choose a platform {#platform-presets}
 
@@ -8,7 +8,9 @@ Set [`platform: 'node'`](/reference/InputOptions.platform) for a Node CLI or `'b
 
 ## Resolve imports {#module-resolution}
 
-Rolldown resolves files, npm packages, and private `#` imports from `package.json`. It also reads TypeScript path mappings. Use [`resolve.alias`](/reference/InputOptions.resolve#alias) for a substitution specific to one build. [Resolve imports](./resolution)
+Rolldown resolves files, npm packages, private package imports, and TypeScript paths.
+Use [`resolve.alias`](/reference/InputOptions.resolve#alias) to remap an import for one build.
+See [Resolving Imports](./resolution) for examples.
 
 ## Transform TypeScript and JSX {#built-in-transforms}
 
@@ -32,8 +34,10 @@ Use [`transform.inject`](/reference/InputOptions.transform#inject) to supply an 
 
 ## Split code into chunks {#manual-code-splitting}
 
-Load a feature with `import()`. Use [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups) to choose which modules share a file. [Code splitting](./code-splitting) · [Chunk groups](/in-depth/manual-code-splitting)
+Load a feature with `import()` as shown in [Code Splitting](./code-splitting).
+Set [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups) to choose which modules share a file.
+See [Chunk Groups](/in-depth/manual-code-splitting) for examples.
 
-## Minify the output {#minification}
+## Minify and map the output {#minification}
 
 Set [`output.minify: true`](/reference/OutputOptions.minify) to shrink the JavaScript and [`output.sourcemap: true`](/reference/OutputOptions.sourcemap) to map stack traces back to source. [Production output](./production)

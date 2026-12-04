@@ -1,14 +1,20 @@
 # <span id="typescript-and-jsx">Source Transforms</span> {#source-transforms}
 
-Use [`transform`](/reference/InputOptions.transform) to compile JSX, lower JavaScript syntax, and substitute build-time values. Rolldown strips TypeScript annotations as it bundles. Run `tsc --noEmit` separately to check types.
+Rolldown strips TypeScript annotations as it bundles.
+Run `tsc --noEmit` separately to check types.
 
-## Bundle a component
+## Compile JSX and TypeScript
 
-Install `react` for the JSX runtime. If you also type-check this component with TypeScript, install `@types/react` as a dev dependency. Select the automatic JSX runtime in the project’s `tsconfig.json`.
+Install `react` for the JSX runtime.
+If you also type-check this component with TypeScript, install `@types/react` as a dev dependency.
 
 ```json [tsconfig.json]
 {
-  "compilerOptions": { "jsx": "react-jsx", "module": "esnext", "moduleResolution": "bundler" },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "module": "esnext",
+    "moduleResolution": "bundler"
+  },
   "include": ["src"]
 }
 ```
@@ -21,7 +27,9 @@ export function WordCount({ text }: { text: string }) {
 }
 ```
 
-Use `src/WordCount.tsx` as an entry. Rolldown turns the JSX into calls to the React runtime. When publishing this component, keep the runtime with the consumer’s copy of React. See [Building a Library](./libraries).
+Use `src/WordCount.tsx` as an entry.
+When publishing this component, keep the runtime with the consumer’s copy of React.
+See [Building a Library](./libraries).
 
 ## Set a syntax target
 

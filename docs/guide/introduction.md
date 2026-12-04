@@ -1,8 +1,9 @@
-# Why Rolldown?
+# Introduction
 
-Rolldown is a JavaScript and TypeScript bundler written in Rust. Its Rollup-compatible plugin API lets you customize how modules load and transform. For common tasks such as compiling TypeScript and JSX, resolving npm packages, and minifying output, Rolldown has [built-in options](./features).
-
-In a notes app, everyone needs the list of notes. Only someone editing a note needs the Markdown parser. A dynamic import lets you express that in the app itself.
+Rolldown bundles JavaScript and TypeScript.
+Its Rust implementation runs build work in parallel.
+Use Rollup plugins to customize how modules resolve, load, and transform.
+Vite uses Rolldown for production builds.
 
 ```ts
 export async function editNote(text: string) {

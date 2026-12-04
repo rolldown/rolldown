@@ -1,14 +1,18 @@
 # Injecting Imports
 
-Use `injectPlugin` when a set of modules expects a global supplied by another package. For example, a browser build might need `Buffer` in legacy codecs. Install the `buffer` package and restrict the shim to those files.
+Use `injectPlugin` when a set of modules expects a global supplied by another package.
+For legacy codecs that need `Buffer` in a browser, install `buffer` and limit injection to the codec files.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
 import { injectPlugin } from 'rolldown/plugins';
 
+const files = { include: 'src/codecs/**' };
+const shim = injectPlugin({ Buffer: ['buffer', 'Buffer'] }, files);
+
 export default defineConfig({
   input: 'src/main.ts',
-  plugins: [injectPlugin({ Buffer: ['buffer', 'Buffer'] }, { include: 'src/codecs/**' })],
+  plugins: [shim],
 });
 ```
 
@@ -28,4 +32,12 @@ A matching file that uses an undeclared `Buffer` now imports `{ Buffer }` from `
 
 ## <span id="inject-after-transforms">When does injection run?</span> {#when-does-injection-run}
 
-The plugin runs before built-in JSX and TypeScript lowering. It skips `.cjs` files. Use [`transform.inject`](/reference/InputOptions.transform#inject) to inject across the build after those transforms. If a plugin injects `process`, a later definition of `process.env.NODE_ENV` can no longer match the global `process`. Apply the replacement first or choose a narrower injection.
+The plugin runs before built-in JSX and TypeScript lowering.
+It skips `.cjs` files.
+
+Classic JSX inserts `React.createElement` after `injectPlugin` runs, so the plugin cannot supply `React` for that generated call.
+A TypeScript `declare const` also prevents `injectPlugin` from injecting the declared name.
+For either case, use [`transform.inject`](/reference/InputOptions.transform#inject) to inject across the build after JSX and TypeScript lowering.
+
+If a plugin injects `process`, a later definition of `process.env.NODE_ENV` can no longer match the global `process`.
+Apply the replacement first or choose a narrower injection.

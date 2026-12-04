@@ -1,6 +1,7 @@
 # Writing a Plugin
 
-A plugin is an object with a `name` and hooks. Each hook participates in a particular part of the build. Let's give the notes app a module that exports a build label supplied by its config.
+A plugin is an object with a `name` and hooks.
+This plugin exports a build label from the app’s config.
 
 ## Create a virtual module {#virtual-modules}
 
@@ -15,7 +16,8 @@ export function buildLabel(label) {
       if (source === publicId) return resolvedId;
     },
     load(id) {
-      if (id === resolvedId) return `export default ${JSON.stringify(label)};`;
+      if (id !== resolvedId) return;
+      return `export default ${JSON.stringify(label)};`;
     },
   };
 }
@@ -45,7 +47,7 @@ The bundle prints `preview`.
 
 Give the plugin a descriptive `name` so users can recognize it in build logs. For a published package, the `rolldown-plugin-` prefix and `rolldown-plugin` keyword make it easier to find. Export a factory if the plugin takes options. Use the [virtual module convention](#virtual-modules) for generated modules and [return a source map](./plugin-api/transformations) when moving source code.
 
-## Choose a hook
+## Hooks
 
 | Task                                                    | Hook             |
 | ------------------------------------------------------- | ---------------- |
@@ -63,11 +65,22 @@ Hooks can be methods or objects with a `handler`. The object form accepts option
 
 `rolldown()` runs the `options` hook. Each `generate()` or `write()` call then applies `outputOptions`, calls `buildStart`, and builds the module graph for that output.
 
-For each module, Rolldown resolves its ID, loads its source, and applies the `transform` hooks. By the time `moduleParsed` runs, Rolldown has resolved the module’s direct imports. Their modules may still be loading. Use `buildEnd` for work that needs the complete graph after a successful build.
+For each module, Rolldown resolves its ID, loads its source, and applies the `transform` hooks.
+If `resolveDynamicImport` returns no result, Rolldown tries `resolveId`.
+External modules skip `load`.
+By the time `moduleParsed` runs, Rolldown has resolved the module’s direct imports.
+Their modules may still be loading.
+Use `buildEnd` for work that needs the complete graph after a successful build.
+
+The `transform` hook sees TypeScript and JSX before Rolldown lowers either to JavaScript.
+To parse that source in a plugin, pass its language to `this.parse`, for example `this.parse(code, { lang: 'tsx' })`.
 
 ### Output generation hooks
 
-Use `renderChunk` for edits that belong in the chunk’s source map and content hash. Use `generateBundle` to inspect final filenames or emit a manifest. Both `generate()` and `write()` run those hooks. Only `write()` writes the files and calls `writeBundle`.
+Use `renderChunk` for edits that belong in the chunk’s source map and content hash.
+`generateBundle` sees final filenames.
+Both `generate()` and `write()` run those hooks.
+Only `write()` writes the files and calls `writeBundle`.
 
 ```dot+hooks-graph
 # styles
@@ -85,15 +98,17 @@ generateBundle -> writeBundle: after writing to disk
 
 ## Rollup compatibility
 
-Most Rollup plugins use the same hooks in Rolldown. Account for these differences when a plugin keeps state or depends on timing.
+Most Rollup plugins use the same hooks in Rolldown.
 
 - In watch mode, `options` runs for each configured output when the watcher is created. Use `buildStart` for work that must happen on each rebuild.
 - `closeBundle` on a bundle requires at least one `generate()` or `write()` call.
-- Returned source maps must reference valid entries in `sources` and `names`. See [Source Maps in Plugins](./plugin-api/transformations).
+- Map references outside `sources` or `names` fail the build with `Failed to convert json sourcemap to struct`.
+  The error names the invalid source or name index.
+  See [Source Maps in Plugins](./plugin-api/transformations).
 - Enable [import attributes](/in-depth/import-attributes) to receive attributes in hooks. With the option off, hooks receive an empty attributes object.
 
 Rolldown does not implement Rollup’s `shouldTransformCachedModule`, `resolveImportMeta`, or `renderDynamicImport` hooks. See the [hook compatibility tracker](https://github.com/rolldown/rolldown/issues/819) for the full list.
 
-### In what order do `writeBundle` handlers run? {#sequential-hook-execution}
+### `writeBundle` order {#sequential-hook-execution}
 
 In Rolldown, when several plugins implement `writeBundle`, each handler finishes before the next starts. For example, a second plugin can read a manifest the first one just wrote. Rollup runs these handlers in parallel by default. A plugin that also needs this ordering in Rollup can use the object form of the hook with `sequential: true`.

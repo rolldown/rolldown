@@ -12,18 +12,18 @@ const resolved = await this.resolve('notes-theme', undefined, {
 });
 ```
 
-The theme plugin can then supply the preview module.
-
 ```js [preview-theme.mjs]
 export function previewTheme() {
   const id = '\0virtual:notes/preview-theme';
   return {
     name: 'notes-theme',
     resolveId(source, importer, { custom }) {
-      if (source === 'notes-theme' && custom?.['notes-theme']?.preview) return id;
+      if (source !== 'notes-theme') return;
+      if (custom?.['notes-theme']?.preview) return id;
     },
     load(source) {
-      if (source === id) return "export const background = 'lavender';";
+      if (source !== id) return;
+      return "export const background = 'lavender';";
     },
   };
 }
@@ -33,7 +33,7 @@ With `previewTheme()` installed, `resolved.id` is the virtual ID. Ordinary impor
 
 ## Share module metadata {#custom-module-meta-data}
 
-Return JSON-serializable `meta` from `resolveId`, `load`, or `transform`. For example, a template loader can mark the starter note in its `load` result.
+Return JSON-serializable `meta` from `resolveId`, `load`, or `transform`.
 
 ```js
 return {
@@ -45,7 +45,12 @@ return {
 
 In `generateBundle`, a second plugin can read `this.getModuleInfo(id)?.meta['notes-template']?.kind` for any module ID and find the starter note without parsing its code.
 
-For descriptions displayed in tools, use the module’s `description` or the plugin’s [`meta`](/reference/Interface.PluginMeta).
+Rolldown merges `meta` by top-level key.
+If `load` returns `{ note: { kind: 'starter' }, published: true }` and `transform` returns `{ note: { title: 'Untitled' } }`, the result is `{ note: { title: 'Untitled' }, published: true }`.
+
+## Describe modules for tools
+
+Use the module’s `description` or the plugin’s [`meta`](/reference/Interface.PluginMeta) for text shown in tools.
 
 ## Expose a plugin API
 

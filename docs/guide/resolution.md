@@ -2,6 +2,9 @@
 
 For a shared name inside a package, start with the `imports` field in `package.json`. Use TypeScript paths for an existing TypeScript mapping, or a build alias when only one Rolldown configuration should substitute a module.
 
+For dependencies you intend to leave in the output, use [external modules](/in-depth/external-modules).
+The [resolve reference](/reference/InputOptions.resolve) lists extension, symlink, and package lookup options.
+
 ## Name an import inside a package
 
 Add a private name starting with `#`. Targets beginning with `./` are relative to the `package.json` that declares the mapping.
@@ -20,11 +23,16 @@ import { countWords } from '#notes/words';
 console.log(countWords('A short note'));
 ```
 
-Build this entry with the [word counter from Getting Started](./getting-started). It prints `3`. Node and TypeScript also understand package imports. Use a TypeScript [`moduleResolution`](https://www.typescriptlang.org/tsconfig/moduleResolution.html) mode that reads package imports, such as `'bundler'`, `'node16'`, or `'nodenext'`. If an unbundled import reaches Node, its target must be a file you ship in a format that runtime can load. [Package imports](https://nodejs.org/api/packages.html#subpath-imports)
+Build this entry with the [word counter from Getting Started](./getting-started).
+It prints `3`.
+Use a TypeScript [`moduleResolution`](https://www.typescriptlang.org/tsconfig/moduleResolution.html) mode that reads package imports, such as `'bundler'`, `'node16'`, or `'nodenext'`.
+If an unbundled import reaches Node, its target must be a file you ship in a format that runtime can load.
+See Node’s [package imports documentation](https://nodejs.org/api/packages.html#subpath-imports).
 
 ## <span id="use-a-path-from-tsconfig">Use an existing TypeScript path mapping</span> {#use-an-existing-typescript-path-mapping}
 
-If your project already uses `compilerOptions.paths`, Rolldown can resolve those imports too. TypeScript leaves the original specifier in emitted JavaScript, so any runtime that receives it must understand the mapping.
+TypeScript leaves the original specifier in emitted JavaScript.
+Any runtime that receives it must understand the mapping.
 
 ```json [tsconfig.json]
 {
@@ -47,17 +55,20 @@ Rolldown discovers the applicable `tsconfig.json` for each module by default. In
 
 ## Substitute a module for one build
 
-A browser build can replace an implementation without changing the imports in your app. Resolve an alias to an absolute path so the replacement works from nested directories.
+Resolve an alias to an absolute path so the replacement works from nested directories.
 
 ```ts [rolldown.config.ts]
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'rolldown';
 
+const path = './src/browser-storage.ts';
+const storage = fileURLToPath(new URL(path, import.meta.url));
+
 export default defineConfig({
   input: 'src/main.ts',
   resolve: {
     alias: {
-      'notes-storage': fileURLToPath(new URL('./src/browser-storage.ts', import.meta.url)),
+      'notes-storage': storage,
     },
   },
 });
@@ -71,4 +82,12 @@ If the wrong package entry loads, check its `package.json` `exports` map. Rolldo
 
 For example, [`resolve: { conditionNames: ['module', 'development'] }`](/reference/InputOptions.resolve#conditionnames) enables a development entry and keeps the usual `module` condition for browser and Node builds.
 
-For dependencies you intend to leave in the output, use [external modules](/in-depth/external-modules). The [resolve reference](/reference/InputOptions.resolve) lists extension, symlink, and package lookup options.
+## An import stopped resolving
+
+Check the target [platform](./configuration#choose-a-platform) and the package’s conditions.
+Make sure the importer belongs to the expected [`tsconfig.json`](#use-an-existing-typescript-path-mapping).
+An [`external`](/reference/InputOptions.external) rule can match the raw specifier before the resolver runs.
+
+If a config file lives in a symlinked directory, Node.js normally resolves its dependencies from the directory’s real path.
+Move the config into the project or use `NODE_OPTIONS=--preserve-symlinks` to keep the symlink path.
+With pnpm’s isolated layout, moving the config avoids breaking dependencies that rely on pnpm’s symlinks.

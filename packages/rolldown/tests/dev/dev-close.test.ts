@@ -280,7 +280,7 @@ test.skipIf(isSingleThread)(
   },
 );
 
-test(
+test.skipIf(isSingleThread)(
   'closeBundle runs once when the initial build fails',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {

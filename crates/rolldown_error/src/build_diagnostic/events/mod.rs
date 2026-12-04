@@ -34,6 +34,7 @@ pub mod filename_outside_output_directory;
 pub mod forbid_const_assign;
 pub mod illegal_identifier_as_name;
 pub mod import_is_undefined;
+pub mod ineffective_chunk_optimization;
 pub mod ineffective_dynamic_import;
 pub mod invalid_annotation;
 pub mod invalid_define_config;

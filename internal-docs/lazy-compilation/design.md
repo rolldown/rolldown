@@ -51,7 +51,7 @@ export default {
   - **CSS** - unsupported in rolldown (removed, #4271); lazy compilation _defers_ the hard error from server startup to the first `/lazy` request (HTTP 500, catchable rejection at the consumer's `await import()`)
   - **JSON / text / base64 / dataurl** - currently broken inside lazy chunks: their exports are synthesized at link time, which the lazy render path skips, so they register empty exports until a rebuild + page refresh (see implementation.md Known Limitations)
   - **Binary assets** - work only when a plugin converts them to JS in its `load` hook (e.g. the dev server's Vite-style asset plugin); emitted bytes are delivered via `onAdditionalAssets` (#9815)
-- The compiled unit includes all static deps of the lazy module, and `new URL(...)` references count as static
+- The compiled unit includes all static deps of the lazy module. A `new URL(...)` target is not a module: scanning the lazy module emits its file as an asset
 
 ## Compilation Granularity
 
@@ -172,8 +172,8 @@ The dev server handles these requests:
 4. **Security gate**: the id is only a lookup key into the build cache — an id not already in the module graph is rejected with `Lazy entry module not found in cache` (never resolved from the filesystem, so a malicious request cannot bundle arbitrary files; analogous to Vite's `server.fs.strict`, pinned by test, #9969)
 5. Partial scan from the proxy module - plugin returns the fetched template, whose `import($MODULE_ID)` triggers compilation of the actual module. A repeat visit skips this scan (see [Repeat Visits](#6-repeat-visits)). The chunk carries `registerFactory` calls only; `requestLazy` runs the module once the chunk has evaluated
 6. Assets emitted during the compile are delivered via the `onAdditionalAssets` callback **before** the code is returned, so they are servable when the chunk executes (#9815). A compile that fails after its merge delivers them too
-7. **Return compiled JS directly** (`Content-Type: application/javascript`) - the browser loads it as an ES module; compile failures answer HTTP 500. Vite appends a `__rolldown_runtime__.payloadDelivered(filename)` line to the chunk (`payloadDeliveredAck` in `bundledDev.ts`); when the client runs it, `DevEngine::notify_payload_delivered` records the chunk's modules in that client's ship map
-8. **Notify coordinator** - the coordinator watches the files the compile loaded. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits))
+7. **Notify coordinator** - the coordinator watches the files the compile loaded, and the compile waits until it does: the page runs the route as soon as it gets the code, and an edit made before the watch starts is never seen. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits))
+8. **Return compiled JS directly** (`Content-Type: application/javascript`) - the browser loads it as an ES module; compile failures answer HTTP 500. Vite appends a `__rolldown_runtime__.payloadDelivered(filename)` line to the chunk (`payloadDeliveredAck` in `bundledDev.ts`); when the client runs it, `DevEngine::notify_payload_delivered` records the chunk's modules in that client's ship map
 
 ### 5. After Boot, Only Factories
 
@@ -205,7 +205,7 @@ flowchart TD
   F -- "yes (first visit, a retry, a deleted route file)" --> Scan["partial scan of P only, merge, apply_module_side_effects_overrides"]
   F -- "no (repeat visit)" --> Sel
   Scan --> Sel["walk, render, join"]
-  Sel --> MC["ModuleChanged { rebuild: has_lost_hmr_update() }<br/>watch files; queue a Rebuild only for a lost update"]
+  Sel --> MC["ModuleChanged { rebuild: has_lost_hmr_update() }<br/>watch files and wait for the reply; queue a Rebuild only for a lost update"]
 ```
 
 The rule, in `HmrStage::compile_lazy_entry`. A compile scans in two cases:

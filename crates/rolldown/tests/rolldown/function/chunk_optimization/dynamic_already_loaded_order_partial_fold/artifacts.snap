@@ -1,0 +1,54 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## app.js
+
+```js
+import "./end.js";
+
+```
+
+## d0.js
+
+```js
+import "./end.js";
+// d0.js
+(globalThis.order ??= []).push("d0");
+
+```
+
+## d2.js
+
+```js
+import "./end.js";
+// d2.js
+(globalThis.order ??= []).push("d2");
+
+```
+
+## end.js
+
+```js
+// r.js
+(globalThis.order ??= []).push("r");
+globalThis.loadD0 = () => import("./d0.js");
+globalThis.loadD2 = () => import("./d2.js");
+// m0.js
+(globalThis.order ??= []).push("m0");
+// m2.js
+(globalThis.order ??= []).push("m2");
+// end.js
+(globalThis.order ??= []).push("end");
+
+```
+
+## twin.js
+
+```js
+import "./end.js";
+// extra.js
+(globalThis.order ??= []).push("extra");
+
+```

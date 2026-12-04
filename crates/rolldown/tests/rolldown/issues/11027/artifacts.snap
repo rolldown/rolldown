@@ -32,12 +32,6 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		shared: shared.value
 	};
 }));
-Object.defineProperty(exports, "__toCommonJS", {
-	enumerable: true,
-	get: function() {
-		return __toCommonJS;
-	}
-});
 Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
 	get: function() {

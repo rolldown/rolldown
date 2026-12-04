@@ -38,7 +38,7 @@ fn should_skip_plugin_for_lazy_proxy(
 
 impl PluginDriver {
   /// A module gets a saved result only when every hook it called has the cache on. A call that
-  /// the hook filter blocks does not count, so `filter_matches` runs only for hooks without it.
+  /// the hook filter skips does not count, and it never gets here.
   #[inline]
   fn check_cacheable_call(
     &self,
@@ -46,9 +46,8 @@ impl PluginDriver {
     cacheable_plugins: &IndexBitSet<PluginIdx>,
     plugin_idx: PluginIdx,
     hook_name: &'static str,
-    filter_matches: impl FnOnce() -> bool,
   ) {
-    if recorder.is_cacheable() && !cacheable_plugins.has_bit(plugin_idx) && filter_matches() {
+    if recorder.is_cacheable() && !cacheable_plugins.has_bit(plugin_idx) {
       recorder.mark_not_cacheable(|| {
         format!(
           "hook `{hook_name}` of plugin `{}` does not have `cache: true`",
@@ -131,7 +130,6 @@ impl PluginDriver {
           &self.cacheable_hooks.resolve_id,
           plugin_idx,
           "resolveId",
-          || plugin.call_hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)),
         );
       }
       let ret = async {
@@ -210,14 +208,12 @@ impl PluginDriver {
       if skipped_plugins.has_bit(plugin_idx) {
         continue;
       }
-      // This hook has no filter, so every call counts.
       if let Some(recorder) = cache_recorder {
         self.check_cacheable_call(
           recorder,
           &self.cacheable_hooks.resolve_dynamic_import,
           plugin_idx,
           "resolveDynamicImport",
-          || true,
         );
       }
       let result = plugin
@@ -256,9 +252,7 @@ impl PluginDriver {
         continue;
       }
       if let Some(recorder) = cache_recorder {
-        self.check_cacheable_call(recorder, &self.cacheable_hooks.load, plugin_idx, "load", || {
-          plugin.call_hook_filter_matches(ctx, HookFilterArgs::Load(args))
-        });
+        self.check_cacheable_call(recorder, &self.cacheable_hooks.load, plugin_idx, "load");
       }
       let ret = async {
         trace_action!(action::HookLoadCallStart {
@@ -362,7 +356,6 @@ impl PluginDriver {
           &self.cacheable_hooks.transform,
           plugin_idx,
           "transform",
-          || plugin.call_hook_filter_matches(ctx, HookFilterArgs::Transform(&args)),
         );
       }
 

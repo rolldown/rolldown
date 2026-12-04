@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// main.js
+const value = "main";
+globalThis.log.push("main");
+exports.value = value;
+
+```
+
+## other.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// dep.js
+var dep_exports = /* @__PURE__ */ __exportAll({ dep: () => "dep" });
+var init_dep = __esmMin((() => {}));
+(/* @__PURE__ */ __commonJSMin((() => {
+	globalThis.log.push((init_dep(), __requireESM(dep_exports)).dep);
+})))();
+globalThis.log.push("other");
+
+```

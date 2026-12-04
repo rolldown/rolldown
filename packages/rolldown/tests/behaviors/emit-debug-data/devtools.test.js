@@ -250,7 +250,14 @@ test(`emit data for devtool`, async () => {
           name: 'test',
           meta: { packageName: 'example-plugin', version: '1.0.0' },
           buildEnd() {
-            expect(this.getModuleInfo(polyfillId)?.description).toMatch(/modulepreload/i);
+            const info = this.getModuleInfo(polyfillId);
+            const original = info.description;
+            expect(original).toMatch(/modulepreload/i);
+            info.description = 'Local description';
+            expect(info.description).toBe('Local description');
+            info.description = undefined;
+            expect(info.description).toBeUndefined();
+            expect(this.getModuleInfo(polyfillId).description).toBe(original);
           },
           renderChunk(code) {
             return code + '\n// test';

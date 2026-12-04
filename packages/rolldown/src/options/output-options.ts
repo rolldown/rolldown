@@ -1039,7 +1039,7 @@ export type AdvancedChunksGroup = CodeSplittingGroup;
 /**
  * Options for [`output.codeSplitting.inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
  *
- * See the [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
+ * See the [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)
  * for how inlining works, its tradeoffs, and compatibility with plugins.
  *
  * @category Code Splitting
@@ -1129,7 +1129,7 @@ export type CodeSplittingOptions = {
    * Incompatible with {@linkcode OutputOptions.preserveModules | output.preserveModules}.
    *
    * Plugins must support modules appearing in multiple output chunks. See the
-   * [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
+   * [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)
    * for behavior, tradeoffs and plugin compatibility.
    *
    * @example

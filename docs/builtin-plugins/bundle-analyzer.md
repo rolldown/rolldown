@@ -22,6 +22,8 @@ Run `npx rolldown -c` and open `dist/notes-analysis.md`.
 Check the largest chunks for modules used by only one feature.
 A dependency used only by the editor is a candidate for a [dynamic import](/guide/code-splitting).
 
+See the runnable multi-entry demo in [`examples/bundle-analyzer-demo`](https://github.com/rolldown/rolldown/tree/main/examples/bundle-analyzer-demo).
+
 ## Read chunk sizes from JSON
 
 With `bundleAnalyzerPlugin()` the default file is `analyze-data.json`.

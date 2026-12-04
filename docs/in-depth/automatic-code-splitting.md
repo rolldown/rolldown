@@ -96,6 +96,8 @@ node dist/edit.js
 
 The editor now prints `Settings loaded` first. Rolldown wraps module initialization so it can run in source order across chunks. Those wrappers can increase output size.
 
+For the same execution order problem in esbuild and Rollup, see [evanw/esbuild#399](https://github.com/evanw/esbuild/issues/399) and [rollup/rollup#4539](https://github.com/rollup/rollup/issues/4539).
+
 ## Initialization across a dynamic import
 
 An entry that awaits a dynamic import can hit the same order problem even if there is only one configured entry.

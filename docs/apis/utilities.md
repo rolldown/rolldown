@@ -2,6 +2,8 @@
 
 Use `rolldown/utils` to parse, transform, or minify one source string without resolving its imports.
 
+The experimental [`minify`](/reference/Function.minify) and `minifySync` utilities take JavaScript source and return compact code.
+
 ## Transform TypeScript in memory
 
 ```js
@@ -29,4 +31,4 @@ for (const statement of program.body) {
 }
 ```
 
-This prints `./words` without resolving the import or reading another file. Use [`Visitor`](/reference/Class.Visitor) to visit nodes nested inside the program. The experimental [`minify`](/reference/Function.minify) and `minifySync` utilities take JavaScript source and return compact code.
+This prints `./words` without resolving the import or reading another file. Use [`Visitor`](/reference/Class.Visitor) to visit nodes nested inside the program.

@@ -21,7 +21,11 @@ export default defineConfig({
 
 ## Match overlapping groups
 
-If a module matches more than one group, the higher [`priority`](/reference/TypeAlias.CodeSplittingGroup#priority) wins. Ties go to the earlier group. Unclaimed modules follow automatic splitting. Here's a group for dependencies used by at least two entries.
+If a module matches more than one group, the higher [`priority`](/reference/TypeAlias.CodeSplittingGroup#priority) wins. Ties go to the earlier group. For example, if both a `markdown` group and a general `vendor` group match `marked`, give `markdown` the higher priority to keep the parser in its own file. Unclaimed modules follow automatic splitting.
+
+## Set sharing and size thresholds
+
+This group selects dependencies used by at least two entries and sets a minimum size of 20,000 bytes.
 
 ```ts
 const shared = {

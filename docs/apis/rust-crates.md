@@ -1,4 +1,4 @@
-# Rust Crate
+# <span id="rust-crate">Rust Crate Support</span> {#rust-crate-support}
 
 The [`rolldown` crate](https://crates.io/crates/rolldown) exposes the bundler to Rust programs. Its API can change in any release, including patch releases. Pin a version if your application depends on it and review the API when upgrading.
 

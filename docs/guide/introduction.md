@@ -1,6 +1,6 @@
 # Why Rolldown?
 
-Rolldown bundles JavaScript and TypeScript for browsers and Node.js. Give it an entry file and it follows the imports, removes unused code, and writes the files your app or library needs.
+Rolldown is a JavaScript and TypeScript bundler written in Rust. Its Rollup-compatible plugin API lets you customize how modules load and transform. For common tasks such as compiling TypeScript and JSX, resolving npm packages, and minifying output, Rolldown has [built-in options](./features).
 
 In a notes app, everyone needs the list of notes. Only someone editing a note needs the Markdown parser. A dynamic import lets you express that in the app itself.
 

@@ -2,9 +2,9 @@
 
 Import JSON as data, embed text in JavaScript, or emit a file alongside the bundle. Use [`moduleTypes`](/reference/InputOptions.moduleTypes) to choose how to handle an extension.
 
-## Import a file as text
+## <span id="import-a-file-as-text">Embed text and emit an image</span> {#embed-text-and-emit-an-image}
 
-Suppose the editor ships a starter note. Map the `.md` extension to the `text` module type.
+Map `.md` to `text` to embed the starter note. Map `.png` to `asset` to ship its cover image as a separate file.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';

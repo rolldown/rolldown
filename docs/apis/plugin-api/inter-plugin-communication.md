@@ -45,8 +45,8 @@ return {
 
 In `generateBundle`, a second plugin can read `this.getModuleInfo(id)?.meta['notes-template']?.kind` for any module ID and find the starter note without parsing its code.
 
+For descriptions displayed in tools, use the module’s `description` or the plugin’s [`meta`](/reference/Interface.PluginMeta).
+
 ## Expose a plugin API
 
 For direct calls between plugins, expose methods on the plugin object’s `api` property. Look up the provider by `name` in the normalized options. Call `this.error()` if a required method is missing.
-
-For descriptions displayed in tools, use the module’s `description` or the plugin’s [`meta`](/reference/Interface.PluginMeta).

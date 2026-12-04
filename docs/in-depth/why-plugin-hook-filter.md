@@ -1,10 +1,14 @@
 # Reducing Plugin Calls
 
-Open `timing.md` in a [build report](./build-report) and look for hooks with many no-op calls. A Markdown plugin may inspect thousands of JavaScript files just to reject them. A filter lets Rolldown skip those calls.
+A Markdown plugin may inspect thousands of JavaScript files just to reject them. A hook filter lets Rolldown skip those calls.
 
 ## Find a candidate
 
-Check which files the plugin handles, then wrap it in `withFilter`. For example, install `@rollup/plugin-yaml` and limit its transform to both YAML extensions.
+Open `timing.md` in a [build report](./build-report). Look for a hook with many no-op calls and check which files the plugin actually handles.
+
+## Filter a third-party hook
+
+Wrap the plugin in [`withFilter`](/reference/Function.withFilter). For example, install `@rollup/plugin-yaml` and limit its transform to both YAML extensions.
 
 ```js
 import yaml from '@rollup/plugin-yaml';

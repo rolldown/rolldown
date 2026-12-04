@@ -8,7 +8,7 @@ npx rolldown src/main.ts --dir dist --devtools.mode report
 
 Open `node_modules/.rolldown/report/dist/entry.md`. To enable reports in your config, set [`devtools: { mode: 'report' }`](/reference/InputOptions.devtools). The report directory mirrors the output path relative to `cwd`, replacing `..` with `__`. In a build script, [close the bundle](/apis/bundler-api) to write the report.
 
-## Find the source of a change {#files}
+## Choose a report file {#files}
 
 | Question                                        | File                         |
 | ----------------------------------------------- | ---------------------------- |
@@ -20,9 +20,15 @@ Open `node_modules/.rolldown/report/dist/entry.md`. To enable reports in your co
 
 If `timing.md` shows a Markdown plugin doing no work on most calls, [filter its hooks](/apis/plugin-api/hook-filters), rebuild, and compare the call counts.
 
+For a size check in CI, read the metrics directly. From the report directory, `jq -e '.metrics["output.total_bytes"] < 2000000' metrics.json` exits unsuccessfully when the total reaches two million bytes. The complete graphs are in `module-graph.json` and `chunk-graph.json`.
+
 ## Read retained size
 
 The editor imports a parser and a formatter. The list also needs the formatter. Making the editor lazy can move the parser out of the initial load, but the formatter stays. **Retained size** estimates the rendered module bytes that can leave the initial load across all user-defined entries when all eager paths to that module are cut. Compare `delta.md` after making the change.
+
+## What the report measures
+
+Sizes are uncompressed and exclude files added in `generateBundle` or `writeBundle`. Watch mode produces no report. For multiple outputs, the report describes the last output in the first output’s report directory. To measure the running app, see [Measuring Startup](./perf-kit).
 
 ## Compare against a baseline
 
@@ -33,6 +39,4 @@ cd node_modules/.rolldown/report/dist
 cp .state.json baseline.json
 ```
 
-Subsequent reports show both comparisons. Delete `baseline.json` to unpin it. For automation, read the `metrics` object in `metrics.json`, for example `jq -e '.metrics["output.total_bytes"] < 2000000' metrics.json`. The complete graphs are in `module-graph.json` and `chunk-graph.json`.
-
-Sizes are uncompressed and exclude files added in `generateBundle` or `writeBundle`. Watch mode produces no report. For multiple outputs, the report describes the last output in the first output’s report directory. A clean install removes stored reports and baselines. [Measure startup](./perf-kit)
+Subsequent reports show both comparisons. Delete `baseline.json` to unpin it. A clean install also removes reports and baselines stored under `node_modules`.

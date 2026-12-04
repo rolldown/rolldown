@@ -44,4 +44,6 @@ const [settings, translations] = await Promise.all([
 ]);
 ```
 
+## Support a CommonJS caller
+
 Use ES module output for a graph containing top-level `await`. A synchronous `require()` of a bundled module with top-level `await`, even through a dependency, is a build error. For a library that must also support CommonJS, move asynchronous initialization into an exported async function and let the caller await it.

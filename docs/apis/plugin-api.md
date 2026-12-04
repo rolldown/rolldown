@@ -94,6 +94,6 @@ Most Rollup plugins use the same hooks in Rolldown. Account for these difference
 
 Rolldown does not implement Rollup’s `shouldTransformCachedModule`, `resolveImportMeta`, or `renderDynamicImport` hooks. See the [hook compatibility tracker](https://github.com/rolldown/rolldown/issues/819) for the full list.
 
-### Which hooks run in sequence? {#sequential-hook-execution}
+### In what order do `writeBundle` handlers run? {#sequential-hook-execution}
 
 In Rolldown, when several plugins implement `writeBundle`, each handler finishes before the next starts. For example, a second plugin can read a manifest the first one just wrote. Rollup runs these handlers in parallel by default. A plugin that also needs this ordering in Rollup can use the object form of the hook with `sequential: true`.

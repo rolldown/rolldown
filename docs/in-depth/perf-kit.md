@@ -26,7 +26,7 @@ From the application directory, scan the built app and the routes you want to co
 npx @rolldown/perf-kit scan --app . --pages /notes,/settings
 ```
 
-The first scan pins a baseline in `.perf-kit/`. Change one import, rebuild, and run `npx @rolldown/perf-kit scan --no-early-stop`. If the change improves the measurement beyond noise and the app behaves correctly, run `scan --pin` with the same CLI. Finish with `scan --parity` and `verdict`. Use the same machine and throttle for both builds.
+The first scan pins a baseline in `.perf-kit/`. Change one import, rebuild, and run `npx @rolldown/perf-kit scan --no-early-stop`. If the change improves the measurement beyond noise and the app behaves correctly, run `scan --pin` with the same CLI. Finish with `scan --parity` and `verdict`. Use the same machine and throttle for both builds. The rendered-output comparison covers the measured routes. Use application tests for interactions and authenticated states.
 
 ## Find code that can load later
 
@@ -55,4 +55,4 @@ npx vite build --config perf-kit.vite.config.ts
 npx perf-kit worker-scan --app . --request /
 ```
 
-Use `npx @rolldown/perf-kit help` for the full command list, including recording and replaying a deployed page. The rendered-output comparison covers the measured routes. Use application tests for interactions and authenticated states.
+Use `npx @rolldown/perf-kit help` for the full command list, including recording and replaying a deployed page.

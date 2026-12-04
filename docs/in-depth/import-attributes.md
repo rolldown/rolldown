@@ -2,6 +2,8 @@
 
 Import attributes describe how to load a particular import. With [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes) enabled, you can read the same file as parsed data in one module and display its original text in another.
 
+This option applies to standalone Rolldown builds. Vite and Rolldown’s development mode do not support it.
+
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
 
@@ -24,7 +26,7 @@ With `{"title":"Draft"}` in `settings.json`, the bundle prints `Draft` and the t
 
 For bundled imports, `type: 'json'` parses JSON, `'text'` exports a string, and `'bytes'` exports a `Uint8Array`. These types take precedence over [`moduleTypes`](./module-types). Static imports and re-exports can carry attributes. In a dynamic import, write the options inline, for example `import('./settings.json', { with: { type: 'text' } })`, so Rolldown can read them at build time. The older `assert` spelling is deprecated.
 
-An external ES import keeps its attributes for the runtime, even when [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes) is off. A dynamic external import can also pass an options variable through. See [Output Formats](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
+An external ES import keeps its attributes for the runtime, even when [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes) is off. A dynamic external import can also pass an options variable through. See [import attributes in non-ESM output](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
 
 ## Writing a plugin that reads attributes
 
@@ -113,10 +115,8 @@ if (resolved && !resolved.external) {
 }
 ```
 
-### Using a Rollup plugin
+### <span id="using-a-rollup-plugin">Port a plugin from Rollup</span> {#port-a-plugin-from-rollup}
 
 Rolldown and Rollup 5 use the same composite ID format. Rolldown interprets the three built-in types above and leaves other attributes to plugins.
 
 Use `parseModuleId` to inspect the IDs in `moduleParsed` or a chunk’s `moduleIds`. Pass the full ID to `getModuleInfo`. The [`external`](/reference/InputOptions.external), [`output.globals`](/reference/OutputOptions.globals), and [`output.paths`](/reference/OutputOptions.paths) callbacks receive no separate attributes argument. A chunk passed to `emitFile` likewise has no attributes field.
-
-Hook filters can match the full ID. Check individual attribute values in the handler. This option currently works in Rolldown builds. Vite and Rolldown’s development mode do not support it.

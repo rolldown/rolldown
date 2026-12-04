@@ -15,7 +15,7 @@ export default defineConfig({
 
 The plugin marks the selected dependencies external and emits imports for them. Configure those dependencies only in the plugin. A top-level [`external`](/reference/InputOptions.external) match runs first and leaves its `require()` untouched. `skipDuplicateCheck` silences the duplicate warning without changing that behavior.
 
-## Check the dependency’s exports
+## <span id="check-the-dependency-s-exports">How conversion changes loading and exports</span> {#how-conversion-changes-loading-and-exports}
 
 An ES import loads before the importing module’s body runs. It can also select a package’s `import` condition, which may expose a different entry from `require`. Check dependencies that run initialization code or export a callable value.
 

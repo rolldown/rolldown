@@ -1,4 +1,4 @@
-# Output Formats
+# <span id="output-formats">Non-ESM Output Formats</span> {#non-esm-output-formats}
 
 Use ES modules when the consumer can load `import` and `export`. Choose CommonJS for a Node `require()` entry, IIFE for a classic browser script, or UMD for a library that also needs CommonJS or AMD consumers.
 

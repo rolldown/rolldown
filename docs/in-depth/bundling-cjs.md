@@ -18,8 +18,6 @@ The bundle prints `meeting-notes`. A bundled `require()` runs a module on the fi
 
 An external `require()` still needs a runtime that can load the dependency. For Node ESM output, set [`platform: 'node'`](/reference/InputOptions.platform) so Rolldown can use Node’s `createRequire`. If you want ES imports in the output, give the [ESM external require plugin](/builtin-plugins/esm-external-require) the packages to convert. An ES import can select a different package entry and run it earlier than the original `require()`.
 
-In Node ESM output, `__filename` and `__dirname` inside bundled CommonJS code refer to the emitted chunk. Ship any neighboring data file at the corresponding output location. These bindings use `import.meta.filename` and `import.meta.dirname` and require a Node runtime that provides them.
-
 ### Supply a require function
 
 For a browser build with a known set of `require()` calls, [`transform.inject`](/reference/InputOptions.transform#inject) can supply a shim. For example, suppose legacy code calls `require('node:crypto').randomUUID()` in a browser that provides `crypto.randomUUID()`.
@@ -45,6 +43,10 @@ export default function requireBuiltin(id) {
 ```
 
 The shim handles only the API this dependency uses. Any other call redirected to it throws with the requested ID.
+
+## CommonJS path variables in ES module output {#commonjs-path-variables-in-esm-output}
+
+In Node ESM output, `__filename` and `__dirname` inside bundled CommonJS code refer to the emitted chunk. Ship any neighboring data file at the corresponding output location. These bindings use `import.meta.filename` and `import.meta.dirname` and require a Node runtime that provides them.
 
 ## Default imports from compiled CommonJS {#ambiguous-default-import-from-cjs-modules}
 
@@ -88,6 +90,6 @@ console.log(value);
 
 If the ambiguous import is inside a dependency, report the two observed values to its author. A local dependency patch can apply the adapter until a fix ships.
 
-### Legacy CommonJS syntax
+## Legacy CommonJS syntax
 
 If a legacy `.js` file relies on syntax allowed only in sloppy mode, use the `.cjs` extension to identify it as CommonJS.

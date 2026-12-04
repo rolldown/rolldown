@@ -38,7 +38,7 @@ export default defineConfig({
 
 Rolldown’s generated helpers can use ES2015 syntax even with the `'es5'` generated-code preset. If you need ES5 output, a separate tool must lower the final JavaScript. [Generated code options](/reference/OutputOptions.generatedCode)
 
-## Replace a build-time constant
+## <span id="replace-a-build-time-constant">Replace constants and remove debug statements</span> {#replace-constants-and-remove-debug-statements}
 
 Set a global identifier or a property access to a JavaScript expression with [`transform.define`](/reference/InputOptions.transform#define). Use `JSON.stringify` for a string literal.
 
@@ -63,4 +63,4 @@ console.log(__NOTES_VERSION__);
 
 The bundle prints `1.2.0`. [`transform.dropLabels`](/reference/InputOptions.transform#droplabels) removes the labeled statement, including its arguments. Put only development work inside a label you plan to drop.
 
-Use [the replace plugin](/builtin-plugins/replace) to replace text inside a string. To supply an import for a global identifier, use [`transform.inject`](/reference/InputOptions.transform#inject).
+Use [the replace plugin](/builtin-plugins/replace) to replace text inside a string.

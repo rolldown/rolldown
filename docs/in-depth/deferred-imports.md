@@ -41,4 +41,6 @@ You’ll see `Search loaded` before `Preparing search`. A regular [`await import
 
 In ES module output, a deferred import of an external dependency keeps its deferred-import syntax. The consuming runtime must support that syntax. For a bundled dependency, Rolldown can implement deferred evaluation itself.
 
+## When does Rolldown fall back to eager imports?
+
 The option is off by default. If the build cannot preserve deferral, Rolldown warns and lowers deferred imports to ordinary imports for the build. One such combination is [inlining shared chunks](./inline-common-chunks). Check the warning before relying on a module to initialize late. [Supported build configurations](/reference/InputOptions.experimental#importdefer)

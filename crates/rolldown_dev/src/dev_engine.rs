@@ -732,14 +732,16 @@ mod tests {
       let watched = engine.get_watched_files().await.unwrap();
       assert!(!watched.contains(&lazy) && !watched.contains(&dep), "not loaded before the compile");
 
-      engine
-        .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
-        .await
-        .unwrap();
-      // The compile has sent `ModuleChanged`. The coordinator runs on a runtime worker, so it
-      // can read the message before or after this build replaces the list; the message carries
-      // the compile's list, so the files must end up watched in both orders.
-      engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+      // `join` polls the compile first, so the compile takes the bundler lock first and the build
+      // takes it when the compile releases it. The coordinator runs on a runtime worker, so it can
+      // handle the compile's `ModuleChanged` before or after the build replaces the watch list;
+      // the files must end up watched in both orders.
+      let compile = engine.compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".into());
+      let build = async {
+        engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+      };
+      let (compiled, ()) = futures::future::join(compile, build).await;
+      compiled.unwrap();
       engine.ensure_latest_bundle_output().await.unwrap();
 
       let watched = engine.get_watched_files().await.unwrap();

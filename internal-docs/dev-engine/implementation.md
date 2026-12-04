@@ -808,8 +808,18 @@ Per changed file:
    again — the same contract as `watchChange`.
    The builtin `import.meta.glob` plugin uses this chain. See
    [import-meta-glob](../import-meta-glob/implementation.md).
-3. **Delete handling** — a deleted module cannot be re-fetched; the
-   update starts from its importers instead.
+3. **Delete handling** — a module counts as deleted when its id is a
+   path that a delete of the batch removed, or such a path plus a query
+   or fragment: the file's own module, its `?query` variants
+   (`dep.js?split`, rolldown#11970) and the lazy proxies of both. A
+   deleted module is not fetched again, and it leaves `pending_rescans`;
+   the update starts from its importers instead, and an importer that
+   counts as deleted too passes this on to its own importers. A missing
+   file still reports its error when an importer still imports it,
+   because the importer's resolution fails. A deleted lazy proxy goes
+   into `ScanStageCache::deleted_lazy_proxies`, so the next compile of
+   its route scans and reports the missing file (see
+   [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).
 
 Then, across all files of the batch:
 

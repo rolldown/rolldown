@@ -41,6 +41,10 @@ pub struct ScanStageCache {
   /// until the files are fixed. HMR updates leave them queued: they do not run `buildEnd`. Only
   /// files the graph still needs are queued; see [`Self::still_needed`].
   pub pending_build_rescans: Vec<ResolvedId>,
+  /// Lazy proxies of a deleted route file. The HMR stage does not fetch them again, because a
+  /// fetched proxy imports the deleted file. So the next compile of such a proxy scans and
+  /// reports the missing file, instead of serving the deleted route from the graph.
+  pub deleted_lazy_proxies: FxHashSet<ArcStr>,
   pub user_defined_entry: FxHashSet<ModuleId>,
   /// Common directory of the entries of the last full scan, configured and emitted. A partial scan
   /// does not see every entry, so the path externals it adds render relative to this directory.

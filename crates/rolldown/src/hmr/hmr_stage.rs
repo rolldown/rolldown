@@ -178,6 +178,24 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // watched non-module file the module reads at runtime), so identical output does not make
     // the update empty. Vite ships hook-returned modules unconditionally.
     let mut hook_selected_modules = FxHashSet::default();
+    // A module counts as deleted when its id is a deleted path, or a deleted path plus a query or
+    // fragment: the file's own module, its `?query` variants (`dep.js?split`) and the lazy
+    // proxies of both. It counts for every file of the batch, so a folder delete is handled as
+    // one. A path can itself hold `?` or `#` (`/my#app/dep.js`), so every cut point is tried.
+    let deleted_paths = changed_file_paths
+      .iter()
+      .filter(|(_, event)| **event == WatcherChangeKind::Delete)
+      .map(|(path, _)| path.to_slash())
+      .collect::<FxHashSet<_>>();
+    let is_deleted = |module_idx: ModuleIdx| {
+      !deleted_paths.is_empty()
+        && self.module_table().modules[module_idx].as_normal().is_some_and(|module| {
+          let id = module.id.as_arc_str().to_slash();
+          deleted_paths.contains(id.as_ref())
+            || id.match_indices(['?', '#']).any(|(cut, _)| deleted_paths.contains(&id[..cut]))
+        })
+    };
+    let mut deleted_modules = FxHashSet::default();
     for (changed_file_path, event) in changed_file_paths {
       let changed_path = Path::new(changed_file_path);
       let changed_file_path = ArcStr::from(changed_file_path.to_slash());
@@ -247,11 +265,24 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         }
       }
 
+      // A deleted module is not fetched again: a variant reads the deleted file, and a fetched
+      // proxy imports it. The update starts from its importers instead. An importer that is
+      // deleted too (a variant is often imported by the deleted module itself) passes this on to
+      // its own importers.
       for module_idx in affected_modules {
-        if *event == WatcherChangeKind::Delete && Some(module_idx) == own_module_idx {
-          // A deleted module cannot be re-fetched — start the update from its importers.
-          if let Some(importers) = self.cache.importers.get(module_idx) {
-            changed_modules.extend(importers.iter().map(|imp| imp.importer_idx));
+        if is_deleted(module_idx) {
+          let mut stack = vec![module_idx];
+          while let Some(deleted_idx) = stack.pop() {
+            if !deleted_modules.insert(deleted_idx) {
+              continue;
+            }
+            for importer in self.cache.importers.get(deleted_idx).into_iter().flatten() {
+              if is_deleted(importer.importer_idx) {
+                stack.push(importer.importer_idx);
+              } else {
+                changed_modules.insert(importer.importer_idx);
+              }
+            }
           }
         } else {
           changed_modules.insert(module_idx);
@@ -261,6 +292,21 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         }
       }
     }
+
+    // An earlier failed scan may have queued a deleted module. It is not fetched again either.
+    let deleted_module_ids = deleted_modules
+      .iter()
+      .filter_map(|&idx| {
+        self.module_table().modules[idx].as_normal().map(|module| module.id.clone())
+      })
+      .collect::<Vec<_>>();
+    self.cache.pending_rescans.retain(|queued| !deleted_module_ids.contains(&queued.id));
+    self.cache.deleted_lazy_proxies.extend(
+      deleted_module_ids
+        .iter()
+        .filter(|id| is_lazy_proxy(id.as_arc_str()))
+        .map(|id| id.as_arc_str().clone()),
+    );
 
     tracing::trace!(
       changed_modules = %changed_modules
@@ -795,7 +841,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // template has an `import()`, and a failed scan never reaches `merge`, so a resolved
     // `import()` on the proxy means the graph already holds the route (from an earlier compile
     // or a build after the proxy was marked fetched). A route whose own proxy
-    // waits for a rescan scans again, so a deleted route file reports its error.
+    // waits for a rescan, or whose file a delete removed, scans again, so a deleted route file
+    // reports its error.
     // See internal-docs/lazy-compilation/design.md ("Repeat Visits").
     let route_merged =
       self.module_table().modules[entry_module_idx].as_normal().is_some_and(|proxy| {
@@ -804,8 +851,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           .iter()
           .any(|rec| rec.kind == ImportKind::DynamicImport && rec.resolved_module.is_some())
       });
-    let needs_scan =
-      !route_merged || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
+    let needs_scan = !route_merged
+      || self.cache.deleted_lazy_proxies.contains(module_id)
+      || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
 
     let phase_start = Instant::now();
     if needs_scan {
@@ -830,8 +878,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let fetch_result = module_loader.fetch_modules(fetch_mode).await;
       finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
-      let module_loader_output = fetch_result?;
       drop(module_loader);
+      if fetch_result.is_err() && self.cache.deleted_lazy_proxies.contains(module_id) {
+        // The mark already makes the next compile scan. Queued, the proxy would also be fetched
+        // by every HMR update and fail it, though only the deleted file may still import it.
+        self.cache.pending_rescans.retain(|queued| queued.id.as_str() != module_id);
+      }
+      let module_loader_output = fetch_result?;
 
       *merged = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);
@@ -839,6 +892,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         .cache
         .merge(module_loader_output.into(), &plugin_driver)
         .map_err(|e| vec![anyhow::anyhow!(e).into()])?;
+      self.cache.deleted_lazy_proxies.remove(module_id);
     }
     let scan_time = phase_start.elapsed();
 

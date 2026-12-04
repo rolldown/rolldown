@@ -23,6 +23,9 @@ mod imp {
   const THREAD_DEADLINE: Duration = Duration::from_millis(100);
   /// A round that misses a thread runs again after 1, 2, 4 and 8 s.
   const RETRIES: u32 = 4;
+  /// If the AST heap freed less since the previous check, a build does not purge after it drops its
+  /// module ASTs: the rest of the build and the next build would fault the purged pages in again.
+  const AST_PURGE_MIN_FREED: usize = 1 << 30;
 
   unsafe extern "C" {
     fn mi_theap_get_default() -> *mut c_void;
@@ -119,6 +122,16 @@ mod imp {
     let _ =
       RECLAIMER.set(Reclaimer { lock: Mutex::new(()), notified: Condvar::new(), delay, tokio });
     rolldown::set_memory_released_hook(notify);
+    rolldown::set_asts_dropped_hook(purge_after_asts_dropped);
+  }
+
+  /// After a build drops its module ASTs, it often waits on JS plugins, and no thread runs the
+  /// mimalloc collect that returns freed pages to the OS. So the freed AST pages would stay resident
+  /// until the build ends. After a large build, the purge takes a few hundred ms.
+  fn purge_after_asts_dropped() {
+    if crate::ast_heap::take_freed_bytes() >= AST_PURGE_MIN_FREED {
+      let _ = std::thread::Builder::new().name("rolldown-purge".to_string()).spawn(purge_arenas);
+    }
   }
 
   #[cfg(any(windows, target_os = "linux"))]
@@ -212,6 +225,8 @@ mod imp {
       release_thread_pages,
       Instant::now() + THREAD_DEADLINE,
     );
+    // This purge returns the AST memory freed so far, so the next build does not count it.
+    let _ = crate::ast_heap::take_freed_bytes();
     purge_arenas();
     // mimalloc skips a purge while another thread purges. Each JS thread purges its own pages, so it
     // is called only after this purge ends.

@@ -32,7 +32,7 @@ pub use crate::{
 };
 
 pub use crate::utils::build_activity::{
-  has_active_build, notify_memory_released, set_memory_released_hook,
+  has_active_build, notify_memory_released, set_asts_dropped_hook, set_memory_released_hook,
 };
 pub use crate::utils::defer_drop::{
   spawn_drop as spawn_deferred_drop, spawn_job as spawn_deferred_job,

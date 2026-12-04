@@ -345,6 +345,8 @@ impl<'a> GenerateStage<'a> {
       &order_state,
       &final_esm_init_metadata,
     )?;
+    // `finalize_modules` took `ast_table`, so the build's module ASTs are dropped by now.
+    crate::utils::build_activity::notify_asts_dropped();
     if node_require_ref.is_some() {
       for chunk in chunk_graph.chunk_table.iter_mut() {
         if let Some((module, _)) = chunk.node_require_import() {

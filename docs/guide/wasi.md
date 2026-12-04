@@ -27,7 +27,9 @@ The binding reads these once, when it loads. Later changes have no effect.
 - `ROLLDOWN_RUNTIME` (threaded build only): `current`, `current-thread`,
   `single` or `single-thread` selects `CurrentThread`; `multi` or
   `multi-thread` selects `MultiThread`. Other values keep the default.
-- `ROLLDOWN_WORKER_THREADS`: the number of scheduler workers.
+- `ROLLDOWN_WORKER_THREADS`: the number of scheduler workers. On threaded WASI
+  `4` built big projects faster than the default `2` on macOS, for more CPU and
+  memory.
 - `TOKIO_WORKER_THREADS` (native only): used when `ROLLDOWN_WORKER_THREADS` is
   unset, `0` or not a positive integer.
 - `ROLLDOWN_MAX_BLOCKING_THREADS` (native only): how many threads read source

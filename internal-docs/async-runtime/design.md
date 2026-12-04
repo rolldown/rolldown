@@ -32,8 +32,13 @@ The machinery: [implementation.md](./implementation.md).
 
    On `wasm32-wasip1-threads` the default is 2 workers (clamped to [2, 4]).
    Every thread allocates through wasi-libc dlmalloc, whose global lock spins
-   on `sched_yield`, so 3, 4 or 8 workers burn more CPU on that lock and build
-   slower than 2. MultiThread there also needs the `parking_lot_core` patch
+   on `sched_yield`. Measured on Node on macOS (M4 Pro and M5 Ultra; no
+   Linux or Windows data): 4 workers build 5% to 22% faster than 2, for 17%
+   to 26% more CPU and 22 to 27 MB more RSS. On the M4, main's tokio build
+   with 8 workers used 2.3 times the CPU of 4 and was about as fast as 2, so 4
+   is the ceiling. The default stays at 2 because small builds pay for each
+   Node Worker: going from 2 to 4 workers made a tiny build 5 ms slower and
+   26 MB larger. MultiThread there also needs the `parking_lot_core` patch
    and napi's heap-sync allocator lock
    ([napi-rs `wasi-heap-sync-design.md`](https://github.com/napi-rs/napi-rs/blob/main/cli/docs/wasi-heap-sync-design.md)).
 

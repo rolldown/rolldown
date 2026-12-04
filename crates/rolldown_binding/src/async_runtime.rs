@@ -221,8 +221,10 @@ fn resolve_runtime_config_for(
   // CurrentThread (no threads), so an inherited `ROLLDOWN_RUNTIME` cannot reach `configure`.
   //
   // wasm32-wasip1-threads clamps `ROLLDOWN_WORKER_THREADS` to [2, 4], default 2: every thread
-  // allocates through wasi-libc dlmalloc, whose global lock spins with `sched_yield`, so wider
-  // pools build slower. MultiThread is safe there only with napi's heap-sync workaround:
+  // allocates through wasi-libc dlmalloc, whose global lock spins with `sched_yield`. On macOS,
+  // 4 workers built faster than 2; 8 used 2.3x the CPU of 4 and were slower than 4. The default
+  // 2 keeps CPU and memory low.
+  // MultiThread is safe there only with napi's heap-sync workaround:
   // https://github.com/napi-rs/napi-rs/blob/main/cli/docs/wasi-heap-sync-design.md
   let default_flavor =
     if native || threads { RuntimeFlavor::MultiThread } else { RuntimeFlavor::CurrentThread };

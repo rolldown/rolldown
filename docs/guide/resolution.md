@@ -87,7 +87,3 @@ For example, [`resolve: { conditionNames: ['module', 'development'] }`](/referen
 Check the target [platform](./configuration#choose-a-platform) and the package’s conditions.
 Make sure the importer belongs to the expected [`tsconfig.json`](#use-an-existing-typescript-path-mapping).
 An [`external`](/reference/InputOptions.external) rule can match the raw specifier before the resolver runs.
-
-If a config file lives in a symlinked directory, Node.js normally resolves its dependencies from the directory’s real path.
-Move the config into the project or use `NODE_OPTIONS=--preserve-symlinks` to keep the symlink path.
-With pnpm’s isolated layout, moving the config avoids breaking dependencies that rely on pnpm’s symlinks.

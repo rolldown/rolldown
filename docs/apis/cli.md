@@ -18,7 +18,8 @@ With only an input filename, the CLI prints the bundle to the terminal. Pass `--
 npx rolldown -c configs/browser.ts --dir dist/preview
 ```
 
-The default loader imports JavaScript configs directly and bundles TypeScript configs before importing them.
+The default loader imports JavaScript configs directly.
+It bundles TypeScript configs unless `NODE_OPTIONS` includes `--import=tsx`.
 Use `--configLoader native` to let the runtime load a TypeScript config.
 This works with Bun, Deno, or Node.js with [type stripping](https://nodejs.org/api/typescript.html#type-stripping) enabled, including Node.js 22.18 and later on the Node 22 line.
 To use `tsx` on a Node.js version without type stripping, install `tsx` and pass `--import tsx` to `node` before the Rolldown CLI script.

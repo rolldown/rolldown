@@ -4,7 +4,10 @@
 
 If Node reports `Cannot find module '@rolldown/binding-…'`, reinstall dependencies **on the machine that runs the build**, with optional dependencies enabled.
 Windows and WSL need separate installs.
-If a shared config lives in a symlinked directory, check [which installation it resolves](./resolution#an-import-stopped-resolving).
+
+If a config file lives in a symlinked directory, Node.js normally resolves its dependencies from the directory’s real path.
+Move the config into the project or use `NODE_OPTIONS=--preserve-symlinks` to keep the symlink path.
+With pnpm’s isolated layout, moving the config avoids breaking dependencies that rely on pnpm’s symlinks.
 
 If an npm lockfile omits the binding for your platform, regenerate it from a clean install. [npm optional dependency issue](https://github.com/npm/cli/issues/4828)
 

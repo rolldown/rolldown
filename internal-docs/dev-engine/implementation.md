@@ -1171,9 +1171,9 @@ Costs and gaps:
   rebuild and does not wait.
 - A consumer whose `HmrUpdatesHandled` never ends stops this task and
   every task after it, until the engine closes.
-- A `FullBuild` task that a lazy pull queued for a lost update has no
-  push and does not wait, so a pull during that build still waits for
-  it.
+- The empty `Rebuild` that a lazy pull queues for a lost update sends
+  no `Changed` update and does not wait, so a pull during that build
+  still waits for it.
 - A save during the wait reaches the graph through the rebuild, which
   reads the changed files again, and no update makes it stale. The
   clients pulled during the wait, so they hold the content of the HMR
@@ -1606,7 +1606,7 @@ The coordinator handles messages in order, so B returns only after the
 route's files are watched. B's message carries the latest build's list,
 which also holds A's files.
 
-`LazyCompiled` handling (`bundle_coordinator.rs:145-163`): registers the
+`LazyCompiled` handling (`bundle_coordinator.rs:145-170`): registers the
 watch files the message carries, then replies. When `recover_lost_update`
 is true, it
 also queues a `TaskInput::Rebuild` with no changed files (unless the

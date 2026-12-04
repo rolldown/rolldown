@@ -1503,10 +1503,10 @@ impl GenerateStage<'_> {
   /// pre-lowering consumer. Restricted to a sole-consumer host — see
   /// [`RuntimeMergeCascade::SingleConsumerOnly`].
   ///
-  /// Esm output only. Under cjs output, `compute_cross_chunk_links` later gives every ESM-exports
-  /// entry chunk — including the zero-module facades minted above — a `__toCommonJS` demand that
-  /// is invisible here, so a fold could hand an entry chunk with no demand at all a brand-new
-  /// require edge into a user chunk. Other formats keep the standalone/evicted layout.
+  /// Esm output only. Other formats, cjs included, keep the standalone/evicted layout. The limit
+  /// was added for a `__toCommonJS` demand that `compute_cross_chunk_links` gave every
+  /// ESM-exports entry chunk under cjs output, invisible here. That demand no longer exists, but
+  /// a fold under cjs output changes runtime placement and needs its own check.
   pub(super) fn fold_runtime_chunk_after_order_lowering(
     &self,
     chunk_graph: &mut ChunkGraph,

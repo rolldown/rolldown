@@ -84,6 +84,8 @@ digraph {
 }
 ```
 
+Moving modules into additional common chunks whenever their original order would be violated could preserve that order, but it would fragment the output. Rolldown avoids those extra chunks by default.
+
 If the shortcuts read settings during registration, that order matters. Rebuild with [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) and run the same entry again.
 
 ```sh

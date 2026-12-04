@@ -2291,6 +2291,7 @@ export interface BindingChecksOptions {
   deprecatedImportAssertion?: boolean
   invalidImportAttribute?: boolean
   droppedImportAttribute?: boolean
+  ineffectiveChunkOptimization?: boolean
 }
 
 export interface BindingChunkImportMap {

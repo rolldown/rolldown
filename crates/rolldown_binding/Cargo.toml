@@ -25,7 +25,6 @@ indexmap = { workspace = true }
 itertools = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
-num_cpus = { workspace = true }
 oxc = { workspace = true }
 oxc_napi = { workspace = true }
 oxc_minify_napi = { workspace = true }
@@ -64,7 +63,6 @@ rolldown_plugin_vite_transform = { workspace = true }
 rolldown_plugin_vite_web_worker_post = { workspace = true }
 regex = { workspace = true }
 rolldown_sourcemap = { workspace = true }
-rolldown_std_utils = { workspace = true }
 rolldown_tracing = { workspace = true }
 rolldown_utils = { workspace = true }
 rolldown_watcher = { workspace = true }

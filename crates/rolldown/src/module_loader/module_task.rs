@@ -33,7 +33,7 @@ use crate::{
   },
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
   utils::{
-    load_source::{emit_new_url_asset_if_missing, load_source},
+    load_source::{emit_new_url_asset, load_source},
     transform_source::transform_source,
   },
 };
@@ -97,8 +97,6 @@ pub struct ModuleTask<Fs: FileSystem + Clone + 'static> {
   resolved_id: ResolvedId,
   owner: Option<ModuleTaskOwner>,
   is_user_defined_entry: bool,
-  /// The module is asserted to be this specific module type.
-  asserted_module_type: Option<ModuleType>,
   flat_options: FlatOptions,
   magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
   create_js_module_options: bool,
@@ -112,7 +110,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     resolved_id: ResolvedId,
     owner: Option<ModuleTaskOwner>,
     is_user_defined_entry: bool,
-    assert_module_type: Option<ModuleType>,
     flat_options: FlatOptions,
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
     create_js_module_options: bool,
@@ -123,7 +120,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       resolved_id,
       owner,
       is_user_defined_entry,
-      asserted_module_type: assert_module_type,
       flat_options,
       magic_string_tx,
       create_js_module_options,
@@ -304,13 +300,41 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       self.save_to_cache(cache, key, recorder, state, resolves_to_save);
     }
 
+    // A `new URL()` target is not loaded as a module: its file is copied as an asset.
+    // See internal-docs/plugin-asset-module/implementation.md.
+    for reference in module.ecma_view.new_url_references.values_mut() {
+      let resolved_id = &resolved_deps[reference.import_record_idx];
+      reference.file_ref = emit_new_url_asset(
+        &self.ctx.plugin_driver,
+        &self.ctx.options,
+        self.module_idx,
+        resolved_id,
+        self.ctx.fs.clone(),
+      )
+      .await
+      .map_err(|err| {
+        downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
+          BuildDiagnostic::unloadable_dependency(
+            resolved_id.debug_id(self.ctx.options.cwd.as_path()).into(),
+            Some(UnloadableDependencyContext {
+              source: module.ecma_view.source.clone(),
+              importer_id: module.stable_id.as_arc_str().clone(),
+              importee_span: raw_import_records[reference.import_record_idx].state.span,
+            }),
+            e.to_string().into(),
+          )
+        })
+      })?;
+    }
+
     let mut static_ids = FxIndexSet::default();
     let mut dynamic_ids = FxIndexSet::default();
     for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
       match record.kind {
-        ImportKind::Import | ImportKind::Require | ImportKind::NewUrl => {
+        ImportKind::Import | ImportKind::Require => {
           static_ids.insert(info.id.clone());
         }
+        ImportKind::NewUrl => {}
         ImportKind::DynamicImport => {
           dynamic_ids.insert(info.id.clone());
         }
@@ -439,9 +463,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
 
   async fn lookup_saved_result(&self, cache: Option<&ScanCacheSession>) -> CacheLookup {
     let Some(cache) = cache else { return CacheLookup::default() };
-    let Some(ModuleKey { key, contents }) = cache
-      .module_key(&self.ctx.fs, &self.resolved_id.id, self.asserted_module_type.as_ref())
-      .await
+    let Some(ModuleKey { key, contents }) =
+      cache.module_key(&self.ctx.fs, &self.resolved_id.id).await
     else {
       return CacheLookup::default();
     };
@@ -470,15 +493,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     declared_module_size: &mut Option<usize>,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     self.ctx.plugin_driver.replay_cache_actions(self.module_idx, saved.actions).await?;
-    // Not a hook action, so it is not recorded. The replayed actions may already hold the file.
-    emit_new_url_asset_if_missing(
-      &self.ctx.plugin_driver,
-      &self.ctx.options,
-      &self.resolved_id,
-      self.asserted_module_type.as_ref(),
-      self.ctx.fs.clone(),
-    )
-    .await?;
     if let Some(v) = saved.hook_side_effects {
       self.ctx.plugin_driver.set_hook_side_effects(&self.resolved_id.id, *hook_side_effects, v);
       *hook_side_effects = Some(v);
@@ -575,7 +589,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       hook_side_effects,
       declared_module_size,
       &self.ctx.options,
-      self.asserted_module_type.as_ref(),
       &mut is_read_from_disk,
       self.module_idx,
       cache_recorder,

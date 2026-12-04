@@ -1,0 +1,7 @@
+{
+  "_comment": "The finalizer turns the unused class into `var Unused = class {}`. The minifier drops the binding but keeps the class for its static block, so the class starts a statement and must be printed in parentheses. Main re-parses the printed chunk before minifying, so this guards minifying the finalized AST directly (#12066).",
+  "config": {
+    "external": ["node:assert"],
+    "minify": true
+  }
+}

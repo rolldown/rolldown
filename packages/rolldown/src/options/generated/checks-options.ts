@@ -233,4 +233,14 @@ export interface ChecksOptions {
    * @default true
    * */
   droppedImportAttribute?: boolean;
+
+  /**
+   * Whether to emit warnings when `experimental.chunkOptimization.avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+   *
+   * The cycle is usually closed by a re-export that nothing uses: a module loaded as an entry keeps every re-export, so it still counts as an import of the module it re-exports from. Removing the re-export, or dynamically importing the module that declares the value instead of the re-exporting one, breaks the cycle.
+   *
+   * {@include ../docs/checks-ineffective-chunk-optimization.md}
+   * @default true
+   * */
+  ineffectiveChunkOptimization?: boolean;
 }

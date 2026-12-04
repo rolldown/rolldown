@@ -1,20 +1,10 @@
 # Barrel Module
 
-A barrel module is a module that re-exports functionality from other modules, commonly used to create a cleaner public API for a package or directory:
+A barrel module exposes exports from several files through one import path.
 
-```js
-// components/index.js (barrel module)
-export { Button } from './Button';
-export { Card } from './Card';
-export { Modal } from './Modal';
-export { Tabs } from './Tabs';
-// ... dozens more components
+```ts [src/index.ts]
+export { countWords } from './words';
+export { minutesToRead } from './reading-time';
 ```
 
-This allows consumers to import from a single entry point:
-
-```js
-import { Button, Card } from './components';
-```
-
-However, barrel modules can cause performance issues because bundlers traditionally need to compile all re-exported modules, even if only a few are actually used. See [Lazy Barrel Optimization](/in-depth/lazy-barrel-optimization) for how Rolldown addresses this.
+A consumer can now import either function from the package entry. See [Lazy Barrel Modules](/in-depth/lazy-barrel-optimization) for how Rolldown handles large sets of re-exports.

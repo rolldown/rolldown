@@ -80,14 +80,14 @@ export class RolldownBuild {
    * or the {@linkcode write} method threw an error. It should be called
    * even if neither of the methods are called.
    *
-   * This method is called automatically when using `using` syntax.
+   * Use `await using` to close the bundle asynchronously when the enclosing scope exits.
    *
    * @example
    * ```js
    * import { rolldown } from 'rolldown';
    *
    * {
-   *   using bundle = await rolldown({ input: 'src/main.js' });
+   *   await using bundle = await rolldown({ input: 'src/main.js' });
    *   const output = await bundle.generate({ format: 'esm' });
    *   console.log(output);
    *   // bundle.close() is called automatically here

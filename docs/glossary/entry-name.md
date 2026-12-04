@@ -1,3 +1,3 @@
 # Entry Name
 
-Entry name is a property of an entry. Rolldown will use the entry name to generate the file name for the corresponding entry chunk, which will replace the `[name]` placeholder in the [`output.entryFileNames`](/reference/OutputOptions.entryFileNames) pattern.
+An entry’s name supplies the `[name]` placeholder in [`output.entryFileNames`](/reference/OutputOptions.entryFileNames). For [`input: { reading: 'src/reading-time.ts' }`](/reference/InputOptions.input), the name is `reading`. Without an explicit name, Rolldown derives it from the input filename.

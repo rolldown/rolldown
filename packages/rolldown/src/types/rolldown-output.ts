@@ -104,9 +104,9 @@ export interface RenderedChunk extends Omit<BindingRenderedChunk, 'modules'> {
   exports: Array<string>;
   /** The preliminary file name of this chunk with hash placeholders. */
   fileName: string;
-  /** External modules imported statically by this chunk. */
+  /** File names of other chunks and external specifiers referenced by static imports, re-exports, or require() calls in this chunk. */
   imports: Array<string>;
-  /** External modules imported dynamically by this chunk. */
+  /** File names of other chunks and external specifiers referenced by dynamic imports in this chunk. */
   dynamicImports: Array<string>;
 }
 
@@ -150,9 +150,9 @@ export interface OutputChunk {
   modules: {
     [id: string]: RenderedModule;
   };
-  /** External modules imported statically by this chunk. */
+  /** File names of other chunks and external specifiers referenced by static imports, re-exports, or require() calls in this chunk. */
   imports: string[];
-  /** External modules imported dynamically by this chunk. */
+  /** File names of other chunks and external specifiers referenced by dynamic imports in this chunk. */
   dynamicImports: string[];
   /** The id of a module that this chunk corresponds to. */
   facadeModuleId: string | null;

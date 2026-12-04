@@ -1,372 +1,129 @@
-# Dead Code Elimination
+# How Tree Shaking Works
 
-Dead code elimination (DCE) is an optimization technique that removes unused code from your bundle, making it smaller and faster to load.
+Rolldown follows the exports each entry uses. It can drop unused code if doing so has no observable effect. Calls can register components, getters can run code, and unknown globals can throw. When the effect is uncertain, Rolldown generally keeps the operation. [Try tree shaking](/guide/tree-shaking)
 
-Rolldown removes code that meets **both** of these conditions:
+## Mark a call as pure {#pure}
 
-1. **Not used** - The value is never used
-2. **Has no side effects** - Removing the code won't change the program's behavior
-
-Here's a simple example:
+Place `/* @__PURE__ */` immediately before a call or a `new` expression when it is safe to skip the call if its result is unused.
 
 ```js
-// math.js
-export function add(a, b) {
-  return a + b;
+const formatter = /* @__PURE__ */ new Intl.NumberFormat('en');
+
+export function formatCount(count) {
+  return formatter.format(count);
 }
-
-export function multiply(a, b) {
-  return a * b;
-}
-
-// main.js
-import { add } from './math.js';
-console.log(add(2, 3));
 ```
 
-In this example, `multiply` is never imported and has no side effects, so Rolldown removes it from the final bundle.
+If no entry uses `formatCount`, Rolldown can drop the formatter too. Arguments are evaluated separately. In `/* @__PURE__ */ format(readCounter())`, dropping `format` can still leave a call to `readCounter()`.
 
-::: tip Tree-Shaking
-Tree-shaking is a related term [popularized by Rollup](https://rollupjs.org/faqs/#what-is-tree-shaking). It refers to a specific technique for dead code elimination that works by "shaking" the syntax tree to remove unused code.
-:::
+If you see `INVALID_ANNOTATION`, check where the comment landed. For instance, write `const x = /* @__PURE__ */ make()`. Putting the comment before `const` or between `x` and `=` doesn’t annotate the call. The `/* #__PURE__ */` spelling also works.
 
-## What Are Side Effects?
+## Mark a function’s calls as pure {#no-side-effects}
 
-A side effect is any operation that affects something outside its own scope. Common side effects include:
-
-- Modifying global variables or the DOM
-- Importing CSS files (which apply styles to the page)
-- Polyfills that modify prototypes or global objects
-
-```js
-// side effect: applies styles
-import './styles.css';
-// side effect: modifies global
-window.API_URL = '/api';
-// side effect: modifies prototype
-Array.prototype.first = function () {
-  return this[0];
-};
-```
-
-## How Rolldown Detects Side Effects
-
-Rolldown automatically analyzes your code to detect side effects by examining:
-
-- Whether the module has top-level code that runs on import
-- Whether function calls might modify external state
-- Whether property accesses might trigger getters with side effects
-
-However, static analysis has limitations. Some patterns are too dynamic to analyze, so Rolldown may conservatively keep code when it's uncertain. You can tune this behavior with [`treeshake.unknownGlobalSideEffects`](/reference/InputOptions.treeshake#unknownglobalsideeffects) and [`treeshake.propertyReadSideEffects`](/reference/InputOptions.treeshake#propertyreadsideeffects).
-
-You can also help Rolldown perform more aggressive dead code elimination by explicitly marking code as side-effect-free.
-
-## Marking Code as Side-Effect-Free
-
-You can use annotation comments to tell Rolldown that a piece of code is side-effect-free. They are enabled by default and can be disabled with [`treeshake.annotations`](/reference/InputOptions.treeshake#annotations).
-
-### `@__PURE__`
-
-The `@__PURE__` annotation tells the bundler that a function call or `new` expression has no side effects. If the result is unused, the entire call can be removed.
-
-```js
-const button = /* @__PURE__ */ createButton();
-const widget = /* @__PURE__ */ new Widget();
-```
-
-If `button` and `widget` are never used, Rolldown removes both calls entirely. Without the annotations, Rolldown would keep them because it can't be certain `createButton()` and `new Widget()` have no side effects.
-
-The annotation must appear **immediately before** the call or `new` expression for it to apply. If it is placed elsewhere, Rolldown emits an `INVALID_ANNOTATION` warning.
-
-::: warning Common invalid positions
-
-```js
-// Before a non-call expression
-/* @__PURE__ */ globalThis.createElement;
-
-// Before a declaration
-/* @__PURE__ */ function foo() {}
-
-// Between an identifier and `=` in a variable declarator
-const foo /* @__PURE__ */ = bar();
-```
-
-:::
-
-::: tip
-The annotation can also be written as `/* #__PURE__ */` (with `#` instead of `@`) for compatibility with other tools.
-:::
-
-### `@__NO_SIDE_EFFECTS__`
-
-The `@__NO_SIDE_EFFECTS__` annotation tells the bundler that any call of this function declaration has no side effects.
+Use `/* @__NO_SIDE_EFFECTS__ */` on the function declaration when the same promise holds for every call.
 
 ```js
 /* @__NO_SIDE_EFFECTS__ */
-function createComponent(name) {
-  return {
-    name,
-    render() {
-      return `<${name}></${name}>`;
-    },
-  };
-}
-
-// This call will be removed if `button` is unused
-const button = createComponent('button');
-// This call will also be removed if `input` is unused
-const input = createComponent('input');
-```
-
-This can be more convenient than adding `@__PURE__` to every call site when you know the function itself is always pure.
-
-## Marking Entire Modules as Side-Effect-Free
-
-Marking a module as side-effect-free lets Rolldown skip running its top-level code. Rolldown can drop an import declaration when the importer uses no bindings from the module. It can also skip the module when the importer uses only re-exports and Rolldown can resolve each one to the module that defines it.
-
-Rolldown can also omit dependencies needed only to run the skipped module, even if those dependencies have side effects.
-
-### Exports and re-exports
-
-A re-export forwards a binding defined in another module. If the only exports a consumer uses are re-exports that Rolldown can resolve to their original definitions, Rolldown can skip running the side-effect-free modules that forward them. This applies to named re-exports, `export *`, and an imported binding that the module exports again.
-
-Rolldown keeps a module's top-level side effects when it needs to run the module to provide a locally defined export or when the consumer uses the module's namespace object itself. A property access that Rolldown can resolve to a specific export only needs that export.
-
-The same rule applies to default exports. For an imported binding `value`, `export { value as default }` forwards the binding. The expression `export default value` defines a default export in the current module.
-
-For example, mark `utils.js` as side-effect-free and build `main.js`.
-
-::: code-group
-
-```js [math.js]
-export function multiply(a, b) {
-  return a * b;
+export function makeTag(label) {
+  return { label: label.trim() };
 }
 ```
 
-```js [utils.js]
-// this file is marked as side-effect-free
-console.log('utils initialized');
+An unused `makeTag('draft')` call can disappear. Leave the annotation off functions that record metrics or update a registry, since callers may rely on that work even when they ignore the result.
 
-import { multiply } from './math.js';
-export { multiply };
+Rolldown honors annotations by default. Set [`treeshake.annotations`](/reference/InputOptions.treeshake#annotations) to `false` to ignore them. The [tree-shaking options](/reference/InputOptions.treeshake) also cover property reads and unknown globals.
 
-export function add(a, b) {
-  return a + b;
+## Mark side-effect-free modules {#marking-entire-modules-as-side-effect-free}
+
+A side-effect-free module can skip initialization. Dependencies imported only for that initialization can disappear too, even if those dependencies have side effects.
+
+### Which entry runs the barrel? {#re-exports-and-code-splitting}
+
+In a directory without a package-level `sideEffects` setting, create the following files. The log shows when `tools.js` runs. The build rule marks only that module as safe to skip.
+
+```js [title.js]
+export function title(text) {
+  return text.trim();
 }
 ```
 
-```js [main.js]
-import { multiply } from './utils.js';
+```js [tools.js]
+export { title } from './title.js';
 
-console.log(multiply(2, 3));
-```
+console.log('Tools loaded');
 
-:::
-
-The bundle prints `6`. Rolldown gets `multiply` directly from `math.js` and skips `utils.js`. If `main.js` imports `add` and logs `add(2, 3)`, the bundle prints `utils initialized`, then `5`, because `utils.js` defines `add`.
-
-With `import * as utils from './utils.js'`, `utils.multiply(2, 3)` can still use the re-export directly. `Object.keys(utils)` uses the namespace object itself, so Rolldown keeps the log in `utils.js`.
-
-::: details What about `import()`?
-
-The same applies to `import()`. If the imported module is marked as side-effect-free, the `import()` is at the top level of a module, and the value it resolves to is not used, Rolldown makes the `import()` resolve to an empty object without loading the module. This holds even when the module exports `then`, which resolving the `import()` would otherwise call.
-
-```js
-// lib.js (marked as side-effect-free)
-export function then(resolve) {
-  console.log('then');
-  resolve({});
-}
-
-// main.js
-import('./lib.js');
-console.log('main');
-```
-
-The output will be:
-
-```js
-Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
-console.log('main');
-```
-
-Here `lib.js` is left out of the bundle and the `import()` resolves to an empty object, so `then` never runs. `then` still runs when the value the `import()` resolves to is used, when the `import()` is inside a function, or when the module is not marked as side-effect-free.
-
-:::
-
-### Re-exports and code splitting
-
-Rolldown can skip a side-effect-free [barrel module](/glossary/barrel-module) for one entry and keep it for another. Mark `barrel.js` as side-effect-free, let Rolldown analyze `light.js`, and build both entry files together.
-
-::: code-group
-
-```js [barrel.js]
-// this file is marked as side-effect-free
-console.log('barrel initialized');
-
-export { light } from './light.js';
-
-export function heavy() {
-  return 'heavy';
+export function label(text) {
+  return '[' + text + ']';
 }
 ```
 
-```js [light.js]
-export function light() {
-  return 'light';
-}
+```js [list.js]
+import { title } from './tools.js';
+
+console.log(title(' Draft '));
 ```
 
-```js [entry-light.js]
-import { light } from './barrel.js';
+```js [edit.js]
+import { label } from './tools.js';
 
-console.log(light());
+console.log(label('Draft'));
 ```
 
-```js [entry-heavy.js]
-import { heavy } from './barrel.js';
-
-console.log(heavy());
-```
-
-:::
-
-- Loading the light entry by itself uses `light` from `light.js` and prints `light`. Rolldown skips the barrel for this entry.
-- Loading the heavy entry by itself uses `heavy` from `barrel.js` and prints `barrel initialized`, then `heavy`. Rolldown can omit `light.js` from this entry because its export is unused here and it has no top-level side effects.
-
-If you add a top-level log to `light.js`, the heavy entry runs that log too. The re-export is a static dependency of `barrel.js`, so when the barrel runs, Rolldown keeps that dependency for its side effects. With default side-effect analysis for `barrel.js`, both entries run the barrel because Rolldown detects its log.
-
-### How to mark a module as side-effect-free
-
-Use the `sideEffects` field in `package.json`, [`treeshake.moduleSideEffects`](/reference/InputOptions.treeshake#modulesideeffects), or a plugin hook's `moduleSideEffects` result.
-
-#### `sideEffects` in package.json
-
-The `sideEffects` field in `package.json` tells bundlers which files in your package have side effects:
-
-```json [package.json]
-{
-  "name": "my-library",
-  "sideEffects": false
-}
-```
-
-Setting `sideEffects: false` marks all files in the package as side-effect-free, which is common for utility libraries.
-
-You can also specify an array of files that have side effects:
-
-```json [package.json]
-{
-  "name": "my-library",
-  "sideEffects": ["./src/polyfill.js", "**/*.css"]
-}
-```
-
-This marks `polyfill.js` and matching CSS files as having side effects. All other files in the package are marked as side-effect-free.
-
-The array accepts glob patterns (supports `*`, `**`, `{a,b}`, `[a-z]`). Patterns like `*.css` that do not include a `/` will be treated as `**/*.css`.
-
-::: warning CSS Files
-If your library imports CSS files, make sure to include them in the `sideEffects` array. Otherwise, the CSS imports may be removed:
-
-```json [package.json]
-{
-  "name": "my-component-library",
-  "sideEffects": ["**/*.css", "**/*.scss"]
-}
-```
-
-:::
-
-#### Plugin Hook: `moduleSideEffects`
-
-Plugins can return [`moduleSideEffects`](/reference/Interface.SourceDescription#modulesideeffects) from the `resolveId`, `load`, or `transform` hooks to override side effect detection for specific modules:
-
-```js [rolldown.config.js]
+```js [rolldown.config.mjs]
 export default {
-  plugins: [
-    {
-      name: 'my-plugin',
-      async resolveId(source, importer) {
-        if (source === 'my-pure-module') {
-          const resolved = await this.resolve(source, importer, { skipSelf: true });
-          if (resolved === null) return null;
-          return {
-            ...resolved,
-            moduleSideEffects: false,
-          };
-        }
-        return null;
-      },
-    },
-  ],
+  input: { list: 'list.js', edit: 'edit.js' },
+  treeshake: { moduleSideEffects: [{ test: /[\\/]tools\.js$/, sideEffects: false }] },
+  output: { dir: 'dist', entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs' },
 };
 ```
 
-Rolldown checks these sources in order to determine a module's side effects:
+Run `npx rolldown -c` once, then run each entry separately.
 
-1. `transform` hook's returned `moduleSideEffects`
-2. `load` hook's returned `moduleSideEffects`
-3. `resolveId` hook's returned `moduleSideEffects`, from the resolution that first loaded the module.
-4. [`treeshake.moduleSideEffects`](/reference/InputOptions.treeshake#modulesideeffects), when the option supplies a verdict for the module
-5. `sideEffects` field in `package.json` for bundled modules. Rolldown uses this field only when its own resolver resolved the module. This is also the case when a `resolveId` hook returned a `this.resolve` result that Rolldown's resolver gave. When a hook returned its own id, such as a virtual module, Rolldown does not use the field.
-6. Static analysis for bundled modules and Rolldown's default side-effect assumptions for external modules
+| Command              | What it prints, in order  | Why                                                                |
+| -------------------- | ------------------------- | ------------------------------------------------------------------ |
+| `node dist/list.mjs` | `Draft`                   | Rolldown can follow `title` to its definition and skip `tools.js`. |
+| `node dist/edit.mjs` | `Tools loaded`, `[Draft]` | `label` is defined in `tools.js`, so this entry runs the module.   |
 
-The default option value `true`, unmatched rules, and callbacks that return `undefined` all fall through to the remaining sources. A hook that returns `moduleSideEffects: true` sends a bundled module directly to static analysis, bypassing both the option and package metadata.
+Now add `console.log('Titles loaded')` at the top of `title.js` and rebuild. **Both** entries print it. The list needs `title`. The editor runs `tools.js`, whose re-export makes `title.js` a static dependency. Only `tools.js` was marked side-effect-free.
 
-## Example: Optimizing a Component Library
+A bare import follows the same rule. If `tools.js` imports `./register.js` just to run its setup, the editor runs that setup. The list skips it along with `tools.js`, even if `register.js` itself has side effects.
 
-Consider a component library with this structure:
+Remove the [`treeshake`](/reference/InputOptions.treeshake) rule and rebuild once more. Both entries now also print `Tools loaded` because Rolldown sees its top-level log.
 
-```
-my-component-lib/
-├── package.json
-└── src/
-     ├── index.js
-     └── components/
-         ├── Button.js
-         ├── Button.css
-         ├── Modal.js
-         └── Modal.css
-```
+### Which exports can Rolldown follow? {#exports-and-re-exports}
 
-::: code-group
+Named re-exports, `export *`, and re-exported imports can lead straight to the original binding. Compare these two default exports.
 
-```js [src/index.js]
-export { Button } from './components/Button.js';
-export { Modal } from './components/Modal.js';
-```
+| Source in the forwarding module                                    | What the consumer needs                                                        |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `import { title } from './title.js'; export { title as default };` | The original binding in `title.js`.                                            |
+| `import { title } from './title.js'; export default title;`        | A default export defined by evaluating an expression in the forwarding module. |
 
-```js [src/components/Button.js]
-import './Button.css';
-export function Button(props) {
-  /* ... */
-}
-```
+Namespace imports follow the same principle. With `import * as tools from './tools.js'`, Rolldown can trace `tools.title` to one export. Passing `tools` to `Object.keys` uses the namespace object itself and keeps the module’s initialization.
 
+::: details What happens to a top-level dynamic import?
+Consider `import('./register.js');` at the top of an entry. If `register.js` is marked side-effect-free and nothing uses the resolved value, Rolldown can omit that module. The import resolves to an empty namespace object. Even an exported `then` function in the skipped module never runs. Using the result, moving the import into a function that runs, or removing the side-effect-free marking changes the conditions for this optimization.
 :::
 
-To ensure unused components can be removed, mark only the CSS files as having side effects:
+### Describe a package’s side effects {#sideeffects-in-package-json}
+
+Use `sideEffects` in `package.json` to describe the files you distribute. For example, a component package might register custom elements in one file and load styles through a CSS plugin.
 
 ```json [package.json]
 {
-  "name": "my-component-lib",
-  "sideEffects": ["**/*.css"]
+  "sideEffects": ["./dist/register.js", "**/*.css"]
 }
 ```
 
-Now when a consumer imports only `Button`:
+Other files in the package can be skipped when their exports are unused. If a consumer imports only `Button`, the button module and its imported CSS can stay. An unused `Modal` module and the CSS reached only through it can disappear. A pattern without a slash, such as `*.css`, matches that filename pattern at any depth. Use `"sideEffects": false` only when **every** file can safely be skipped.
 
-```js
-import { Button } from 'my-component-lib';
+### Which setting wins?
 
-render(<Button />);
-```
+For a bundled module, Rolldown checks these sources in order.
 
-Rolldown will:
+1. A plugin’s [`moduleSideEffects` result](/reference/Interface.SourceDescription#modulesideeffects). A `transform` result takes precedence over `load`, then the `resolveId` result that first loaded the module.
+2. [`treeshake.moduleSideEffects`](/reference/InputOptions.treeshake#modulesideeffects) when a rule or callback decides the value. The default `true`, an unmatched rule, or a callback returning `undefined` leaves the decision to the next source.
+3. The package’s `sideEffects` field if Rolldown’s resolver found the module. A plugin can delegate to `this.resolve` and return that result to carry the package metadata through. A plugin that supplies its own ID can return `moduleSideEffects` itself.
+4. Analysis of the module’s code. For [external modules](./external-modules), Rolldown generally assumes that running the import can have side effects.
 
-1. Include `components/Button.js` (because `Button` is used)
-2. Include `components/Button.css` (because it's imported by `components/Button.js` and marked as having side effects)
-3. Exclude `components/Modal.js` (because `Modal` is not used)
-4. Exclude `components/Modal.css` (because `components/Modal.js` is excluded)
+A plugin returning `moduleSideEffects: true` sends a bundled module directly to code analysis, bypassing the build setting and package metadata. This is why changing `package.json` can appear to have no effect in a build with a custom loader.

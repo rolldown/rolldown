@@ -10,6 +10,10 @@
 /reference.txt /reference.md 301
 
 # Keep these redirects in sync with routing.redirects in ../void.json.
+/guide/notable-features /guide/features 301
+/guide/notable-features/ /guide/features 301
+/guide/notable-features.html /guide/features 301
+/guide/notable-features.md /guide/features.md 301
 /about /guide/introduction 301
 /about/ /guide/introduction 301
 /plugins/hook-filters /apis/plugin-api/hook-filters 301

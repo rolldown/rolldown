@@ -1,15 +1,5 @@
-# Rust Crates
+# <span id="rust-crate">Rust Crate Support</span> {#rust-crate-support}
 
-Rolldown is also provided as a Rust crate on crates.io.
+The [`rolldown` crate](https://crates.io/crates/rolldown) exposes the bundler to Rust programs. Its API can change in any release, including patch releases. Pin a version if your application depends on it and review the API when upgrading.
 
-The main crate is the [rolldown](https://crates.io/crates/rolldown) crate.
-
-## Maintenance Policy
-
-Before using the crates, make sure to understand the following policies:
-
-- The crates will not follow the semver contract. Breaking changes may be introduced freely in any version.
-- The documentation for the crates will not be provided.
-- Any issues that only affect for the Rust crates will not be worked on as a team and will be closed. That said, we will accept pull requests for those use cases.
-
-The JS package is our focus and we would like to reduce the maintenance cost of the crates as much as possible. If there's a long-time contributor who is willing to take on the maintenance of this area, we are open to revisiting the last two policies.
+The project maintains public API documentation and issue support for the [JavaScript package](./bundler-api). The Rust crates have no corresponding API documentation or support commitment. Contributions for Rust-specific use cases are welcome.

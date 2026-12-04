@@ -85,4 +85,10 @@ Merge these scripts into `package.json`.
 
 Run `npm run build` to produce the same file. Or run `npm run dev`, change the note, and run `node dist/main.mjs` in a second terminal to see the new count.
 
-Continue with [Core Concepts](./core-concepts) to see how a second entry changes the output.
+## Next steps
+
+Continue with [Core Concepts](./core-concepts) to see how a second entry changes the output, or try one of these tasks:
+
+- <a id="using-plugins" href="/builtin-plugins/">Use a plugin</a> to load a file format such as YAML.
+- <a id="using-the-api" href="/apis/bundler-api">Build from JavaScript</a> to inspect generated files in memory or write multiple formats.
+- <a id="using-the-watcher" href="/guide/watch-mode">Watch for changes</a> and run code when a rebuild finishes.

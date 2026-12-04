@@ -41,7 +41,7 @@ const filter = {
 
 Use this as a transform hook’s `filter` to run the handler only for JSX or TSX source containing `data-note` outside dependencies.
 
-## Combine conditions
+## <span id="combine-conditions">Combine conditions</span> {#composable-filters}
 
 Rolldown plugins can use composable expressions from `@rolldown/pluginutils`. For example, `filter: [include(and(id(/\.tsx$/), moduleType('tsx')))]` matches when both the filename and current module type agree. Import the named helpers from that package. Its `importerId` matcher is available in `resolveId`, and `query` can inspect a query parameter. [Filter helpers](https://github.com/rolldown/plugins/tree/main/packages/pluginutils)
 

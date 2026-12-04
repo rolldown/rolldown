@@ -15,6 +15,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Why Rolldown?', link: '/guide/introduction.md' },
       { text: 'Getting Started', link: '/guide/getting-started.md' },
       { text: 'Core Concepts', link: '/guide/core-concepts.md' },
+      { text: 'Features', link: '/guide/features.md' },
     ],
   },
   {
@@ -37,7 +38,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Tree Shaking', link: '/guide/tree-shaking.md' },
       { text: 'CommonJS', link: '/in-depth/bundling-cjs.md' },
       { text: 'Output Formats', link: '/in-depth/non-esm-output-formats.md' },
-      { text: 'Migrating from Rollup', link: '/guide/notable-features.md' },
+      { text: 'Migrating from Rollup', link: '/guide/migrating-from-rollup.md' },
     ],
   },
   {

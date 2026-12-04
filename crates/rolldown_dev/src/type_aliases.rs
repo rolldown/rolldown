@@ -23,5 +23,8 @@ pub type CoordinatorReceiver = UnboundedReceiver<CoordinatorMsg>;
 
 pub type EnsureLatestBundleOutputSender = oneshot::Sender<Option<EnsureLatestBundleOutputReturn>>;
 
+// ModuleChanged message: answered once the coordinator watches the compile's files
+pub type ModuleChangedSender = oneshot::Sender<()>;
+
 #[cfg(feature = "testing")]
 pub type GetWatchedFilesSender = oneshot::Sender<FxHashSet<String>>;

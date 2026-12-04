@@ -22,8 +22,7 @@ export default defineConfig({
 });
 ```
 
-For each `maxSize` trial, the report lists the file count and gzip bytes by page.
-Try the result on the local preview URL it gives you.
+The agent reports the file count and gzip bytes per page for each `maxSize` it tried, and gives you a local preview URL to try the result.
 
 ## Prompt
 
@@ -57,7 +56,7 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
   If the project builds a library or an SSR entry, explain why you left inlining off there.
 - For the browser build, check that the output is ESM and that `output.preserveModules` and `experimental.onDemandWrapping` are off.
   `output.strictExecutionOrder` must be `true` or unset.
-  Leave inlining off if any of these settings conflict and report the setting.
+  If any of these does not hold, leave inlining off and report which setting.
 - Check whether code outside the bundle uses any browser entry exports.
   Look for another project, a framework loader, or a script on the host page that depends on them.
   `preserveEntrySignatures: false` lets Rolldown remove unused entry exports.
@@ -71,8 +70,8 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
 - In Rolldown, the option goes under `output.codeSplitting`.
   In a Vite app that only builds for the browser, use `build.rolldownOptions.output.codeSplitting`.
   If the Vite config also builds for SSR, use `environments.client.build.rolldownOptions.output.codeSplitting`.
-  Use that same client output section for the strict-execution-order baseline.
-- For a new setting, leave inlining off until you have measured both baselines in step 4.
+  Use that same client output section for the strict-execution-order baseline (step 4).
+- If the project does not use inlining yet, leave it off until you have measured both baselines in step 4.
 - If the config uses `experimentalInlineCommonChunks`, measure the current build using steps 2 and 3.
   Rename the key to `inlineChunks` and keep its value.
   Measure the renamed build and check that the deprecation warning is gone.
@@ -84,7 +83,7 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
 - For each entry, choose its most visited routes that load through dynamic imports.
   Include any layout and page chunks needed to open each route.
 - If you cannot tell from the code which routes users visit most, ask me.
-  If the repository builds several applications, measure each.
+- If the repository builds several applications, measure each.
 
 ## 3. Measure every build from its output
 
@@ -118,9 +117,9 @@ Gzip each JS file separately.
   Count the files it removes from the visit and the gzip bytes it adds to the visit and to the total.
 - If you tried removing small-chunk groups, compare the file counts and gzip bytes with and without those groups.
   Say whether to keep them.
-- Look for a jump in added bytes with few more files removed.
+- Look for a value where the added bytes jump but few more files are removed.
   This can happen when a common chunk starts being copied into many files.
-  Try a value or two between the jump and the value before it.
+  Try a value or two between that value and the one before it.
 - If extra copies drive up the total, try a cap with `maxDuplicatedSize` on the promising builds.
   A chunk stays separate when its size in bytes times its number of copies beyond the first reaches the cap.
   Use the same size calculation as `maxSize` and estimate the cap from the chunks that account for the extra bytes.
@@ -133,13 +132,13 @@ Gzip each JS file separately.
 
 - Set the chosen configuration and run the project's tests.
 - Serve the production build locally.
-  If you can automate a browser, open each measured page in both builds.
+  If you can automate a browser, open each measured page in the current build and the chosen build.
   Compare page behavior and check for new console errors.
   If browser automation is unavailable, give me the URLs to check.
 - If enabling inlining changes behavior, run the same check on the strict-execution-order baseline to see whether strict execution order alone causes it.
 - When checking Vite pages, compare their styles.
   Inlining can copy a CSS rule into several stylesheets and change which rule wins.
-  If rule order changes a style, report the rule and suggest a more specific selector for the override.
+  If rule order changes a style, report the rule and suggest a more specific selector for the rule that should win.
   Leave the CSS files untouched.
   If the styles must keep their order, try `exclude: /\.(css|scss|sass|less|styl|stylus|pcss|postcss|sss)(\?|$)/` and measure again.
 - If a difference occurs only with inlining, try excluding the module involved.
@@ -149,10 +148,12 @@ Gzip each JS file separately.
 ## 7. Compare with the current configuration
 
 Compare the chosen build with the current configuration using the measurements from step 3.
-If you can drive a browser with network throttling, compare the medians of several cold loads and moves between the measured pages.
+If you can drive a browser with network throttling, compare the medians of several cold loads and navigations between the measured pages.
 
-- For a new setting, recommend inlining when initial loads need fewer files.
-  If you timed them, also require that they load at least as fast, treating differences within the spread of your repeated runs as equal, and report the timings.
+- If the project does not use inlining yet, recommend it when initial loads need fewer files.
+  If you timed them, also require that they are not slower.
+  Treat differences within the spread of your runs as equal.
+  Report the timings.
 - Say what it costs when moving between pages and for returning visitors after a deploy.
   A changed file makes them download the copies inside it again.
 

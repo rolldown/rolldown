@@ -33,14 +33,14 @@ The binding reads these once, when it loads. Later changes have no effect.
 - `ROLLDOWN_MAX_BLOCKING_THREADS` (native only): how many threads read source
   files. The default is 4 on macOS and the CPU count, from 4 to 32, elsewhere.
 
-| Setting                    | Value                                                                                    |
-| -------------------------- | ---------------------------------------------------------------------------------------- |
-| Native default workers     | One per available CPU (affinity, cgroup quota)                                           |
-| Native async lanes         | 8 on macOS (twice the reader threads) when there are more workers, else every worker     |
-| Threaded WASI workers      | 2 by default; `ROLLDOWN_WORKER_THREADS` is clamped to 2 to 4                             |
-| `MultiThread`              | At least 2 workers; blocking tasks are limited to one less than the async lanes          |
-| `CurrentThread`            | 1 worker and 1 blocking task                                                             |
-| `ROLLDOWN_*` thread counts | Capped at 256; `0` or a non-number keeps the default                                     |
+| Setting                    | Value                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| Native default workers     | One per available CPU (affinity, cgroup quota)                                       |
+| Native async lanes         | 8 on macOS (twice the reader threads) when there are more workers, else every worker |
+| Threaded WASI workers      | 2 by default; `ROLLDOWN_WORKER_THREADS` is clamped to 2 to 4                         |
+| `MultiThread`              | At least 2 workers; blocking tasks are limited to one less than the async lanes      |
+| `CurrentThread`            | 1 worker and 1 blocking task                                                         |
+| `ROLLDOWN_*` thread counts | Capped at 256; `0` or a non-number keeps the default                                 |
 
 ## Support matrix
 

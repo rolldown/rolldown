@@ -84,11 +84,11 @@ an already-failed handle, which a caller would not notice.
   deadline and the drainer linger stay at the crate defaults.
 - `resolve_runtime_config_for(target, env)` is the pure table:
 
-  | target        | default flavor | `ROLLDOWN_RUNTIME=single` | `=multi`      | `ROLLDOWN_WORKER_THREADS`                                                                     |
-  | ------------- | -------------- | ------------------------- | ------------- | --------------------------------------------------------------------------------------------- |
-  | `Native`      | MultiThread    | MultiThread               | MultiThread   | default `available`, falls back to `TOKIO_WORKER_THREADS`, at most 256                        |
-  | `WasiThreads` | MultiThread    | CurrentThread             | MultiThread   | default 2, clamped to [2, 4]                                                                  |
-  | `Wasi`        | CurrentThread  | CurrentThread             | CurrentThread | ignored                                                                                       |
+  | target        | default flavor | `ROLLDOWN_RUNTIME=single` | `=multi`      | `ROLLDOWN_WORKER_THREADS`                                              |
+  | ------------- | -------------- | ------------------------- | ------------- | ---------------------------------------------------------------------- |
+  | `Native`      | MultiThread    | MultiThread               | MultiThread   | default `available`, falls back to `TOKIO_WORKER_THREADS`, at most 256 |
+  | `WasiThreads` | MultiThread    | CurrentThread             | MultiThread   | default 2, clamped to [2, 4]                                           |
+  | `Wasi`        | CurrentThread  | CurrentThread             | CurrentThread | ignored                                                                |
 
   `available` is `std::thread::available_parallelism()`, the smaller of the
   affinity mask and the cgroup quota. Source reads run on their own reader

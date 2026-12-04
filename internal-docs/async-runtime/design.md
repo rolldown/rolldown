@@ -102,10 +102,10 @@ The machinery: [implementation.md](./implementation.md).
    accounting cannot hang.
 
 10. **No tokio in any shipped build.** There is no runtime feature to pick.
-   `just check-no-tokio` proves the binding (native and both WASI targets) and
-   the bench harness are tokio-free. On threaded WASI, napi async work
-   (`parse`, `transform`) is served by the loader's emnapi worker pool, not by
-   a runtime rolldown owns.
+    `just check-no-tokio` proves the binding (native and both WASI targets) and
+    the bench harness are tokio-free. On threaded WASI, napi async work
+    (`parse`, `transform`) is served by the loader's emnapi worker pool, not by
+    a runtime rolldown owns.
 
 11. **No slack in timers or locks.** A timer fires at its exact deadline, so a
     zero-length sleep is ready on its first poll, and the runtime's locks are
@@ -167,12 +167,12 @@ cross-origin isolation have none, so the one binary would fail with
 
 How the design answers each pressure:
 
-| Pressure                                             | Answer                                                                                                                                                                                |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Filesystem reads block                               | Source reads go to a few native reader threads (`read_on_io_pool`: 4 on macOS, `available_parallelism().clamp(4, 32)` elsewhere); wasm reads inline.                                    |
-| CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                                                          |
-| Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads.                                           |
-| A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; deferred drops run inline on wasm.                                                                           |
+| Pressure                                             | Answer                                                                                                                                               |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Filesystem reads block                               | Source reads go to a few native reader threads (`read_on_io_pool`: 4 on macOS, `available_parallelism().clamp(4, 32)` elsewhere); wasm reads inline. |
+| CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                         |
+| Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads.          |
+| A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; deferred drops run inline on wasm.                                          |
 
 **A dedicated read pool, kept from main.** Reads first ran on the blocking
 lane, to avoid a second pool. The readers wait in `open` and `read`, not on the

@@ -173,7 +173,7 @@ The dev server passes the query to `DevEngine.renderPatch(query)` (TS) / `DevEng
 3. Scans the route only on a first visit, or when the route's own proxy waits in `pending_rescans` (see [Repeat Visits](#6-repeat-visits)). The scan starts at the proxy, marked as fetched: the plugin returns the fetched template, whose `import($MODULE_ID)` loads the actual module.
 4. Renders the payload like any pull, with the lazy target as a root. The payload carries `registerFactory` calls only; `requestLazy` runs the module once the payload has evaluated. It starts with the `beginPayload(G)` prelude, and with a `catchUp` statement when the client's `g` is behind the session.
 5. After a scan that merged, delivers the assets emitted during the scan through `onAdditionalAssets` **before** it returns, so they are servable when the payload runs (#9815). A scan that fails after its merge delivers them too.
-6. After a scan that merged, or when a lost HMR update waits, sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }` and waits for the reply. The coordinator watches the files the scan loaded, then replies: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits)).
+6. Unless it failed before any scan merged, sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }` and waits for the reply. The coordinator watches the files the lazy scans loaded, then replies: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen. A repeat visit sends it too, because another pull may have merged the route just before, and the coordinator answers in order. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits)).
 
 The dev server returns the payload as JS (`Content-Type: text/javascript`), and the browser loads it as an ES module. A `Reload` is status 200 and a body that calls `__rolldown_runtime__.reloadNeeded(reason)`, so the page reloads and the `import()` rejects (see [hmr/design.md](../hmr/design.md), principle 6). An error, such as a route that does not compile, is HTTP 500. The `import()` rejects, the failed load is not memoized, so a later `import()` asks again, and the page shows no error overlay. The server records nothing about the client.
 
@@ -212,7 +212,7 @@ flowchart TD
   S -- "yes (first visit, a retry, a deleted route file)" --> M["mark fetched, scan the proxy only, merge"]
   M -- scan failed --> U["unmark fetched, Err (500)"]
   M --> W
-  W --> P["LazyCompiled and wait until watched, if merged or a lost update waits;<br/>then the payload"]
+  W --> P["LazyCompiled, wait until watched;<br/>then the payload"]
 ```
 
 The rule, in `HmrStage::render_patch`. A lazy pull scans in two cases:

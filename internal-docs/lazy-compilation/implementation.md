@@ -61,13 +61,13 @@ Per-client outcomes when a fetched lazy module is later edited (see "Editing a f
 
 A lazy pull does not refresh the build output. No page loads a lazy route from it: every lazy `import()` calls `requestLazy`. The graph holds the route after the scan's `merge`. The next build of any kind puts the fetched proxy in the output and links the route, but leaves the route out of every chunk (`drop_fetched_lazy_routes`).
 
-After a lazy pull whose scan merged (also when a later step failed), or that finds a lost HMR update:
+After a lazy pull that answers a payload, whose scan merged (also when a later step failed), or that finds a lost HMR update:
 
-1. `DevEngine::render_patch` sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }`. `watch_files` is the watch list the scan wrote to, and `recover_lost_update` is `Bundler::has_lost_hmr_update()`
+1. `DevEngine::render_patch` sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }`. `watch_files` is the watch list of the latest build, which holds the files of the lazy scans since that build started, and `recover_lost_update` is `Bundler::has_lost_hmr_update()`
 2. The coordinator first registers that watch list — it holds the files the scan loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all. Then it replies. `render_patch` waits for the reply before it returns the payload: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen
 3. Only when `recover_lost_update` is true: the coordinator queues a `Rebuild` with no changed files (unless the queue has a task already) and marks output as stale. The task sees the lost update and sends `FullReload` to every client (see [dev-engine §9b](../dev-engine/implementation.md))
 
-A pull that did not merge and sees no lost update sends nothing. A pull with no `l` never sends it.
+A pull that fails before any merge and sees no lost update sends nothing. A repeat visit that scans nothing still sends it: another pull may have merged the route just before, and the coordinator answers in order, so the repeat visit returns only after the route's files are watched. A pull with no `l` never sends it.
 
 ## Known Limitations
 
@@ -220,7 +220,7 @@ if merged { /* 1. deliver the assets emitted during the scan */ }
 // 2. watch the scan's files and wait until they are watched;
 //    recover a lost HMR update
 let recover_lost_update = bundler.has_lost_hmr_update();
-if merged || recover_lost_update {
+if result.is_ok() || merged || recover_lost_update {
   self.notify_lazy_compiled(watch_files, recover_lost_update).await;
 }
 ```

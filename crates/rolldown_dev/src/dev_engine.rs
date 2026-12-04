@@ -298,8 +298,9 @@ impl DevEngine {
   ///
   /// A pull with lazy routes (`l`) compiles a route that is not in the graph yet. After such a
   /// compile merged, it delivers the assets the compile emitted, also when a later step fails,
-  /// so they are servable when the payload runs. It tells the coordinator to watch the files the
-  /// compile loaded, and to recover a lost HMR update.
+  /// so they are servable when the payload runs. Every lazy pull that answers waits until the
+  /// coordinator watches the files of the lazy scans so far, and tells it to recover a lost HMR
+  /// update.
   /// See internal-docs/lazy-compilation/design.md ("Repeat Visits").
   pub async fn render_patch(&self, query: &str) -> BuildResult<HmrPullResponse<HmrPatch>> {
     self.create_error_if_closed()?;
@@ -350,17 +351,19 @@ impl DevEngine {
     // the latest build. A new build can start before the coordinator reads this message, and its
     // list starts empty, so the message carries this list.
     // The page runs a route as soon as it gets the payload, and an edit made before the watch
-    // starts is never seen, so wait until the coordinator watches the files.
+    // starts is never seen, so wait until the coordinator watches the files. A pull that serves
+    // the route from the graph waits too: another pull may have merged the route just before, and
+    // the coordinator answers this message only after that pull's message.
     // See internal-docs/dev-engine/implementation.md §15.
-    if merged || recover_lost_update {
+    if result.is_ok() || merged || recover_lost_update {
       self.notify_lazy_compiled(watch_files, recover_lost_update).await;
     }
     result
   }
 
-  /// Tells the coordinator that a pull merged a lazy scan or found a lost HMR update. The
-  /// coordinator always watches the scan's files, and queues a build only when
-  /// `recover_lost_update` is true. Returns once the files are watched.
+  /// Tells the coordinator that a lazy pull ran. The coordinator always watches `watch_files`,
+  /// and queues a build only when `recover_lost_update` is true. Returns once the files are
+  /// watched.
   async fn notify_lazy_compiled(
     &self,
     watch_files: Arc<FxDashSet<ArcStr>>,
@@ -675,6 +678,31 @@ mod tests {
       let watcher = engine.watcher.lock().unwrap();
       [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
     };
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(watched, [true, true]);
+  }
+
+  /// A repeat visit scans nothing, but it returns only once the files of an earlier visit's scan
+  /// are watched: that visit may still wait for the coordinator when the repeat visit renders.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_repeat_visit_returns_after_the_first_visit_files_are_watched() {
+    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-repeat-visit");
+    engine.run().await.unwrap();
+
+    // `join` polls the first visit first, so it scans while the second visit waits for the
+    // bundler lock. The test runs on one thread, so the coordinator handles the first visit's
+    // `LazyCompiled` only when both visits wait.
+    let first = visit(&engine, "lazy.js");
+    let second = async {
+      visit(&engine, "lazy.js").await.unwrap();
+      let watcher = engine.watcher.lock().unwrap();
+      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+    };
+    let (first, watched) = futures::future::join(first, second).await;
+    first.unwrap();
 
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

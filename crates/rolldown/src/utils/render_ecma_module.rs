@@ -33,7 +33,7 @@ pub struct RenderEcmaModuleOutput {
 pub fn render_normal_module(
   module: &NormalModule,
   options: &NormalizedBundlerOptions,
-  ast: &rolldown_ecmascript::EcmaAst,
+  ast: &mut rolldown_ecmascript::EcmaAst,
   initial_indent: u32,
 ) -> ModuleRenderOutput {
   render_program(module, options, ast.program(), initial_indent)
@@ -51,7 +51,8 @@ pub fn render_normal_module_group_body(
   ast: &mut rolldown_ecmascript::EcmaAst,
   body_start: usize,
 ) -> ModuleRenderOutput {
-  ast.program.with_mut(|fields| {
+  // SAFETY: The split moves statements and comments within the program allocator.
+  unsafe { ast.program_cell_mut() }.with_mut(|fields| {
     let program = fields.program;
     let allocator = fields.allocator;
     let builder = AstBuilder::new(allocator);

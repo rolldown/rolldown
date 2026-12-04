@@ -19,7 +19,7 @@ export function noteText() {
 }
 ```
 
-The query suffix matters when the build uses [import attributes](/in-depth/import-attributes#match-the-extension). For plain text files that need no custom processing, use [`moduleTypes`](/in-depth/module-types).
+The query suffix matters when the build uses [import attributes](/guide/import-attributes-in-plugins#match-the-extension). For plain text files that need no custom processing, use [`moduleTypes`](/in-depth/module-types).
 For a plugin you already use, see [applying a filter from the config](/in-depth/why-plugin-hook-filter).
 
 ## Choose what to match

@@ -56,4 +56,6 @@ Run `npx rolldown --help` for the flags supported by your installation and `npx 
 import { data } from '../data-loading/cli-help.data'
 </script>
 
-<pre style="white-space: pre-wrap; overflow-wrap: anywhere"><code>{{ data.help }}</code></pre>
+```sh-vue
+{{ data.help }}
+```

@@ -26,6 +26,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Resolving Imports', link: '/guide/resolution.md' },
       { text: 'Source Transforms', link: '/guide/transforms.md' },
       { text: 'Assets and Module Types', link: '/in-depth/module-types.md' },
+      { text: 'Import Attributes in Plugins', link: '/guide/import-attributes-in-plugins.md' },
       { text: 'Code Splitting', link: '/guide/code-splitting.md' },
       { text: 'Tree Shaking', link: '/guide/tree-shaking.md' },
       { text: 'Bundling CommonJS', link: '/in-depth/bundling-cjs.md' },

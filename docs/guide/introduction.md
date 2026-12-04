@@ -2,7 +2,7 @@
 
 Rolldown bundles JavaScript and TypeScript.
 Its Rust implementation runs build work in parallel.
-Use Rollup plugins to customize how modules resolve, load, and transform.
+Its plugin API is compatible with Rollup’s.
 Vite uses Rolldown for production builds.
 
 ```ts

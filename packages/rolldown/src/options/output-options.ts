@@ -1,4 +1,5 @@
 import type {
+  CodegenOptions,
   ManglePropertiesOptions as BindingManglePropertiesOptions,
   MinifyOptions as BindingMinifyOptions,
   PreRenderedChunk,
@@ -113,7 +114,11 @@ export interface ManglePropertiesOptions extends Omit<BindingManglePropertiesOpt
   cache?: Record<string, string | false>;
 }
 
-export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 'mangleProps'> & {
+export type MinifyOptions = Omit<
+  BindingMinifyOptions,
+  'module' | 'sourcemap' | 'mangleProps' | 'codegen'
+> & {
+  codegen?: boolean | Omit<CodegenOptions, 'legalComments'>;
   /**
    * Mangle matching property names. This currently requires a single JavaScript output chunk.
    * Rolldown throws an error when this option is used with multiple JavaScript chunks.

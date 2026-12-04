@@ -95,7 +95,7 @@ impl EcmaCompiler {
   }
 
   pub fn print_with(ast: &EcmaAst, options: PrintOptions) -> CodegenReturn<'_> {
-    Self::print_program_with(ast.program(), options)
+    Self::print_program_with(ast.program.program(), options)
   }
 
   /// `print_with` for a program that is not the program of an `EcmaAst`, for example a part of
@@ -155,6 +155,10 @@ impl EcmaCompiler {
     } else {
       minifier.dce(allocator, &mut program)
     };
+    if codegen_options.comments.jsdoc && codegen_options.comments.legal == LegalComment::None {
+      // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
+      program.comments.retain(|comment| !comment.is_legal());
+    }
     let property_mangle_cache = ret.property_mangle_cache;
     let ret = Codegen::new()
       .with_options(CodegenOptions {

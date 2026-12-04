@@ -63,7 +63,8 @@ impl GenerateStage<'_> {
 
     // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
-    let minifier = ChunkMinifier::new(self.options, &instantiated_chunks)?.map(Arc::new);
+    let minifier =
+      ChunkMinifier::new(self.options, &instantiated_chunks, &mut diagnostics)?.map(Arc::new);
     diagnostics.extend(
       render_chunks(
         self.plugin_driver,

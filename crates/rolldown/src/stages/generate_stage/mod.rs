@@ -133,6 +133,7 @@ mod dynamic_entry_namespace;
 mod entry_facades;
 mod finalize_chunk_plan;
 mod finalize_modules;
+mod fold_execution_order;
 mod inline_common_chunks;
 mod lazy_host_inits;
 mod manual_code_splitting;

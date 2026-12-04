@@ -109,7 +109,8 @@ enum LazyExportWrap {
 /// Takes the expression of the first statement (which must be an `ExpressionStatement`)
 /// and replaces the statement with either `module.exports = expr` or `export default expr`.
 fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
-  ecma_ast.program.with_mut(|fields| {
+  // SAFETY: The wrapper reuses the original expression and allocates in its arena.
+  unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let ast_builder = AstBuilder::new(fields.allocator);
     let Some(stmt) = fields.program.body.first_mut() else { unreachable!() };
     stmt.replace_with(|old| {
@@ -155,7 +156,8 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   // (local, (exported, legal_ident))
   let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
     FxIndexMap::default();
-  let transformed = ecma_ast.program.with_mut(|fields| {
+  // SAFETY: The export declarations use the program allocator and its existing properties.
+  let transformed = unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let mut index_map = FxIndexMap::default();
     let ast_builder = AstBuilder::new(fields.allocator);
     let program = fields.program;

@@ -1,4 +1,3 @@
-use oxc::allocator::CloneIn as _;
 use rolldown_common::{
   ChunkIdx, ConcatenateWrappedModuleKind, ModuleIdx, ModuleRenderOutput, NormalModule,
   OutputFormat, UsedSymbolRefs,
@@ -223,14 +222,14 @@ impl GenerateStage<'_> {
           ConcatenateWrappedModuleKind::None
         ));
         // Prepend in `insert_map` order.
-        ast.program.with_mut(|fields| {
+        // SAFETY: Each donated statement is cloned into the recipient arena before insertion.
+        unsafe { ast.program_cell_mut() }.with_mut(|fields| {
           fields.program.body.splice(
             0..0,
             recs
               .iter()
               .filter_map(|key| transferred_imports.get(key))
-              .flat_map(|fragment| fragment.program().body.iter())
-              .map(|stmt| stmt.clone_in(fields.allocator)),
+              .flat_map(|fragment| fragment.clone_body_in(fields.allocator)),
           );
         });
         let module = self.link_output.module_table[idx].as_normal().unwrap();
@@ -257,7 +256,7 @@ impl GenerateStage<'_> {
       u32::from(matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd));
     ModuleRenderOutput {
       group_body,
-      ..render_normal_module(module, self.options, &ast, initial_indent)
+      ..render_normal_module(module, self.options, &mut ast, initial_indent)
     }
   }
 }

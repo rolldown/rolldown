@@ -1,0 +1,10 @@
+{
+  "_comment": "`reader.js` and `other-reader.js` read the namespace object of `lib.js` as they evaluate. That object never changes once `lib.js` has run, so the reads make neither module order-sensitive. `lib.js` then merges into the chunk of `late.js` and `reader.js` folds into `main.js`, although `main.js` runs that chunk first.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "other", "import": "./other.js" }
+    ],
+    "preserveEntrySignatures": "allow-extension"
+  }
+}

@@ -1,0 +1,44 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+import "./m6.js";
+// e0.js
+(globalThis.order ??= []).push("e0");
+globalThis.load = () => import("./m6.js").then((n) => n.t);
+
+```
+
+## e1.js
+
+```js
+import "./m6.js";
+// e1.js
+(globalThis.order ??= []).push("e1");
+
+```
+
+## m6.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// m7.cjs
+var require_m7 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	(globalThis.order ??= []).push("m7");
+}));
+// m0.js
+var m0_exports = /* @__PURE__ */ __exportAll({ v: () => "m0" }, 2);
+__reExport(m0_exports, /* @__PURE__ */ __toESM(require_m7()));
+// m8.js
+var m8_exports = /* @__PURE__ */ __exportAll({ v: () => "m8" });
+(globalThis.order ??= []).push("m8");
+// m4.js
+(globalThis.order ??= []).push("m4");
+__reExport(/* @__PURE__ */ __exportAll({ v: () => "m6" }, 2), m0_exports);
+export { m8_exports as t };
+
+```

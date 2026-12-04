@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use tracing_subscriber::{filter::FilterFn, fmt, prelude::*};
+use tracing_subscriber::{Layer as _, fmt};
 
 use crate::devtools_formatter::DevtoolsFormatter;
 use crate::devtools_layer::DevtoolsLayer;
@@ -26,21 +26,9 @@ impl DebugTracer {
       return tracer;
     }
 
-    let devtools_event_filter = FilterFn::new(|metadata| {
-      const ALLOW: bool = true;
-      const REJECT: bool = false;
-      if metadata.is_event() {
-        if metadata.fields().field("devtoolsAction").is_some() { ALLOW } else { REJECT }
-      } else {
-        // Spans for devtool don't have character data so far.
-        ALLOW
-      }
-    });
-
-    tracing_subscriber::registry()
-      .with(DevtoolsLayer.with_filter(devtools_event_filter))
-      .with(fmt::layer().event_format(DevtoolsFormatter))
-      .init();
+    rolldown_tracing::set_devtools_layer(
+      DevtoolsLayer.and_then(fmt::layer().event_format(DevtoolsFormatter)).boxed(),
+    );
 
     tracer
   }

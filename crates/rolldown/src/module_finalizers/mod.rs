@@ -112,23 +112,26 @@ fn transferred_import_ast(stmt: &Statement<'_>) -> EcmaAst {
 
   // Each fragment holds one initializer; avoid reserving the default 16 KiB chunk for it.
   let allocator = Allocator::with_capacity(512);
-  EcmaAst::from_allocator_and_source(arcstr::ArcStr::new(), allocator, |allocator| {
-    // Plain `clone_in` clears semantic IDs; the recipient must never query the donor's side
-    // tables with them.
-    let mut stmt = stmt.clone_in(allocator);
-    // Reset every span so donor offsets are never attributed to the recipient's source.
-    SpanRewriter(SPAN).visit_statement(&mut stmt);
-    ast::Program::new(
-      SPAN,
-      oxc::span::SourceType::mjs(),
-      "",
-      [],
-      None,
-      [],
-      [stmt],
-      &AstBuilder::new(allocator),
-    )
-  })
+  // SAFETY: The statement is cloned into the allocator used for the program.
+  unsafe {
+    EcmaAst::from_allocator_and_source(arcstr::ArcStr::new(), allocator, |allocator| {
+      // Plain `clone_in` clears semantic IDs; the recipient must never query the donor's side
+      // tables with them.
+      let mut stmt = stmt.clone_in(allocator);
+      // Reset every span so donor offsets are never attributed to the recipient's source.
+      SpanRewriter(SPAN).visit_statement(&mut stmt);
+      ast::Program::new(
+        SPAN,
+        oxc::span::SourceType::mjs(),
+        "",
+        [],
+        None,
+        [],
+        [stmt],
+        &AstBuilder::new(allocator),
+      )
+    })
+  }
 }
 
 /// Finalizer for emitting output code with scope hoisting.
@@ -2597,8 +2600,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     &self,
     expr: &mut ast::NewExpression<'ast>,
   ) -> Option<()> {
-    let &rec_idx = self.ctx.module.new_url_references.get(&expr.node_id())?;
-    let rec = &self.ctx.module.import_records[rec_idx];
+    let reference = self.ctx.module.new_url_references.get(&expr.node_id())?;
+    let file_ref = reference.file_ref.as_ref()?;
+    let rec = &self.ctx.module.import_records[reference.import_record_idx];
     let is_callee_global_url = matches!(expr.callee.as_identifier(), Some(ident) if ident.name == "URL" && self.is_global_identifier_reference(ident));
 
     if !is_callee_global_url {
@@ -2622,12 +2626,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       _ => return None,
     }
 
-    let importee =
-      rec.resolved_module.and_then(|module_idx| self.ctx.modules[module_idx].as_normal())?;
-
-    // Look up the emitted asset filename via the FileEmitter bridge
-    let ref_id = self.ctx.file_emitter.file_ref_for_module(&importee.id)?;
-    let filename = self.ctx.file_emitter.get_file_name(&ref_id).ok()?;
+    let filename = self.ctx.file_emitter.get_file_name(file_ref).ok()?;
     let abs_path = self.ctx.options.cwd.join(&self.ctx.options.out_dir).join(filename.as_str());
     let mut import_path = self.ctx.chunk.relative_path_for(abs_path.as_path());
     // Keep the query and fragment, e.g. `sprite.svg#icon`, since they are part of the URL.
@@ -2822,6 +2821,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         class.id = Some(id);
       }
     }
+    // The class box is reused as the initializer, so it must become an expression.
+    class.r#type = ast::ClassType::ClassExpression;
     Ok(ast::Declaration::new_variable_declaration(
       class.span,
       VariableDeclarationKind::Var,
@@ -3758,6 +3759,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                 let name_ref = self.canonical_ref_for_runtime("__name");
                 let (finalized_callee, _) =
                   self.finalized_expr_for_symbol_ref(name_ref, false, false);
+                class.r#type = ast::ClassType::ClassExpression;
                 let init_expr = Expression::new_keep_name_call(
                   "default",
                   Expression::ClassExpression(class),

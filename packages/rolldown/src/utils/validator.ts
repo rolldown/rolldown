@@ -231,6 +231,12 @@ const createChecksOptionsSchema = () =>
         'Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM',
       ),
     ),
+    ineffectiveChunkOptimization: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when `experimental.chunkOptimization.avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold',
+      ),
+    ),
   });
 
 function createSchemas() {

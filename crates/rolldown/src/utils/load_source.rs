@@ -1,8 +1,9 @@
 use std::{borrow::Cow, path::Path};
 
+use arcstr::ArcStr;
 use rolldown_common::{
   EmittedAsset, ModuleId, ModuleIdx, ModuleType, NormalizedBundlerOptions, ResolvedId,
-  SourcemapChainElement, StrOrBytes, side_effects::HookSideEffects,
+  SourcemapChainElement, StrOrBytes, WatchPath, side_effects::HookSideEffects,
 };
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{HookLoadArgs, PluginDriver, SharedModuleCacheRecorder};
@@ -18,7 +19,6 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   side_effects: &mut Option<HookSideEffects>,
   declared_module_size: &mut Option<usize>,
   options: &NormalizedBundlerOptions,
-  asserted_module_type: Option<&ModuleType>,
   is_read_from_disk: &mut bool,
   module_idx: ModuleIdx,
   cache_recorder: Option<&SharedModuleCacheRecorder>,
@@ -38,7 +38,6 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
           raw_id,
           attributes: &resolved_id.attributes,
           module_idx,
-          asserted_module_type,
         },
         cache_recorder,
       )
@@ -57,14 +56,6 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
       .unwrap_or_default()
   };
 
-  emit_new_url_asset_if_missing(
-    plugin_driver,
-    options,
-    resolved_id,
-    asserted_module_type,
-    fs.clone(),
-  )
-  .await?;
   // A `type` attribute with a built-in meaning beats the file extension, but not the plugin.
   let attributes_module_type = resolved_id.attributes.module_type();
   if maybe_module_type.is_none() {
@@ -123,42 +114,29 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
       }
     }
     (None, Some(ty)) => {
-      assert!(asserted_module_type.is_some() || attributes_module_type.is_some(), "Invalid state");
+      assert!(attributes_module_type.is_some(), "Invalid state");
       Ok((read_file_by_module_type(Path::new(raw_id), &ty, fs, preloaded).await?, ty))
     }
   }
 }
 
-/// A plugin can load a `new URL()` target as code; the URL still needs its file.
+/// Emits the file of a `new URL()` target in `importer` as an asset and returns the reference id
+/// of the file. `None` for an external or ignored target.
 /// See internal-docs/plugin-asset-module/implementation.md
-pub async fn emit_new_url_asset_if_missing<Fs: FileSystem + 'static>(
+pub async fn emit_new_url_asset<Fs: FileSystem + 'static>(
   plugin_driver: &PluginDriver,
   options: &NormalizedBundlerOptions,
+  importer: ModuleIdx,
   resolved_id: &ResolvedId,
-  asserted_module_type: Option<&ModuleType>,
   fs: Fs,
-) -> anyhow::Result<()> {
-  if matches!(asserted_module_type, Some(ModuleType::Asset))
-    && resolved_id.id.is_path()
-    && fs.exists(Path::new(clean_url(resolved_id.id.raw_id())))
-    && plugin_driver.file_emitter.file_ref_for_module(&resolved_id.id).is_none()
-  {
-    emit_new_url_asset(plugin_driver, options, &resolved_id.id, fs).await?;
+) -> anyhow::Result<Option<ArcStr>> {
+  if resolved_id.external.is_external() || resolved_id.id.is_empty_module() {
+    return Ok(None);
   }
-  Ok(())
-}
-
-/// Emit `id` as an asset and associate it with the module, as the builtin asset-module plugin
-/// would have done if a user plugin had not loaded the module first.
-async fn emit_new_url_asset<Fs: FileSystem + 'static>(
-  plugin_driver: &PluginDriver,
-  options: &NormalizedBundlerOptions,
-  id: &str,
-  fs: Fs,
-) -> anyhow::Result<()> {
-  let clean_id = clean_url(id);
-  // The file is read from disk here, so watch it like the asset plugin does.
+  let clean_id = clean_url(resolved_id.id.raw_id());
   plugin_driver.watch_files.insert(clean_id.into());
+  // A change to the file rebuilds the importer, which emits the file again.
+  plugin_driver.add_transform_dependency(importer, WatchPath::new(clean_id, &options.cwd));
   let path = Path::new(clean_id).to_path_buf();
   let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("asset").to_string();
   let original_file_name =
@@ -174,8 +152,7 @@ async fn emit_new_url_asset<Fs: FileSystem + 'static>(
   let sanitized_file_name = options.sanitize_file_name_with_file(&file).await?;
   let reference_id =
     plugin_driver.file_emitter.emit_file(file, asset_filename, sanitized_file_name)?;
-  plugin_driver.file_emitter.associate_module_with_file_ref(id, &reference_id);
-  Ok(())
+  Ok(Some(reference_id))
 }
 
 /// ref: https://github.com/evanw/esbuild/blob/9c13ae1f06dfa909eb4a53882e3b7e4216a503fe/internal/bundler/bundler.go#L1161-L1183

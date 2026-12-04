@@ -1,45 +1,32 @@
 # How Tree Shaking Works
 
-Rolldown follows the exports each entry uses. It can drop unused code if doing so has no observable effect. Calls can register components, getters can run code, and unknown globals can throw. When the effect is uncertain, Rolldown generally keeps the operation. [Try tree shaking](/guide/tree-shaking)
+Rolldown follows the exports each entry uses and checks what the modules do when they load.
 
-## Mark a call as pure {#pure}
+## How Rolldown detects side effects
 
-Place `/* @__PURE__ */` immediately before a call or a `new` expression when it is safe to skip the call if its result is unused.
+Unused code can go when evaluating it has no observable effect.
+A function declaration can disappear with its unused export, but a top-level assignment to `globalThis` can change what other modules read.
+Rolldown keeps operations that may run other code or throw, such as an unknown function call or a read that may invoke a getter.
+See [the tree-shaking options](/reference/InputOptions.treeshake) for the assumptions you can set.
 
-```js
-const formatter = /* @__PURE__ */ new Intl.NumberFormat('en');
+## Pure calls {#pure}
 
-export function formatCount(count) {
-  return formatter.format(count);
-}
-```
+`/* @__PURE__ */` tells Rolldown it can skip a call whose result is unused, while still evaluating arguments with side effects.
+See [where to put the annotation](/guide/tree-shaking#mark-a-call-as-pure).
 
-If no entry uses `formatCount`, Rolldown can drop the formatter too. Arguments are evaluated separately. In `/* @__PURE__ */ format(readCounter())`, dropping `format` can still leave a call to `readCounter()`.
+## Functions without side effects {#no-side-effects}
 
-If you see `INVALID_ANNOTATION`, check where the comment landed. For instance, write `const x = /* @__PURE__ */ make()`. Putting the comment before `const` or between `x` and `=` doesn’t annotate the call. The `/* #__PURE__ */` spelling also works.
+`/* @__NO_SIDE_EFFECTS__ */` on a function declaration gives Rolldown the same permission for every call to the function.
+See [how to annotate a function](/guide/tree-shaking#mark-a-functions-calls-as-pure).
 
-## Mark a function’s calls as pure {#no-side-effects}
-
-Use `/* @__NO_SIDE_EFFECTS__ */` on the function declaration when the same promise holds for every call.
-
-```js
-/* @__NO_SIDE_EFFECTS__ */
-export function makeTag(label) {
-  return { label: label.trim() };
-}
-```
-
-An unused `makeTag('draft')` call can disappear. Leave the annotation off functions that record metrics or update a registry, since callers may rely on that work even when they ignore the result.
-
-Rolldown honors annotations by default. Set [`treeshake.annotations`](/reference/InputOptions.treeshake#annotations) to `false` to ignore them. The [tree-shaking options](/reference/InputOptions.treeshake) also cover property reads and unknown globals.
-
-## Mark side-effect-free modules {#marking-entire-modules-as-side-effect-free}
+## When a module can skip initialization {#marking-entire-modules-as-side-effect-free}
 
 A side-effect-free module can skip initialization. Dependencies imported only for that initialization can disappear too, even if those dependencies have side effects.
 
 ### Which entry runs the barrel? {#re-exports-and-code-splitting}
 
-In a directory without a package-level `sideEffects` setting, create the following files. The log shows when `tools.js` runs. The build rule marks only that module as safe to skip.
+Create these files in a directory without a package-level `sideEffects` setting.
+The build marks only `tools.js` as safe to skip.
 
 ```js [title.js]
 export function title(text) {
@@ -70,25 +57,43 @@ console.log(label('Draft'));
 ```
 
 ```js [rolldown.config.mjs]
+const barrel = /[\\/]tools\.js$/;
+const moduleSideEffects = [{ test: barrel, sideEffects: false }];
+const entryFileNames = '[name].mjs';
+const chunkFileNames = '[name]-[hash].mjs';
+
 export default {
   input: { list: 'list.js', edit: 'edit.js' },
-  treeshake: { moduleSideEffects: [{ test: /[\\/]tools\.js$/, sideEffects: false }] },
-  output: { dir: 'dist', entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs' },
+  treeshake: { moduleSideEffects },
+  output: { dir: 'dist', entryFileNames, chunkFileNames },
 };
 ```
 
-Run `npx rolldown -c` once, then run each entry separately.
+Build with `npx rolldown -c`.
 
-| Command              | What it prints, in order  | Why                                                                |
-| -------------------- | ------------------------- | ------------------------------------------------------------------ |
-| `node dist/list.mjs` | `Draft`                   | Rolldown can follow `title` to its definition and skip `tools.js`. |
-| `node dist/edit.mjs` | `Tools loaded`, `[Draft]` | `label` is defined in `tools.js`, so this entry runs the module.   |
+| Entry  | Prints                    | Why                                |
+| ------ | ------------------------- | ---------------------------------- |
+| List   | `Draft`                   | Follows `title` to its definition. |
+| Editor | `Tools loaded`, `[Draft]` | Uses `label` from `tools.js`.      |
 
-Now add `console.log('Titles loaded')` at the top of `title.js` and rebuild. **Both** entries print it. The list needs `title`. The editor runs `tools.js`, whose re-export makes `title.js` a static dependency. Only `tools.js` was marked side-effect-free.
+Run `node dist/list.mjs` for the list and `node dist/edit.mjs` for the editor.
+
+Now add `console.log('Titles loaded')` at the top of `title.js` and rebuild.
+**Both** entries print it.
+The list needs `title`.
+The editor runs `tools.js`, whose re-export makes `title.js` a static dependency.
 
 A bare import follows the same rule. If `tools.js` imports `./register.js` just to run its setup, the editor runs that setup. The list skips it along with `tools.js`, even if `register.js` itself has side effects.
 
 Remove the [`treeshake`](/reference/InputOptions.treeshake) rule and rebuild once more. Both entries now also print `Tools loaded` because Rolldown sees its top-level log.
+
+::: details What happens to a top-level dynamic import?
+Consider `import('./register.js');` at the top of an entry.
+If `register.js` is marked side-effect-free and nothing uses the resolved value, Rolldown can omit that module.
+The import resolves to a frozen empty object with a null prototype.
+Even an exported `then` function in the skipped module never runs.
+Using the result, moving the import into a function that runs, or removing the side-effect-free marking changes the conditions for this optimization.
+:::
 
 ### Which exports can Rolldown follow? {#exports-and-re-exports}
 
@@ -99,23 +104,13 @@ Named re-exports, `export *`, and re-exported imports can lead straight to the o
 | `import { title } from './title.js'; export { title as default };` | The original binding in `title.js`.                                            |
 | `import { title } from './title.js'; export default title;`        | A default export defined by evaluating an expression in the forwarding module. |
 
-Namespace imports follow the same principle. With `import * as tools from './tools.js'`, Rolldown can trace `tools.title` to one export. Passing `tools` to `Object.keys` uses the namespace object itself and keeps the module’s initialization.
+With `import * as tools from './tools.js'`, Rolldown can trace `tools.title` to one export.
+Passing `tools` to `Object.keys` uses the namespace object itself and keeps the module’s initialization.
 
-::: details What happens to a top-level dynamic import?
-Consider `import('./register.js');` at the top of an entry. If `register.js` is marked side-effect-free and nothing uses the resolved value, Rolldown can omit that module. The import resolves to an empty namespace object. Even an exported `then` function in the skipped module never runs. Using the result, moving the import into a function that runs, or removing the side-effect-free marking changes the conditions for this optimization.
-:::
+### Package side effects {#sideeffects-in-package-json}
 
-### Describe a package’s side effects {#sideeffects-in-package-json}
-
-Use `sideEffects` in `package.json` to describe the files you distribute. For example, a component package might register custom elements in one file and load styles through a CSS plugin.
-
-```json [package.json]
-{
-  "sideEffects": ["./dist/register.js", "**/*.css"]
-}
-```
-
-Other files in the package can be skipped when their exports are unused. If a consumer imports only `Button`, the button module and its imported CSS can stay. An unused `Modal` module and the CSS reached only through it can disappear. A pattern without a slash, such as `*.css`, matches that filename pattern at any depth. Use `"sideEffects": false` only when **every** file can safely be skipped.
+Rolldown can skip initialization for package files outside the `sideEffects` list when their exports are unused.
+See [what to list in `package.json`](/guide/tree-shaking#describe-a-packages-side-effects).
 
 ### Which setting wins?
 

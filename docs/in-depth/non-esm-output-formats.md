@@ -11,7 +11,11 @@ import { defineConfig } from 'rolldown';
 
 export default defineConfig({
   input: 'src/words.ts',
-  output: { file: 'dist/words.js', format: 'iife', name: 'NoteWords' },
+  output: {
+    file: 'dist/words.js',
+    format: 'iife',
+    name: 'NoteWords',
+  },
 });
 ```
 
@@ -30,11 +34,30 @@ A bundled module that uses top-level `await` requires ES module output. If you n
 
 ## `import.meta` {#import-meta}
 
-### Well-known properties {#well-known-import-meta-properties}
+Non-ESM output needs runtime equivalents for `import.meta`.
+
+<span id="well-known-import-meta-properties"></span>
 
 CommonJS output supplies equivalents for `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`. In other non-ESM formats those properties have no built-in equivalent. Other uses of `import.meta` can become an empty object with a warning.
 
-For a classic browser script, one option is to capture `document.currentScript.src` during script execution and use it as the base URL for relative assets. For assets emitted by a plugin, customize [`resolveFileUrl`](/apis/plugin-api/file-urls).
+For an IIFE loaded through a classic browser script tag, capture `document.currentScript.src` while the script runs.
+Replace `import.meta.url` with the captured URL in the bundle.
+
+```ts [rolldown.config.ts]
+export default {
+  input: 'src/main.ts',
+  transform: {
+    define: { 'import.meta.url': 'scriptUrl' },
+  },
+  output: {
+    file: 'dist/main.js',
+    format: 'iife',
+    intro: 'const scriptUrl = document.currentScript.src;',
+  },
+};
+```
+
+For assets emitted by a plugin, customize [`resolveFileUrl`](/apis/plugin-api/file-urls).
 
 ## Import attributes
 

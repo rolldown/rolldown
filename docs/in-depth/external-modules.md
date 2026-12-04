@@ -28,7 +28,8 @@ A `resolveId` hook can externalize its own resolved ID.
 ```js
 resolveId(source) {
   if (source === 'notes-runtime') {
-    return { id: 'https://cdn.example.com/notes/runtime.js', external: true };
+    const id = 'https://cdn.example.com/notes/runtime.js';
+    return { id, external: true };
   }
 }
 ```
@@ -37,16 +38,24 @@ HTTP, HTTPS, and protocol-relative URLs are external by default. A supported `da
 
 ## <span id="keep-side-effect-imports">Remove external imports completely</span> {#remove-external-imports-completely}
 
-An unused binding from `import { format } from 'note-format'` can disappear while `import 'note-format'` stays. The package might register something when it loads.
+An unused binding from `import { format } from 'note-format'` can disappear while `import 'note-format'` stays.
+Rolldown leaves validation of external exports to the runtime.
+If the external does not export `format`, dropping the unused binding also removes the error the named import would have caused.
 
-If you know that evaluating `note-format` can safely be skipped, mark just that external package as side-effect-free:
+If evaluating `note-format` can be skipped safely, mark it as side-effect-free.
 
 ```js
 export default {
   input: 'src/main.js',
   external: ['note-format'],
   treeshake: {
-    moduleSideEffects: [{ test: /^note-format$/, external: true, sideEffects: false }],
+    moduleSideEffects: [
+      {
+        test: /^note-format$/,
+        external: true,
+        sideEffects: false,
+      },
+    ],
   },
 };
 ```

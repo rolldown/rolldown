@@ -1,10 +1,20 @@
 # Measuring Startup
 
-A smaller bundle can still take longer to start. Use the experimental `@rolldown/perf-kit` to measure a production build against a fixed baseline. It supports browser pages, Node.js or Deno servers, and Cloudflare Workers.
+Use `@rolldown/perf-kit` to measure a production build against a fixed baseline.
+It supports browser pages, Node.js or Deno servers, and Cloudflare Workers.
+
+::: warning Experimental
+Commands and reports can change between releases.
+:::
 
 ## Configure the build
 
-Use Node.js 22 or later. For a browser measurement, install Chrome or Edge locally. Set `CHROME_PATH` to select a particular executable. Build the app with source maps and a [build report](./build-report).
+Use Node.js 22 or later.
+Use Rolldown 1.3.0 or later for checks that need the chunk graph.
+Module-graph commands can read build reports from Rolldown 1.2.16 or later.
+For a browser measurement, install Chrome or Edge locally.
+Set `CHROME_PATH` to select a particular executable.
+Build the app with source maps and a [build report](./build-report).
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -16,11 +26,12 @@ export default defineConfig({
 });
 ```
 
-The page scan needs an HTML entry that loads the built JavaScript. If Vite owns the build, set `build.sourcemap: true` and `build.rolldownOptions.devtools.mode: 'report'`. For a Worker, use the Worker setup below.
+The page scan needs an HTML entry that loads the built JavaScript.
+If Vite owns the build, set `build.sourcemap: true` and `build.rolldownOptions.devtools.mode: 'report'`.
 
 ## Compare two page builds
 
-From the application directory, scan the built app and the routes you want to compare.
+Run from the application directory.
 
 ```sh
 npx @rolldown/perf-kit scan --app . --pages /notes,/settings
@@ -44,10 +55,12 @@ npx @rolldown/perf-kit cut src/editor.ts
 ## Measure a server or Worker
 
 ```sh
-npx @rolldown/perf-kit node-scan --entry dist/server.js --ready port:3000
+npx @rolldown/perf-kit node-scan \
+  --entry dist/server.js --ready port:3000
 ```
 
-Choose a readiness condition that reflects when the app can accept work. Use `--exec deno` for Deno. For a Worker project using Wrangler and the Cloudflare Vite plugin, install `@rolldown/perf-kit` as a dev dependency, then run:
+Use `--exec deno` for Deno.
+For a Worker project using Wrangler and the Cloudflare Vite plugin, install `@rolldown/perf-kit` as a dev dependency and run the following commands.
 
 ```sh
 npx perf-kit worker-config --app .
@@ -55,4 +68,7 @@ npx vite build --config perf-kit.vite.config.ts
 npx perf-kit worker-scan --app . --request /
 ```
 
-Use `npx @rolldown/perf-kit help` for the full command list, including recording and replaying a deployed page.
+Use `npx @rolldown/perf-kit help` to list commands.
+
+See the [package README](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/README.md) for setup details and the command reference.
+Give your agent the prompt for a [browser page](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#browser-page-load), a [Node or Deno server](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#node-or-deno-server-startup), or a [Cloudflare Worker](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/PROMPTS.md#cloudflare-worker-startup).

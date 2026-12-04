@@ -1,9 +1,11 @@
 # Bundling CommonJS
 
-Import a CommonJS helper directly from a TypeScript entry.
+Import a CommonJS helper from a TypeScript entry.
 
 ```js [src/slug.cjs]
-module.exports = (title) => title.trim().toLowerCase().replaceAll(' ', '-');
+module.exports = (title) => {
+  return title.trim().toLowerCase().replaceAll(' ', '-');
+};
 ```
 
 ```ts [src/main.ts]
@@ -20,16 +22,20 @@ An external `require()` still needs a runtime that can load the dependency. For 
 
 ### Supply a require function
 
-For a browser build with a known set of `require()` calls, [`transform.inject`](/reference/InputOptions.transform#inject) can supply a shim. For example, suppose legacy code calls `require('node:crypto').randomUUID()` in a browser that provides `crypto.randomUUID()`.
+For browser builds with known `require()` calls, use [`transform.inject`](/reference/InputOptions.transform#inject) to supply a shim.
+This shim maps `require('node:crypto').randomUUID()` to the browser’s `crypto.randomUUID()`.
 
 ```js [rolldown.config.mjs]
 import { fileURLToPath } from 'node:url';
+
+const shimUrl = new URL('./require-shim.mjs', import.meta.url);
+const requireShim = fileURLToPath(shimUrl);
 
 export default {
   input: 'src/main.cjs',
   platform: 'browser',
   transform: {
-    inject: { require: fileURLToPath(new URL('./require-shim.mjs', import.meta.url)) },
+    inject: { require: requireShim },
   },
   output: { file: 'dist/main.mjs' },
 };
@@ -37,12 +43,26 @@ export default {
 
 ```js [require-shim.mjs]
 export default function requireBuiltin(id) {
-  if (id === 'node:crypto') return { randomUUID: () => globalThis.crypto.randomUUID() };
+  if (id === 'node:crypto') return { randomUUID };
   throw new Error('Unsupported dependency: ' + id);
+}
+
+function randomUUID() {
+  return globalThis.crypto.randomUUID();
 }
 ```
 
-The shim handles only the API this dependency uses. Any other call redirected to it throws with the requested ID.
+For a runtime that exposes `node:path` through ES imports, set `platform: 'neutral'` and `external: ['node:path']`.
+Point the same `transform.inject.require` mapping at a shim that returns the imported module to the caller.
+
+```js [require-shim.mjs]
+import path from 'node:path';
+
+export default function requireBuiltin(id) {
+  if (id === 'node:path') return path;
+  throw new Error('Unsupported dependency: ' + id);
+}
+```
 
 ## CommonJS path variables in ES module output {#commonjs-path-variables-in-esm-output}
 
@@ -50,23 +70,28 @@ In Node ESM output, `__filename` and `__dirname` inside bundled CommonJS code re
 
 ## Default imports from compiled CommonJS {#ambiguous-default-import-from-cjs-modules}
 
-Node gives an ES module’s default import the entire `module.exports` value. CommonJS can assign any value to `module.exports`, including a function or an object that happens to have a `default` property.
+When a file is explicitly ESM, Rolldown follows Node’s interpretation and gives the default import the entire `module.exports` value.
+CommonJS can assign any value to `module.exports`, including a function or an object that has a `default` property.
 
-Transpilers such as Babel also need to round-trip ES modules through CommonJS. They can write the original default export to `exports.default` and mark the object with `__esModule: true`. A transpiled consumer recognizes the marker and unwraps `default`. Consider a dependency compiled this way:
+Transpilers such as Babel can write the original default export to `exports.default` and set `__esModule: true`.
+A transpiled consumer recognizes the marker and unwraps `default`.
 
 ```js [compiled.cjs]
 Object.defineProperty(exports, '__esModule', { value: true });
 exports.default = 'notes';
 ```
 
-Build an entry containing `import value from './compiled.cjs'; console.log(value)`. Rolldown uses the importer’s module format to choose the interpretation.
+Build an entry containing `import value from './compiled.cjs'; console.log(value)`.
+Rolldown uses the importer’s module format to distinguish a Node ES module from a consumer of transpiled CommonJS.
 
 | Importing file                                                       | Value logged                                                            |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `main.mjs`, `main.mts`, or `main.js` in a `"type": "module"` package | `{ default: 'notes' }`, as when running the ES module directly in Node. |
 | `main.js` in a package with no `type` field                          | `'notes'`, the transpiler’s default export.                             |
 
-Unwrapping requires both `__esModule: true` and an **own** `default` property. A package that sets only the marker still imports as `module.exports`. Dynamic imports from `.cjs`, `.cts`, or a `"type": "commonjs"` package also use the Node interpretation.
+In the transpiler case, unwrapping requires a truthy `__esModule` and an **own** `default` property.
+A package that sets only the marker still imports as `module.exports`.
+Dynamic imports from `.cjs`, `.cts`, or a `"type": "commonjs"` package also use the Node interpretation.
 
 ### Publishing a library {#recommendations-for-library-authors}
 
@@ -81,14 +106,17 @@ For the dependency above, this adapter reads the string under either interpretat
 ```js
 import raw from './compiled.cjs';
 
-const value =
-  raw !== null && typeof raw === 'object' && raw.__esModule && Object.hasOwn(raw, 'default')
-    ? raw.default
-    : raw;
+const isObject = raw !== null && typeof raw === 'object';
+const marked = isObject && raw.__esModule;
+const unwrap = marked && Object.hasOwn(raw, 'default');
+const value = unwrap ? raw.default : raw;
 console.log(value);
 ```
 
 If the ambiguous import is inside a dependency, report the two observed values to its author. A local dependency patch can apply the adapter until a fix ships.
+
+If the dependency declares the default import as a string, TypeScript can narrow the object branch to `never` and report `TS2339` for `__esModule` or `default`.
+Describe both shapes at the adapter boundary when the declaration covers only the transpiled default.
 
 ## Legacy CommonJS syntax
 

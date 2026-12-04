@@ -14,7 +14,7 @@ import { Edit, Search } from '../icons';
 export const toolbar = [Edit, Search];
 ```
 
-Enable the experimental option. The icons in this example only define and re-export components, so the build can safely mark their index as [side-effect-free](./dead-code-elimination#marking-entire-modules-as-side-effect-free).
+The icons in this example only define and re-export components, so the build can mark their index as [side-effect-free](./dead-code-elimination#marking-entire-modules-as-side-effect-free).
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -22,13 +22,20 @@ import { defineConfig } from 'rolldown';
 export default defineConfig({
   input: 'src/toolbar.ts',
   experimental: { lazyBarrel: true },
-  treeshake: { moduleSideEffects: [{ test: /[\\/]icons[\\/]index\.ts$/, sideEffects: false }] },
+  treeshake: {
+    moduleSideEffects: [
+      {
+        test: /[\\/]icons[\\/]index\.ts$/,
+        sideEffects: false,
+      },
+    ],
+  },
 });
 ```
 
 The build follows the `Edit` and `Search` re-exports and skips `Trash`. A plugin, `package.json`, or a build rule can mark the barrel as side-effect-free. Only do this if importing it can safely skip initialization.
 
-## When more modules are needed
+## What Rolldown loads {#when-more-modules-are-needed}
 
 | How the barrel is used                                                                       | What Rolldown needs to load                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -39,6 +46,10 @@ The build follows the `Edit` and `Search` re-exports and skips `Trash`. A plugin
 | The barrel is an entry, or the consumer uses the whole namespace, `require()`, or `import()` | The complete set of exports may be needed. A nested barrel can still skip unused re-exports.                                                                                    |
 
 Naming `Edit` in an import can cause its file to load even if the caller never uses it. Tree shaking can still remove it from the output.
+
+With lazy barrels enabled and the barrel marked side-effect-free, `import Edit from './Edit'; export default Edit;` still defines a default export in the barrel itself.
+When a consumer asks for that export, all of the barrel’s imports can be loaded during the build.
+To forward the binding, use `export { default } from './Edit'`.
 
 ## Large barrel modules
 

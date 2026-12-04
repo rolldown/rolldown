@@ -1,6 +1,7 @@
 # Reducing Plugin Calls
 
-A Markdown plugin may inspect thousands of JavaScript files just to reject them. A hook filter lets Rolldown skip those calls.
+An early return still runs a callback on the JavaScript thread shared by plugins.
+A hook filter lets Rolldown skip dispatching the callback for files the plugin would reject.
 
 ## Find a candidate
 
@@ -8,7 +9,8 @@ Open `timing.md` in a [build report](./build-report). Look for a hook with many 
 
 ## Filter a third-party hook
 
-Wrap the plugin in [`withFilter`](/reference/Function.withFilter). For example, install `@rollup/plugin-yaml` and limit its transform to both YAML extensions.
+Wrap the plugin in [`withFilter`](/reference/Function.withFilter).
+This example uses `@rollup/plugin-yaml`.
 
 ```js
 import yaml from '@rollup/plugin-yaml';
@@ -20,8 +22,13 @@ export default {
 };
 ```
 
-The supplied filter replaces any existing filter on that hook. Keep its exclusions when narrowing it. For a plugin array, use `pluginNamePattern` to select the plugin you intend to change.
+The supplied filter replaces any existing filter on that hook.
+Keep its exclusions when narrowing it.
+For a plugin array, match the plugin name with `pluginNamePattern`.
 
-A `renderChunk` filter matches the generated `code`. For example, wrap a plugin that processes a particular marker with `withFilter(plugin, { renderChunk: { code: '__BUILD_STAMP__' } })`. The wrapper supports this hook in builds after 1.4.0. On 1.4.0, declare the filter on the plugin’s own `renderChunk` hook.
+A `renderChunk` filter matches the generated `code`.
+Match `__BUILD_STAMP__` with `withFilter(plugin, { renderChunk: { code: '__BUILD_STAMP__' } })`.
+The wrapper supports this hook in builds after 1.4.0.
+On 1.4.0, declare the filter on the plugin’s own `renderChunk` hook.
 
 Rebuild the same entry. Check that an imported YAML value still appears in the output and compare the hook counts in `timing.md`. If you own the plugin, [declare the filter on the hook](/apis/plugin-api/hook-filters).

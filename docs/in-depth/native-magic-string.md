@@ -1,14 +1,16 @@
 # Native MagicString
 
-A transform that edits a few positions in a module can use Rolldown’s native MagicString. Returning the edited object lets Rolldown carry the edits and their mappings into the next stage.
+Return the edited MagicString object from `transform` to preserve source mappings.
 
 ## Add an export to a generated module
 
-Suppose a generator marks its modules with a leading `/* generated */` comment. Turn that marker into a named export so an importer can check where the data came from. The rest of the module keeps its original source positions in the map.
+If a generator marks its modules with a leading `/* generated */` comment, replace the marker with a named export.
+The rest of the module keeps its original source positions in the map.
 
 ```js
 export function generatedHeader() {
   const marker = '/* generated */';
+  const header = "export const generatedBy = 'notes';";
   return {
     name: 'notes-generated-header',
     transform: {
@@ -17,7 +19,7 @@ export function generatedHeader() {
         if (!code.startsWith(marker)) return;
         const edits = meta.magicString;
         if (!edits) return;
-        edits.overwrite(0, marker.length, "export const generatedBy = 'notes';");
+        edits.overwrite(0, marker.length, header);
         return { code: edits };
       },
     },
@@ -26,6 +28,9 @@ export function generatedHeader() {
 ```
 
 Use the object supplied for this hook invocation. Returning `edits.toString()` would discard the edit history. Turn on [`output.sourcemap`](/reference/OutputOptions.sourcemap) to emit maps in the final bundle.
+
+When output source maps are enabled, Rolldown can generate the map in the background if you return the edited object without `map`.
+An explicit `edits.generateMap()` call runs synchronously.
 
 ## Support other plugin hosts
 

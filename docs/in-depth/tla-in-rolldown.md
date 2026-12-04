@@ -1,10 +1,12 @@
 # Top-Level Await
 
-A top-level `await` makes the module’s importers wait. It can also change when independent work starts once Rolldown combines several modules in a chunk.
+A top-level `await` makes the module’s importers wait.
+When the bundled module graph contains top-level `await`, use ES module output.
+A synchronous `require()` of a bundled module with top-level `await`, even through a dependency, is a build error.
 
 ## When do sibling modules start?
 
-Try these three files. The resolved promise is enough to give the module loader a chance to start another module.
+The resolved promise is enough to give the module loader a chance to start another module.
 
 ```js [settings.mjs]
 console.log('Start settings');
@@ -31,19 +33,15 @@ npx rolldown main.mjs --file dist/main.mjs
 node dist/main.mjs
 ```
 
-In the source run, both `Start` messages appear before either `Finish` message. In the single bundled chunk, `Finish settings` can appear before `Start translations`. The `Ready` message comes last in both runs. If those promises represented network requests, the second request could start later after bundling.
+In the source run, both `Start` messages appear before either `Finish`, as with two operations started for `Promise.all`.
+The single bundled chunk prints `Finish settings` before `Start translations` because it runs the awaits in sequence.
+The `Ready` message comes last in both runs.
+If the first module waits for work that only the second can start, the bundled entry can stop before it prints `Ready`.
 
-## Start independent requests together
+<span id="start-independent-requests-together"></span>
 
-When two requests should overlap, start them together explicitly.
+See [how to start independent requests together](/guide/code-splitting#start-independent-requests-together) when the operations need to overlap.
 
-```js
-const [settings, translations] = await Promise.all([
-  fetch('/settings.json').then((response) => response.json()),
-  fetch('/translations.json').then((response) => response.json()),
-]);
-```
+<span id="support-a-commonjs-caller"></span>
 
-## Support a CommonJS caller
-
-Use ES module output for a graph containing top-level `await`. A synchronous `require()` of a bundled module with top-level `await`, even through a dependency, is a build error. For a library that must also support CommonJS, move asynchronous initialization into an exported async function and let the caller await it.
+To ship CommonJS, [put asynchronous setup in a function the caller awaits](/guide/code-splitting#support-a-commonjs-caller).

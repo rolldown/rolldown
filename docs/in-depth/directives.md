@@ -12,13 +12,14 @@ Make a client-facing module an entry if its consumers need to see the directive 
 export { Editor } from './Editor.js';
 ```
 
-If `src/client.js` is an entry, its output keeps `'use client'`. If another entry imports it and both files become one module, Rolldown can drop the inner file’s directive. This is what the warning about an ignored module-level directive means.
+When bundling, Rolldown warns about module-level directives other than `'use strict'`.
+The warning can appear even when the directive survives in the output.
+If another entry imports `src/client.js` only for the re-export, `output.preserveModules` can still drop the file and its directive.
 
-| Where the framework expects the directive | How to keep it there                                                                                                |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| One public client entry                   | Put the directive at the top of that entry.                                                                         |
-| Individual source modules                 | Use [`output.preserveModules`](/reference/OutputOptions.preserveModules) to retain module boundaries in the output. |
-| Every chunk in one output                 | Set [`output.banner`](/reference/OutputOptions.banner) to `"'use client';"`. This also marks shared chunks.         |
+| Where the framework expects the directive | How to keep it there                                                                                        |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| One public client entry                   | Put the directive at the top of that entry.                                                                 |
+| Every chunk in one output                 | Set [`output.banner`](/reference/OutputOptions.banner) to `"'use client';"`. This also marks shared chunks. |
 
 A directive inside a function stays with that function.
 

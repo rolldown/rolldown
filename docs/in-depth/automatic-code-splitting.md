@@ -1,16 +1,19 @@
 # How Rolldown Splits Code
 
-Rolldown groups modules by the entries that need them. For a first dynamic import, start with the [click-to-load editor](/guide/code-splitting).
+Rolldown groups modules by the entries that need them.
+Use [chunk groups](/guide/code-splitting#put-a-dependency-in-its-own-chunk) to choose which modules belong in a file.
 
 ## What loads with an entry? {#entry-chunks}
 
 Rolldown follows static imports and bundled `require()` calls to find the modules an entry needs. A bundled `import()` can create another entry whose code the runtime loads when that call runs. If the parent already loaded a dependency, the dynamic entry can reuse it.
 
-For normal split output, [`output.entryFileNames`](/reference/OutputOptions.entryFileNames) names the entries from [`input`](/reference/InputOptions.input). [`output.chunkFileNames`](/reference/OutputOptions.chunkFileNames) names shared chunks, dynamic entries, and plugin-emitted chunks without an explicit filename. With [`output.preserveModules`](/reference/OutputOptions.preserveModules), the emitted modules use `entryFileNames`. [Filename patterns](/reference/OutputOptions.chunkFileNames)
+## Name the output files
+
+For normal split output, [`output.entryFileNames`](/reference/OutputOptions.entryFileNames) names the entries from [`input`](/reference/InputOptions.input).
+[`output.chunkFileNames`](/reference/OutputOptions.chunkFileNames) names shared chunks, dynamic entries, and plugin-emitted chunks without an explicit filename.
+With [`output.preserveModules`](/reference/OutputOptions.preserveModules), the emitted modules use `entryFileNames`.
 
 ## Why more than one shared chunk? {#common-chunks}
-
-Consider the helpers used by three entries in a notes app.
 
 | Helper             | Entries that need it  |
 | ------------------ | --------------------- |
@@ -18,9 +21,11 @@ Consider the helpers used by three entries in a notes app.
 | Read the selection | Editor, preview       |
 | Sort the notes     | List                  |
 
-All three entries can share the formatter. Only the editor and preview need the selection helper. Putting both helpers in one chunk would make the list load selection code and run any top-level event listeners it registers.
+Putting the formatter and the selection helper in one chunk would make the list load selection code and run any top-level event listeners it registers.
 
-The editor and preview see the same counter if the selection helper maintains state. [Chunk groups](./manual-code-splitting) control where modules live. [Inlining](./inline-common-chunks) can save a request by copying code.
+Automatic splitting keeps one copy of each module, even when putting a copy in each entry would reduce requests or preserve initialization order.
+The editor and preview see the same counter if the selection helper maintains state.
+[Inlining](./inline-common-chunks) can save a request by copying code.
 
 ## Preserve initialization order {#respecting-execution-order-doesn-t-take-precedence}
 
@@ -80,8 +85,49 @@ digraph {
 If the shortcuts read settings during registration, that order matters. Rebuild with [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) and run the same entry again.
 
 ```sh
-npx rolldown src/edit.js src/preview.js --dir dist --strictExecutionOrder
+npx rolldown src/edit.js src/preview.js \
+  --dir dist --strictExecutionOrder
 node dist/edit.js
 ```
 
 The editor now prints `Settings loaded` first. Rolldown wraps module initialization so it can run in source order across chunks. Those wrappers can increase output size.
+
+## Initialization across a dynamic import
+
+An entry that awaits a dynamic import can hit the same order problem even if there is only one configured entry.
+
+```js [main.mjs]
+import './setup.mjs';
+import './show-message.mjs';
+
+await import('./lazy.mjs');
+```
+
+```js [setup.mjs]
+globalThis.message = 'hello, world';
+```
+
+```js [show-message.mjs]
+console.log(globalThis.message);
+```
+
+```js [lazy.mjs]
+import './show-message.mjs';
+
+console.log('lazy');
+```
+
+```sh
+node main.mjs
+npx rolldown main.mjs --dir dist --entryFileNames '[name].mjs'
+node dist/main.mjs
+npx rolldown main.mjs --dir strict \
+  --entryFileNames '[name].mjs' --strictExecutionOrder
+node strict/main.mjs
+```
+
+The source prints `hello, world` followed by `lazy`.
+In the default build, the loader runs the shared `show-message` chunk before `setup.mjs`, so it prints `undefined` followed by `lazy`.
+The strict build prints the source order.
+
+If a wrapped entry’s code moves into another chunk, Rolldown can leave a small file at the entry URL that imports that chunk and calls its initializer.

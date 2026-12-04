@@ -1,5 +1,5 @@
 use std::sync::{
-  Arc,
+  Arc, Mutex as StdMutex,
   atomic::{AtomicBool, AtomicU32},
 };
 
@@ -65,6 +65,9 @@ pub struct DevEngine {
   /// here always observe the latest build. Powers the engine-level module queries.
   module_infos: rolldown_common::SharedModuleInfoDashMap,
   module_side_effects_overrides: rolldown_common::SharedModuleSideEffectsOverrides,
+  /// The coordinator's watcher. Tests read it directly, without waiting for the coordinator.
+  #[cfg(test)]
+  watcher: Arc<StdMutex<FsWatcher>>,
 }
 
 impl DevEngine {
@@ -119,13 +122,13 @@ impl DevEngine {
     };
 
     let event_handler = BundleCoordinator::create_watcher_event_handler(coordinator_tx.clone());
-    let watcher = FsWatcher::new(event_handler, &watcher_config)?;
+    let watcher = Arc::new(StdMutex::new(FsWatcher::new(event_handler, &watcher_config)?));
 
     let coordinator = BundleCoordinator::new(
       Arc::clone(&bundler),
       Arc::clone(&ctx),
       coordinator_rx,
-      watcher,
+      Arc::clone(&watcher),
       watcher_config.cwd,
       Arc::clone(&next_hmr_patch_id),
     );
@@ -143,6 +146,8 @@ impl DevEngine {
       next_hmr_patch_id,
       module_infos,
       module_side_effects_overrides,
+      #[cfg(test)]
+      watcher,
     })
   }
 
@@ -471,8 +476,10 @@ impl DevEngine {
       // The compile added the files it loaded to the watch list of the latest build.
       // A new build can start before the coordinator reads this message, and its list
       // starts empty, so send this list with the message.
+      // The page runs the route as soon as it gets the code, and an edit made before the
+      // watch starts is never seen, so wait until the coordinator watches the files.
       // See internal-docs/dev-engine/implementation.md §15.
-      self.notify_module_changed(proxy_module_id, watch_files, rebuild);
+      self.notify_module_changed(proxy_module_id, watch_files, rebuild).await;
     }
 
     if let Ok(output) = &mut result {
@@ -495,18 +502,24 @@ impl DevEngine {
   }
 
   /// Notify the coordinator that a lazy compile ran. It always watches the compile's files,
-  /// and queues a rebuild only when `rebuild` is true.
-  fn notify_module_changed(
+  /// and queues a rebuild only when `rebuild` is true. Returns once the files are watched.
+  async fn notify_module_changed(
     &self,
     module_id: String,
     watch_files: Arc<FxDashSet<ArcStr>>,
     rebuild: bool,
   ) {
-    let _ = self.coordinator_sender.unbounded_send(CoordinatorMsg::ModuleChanged {
+    let (reply, watched) = futures::channel::oneshot::channel();
+    let sent = self.coordinator_sender.unbounded_send(CoordinatorMsg::ModuleChanged {
       module_id,
       watch_files,
       rebuild,
+      reply,
     });
+    if sent.is_ok() {
+      // After `Close`, the coordinator drops the message and its `reply`, so this await ends.
+      let _ = watched.await;
+    }
   }
 
   pub async fn close(&self) -> BuildResult<()> {
@@ -663,17 +676,12 @@ mod tests {
     );
   }
 
-  /// A lazy compile adds the files it loads to the watch list of the build it runs
-  /// against. A build that starts before the coordinator handles the compile's
-  /// `ModuleChanged` begins with an empty list, and no later build loads those cached
-  /// modules again, so the coordinator must still end up watching them.
-  #[cfg(feature = "testing")]
-  #[tokio::test]
-  async fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
+  /// A lazy-mode engine for `main.js`, which imports `lazy.js` with `import()`. `lazy.js`
+  /// imports `dep.js`. Returns the engine, the dir, and the paths of `lazy.js` and `dep.js`.
+  fn lazy_watch_fixture(name: &str) -> (super::DevEngine, std::path::PathBuf, String, String) {
     use rolldown::{DevModeOptions, ExperimentalOptions};
-    use rolldown_common::ScanMode;
 
-    let dir = std::env::temp_dir().join(format!("rolldown-dev-lazy-watch-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // The resolver returns real paths, and the temp dir can sit behind a symlink.
     let dir = dunce::canonicalize(&dir).unwrap();
@@ -706,24 +714,63 @@ mod tests {
       },
     )
     .unwrap();
+    (engine, dir, lazy, dep)
+  }
+
+  /// A lazy compile adds the files it loads to the watch list of the build it runs
+  /// against. A build that starts before the coordinator handles the compile's
+  /// `ModuleChanged` begins with an empty list, and no later build loads those cached
+  /// modules again, so the coordinator must still end up watching them.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
+    use rolldown_common::ScanMode;
+
+    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch");
     engine.run().await.unwrap();
     let watched = engine.get_watched_files().await.unwrap();
     assert!(!watched.contains(&lazy) && !watched.contains(&dep), "not loaded before the compile");
 
-    engine
-      .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
-      .await
-      .unwrap();
-    // The compile has sent `ModuleChanged`. The coordinator runs on a runtime worker, so it
-    // can read the message before or after this build replaces the list; the message carries
-    // the compile's list, so the files must end up watched in both orders.
-    engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+    // `join` polls the compile first, so the compile takes the bundler lock first. The build
+    // takes the lock when the compile releases it. The test runs on one thread, so the
+    // coordinator handles `ModuleChanged` only after that, when both futures wait.
+    let compile = engine.compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".into());
+    let build = async {
+      engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+    };
+    let (compiled, ()) = futures::future::join(compile, build).await;
+    compiled.unwrap();
     engine.ensure_latest_bundle_output().await.unwrap();
 
     let watched = engine.get_watched_files().await.unwrap();
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(watched.contains(&lazy) && watched.contains(&dep), "{watched:#?}");
+  }
+
+  /// The page runs a lazy route as soon as it gets the code, and an edit made before the
+  /// coordinator watches the route's files is never seen. So the compile returns only once
+  /// they are watched.
+  #[tokio::test]
+  async fn lazy_compile_returns_after_its_files_are_watched() {
+    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
+    engine.run().await.unwrap();
+
+    engine
+      .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
+      .await
+      .unwrap();
+    // Read the watcher itself: a coordinator message would wait behind `ModuleChanged`. The
+    // test runs on one thread, so the coordinator has handled `ModuleChanged` here only if
+    // the compile waited for it.
+    let watched = {
+      let watcher = engine.watcher.lock().unwrap();
+      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+    };
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(watched, [true, true]);
   }
 
   /// The modules of a lazy entry are not in memory before the entry is compiled, so the compile

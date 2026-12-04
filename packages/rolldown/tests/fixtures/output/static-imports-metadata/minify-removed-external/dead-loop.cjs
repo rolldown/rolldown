@@ -1,0 +1,1 @@
+while (false) require('ext');

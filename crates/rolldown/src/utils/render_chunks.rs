@@ -4,8 +4,8 @@ use anyhow::Result;
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use rolldown_common::{
-  ChunkTable, InsChunkIdx, InstantiatedChunk, ModuleTable, RollupRenderedChunk,
-  SharedNormalizedBundlerOptions,
+  ChunkTable, InsChunkIdx, InstantiatedChunk, ModuleIdx, ModuleTable, RollupRenderedChunk,
+  SharedNormalizedBundlerOptions, StaticImport,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::{HookRenderChunkArgs, SharedPluginDriver};
@@ -82,6 +82,7 @@ pub async fn render_chunks(
             map: asset.map.take(),
             sourcemaps,
             filename: asset.preliminary_filename.to_string(),
+            body_only_externals: std::mem::take(&mut asset.ecma_meta.body_only_external_imports),
           };
           let minifier = Arc::clone(minifier);
           Some(spawn_on_rayon(move || job.run(&minifier)))
@@ -104,10 +105,17 @@ pub async fn render_chunks(
   let mut warnings = vec![];
   for (index, chunk_warnings, minified) in rendered {
     if let Some(minified) = minified {
-      let (code, map) = minified.await?;
+      let (code, map, removed_externals) = minified.await?;
       let asset = &mut assets[InsChunkIdx::from(index)];
       asset.content = code.into();
       asset.map = map;
+      if !removed_externals.is_empty() {
+        // `finalize_assets` builds `chunk.imports` from `static_imports`.
+        // See internal-docs/code-splitting/implementation.md (Chunk Import Order).
+        asset.ecma_meta.static_imports.retain(|import| {
+          !matches!(import, StaticImport::External(idx) if removed_externals.contains(idx))
+        });
+      }
     }
     warnings.extend(chunk_warnings);
   }
@@ -136,17 +144,31 @@ struct MinifyJob {
   map: Option<SourceMap>,
   sourcemaps: Vec<SourceMap>,
   filename: String,
+  /// `EcmaAssetMeta::body_only_external_imports` of the chunk.
+  body_only_externals: Vec<(ModuleIdx, ArcStr)>,
 }
 
 impl MinifyJob {
-  fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
-    let Self { code, map, sourcemaps, filename } = self;
+  /// Returns the minified code, its map, and the externals of `body_only_externals` whose loads
+  /// the minifier removed.
+  fn run(
+    self,
+    minifier: &ChunkMinifier,
+  ) -> BuildResult<(String, Option<SourceMap>, Vec<ModuleIdx>)> {
+    let Self { code, map, sourcemaps, filename, body_only_externals } = self;
     let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
       None => map,
     };
     drop(sourcemaps);
-    minifier.minify(code, map, &filename)
+    let specifiers = body_only_externals.iter().map(|(_, path)| path.as_str()).collect::<Vec<_>>();
+    let (code, map, removed) = minifier.minify(code, map, &filename, &specifiers)?;
+    let removed_externals = body_only_externals
+      .iter()
+      .zip(removed)
+      .filter_map(|(&(idx, _), removed)| removed.then_some(idx))
+      .collect();
+    Ok((code, map, removed_externals))
   }
 }
 

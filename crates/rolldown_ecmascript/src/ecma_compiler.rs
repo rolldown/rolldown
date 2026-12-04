@@ -2,11 +2,15 @@ use std::path::PathBuf;
 
 use arcstr::ArcStr;
 use oxc::{
-  allocator::Allocator,
+  allocator::{Allocator, ArenaVec},
   ast::{
-    ast::{Program, Statement},
+    ast::{
+      Argument, CallExpression, ExportAllDeclaration, ExportFromDeclaration, Expression,
+      ImportDeclaration, Program, Statement, StringLiteral,
+    },
     builder::AstBuilder,
   },
+  ast_visit::{VisitJs, walk_js},
   codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions, LegalComment},
   minifier::{ManglePropertyCache, Minifier, MinifierOptions},
   parser::{ParseOptions, Parser},
@@ -118,10 +122,7 @@ impl EcmaCompiler {
       .build(program)
   }
 
-  /// The returned map borrows `source_text` (its `sourcesContent` and token names are slices
-  /// of it) — callers that keep it beyond the borrow must `into_owned` it; callers that only
-  /// feed it to `collapse_sourcemaps` can use it as-is and skip that copy.
-  /// The property-mangle cache is present when property mangling ran.
+  /// Removes dead code from `source_text`, and minifies it when `compress` is `true`.
   #[expect(clippy::too_many_arguments)]
   pub fn dce_or_minify<'a>(
     allocator: &'a Allocator,
@@ -132,7 +133,8 @@ impl EcmaCompiler {
     compress: bool,
     minify_options: MinifierOptions,
     codegen_options: CodegenOptions,
-  ) -> BuildResult<(String, Option<SourceMap<'a>>, Option<ManglePropertyCache>)> {
+    watched_specifiers: &[&str],
+  ) -> BuildResult<DceOrMinifyReturn<'a>> {
     let ret = Parser::new(allocator, source_text, source_type)
       .with_options(ParseOptions { preserve_parens: false, ..ParseOptions::default() })
       .parse();
@@ -149,6 +151,10 @@ impl EcmaCompiler {
       );
     }
     let mut program = ret.program;
+    // Only a specifier that the source loads can be reported. A `renderChunk` hook can rewrite a
+    // specifier before minification, and that is not a removal by the minifier.
+    let loaded_before =
+      SpecifierLoads::find(&program, watched_specifiers, &vec![true; watched_specifiers.len()]);
     let minifier = Minifier::new(minify_options);
     let ret = if compress {
       minifier.minify(allocator, &mut program)
@@ -159,6 +165,12 @@ impl EcmaCompiler {
       // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
       program.comments.retain(|comment| !comment.is_legal());
     }
+    let removed_loads = if loaded_before.contains(&true) {
+      let loaded_after = SpecifierLoads::find(&program, watched_specifiers, &loaded_before);
+      loaded_before.iter().zip(loaded_after).map(|(before, after)| *before && !after).collect()
+    } else {
+      vec![false; watched_specifiers.len()]
+    };
     let property_mangle_cache = ret.property_mangle_cache;
     let ret = Codegen::new()
       .with_options(CodegenOptions {
@@ -168,7 +180,100 @@ impl EcmaCompiler {
       .with_scoping(ret.scoping)
       .with_private_member_mappings(ret.class_private_mappings)
       .build(&program);
-    Ok((ret.code, ret.map, property_mangle_cache))
+    Ok(DceOrMinifyReturn { code: ret.code, map: ret.map, property_mangle_cache, removed_loads })
+  }
+}
+
+pub struct DceOrMinifyReturn<'a> {
+  pub code: String,
+  /// The map borrows `source_text` (its `sourcesContent` and token names are slices of it) —
+  /// callers that keep it beyond the borrow must `into_owned` it; callers that only feed it to
+  /// `collapse_sourcemaps` can use it as-is and skip that copy.
+  pub map: Option<SourceMap<'a>>,
+  /// Present when property mangling ran.
+  pub property_mangle_cache: Option<ManglePropertyCache>,
+  /// One entry for each of `watched_specifiers`. An entry is `true` when the source loads the
+  /// specifier and the minified program does not. See `SpecifierLoads`.
+  pub removed_loads: Vec<bool>,
+}
+
+/// Finds which of `specifiers` a program loads. The check uses the possible values of a call's
+/// first argument and the sources of import and export declarations. The minifier can rename or
+/// inline the `__require` helper, so the check uses arguments for calls.
+struct SpecifierLoads<'s> {
+  specifiers: &'s [&'s str],
+  /// The specifiers to look for.
+  wanted: &'s [bool],
+  loaded: Vec<bool>,
+  /// The number of wanted specifiers not found yet. The walk stops when it is 0.
+  missing: usize,
+}
+
+impl<'s> SpecifierLoads<'s> {
+  /// Returns one entry for each of `specifiers`: `true` when the program loads the specifier and
+  /// its entry in `wanted` is `true`.
+  fn find(program: &Program<'_>, specifiers: &'s [&'s str], wanted: &'s [bool]) -> Vec<bool> {
+    let missing = wanted.iter().filter(|wanted| **wanted).count();
+    let mut loads = Self { specifiers, wanted, loaded: vec![false; specifiers.len()], missing };
+    if loads.missing > 0 {
+      loads.visit_program(program);
+    }
+    loads.loaded
+  }
+
+  fn mark(&mut self, source: &StringLiteral<'_>) {
+    for (index, specifier) in self.specifiers.iter().enumerate() {
+      if self.wanted[index] && !self.loaded[index] && source.value == *specifier {
+        self.loaded[index] = true;
+        self.missing -= 1;
+      }
+    }
+  }
+
+  fn mark_argument(&mut self, argument: &Expression<'_>) {
+    // Compression can merge require() calls into one call with a conditional or logical argument.
+    match argument {
+      Expression::StringLiteral(source) => self.mark(source),
+      Expression::ConditionalExpression(expression) => {
+        self.mark_argument(&expression.consequent);
+        self.mark_argument(&expression.alternate);
+      }
+      Expression::LogicalExpression(expression) => {
+        self.mark_argument(&expression.left);
+        self.mark_argument(&expression.right);
+      }
+      _ => {}
+    }
+  }
+}
+
+impl<'a> VisitJs<'a> for SpecifierLoads<'_> {
+  fn visit_statements(&mut self, it: &ArenaVec<'a, Statement<'a>>) {
+    for statement in it {
+      if self.missing == 0 {
+        return;
+      }
+      self.visit_statement(statement);
+    }
+  }
+
+  fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+    if let Some(argument) = it.arguments.first().and_then(Argument::as_expression) {
+      self.mark_argument(argument);
+    }
+    walk_js::walk_call_expression(self, it);
+  }
+
+  fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+    self.mark(&it.source);
+  }
+
+  fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
+    self.mark(&it.source);
+  }
+
+  fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+    self.mark(&it.source);
   }
 }
 
@@ -177,6 +282,39 @@ fn basic_test() {
   let ast = EcmaCompiler::parse("", "const a = 1;".to_string(), SourceType::default()).unwrap();
   let code = EcmaCompiler::print_with(&ast, PrintOptions::default()).code;
   assert_eq!(code, "const a = 1;\n");
+}
+
+#[test]
+fn dce_or_minify_reports_removed_loads() {
+  use oxc::minifier::CompressOptions;
+
+  let source = "import 'imported';
+export * from 'star';
+export { named } from 'named';
+console.log(require('dropped'));
+console.log(require('dropped-and-kept'));
+export function nested() {
+  return () => require('nested') + require('dropped-and-kept');
+}";
+  let watched = ["dropped", "dropped-and-kept", "nested", "imported", "star", "named", "absent"];
+  let allocator = Allocator::default();
+  let ret = EcmaCompiler::dce_or_minify(
+    &allocator,
+    source,
+    SourceType::mjs(),
+    false,
+    "input.js",
+    true,
+    MinifierOptions {
+      compress: Some(CompressOptions { drop_console: true, ..CompressOptions::default() }),
+      ..MinifierOptions::default()
+    },
+    CodegenOptions::default(),
+    &watched,
+  )
+  .unwrap();
+  assert!(!ret.code.contains("\"dropped\""));
+  assert_eq!(ret.removed_loads, [true, false, false, false, false, false, false]);
 }
 #[derive(Debug, Default)]
 

@@ -88,18 +88,22 @@ impl ChunkMinifier {
   }
 
   /// Minifies one chunk's code, returning the new code and its map chained onto `map`.
+  ///
+  /// The last value has one entry for each of `watched_specifiers`: `true` when the code loads
+  /// the specifier and the minified code does not (`EcmaCompiler::dce_or_minify`).
   #[tracing::instrument(level = "debug", skip_all)]
   pub fn minify(
     &self,
     content: String,
     map: Option<SourceMap>,
     filename: &str,
-  ) -> BuildResult<(String, Option<SourceMap>)> {
+    watched_specifiers: &[&str],
+  ) -> BuildResult<(String, Option<SourceMap>, Vec<bool>)> {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
-    let (minified_content, detached_new_map, chunk_property_mangle_cache) = {
+    let (minified_content, detached_new_map, chunk_property_mangle_cache, removed_loads) = {
       // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
-      let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
+      let ret = EcmaCompiler::dce_or_minify(
         &allocator_guard,
         &content,
         self.source_type,
@@ -108,13 +112,14 @@ impl ChunkMinifier {
         self.compress,
         self.minify_options.clone(),
         self.codegen_options.clone(),
+        watched_specifiers,
       )?;
-      let detached = new_map.map(|m| {
+      let detached = ret.map.map(|m| {
         let p = m.into_parts();
         let names = p.names.into_iter().map(|n| Cow::Owned(n.into_owned())).collect();
         SourceMap::new(None, names, None, vec![], vec![], p.tokens, None)
       });
-      (minified_content, detached, chunk_property_mangle_cache)
+      (ret.code, detached, ret.property_mangle_cache, ret.removed_loads)
     };
     // Release the Oxc AST arena and unminified chunk string before sourcemap composition allocates.
     drop(allocator_guard);
@@ -129,7 +134,7 @@ impl ChunkMinifier {
     let collapsed_map = map
       .zip(detached_new_map)
       .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
-    Ok((minified_content, collapsed_map))
+    Ok((minified_content, collapsed_map, removed_loads))
   }
 
   pub fn into_mangle_cache(self) -> Option<BTreeMap<String, Option<String>>> {

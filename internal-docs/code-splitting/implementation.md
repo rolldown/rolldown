@@ -530,6 +530,12 @@ The chunk renders its chunk imports and its candidate external imports in the or
 
 `chunk.imports` keeps the relative order of the emitted dependencies in `Chunk::static_imports`. Externals emitted by a module body or from an indirect CommonJS binding that were absent from the list follow in module execution order.
 
+Minification can remove the only load of an external that only module bodies load. `dropConsole` removes `console.log(require('ext'))`, and compression removes a `require()` in dead code. `EcmaGenerator` records these externals with their import paths in `EcmaAssetMeta::body_only_external_imports`.
+
+Before and after minification, `EcmaCompiler::dce_or_minify` checks the sources of import and export declarations and the first argument of each call. A call can keep more than one path if compression merges two `require()` calls into one. The check looks at both branches of conditional arguments and both operands of logical arguments. Each walk stops when it finds all the paths it looks for. When minification removes the last load, `render_chunks` removes the external from `static_imports`. This removes it from `chunk.imports` in `generateBundle` (`output/static-imports-metadata/minify-removed-external` in the Node tests).
+
+The check covers only these externals. The minifier keeps the other top-level imports and `require()` calls of a chunk, and an IIFE chunk gets its other externals from globals, with no import path in the code. The check does not cover one exception: the minifier removes an unused `import defer` or `import source` declaration, and `chunk.imports` still lists that external. The comparison with the code before minification keeps the list unchanged when a `renderChunk` hook rewrites a specifier, as without minification. The `renderChunk` hooks run before the check, and `augmentChunkHash` receives the rendered chunk from before it, so their `chunk.imports` still lists the external.
+
 In the default mode, imported chunks and external modules evaluate before the chunk body, even when the source would evaluate a module inside that chunk first. See [Automatic Code Splitting](../../docs/in-depth/automatic-code-splitting.md).
 
 ## Lazy Module Initialization Order

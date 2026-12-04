@@ -1,0 +1,1 @@
+if (DEBUG) require('ext');

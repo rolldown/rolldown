@@ -10,6 +10,7 @@ use crate::{
 };
 
 use anyhow::Result;
+use arcstr::ArcStr;
 use oxc_str::CompactStr;
 use rolldown_common::{
   AddonRenderContext, ChunkIdx, EcmaAssetMeta, InstantiatedChunk, ModuleId, ModuleIdx,
@@ -116,6 +117,7 @@ pub struct EcmaGenerator<'a> {
   ctx: GenerateContext<'a>,
   rendered_chunk: Arc<RollupRenderedChunk>,
   static_imports: Vec<StaticImport>,
+  body_only_external_imports: Vec<(ModuleIdx, ArcStr)>,
   rendered_module_sources: RenderedModuleSources,
   carried_sources: Vec<(ChunkIdx, RenderedModuleSources)>,
   warnings: Vec<BuildDiagnostic>,
@@ -185,7 +187,8 @@ impl<'a> EcmaGenerator<'a> {
 
     let chunk = ctx.chunk;
     let indirect = &chunk.import_symbol_from_external_modules;
-    let mut emitted: FxIndexSet<_> = chunk.body_external_imports.iter().copied().collect();
+    // The externals that the chunk imports outside its module bodies.
+    let mut chunk_level: FxIndexSet<ModuleIdx> = FxIndexSet::default();
     let mut stars: FxIndexSet<_> = chunk.entry_level_external_module_idx.iter().copied().collect();
     stars.retain(|id| ctx.options.format.is_esm() || !indirect.contains(id));
     let emitted_id = |id: ModuleIdx, names: &[(ModuleIdx, rolldown_common::NamedImport)]| {
@@ -197,13 +200,23 @@ impl<'a> EcmaGenerator<'a> {
       if !ctx.options.format.is_esm() {
         stars.swap_remove(id);
       }
-      emitted.extend(emitted_id(*id, names));
+      chunk_level.extend(emitted_id(*id, names));
     }
     if matches!(ctx.options.format, OutputFormat::Cjs) {
-      emitted.extend(indirect.iter().filter_map(|&id| emitted_id(id, &[])));
+      chunk_level.extend(indirect.iter().filter_map(|&id| emitted_id(id, &[])));
     }
-    emitted.extend(stars);
-    emitted.extend(chunk.node_require_import().map(|(id, _)| id));
+    chunk_level.extend(stars);
+    chunk_level.extend(chunk.node_require_import().map(|(id, _)| id));
+    let mut emitted: FxIndexSet<_> = chunk.body_external_imports.iter().copied().collect();
+    let body_only_external_imports = emitted
+      .iter()
+      .filter(|id| !chunk_level.contains(*id))
+      .map(|&id| {
+        let importee = ctx.link_output.module_table[id].as_external().unwrap();
+        (id, importee.get_import_path(chunk, ctx.resolved_paths))
+      })
+      .collect();
+    emitted.extend(chunk_level);
     let mut static_imports = chunk.static_imports.clone();
     static_imports.retain(|import| match import {
       StaticImport::External(id) => emitted.swap_remove(id),
@@ -216,6 +229,7 @@ impl<'a> EcmaGenerator<'a> {
       ctx,
       rendered_chunk,
       static_imports,
+      body_only_external_imports,
       rendered_module_sources,
       carried_sources,
       warnings: sourcemap_broken_warnings,
@@ -447,6 +461,7 @@ impl<'a> EcmaGenerator<'a> {
       ctx,
       rendered_chunk,
       static_imports,
+      body_only_external_imports,
       rendered_module_sources,
       carried_sources,
       warnings,
@@ -476,6 +491,7 @@ impl<'a> EcmaGenerator<'a> {
           debug_id: 0,
           imports: vec![],
           static_imports,
+          body_only_external_imports,
           dynamic_imports: vec![],
           file_dir: file_dir.to_path_buf(),
           sourcemap_filename: None,

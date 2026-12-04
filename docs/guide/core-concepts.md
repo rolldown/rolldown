@@ -14,7 +14,7 @@ export function minutesToRead(text: string) {
 }
 ```
 
-Give each entry a name. Switch from `output.file` to `output.dir` so Rolldown can write multiple chunks.
+Give each entry a name. Switch from [`output.file`](/reference/OutputOptions.file) to [`output.dir`](/reference/OutputOptions.dir) so Rolldown can write multiple chunks.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';

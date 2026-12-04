@@ -45,8 +45,8 @@ Use `sourcemap: true` for a linked `.map` file, `'inline'` to embed it, or `'hid
 
 ## Keep names used at runtime
 
-Enable `output.keepNames` if a framework reads `Function.name`. To inspect unused-code removal in readable output, use `output.minify: 'dce-only'`. [Minification](/reference/OutputOptions.minify)
+Enable [`output.keepNames`](/reference/OutputOptions.keepNames) if a framework reads `Function.name`. To inspect unused-code removal in readable output, use [`output.minify: 'dce-only'`](/reference/OutputOptions.minify). [Minification](/reference/OutputOptions.minify)
 
 ## Clean generated files
 
-`output.cleanDir: true` empties `output.dir` before generating files. Use it only for a dedicated output directory. For sequential outputs in one directory, clean on the first write. Give concurrent builds separate directories. A build using `output.file` leaves its neighbors alone. [Output cleanup](/reference/OutputOptions.cleanDir)
+[`output.cleanDir: true`](/reference/OutputOptions.cleanDir) empties [`output.dir`](/reference/OutputOptions.dir) before generating files. Use it only for a dedicated output directory. For sequential outputs in one directory, clean on the first write. Give concurrent builds separate directories. A build using [`output.file`](/reference/OutputOptions.file) leaves its neighbors alone.

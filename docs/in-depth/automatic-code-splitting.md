@@ -6,7 +6,7 @@ Rolldown groups modules by the entries that need them. For a first dynamic impor
 
 Rolldown follows static imports and bundled `require()` calls to find the modules an entry needs. A bundled `import()` can create another entry whose code the runtime loads when that call runs. If the parent already loaded a dependency, the dynamic entry can reuse it.
 
-For normal split output, `output.entryFileNames` names the entries from `input`. `output.chunkFileNames` names shared chunks, dynamic entries, and plugin-emitted chunks without an explicit filename. With `output.preserveModules`, the emitted modules use `entryFileNames`. [Filename patterns](/reference/OutputOptions.chunkFileNames)
+For normal split output, [`output.entryFileNames`](/reference/OutputOptions.entryFileNames) names the entries from [`input`](/reference/InputOptions.input). [`output.chunkFileNames`](/reference/OutputOptions.chunkFileNames) names shared chunks, dynamic entries, and plugin-emitted chunks without an explicit filename. With [`output.preserveModules`](/reference/OutputOptions.preserveModules), the emitted modules use `entryFileNames`. [Filename patterns](/reference/OutputOptions.chunkFileNames)
 
 ## Why more than one shared chunk? {#common-chunks}
 

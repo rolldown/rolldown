@@ -13,7 +13,7 @@ export default defineConfig({
 });
 ```
 
-The plugin marks the selected dependencies external and emits imports for them. Configure those dependencies only in the plugin. A top-level `external` match runs first and leaves its `require()` untouched. `skipDuplicateCheck` silences the duplicate warning without changing that behavior.
+The plugin marks the selected dependencies external and emits imports for them. Configure those dependencies only in the plugin. A top-level [`external`](/reference/InputOptions.external) match runs first and leaves its `require()` untouched. `skipDuplicateCheck` silences the duplicate warning without changing that behavior.
 
 ## Check the dependency’s exports
 

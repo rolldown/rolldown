@@ -1,10 +1,10 @@
 # Configuring a Build
 
-Set `input` to the files where the build starts. Set `output` to choose the format, location, and filenames of the bundle.
+Set [`input`](/reference/InputOptions.input) to the files where the build starts. Use [`output`](/reference/Interface.OutputOptions) to choose the format, location, and filenames of the bundle. Run `npx rolldown -c` to load the config. See the [CLI reference](/apis/cli#configuration-files) for config file discovery and loaders.
 
 ## Choose a platform
 
-For a command-line tool that uses Node built-ins, set `platform: 'node'`. You can still emit ES modules.
+Set [`platform`](/reference/InputOptions.platform) to choose how imports resolve and [`output.format`](/reference/OutputOptions.format) to choose the module syntax. Here, the Node platform leaves imports such as `node:fs` external. The `esm` format writes ES module imports and exports to `dist/notes.mjs`.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -18,11 +18,11 @@ export default defineConfig({
 
 Rolldown defaults to `node` for CommonJS output and `browser` otherwise. Choose `neutral` for a library that needs neither platform’s package conditions. Browser builds need browser implementations of any Node APIs they use.
 
-On the browser platform, full minification sets `process.env.NODE_ENV` to `'production'`. The default build uses `'development'`. To choose independently of minification, [define the value explicitly](./transforms#replace-a-build-time-constant).
+On the browser platform, Rolldown replaces `process.env.NODE_ENV` with `'production'` when [`output.minify`](/reference/OutputOptions.minify) is `true` or an options object. With `false`, `'dce-only'`, or the default, it uses `'development'`. An explicit [`transform.define`](/reference/InputOptions.transform#define) for that key takes precedence.
 
-## Change an option while watching
+## <span id="change-an-option-while-watching">Choose options for watch mode</span> {#choose-options-for-watch-mode}
 
-Export a function to select build options from the CLI arguments.
+Export a function to choose the options when the CLI loads the config. Here, `--watch` enables source maps and a one-off build enables minification.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -60,4 +60,4 @@ export default defineConfig([
 ]);
 ```
 
-For several formats of the same entry, use an [array of outputs](./libraries). The [CLI reference](/apis/cli) covers config discovery, loaders, and environment variables.
+For several formats of the same entry, use an [array of outputs](./libraries).

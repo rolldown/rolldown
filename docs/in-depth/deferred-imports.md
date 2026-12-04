@@ -1,6 +1,6 @@
 # Deferred Imports
 
-Enable `experimental.importDefer` (Rolldown 1.4+) when you want to load a module now and run its top-level code on first use.
+Enable [`experimental.importDefer`](/reference/InputOptions.experimental#importdefer) (Rolldown 1.4+) when you want to load a module now and run its top-level code on first use.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';

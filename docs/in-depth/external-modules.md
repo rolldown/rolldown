@@ -19,7 +19,7 @@ An `import Database from 'better-sqlite3'` in the entry stays a package import. 
 
 A string matches an exact ID. To externalize a package and its subpaths, match the package boundary, for example `/^react(?:\/|$)/`. This includes `react/jsx-runtime` and leaves `react-dom` alone.
 
-Rolldown checks `external` first against the specifier as written. A match here skips plugins and file resolution. Otherwise plugins can handle the import, and Rolldown checks the resolved ID again. Match package names on the first pass to keep portable specifiers in the output. Matching a path under `node_modules` on the second pass can embed a machine-specific path.
+Rolldown checks [`external`](/reference/InputOptions.external) first against the specifier as written. A match here skips plugins and file resolution. Otherwise plugins can handle the import, and Rolldown checks the resolved ID again. Match package names on the first pass to keep portable specifiers in the output. Matching a path under `node_modules` on the second pass can embed a machine-specific path.
 
 ## Keep or rewrite a path
 
@@ -33,8 +33,24 @@ resolveId(source) {
 }
 ```
 
-HTTP, HTTPS, and protocol-relative URLs are external by default. A supported `data:` URL can be bundled. For filesystem externals, [`makeAbsoluteExternalsRelative`](/reference/InputOptions.makeAbsoluteExternalsRelative) controls whether an absolute ID is rendered relative to the output chunk. A plugin can override this for one ID with `external: 'relative'` or `'absolute'`.
+HTTP, HTTPS, and protocol-relative URLs are external by default. A supported `data:` URL can be bundled. For filesystem externals, [`makeAbsoluteExternalsRelative`](/reference/InputOptions.makeAbsoluteExternalsRelative) controls whether an absolute ID is rendered relative to the output chunk. A plugin can override this for one ID with [`external: 'relative'`](/reference/Interface.PartialResolvedId#external) or `'absolute'`.
 
-## Keep side-effect imports
+## <span id="keep-side-effect-imports">Remove external imports completely</span> {#remove-external-imports-completely}
 
-Rolldown removes unused bindings from an external import. If none remain, the bare `import 'package'` can still run initialization code. The entire statement can disappear when the module is marked side-effect-free. [Tree Shaking](./dead-code-elimination)
+An unused binding from `import { format } from 'note-format'` can disappear while `import 'note-format'` stays. The package might register something when it loads.
+
+If you know that evaluating `note-format` can safely be skipped, mark just that external package as side-effect-free:
+
+```js
+export default {
+  input: 'src/main.js',
+  external: ['note-format'],
+  treeshake: {
+    moduleSideEffects: [{ test: /^note-format$/, external: true, sideEffects: false }],
+  },
+};
+```
+
+When none of its exports are used, the whole import disappears. If an export is used, the dependency stays external.
+
+[`treeshake.moduleSideEffects: 'no-external'`](/reference/InputOptions.treeshake#modulesideeffects) applies this assumption to **all** externals. It also marks bundled modules as having side effects, overriding the normal package and code analysis used to decide module side effects. To keep the usual analysis for bundled modules, use `[{ external: true, sideEffects: false }]` instead. Check for side-effect-only imports such as polyfills before applying either broad rule. [How tree shaking works](./dead-code-elimination)

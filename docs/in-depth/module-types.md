@@ -1,6 +1,6 @@
 # Assets and Module Types
 
-Import JSON as data, embed text in JavaScript, or emit a file alongside the bundle. Use `moduleTypes` to choose how to handle an extension.
+Import JSON as data, embed text in JavaScript, or emit a file alongside the bundle. Use [`moduleTypes`](/reference/InputOptions.moduleTypes) to choose how to handle an extension.
 
 ## Import a file as text
 
@@ -49,7 +49,7 @@ Use Vite or a CSS plugin to compile stylesheets and resolve their dependencies. 
 
 ## Resolve a URL in source
 
-Enable `experimental.resolveNewUrlToAsset` to emit the image in `new URL('./cover.png', import.meta.url)` and rewrite the URL relative to the importing chunk. A script referenced only this way is copied as an asset, including any TypeScript syntax.
+Enable [`experimental.resolveNewUrlToAsset`](/reference/InputOptions.experimental#resolvenewurltoasset) to emit the image in `new URL('./cover.png', import.meta.url)` and rewrite the URL relative to the importing chunk. A script referenced only this way is copied as an asset, including any TypeScript syntax.
 
 ## Compile a worker
 

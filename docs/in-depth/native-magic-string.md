@@ -25,7 +25,7 @@ export function generatedHeader() {
 }
 ```
 
-Use the object supplied for this hook invocation. Returning `edits.toString()` would discard the edit history. Turn on `output.sourcemap` to emit maps in the final bundle.
+Use the object supplied for this hook invocation. Returning `edits.toString()` would discard the edit history. Turn on [`output.sourcemap`](/reference/OutputOptions.sourcemap) to emit maps in the final bundle.
 
 ## Support other plugin hosts
 

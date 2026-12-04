@@ -38,8 +38,8 @@ export default {
 };
 ```
 
-`watch.include` and `watch.exclude` filter files in the module graph. A plugin that reads an additional template or data file should register it with [`this.addWatchFile`](/reference/Interface.PluginContext#addwatchfile).
+[`watch.include`](/reference/InputOptions.watch#include) and [`watch.exclude`](/reference/InputOptions.watch#exclude) filter files in the module graph. A plugin that reads an additional template or data file should register it with [`this.addWatchFile`](/reference/Interface.PluginContext#addwatchfile).
 
 ## Watch a mounted directory
 
-If changes on a container mount or WSL filesystem go unnoticed, try `watch: { watcher: { usePolling: true, pollInterval: 250 } }`. Polling every 250 ms uses more CPU than native file events. [Watch options](/reference/InputOptions.watch)
+If changes on a container mount or WSL filesystem go unnoticed, try [`watch: { watcher: { usePolling: true, pollInterval: 250 } }`](/reference/Interface.WatcherFileWatcherOptions#usepolling). Polling every 250 ms uses more CPU than native file events. [Watch options](/reference/InputOptions.watch)

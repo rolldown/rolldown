@@ -23,7 +23,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'Configuration', link: '/guide/configuration.md' },
       { text: 'Resolving Imports', link: '/guide/resolution.md' },
-      { text: 'TypeScript and JSX', link: '/guide/transforms.md' },
+      { text: 'Source Transforms', link: '/guide/transforms.md' },
       { text: 'Assets and Module Types', link: '/in-depth/module-types.md' },
       { text: 'Code Splitting', link: '/guide/code-splitting.md' },
       { text: 'Watch Mode', link: '/guide/watch-mode.md' },

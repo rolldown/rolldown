@@ -6,7 +6,7 @@ Generate a build report to see where time went and what reached each entry. Repo
 npx rolldown src/main.ts --dir dist --devtools.mode report
 ```
 
-Open `node_modules/.rolldown/report/dist/entry.md`. To enable reports in your config, set `devtools: { mode: 'report' }`. The report directory mirrors the output path relative to `cwd`, replacing `..` with `__`. In a build script, [close the bundle](/apis/bundler-api) to write the report.
+Open `node_modules/.rolldown/report/dist/entry.md`. To enable reports in your config, set [`devtools: { mode: 'report' }`](/reference/InputOptions.devtools). The report directory mirrors the output path relative to `cwd`, replacing `..` with `__`. In a build script, [close the bundle](/apis/bundler-api) to write the report.
 
 ## Find the source of a change {#files}
 

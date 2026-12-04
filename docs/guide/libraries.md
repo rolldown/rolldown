@@ -65,11 +65,11 @@ export default defineConfig({
 }
 ```
 
-Declare each public module as an entry to preserve its exports. `output.preserveModules` can retain the layout of included source modules, but tree shaking still removes unused exports from internal modules.
+Declare each public module as an entry to preserve its exports. [`output.preserveModules`](/reference/OutputOptions.preserveModules) can retain the layout of included source modules, but tree shaking still removes unused exports from internal modules.
 
-## Preserve registration and styles
+## <span id="preserve-registration-and-styles">Let consumers skip unused modules</span> {#let-consumers-skip-unused-modules}
 
-Use the `sideEffects` field to list distributed files whose imports must be kept, such as a custom element registration module or a component stylesheet. See [how to describe a package’s side effects](/in-depth/dead-code-elimination#sideeffects-in-package-json) for a `package.json` example and when it’s safe to use `false`.
+If only a few files do work on import, list those files in `package.json` under `sideEffects`. Bundlers can then skip the other modules when their exports are unused. Include any registration modules and stylesheets your consumers need. See [how to describe a package’s side effects](/in-depth/dead-code-elimination#sideeffects-in-package-json) for a package example and when `false` is safe.
 
 ## Keep a peer dependency external
 

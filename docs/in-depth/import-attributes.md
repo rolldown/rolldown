@@ -1,6 +1,6 @@
 # Import Attributes
 
-Import attributes describe how to load a particular import. With `experimental.importAttributes` enabled, you can read the same file as parsed data in one module and display its original text in another.
+Import attributes describe how to load a particular import. With [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes) enabled, you can read the same file as parsed data in one module and display its original text in another.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -24,11 +24,11 @@ With `{"title":"Draft"}` in `settings.json`, the bundle prints `Draft` and the t
 
 For bundled imports, `type: 'json'` parses JSON, `'text'` exports a string, and `'bytes'` exports a `Uint8Array`. These types take precedence over [`moduleTypes`](./module-types). Static imports and re-exports can carry attributes. In a dynamic import, write the options inline, for example `import('./settings.json', { with: { type: 'text' } })`, so Rolldown can read them at build time. The older `assert` spelling is deprecated.
 
-An external ES import keeps its attributes for the runtime, even when `experimental.importAttributes` is off. A dynamic external import can also pass an options variable through. See [Output Formats](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
+An external ES import keeps its attributes for the runtime, even when [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes) is off. A dynamic external import can also pass an options variable through. See [Output Formats](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
 
 ## Writing a plugin that reads attributes
 
-Enable `experimental.importAttributes` to inspect attributes in hooks or change them during resolution. With the option off, hooks receive empty attributes and Rolldown ignores attributes returned by a resolver. A `load` hook can override the inferred type by returning `moduleType`.
+Enable [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes) to inspect attributes in hooks or change them during resolution. With the option off, hooks receive empty attributes and Rolldown ignores attributes returned by a resolver. A `load` hook can override the inferred type by returning `moduleType`.
 
 ### Module IDs
 
@@ -71,9 +71,9 @@ For `./icon.svg?raw` with attributes, `id.endsWith('?raw')` misses the extra par
 
 ### Forward a resolution
 
-A resolver can change attributes unless the top-level `external` option matches the import first and skips resolution. To forward the original attributes, pass the hook options to `this.resolve`.
+A resolver can change attributes unless the top-level [`external`](/reference/InputOptions.external) option matches the import first and skips resolution. To forward the original attributes, pass the hook options to `this.resolve`.
 
-This plugin lets an entry import a neighboring note as `@starter`. Install the following resolver alongside `noteCount()` and set `moduleTypes: { '.md': 'text' }` for plain Markdown imports.
+This plugin lets an entry import a neighboring note as `@starter`. Install the following resolver alongside `noteCount()` and set [`moduleTypes: { '.md': 'text' }`](/reference/InputOptions.moduleTypes) for plain Markdown imports.
 
 ```js [starter-note.mjs]
 export function starterNote() {
@@ -117,6 +117,6 @@ if (resolved && !resolved.external) {
 
 Rolldown and Rollup 5 use the same composite ID format. Rolldown interprets the three built-in types above and leaves other attributes to plugins.
 
-Use `parseModuleId` to inspect the IDs in `moduleParsed` or a chunk’s `moduleIds`. Pass the full ID to `getModuleInfo`. The `external`, `output.globals`, and `output.paths` callbacks receive no separate attributes argument. A chunk passed to `emitFile` likewise has no attributes field.
+Use `parseModuleId` to inspect the IDs in `moduleParsed` or a chunk’s `moduleIds`. Pass the full ID to `getModuleInfo`. The [`external`](/reference/InputOptions.external), [`output.globals`](/reference/OutputOptions.globals), and [`output.paths`](/reference/OutputOptions.paths) callbacks receive no separate attributes argument. A chunk passed to `emitFile` likewise has no attributes field.
 
 Hook filters can match the full ID. Check individual attribute values in the handler. This option currently works in Rolldown builds. Vite and Rolldown’s development mode do not support it.

@@ -15,7 +15,7 @@ Rolldown handles TypeScript, JSX, npm package resolution, and CommonJS. Remove o
 
 ## Migrate manual chunks
 
-Rolldown accepts the function form of Rollup’s `output.manualChunks`. For an object such as `{ editor: ['marked'] }`, define a [chunk group](/in-depth/manual-code-splitting) matching the package’s files. If both options are configured, `output.codeSplitting` takes precedence.
+Rolldown accepts the function form of Rollup’s [`output.manualChunks`](/reference/OutputOptions.manualChunks). For an object such as `{ editor: ['marked'] }`, define a [chunk group](/in-depth/manual-code-splitting) matching the package’s files. If both options are configured, [`output.codeSplitting`](/reference/OutputOptions.codeSplitting) takes precedence.
 
 ## Check the output
 

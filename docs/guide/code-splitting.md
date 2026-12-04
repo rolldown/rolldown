@@ -34,6 +34,6 @@ Serve `dist` over HTTP and open the page. In the browser’s Network panel, clic
 
 ## Produce a single script
 
-With one input, set `output.codeSplitting: false` to bundle the editor into the entry. Clicking **Edit note** still calls `import()` asynchronously, but the browser has already downloaded the editor’s code. External imports still load from the runtime. To control the contents of individual chunks, use [chunk groups](/in-depth/manual-code-splitting).
+With one input, set [`output.codeSplitting: false`](/reference/OutputOptions.codeSplitting) to bundle the editor into the entry. Clicking **Edit note** still calls `import()` asynchronously, but the browser has already downloaded the editor’s code. External imports still load from the runtime. To control the contents of individual chunks, use [chunk groups](/in-depth/manual-code-splitting).
 
 For what happens when several entries import the same module, see [how Rolldown shares chunks](/in-depth/automatic-code-splitting).

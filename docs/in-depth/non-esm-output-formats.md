@@ -22,7 +22,11 @@ export default defineConfig({
 </script>
 ```
 
-`output.name` gives the entry’s exports a global name. For IIFE or UMD output with external dependencies, [`output.globals`](/reference/OutputOptions.globals) maps package names to the globals supplied by the page. Load those dependencies first. IIFE and UMD builds require a single input and inline bundled dynamic imports. Use separate configurations for independent classic scripts.
+[`output.name`](/reference/OutputOptions.name) gives the entry’s exports a global name. For IIFE or UMD output with external dependencies, [`output.globals`](/reference/OutputOptions.globals) maps package names to the globals supplied by the page. Load those dependencies first. IIFE and UMD builds require a single input and inline bundled dynamic imports. Use separate configurations for independent classic scripts.
+
+## Top-level await {#top-level-await}
+
+A bundled module that uses top-level `await` requires ES module output. If you need a CommonJS entry, move the async work into a function the caller can await. [Top-Level Await](./tla-in-rolldown)
 
 ## `import.meta` {#import-meta}
 
@@ -35,5 +39,3 @@ For a classic browser script, one option is to capture `document.currentScript.s
 ## Import attributes
 
 A static external import converted to `require()` or a global cannot carry attributes. Rolldown warns when it drops them, except for `type: 'json'`, which `require()` can load directly. A dynamic external import with options stays an `import()` so it can pass those options through.
-
-Top-level `await` requires [ES module output](./tla-in-rolldown).

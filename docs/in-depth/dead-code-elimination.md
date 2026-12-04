@@ -88,7 +88,7 @@ Now add `console.log('Titles loaded')` at the top of `title.js` and rebuild. **B
 
 A bare import follows the same rule. If `tools.js` imports `./register.js` just to run its setup, the editor runs that setup. The list skips it along with `tools.js`, even if `register.js` itself has side effects.
 
-Remove the `treeshake` rule and rebuild once more. Both entries now also print `Tools loaded` because Rolldown sees its top-level log.
+Remove the [`treeshake`](/reference/InputOptions.treeshake) rule and rebuild once more. Both entries now also print `Tools loaded` because Rolldown sees its top-level log.
 
 ### Which exports can Rolldown follow? {#exports-and-re-exports}
 

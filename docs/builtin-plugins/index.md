@@ -1,6 +1,6 @@
 # Using Plugins
 
-Add a plugin to `plugins` in your configuration. Plugins can come from Rolldown, a package, or a local module. Most Rollup plugins work with Rolldown.
+Add a plugin to [`plugins`](/reference/InputOptions.plugins) in your configuration. Plugins can come from Rolldown, a package, or a local module. Most Rollup plugins work with Rolldown.
 
 For example, install `@rollup/plugin-yaml` if the app reads notes metadata from YAML.
 

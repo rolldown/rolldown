@@ -31,7 +31,7 @@ ROLLDOWN_WORKER_THREADS=2 RAYON_NUM_THREADS=2 npm run build
 
 ## A stack trace points to generated code {#warning-sourcemap-is-likely-to-be-incorrect}
 
-Enable `output.sourcemap`. If Rolldown warns that the map is likely to be incorrect, check the plugin named in the warning. Enable its map generation or return the map from its transform. [Source Maps in Plugins](/apis/plugin-api/transformations)
+Enable [`output.sourcemap`](/reference/OutputOptions.sourcemap). If Rolldown warns that the map is likely to be incorrect, check the plugin named in the warning. Enable its map generation or return the map from its transform. [Source Maps in Plugins](/apis/plugin-api/transformations)
 
 ## A module behaves differently after bundling
 
@@ -49,7 +49,7 @@ Reading a binding before its declaration can yield a different result after bund
 
 ## An import stopped resolving
 
-Check the target [platform and package conditions](./resolution), whether the importer belongs to the expected `tsconfig.json`, and whether an `external` rule intercepted the raw import before the resolver ran.
+Check the target [platform and package conditions](./resolution), whether the importer belongs to the expected `tsconfig.json`, and whether an [`external`](/reference/InputOptions.external) rule intercepted the raw import before the resolver ran.
 
 ## Rolldown panicked {#panic-debug-info}
 

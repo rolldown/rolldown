@@ -1,6 +1,6 @@
-# TypeScript and JSX
+# <span id="typescript-and-jsx">Source Transforms</span> {#source-transforms}
 
-Rolldown reads `.ts`, `.tsx`, and `.jsx` files directly. It strips type syntax and transforms JSX while bundling. Run `tsc --noEmit` separately to check types.
+Use [`transform`](/reference/InputOptions.transform) to compile JSX, lower JavaScript syntax, and substitute build-time values. Rolldown strips TypeScript annotations as it bundles. Run `tsc --noEmit` separately to check types.
 
 ## Bundle a component
 
@@ -25,7 +25,7 @@ Use `src/WordCount.tsx` as an entry. Rolldown turns the JSX into calls to the Re
 
 ## Set a syntax target
 
-Set `transform.target` to lower syntax for your oldest supported runtime. For example, with `es2019` Rolldown lowers optional chaining. Provide polyfills separately for missing APIs such as `Array.fromAsync`.
+Set [`transform.target`](/reference/InputOptions.transform#target) to lower syntax for your oldest supported runtime. For example, with `es2019` Rolldown lowers optional chaining. Provide polyfills separately for missing APIs such as `Array.fromAsync`.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -40,7 +40,7 @@ Rolldown’s generated helpers can use ES2015 syntax even with the `'es5'` gener
 
 ## Replace a build-time constant
 
-Set a global identifier or a property access to a JavaScript expression with `transform.define`. Use `JSON.stringify` for a string literal.
+Set a global identifier or a property access to a JavaScript expression with [`transform.define`](/reference/InputOptions.transform#define). Use `JSON.stringify` for a string literal.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -61,6 +61,6 @@ TRACE: console.log('Starting notes');
 console.log(__NOTES_VERSION__);
 ```
 
-The bundle prints `1.2.0`. Rolldown removes the labeled statement, including its arguments. Put only development work inside a label you plan to drop.
+The bundle prints `1.2.0`. [`transform.dropLabels`](/reference/InputOptions.transform#droplabels) removes the labeled statement, including its arguments. Put only development work inside a label you plan to drop.
 
 Use [the replace plugin](/builtin-plugins/replace) to replace text inside a string. To supply an import for a global identifier, use [`transform.inject`](/reference/InputOptions.transform#inject).

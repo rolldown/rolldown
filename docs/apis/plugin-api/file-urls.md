@@ -27,7 +27,7 @@ export function sampleNote() {
 }
 ```
 
-Add `sampleNote()` to `plugins`. Put a download link on the page and assign its URL from the virtual module.
+Add `sampleNote()` to [`plugins`](/reference/InputOptions.plugins). Put a download link on the page and assign its URL from the virtual module.
 
 ```html
 <a id="sample" download="sample.txt">Download a sample note</a>

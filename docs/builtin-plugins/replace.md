@@ -26,6 +26,6 @@ Keys are tried longest first. The default delimiters match word boundaries and s
 replacePlugin({ CHANNEL: 'preview' }, { delimiters: ['__', '__'] });
 ```
 
-`preventAssignment: true` skips variable declarations and matches followed by a simple assignment such as `DEBUG = false`. The plugin works on text, so use `transform.define` when a replacement must respect JavaScript bindings. `objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key. Set `sourcemap: true` to generate mappings for replacements.
+`preventAssignment: true` skips variable declarations and matches followed by a simple assignment such as `DEBUG = false`. The plugin works on text, so use [`transform.define`](/reference/InputOptions.transform#define) when a replacement must respect JavaScript bindings. `objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key. Set `sourcemap: true` to generate mappings for replacements.
 
 When moving from `@rollup/plugin-replace`, pass values as the first argument and options as the second. Compute dynamic values when constructing the plugin. The built-in plugin takes static values and applies them across modules.

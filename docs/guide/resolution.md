@@ -1,10 +1,30 @@
 # Resolving Imports
 
-Use a TypeScript path alias to share an import name across directories, or a build alias to substitute a different implementation.
+For a shared name inside a package, start with the `imports` field in `package.json`. Use TypeScript paths for an existing TypeScript mapping, or a build alias when only one Rolldown configuration should substitute a module.
 
-## Use a path from tsconfig
+## Name an import inside a package
 
-Map `@notes/*` to the source directory.
+Add a private name starting with `#`. Targets beginning with `./` are relative to the `package.json` that declares the mapping.
+
+```json [package.json]
+{
+  "imports": {
+    "#notes/words": "./src/words.ts"
+  }
+}
+```
+
+```ts [src/main.ts]
+import { countWords } from '#notes/words';
+
+console.log(countWords('A short note'));
+```
+
+Build this entry with the [word counter from Getting Started](./getting-started). It prints `3`. Node and TypeScript also understand package imports. Use a TypeScript [`moduleResolution`](https://www.typescriptlang.org/tsconfig/moduleResolution.html) mode that reads package imports, such as `'bundler'`, `'node16'`, or `'nodenext'`. If an unbundled import reaches Node, its target must be a file you ship in a format that runtime can load. [Package imports](https://nodejs.org/api/packages.html#subpath-imports)
+
+## <span id="use-a-path-from-tsconfig">Use an existing TypeScript path mapping</span> {#use-an-existing-typescript-path-mapping}
+
+If your project already uses `compilerOptions.paths`, Rolldown can resolve those imports too. TypeScript leaves the original specifier in emitted JavaScript, so any runtime that receives it must understand the mapping.
 
 ```json [tsconfig.json]
 {
@@ -23,7 +43,7 @@ import { countWords } from '@notes/words';
 console.log(countWords('A note with an alias'));
 ```
 
-Rolldown discovers the applicable `tsconfig.json` for each module by default. In a project with references, the first referenced config that includes the file takes precedence. To select a config explicitly, set `tsconfig: './tsconfig.build.json'`. Use `tsconfig: false` to disable discovery.
+Rolldown discovers the applicable `tsconfig.json` for each module by default. In a project with references, the first referenced config that includes the file takes precedence. Set [`tsconfig`](/reference/InputOptions.tsconfig) to a path such as `'./tsconfig.build.json'` to select a config, or to `false` to disable discovery.
 
 ## Substitute a module for one build
 
@@ -49,6 +69,6 @@ An `import { save } from 'notes-storage'` now reads `save` from `src/browser-sto
 
 If the wrong package entry loads, check its `package.json` `exports` map. Rolldown uses the first key that matches the platform, the import kind, or an enabled condition.
 
-For example, `resolve: { conditionNames: ['module', 'development'] }` enables a development entry and keeps the usual `module` condition for browser and Node builds.
+For example, [`resolve: { conditionNames: ['module', 'development'] }`](/reference/InputOptions.resolve#conditionnames) enables a development entry and keeps the usual `module` condition for browser and Node builds.
 
 For dependencies you intend to leave in the output, use [external modules](/in-depth/external-modules). The [resolve reference](/reference/InputOptions.resolve) lists extension, symlink, and package lookup options.

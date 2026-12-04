@@ -1188,9 +1188,9 @@ dependencies = [
 
 [[package]]
 name = "libmimalloc-sys2"
-version = "0.1.67"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5f8772c54b32a4cdea52a5a1ceb389452909a2f8b3fc25a9639dc111a5f8750"
+checksum = "72f93bea5412279f565925b8cacd455cfe05480591394b07fab684505ffbd7c0"
 dependencies = [
  "cc",
  "cmake",
@@ -1255,9 +1255,9 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "mimalloc-safe"
-version = "0.1.71"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "915a7731eae8d29959b7e97d15a430e556339966d5430b586bddfced749e4a23"
+checksum = "a74589213b8ad306ede668931fed2e842a7dd0c6a73fb126b53d22d60a69bd51"
 dependencies = [
  "libmimalloc-sys2",
 ]
@@ -2673,7 +2673,6 @@ dependencies = [
  "rolldown_plugin_vite_transform",
  "rolldown_plugin_vite_web_worker_post",
  "rolldown_sourcemap",
- "rolldown_std_utils",
  "rolldown_tracing",
  "rolldown_tracking_allocator",
  "rolldown_utils",
@@ -2986,7 +2985,6 @@ name = "rolldown_plugin_inject"
 version = "1.4.0"
 dependencies = [
  "oxc",
- "rolldown",
  "rolldown_common",
  "rolldown_ecmascript",
  "rolldown_plugin",
@@ -3041,7 +3039,7 @@ dependencies = [
  "anyhow",
  "oxc",
  "regex",
- "rolldown",
+ "rolldown_common",
  "rolldown_plugin",
  "rolldown_testing",
  "rolldown_utils",

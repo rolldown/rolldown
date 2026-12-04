@@ -332,10 +332,6 @@ const config = defineConfig({
             activeMatch: '/(contribution-guide|development-guide)',
             link: '/contribution-guide/',
           },
-          {
-            text: 'Roadmap',
-            link: 'https://github.com/rolldown/rolldown/discussions/153',
-          },
         ],
       },
     ],
@@ -385,13 +381,7 @@ const config = defineConfig({
         },
         {
           title: 'Resources',
-          items: [
-            {
-              text: 'Roadmap',
-              link: 'https://github.com/rolldown/rolldown/discussions/153',
-            },
-            { text: 'Team', link: '/team' },
-          ],
+          items: [{ text: 'Team', link: '/team' }],
         },
       ],
       social: [

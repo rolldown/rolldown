@@ -1,8 +1,8 @@
 # Configure Inline Chunks
 
-Paste this prompt into your coding agent to measure [Inline Chunks](/in-depth/inline-chunks) in your project.
+Paste this prompt into your coding agent to choose an [Inline Chunks](/in-depth/inline-chunks) setting from builds of your project.
 
-## What you get
+## Example result
 
 ```js [vite.config.js]
 import { defineConfig } from 'vite';
@@ -23,7 +23,6 @@ export default defineConfig({
 ```
 
 The agent picks `maxSize` from builds of your project and reports the JavaScript file count and gzip bytes for each page.
-It can also set `maxDuplicatedSize` to keep heavily copied chunks separate.
 Try the result on the local preview URL it gives you.
 
 ## Prompt
@@ -31,7 +30,7 @@ Try the result on the local preview URL it gives you.
 <div class="prompt">
 
 ```md
-Configure Rolldown's `output.codeSplitting.inlineChunks` for this project by following the steps below.
+Configure Rolldown's `output.codeSplitting.inlineChunks` for this project.
 
 The option copies eligible common chunks smaller than `maxSize` into the chunks that use them, which can save JS requests.
 `maxSize` counts module sizes in bytes before rendering and minification.
@@ -41,7 +40,7 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
 ## Rules
 
 - Change only the build configuration and any Rolldown or Vite update needed in step 1.
-- Ask me before a major upgrade, such as from Vite 7 to Vite 8.
+- Ask me before upgrading to a new major version.
 - Write build outputs and measurement files outside the project or to a folder Git ignores.
   Tools such as Tailwind CSS scan project files and may generate different CSS if they see the trial builds.
 
@@ -60,7 +59,7 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
 - Check whether another project or the runtime uses the entry exports.
   `preserveEntrySignatures: false` lets Rolldown remove unused entry exports.
   Leave inlining off if consumers need those exports and explain why.
-- This release requires an effective `preserveEntrySignatures: false`.
+- Inlining requires an effective `preserveEntrySignatures: false`.
   Set it explicitly in a standalone Rolldown browser app if the setting is absent and its entry exports have no consumers.
   Vite normally sets it to `false` for a browser app.
   If the build uses `'exports-only'` (for example, with React Router) or another signature mode, keep the setting, leave inlining off and report that the mode is unsupported.
@@ -72,8 +71,7 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
 
 - The initial load of each entry.
 - The routes users visit most that load through dynamic imports.
-  Opening a route can load several chunks this way, such as a layout and the page.
-  Count them all.
+  Count every chunk loaded to open the route, including layout and page chunks.
 - If the router does not show which pages matter most, ask me.
   If the repository builds several applications, measure each.
 
@@ -95,7 +93,6 @@ Gzip each JS file separately.
 - The current configuration.
 - The current configuration with `output.strictExecutionOrder: true` and inlining off.
   Enabling inlining turns strict execution order on when it is unset.
-  This baseline shows what strict execution order changes on its own.
 - `maxSize` at 4, 8, 16, 24, 32, 48 and 64 KiB.
   Leave `maxDuplicatedSize` unset for this first range.
 - If the configuration has `codeSplitting.groups` or `manualChunks` that only merge small chunks, also build the range without them.

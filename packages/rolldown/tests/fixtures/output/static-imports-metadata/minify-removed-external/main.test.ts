@@ -68,6 +68,13 @@ const cases: {
     imports: ['ext'],
   },
   {
+    // In ESM output, the minifier merges the two calls into one call with a conditional argument.
+    name: 'keeps the externals of require() calls that the minifier merges',
+    input: './merged.cjs',
+    output: { minify: true },
+    imports: ['ext', 'ext-file.js'],
+  },
+  {
     // `chunk.imports` does not follow the edits of `renderChunk` hooks.
     name: 'keeps an external whose require() a renderChunk hook rewrote, as without minification',
     input: './exports.cjs',

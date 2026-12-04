@@ -288,6 +288,8 @@ fn basic_test() {
 fn dce_or_minify_reports_removed_loads() {
   use oxc::minifier::CompressOptions;
 
+  // `merged` and `fallback` have a local callee, so the minifier merges their two calls into one
+  // call with a conditional or a logical argument. `name` keeps the string of a removed load.
   let source = "import 'imported';
 export * from 'star';
 export { named } from 'named';
@@ -295,8 +297,26 @@ console.log(require('dropped'));
 console.log(require('dropped-and-kept'));
 export function nested() {
   return () => require('nested') + require('dropped-and-kept');
-}";
-  let watched = ["dropped", "dropped-and-kept", "nested", "imported", "star", "named", "absent"];
+}
+export const merged = (flag, load) => flag ? load('merged-a') : load('merged-b');
+export const fallback = (id, load) => id ? load(id) : load('fallback');
+console.log(require('stale'));
+export const name = 'stale';";
+  // Each watched specifier, and whether minification removes its loads.
+  let expected = [
+    ("dropped", true),
+    ("dropped-and-kept", false),
+    ("nested", false),
+    ("imported", false),
+    ("star", false),
+    ("named", false),
+    ("absent", false),
+    ("merged-a", false),
+    ("merged-b", false),
+    ("fallback", false),
+    ("stale", true),
+  ];
+  let watched = expected.map(|(specifier, _)| specifier);
   let allocator = Allocator::default();
   let ret = EcmaCompiler::dce_or_minify(
     &allocator,
@@ -314,7 +334,9 @@ export function nested() {
   )
   .unwrap();
   assert!(!ret.code.contains("\"dropped\""));
-  assert_eq!(ret.removed_loads, [true, false, false, false, false, false, false]);
+  assert!(ret.code.contains("? \"merged-a\" : \"merged-b\""), "{}", ret.code);
+  assert!(ret.code.contains("|| \"fallback\""), "{}", ret.code);
+  assert_eq!(ret.removed_loads, expected.map(|(_, removed)| removed));
 }
 #[derive(Debug, Default)]
 

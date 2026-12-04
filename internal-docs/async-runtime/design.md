@@ -71,8 +71,8 @@ The machinery: [implementation.md](./implementation.md).
    than one runnable waits, as tokio's last searching worker does. Reader
    completions arrive in bursts, and waking one parked drainer per completion
    cost the PR 3 to 15% against tokio before this. Before it parks, one idle
-   drainer at a time spins for a tenth of the linger (50 us), counted the same
-   way, so pushes from the JS thread and the reader threads need no wake
+   drainer at a time spins for a tenth of the linger (50 us, at most 100 us),
+   counted the same way, so pushes from the JS thread and the reader threads need no wake
    syscall while it watches. In a JS-plugin-heavy Vite build (lobehub) the JS
    thread is the bottleneck and spent 2.6x tokio's time in those wakes
    (+3.7% wall); with the spin it matches main.

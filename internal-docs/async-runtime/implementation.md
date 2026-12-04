@@ -99,7 +99,11 @@ an already-failed handle, which a caller would not notice.
 
 - `resolved_runtime_config()` is a `OnceLock` forced by `lib.rs` `init()`, so
   a later `process.env` change cannot make the report differ from the runtime.
-- Root `Cargo.toml` `[patch.crates-io]` holds only `parking_lot_core`. On
+- Root `Cargo.toml` `[patch.crates-io]` also points `napi-async-runtime` at a
+  local copy with the wake coalescing, idle spin, `async_lanes` and worker exit
+  hook (design.md, "Sizing"). CI cannot build that path: it waits for a
+  napi-async-runtime release with these changes.
+- `[patch.crates-io]` `parking_lot_core`: on
   `wasm32-wasip1-threads` the released crate picks a parker that panics
   (stable rustc never sets `target_feature = "atomics"`); the fork parks on
   std's futex `Mutex`/`Condvar` for the threaded WASI triples only. Drop it
@@ -421,7 +425,7 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
 - One env read, frozen snapshot: `RuntimeEnv::from_process`,
   `resolved_runtime_config()`.
 - 256 ceiling, one lane kept runnable: `resolve_thread_count`
-  (`crates/rolldown_binding/src/env_config.rs`), `clamp_shared_blocking_tasks`.
+  (`crates/rolldown_binding/src/env_config.rs`), `shared_blocking_tasks`.
 - Native is MultiThread, threadless WASI is CurrentThread:
   `resolve_runtime_config_for`.
 - Host capabilities are single-use and fail closed:

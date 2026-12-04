@@ -41,7 +41,7 @@ The binding reads these once, when it loads. Later changes have no effect.
 | Threaded WASI workers      | 2 by default; `ROLLDOWN_WORKER_THREADS` is clamped to 2 to 4                         |
 | `MultiThread`              | At least 2 workers; blocking tasks are limited to one less than the async lanes      |
 | `CurrentThread`            | 1 worker and 1 blocking task                                                         |
-| `ROLLDOWN_*` thread counts | Capped at 256; `0` or a non-number keeps the default                                 |
+| `ROLLDOWN_*` thread counts | `0` or a non-number keeps the default; worker counts are capped at 256               |
 
 ## Support matrix
 

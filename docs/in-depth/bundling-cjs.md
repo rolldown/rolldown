@@ -16,6 +16,9 @@ console.log(slug('Meeting Notes'));
 
 The bundle prints `meeting-notes`. A bundled `require()` runs a module on the first call and reuses its exports on later calls.
 
+Rolldown shadows an outer AMD `define` inside a bundled CommonJS wrapper.
+A UMD dependency that checks `define.amd` then takes its CommonJS branch.
+
 ## Requiring an external package {#require-external-modules}
 
 An external `require()` still needs a runtime that can load the dependency. For Node ESM output, set [`platform: 'node'`](/reference/InputOptions.platform) so Rolldown can use Node’s `createRequire`. If you want ES imports in the output, give the [ESM external require plugin](/builtin-plugins/esm-external-require) the packages to convert. An ES import can select a different package entry and run it earlier than the original `require()`.

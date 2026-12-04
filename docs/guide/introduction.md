@@ -1,5 +1,7 @@
 # Introduction
 
+<span id="why-rolldown"></span>
+
 Rolldown bundles JavaScript and TypeScript.
 Its Rust implementation runs build work in parallel.
 Its plugin API is compatible with Rollup’s.

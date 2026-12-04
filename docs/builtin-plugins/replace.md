@@ -32,7 +32,8 @@ replacePlugin({ CHANNEL: 'preview' }, { delimiters: ['__', '__'] });
 ```
 
 `preventAssignment` defaults to `false`.
-Set it to `true` to skip variable declarations and simple assignments such as `DEBUG = false`.
+Set it to `true` to skip matches directly after a `const`, `let`, or `var` keyword or before a plain `=`.
+It can still replace `DEBUG` in `let x, DEBUG;` or `DEBUG += 1`.
 Use [`transform.define`](/reference/InputOptions.transform#define) to respect JavaScript bindings.
 `objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key.
 

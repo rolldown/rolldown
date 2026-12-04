@@ -36,7 +36,7 @@ Use [`transform.inject`](/reference/InputOptions.transform#inject) to supply an 
 
 Load a feature with `import()` as shown in [Code Splitting](./code-splitting).
 Set [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups) to choose which modules share a file.
-See [Chunk Groups](/in-depth/manual-code-splitting) for examples.
+See [the chunk group example](./code-splitting#put-a-dependency-in-its-own-chunk).
 
 ## Minify and map the output {#minification}
 

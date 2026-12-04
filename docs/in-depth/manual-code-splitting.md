@@ -4,12 +4,10 @@ Automatic splitting groups modules by which entries reach them, so code that cha
 A separate group can keep the dependency’s filename stable between releases.
 A dynamic import can delay loading that chunk until the user needs it.
 
-<span id="match-overlapping-groups"></span>
-<span id="set-sharing-and-size-thresholds"></span>
-<span id="group-by-entry"></span>
-<span id="group-only-startup-dependencies"></span>
-
-Follow [the chunk group example](/guide/code-splitting#put-a-dependency-in-its-own-chunk) to configure it.
+- <span id="match-overlapping-groups"></span>[Choose which group wins](/guide/code-splitting#match-overlapping-groups)
+- <span id="set-sharing-and-size-thresholds"></span>[Set sharing and size thresholds](/guide/code-splitting#set-sharing-and-size-thresholds)
+- <span id="group-by-entry"></span>[Group by entry](/guide/code-splitting#group-by-entry)
+- <span id="group-only-startup-dependencies"></span>[Group only startup dependencies](/guide/code-splitting#group-only-startup-dependencies)
 
 ## Why is an unmatched module in the group?
 

@@ -74,18 +74,26 @@ Change the entry to import text from `'@starter'` and a count from `'@starter' w
 The resolver passes on the attributes so the plain import returns Markdown and the second returns a number.
 
 To load a variant returned by `this.resolve`, pass its raw ID and attributes together as the `id` of `this.load`.
-Use the current module’s `id` when calling `this.resolve` from an async hook.
+Add `loadStarterVariant` alongside `starterNote` and `noteCount`.
+A transform that waits for its own module to load can stall the build.
 
-```js
-const resolved = await this.resolve('@starter', id, {
-  attributes: { view: 'count' },
-});
-if (resolved && !resolved.external) {
-  await this.load({
-    ...resolved,
-    id: { rawId: resolved.id, attributes: resolved.attributes },
-  });
-}
+```js [load-starter-variant.mjs]
+export const loadStarterVariant = {
+  name: 'load-starter-variant',
+  async transform(_code, id, { rawId }) {
+    if (!/[\\/]src[\\/]main\.js$/.test(rawId)) return;
+
+    const resolved = await this.resolve('@starter', id, {
+      attributes: { view: 'count' },
+    });
+    if (resolved && !resolved.external) {
+      await this.load({
+        ...resolved,
+        id: { rawId: resolved.id, attributes: resolved.attributes },
+      });
+    }
+  },
+};
 ```
 
 ## Add an attribute to an external import

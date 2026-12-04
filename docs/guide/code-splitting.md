@@ -111,7 +111,11 @@ Turn on [`experimental.importDefer`](/reference/InputOptions.experimental#import
 export default {
   input: 'src/main.js',
   experimental: { importDefer: true },
-  output: { dir: 'dist' },
+  output: {
+    dir: 'dist',
+    entryFileNames: '[name].mjs',
+    chunkFileNames: '[name]-[hash].mjs',
+  },
 };
 ```
 
@@ -127,7 +131,13 @@ console.log('Notes ready');
 console.log(search.normalize('Draft'));
 ```
 
-Build with `npx rolldown -c`.
+The `.mjs` filenames let Node load every generated chunk as an ES module.
+
+```sh
+npx rolldown -c
+node dist/main.mjs
+```
+
 The bundle prints `Notes ready`, `Preparing search`, then `draft` because reading `search.normalize` triggers evaluation.
 
 Use `import.defer()` to control when to fetch the chunk as well.
@@ -138,6 +148,7 @@ console.log('Search loaded');
 console.log(search.normalize('Draft'));
 ```
 
+Rebuild and rerun `dist/main.mjs`.
 `Search loaded` appears before `Preparing search`.
 A regular `await import()` evaluates the target module before it returns the namespace.
 See [when deferral is available](/in-depth/deferred-imports).

@@ -1,9 +1,5 @@
 // See internal-docs/memory-reclaim/implementation.md.
-#[cfg(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-))]
+#[cfg(use_mimalloc)]
 mod imp {
   use std::{
     cell::Cell,
@@ -32,6 +28,7 @@ mod imp {
     fn mi_theap_get_default() -> *mut c_void;
     fn mi_theap_quiescent_abandon(theap: *mut c_void);
     fn mi_arenas_purge();
+    fn mi_collect(force: bool);
     fn mi_version() -> c_int;
     #[cfg(any(windows, target_os = "linux"))]
     fn mi_option_set_default(option: c_int, value: std::ffi::c_long);
@@ -39,7 +36,7 @@ mod imp {
 
   /// The mimalloc whose `mimalloc.h` the declarations above and the option numbers below match.
   /// Debug builds, which CI tests with, stop on any other version, so an update checks them again.
-  const CHECKED_MIMALLOC: c_int = 30700;
+  const CHECKED_MIMALLOC: c_int = 30702;
 
   struct Reclaimer {
     lock: Mutex<()>,
@@ -231,6 +228,12 @@ mod imp {
     unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
   }
 
+  /// Runs on a Tokio thread right before it exits.
+  pub fn collect_exiting_thread() {
+    // SAFETY: called on the owner thread, outside any other mimalloc call.
+    unsafe { mi_collect(false) };
+  }
+
   struct Round {
     id: u64,
     pending: Mutex<usize>,
@@ -290,37 +293,22 @@ mod imp {
   }
 }
 
-#[cfg(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-))]
-pub use imp::{configure, init, notify, register_js_thread};
+#[cfg(use_mimalloc)]
+pub use imp::{collect_exiting_thread, configure, init, notify, register_js_thread};
 
-#[cfg(not(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-)))]
+#[cfg(not(use_mimalloc))]
 pub fn notify() {}
 
-#[cfg(not(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-)))]
+#[cfg(not(use_mimalloc))]
 pub fn register_js_thread(_env: &napi::Env) {}
 
-#[cfg(all(
-  not(target_family = "wasm"),
-  any(feature = "default_global_allocator", target_env = "ohos")
-))]
+#[cfg(all(not(target_family = "wasm"), not(use_mimalloc)))]
 pub fn configure() -> bool {
   false
 }
 
-#[cfg(all(
-  not(target_family = "wasm"),
-  any(feature = "default_global_allocator", target_env = "ohos")
-))]
+#[cfg(all(not(target_family = "wasm"), not(use_mimalloc)))]
 pub fn init(_tokio: napi::tokio::runtime::Handle) {}
+
+#[cfg(all(not(target_family = "wasm"), not(use_mimalloc)))]
+pub fn collect_exiting_thread() {}

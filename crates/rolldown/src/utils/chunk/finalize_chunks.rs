@@ -15,7 +15,7 @@ use rolldown_utils::{
   base64::to_url_safe_base64,
   concat_string,
   hash_placeholder::{
-    HASH_PLACEHOLDER_LEFT_FINDER, extract_hash_placeholders, replace_placeholder_with_hash,
+    HASH_PLACEHOLDER_LEFT_FINDER, find_hash_placeholders, replace_placeholder_with_hash,
     visit_with_placeholders_defaulted,
   },
   rayon::{
@@ -25,7 +25,7 @@ use rolldown_utils::{
   xxhash::{encode_hash_with_base, xxhash_base64_url},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::{Xxh3, Xxh3Default};
 
 use crate::{
   chunk_graph::ChunkGraph,
@@ -76,9 +76,10 @@ pub async fn finalize_assets(
       .par_iter()
       .map(|asset| {
         if let StrOrBytes::Str(content) = &asset.content {
-          extract_hash_placeholders(content, &HASH_PLACEHOLDER_LEFT_FINDER)
-            .iter()
-            .filter_map(|placeholder| ins_chunk_idx_by_placeholder.get(placeholder).copied())
+          find_hash_placeholders(content, &HASH_PLACEHOLDER_LEFT_FINDER)
+            .filter_map(|(_, _, placeholder)| {
+              ins_chunk_idx_by_placeholder.get(placeholder).copied()
+            })
             .collect_vec()
         } else {
           vec![]
@@ -139,9 +140,13 @@ pub async fn finalize_assets(
 
       // Calculate this asset's transitive closure only for the duration of its hash. Retaining
       // every closure at once makes memory quadratic for output graphs with many shared chunks.
-      visit_transitive_dependencies(asset_idx, &index_direct_dependencies, |dep_id| {
-        index_standalone_content_hashes[dep_id].hash(&mut hasher);
-      });
+      let repeated_references =
+        visit_transitive_dependencies(asset_idx, &index_direct_dependencies, |dep_id| {
+          index_standalone_content_hashes[dep_id].hash(&mut hasher);
+        });
+      if let Some(digest) = repeated_references {
+        hasher.update(&digest.to_le_bytes());
+      }
 
       let digested = hasher.digest128();
       (encode_hash_with_base(&digested.to_le_bytes(), hash_base), digested)
@@ -224,7 +229,7 @@ pub async fn finalize_assets(
       (&mut ins_chunk.meta, ins_chunk.originate_from)
     {
       let chunk = &chunk_graph.chunk_table[originate_from];
-      ecma_meta.imports = chunk
+      ecma_meta.imports = ecma_meta
         .static_imports
         .iter()
         .flat_map(|static_import| match *static_import {
@@ -459,13 +464,20 @@ fn get_sourcemap_hashes_by_placeholder<'a>(
     .flatten()
 }
 
+// Bound the memory retained by each thread even when the walk records many repeated references.
+const REPEATED_REFERENCE_BATCH_BYTES: usize = 682 * 3 * size_of::<u32>();
+
+const UNVISITED: u32 = u32::MAX;
+
 #[derive(Default)]
 struct TransitiveDepsScratch {
-  /// Indexed by `InsChunkIdx`; only entries listed in `touched` are ever `true`.
-  visited: Vec<bool>,
+  /// Each chunk's number in the current walk, indexed by `InsChunkIdx`; all `UNVISITED` between walks.
+  ordinals: Vec<u32>,
+  /// Visited chunks in order, starting with the root.
   touched: Vec<InsChunkIdx>,
   /// Explicit DFS stack of `(chunk, next direct dependency to inspect)`.
   stack: Vec<(InsChunkIdx, usize)>,
+  repeated_refs: Vec<u8>,
 }
 
 thread_local! {
@@ -473,8 +485,8 @@ thread_local! {
     std::cell::RefCell::default();
 }
 
-/// Calls `visit` for every chunk transitively depended on by `index`, in depth-first preorder.
-/// The root itself is only visited if a dependency cycle leads back to it.
+/// Visits each transitive dependency once, excluding the root, in depth-first preorder.
+/// Returns a digest of repeated references when there are any.
 ///
 /// This is called once per output chunk, so it reuses per-thread scratch storage and clears only
 /// the entries it touched: hashing each closure into a fresh ordered hash set dominated
@@ -483,12 +495,15 @@ fn visit_transitive_dependencies(
   index: InsChunkIdx,
   index_direct_dependencies: &IndexVec<InsChunkIdx, Vec<InsChunkIdx>>,
   mut visit: impl FnMut(InsChunkIdx),
-) {
+) -> Option<u128> {
   TRANSITIVE_DEPS_SCRATCH.with_borrow_mut(|scratch| {
-    let TransitiveDepsScratch { visited, touched, stack } = scratch;
-    if visited.len() < index_direct_dependencies.len() {
-      visited.resize(index_direct_dependencies.len(), false);
+    let TransitiveDepsScratch { ordinals, touched, stack, repeated_refs } = scratch;
+    if ordinals.len() < index_direct_dependencies.len() {
+      ordinals.resize(index_direct_dependencies.len(), UNVISITED);
     }
+    let mut repeated_hasher = None;
+    ordinals[index.index()] = 0;
+    touched.push(index);
     stack.push((index, 0));
     while let Some(top) = stack.last_mut() {
       let (current, next) = *top;
@@ -497,17 +512,38 @@ fn visit_transitive_dependencies(
         continue;
       };
       top.1 += 1;
-      if !visited[dep.index()] {
-        visited[dep.index()] = true;
+      let dep_ordinal = ordinals[dep.index()];
+      if dep_ordinal == UNVISITED {
+        ordinals[dep.index()] =
+          u32::try_from(touched.len()).expect("chunk count should fit in u32");
         touched.push(dep);
         visit(dep);
         stack.push((dep, 0));
+      } else {
+        let hasher = repeated_hasher.get_or_insert_with(|| {
+          repeated_refs.reserve_exact(REPEATED_REFERENCE_BATCH_BYTES);
+          Xxh3Default::new()
+        });
+        // Encode fixed-width fields so WASI and native builds hash the same bytes.
+        let position = u32::try_from(next).expect("chunk reference position should fit in u32");
+        for field in [ordinals[current.index()], position, dep_ordinal] {
+          repeated_refs.extend_from_slice(&field.to_le_bytes());
+        }
+        if repeated_refs.len() == REPEATED_REFERENCE_BATCH_BYTES {
+          hasher.update(repeated_refs);
+          repeated_refs.clear();
+        }
       }
     }
     for idx in touched.drain(..) {
-      visited[idx.index()] = false;
+      ordinals[idx.index()] = UNVISITED;
     }
-  });
+    repeated_hasher.map(|mut hasher| {
+      hasher.update(repeated_refs);
+      repeated_refs.clear();
+      hasher.digest128()
+    })
+  })
 }
 
 /// Walks chunks in a deterministic order and rehashes any chunk whose resolved file name would
@@ -557,7 +593,7 @@ fn rehash(prev_hash_str: &str, hash_base: u8) -> (String, u128) {
 mod tests {
   use super::*;
 
-  /// The recursive, hash-set based traversal this replaced; its order defines chunk hashes.
+  /// A recursive reference traversal with the root already visited.
   fn reference(
     index: InsChunkIdx,
     deps: &IndexVec<InsChunkIdx, Vec<InsChunkIdx>>,
@@ -574,13 +610,30 @@ mod tests {
         }
       }
     }
-    let mut out = vec![];
+    let mut out = vec![index];
     traverse(index, deps, &mut out);
+    out.remove(0);
     out
   }
 
   fn graph(edges: &[&[usize]]) -> IndexVec<InsChunkIdx, Vec<InsChunkIdx>> {
     edges.iter().map(|deps| deps.iter().map(|&d| InsChunkIdx::from(d)).collect()).collect()
+  }
+
+  fn dependency_walk(
+    root: InsChunkIdx,
+    deps: &IndexVec<InsChunkIdx, Vec<InsChunkIdx>>,
+  ) -> (Vec<InsChunkIdx>, Option<u128>) {
+    let mut visited = vec![];
+    let digest = visit_transitive_dependencies(root, deps, |dep| visited.push(dep));
+    (visited, digest)
+  }
+
+  fn digest_records(records: &[[u32; 3]]) -> Option<u128> {
+    (!records.is_empty()).then(|| {
+      let bytes: Vec<_> = records.iter().flatten().flat_map(|field| field.to_le_bytes()).collect();
+      xxhash_rust::xxh3::xxh3_128(&bytes)
+    })
   }
 
   #[test]
@@ -599,11 +652,61 @@ mod tests {
       // Traverse every root twice to check that per-thread scratch is reset between calls.
       for _ in 0..2 {
         for root in deps.indices() {
-          let mut actual = vec![];
-          visit_transitive_dependencies(root, deps, |dep| actual.push(dep));
+          let (actual, _) = dependency_walk(root, deps);
           assert_eq!(actual, reference(root, deps), "root {root:?}");
         }
       }
+    }
+  }
+
+  fn assert_repeated_references(
+    deps: &IndexVec<InsChunkIdx, Vec<InsChunkIdx>>,
+    expected: &[&[[u32; 3]]],
+  ) {
+    assert_eq!(deps.len(), expected.len());
+    for _ in 0..2 {
+      for (root, records) in deps.indices().zip(expected) {
+        let digest = visit_transitive_dependencies(root, deps, |_| {});
+        assert_eq!(digest, digest_records(records), "root {root:?}, records {records:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn transitive_dependencies_record_repeated_references() {
+    // The diamond visits 0, 1, 3, 2, 4. Chunk 4 is first visited after the first repeat.
+    assert_repeated_references(
+      &graph(&[&[1, 2, 4, 4], &[3], &[3], &[], &[]]),
+      &[&[[3, 0, 2], [0, 3, 4]], &[], &[], &[], &[]],
+    );
+    assert_repeated_references(&graph(&[&[1], &[0]]), &[&[[1, 0, 0]], &[[1, 0, 0]]]);
+    assert_repeated_references(&graph(&[&[0]]), &[&[[0, 0, 0]]]);
+    assert_repeated_references(
+      &graph(&[&[1], &[2], &[1]]),
+      &[&[[2, 0, 1]], &[[1, 0, 0]], &[[1, 0, 0]]],
+    );
+
+    let repeat_a = graph(&[&[1, 2, 1], &[], &[]]);
+    let repeat_b = graph(&[&[1, 2, 2], &[], &[]]);
+    assert_repeated_references(&repeat_a, &[&[[0, 2, 1]], &[], &[]]);
+    assert_repeated_references(&repeat_b, &[&[[0, 2, 2]], &[], &[]]);
+    let root = InsChunkIdx::from(0);
+    assert_ne!(dependency_walk(root, &repeat_a).1, dependency_walk(root, &repeat_b).1);
+    assert_repeated_references(&graph(&[&[1, 2], &[], &[]]), &[&[], &[], &[]]);
+  }
+
+  #[test]
+  fn transitive_dependencies_hash_repeated_references_in_fixed_batches() {
+    let batch = REPEATED_REFERENCE_BATCH_BYTES / (3 * size_of::<u32>());
+    let root = InsChunkIdx::from(0);
+    for count in [batch - 1, batch, batch + 1, 3 * batch + 17] {
+      let deps = graph(&[&vec![0; count]]);
+      let records: Vec<_> = (0_u32..).take(count).map(|position| [0, position, 0]).collect();
+      assert_eq!(visit_transitive_dependencies(root, &deps, |_| {}), digest_records(&records));
+      TRANSITIVE_DEPS_SCRATCH.with_borrow(|scratch| {
+        assert_eq!(scratch.repeated_refs.len(), 0);
+        assert!(scratch.repeated_refs.capacity() <= REPEATED_REFERENCE_BATCH_BYTES);
+      });
     }
   }
 
@@ -617,7 +720,8 @@ mod tests {
       .stack_size(256 * 1024)
       .spawn(move || {
         let mut count = 0;
-        visit_transitive_dependencies(InsChunkIdx::from(0), &deps, |_| count += 1);
+        let digest = visit_transitive_dependencies(InsChunkIdx::from(0), &deps, |_| count += 1);
+        assert!(digest.is_none());
         count
       })
       .unwrap()

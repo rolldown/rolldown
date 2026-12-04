@@ -1,3 +1,4 @@
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::panic::AssertUnwindSafe;
@@ -1206,7 +1207,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     };
     let module_table = match std::mem::take(&mut self.intermediate_normal_modules.modules) {
       HybridIndexVec::IndexVec(modules) => HybridIndexVec::IndexVec(IndexVec::from_vec(
-        modules.raw.into_par_iter().map(finish_module).collect(),
+        modules
+          .raw
+          .into_par_iter()
+          .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
+          .map(finish_module)
+          .collect(),
       )),
       HybridIndexVec::Map(modules) => {
         HybridIndexVec::Map(modules.into_iter().map(|(idx, m)| (idx, finish_module(m))).collect())

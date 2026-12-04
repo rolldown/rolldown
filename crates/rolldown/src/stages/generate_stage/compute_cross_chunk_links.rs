@@ -20,7 +20,6 @@ use rolldown_common::{
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{
   IntoParallelRefMutIterator, ParallelBridge, ParallelIterator, ParallelSlice,
@@ -261,6 +260,7 @@ impl GenerateStage<'_> {
 
     let index_sorted_cross_chunk_imports = index_cross_chunk_imports
       .par_iter_enumerated()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .map(|(chunk_idx, cross_chunk_imports)| {
         // Include imports from `imports_from_other_chunks` which may have been
         // added during chunk merging optimization (PR #7194).
@@ -360,7 +360,7 @@ impl GenerateStage<'_> {
       index_chunk_dynamic_imports_from_external_modules,
       index_chunk_indirect_imports_from_external_modules.iter_mut(),
     ))
-    .par_bridge()
+    // was .par_bridge(): a few us of work in total
     .for_each(
       |(
         chunk,
@@ -1603,8 +1603,14 @@ impl GenerateStage<'_> {
 
   /// The single point where derived symbol->chunk ownership enters the shared symbol database.
   fn commit_symbol_chunk_table(&mut self, table: &SymbolChunkTable) {
-    self.link_output.symbol_db.inner_mut().par_iter_mut().enumerate().for_each(
-      |(raw_idx, local_db)| {
+    self
+      .link_output
+      .symbol_db
+      .inner_mut()
+      .par_iter_mut()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+      .enumerate()
+      .for_each(|(raw_idx, local_db)| {
         let module_idx = ModuleIdx::from_usize(raw_idx);
         let Some(local_db) = local_db.as_mut() else { return };
         let Some(chunk_idx) = table.module_to_chunk[module_idx] else { return };
@@ -1612,8 +1618,7 @@ impl GenerateStage<'_> {
           local_db.classic_data[oxc::semantic::SymbolId::from_usize(sym_idx)].chunk_idx =
             Some(chunk_idx);
         });
-      },
-    );
+      });
     let symbols = &mut self.link_output.symbol_db;
     for (&symbol_ref, &chunk_idx) in &table.overrides {
       symbols.get_mut(symbol_ref).chunk_idx = Some(chunk_idx);
@@ -2029,6 +2034,7 @@ impl GenerateStage<'_> {
         chunk_graph
           .module_to_chunk
           .par_iter_enumerated()
+          .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
           .map(|(module_idx, chunk)| {
             if chunk.is_some() {
               self.read_constant_owners(module_idx)

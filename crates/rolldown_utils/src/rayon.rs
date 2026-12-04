@@ -85,6 +85,15 @@ mod wasm_shims {
     }
   }
 
+  /// Splitting is a no-op without threads.
+  pub trait IndexedParallelIterator: Sized {
+    fn with_min_len(self, _min: usize) -> Self {
+      self
+    }
+  }
+
+  impl<T: Iterator> IndexedParallelIterator for T {}
+
   pub trait ParallelSlice<T: Sync> {
     fn par_chunks(&self, chunk_size: usize) -> std::slice::Chunks<'_, T>;
   }
@@ -110,8 +119,9 @@ mod wasm_shims {
 
 #[cfg(target_family = "wasm")]
 pub use wasm_shims::{
-  IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, IteratorExt,
-  ParallelBridge, ParallelIterator, ParallelSlice, current_num_threads, join,
+  IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
+  IntoParallelRefMutIterator, IteratorExt, ParallelBridge, ParallelIterator, ParallelSlice,
+  current_num_threads, join,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -132,3 +142,9 @@ fn _usages() {
   demo.par_iter().for_each(|_| {});
   demo.clone().into_par_iter().for_each(|_| {});
 }
+
+/// Fewest items per rayon job, by the work one item takes. Rayon splits a loop into about one job
+/// per thread and wakes a sleeping thread for each job, which costs more than a short loop saves.
+pub const MIN_LEN_TRIVIAL: usize = 16 * 1024;
+pub const MIN_LEN_LIGHT: usize = 512;
+pub const MIN_LEN_HEAVY: usize = 32;

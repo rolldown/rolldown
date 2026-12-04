@@ -9,7 +9,6 @@ use rolldown_common::{
   UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy,
   side_effects::DeterminedSideEffects,
 };
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{
   IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
@@ -500,6 +499,7 @@ impl LinkStage<'_> {
       .par_iter_mut()
       .zip_eq(self.metas.par_iter_mut())
       .zip_eq(self.depended_runtime_helper.par_iter())
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .filter_map(|((m, meta), depended_helper)| {
         m.as_normal_mut().map(|m| (m, meta, depended_helper))
       })

@@ -1,3 +1,4 @@
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use std::cell::Cell;
 
 use oxc::{
@@ -239,6 +240,7 @@ impl LinkStage<'_> {
     let mutation_result: Vec<MutationResult> = self
       .ast_table
       .par_iter_mut_enumerated()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_HEAVY)
       .filter_map(|(module_idx, ast)| {
         if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;

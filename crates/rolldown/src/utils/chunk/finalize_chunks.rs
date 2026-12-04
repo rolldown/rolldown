@@ -9,7 +9,6 @@ use rolldown_common::{
   NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
 };
 use rolldown_error::BuildResult;
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
   base64::to_url_safe_base64,
@@ -74,6 +73,7 @@ pub async fn finalize_assets(
   let index_direct_dependencies: IndexVec<InsChunkIdx, Vec<InsChunkIdx>> =
     index_instantiated_chunks
       .par_iter()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .map(|asset| {
         if let StrOrBytes::Str(content) = &asset.content {
           find_hash_placeholders(content, &HASH_PLACEHOLDER_LEFT_FINDER)
@@ -104,6 +104,7 @@ pub async fn finalize_assets(
   let hash_base = hash_characters.base();
   let index_standalone_content_hashes: IndexVec<InsChunkIdx, String> = index_instantiated_chunks
     .par_iter()
+    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .map(|chunk| {
       // Normalize rolldown-generated placeholders before hashing so the hash is stable across
       // their (transient) index drift. See `internal-docs/chunk-hash/implementation.md` for the full reasoning.
@@ -133,6 +134,7 @@ pub async fn finalize_assets(
   let mut index_final_hashes: IndexVec<InsChunkIdx, (String, u128)> = (0
     ..index_instantiated_chunks.len())
     .into_par_iter()
+    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .map(|asset_idx| {
       let mut hasher = Xxh3::default();
       let asset_idx = InsChunkIdx::from(asset_idx);
@@ -168,6 +170,7 @@ pub async fn finalize_assets(
 
   let mut assets: AssetVec = index_instantiated_chunks
     .into_par_iter()
+    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .enumerate()
     .map(|(asset_idx, mut instantiated_chunk)| {
       let asset_idx = InsChunkIdx::from(asset_idx);
@@ -224,43 +227,45 @@ pub async fn finalize_assets(
   let index_ins_chunk_to_filename: IndexVec<InsChunkIdx, ArcStr> =
     assets.iter().map(|ins_chunk| ins_chunk.filename.clone()).collect::<Vec<_>>().into();
 
-  assets.par_iter_mut().for_each(|ins_chunk| {
-    if let (InstantiationKind::Ecma(ecma_meta), Some(originate_from)) =
-      (&mut ins_chunk.meta, ins_chunk.originate_from)
-    {
-      let chunk = &chunk_graph.chunk_table[originate_from];
-      ecma_meta.imports = ecma_meta
-        .static_imports
-        .iter()
-        .flat_map(|static_import| match *static_import {
-          StaticImport::Chunk(importee_idx) => Either::Left(
-            index_chunk_to_instance[importee_idx]
-              .iter()
-              .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone()),
-          ),
-          StaticImport::External(module_idx) => Either::Right(std::iter::once(
-            link_output.module_table[module_idx]
-              .as_external()
-              .expect("a static import that is not a chunk should be an external module")
-              .get_file_name(resolved_paths),
-          )),
-        })
-        .collect();
+  assets.par_iter_mut().with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL).for_each(
+    |ins_chunk| {
+      if let (InstantiationKind::Ecma(ecma_meta), Some(originate_from)) =
+        (&mut ins_chunk.meta, ins_chunk.originate_from)
+      {
+        let chunk = &chunk_graph.chunk_table[originate_from];
+        ecma_meta.imports = ecma_meta
+          .static_imports
+          .iter()
+          .flat_map(|static_import| match *static_import {
+            StaticImport::Chunk(importee_idx) => Either::Left(
+              index_chunk_to_instance[importee_idx]
+                .iter()
+                .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone()),
+            ),
+            StaticImport::External(module_idx) => Either::Right(std::iter::once(
+              link_output.module_table[module_idx]
+                .as_external()
+                .expect("a static import that is not a chunk should be an external module")
+                .get_file_name(resolved_paths),
+            )),
+          })
+          .collect();
 
-      ecma_meta.dynamic_imports = chunk
-        .cross_chunk_dynamic_imports
-        .iter()
-        .flat_map(|importee_idx| &index_chunk_to_instance[*importee_idx])
-        .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone())
-        .chain(chunk.dynamic_imports_from_external_modules.iter().map(|idx| {
-          link_output.module_table[*idx]
-            .as_external()
-            .expect("dynamic_imports_from_external_modules should only contain external modules")
-            .get_file_name(resolved_paths)
-        }))
-        .collect();
-    }
-  });
+        ecma_meta.dynamic_imports = chunk
+          .cross_chunk_dynamic_imports
+          .iter()
+          .flat_map(|importee_idx| &index_chunk_to_instance[*importee_idx])
+          .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone())
+          .chain(chunk.dynamic_imports_from_external_modules.iter().map(|idx| {
+            link_output.module_table[*idx]
+              .as_external()
+              .expect("dynamic_imports_from_external_modules should only contain external modules")
+              .get_file_name(resolved_paths)
+          }))
+          .collect();
+      }
+    },
+  );
 
   finalize_sourcemaps(&mut assets, &index_sourcemap_hash_placeholders, options, hash_base)?;
 
@@ -435,6 +440,7 @@ fn generate_sourcemap_hashes_by_idx(
 ) -> Vec<(InsChunkIdx, String)> {
   assets
     .par_iter()
+    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .enumerate()
     .filter_map(|(idx, asset)| {
       let idx = InsChunkIdx::from(idx);

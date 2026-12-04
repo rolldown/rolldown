@@ -1,7 +1,9 @@
 use oxc::{
   allocator::{Allocator, GetAllocator},
   ast::{
-    ast::{BinaryOperator, Expression, TemplateLiteral},
+    ast::{
+      BinaryExpression, BinaryOperator, CallExpression, Expression, Statement, TemplateLiteral,
+    },
     builder::GetAstBuilder,
   },
   ast_visit::{VisitJs, walk_js},
@@ -14,7 +16,7 @@ use oxc_ecmascript::{
   side_effects::MayHaveSideEffectsContext,
 };
 use rolldown_common::{ConstExportMeta, ConstantValue};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct ConstEvalCtx<'me, 'ast: 'me> {
   pub ast: oxc::ast::builder::AstBuilder<'ast>,
@@ -130,35 +132,131 @@ pub fn contains_object_literal(expr: &Expression) -> bool {
   finder.0
 }
 
-/// Returns whether `expr` contains a call or an `instanceof` that oxc folds.
+/// A [`ConstEvalCtx`] in which oxc does not fold the builtin calls and the `instanceof` of one
+/// statement.
 ///
 /// oxc folds such a node with the built-in behavior of `Math`, `Number`, `String`, the global
 /// functions, the string methods and the global constructors. A program can replace each of them.
-pub fn contains_builtin_fold<'me>(ctx: &ConstEvalCtx<'me, '_>, expr: &Expression<'me>) -> bool {
-  struct Finder<'c, 'me, 'ast> {
-    ctx: &'c ConstEvalCtx<'me, 'ast>,
-    found: bool,
-  }
-  impl<'me> VisitJs<'me> for Finder<'_, 'me, '_> {
-    fn visit_expression(&mut self, it: &Expression<'me>) {
-      if self.found {
-        return;
-      }
-      self.found = match it {
-        Expression::CallExpression(_) => it.evaluate_value(self.ctx).is_some(),
-        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Instanceof => {
-          it.evaluate_value(self.ctx).is_some()
+/// Before most of these folds, oxc reads an identifier through the context: the callee, the object
+/// of the callee, an argument or the right operand of `instanceof`. This context gives no global
+/// and no constant for these identifiers, so oxc gives no value for the node, and evaluates all
+/// else as before. `DEV && Math.abs(x)` with a false `DEV` is still false.
+///
+/// See internal-docs/constant-branches/implementation.md.
+pub struct WithoutBuiltinFolds<'c, 'me, 'ast> {
+  ctx: &'c ConstEvalCtx<'me, 'ast>,
+  references: FxHashSet<ReferenceId>,
+}
+
+impl<'c, 'me, 'ast> WithoutBuiltinFolds<'c, 'me, 'ast> {
+  /// Collects the identifiers of `stmt` that oxc reads only to fold a call or an `instanceof`.
+  ///
+  /// The set is for the full statement, so the nested conditions of a long `&&` chain share it. An
+  /// argument is in the set only when it is an identifier: a deeper identifier can be part of a
+  /// condition, for example `DEV` in `f(DEV ? a : b)`.
+  pub fn new(ctx: &'c ConstEvalCtx<'me, 'ast>, stmt: &Statement) -> Self {
+    struct Collector(FxHashSet<ReferenceId>);
+    impl Collector {
+      fn insert(&mut self, expr: Option<&Expression>) {
+        if let Some(id) = expr
+          .and_then(|expr| expr.get_identifier_reference())
+          .and_then(|ident| ident.reference_id.get())
+        {
+          self.0.insert(id);
         }
-        _ => false,
-      };
-      if !self.found {
-        walk_js::walk_expression(self, it);
       }
     }
+    impl<'a> VisitJs<'a> for Collector {
+      fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let callee = it.callee.as_member_expression().map_or(&it.callee, |member| member.object());
+        self.insert(Some(callee));
+        for argument in &it.arguments {
+          self.insert(argument.as_expression());
+        }
+        walk_js::walk_call_expression(self, it);
+      }
+
+      fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
+        if it.operator == BinaryOperator::Instanceof {
+          self.insert(Some(&it.right));
+        }
+        walk_js::walk_binary_expression(self, it);
+      }
+    }
+    let mut collector = Collector(FxHashSet::default());
+    collector.visit_statement(stmt);
+    Self { ctx, references: collector.0 }
   }
-  let mut finder = Finder { ctx, found: false };
-  finder.visit_expression(expr);
-  finder.found
+
+  pub fn scope(&self) -> &'me Scoping {
+    self.ctx.scope
+  }
+}
+
+impl WithoutBuiltinFolds<'_, '_, '_> {
+  fn is_blocked(&self, reference_id: ReferenceId) -> bool {
+    self.references.contains(&reference_id)
+  }
+}
+
+impl<'me> ConstantEvaluationCtx<'me> for WithoutBuiltinFolds<'_, 'me, '_> {}
+
+impl<'me> GetAstBuilder<'me> for WithoutBuiltinFolds<'_, 'me, '_> {
+  type Builder = oxc::ast::builder::AstBuilder<'me>;
+
+  #[inline]
+  fn builder(&self) -> &oxc::ast::builder::AstBuilder<'me> {
+    self.ctx.builder()
+  }
+}
+
+impl<'me> GetAllocator<'me> for WithoutBuiltinFolds<'_, 'me, '_> {
+  #[inline]
+  fn allocator(&self) -> &'me Allocator {
+    self.ctx.allocator()
+  }
+}
+
+impl<'me> GlobalContext<'me> for WithoutBuiltinFolds<'_, 'me, '_> {
+  fn is_global_reference(&self, reference: &oxc::ast::ast::IdentifierReference<'me>) -> bool {
+    !reference.reference_id.get().is_some_and(|id| self.is_blocked(id))
+      && self.ctx.is_global_reference(reference)
+  }
+
+  fn get_constant_value_for_reference_id(
+    &self,
+    reference_id: ReferenceId,
+  ) -> Option<oxc_ecmascript::constant_evaluation::ConstantValue<'me>> {
+    if self.is_blocked(reference_id) {
+      return None;
+    }
+    self.ctx.get_constant_value_for_reference_id(reference_id)
+  }
+
+  fn value_type_for_reference_id(&self, reference_id: ReferenceId) -> Option<ValueType> {
+    if self.is_blocked(reference_id) {
+      return None;
+    }
+    self.ctx.value_type_for_reference_id(reference_id)
+  }
+}
+
+impl<'me> MayHaveSideEffectsContext<'me> for WithoutBuiltinFolds<'_, 'me, '_> {
+  fn annotations(&self) -> bool {
+    self.ctx.annotations()
+  }
+
+  fn manual_pure_functions(&self, callee: &Expression) -> bool {
+    self.ctx.manual_pure_functions(callee)
+  }
+
+  fn property_read_side_effects(&self) -> oxc::minifier::PropertyReadSideEffects {
+    self.ctx.property_read_side_effects()
+  }
+
+  fn unknown_global_side_effects(&self) -> bool {
+    self.ctx.unknown_global_side_effects()
+  }
 }
 
 /// Returns whether direct `eval` in the module can assign `symbol_id`.
@@ -199,7 +297,7 @@ mod tests {
   use super::*;
   use oxc::{
     ast::ast::{BindingPattern, Statement},
-    parser::Parser,
+    parser::{ParseOptions, Parser},
     semantic::SemanticBuilder,
     span::SourceType,
   };
@@ -240,11 +338,23 @@ mod tests {
     ConstantValue::String(text.to_string())
   }
 
-  /// Returns `contains_builtin_fold` for the last statement of `code`, an expression statement.
-  /// Earlier root bindings that evaluate are in the constant map, as in `extract`.
-  fn folds_builtin(code: &str) -> bool {
+  /// The boolean value of a condition with the plain context and with `WithoutBuiltinFolds`.
+  struct Evaluation {
+    plain: Option<bool>,
+    value: Option<bool>,
+    /// The bytes that the evaluation with `WithoutBuiltinFolds` allocates in the AST arena.
+    allocated: usize,
+  }
+
+  /// Evaluates the last statement of `code`, an expression statement. Earlier root bindings that
+  /// evaluate are in the constant map, as in `extract`. The parser drops parentheses, as in the
+  /// scanner.
+  fn evaluate(code: &str) -> Evaluation {
     let allocator = Allocator::default();
-    let program = Parser::new(&allocator, code, SourceType::default()).parse().program;
+    let program = Parser::new(&allocator, code, SourceType::default())
+      .with_options(ParseOptions { preserve_parens: false, ..ParseOptions::default() })
+      .parse()
+      .program;
     let ast_scopes = AstScopes::new(SemanticBuilder::new().build(&program).semantic.into_scoping());
     let mut constant_map = FxHashMap::default();
     let (last, declarations) = program.body.split_last().expect("code has a statement");
@@ -266,7 +376,7 @@ mod tests {
         }
       }
     }
-    let Statement::ExpressionStatement(last) = last else {
+    let Statement::ExpressionStatement(expr) = last else {
       panic!("the last statement of {code:?} is not an expression")
     };
     let ctx = ConstEvalCtx {
@@ -275,30 +385,80 @@ mod tests {
       constant_map: &constant_map,
       overrode_get_constant_value_from_reference_id: None,
     };
-    contains_builtin_fold(&ctx, &last.expression)
+    let plain = expr.expression.evaluate_value_to_boolean(&ctx);
+    let without_builtin_folds = WithoutBuiltinFolds::new(&ctx, last);
+    let used_bytes = allocator.used_bytes();
+    let value = expr.expression.evaluate_value_to_boolean(&without_builtin_folds);
+    Evaluation { plain, value, allocated: allocator.used_bytes() - used_bytes }
   }
 
   #[test]
-  fn test_builtin_fold_is_found_in_a_condition() {
-    assert!(folds_builtin("Math.abs(0);"));
-    assert!(folds_builtin("isNaN(1);"));
-    assert!(folds_builtin("parseInt('1') ?? x;"));
-    assert!(folds_builtin("const VALUE = 'value'; VALUE.toUpperCase();"));
-    assert!(folds_builtin("1 instanceof Number;"));
-    assert!(folds_builtin("x && Math.abs(0);"));
+  fn test_builtin_fold_gives_no_value() {
+    for code in [
+      "Math.abs(0);",
+      "+Math.abs(0);",
+      "isNaN(1);",
+      "const VALUE = 'value'; VALUE.toUpperCase();",
+      // oxc gives no boolean for a binary expression, but it gives a number.
+      "+(1 instanceof Object);",
+      "!Math.abs(0);",
+      "x, Math.abs(0);",
+      // The operand with the call gives the result.
+      "const DEV = true; DEV && Math.abs(0);",
+      "const DEV = false; DEV || Math.abs(0);",
+      "const DEV = true; Math.abs(1) && DEV;",
+      // oxc reads the literal directly, but it reads the argument through the context.
+      "const INDEX = 3; 'abc'.charAt(INDEX);",
+    ] {
+      let evaluation = evaluate(code);
+      assert!(evaluation.plain.is_some(), "oxc does not decide {code:?}");
+      assert_eq!(evaluation.value, None, "{code:?}");
+    }
   }
 
   #[test]
-  fn test_condition_without_a_builtin_fold() {
-    // A call that oxc cannot fold does not stop the decision of the other operand.
-    assert!(!folds_builtin("const FLAG = false; FLAG && check();"));
-    assert!(!folds_builtin("Math.abs(x);"));
-    assert!(!folds_builtin("const Math = { abs: () => 1 }; Math.abs(0);"));
-    assert!(!folds_builtin("x instanceof Foo;"));
-    // The program cannot replace these.
-    assert!(!folds_builtin("const VALUE = 'value'; VALUE.length;"));
-    assert!(!folds_builtin("typeof x === 'string';"));
-    assert!(!folds_builtin("x === undefined || x !== NaN || x < Infinity;"));
+  fn test_condition_without_a_builtin_fold_keeps_its_value() {
+    for (code, expected) in [
+      // The operand with the call does not give the result.
+      ("const DEV = false; DEV && Math.abs(0);", false),
+      ("const DEV = true; DEV || Math.abs(0);", true),
+      ("const DEV = false; const VALUE = 1; +(DEV && Math.abs(VALUE));", false),
+      ("const DEV = false; !(DEV && Math.abs(0));", true),
+      ("const DEV = false; x && (DEV && Math.abs(0));", false),
+      ("const DEV = false; const VALUE = 'value'; DEV && VALUE.toUpperCase();", false),
+      ("const DEV = false; const INDEX = 3; DEV && 'abc'.charAt(INDEX);", false),
+      // `x && false` is false and `x || true` is true for each `x`.
+      ("const DEV = false; check() && DEV;", false),
+      ("const DEV = true; Math.abs(0) || DEV;", true),
+      // Only the identifiers that a fold reads lose their value.
+      ("const VALUE = 'value'; VALUE.toUpperCase() || VALUE;", true),
+      // oxc does not read these values.
+      ("const DEV = false; Math.abs(0), DEV;", false),
+      ("void Math.abs(0);", false),
+      ("new Foo(Math.abs(0));", true),
+      ("() => Math.abs(0);", true),
+      ("const VALUE = 'value'; VALUE.length;", true),
+    ] {
+      let evaluation = evaluate(code);
+      assert_eq!(evaluation.plain, Some(expected), "{code:?}");
+      assert_eq!(evaluation.value, Some(expected), "{code:?}");
+    }
+  }
+
+  #[test]
+  fn test_builtin_fold_does_not_allocate_in_the_ast_arena() {
+    let text = "ab".repeat(1024);
+    let evaluation = evaluate(&format!("const TEXT = '{text}'; TEXT.toUpperCase();"));
+    assert_eq!((evaluation.plain, evaluation.value, evaluation.allocated), (Some(true), None, 0));
+    let evaluation =
+      evaluate(&format!("const DEV = false; const TEXT = '{text}'; DEV && TEXT.toUpperCase();"));
+    assert_eq!((evaluation.value, evaluation.allocated), (Some(false), 0));
+    // `(TEXT + TEXT).length` allocates, but it does not give the result.
+    assert_ne!(evaluate(&format!("const TEXT = '{text}'; (TEXT + TEXT).length;")).allocated, 0);
+    let evaluation = evaluate(&format!(
+      "const DEV = true; const TEXT = '{text}'; DEV || (TEXT + TEXT).length && check();"
+    ));
+    assert_eq!((evaluation.value, evaluation.allocated), (Some(true), 0));
   }
 
   #[test]

@@ -39,11 +39,24 @@ patch a prototype, and the runtime prints regexp flags in a fixed order. With `m
 nothing else removes such a branch, so a wrong decision here changes behavior. The pass uses the
 same rule as `try_extract_const_literal` (`contains_object_literal`).
 
-A condition that contains a call or an `instanceof` that oxc folds is not decided either
-(`contains_builtin_fold`). oxc folds such a node with the built-in behavior of `Math`, `Number`,
+The pass stops oxc from folding a builtin call or an `instanceof` in a condition
+(`WithoutBuiltinFolds`). oxc folds such a node with the built-in behavior of `Math`, `Number`,
 `String`, the global functions, the string methods and the global constructors, but a program can
-replace each of them. A call that oxc cannot fold does not stop the decision, so `FLAG && check()`
-is still decided. Three other steps make the same assumption about builtins:
+replace each of them. Before most of these folds, oxc reads an identifier through the context: the
+callee, the object of the callee, an argument, or the right operand of `instanceof`. The pass
+evaluates each condition with a context that gives no global and no constant for these
+identifiers. So oxc gives no value for the node and does not allocate its result, and evaluates
+the rest of the condition as before. `DEV && Math.abs(x)` and `+(DEV && Math.abs(x))` with a false
+`DEV` are still false.
+
+The pass collects these identifiers one time per statement, so the nested conditions of a long
+`&&` chain share one set. An argument is in the set only when it is an identifier. A deeper
+identifier can be part of another condition, for example `DEV` in `f(DEV ? a : b)`, and that
+condition must still read it.
+
+oxc reads a literal receiver directly. So a method of a literal is still folded when no argument
+is an identifier, for example `'value'.toUpperCase()` or `'abc'.charAt(3)`. Three other steps make
+the same assumption about builtins:
 
 - The per-module DCE in `pre_process_ecma_ast` folds a condition that reads no import, for
   example `if (Math.abs(0))`, also with `minify: false`.
@@ -139,3 +152,4 @@ Limits:
   `minify: false`: the oxc minifier makes the same `toString` assumption)
 - `crates/rolldown/tests/rolldown/optimization/inline_const/dead_function_replaced_builtin` (only
   `minify: false`: the chunk DCE folds the same builtin calls)
+- `crates/rolldown/tests/rolldown/optimization/inline_const/dead_branch_skipped_call`

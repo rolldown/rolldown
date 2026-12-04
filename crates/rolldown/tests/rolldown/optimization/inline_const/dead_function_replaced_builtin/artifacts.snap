@@ -11,6 +11,7 @@ Math.abs = () => 1;
 globalThis.isNaN = () => true;
 globalThis.parseInt = () => void 0;
 String.prototype.toUpperCase = () => "";
+String.prototype.charAt = () => "x";
 
 // env.js
 const VALUE = "value";
@@ -20,6 +21,7 @@ function effect() {
 	globalThis.effects = (globalThis.effects ?? 0) + 1;
 }
 if (Math.abs(0)) globalThis.ifStatement = VALUE;
+if ("abc".charAt(3)) globalThis.literalMethod = VALUE;
 globalThis.conditional = isNaN(1) ? VALUE : "alternate";
 Math.abs(void effect()) && (globalThis.logical = "value");
 globalThis.coalesce = parseInt(1) ?? "value";

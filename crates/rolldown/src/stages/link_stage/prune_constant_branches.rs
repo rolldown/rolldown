@@ -10,9 +10,7 @@ use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{IntoParallelRefMutIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::ast_scanner::const_eval::{
-  ConstEvalCtx, contains_builtin_fold, contains_object_literal,
-};
+use crate::ast_scanner::const_eval::{ConstEvalCtx, WithoutBuiltinFolds, contains_object_literal};
 
 use super::LinkStage;
 
@@ -61,6 +59,8 @@ impl LinkStage<'_> {
             {
               continue;
             }
+            // oxc folds builtin calls, but the program can replace a builtin.
+            let eval_ctx = WithoutBuiltinFolds::new(&eval_ctx, stmt);
             let mut visitor = BranchVisitor {
               eval_ctx: &eval_ctx,
               branches: &mut meta.constant_branches,
@@ -93,8 +93,8 @@ impl LinkStage<'_> {
   }
 }
 
-struct BranchVisitor<'a, 'b, 'ast> {
-  eval_ctx: &'a ConstEvalCtx<'a, 'ast>,
+struct BranchVisitor<'a, 'b, 'me, 'ast> {
+  eval_ctx: &'a WithoutBuiltinFolds<'a, 'me, 'ast>,
   branches: &'b mut FxHashMap<NodeId, bool>,
   live_symbols: FxHashSet<oxc::semantic::SymbolId>,
   live_references: FxHashSet<ReferenceId>,
@@ -104,7 +104,7 @@ struct BranchVisitor<'a, 'b, 'ast> {
   changed: bool,
 }
 
-impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
+impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, '_, 'ast> {
   fn visit_identifier_reference(&mut self, it: &ast::IdentifierReference<'ast>) {
     if let Some(id) = it.reference_id.get() {
       let (references, symbols) = if self.in_dead_branch {
@@ -113,7 +113,7 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
         (&mut self.live_references, &mut self.live_symbols)
       };
       references.insert(id);
-      if let Some(symbol) = self.eval_ctx.scope.get_reference(id).symbol_id() {
+      if let Some(symbol) = self.eval_ctx.scope().get_reference(id).symbol_id() {
         symbols.insert(symbol);
       }
     }
@@ -125,8 +125,6 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
       // oxc converts an object literal with the default `toString`, but the program can change
       // that result. `try_extract_const_literal` uses the same rule.
       && !contains_object_literal(&it.test)
-      // oxc folds the calls of builtins, but the program can replace a builtin.
-      && !contains_builtin_fold(self.eval_ctx, &it.test)
       // Deleting a branch with hoisted declarations needs additional bookkeeping.
       && !has_hoisted_declarations(if value { it.alternate.as_ref() } else { Some(&it.consequent) })
     {
@@ -156,7 +154,6 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
     if !self.in_dead_branch
       && let Some(value) = it.test.evaluate_value_to_boolean(self.eval_ctx)
       && !contains_object_literal(&it.test)
-      && !contains_builtin_fold(self.eval_ctx, &it.test)
     {
       self.changed = true;
       self.branches.insert(it.node_id(), value);
@@ -186,10 +183,7 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
         )
       }),
     };
-    if executes_rhs == Some(false)
-      && !contains_object_literal(&it.left)
-      && !contains_builtin_fold(self.eval_ctx, &it.left)
-    {
+    if executes_rhs == Some(false) && !contains_object_literal(&it.left) {
       self.changed = true;
       self.branches.insert(it.node_id(), false);
       self.visit_expression(&it.left);

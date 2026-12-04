@@ -360,8 +360,6 @@ function createSchemas() {
     allowNamespaces: v.optional(v.boolean()),
     allowDeclareFields: v.optional(v.boolean()),
     removeClassFieldsWithoutInitializer: v.optional(v.boolean()),
-    optimizeConstEnums: v.optional(v.boolean()),
-    optimizeEnums: v.optional(v.boolean()),
     declaration: v.optional(
       v.object({
         stripInternal: v.optional(v.boolean()),
@@ -387,7 +385,6 @@ function createSchemas() {
 
   const TransformPluginsSchema = v.object({
     styledComponents: v.optional(v.any()),
-    taggedTemplateEscape: v.optional(v.boolean()),
   });
   isTypeTrue<
     IsSchemaSubType<typeof TransformPluginsSchema, Exclude<TransformOptions['plugins'], undefined>>

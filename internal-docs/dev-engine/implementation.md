@@ -980,15 +980,41 @@ The next HMR stage that changes a module in `hmr_resend_modules`:
 
 - skips its unchanged-output check, the same way as for a module that a
   `hotUpdate` hook selected
-- takes the recorded interop as the interop before the update. The
-  clients' importers of the module were rendered against it. So when the
-  save turned the module from ESM into CommonJS, the importers are
-  rendered again and shipped (`interop_changed`).
+- treats its interop as changed when the new interop differs from the
+  recorded one or from the graph's one. Then its importers are rendered
+  again and shipped (`interop_changed`).
 - removes it from the set after the merge
 
+The interop needs both values because after the rebuild, two groups of
+clients can run different importers of the module:
+
+- The clients that got the HMR stage's patch run importers rendered
+  against the recorded interop.
+- A client that loads the page after the rebuild runs the rebuild's
+  output. Its importers were rendered against the graph's interop.
+
+Example: `main.js` accepts `./dep.js`, so only the interop check can put
+`main.js` in a patch.
+
+```
+                               dep.js interop   group 1 main.js   group 2 main.js
+HMR stage: merges, sends 2     ESM (recorded)   ESM form
+save: module.exports = 3
+rebuild:   reads dep.js again  CJS (graph)                        CJS form
+next edit keeps CommonJS       CJS              must re-render
+next edit turns it into ESM    ESM                                must re-render
+```
+
+A task that the §9b upgrade turns into a `FullBuild` runs no HMR stage,
+so the entry stays in `hmr_resend_modules`. After the reload every client
+runs the graph's content, and the comparison with the graph's interop
+covers that. The only cost is that the next update of the module skips
+its unchanged-output check once.
+
 The tests are `a_save_after_the_hmr_stage_is_the_next_update`
-(`dev_engine.rs`), with cases for a changed module, a new module and an
-interop change, and `a_rebuild_without_a_save_keeps_the_unchanged_output_check`.
+(`dev_engine.rs`), with cases for a changed module, a new module, an
+interop change that the next edit keeps and one that the next edit turns
+back, and `a_rebuild_without_a_save_keeps_the_unchanged_output_check`.
 
 ---
 

@@ -54,7 +54,7 @@ pub struct HmrStageInput<'a, Fs: FileSystem + Clone + 'static> {
   pub merged_modules: &'a mut FxHashMap<ModuleId, HmrMergedModule>,
   /// See `Bundler::mark_hmr_merged_modules_read_again`. `compute_hmr_update_for_file_changes`
   /// ships these modules without the unchanged-output check, compares their interop with the
-  /// one recorded here, and removes the ones it merged.
+  /// one recorded here and with the graph's one, and removes the ones it merged.
   pub resend_modules: &'a mut FxHashMap<ModuleId, (ExportsKind, bool)>,
   pub next_hmr_patch_id: Arc<AtomicU32>,
 }
@@ -267,8 +267,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // broken edit rebuilds byte-identical output — the graph can't tell "broke,
     // then fixed" from "nothing happened", but clients are stuck on the error
     // (overlay / fallback page) and a suppressed update would leave them there.
-    // The modules in `resend_modules` skip the capture too: the graph holds content that no
-    // client got.
+    // The modules in `resend_modules` skip the capture too: no HMR patch carried the content
+    // that the graph holds.
     let pre_rebuild_renders = if last_build_errored {
       FxHashMap::default()
     } else {
@@ -307,15 +307,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         Some((*module_idx, deps.collect::<FxHashSet<_>>()))
       })
       .collect::<FxHashMap<_, _>>();
-    // For a module in `resend_modules`, the graph holds content that no client got, so the
-    // interop the clients' importers were rendered against is the recorded one.
+    // `(graph, recorded)`. For a module in `resend_modules`, the clients that got the HMR stage's
+    // patch run importers rendered against the recorded interop, and a client that loaded the
+    // page after the rebuild runs importers rendered against the graph's one.
+    // See internal-docs/dev-engine/implementation.md §10.
     let pre_rebuild_interop = changed_modules
       .iter()
       .filter_map(|module_idx| {
         let module = modules[*module_idx].as_normal()?;
-        let interop =
-          self.resend_modules.get(&module.id).copied().unwrap_or_else(|| importee_interop(module));
-        Some((*module_idx, interop))
+        let graph = importee_interop(module);
+        let recorded = self.resend_modules.get(&module.id).copied().unwrap_or(graph);
+        Some((*module_idx, (graph, recorded)))
       })
       .collect::<FxHashMap<_, _>>();
 
@@ -446,7 +448,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .filter(|module_idx| {
         let before = pre_rebuild_interop.get(module_idx);
         let after = modules[*module_idx].as_normal().map(importee_interop);
-        before.is_some_and(|before| after.is_some_and(|after| *before != after))
+        before.is_some_and(|(graph, recorded)| {
+          after.is_some_and(|after| *graph != after || *recorded != after)
+        })
       })
       .collect::<FxHashSet<_>>();
     // A lazy proxy is left out: it never runs in the client, because `requestLazy` runs the real

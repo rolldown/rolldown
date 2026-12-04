@@ -73,9 +73,9 @@ impl Bundler {
 
   /// Call after a rebuild that read again the files of the last successful
   /// `compute_hmr_update_for_file_changes`. A save that lands between the two reaches the graph
-  /// only through the rebuild, so no client got it. The modules whose source the rebuild changed
-  /// go to `hmr_resend_modules`: the next HMR update that changes one of them ships it even when
-  /// its output equals the graph's. See internal-docs/dev-engine/implementation.md §10.
+  /// only through the rebuild, so no HMR patch carried it. The modules whose source the rebuild
+  /// changed go to `hmr_resend_modules`: the next HMR update that changes one of them ships it
+  /// even when its output equals the graph's. See internal-docs/dev-engine/implementation.md §10.
   pub fn mark_hmr_merged_modules_read_again(&mut self) {
     let merged = std::mem::take(&mut self.hmr_merged_modules);
     let Some(snapshot) = self.cache.snapshot() else { return };

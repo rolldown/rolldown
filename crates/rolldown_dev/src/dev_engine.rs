@@ -780,6 +780,10 @@ mod tests {
     use rolldown_common::WatcherChangeKind;
 
     const MAIN: &str = "export const value = 1;\nimport.meta.hot.accept();\n";
+    // `main.js` accepts `dep.js`, so only an interop change of `dep.js` can bring `main.js` into
+    // a patch.
+    const MAIN_ACCEPTS_DEP: &str = "import dep from './dep.js';\nexport const value = dep;\n\
+      import.meta.hot.accept('./dep.js', () => {});\n";
     save_after_the_hmr_stage(SaveAfterTheHmrStage {
       name: "changed-module",
       initial: &[("main.js", MAIN)],
@@ -815,13 +819,7 @@ mod tests {
     // the second patch must carry `main.js` too.
     save_after_the_hmr_stage(SaveAfterTheHmrStage {
       name: "interop",
-      initial: &[
-        (
-          "main.js",
-          "import dep from './dep.js';\nexport const value = dep;\nimport.meta.hot.accept();\n",
-        ),
-        ("dep.js", "export default 1;\n"),
-      ],
+      initial: &[("main.js", MAIN_ACCEPTS_DEP), ("dep.js", "export default 1;\n")],
       first_task: &[("dep.js", "export default 2;\n", WatcherChangeKind::Update)],
       save: Some(("dep.js", "module.exports = 3;\n")),
       second_task: ("dep.js", None),
@@ -831,6 +829,22 @@ mod tests {
           "__rolldown_module__.exports = 3",
           "__toESM(__rolldown_runtime__.loadExports(\"dep.js\"))",
         ]),
+      ],
+    })
+    .await;
+    // The save turns `dep.js` into CommonJS and the next edit turns it back. The rebuild's
+    // output rendered `main.js` against CommonJS, and a client that loads the page after the
+    // rebuild runs it. So the second patch must carry `main.js` again.
+    // `loadExports("dep.js")` appears only in `main.js`.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "interop-flip-back",
+      initial: &[("main.js", MAIN_ACCEPTS_DEP), ("dep.js", "export default 1;\n")],
+      first_task: &[("dep.js", "export default 2;\n", WatcherChangeKind::Update)],
+      save: Some(("dep.js", "module.exports = 3;\n")),
+      second_task: ("dep.js", Some("export default 4;\n")),
+      expected: [
+        Some(&["__rolldown_default__ = 2"]),
+        Some(&["__rolldown_default__ = 4", "loadExports(\"dep.js\")"]),
       ],
     })
     .await;

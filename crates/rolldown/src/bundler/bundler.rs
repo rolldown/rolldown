@@ -34,9 +34,10 @@ pub struct Bundler {
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
   pub(super) hmr_merged_modules: rustc_hash::FxHashMap<rolldown_common::ModuleId, HmrMergedModule>,
   /// The modules that a rebuild read again with other content after an HMR update merged them,
-  /// by module id. No client got that content. The value is the interop of the merged content,
-  /// which the clients' importers of the module were rendered against. The next HMR update that
-  /// changes one of them ships it, even when its output looks unchanged. See
+  /// by module id. No HMR patch carried that content. The value is the interop of the merged
+  /// content, which the importers of the clients that got the HMR update were rendered against.
+  /// The next HMR update that changes one of them ships it, even when its output looks
+  /// unchanged, and compares its interop with this value and with the graph's one. See
   /// `mark_hmr_merged_modules_read_again`.
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
   pub(super) hmr_resend_modules:

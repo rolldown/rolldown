@@ -277,7 +277,8 @@ syn = { version = "3", default-features = false }
 # (e.g. #7289) by showing which napi function is pending.
 napi = { version = "3.16.0", features = ["anyhow", "tracing", "object_indexmap"] }
 napi-async-runtime = { version = "0.2.6", default-features = false }
-napi-build = { version = "2.6.0" }
+# 2.7.0 applies the wasm stack size that `@napi-rs/cli` 3.11 passes from `napi.wasm.stackSizeBytes`.
+napi-build = { version = "2.7.0" }
 napi-derive = { version = "3.7.0", default-features = false, features = ["type-def", "tracing"] }
 
 # oxc crates with the same version

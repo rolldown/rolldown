@@ -35,9 +35,10 @@ catalog:
   '@jridgewell/trace-mapping': ^0.3.31
   # Host protocol the cli-generated WASI loaders import when `napi.wasm.asyncRuntime` is set.
   '@napi-rs/async-runtime': ^0.2.0
-  # Floor: 3.10.8 is the first cli whose `napi artifacts` keeps a WASI-declared root
-  # entry (`binding.cjs`) that differs from package.json#main.
-  '@napi-rs/cli': ^3.10.8
+  # Floor: 3.11.0 is the first cli that passes `napi.wasm.stackSizeBytes` to napi-build
+  # (2.7.0 or later); an older cli ignores it, and the threadless wasm then fails to load.
+  # 3.11.1 fixes an ESTALE error on overlay filesystems.
+  '@napi-rs/cli': ^3.11.1
   # Exact: each release works with exactly one `@emnapi/core` prerelease.
   '@napi-rs/wasm-runtime': 1.2.7
   '@oxc-node/cli': ^0.1.0

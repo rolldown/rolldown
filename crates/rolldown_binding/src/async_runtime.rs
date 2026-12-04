@@ -123,6 +123,8 @@ pub struct RuntimeEnv {
   /// `TOKIO_WORKER_THREADS`: the native fallback when `worker_threads` is not a
   /// positive integer.
   pub tokio_worker_threads: Option<String>,
+  /// Native reader threads, which `ROLLDOWN_MAX_BLOCKING_THREADS` sizes; `None` on wasm.
+  pub io_readers: Option<usize>,
 }
 
 impl RuntimeEnv {
@@ -131,6 +133,10 @@ impl RuntimeEnv {
       runtime: std::env::var("ROLLDOWN_RUNTIME").ok(),
       worker_threads: std::env::var("ROLLDOWN_WORKER_THREADS").ok(),
       tokio_worker_threads: std::env::var("TOKIO_WORKER_THREADS").ok(),
+      #[cfg(not(target_family = "wasm"))]
+      io_readers: Some(rolldown_utils::futures::io_reader_count()),
+      #[cfg(target_family = "wasm")]
+      io_readers: None,
     }
   }
 }
@@ -245,18 +251,10 @@ fn resolve_runtime_config_for(
     RuntimeFlavor::CurrentThread => 1,
     RuntimeFlavor::MultiThread => requested_worker_threads.max(2),
   };
-  #[cfg(not(target_family = "wasm"))]
-  let async_lanes = if native {
-    native_async_lanes(
-      worker_threads,
-      rolldown_utils::futures::io_reader_count(),
-      cfg!(target_os = "macos"),
-    )
-  } else {
-    None
-  };
-  #[cfg(target_family = "wasm")]
-  let async_lanes = None;
+  let async_lanes = env
+    .io_readers
+    .filter(|_| native)
+    .and_then(|readers| native_async_lanes(worker_threads, readers, cfg!(target_os = "macos")));
   let max_blocking_tasks = shared_blocking_tasks(flavor, worker_threads, async_lanes);
   ResolvedRuntimeConfig { target, flavor, worker_threads, max_blocking_tasks, async_lanes }
 }
@@ -1609,6 +1607,7 @@ mod tests {
         runtime: Some("multi".to_string()),
         worker_threads: Some("9".to_string()),
         tokio_worker_threads: None,
+        io_readers: None,
       },
     );
     assert_eq!(overridden.flavor, RuntimeFlavor::CurrentThread);
@@ -1627,6 +1626,7 @@ mod tests {
             runtime: runtime.map(str::to_string),
             worker_threads: worker_threads.map(str::to_string),
             tokio_worker_threads: None,
+            io_readers: None,
           },
         )
       };

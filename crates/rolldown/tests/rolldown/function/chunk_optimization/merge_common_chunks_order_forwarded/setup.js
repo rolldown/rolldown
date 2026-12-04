@@ -1,0 +1,1 @@
+globalThis.mergeOrderLog.push('setup');

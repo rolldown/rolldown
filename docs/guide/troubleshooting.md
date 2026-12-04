@@ -53,7 +53,7 @@ For builds under CPU emulation, compare with a native builder. To diagnose a sta
 ROLLDOWN_WORKER_THREADS=2 RAYON_NUM_THREADS=2 npm run build
 ```
 
-Rolldown sizes its worker pool at 1.5 times the smaller of the physical core count and the CPUs available to the process, rounded down. On Linux the available count reflects CPU affinity and cgroup limits.
+Rolldown sizes its worker pool at one thread per CPU available to the process. On Linux the available count reflects CPU affinity and cgroup limits.
 
 `ROLLDOWN_WORKER_THREADS` overrides `TOKIO_WORKER_THREADS` and the default count. `RAYON_NUM_THREADS` sizes the separate Rayon pool. `UV_THREADPOOL_SIZE` applies only to Node.js’s libuv pool.
 

@@ -1,0 +1,9 @@
+{
+  "_comment": "`m0.js` and `m2.js` fold into the chunk of `r.js` and `end.js`. Moving `m2.js` there runs it before `extra.js` in `twin.js`, but `extra.js` is in the chunk of `twin.js`, which runs after `m2.js` with or without the move, so the move is accepted and `app.js` keeps its order.",
+  "config": {
+    "input": [
+      { "name": "app", "import": "./app.js" },
+      { "name": "twin", "import": "./twin.js" }
+    ]
+  }
+}

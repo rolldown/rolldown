@@ -62,7 +62,7 @@ const sidebarForInDepth: DefaultTheme.SidebarItem[] = [
       { text: 'How Tree Shaking Works', link: '/in-depth/dead-code-elimination.md' },
       { text: 'How Rolldown Splits Code', link: '/in-depth/automatic-code-splitting.md' },
       { text: 'Chunk Groups', link: '/in-depth/manual-code-splitting.md' },
-      { text: 'Inlining Shared Chunks', link: '/in-depth/inline-common-chunks.md' },
+      { text: 'Inline Common Chunks', link: '/in-depth/inline-common-chunks.md' },
       { text: 'Lazy Barrel Modules', link: '/in-depth/lazy-barrel-optimization.md' },
       { text: 'Import Attributes', link: '/in-depth/import-attributes.md' },
       { text: 'Deferred Imports', link: '/in-depth/deferred-imports.md' },

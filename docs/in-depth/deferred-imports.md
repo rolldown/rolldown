@@ -14,5 +14,5 @@ In ES module output, a deferred import of an external dependency keeps its defer
 
 [`experimental.importDefer`](/reference/InputOptions.experimental#importdefer) is off by default.
 If the build cannot preserve deferral, Rolldown warns and lowers deferred imports to ordinary imports.
-One such combination is [inlining shared chunks](./inline-common-chunks).
+One such combination is [inlining common chunks](./inline-common-chunks).
 See [supported build configurations](/reference/InputOptions.experimental#importdefer).

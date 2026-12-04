@@ -57,7 +57,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
     ],
   },
   {
-    text: 'In Depth',
+    text: 'Advanced Bundling',
     collapsed: true,
     items: [
       { text: 'How Tree Shaking Works', link: '/in-depth/dead-code-elimination.md' },

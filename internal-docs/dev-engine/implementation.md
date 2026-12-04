@@ -1383,9 +1383,9 @@ Costs and gaps:
   rebuild and does not wait.
 - A consumer whose `HmrUpdatesHandled` never ends stops this task and
   every task after it, until the engine closes.
-- A `FullBuild` task that a lazy pull queued for a lost update has no
-  push and does not wait, so a pull during that build still waits for
-  it.
+- The empty `Rebuild` that a pull queues for a lost update sends
+  no `Changed` update and does not wait, so a pull during that build
+  still waits for it.
 - A save during the wait reaches the graph only through the rebuild. The
   rebuild reads the changed files again, and also the files that a
   failed build queued (`pending_build_rescans`). No update makes that

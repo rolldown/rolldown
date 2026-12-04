@@ -84,7 +84,7 @@ digraph {
 }
 ```
 
-Moving modules into additional common chunks whenever their original order would be violated could preserve that order, but it would fragment the output. Rolldown avoids those extra chunks by default.
+Rolldown could keep the source order by moving `settings.js` into a shared chunk of its own. Doing that wherever the order changes would split the output into many small chunks, so Rolldown doesn't.
 
 If the shortcuts read settings during registration, that order matters. Rebuild with [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) and run the same entry again.
 

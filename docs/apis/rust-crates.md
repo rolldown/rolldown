@@ -4,4 +4,4 @@ The [`rolldown` crate](https://crates.io/crates/rolldown) exposes the bundler to
 
 The project maintains public API documentation and issue support for the [JavaScript package](./bundler-api). The Rust crates have no corresponding API documentation or support commitment. Contributions for Rust-specific use cases are welcome.
 
-If a long-time contributor is willing to maintain the Rust crates, the project is open to revisiting API documentation and issue support.
+If a long-time contributor is willing to maintain the Rust crates, the team will reconsider providing API documentation and issue support for them.

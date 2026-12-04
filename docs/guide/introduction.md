@@ -17,4 +17,6 @@ Opening the list downloads the entry. The first call to `editNote` loads the edi
 
 [Build your first bundle](./getting-started) or try the [Rolldown REPL](https://repl.rolldown.rs/). For a web app with a dev server and hot updates, use [Vite](https://vite.dev/guide/). For library builds with TypeScript declaration generation, see [tsdown](https://tsdown.dev/).
 
+## Credits
+
 Rolldown wouldn't exist without all the lessons we learned from other bundlers like [esbuild](https://esbuild.github.io/), [Rollup](https://rollupjs.org/), [webpack](https://webpack.js.org/), and [Parcel](https://parceljs.org/).

@@ -2,8 +2,6 @@
 
 Rolldown passes a native MagicString to `transform` as `meta.magicString`. Return the edited object as `code` to keep source mappings.
 
-The native implementation uses Rust for faster string operations and more efficient memory use on large codebases.
-
 ## Add an export to a generated module
 
 If a generator marks its modules with a leading `/* generated */` comment, replace the marker with a named export.

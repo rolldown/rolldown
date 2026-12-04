@@ -24,6 +24,4 @@ A directive inside a function stays with that function.
 
 ## Emit strict mode {#use-strict}
 
-ES modules are always strict. For CommonJS, IIFE, and UMD output, the default [`output.strict: 'auto'`](/reference/OutputOptions.strict) preserves a strict directive on an entry or a preserved module, and retains a nested directive where the enclosing scope needs it. A top-level directive in a module merged with others can lose its original boundary. Set [`output.strict: true`](/reference/OutputOptions.strict) to emit a strict directive for the whole output or `false` to suppress the output-level directive.
-
-Preserving the behavior of a top-level `'use strict'` directive when bundling modules can make the output larger.
+ES modules are always strict. For CommonJS, IIFE, and UMD output, the default [`output.strict: 'auto'`](/reference/OutputOptions.strict) preserves a strict directive on an entry or a preserved module, and retains a nested directive where the enclosing scope needs it. A top-level directive in a module merged with others can lose its original boundary. Keeping its effect for just that module would make the output larger. Set [`output.strict: true`](/reference/OutputOptions.strict) to emit a strict directive for the whole output or `false` to suppress the output-level directive.

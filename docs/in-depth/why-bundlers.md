@@ -4,9 +4,9 @@ A browser can load ES modules directly. The files that make a package convenient
 
 ## Pick a loading boundary
 
-A static import makes sense for a formatter the page needs on every visit. Bundling the formatter with its caller removes a request, and tree shaking can discard the exports the caller never uses. For an editor that opens on demand, [a dynamic import](/guide/code-splitting) gives the browser a separate file it can wait to fetch.
+A static import makes sense for a formatter the page needs on every visit. Bundling the formatter with its caller removes a request, and tree shaking can discard the exports the caller never uses. Bundling also puts the formatter and its caller in one scope, which removes the import and export statements between them. Gzip and Brotli compress one combined file to fewer bytes than the same code split across many small files.
 
-When a bundle hoists multiple modules into the same scope, it can remove the import and export statements between them. Gzip and Brotli can compress bundled code more efficiently than individual modules.
+For an editor that opens on demand, [a dynamic import](/guide/code-splitting) gives the browser a separate file it can wait to fetch.
 
 ## Pick a caching boundary
 

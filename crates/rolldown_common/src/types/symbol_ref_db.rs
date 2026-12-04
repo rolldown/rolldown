@@ -313,6 +313,10 @@ impl SymbolRefDb {
     &self.inner
   }
 
+  pub fn inner_mut(&mut self) -> &mut IndexVec<ModuleIdx, Option<SymbolRefDbForModule>> {
+    &mut self.inner
+  }
+
   pub fn store_local_db(&mut self, module_idx: ModuleIdx, local_db: SymbolRefDbForModule) {
     self.ensure_exact_capacity(module_idx);
 

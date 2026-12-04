@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_common"
-version = "1.3.4"
+version = "1.4.0"
 publish = true
 description = "This crate is mostly for sharing code between rolldwon crates."
 readme = "../../README.md"
@@ -17,7 +17,7 @@ workspace = true
 anyhow = { workspace = true }
 arcstr = { workspace = true }
 bitflags = { workspace = true }
-dashmap = { workspace = true }
+dashmap = { workspace = true, features = ["raw-api"] }
 derive_more = { workspace = true }
 fast-glob = { workspace = true }
 futures = { workspace = true }

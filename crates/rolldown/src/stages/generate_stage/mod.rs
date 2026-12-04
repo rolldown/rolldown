@@ -133,6 +133,7 @@ mod dynamic_entry_namespace;
 mod entry_facades;
 mod finalize_chunk_plan;
 mod finalize_modules;
+mod fold_execution_order;
 mod inline_common_chunks;
 mod lazy_host_inits;
 mod manual_code_splitting;
@@ -695,7 +696,6 @@ impl<'a> GenerateStage<'a> {
           order_wrap_state: order_state,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          module_id_to_codegen_ret: Vec::new(),
           render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),

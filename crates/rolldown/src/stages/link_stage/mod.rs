@@ -1,7 +1,7 @@
 use arcstr::ArcStr;
 use itertools::Itertools;
 use oxc::span::Span;
-use oxc_index::IndexVec;
+use oxc_index::{IndexVec, index_vec};
 #[cfg(debug_assertions)]
 use rolldown_common::common_debug_symbol_ref;
 use rolldown_common::{
@@ -15,7 +15,7 @@ use rolldown_error::Diagnostics;
 use rolldown_utils::rayon::IteratorExt as _;
 use rolldown_utils::{
   indexmap::{FxIndexMap, FxIndexSet},
-  rayon::{IntoParallelRefMutIterator, ParallelIterator},
+  rayon::{IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator},
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -37,6 +37,7 @@ mod compute_tla;
 mod create_exports_for_ecma_modules;
 mod cross_module_optimization;
 mod determine_module_exports_kind;
+mod drop_fetched_lazy_routes;
 mod generate_lazy_export;
 mod patch_module_dependencies;
 mod promote_deferred_write_constants;
@@ -90,6 +91,8 @@ pub struct LinkStageOutput {
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   /// See `IncludeContext::kept_inlined_constant_reads`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// See `IncludeContext::inlined_constant_folded_owners`.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
   /// True if any module has enum member values to inline. Computed once to avoid
   /// repeated full module table scans.
@@ -104,7 +107,7 @@ pub struct LinkStage<'a> {
   /// Per-module runtime-helper-dependency map. Detached from `EcmaView` so the
   /// parallel walk in `reference_needed_symbols` can mutate it through `&mut`
   /// from a zipped iterator without aliasing tricks.
-  pub depended_runtime_helper: IndexVec<ModuleIdx, Box<DependedRuntimeHelperMap>>,
+  pub depended_runtime_helper: IndexVec<ModuleIdx, DependedRuntimeHelperMap>,
   /// Per-module statement-info table. Detached from `EcmaView` at `LinkStage::new`
   /// (the field on `EcmaView` is left as an empty placeholder) so the parallel
   /// walk in `reference_needed_symbols` can mutate it through `&mut` from a
@@ -127,6 +130,8 @@ pub struct LinkStage<'a> {
     FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// See `IncludeContext::inlined_constant_folded_owners`.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
   pub async_fallback_importers: Vec<ModuleIdx>,
@@ -187,15 +192,52 @@ impl<'a> LinkStage<'a> {
 
     scan_stage_output.entry_points.extend(rest);
 
-    let scan_time_side_effects = scan_stage_output
-      .module_table
-      .modules
-      .iter()
-      .map(|module| ScanTimeSideEffects {
-        side_effects: *module.side_effects(),
-        stmt_info_count: scan_stage_output.stmt_infos[module.idx()].len(),
-      })
-      .collect::<IndexVec<ModuleIdx, _>>();
+    let module_count = scan_stage_output.module_table.modules.len();
+    let stmt_infos = std::mem::take(&mut scan_stage_output.stmt_infos);
+    let modules_ref = &scan_stage_output.module_table.modules;
+    let stmt_infos_ref = &stmt_infos;
+
+    let build_side_effect = |module: &rolldown_common::Module| ScanTimeSideEffects {
+      side_effects: *module.side_effects(),
+      stmt_info_count: stmt_infos_ref[module.idx()].len(),
+    };
+    let build_meta = |module: &rolldown_common::Module| {
+      let mut meta = LinkingMetadata::default();
+      meta.dependencies = module
+        .import_records()
+        .iter()
+        .filter_map(|rec| match rec.kind {
+          // Dynamically imported modules are included automatically by `include_statements`
+          // when code splitting is disabled (`codeSplitting: false`).
+          //
+          // HotAccept is an HMR-only edge that should be filtered out here.
+          // NewUrl needs at most the emitted asset's filename; it never executes the target
+          // module. See internal-docs/plugin-asset-module/implementation.md.
+          ImportKind::DynamicImport
+          | ImportKind::Require
+          | ImportKind::HotAccept
+          | ImportKind::NewUrl => None,
+          _ => rec.resolved_module,
+        })
+        .collect();
+      meta.star_exports_from_external_modules = module
+        .as_normal()
+        .map_or(vec![], |inner| inner.star_exports_from_external_modules(modules_ref).collect());
+      meta
+    };
+
+    let (scan_time_side_effects, metas) = if module_count >= 256 {
+      let (side_effects_vec, metas_vec): (Vec<_>, Vec<_>) = modules_ref
+        .par_iter()
+        .map(|module| (build_side_effect(module), build_meta(module)))
+        .unzip();
+      (IndexVec::from_vec(side_effects_vec), IndexVec::from_vec(metas_vec))
+    } else {
+      (
+        modules_ref.iter().map(build_side_effect).collect::<IndexVec<ModuleIdx, _>>(),
+        modules_ref.iter().map(build_meta).collect::<IndexVec<ModuleIdx, _>>(),
+      )
+    };
 
     Self {
       sorted_modules: Vec::new(),
@@ -203,47 +245,15 @@ impl<'a> LinkStage<'a> {
       relaxed_side_effect_modules: FxHashSet::default(),
       import_cycles: refine_stmt_side_effects::ImportCycles::default(),
       global_constant_symbol_map: constant_symbol_map,
-      depended_runtime_helper: scan_stage_output
-        .module_table
-        .modules
-        .iter()
-        .map(|_| Box::default())
-        .collect::<IndexVec<ModuleIdx, _>>(),
+      depended_runtime_helper: index_vec![
+        DependedRuntimeHelperMap::default();
+        module_count
+      ],
       // `stmt_infos` is produced by the scan stage on the side (in
       // `NormalizedScanStageOutput.stmt_infos`) rather than living on each
       // `EcmaView`, so we can move it directly here.
-      stmt_infos: std::mem::take(&mut scan_stage_output.stmt_infos),
-      metas: scan_stage_output
-        .module_table
-        .modules
-        .iter()
-        .map(|module| {
-          let mut meta = LinkingMetadata::default();
-          meta.dependencies = module
-            .import_records()
-            .iter()
-            .filter_map(|rec| match rec.kind {
-              // Dynamically imported modules are included automatically by `include_statements`
-              // when code splitting is disabled (`codeSplitting: false`).
-              //
-              // HotAccept is an HMR-only edge that should be filtered out here.
-              // NewUrl needs at most the emitted asset's filename; it never executes the target
-              // module. See internal-docs/plugin-asset-module/implementation.md.
-              ImportKind::DynamicImport
-              | ImportKind::Require
-              | ImportKind::HotAccept
-              | ImportKind::NewUrl => None,
-              _ => rec.resolved_module,
-            })
-            .collect();
-          meta.star_exports_from_external_modules = module.as_normal().map_or(vec![], |inner| {
-            inner
-              .star_exports_from_external_modules(&scan_stage_output.module_table.modules)
-              .collect()
-          });
-          meta
-        })
-        .collect::<IndexVec<ModuleIdx, _>>(),
+      stmt_infos,
+      metas,
       module_table: scan_stage_output.module_table,
       entries: {
         let mut entries: FxIndexMap<ModuleIdx, Vec<EntryPoint>> = FxIndexMap::default();
@@ -265,6 +275,7 @@ impl<'a> LinkStage<'a> {
       star_reexport_records_by_imported_symbol: FxHashMap::default(),
       member_read_star_reexport_paths: Vec::new(),
       kept_inlined_constant_reads: FxHashSet::default(),
+      inlined_constant_folded_owners: FxHashMap::default(),
       lazy_barrel_uncertain_bindings: Vec::new(),
       external_import_namespace_merger: FxHashMap::default(),
       overrode_preserve_entry_signature_map: scan_stage_output
@@ -304,6 +315,7 @@ impl<'a> LinkStage<'a> {
     self.recompute_analyzed_side_effects();
     self.reference_needed_symbols();
     self.prune_constant_branches();
+    self.drop_fetched_lazy_routes();
     self.include_statements(&unreachable_import_expression_node_ids);
     self.compute_tla();
     self.assert_promoted_writers_excluded();
@@ -341,6 +353,7 @@ impl<'a> LinkStage<'a> {
         star_reexport_records_by_imported_symbol: self.star_reexport_records_by_imported_symbol,
         member_read_star_reexport_paths: self.member_read_star_reexport_paths,
         kept_inlined_constant_reads: self.kept_inlined_constant_reads,
+        inlined_constant_folded_owners: self.inlined_constant_folded_owners,
         user_defined_entry_modules: self.user_defined_entry_modules,
         has_enum_inlining: self.has_enum_inlining,
       },

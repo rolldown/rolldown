@@ -1,5 +1,5 @@
 import { isWasiTest } from '@tests/runtime-flavor';
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { $, execa } from 'execa';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -291,6 +291,15 @@ describe('cli options for bundling', () => {
     const status = await $({ cwd })`rolldown -c`;
     expect(status.exitCode).toBe(0);
     expect(cleanStdout(status.stdout)).toMatchSnapshot();
+  });
+
+  it('prints final UTF-8 and binary byte lengths', async () => {
+    const cwd = cliFixturesDir('cli-output-sizes');
+    const { stdout } = await $({ cwd })`rolldown -c`;
+    const text = stripAnsi(stdout);
+    expect(text).toMatch(/entry\.js\s+chunk.*3\.00 kB/);
+    expect(text).toMatch(/text\.txt\s+asset.*2\.00 kB/);
+    expect(text).toMatch(/bytes\.bin\s+asset.*1\.23 kB/);
   });
 
   it('validate cli options', async () => {
@@ -605,6 +614,16 @@ describe('diagnostics', () => {
       expect(error.stdout).toContain('[UNRESOLVED_IMPORT]');
       expect(error.stdout).not.toContain('\x1b[');
     }
+  });
+
+  it('should not color the badges when NO_COLOR is set', async () => {
+    const cwd = cliFixturesDir('diagnostic-color');
+    // Only the real logger prints badges, and `ROLLDOWN_TEST` replaces it.
+    const env = { NO_COLOR: '1', FORCE_COLOR: undefined, ROLLDOWN_TEST: undefined };
+    const status = await $({ cwd, env, reject: false })`rolldown index.js --someRandomFlag -d dist`;
+    expect(status.stderr).toContain(' WARN ');
+    expect(status.stderr).toContain(' ERROR ');
+    expect(status.stderr).not.toContain('\x1b[');
   });
 });
 

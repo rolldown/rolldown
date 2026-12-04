@@ -279,3 +279,37 @@ test.skipIf(isSingleThread)(
     await expect(withTimeout(load(), 'The load')).resolves.toBeNull();
   },
 );
+
+test(
+  'closeBundle runs once when the initial build fails',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const { input, outDir } = createInput('dev-close-failed-build', onTestFinished);
+    let closeBundleCalls = 0;
+    const engine = await dev(
+      {
+        input,
+        experimental: { devMode: true },
+        plugins: [
+          {
+            name: 'force-failure',
+            load() {
+              throw new Error('test error');
+            },
+            closeBundle() {
+              closeBundleCalls++;
+            },
+          },
+        ],
+      },
+      { dir: outDir },
+      {},
+    );
+    engine.run().catch(() => {});
+    await engine.ensureCurrentBuildFinish();
+    expect(closeBundleCalls).toBe(1);
+
+    await engine.close();
+    expect(closeBundleCalls).toBe(1);
+  },
+);

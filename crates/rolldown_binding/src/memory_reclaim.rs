@@ -1,9 +1,5 @@
 // See internal-docs/memory-reclaim/implementation.md.
-#[cfg(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-))]
+#[cfg(use_mimalloc)]
 mod imp {
   use std::{
     cell::Cell,
@@ -40,7 +36,7 @@ mod imp {
 
   /// The mimalloc whose `mimalloc.h` the declarations above and the option numbers below match.
   /// Debug builds, which CI tests with, stop on any other version, so an update checks them again.
-  const CHECKED_MIMALLOC: c_int = 30700;
+  const CHECKED_MIMALLOC: c_int = 30702;
 
   struct Reclaimer {
     lock: Mutex<()>,
@@ -197,6 +193,11 @@ mod imp {
 
   fn reclaim() -> bool {
     let workers_reached = reclaim_runtime_workers(THREAD_DEADLINE);
+    // The native file readers persist between builds.
+    let readers_reached = rolldown_utils::futures::visit_io_workers(
+      release_thread_pages,
+      Instant::now() + THREAD_DEADLINE,
+    );
     purge_arenas();
     // mimalloc skips a purge while another thread purges. Each JS thread purges its own pages, so it
     // is called only after this purge ends.
@@ -204,7 +205,7 @@ mod imp {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .retain(|callback| callback.call((), ThreadsafeFunctionCallMode::NonBlocking) == Status::Ok);
-    workers_reached
+    workers_reached && readers_reached
   }
 
   fn purge_arenas() {
@@ -234,29 +235,14 @@ mod imp {
   }
 }
 
-#[cfg(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-))]
+#[cfg(use_mimalloc)]
 pub use imp::{init, notify, register_js_thread};
 
-#[cfg(not(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-)))]
+#[cfg(not(use_mimalloc))]
 pub fn notify() {}
 
-#[cfg(not(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos")
-)))]
+#[cfg(not(use_mimalloc))]
 pub fn register_js_thread(_env: &napi::Env) {}
 
-#[cfg(all(
-  not(target_family = "wasm"),
-  any(feature = "default_global_allocator", target_env = "ohos")
-))]
+#[cfg(all(not(target_family = "wasm"), not(use_mimalloc)))]
 pub fn init() {}

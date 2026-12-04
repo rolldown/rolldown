@@ -64,8 +64,11 @@ static DROP_QUEUE: LazyLock<Option<Sender<DropJob>>> = LazyLock::new(|| {
   let worker =
     std::thread::Builder::new().name("rolldown-deferred-drop".to_string()).spawn(move || {
       while let Ok(job) = receiver.recv() {
-        let _guard = PendingGuard;
-        run_drop_safely(job);
+        {
+          let _guard = PendingGuard;
+          run_drop_safely(job);
+        }
+        crate::utils::build_activity::notify_memory_released();
       }
     });
   worker.ok().map(|_| sender)
@@ -92,25 +95,30 @@ impl Drop for PendingGuard {
 ///
 /// See the module docs for the invariants call sites must uphold.
 pub fn spawn_drop<T: Send + 'static>(value: T) {
+  spawn_job(move || drop(value));
+}
+
+/// Run `job` on the dedicated deferred-drop worker. Like [`spawn_drop`], it is
+/// only for work that frees memory.
+pub fn spawn_job(job: impl FnOnce() + Send + 'static) {
   // `drain()` may run on the browser main thread, where `Condvar::wait` lowers
-  // to an illegal `memory.atomic.wait`. Drop inline so there is never a
+  // to an illegal `memory.atomic.wait`. Run inline so there is never a
   // cross-build wait to perform on wasm.
   #[cfg(target_family = "wasm")]
-  drop(value);
+  job();
   #[cfg(not(target_family = "wasm"))]
   {
     if let Some(sender) = &*DROP_QUEUE {
       *PENDING.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-      let job: DropJob = Box::new(move || drop(value));
-      if let Err(error) = sender.send(job) {
-        // Worker gone: finish the drop inline, still contained.
+      if let Err(error) = sender.send(Box::new(job)) {
+        // Worker gone: finish the job inline, still contained.
         let _guard = PendingGuard;
         run_drop_safely(error.0);
       }
     } else {
       // Thread spawn failed. Deferral is only an optimization, so fall back to
-      // an inline drop instead of failing the build.
-      run_drop_safely(|| drop(value));
+      // running the job inline instead of failing the build.
+      run_drop_safely(job);
     }
   }
 }

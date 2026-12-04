@@ -14,6 +14,7 @@ use std::{borrow::Cow, fmt::Debug, path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use oxc::{
+  codegen::LegalComment,
   mangler::MangleOptions,
   minifier::{CompressOptions, ManglePropertiesOptions, MinifierOptions, TreeShakeOptions},
   transformer::EngineTargets,
@@ -1078,11 +1079,18 @@ impl CacheHash for MinifyOptions {
 
 impl CacheHash for EnabledMinifyOptions {
   fn cache_hash(&self, h: &mut Xxh3) {
-    let Self { options, remove_whitespace, ascii_only, mangle_properties_patterns } = self;
+    let Self { options, remove_whitespace, ascii_only, legal_comments, mangle_properties_patterns } =
+      self;
     options.cache_hash(h);
     remove_whitespace.cache_hash(h);
     ascii_only.cache_hash(h);
     mangle_properties_patterns.cache_hash(h);
+    if let Some(mode @ (LegalComment::None | LegalComment::Inline | LegalComment::Eof)) =
+      legal_comments
+    {
+      tag(h, "legal_comments");
+      ByDebug(mode).cache_hash(h);
+    }
   }
 }
 

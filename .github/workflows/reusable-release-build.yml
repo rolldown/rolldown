@@ -95,7 +95,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.8.0'
+          version: '1.9.0'
           cache: true
 
       - name: Setup Rust
@@ -262,7 +262,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          version: '1.8.0'
+          version: '1.9.0'
           cache: true
 
       # Runs before "Determine Version" on purpose: napi bakes the version this step
@@ -311,7 +311,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.8.0'
+          version: '1.9.0'
           cache: true
 
       - name: Setup Rust
@@ -382,7 +382,7 @@ jobs:
 
           - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
             with:
-              version: '1.8.0'
+              version: '1.9.0'
               cache: true
 
       - name: Build `@rolldown/debug`

@@ -1,5 +1,5 @@
 use std::sync::{
-  Arc,
+  Arc, Mutex as StdMutex,
   atomic::{AtomicBool, AtomicU32},
 };
 
@@ -65,6 +65,9 @@ pub struct DevEngine {
   /// here always observe the latest build. Powers the engine-level module queries.
   module_infos: rolldown_common::SharedModuleInfoDashMap,
   module_side_effects_overrides: rolldown_common::SharedModuleSideEffectsOverrides,
+  /// The coordinator's watcher. Tests read it directly, without waiting for the coordinator.
+  #[cfg(test)]
+  watcher: Arc<StdMutex<FsWatcher>>,
 }
 
 impl DevEngine {
@@ -119,13 +122,13 @@ impl DevEngine {
     };
 
     let event_handler = BundleCoordinator::create_watcher_event_handler(coordinator_tx.clone());
-    let watcher = FsWatcher::new(event_handler, &watcher_config)?;
+    let watcher = Arc::new(StdMutex::new(FsWatcher::new(event_handler, &watcher_config)?));
 
     let coordinator = BundleCoordinator::new(
       Arc::clone(&bundler),
       Arc::clone(&ctx),
       coordinator_rx,
-      watcher,
+      Arc::clone(&watcher),
       watcher_config.cwd,
       Arc::clone(&next_hmr_patch_id),
     );
@@ -143,6 +146,8 @@ impl DevEngine {
       next_hmr_patch_id,
       module_infos,
       module_side_effects_overrides,
+      #[cfg(test)]
+      watcher,
     })
   }
 
@@ -465,14 +470,16 @@ impl DevEngine {
     if let Some((watch_files, rebuild)) = notify_info {
       // The build output needs no rebuild for the route: pages never load a lazy route from
       // it, because every lazy `import()` calls `requestLazy`. The next build of any kind
-      // takes the route from the graph. A lost HMR update is the exception: its rebuild
-      // becomes the full build that reloads every client.
+      // links the route from the graph but leaves it out of the chunks. A lost HMR update is
+      // the exception: its rebuild becomes the full build that reloads every client.
       // See internal-docs/lazy-compilation/design.md ("Repeat Visits").
       // The compile added the files it loaded to the watch list of the latest build.
       // A new build can start before the coordinator reads this message, and its list
       // starts empty, so send this list with the message.
+      // The page runs the route as soon as it gets the code, and an edit made before the
+      // watch starts is never seen, so wait until the coordinator watches the files.
       // See internal-docs/dev-engine/implementation.md §15.
-      self.notify_module_changed(proxy_module_id, watch_files, rebuild);
+      self.notify_module_changed(proxy_module_id, watch_files, rebuild).await;
     }
 
     if let Ok(output) = &mut result {
@@ -495,18 +502,24 @@ impl DevEngine {
   }
 
   /// Notify the coordinator that a lazy compile ran. It always watches the compile's files,
-  /// and queues a rebuild only when `rebuild` is true.
-  fn notify_module_changed(
+  /// and queues a rebuild only when `rebuild` is true. Returns once the files are watched.
+  async fn notify_module_changed(
     &self,
     module_id: String,
     watch_files: Arc<FxDashSet<ArcStr>>,
     rebuild: bool,
   ) {
-    let _ = self.coordinator_sender.unbounded_send(CoordinatorMsg::ModuleChanged {
+    let (reply, watched) = futures::channel::oneshot::channel();
+    let sent = self.coordinator_sender.unbounded_send(CoordinatorMsg::ModuleChanged {
       module_id,
       watch_files,
       rebuild,
+      reply,
     });
+    if sent.is_ok() {
+      // After `Close`, the coordinator drops the message and its `reply`, so this await ends.
+      let _ = watched.await;
+    }
   }
 
   pub async fn close(&self) -> BuildResult<()> {
@@ -663,6 +676,47 @@ mod tests {
     );
   }
 
+  /// A lazy-mode engine for `main.js`, which imports `lazy.js` with `import()`. `lazy.js`
+  /// imports `dep.js`. Returns the engine, the dir, and the paths of `lazy.js` and `dep.js`.
+  fn lazy_watch_fixture(name: &str) -> (super::DevEngine, std::path::PathBuf, String, String) {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+
+    let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The resolver returns real paths, and the temp dir can sit behind a symlink.
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("main.js"), "import('./lazy.js');\n").unwrap();
+    std::fs::write(dir.join("lazy.js"), "export { dep } from './dep.js';\n").unwrap();
+    std::fs::write(dir.join("dep.js"), "export const dep = 1;\n").unwrap();
+    let lazy = dir.join("lazy.js").to_string_lossy().into_owned();
+    let dep = dir.join("dep.js").to_string_lossy().into_owned();
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(true), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    (engine, dir, lazy, dep)
+  }
+
   /// A lazy compile adds the files it loads to the watch list of the build it runs
   /// against. A build that starts before the coordinator handles the compile's
   /// `ModuleChanged` begins with an empty list, and no later build loads those cached
@@ -671,43 +725,9 @@ mod tests {
   #[test]
   fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
     rolldown_utils::futures::block_on(async {
-      use rolldown::{DevModeOptions, ExperimentalOptions};
       use rolldown_common::ScanMode;
 
-      let dir =
-        std::env::temp_dir().join(format!("rolldown-dev-lazy-watch-{}", std::process::id()));
-      std::fs::create_dir_all(&dir).unwrap();
-      // The resolver returns real paths, and the temp dir can sit behind a symlink.
-      let dir = dunce::canonicalize(&dir).unwrap();
-      std::fs::write(dir.join("main.js"), "import('./lazy.js');\n").unwrap();
-      std::fs::write(dir.join("lazy.js"), "export { dep } from './dep.js';\n").unwrap();
-      std::fs::write(dir.join("dep.js"), "export const dep = 1;\n").unwrap();
-      let lazy = dir.join("lazy.js").to_string_lossy().into_owned();
-      let dep = dir.join("dep.js").to_string_lossy().into_owned();
-
-      let engine = super::DevEngine::new(
-        BundlerConfig::new(
-          BundlerOptions {
-            input: Some(vec!["./main.js".to_string().into()]),
-            cwd: Some(dir.clone()),
-            experimental: Some(ExperimentalOptions {
-              dev_mode: Some(DevModeOptions { lazy: Some(true), ..Default::default() }),
-              ..Default::default()
-            }),
-            ..Default::default()
-          },
-          vec![],
-        ),
-        crate::DevOptions {
-          watch: Some(crate::DevWatchOptions {
-            enabled: Some(false),
-            skip_write: true,
-            ..Default::default()
-          }),
-          ..Default::default()
-        },
-      )
-      .unwrap();
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch");
       engine.run().await.unwrap();
       let watched = engine.get_watched_files().await.unwrap();
       assert!(!watched.contains(&lazy) && !watched.contains(&dep), "not loaded before the compile");
@@ -727,6 +747,29 @@ mod tests {
       std::fs::remove_dir_all(&dir).unwrap();
       assert!(watched.contains(&lazy) && watched.contains(&dep), "{watched:#?}");
     });
+  }
+
+  /// The page runs a lazy route as soon as it gets the code, and an edit made before the
+  /// coordinator watches the route's files is never seen. So the compile returns only once
+  /// they are watched.
+  #[tokio::test]
+  async fn lazy_compile_returns_after_its_files_are_watched() {
+    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
+    engine.run().await.unwrap();
+
+    engine
+      .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
+      .await
+      .unwrap();
+    // Read the watcher itself: a coordinator message would wait behind `ModuleChanged`.
+    let watched = {
+      let watcher = engine.watcher.lock().unwrap();
+      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+    };
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(watched, [true, true]);
   }
 
   /// The modules of a lazy entry are not in memory before the entry is compiled, so the compile
@@ -904,6 +947,231 @@ mod tests {
       std::fs::remove_dir_all(&dir).unwrap();
       assert!(watched.contains(&dep), "{watched:#?}");
     });
+  }
+
+  /// With `RebuildStrategy::Always` one task runs the HMR stage and then a rebuild. The
+  /// `on_hmr_updates` callback runs between the two, so a save in the callback lands after the
+  /// HMR stage read the file. The next task must send that save as an update.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_save_after_the_hmr_stage_is_the_next_update() {
+    use rolldown_common::WatcherChangeKind;
+
+    const MAIN: &str = "export const value = 1;\nimport.meta.hot.accept();\n";
+    // `main.js` accepts `dep.js`, so only an interop change of `dep.js` can bring `main.js` into
+    // a patch.
+    const MAIN_ACCEPTS_DEP: &str = "import dep from './dep.js';\nexport const value = dep;\n\
+      import.meta.hot.accept('./dep.js', () => {});\n";
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "changed-module",
+      initial: &[("main.js", MAIN)],
+      first_task: &[(
+        "main.js",
+        "export const value = 2;\nimport.meta.hot.accept();\n",
+        WatcherChangeKind::Update,
+      )],
+      save: Some(("main.js", "export const value = 3;\nimport.meta.hot.accept();\n")),
+      second_task: ("main.js", None),
+      expected: [Some(&["value = 2"]), Some(&["value = 3"])],
+    })
+    .await;
+    // `c.js` is not in the graph when the task starts. The HMR stage adds it, so the rebuild
+    // finds it in the graph and reads it again.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "new-module",
+      initial: &[("main.js", MAIN)],
+      first_task: &[
+        (
+          "main.js",
+          "import './c.js';\nexport const value = 1;\nimport.meta.hot.accept();\n",
+          WatcherChangeKind::Update,
+        ),
+        ("c.js", "export const c = 2;\nimport.meta.hot.accept();\n", WatcherChangeKind::Create),
+      ],
+      save: Some(("c.js", "export const c = 3;\nimport.meta.hot.accept();\n")),
+      second_task: ("c.js", None),
+      expected: [Some(&["c = 2"]), Some(&["c = 3"])],
+    })
+    .await;
+    // The save turns `dep.js` into CommonJS. The clients' `main.js` reads `dep.js` as ESM, so
+    // the second patch must carry `main.js` too.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "interop",
+      initial: &[("main.js", MAIN_ACCEPTS_DEP), ("dep.js", "export default 1;\n")],
+      first_task: &[("dep.js", "export default 2;\n", WatcherChangeKind::Update)],
+      save: Some(("dep.js", "module.exports = 3;\n")),
+      second_task: ("dep.js", None),
+      expected: [
+        Some(&["__rolldown_default__ = 2"]),
+        Some(&[
+          "__rolldown_module__.exports = 3",
+          "__toESM(__rolldown_runtime__.loadExports(\"dep.js\"))",
+        ]),
+      ],
+    })
+    .await;
+    // The save turns `dep.js` into CommonJS and the next edit turns it back. The rebuild's
+    // output rendered `main.js` against CommonJS, and a client that loads the page after the
+    // rebuild runs it. So the second patch must carry `main.js` again.
+    // `loadExports("dep.js")` appears only in `main.js`.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "interop-flip-back",
+      initial: &[("main.js", MAIN_ACCEPTS_DEP), ("dep.js", "export default 1;\n")],
+      first_task: &[("dep.js", "export default 2;\n", WatcherChangeKind::Update)],
+      save: Some(("dep.js", "module.exports = 3;\n")),
+      second_task: ("dep.js", Some("export default 4;\n")),
+      expected: [
+        Some(&["__rolldown_default__ = 2"]),
+        Some(&["__rolldown_default__ = 4", "loadExports(\"dep.js\")"]),
+      ],
+    })
+    .await;
+  }
+
+  /// A rebuild that reads a module again with the content the HMR stage merged does not make the
+  /// next update of that module skip the unchanged-output check.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_rebuild_without_a_save_keeps_the_unchanged_output_check() {
+    use rolldown_common::WatcherChangeKind;
+
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "no-save",
+      initial: &[("main.js", "export const value = 1;\nimport.meta.hot.accept();\n")],
+      first_task: &[(
+        "main.js",
+        "export const value = 1;\n\nimport.meta.hot.accept();\n",
+        WatcherChangeKind::Update,
+      )],
+      save: None,
+      second_task: ("main.js", Some("export const value = 1;\n\n\nimport.meta.hot.accept();\n")),
+      expected: [None, None],
+    })
+    .await;
+  }
+
+  #[cfg(feature = "testing")]
+  struct SaveAfterTheHmrStage<'a> {
+    name: &'a str,
+    /// The files before the first build. `main.js` is the entry.
+    initial: &'a [(&'a str, &'a str)],
+    first_task: &'a [(&'a str, &'a str, rolldown_common::WatcherChangeKind)],
+    /// Written in the `on_hmr_updates` callback of the first task.
+    save: Option<(&'a str, &'static str)>,
+    /// The file the second task updates, and the content to write before it, if any.
+    second_task: (&'a str, Option<&'a str>),
+    /// Per task: the strings its one patch must contain, or `None` for `Noop`.
+    expected: [Option<&'a [&'a str]>; 2],
+  }
+
+  /// Runs `first_task`, writes `save` in its `on_hmr_updates` callback, then runs `second_task`.
+  /// Checks the update of each task against `expected`.
+  #[cfg(feature = "testing")]
+  async fn save_after_the_hmr_stage(case: SaveAfterTheHmrStage<'_>) {
+    use std::sync::{Arc, Mutex};
+
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{HmrUpdate, WatcherChangeKind};
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let dir = std::env::temp_dir().join(format!(
+      "rolldown-dev-save-after-hmr-stage-{}-{}",
+      case.name,
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The resolver returns real paths, and the temp dir can sit behind a symlink.
+    let dir = dunce::canonicalize(&dir).unwrap();
+    for (file, content) in case.initial {
+      std::fs::write(dir.join(file), content).unwrap();
+    }
+
+    // One entry per `on_hmr_updates` call: the code of each patch, or `None` for `Noop`.
+    let updates = Arc::new(Mutex::new(Vec::<Vec<Option<String>>>::new()));
+    let on_hmr_updates = {
+      let updates = Arc::clone(&updates);
+      let save = case.save.map(|(file, content)| (dir.join(file), content));
+      Arc::new(move |result: rolldown_error::BuildResult<(Vec<_>, Vec<String>)>| {
+        let (client_updates, _) = result.unwrap();
+        let mut updates = updates.lock().unwrap();
+        updates.push(
+          client_updates
+            .into_iter()
+            .map(|client_update: rolldown_common::ClientHmrUpdate| match client_update.update {
+              HmrUpdate::Patch(patch) => Some(patch.code),
+              HmrUpdate::Noop => None,
+              HmrUpdate::FullReload { reason } => panic!("unexpected full reload: {reason}"),
+            })
+            .collect(),
+        );
+        if updates.len() == 1
+          && let Some((file, content)) = &save
+        {
+          std::fs::write(file, content).unwrap();
+        }
+      })
+    };
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions::default()),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        on_hmr_updates: Some(on_hmr_updates),
+        rebuild_strategy: Some(crate::RebuildStrategy::Always),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let mut changed = FxIndexMap::default();
+    for (file, content, kind) in case.first_task {
+      std::fs::write(dir.join(file), content).unwrap();
+      changed.insert(dir.join(file), *kind);
+    }
+    engine.ensure_task_with_changed_files(changed).await;
+    let (second_file, second_content) = case.second_task;
+    if let Some(content) = second_content {
+      std::fs::write(dir.join(second_file), content).unwrap();
+    }
+    engine
+      .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+        dir.join(second_file),
+        WatcherChangeKind::Update,
+      )]))
+      .await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let updates = updates.lock().unwrap();
+    assert_eq!(updates.len(), 2, "{updates:#?}");
+    for (update, expected) in updates.iter().zip(case.expected) {
+      let matches = match expected {
+        Some(parts) => {
+          matches!(update.as_slice(), [Some(code)] if parts.iter().all(|part| code.contains(part)))
+        }
+        None => matches!(update.as_slice(), [None]),
+      };
+      assert!(matches, "{}: {updates:#?}", case.name);
+    }
   }
 
   #[cfg(feature = "testing")]

@@ -263,8 +263,18 @@ Direct `eval` and static cycles involving a chunk that is not inlined can also p
 
 - An inlined module appears in the [`moduleIds`](/reference/Interface.RenderedChunk#moduleids) and [`modules`](/reference/Interface.RenderedChunk#modules) of every chunk containing a copy. CSS extraction and SSR manifest plugins must account for a module belonging to multiple chunks.
 
-  ::: info Vite
-  For Vite builds, add this `exclude` matcher to `experimentalInlineCommonChunks` to prevent CSS from being duplicated across output stylesheets:
+  ::: tip Vite
+  Vite enables `build.cssCodeSplit` by default for app builds.
+  With CSS splitting on, Vite puts an inlined common chunk's CSS in the stylesheet of each chunk that carries its code.
+  The copies replace the common chunk's own stylesheet.
+  Vite 8.4.1 and later count this CSS toward `maxSize`.
+
+  Make sure your styles do not depend on rule order.
+  A later copy of a shared rule can override an equally specific rule in an earlier stylesheet.
+  Use a more specific selector for any rule that should override the shared style.
+
+  If your styles depend on rule order, use `exclude` in `experimentalInlineCommonChunks` to keep common chunks that contain styles separate.
+  Match every style extension Vite handles, including preprocessor files.
 
   ```js
   exclude: /\.(css|scss|sass|less|styl|stylus|pcss|postcss|sss)(\?|$)/,

@@ -20,8 +20,20 @@ pub struct ConflictResolver {
 }
 
 impl ConflictResolver {
+  #[cfg(test)]
   pub fn new(reserved: impl IntoIterator<Item = CompactStr>) -> Self {
     Self { used: reserved.into_iter().map(|name| (name, 0)).collect() }
+  }
+
+  pub fn new_with_reserved_and_capacity(
+    reserved: impl IntoIterator<Item = CompactStr>,
+    capacity: usize,
+  ) -> Self {
+    let mut used = FxHashMap::with_capacity(capacity);
+    for name in reserved {
+      used.insert(name, 0);
+    }
+    Self { used }
   }
 
   /// Like `new` but pre-sizes the backing map and starts empty — for callers
@@ -35,6 +47,15 @@ impl ConflictResolver {
   /// Idempotent: re-reserving an existing name is a no-op that preserves its conflict index.
   pub fn reserve(&mut self, name: CompactStr) {
     self.used.entry(name).or_insert(0);
+  }
+
+  /// Like `reserve`, but probes `&str` first so duplicate reservations of long global names
+  /// do not allocate a `CompactStr`.
+  #[inline]
+  pub fn reserve_str(&mut self, name: &str) {
+    if !self.used.contains_key(name) {
+      self.used.insert(CompactStr::new(name), 0);
+    }
   }
 
   pub fn contains(&self, name: &str) -> bool {
@@ -78,22 +99,23 @@ impl ConflictResolver {
     };
 
     loop {
-      let candidate: CompactStr =
-        concat_string!(base, "$", itoa::Buffer::new().format(conflict_index)).into();
+      let candidate = concat_string!(base, "$", itoa::Buffer::new().format(conflict_index)).into();
 
-      if let Some(idx) = self.used.get_mut(&candidate) {
-        *idx += 1;
-        conflict_index = *idx;
-        continue;
+      match self.used.entry(candidate) {
+        Entry::Occupied(mut slot) => {
+          *slot.get_mut() += 1;
+          conflict_index = *slot.get();
+        }
+        Entry::Vacant(slot) => {
+          if !accept(slot.key().as_str(), false) {
+            conflict_index += 1;
+            continue;
+          }
+          let name = slot.key().clone();
+          slot.insert(0);
+          return name;
+        }
       }
-
-      if !accept(&candidate, false) {
-        conflict_index += 1;
-        continue;
-      }
-
-      self.used.insert(candidate.clone(), 0);
-      return candidate;
     }
   }
 }

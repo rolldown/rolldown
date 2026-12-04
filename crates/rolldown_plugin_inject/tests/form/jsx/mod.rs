@@ -1,4 +1,4 @@
-use rolldown::{BundlerOptions, InjectImport, IsExternal};
+use rolldown_common::{BundlerOptions, InjectImport, IsExternal};
 use rolldown_plugin::Plugin;
 
 use rolldown_plugin_inject::{InjectPlugin, InjectPluginOptions};

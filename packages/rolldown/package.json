@@ -1,6 +1,6 @@
 {
   "name": "rolldown",
-  "version": "1.3.4",
+  "version": "1.4.0",
   "description": "Fast JavaScript/TypeScript bundler in Rust with Rollup-compatible API.",
   "keywords": [
     "bundler",
@@ -139,7 +139,6 @@
     "@rolldown/notify": "0.2.0",
     "buffer": "catalog:",
     "cac": "catalog:",
-    "consola": "catalog:",
     "emnapi": "catalog:",
     "execa": "catalog:",
     "fresh-import": "catalog:",

@@ -1725,6 +1725,12 @@
             "boolean",
             "null"
           ]
+        },
+        "ineffectiveChunkOptimization": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

@@ -938,9 +938,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hermit-abi"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc0fef456e4baa96da950455cd02c081ca953b141298e41db3fc7e36b1da849c"
+checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hmac-sha1-compact"
@@ -1202,9 +1202,9 @@ dependencies = [
 
 [[package]]
 name = "libmimalloc-sys2"
-version = "0.1.67"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5f8772c54b32a4cdea52a5a1ceb389452909a2f8b3fc25a9639dc111a5f8750"
+checksum = "72f93bea5412279f565925b8cacd455cfe05480591394b07fab684505ffbd7c0"
 dependencies = [
  "cc",
  "cmake",
@@ -1269,9 +1269,9 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "mimalloc-safe"
-version = "0.1.71"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "915a7731eae8d29959b7e97d15a430e556339966d5430b586bddfced749e4a23"
+checksum = "a74589213b8ad306ede668931fed2e842a7dd0c6a73fb126b53d22d60a69bd51"
 dependencies = [
  "libmimalloc-sys2",
 ]
@@ -2506,7 +2506,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "append-only-vec",
@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_cache_store"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "rustc-hash",
  "tempfile",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_common"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2766,7 +2766,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_dev"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2788,7 +2788,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_dev_common"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "derive_more",
  "rolldown_common",
@@ -2800,11 +2800,12 @@ dependencies = [
 
 [[package]]
 name = "rolldown_devtools"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "blake3",
  "rolldown_devtools_action",
  "rolldown_devtools_metrics",
+ "rolldown_tracing",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -2814,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_devtools_action"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "serde",
  "ts-rs",
@@ -2822,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_devtools_metrics"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "insta",
  "rolldown_std_utils",
@@ -2833,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_ecmascript"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "oxc",
@@ -2845,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_ecmascript_utils"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "memchr",
  "oxc",
@@ -2855,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_error"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2875,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_fs"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "oxc_resolver",
  "vfs",
@@ -2883,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_fs_watcher"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "globstar",
  "rolldown-notify",
@@ -2898,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2927,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_asset_module"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "rolldown_common",
@@ -2939,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_bundle_analyzer"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "rolldown_common",
@@ -2953,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_chunk_import_map"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "rolldown_common",
@@ -2966,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_copy_module"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2979,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_data_url"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "base64-simd",
@@ -2992,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_esm_external_require"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "nodejs-built-in-modules",
  "rolldown_common",
@@ -3003,7 +3004,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_hmr"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "rolldown_common",
  "rolldown_plugin",
@@ -3011,10 +3012,9 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_inject"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "oxc",
- "rolldown",
  "rolldown_common",
  "rolldown_ecmascript",
  "rolldown_plugin",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_isolated_declaration"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "oxc",
@@ -3041,7 +3041,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_lazy_compilation"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "rolldown_common",
@@ -3052,7 +3052,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_oxc_runtime"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "arcstr",
  "flate2",
@@ -3064,12 +3064,12 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_replace"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "oxc",
  "regex",
- "rolldown",
+ "rolldown_common",
  "rolldown_plugin",
  "rolldown_testing",
  "rolldown_utils",
@@ -3080,7 +3080,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_utils"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3245,7 +3245,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_vite_resolve"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3299,7 +3299,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_resolver"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3314,7 +3314,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_sourcemap"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "criterion2",
  "memchr",
@@ -3325,7 +3325,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_std_utils"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "regex",
  "sugar_path",
@@ -3383,7 +3383,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_tracing"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "tracing",
  "tracing-chrome",
@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_utils"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3437,7 +3437,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_watcher"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3458,7 +3458,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_workspace"
-version = "1.3.4"
+version = "1.4.0"
 
 [[package]]
 name = "ropey"
@@ -3758,7 +3758,7 @@ checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
 name = "string_wizard"
-version = "1.3.4"
+version = "1.4.0"
 dependencies = [
  "insta",
  "memchr",

@@ -1,0 +1,50 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+assertion_line: 777
+---
+# Assets
+
+## late.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib.js
+var lib_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
+// late.js
+(globalThis.order ??= []).push("late");
+export { lib_exports as t };
+
+```
+
+## lazy.js
+
+```js
+import { t as all } from "./main.js";
+// lazy.js
+const lazy = all.a;
+export { lazy };
+
+```
+
+## main.js
+
+```js
+import { t as lib_exports } from "./late.js";
+// reader.js
+const all = lib_exports;
+// main.js
+const value = all.a;
+const loadLazy = () => import("./lazy.js");
+export { loadLazy, all as t, value };
+
+```
+
+## other.js
+
+```js
+import { t as lib_exports } from "./late.js";
+// other.js
+const otherValue = lib_exports.a;
+export { otherValue };
+
+```

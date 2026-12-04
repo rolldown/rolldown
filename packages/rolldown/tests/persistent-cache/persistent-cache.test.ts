@@ -21,8 +21,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 type CacheOption = NonNullable<InputOptions['experimental']>['cache'];
 
-/** The query of a tab that loaded the output `code` and holds nothing else. */
-async function tabQuery(code: string): Promise<string> {
+/**
+ * The query of a lazy `import()` of `lazy.js` by a tab that loaded the output `code` and holds
+ * nothing else.
+ */
+async function lazyQuery(code: string): Promise<string> {
   const { DevRuntime }: typeof DevRuntimeModule = await import(
     import.meta.resolve('rolldown/experimental/runtime')
   );
@@ -31,7 +34,9 @@ async function tabQuery(code: string): Promise<string> {
   for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
     vm.runInThisContext(`(__rolldown_runtime__) => {\n${graph}\n}`)(runtime);
   }
-  return runtime.encodeHave(new Set());
+  const target = [...runtime.nums.keys()].find((id) => id.endsWith('lazy.js'));
+  if (target === undefined) throw new Error('the output does not name lazy.js');
+  return runtime.encodeHave(new Set(), new Set([target]));
 }
 
 let root: string;
@@ -2016,11 +2021,8 @@ describe('persistent cache', () => {
         const compile = async (calls: string[], seen: unknown[]) => {
           const { engine, outputs } = await startDev(makePlugins(calls, seen), { lazy: true });
           try {
-            const response = await engine.compileEntry(
-              `${lazy}?rolldown-lazy=1`,
-              await tabQuery(outputCode(outputs) ?? ''),
-            );
-            if (response.type !== 'Chunk') throw new Error(`unexpected reload: ${response.reason}`);
+            const response = await engine.renderPatch(await lazyQuery(outputCode(outputs) ?? ''));
+            if (response.type !== 'Patch') throw new Error(`unexpected reload: ${response.reason}`);
             return response.code;
           } finally {
             await engine.close();

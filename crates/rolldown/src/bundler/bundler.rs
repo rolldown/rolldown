@@ -17,14 +17,13 @@ pub struct Bundler {
   pub(super) bundle_factory: BundleFactory,
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
   pub(super) cache: ScanStageCache,
-  /// An HMR update has three stages:
+  /// An HMR update has two stages:
   ///
   /// 1. Refetch the changed modules.
-  /// 2. Merge them into the module graph.
-  /// 3. Render each client's patch.
+  /// 2. Merge them into the module graph and stamp them.
   ///
   /// A failure in step 1 leaves the graph unchanged, so the next update retries the edit. A
-  /// failure in step 2 or 3 loses the edit: no client ran it, and the graph already has it.
+  /// failure in step 2 loses the edit: no client ran it, and the graph already has it.
   /// This flag records that loss. While it is set, the dev engine reloads every client and
   /// runs a full build. A successful full build clears it. It lives outside `cache` because
   /// a full scan drops `cache`, even when the scan fails.
@@ -34,9 +33,9 @@ pub struct Bundler {
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
   pub(super) hmr_merged_modules: rustc_hash::FxHashMap<rolldown_common::ModuleId, HmrMergedModule>,
   /// The modules that a rebuild read again with other content after an HMR update merged them,
-  /// by module id. No HMR patch carried that content. The value is the interop of the merged
-  /// content, which the importers of the clients that got the HMR update were rendered against.
-  /// The next HMR update that changes one of them ships it, even when its output looks
+  /// by module id. No update made that content stale. The value is the interop of the merged
+  /// content, which the importers of the clients that ran the HMR update were rendered against.
+  /// The next HMR update that changes one of them stamps it, even when its output looks
   /// unchanged, and compares its interop with this value and with the graph's one. See
   /// `mark_hmr_merged_modules_read_again`.
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]

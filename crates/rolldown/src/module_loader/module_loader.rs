@@ -9,7 +9,6 @@ use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use itertools::{Either, Itertools};
 use oxc::semantic::{ScopeId, Scoping};
 use oxc::span::Span;
-use oxc::transformer_plugins::ReplaceGlobalDefinesConfig;
 use oxc_index::IndexVec;
 use rolldown_common::dynamic_import_usage::DynamicImportExportsUsage;
 use rolldown_common::{
@@ -40,6 +39,7 @@ use tracing::Instrument;
 use crate::module_loader::module_task::ModuleTaskOwner;
 use crate::types::scan_stage_cache::ScanStageCache;
 use crate::utils::load_entry_module::load_entry_module;
+use crate::utils::pre_process_ecma_ast::GlobalDefineConfig;
 use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
 
 use super::external_module_task::ExternalModuleTask;
@@ -294,7 +294,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       replace_global_define_config: if options.define.is_empty() {
         None
       } else {
-        ReplaceGlobalDefinesConfig::new(&options.define).map(Some).map_err(|errs| {
+        GlobalDefineConfig::new(&options.define).map(Some).map_err(|errs| {
           errs
             .into_iter()
             .map(|err| BuildDiagnostic::invalid_define_config(err.message.to_string()))

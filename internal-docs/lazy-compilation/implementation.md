@@ -66,7 +66,7 @@ A lazy compile does not refresh the build output. No page loads a lazy route fro
 After a compile that returns, and after a compile that fails past its `merge`:
 
 1. `DevEngine` notifies the coordinator via `ModuleChanged` (carrying the **raw proxy id**, `?rolldown-lazy=1` included, the watch list the compile wrote to, and `rebuild`, which is `Bundler::has_lost_hmr_update()`)
-2. Coordinator first registers that watch list — it holds the files the compile loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all
+2. Coordinator first registers that watch list — it holds the files the compile loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all. Then it replies. The compile waits for the reply before it returns the code: the page runs the route as soon as it gets the code, and an edit made before the watch starts is never seen
 3. Only when `rebuild` is true: the coordinator queues a `Rebuild` task with the proxy id as the changed file and marks output as stale. The task sees the lost update and becomes a full build that sends `FullReload` to every client, with the proxy id in `changedFiles` (see [dev-engine §9b](../dev-engine/implementation.md))
 
 The raw proxy id is only a label in that task: plugins observe it once through the `watch_change` hook, and it is the `changedFiles` entry of the `FullReload`. If a full build cleared the lost update before the task runs, the task stays a partial `Rebuild` of the proxy. The id then resolves back to itself (the resolver preserves the query) and string-matches the proxy module's key in the incremental cache. `Rebuild` tasks never generate HMR updates and merge only with other `Rebuild`s, so the `?rolldown-lazy=1` pseudo-path never reaches HMR-update computation.
@@ -215,19 +215,21 @@ After a compile that returns, or that failed after its `merge`, the dev engine d
 if result.is_ok() || merged {
   // 1. deliver assets emitted during the compile (before the code returns)
   if let Some(on_additional_assets) = ... { ... }
-  // 2. watch the compile's files; queue a build only for a lost HMR update
+  // 2. watch the compile's files and wait until they are watched;
+  //    queue a build only for a lost HMR update
   let rebuild = bundler.has_lost_hmr_update();
-  self.notify_module_changed(proxy_module_id, Arc::clone(bundler.watch_files()), rebuild);
+  self.notify_module_changed(proxy_module_id, Arc::clone(bundler.watch_files()), rebuild).await;
 }
 ```
 
 The coordinator handles `ModuleChanged`:
 
 1. Register the watch list the message carries (see "Data Lifecycle → Build Output Refresh" for why)
-2. Stop here when `rebuild` is false
-3. Queue a `TaskInput::Rebuild` with the raw proxy id as the changed file
-4. Set `has_stale_bundle_output = true`
-5. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
+2. Reply, so the compile can return its code
+3. Stop here when `rebuild` is false
+4. Queue a `TaskInput::Rebuild` with the raw proxy id as the changed file
+5. Set `has_stale_bundle_output = true`
+6. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
 
 A compile that fails before its `merge` sends nothing: the graph did not change (the proxy stays marked fetched). A failed lazy scan queues its proxy in `pending_rescans` (if the graph still imports it), next to the files that were already queued.
 
@@ -316,8 +318,20 @@ After `/lazy`, the real module and its sync deps are ordinary watched graph modu
 └─────────────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ 6. RETURN COMPILED JS TO BROWSER                                        │
+│ 6. NOTIFY COORDINATOR                                                   │
 ├─────────────────────────────────────────────────────────────────────────┤
+│  - DevEngine sends ModuleChanged { proxyModuleId,                       │
+│    rebuild = has_lost_hmr_update() }                                    │
+│  - Coordinator watches the compile's files, then replies; it queues a   │
+│    Rebuild only for a lost HMR update                                   │
+│  - The build output keeps the stub until the next build; a reload       │
+│    still loads the route via /lazy                                      │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 7. RETURN COMPILED JS TO BROWSER                                        │
+├─────────────────────────────────────────────────────────────────────────┤
+│  - Sent only after the coordinator's reply (step 6)                     │
 │  - Assets emitted during the compile already delivered via              │
 │    onAdditionalAssets (#9815)                                           │
 │  - Response is a single JS string (code only — no sourcemap channel)    │
@@ -327,17 +341,6 @@ After `/lazy`, the real module and its sync deps are ordinary watched graph modu
 │    (or rejects catchably, #9981)                                        │
 │  - Vite appends payloadDelivered(filename); the client's ack updates    │
 │    the ship map (DevEngine::notify_payload_delivered)                   │
-└─────────────────────────────────────────────────────────────────────────┘
-                                    ↓
-┌─────────────────────────────────────────────────────────────────────────┐
-│ 7. NOTIFY COORDINATOR                                                   │
-├─────────────────────────────────────────────────────────────────────────┤
-│  - DevEngine sends ModuleChanged { proxyModuleId,                       │
-│    rebuild = has_lost_hmr_update() }                                    │
-│  - Coordinator watches the compile's files; it queues a Rebuild only    │
-│    for a lost HMR update                                                │
-│  - The build output keeps the stub until the next build; a reload       │
-│    still loads the route via /lazy                                      │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -394,7 +397,7 @@ Emitters read the stable id from each module's `stable_id` field. The proxy temp
 ```rust
 // In DevEngine::compile_lazy_entry
 let rebuild = bundler.has_lost_hmr_update();
-self.notify_module_changed(proxy_module_id, watch_files, rebuild);
+self.notify_module_changed(proxy_module_id, watch_files, rebuild).await;
 ```
 
 See "Build Output Refresh".

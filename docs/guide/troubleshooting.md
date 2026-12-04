@@ -44,7 +44,7 @@ The benchmark was ran on the following environment:
 
 #### Containers and CPU emulation
 
-Rolldown's native runtime uses 1.5 times the smaller of the physical CPU count and the parallelism available to the process, rounded down. On Linux, available parallelism accounts for CPU affinity and cgroup CPU quotas. This prevents a container from sizing its runtime from the host's unrestricted physical CPU count.
+Rolldown's native runtime uses one worker thread per CPU available to the process. On Linux, this accounts for CPU affinity and cgroup CPU quotas, so a container does not size its runtime from the host's CPU count.
 
 When building under CPU emulation such as QEMU, reducing concurrency can help diagnose stalls or excessive overhead:
 

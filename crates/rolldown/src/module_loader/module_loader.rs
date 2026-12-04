@@ -15,7 +15,7 @@ use rolldown_common::dynamic_import_usage::DynamicImportExportsUsage;
 use rolldown_common::{
   AddEntryModuleMsg, EcmaModuleAstUsage, EcmaRelated, EntryPoint, EntryPointKind, ExternalModule,
   ExternalModuleTaskResult, FlatOptions, HybridIndexVec, ImportKind, ImportRecordMeta,
-  ImportedExports, ImporterRecord, Module, ModuleId, ModuleIdx, ModuleLoaderMsg, ModuleType,
+  ImportedExports, ImporterRecord, Module, ModuleId, ModuleIdx, ModuleLoaderMsg,
   NormalModuleTaskResult, PreserveEntrySignatures, RUNTIME_MODULE_ID, ResolvedId,
   RuntimeModuleBrief, RuntimeModuleTaskResult, ScanMode, SourceMapGenMsg, StmtInfos, SymbolRefDb,
   SymbolRefDbForModule,
@@ -505,7 +505,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     resolved_id: ResolvedId,
     owner: Option<ModuleTaskOwner>,
     is_user_defined_entry: bool,
-    assert_module_type: Option<&ModuleType>,
   ) -> ModuleIdx {
     let mut is_new_module = true;
     let idx = match self.cache.module_id_to_idx.get(&resolved_id.id).copied() {
@@ -541,6 +540,18 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if self.flat_options.is_lazy_barrel_enabled() && owner.is_none() {
       self.request_all_exports_for_entry(idx);
     }
+    self.spawn_task(idx, resolved_id, owner, is_user_defined_entry, is_new_module);
+    idx
+  }
+
+  fn spawn_task(
+    &mut self,
+    idx: ModuleIdx,
+    resolved_id: ResolvedId,
+    owner: Option<ModuleTaskOwner>,
+    is_user_defined_entry: bool,
+    is_new_module: bool,
+  ) {
     // A full scan starts with no JS module options, so JS needs the call only for a module that a
     // JS resolution created, live or reused. A partial scan may still hold options for the id.
     let create_js_module_options = is_new_module
@@ -567,7 +578,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         resolved_id,
         owner,
         is_user_defined_entry,
-        assert_module_type.cloned(),
         self.flat_options,
         self.magic_string_tx.clone(),
         create_js_module_options,
@@ -580,7 +590,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       );
     }
     self.remaining += 1;
-    idx
   }
 
   /// For `fetch_modules` we need to support three scenarios:
@@ -596,16 +605,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     &mut self,
     fetch_mode: ScanMode<ResolvedId>,
   ) -> BuildResult<ModuleLoaderOutput> {
-    #[cfg(not(target_family = "wasm"))]
-    if self.is_full_scan {
-      static RAYON_WARMED: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-      if !RAYON_WARMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        let _ = std::thread::Builder::new().name("rolldown-rayon-warmup".to_string()).spawn(|| {
-          let _ = rolldown_utils::rayon::current_num_threads();
-        });
-      }
-    }
     let mut all_warnings = vec![];
 
     // Barrel state is accumulated demand, not derivable from the snapshot;
@@ -719,8 +718,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       let is_user_defined_entry = self.cache.user_defined_entry.contains(&resolved_id.id);
       // Setting `Owner` to `None` is safe here since `Owner` is only used to emit
       // `Unloadable` diagnostics, and we know this module exists in the filesystem.
-      // TODO: copy assert_module_type
-      self.try_spawn_new_task(resolved_id, None, is_user_defined_entry, None);
+      self.try_spawn_new_task(resolved_id, None, is_user_defined_entry);
     }
 
     let mut runtime_brief = None;
@@ -756,7 +754,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             if self.cache.module_id_to_idx.contains_key(&resolved_id.id) {
               self.shared_context.mark_entry(&resolved_id.id);
             }
-            let idx = self.try_spawn_new_task(resolved_id.clone(), None, true, None);
+            let idx = self.try_spawn_new_task(resolved_id.clone(), None, true);
             user_defined_entry_ids.insert(idx);
             (resolved_id, idx)
           });
@@ -855,6 +853,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           for ((rec_idx, mut raw_rec), resolved_id) in
             raw_import_records.into_iter_enumerated().zip(resolved_deps)
           {
+            // The importer already emitted the file of a `new URL()` target.
+            // See internal-docs/plugin-asset-module/implementation.md.
+            if raw_rec.kind == ImportKind::NewUrl {
+              import_records.push(raw_rec.into_resolved(None));
+              continue;
+            }
             if self.shared_context.options.experimental.vite_mode.unwrap_or_default()
               && resolved_id.id.raw_id().ends_with(".json")
             {
@@ -884,7 +888,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               resolved_id,
               Some(ModuleTaskOwner::new(normal_module, raw_rec.span)),
               false,
-              raw_rec.asserted_module_type.as_ref(),
             );
 
             if let Some((_, ref mut initial_needed_records)) = initialized_barrel_tracking {
@@ -1006,8 +1009,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
           let mut import_records = IndexVec::with_capacity(raw_import_records.len());
           for (raw_rec, info) in raw_import_records.into_iter().zip(resolved_deps) {
-            let idx =
-              self.try_spawn_new_task(info, None, false, raw_rec.asserted_module_type.as_ref());
+            let idx = self.try_spawn_new_task(info, None, false);
             self.intermediate_normal_modules.importers[idx].push(ImporterRecord {
               kind: raw_rec.kind,
               importer_path: module.id.clone(),
@@ -1327,7 +1329,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
   fn fetch_module(&mut self, resolve_id: ResolvedId) {
     let module_id = resolve_id.id.clone();
-    let idx = self.try_spawn_new_task(resolve_id, None, false, None);
+    let idx = self.try_spawn_new_task(resolve_id, None, false);
     // `this.load` waits for a load signal, and only a normal module task sends it.
     // A `this.load` of an id that is already external is a conflict, and
     // `try_spawn_new_task` records it as an error. The code below ends the wait, so
@@ -1495,7 +1497,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               resolved_id.clone(),
               Some(ModuleTaskOwner::new(barrel_normal_module, import_record_state.span)),
               false,
-              import_record_state.asserted_module_type.as_ref(),
             );
             self.intermediate_normal_modules.importers[new_idx].push(importer_record);
             self.mark_module_importers_changed(new_idx);
@@ -1587,19 +1588,9 @@ mod tests {
 
     let normal = ResolvedId { id: ModuleId::new_empty("empty"), ..Default::default() };
     let flat_options = FlatOptions::from_shared_options(&ctx.options);
-    ModuleTask::new(
-      Arc::clone(&ctx),
-      0.into(),
-      normal,
-      None,
-      false,
-      None,
-      flat_options,
-      None,
-      false,
-    )
-    .run()
-    .await;
+    ModuleTask::new(Arc::clone(&ctx), 0.into(), normal, None, false, flat_options, None, false)
+      .run()
+      .await;
 
     let external =
       ResolvedId { id: ModuleId::new("external"), external: true.into(), ..Default::default() };

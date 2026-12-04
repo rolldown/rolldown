@@ -9,11 +9,8 @@ use oxc_allocator::AllocatorPool;
 use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
 use rolldown_ecmascript::EcmaCompiler;
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
-use rolldown_sourcemap::{
-  SourceMap, collapse_two_sourcemaps_owned, compact_traced_token_chunks,
-  trace_token_in_lookup_table,
-};
-use rolldown_utils::rayon::{ParallelIterator, ParallelSlice, current_num_threads};
+use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
+use rolldown_utils::rayon::current_num_threads;
 
 use crate::type_alias::IndexInstantiatedChunks;
 
@@ -129,11 +126,9 @@ impl ChunkMinifier {
         .set(cache)
         .expect("property mangling is limited to one JavaScript chunk");
     }
-    let collapsed_map = match (map, detached_new_map) {
-      (Some(origin_map), Some(new_map)) => Some(collapse_minified_sourcemap(origin_map, new_map)),
-      (origin_map, None) => origin_map,
-      (None, Some(_)) => None,
-    };
+    let collapsed_map = map
+      .zip(detached_new_map)
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
     Ok((minified_content, collapsed_map))
   }
 
@@ -197,37 +192,6 @@ fn chunk_minify_options(
 
 fn is_minifiable_ecma_chunk(chunk: &InstantiatedChunk) -> bool {
   !test_d_ts_pattern(chunk.preliminary_filename.as_str())
-}
-
-fn collapse_minified_sourcemap(origin_map: SourceMap, new_map: SourceMap) -> SourceMap {
-  if new_map.get_tokens().len() < 16_384 || current_num_threads() <= 1 {
-    return collapse_two_sourcemaps_owned(origin_map, &new_map);
-  }
-  #[expect(clippy::cast_possible_truncation)]
-  let origin_name_count = origin_map.get_names().len() as u32;
-
-  let new_parts = new_map.into_parts();
-  let tokens = {
-    let origin_lines = origin_map.generate_lookup_table();
-    let traced_chunks: Vec<Vec<Option<rolldown_sourcemap::Token>>> = new_parts
-      .tokens
-      .par_chunks(8192)
-      .map(|chunk| {
-        let mut prev = None;
-        chunk
-          .iter()
-          .map(|&token| {
-            trace_token_in_lookup_table(token, &origin_lines, origin_name_count, &mut prev)
-          })
-          .collect()
-      })
-      .collect();
-    compact_traced_token_chunks(&new_parts.tokens, traced_chunks)
-  };
-  let mut parts = origin_map.into_parts();
-  parts.names.reserve(new_parts.names.len());
-  parts.names.extend(new_parts.names);
-  SourceMap::new(None, parts.names, None, parts.sources, parts.source_contents, tokens, None)
 }
 
 fn test_d_ts_pattern(input: &str) -> bool {

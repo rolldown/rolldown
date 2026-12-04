@@ -64,10 +64,6 @@ const SYM_VISITED: u8 = 1 << 5;
 const SYM_CJS_CHECKED: u8 = 1 << 6;
 const SYM_FORWARDING_RETAINED: u8 = 1 << 7;
 
-const CAN_VISITED: u8 = 1 << 5;
-const CAN_CJS_CHECKED: u8 = 1 << 6;
-const CAN_NEEDS_SLOW_PATH: u8 = 1 << 7;
-
 /// Converts `SymbolIncludeReason` into a monotone 5-bit mask where 1-bits always represent
 /// strictly broader inclusion obligations (inverting negative modifier flags like
 /// `SimulatedFacadeChunk` and `JsonDefaultExportSelfReference`).
@@ -92,20 +88,15 @@ fn effective_reason_mask(reason: SymbolIncludeReason) -> u8 {
   mask
 }
 
-/// Dense flat per-symbol state table avoiding repeated hash-map lookups, queue pushes, and
-/// canonical work on hot shared symbols (such as `jsx` or `React` referenced tens of thousands
-/// of times).
+/// Dense flat per-symbol state table avoiding repeated hash-map lookups and queue pushes on hot
+/// shared symbols (such as `jsx` or `React` referenced tens of thousands of times).
 pub(in crate::stages) struct SymbolInclusionCache {
   module_offsets: Vec<u32>,
   symbol_state: Vec<u8>,
-  canonical_state: Vec<u8>,
 }
 
 impl SymbolInclusionCache {
-  fn new(
-    symbols: &SymbolRefDb,
-    constant_symbol_map: &FxHashMap<SymbolRef, ConstExportMeta>,
-  ) -> Self {
+  fn new(symbols: &SymbolRefDb) -> Self {
     let inner = symbols.inner();
     let mut module_offsets = Vec::with_capacity(inner.len() + 1);
     let mut total = 0u32;
@@ -119,18 +110,7 @@ impl SymbolInclusionCache {
       }
     }
     module_offsets.push(total);
-    let total_usize = total as usize;
-    let mut cache = Self {
-      module_offsets,
-      symbol_state: vec![0u8; total_usize],
-      canonical_state: vec![0u8; total_usize],
-    };
-    for &sym in constant_symbol_map.keys() {
-      if let Some(idx) = cache.idx_of(sym) {
-        cache.canonical_state[idx] |= CAN_NEEDS_SLOW_PATH;
-      }
-    }
-    cache
+    Self { module_offsets, symbol_state: vec![0u8; total as usize] }
   }
 
   #[inline]
@@ -223,8 +203,7 @@ impl<'a> IncludeContext<'a> {
     has_enum_inlining: bool,
     enable_symbol_cache: bool,
   ) -> Self {
-    let symbol_cache =
-      enable_symbol_cache.then(|| SymbolInclusionCache::new(symbols, constant_symbol_map));
+    let symbol_cache = enable_symbol_cache.then(|| SymbolInclusionCache::new(symbols));
     Self {
       modules,
       stmt_infos,
@@ -351,14 +330,6 @@ fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
   }
 
   let canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
-  if let Some(cache) = &mut ctx.symbol_cache
-    && let Some(can_idx) = cache.idx_of(canonical_ref)
-  {
-    if (cache.canonical_state[can_idx] & CAN_CJS_CHECKED) != 0 {
-      return;
-    }
-    cache.canonical_state[can_idx] |= CAN_CJS_CHECKED;
-  }
 
   // If the symbol is a CJS namespace import ref, bail out the target CJS module.
   if let Some(idx) =
@@ -799,46 +770,20 @@ fn handle_include_symbol(
   symbol_ref: SymbolRef,
   include_reason: SymbolIncludeReason,
 ) {
-  let req_mask = effective_reason_mask(include_reason);
   if let Some(cache) = &mut ctx.symbol_cache
     && let Some(sym_idx) = cache.idx_of(symbol_ref)
   {
     let state = cache.symbol_state[sym_idx];
-    let req = SYM_VISITED | req_mask;
+    let req = SYM_VISITED | effective_reason_mask(include_reason);
     if (state & req) == req {
       return;
     }
     cache.symbol_state[sym_idx] = state | req;
   }
 
-  let initial_canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
-  let mut can_cache_idx = None;
-  if let Some(cache) = &ctx.symbol_cache
-    && let Some(can_idx) = cache.idx_of(initial_canonical_ref)
-  {
-    let can_state = cache.canonical_state[can_idx];
-    let req = CAN_VISITED | req_mask;
-    if (can_state & CAN_NEEDS_SLOW_PATH) == 0 && (can_state & req) == req {
-      // Fast path: `initial_canonical_ref` already completed canonical inclusion for a superset
-      // of `include_reason`, and does not require per-reference-site slow paths (constant bypass,
-      // CJS namespace alias, non-ESM external interop, or wrapped-ESM forwarding retention).
-      ctx.used_symbol_refs_builder.insert(symbol_ref);
-      if ctx.modules[symbol_ref.owner].is_external() {
-        ctx.used_external_symbols.insert(symbol_ref);
-      }
-      include_property_write_referencing_stmts(ctx, symbol_ref);
-      return;
-    }
-    can_cache_idx = Some((can_idx, can_state));
-  }
+  let mut canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
 
-  let mut canonical_ref = initial_canonical_ref;
-
-  let may_be_inlined_constant = match can_cache_idx {
-    Some((_, can_state)) => (can_state & CAN_NEEDS_SLOW_PATH) != 0,
-    None => true,
-  };
-  if may_be_inlined_constant && is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
+  if is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
     // Reading the constant still evaluates its module, so the module's side effects and those of
     // its dependencies stay, as when the constant is not inlined.
     let owner = canonical_ref.owner;
@@ -885,39 +830,22 @@ fn handle_include_symbol(
   // `follow_cjs_namespace_alias` rewrites `canonical_ref` past it.
   let alias_holder_ref = canonical_ref;
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
-  let followed_alias = canonical_ref != alias_holder_ref;
 
   let is_simulated_facade_chunk =
     note_namespace_inclusion_reason(ctx, canonical_ref, include_reason);
 
   ctx.used_symbol_refs_builder.insert(canonical_ref);
-  let canonical_is_external = ctx.modules[canonical_ref.owner].is_external();
-  if canonical_is_external {
+  if ctx.modules[canonical_ref.owner].is_external() {
     ctx.used_external_symbols.insert(canonical_ref);
     note_external_interop_use(ctx, symbol_ref, alias_holder_ref, canonical_ref);
   }
-  let mut is_wrapped_esm = false;
   if let Module::Normal(module) = &ctx.modules[canonical_ref.owner] {
-    is_wrapped_esm = matches!(ctx.metas[canonical_ref.owner].wrap_kind(), WrapKind::Esm);
     demand_esm_initialization(ctx, symbol_ref, canonical_ref);
     note_json_self_reference(ctx, module, canonical_ref, include_reason);
     enqueue_declaring_statements(ctx, &canonical_ref);
     if !is_simulated_facade_chunk && !ctx.is_module_included_vec.has_bit(module.idx) {
       ctx.pending.push(WorkItem::Module(module.idx));
     }
-  }
-
-  if let Some((can_idx, _)) = can_cache_idx
-    && let Some(cache) = &mut ctx.symbol_cache
-  {
-    let mut flags = CAN_VISITED | req_mask;
-    if followed_alias
-      || is_wrapped_esm
-      || (canonical_is_external && !ctx.options.format.keep_esm_import_export_syntax())
-    {
-      flags |= CAN_NEEDS_SLOW_PATH;
-    }
-    cache.canonical_state[can_idx] |= flags;
   }
 
   include_property_write_referencing_stmts(ctx, symbol_ref);

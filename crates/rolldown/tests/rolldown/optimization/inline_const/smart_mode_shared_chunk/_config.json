@@ -1,0 +1,18 @@
+{
+  "config": {
+    "input": [
+      { "name": "a", "import": "./a.js" },
+      { "name": "b", "import": "./b.js" },
+      { "name": "effect-entry", "import": "./effect-entry.js" }
+    ],
+    "minify": false
+  },
+  "configVariants": [
+    { "preserveModules": true },
+    {
+      "_configName": "no-module-side-effects",
+      "minify": true,
+      "treeshake": { "moduleSideEffects": false }
+    }
+  ]
+}

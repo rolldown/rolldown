@@ -38,10 +38,11 @@ pub enum CoordinatorMsg {
   GetWatchedFiles {
     reply: GetWatchedFilesSender,
   },
-  /// A pull with lazy routes merged a scan into the graph, or found a lost HMR update. See
-  /// `DevEngine::render_patch`.
+  /// A pull with lazy routes answered, merged a scan into the graph, or found a lost HMR update.
+  /// See `DevEngine::render_patch`.
   LazyCompiled {
-    /// The watch list of the build the scan ran against. It holds the files the scan loaded.
+    /// The watch list of the latest build. It holds the files that the lazy scans since that
+    /// build started loaded.
     watch_files: Arc<FxDashSet<ArcStr>>,
     /// Whether a lost HMR update is pending. Then the coordinator queues the task that reloads
     /// every client onto a full build (`BundleCoordinator::queue_lost_update_recovery`).

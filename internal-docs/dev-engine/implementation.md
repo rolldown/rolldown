@@ -1897,11 +1897,28 @@ A lazy load is a pull to `renderPatch` whose query names the target in
 `importPatch`, so a dev server serves one route for every pull.
 
 After a pull with `l` that got no Reload, `render_patch` sends
-`LazyCompiled` when the lazy scan merged, also when a later step failed
-(the graph keeps the route, so its files must be watched), and when a
-lost HMR update waits. `recover_lost_update` is
-`Bundler::has_lost_hmr_update()`. A pull that did not merge and sees no
-lost update sends nothing.
+`LazyCompiled` and waits for the reply when it answers a payload, when
+the lazy scan merged, also when a later step failed (the graph keeps the
+route, so its files must be watched), and when a lost HMR update waits.
+`recover_lost_update` is `Bundler::has_lost_hmr_update()`. A pull that
+fails before any merge and sees no lost update sends nothing.
+
+A repeat visit scans nothing, but it still sends the message and waits.
+Another pull may have merged the route just before it, and that pull's
+message may still wait in the coordinator's queue:
+
+```
+pull A (first visit)        pull B (same route)         coordinator
+scan, merge, unlock
+sends LazyCompiled, waits   route in the graph, render  busy
+                            sends LazyCompiled, waits
+                                                        handles A: watches the route
+                                                        handles B
+```
+
+The coordinator handles messages in order, so B returns only after the
+route's files are watched. B's message carries the latest build's list,
+which also holds A's files.
 
 `LazyCompiled` handling (`bundle_coordinator.rs:145-160`): registers the
 watch files the message carries, then replies. When `recover_lost_update`

@@ -18,7 +18,7 @@ use arcstr::ArcStr;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use rolldown_cache_store::{CacheStore, Key, StoreOptions};
 use rolldown_common::{
-  Log, LogLevel, ModuleId, ModuleType, NormalizedBundlerOptions, SharedNormalizedBundlerOptions,
+  Log, LogLevel, ModuleId, NormalizedBundlerOptions, SharedNormalizedBundlerOptions,
 };
 use rolldown_fs::{FileStat, FileSystem};
 use rolldown_plugin::TransformDependencyObserver;
@@ -343,7 +343,6 @@ impl ScanCacheSession {
     &self,
     fs: &Fs,
     id: &ModuleId,
-    asserted_module_type: Option<&ModuleType>,
   ) -> Option<ModuleKey> {
     if !self.enabled {
       return None;
@@ -353,13 +352,6 @@ impl ScanCacheSession {
     let mut hasher = Xxh3Default::new();
     hasher.update(&self.key1_base.to_le_bytes());
     hash_str(&mut hasher, id.as_str());
-    match asserted_module_type {
-      None => hasher.update(&[0]),
-      Some(ty) => {
-        hasher.update(&[1]);
-        hash_str(&mut hasher, &format!("{ty:?}"));
-      }
-    }
     if self.cache.assumed_unchanged(raw_id) {
       let fs = fs.clone();
       let path = path.to_path_buf();

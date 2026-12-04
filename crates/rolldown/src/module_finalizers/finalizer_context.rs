@@ -10,6 +10,7 @@ pub type FinalizerMutableFields = (
   RenderedConcatenatedModuleParts, // rendered_concatenated_wrapped_module_parts
   Vec<BuildDiagnostic>,            // diagnostics
   Vec<(oxc_str::CompactStr, oxc_str::CompactStr)>, // hoisted_keep_names
+  Vec<ModuleIdx>,                  // rendered_external_imports
 );
 
 use oxc::ast::builder::AstBuilder;
@@ -128,7 +129,8 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
     ast: &'me mut EcmaAst,
     ast_scope: &'me AstScopes,
   ) -> FinalizerMutableFields {
-    ast.program.with_mut(move |fields| {
+    // SAFETY: The finalizer creates replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(move |fields| {
       let (oxc_program, alloc) = (fields.program, fields.allocator);
 
       let module_namespace_included = self.linking_info.namespace_included;
@@ -154,6 +156,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         rendered_concatenated_wrapped_module_parts: RenderedConcatenatedModuleParts::default(),
         group_init_stmts: vec![],
         pending_group_init: None,
+        rendered_external_imports: Vec::new(),
         json_module_inlined_prop: need_inline_json_prop.then(|| Box::new(FxHashMap::default())),
         missing_file_reference_ids: FxIndexMap::default(),
         resolve_file_url_errors: Vec::new(),
@@ -254,6 +257,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         finalizer.rendered_concatenated_wrapped_module_parts,
         diagnostics,
         finalizer.hoisted_keep_names,
+        finalizer.rendered_external_imports,
       )
     })
   }

@@ -4,12 +4,16 @@ use futures::future::try_join_all;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Asset, ChunkIdx, EmittedChunkInfo, InstantiationKind, Output, OutputAsset, OutputChunk,
-  SharedFileEmitter, SymbolRef, UsedSymbolRefs,
+  Asset, ChunkIdx, ConcatenateWrappedModuleKind, EmittedChunkInfo, InstantiationKind,
+  ModuleRenderOutput, Output, OutputAsset, OutputChunk, SharedFileEmitter, SymbolRef,
+  UsedSymbolRefs,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildResult, Diagnostics};
-use rolldown_utils::indexmap::FxIndexMap;
+use rolldown_utils::{
+  indexmap::FxIndexMap,
+  rayon::{IntoParallelIterator, ParallelIterator},
+};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -22,6 +26,7 @@ use crate::{
     augment_chunk_hash::augment_chunk_hash,
     chunk::{finalize_chunks::finalize_assets, render_chunk_exports::get_export_items},
     render_chunks::render_chunks,
+    render_ecma_module::{RenderEcmaModuleOutput, render_ecma_module, render_grouped_ecma_module},
   },
 };
 
@@ -100,26 +105,49 @@ impl GenerateStage<'_> {
       match rendered_chunk {
         InstantiationKind::Ecma(ecma_meta) => {
           let code = code.try_into_string()?;
-          let rendered_chunk = ecma_meta.rendered_chunk;
+          let ecma_meta = *ecma_meta;
+          let immutable = ecma_meta
+            .preliminary_filename
+            .hash_placeholder()
+            .is_some_and(|placeholders| !placeholders.is_empty());
+          let preliminary_filename = ecma_meta.preliminary_filename.to_string();
+          let (name, is_entry, is_dynamic_entry, facade_module_id, modules, exports, module_ids) =
+            match Arc::try_unwrap(ecma_meta.rendered_chunk) {
+              Ok(rc) => (
+                rc.name,
+                rc.is_entry,
+                rc.is_dynamic_entry,
+                rc.facade_module_id,
+                rc.modules,
+                rc.exports,
+                rc.module_ids,
+              ),
+              Err(rc) => (
+                rc.name.clone(),
+                rc.is_entry,
+                rc.is_dynamic_entry,
+                rc.facade_module_id.clone(),
+                rc.modules.clone(),
+                rc.exports.clone(),
+                rc.module_ids.clone(),
+              ),
+            };
           output.push(Output::Chunk(Arc::new(OutputChunk {
-            name: rendered_chunk.name.clone(),
+            name,
             filename,
-            immutable: ecma_meta
-              .preliminary_filename
-              .hash_placeholder()
-              .is_some_and(|placeholders| !placeholders.is_empty()),
+            immutable,
             code,
-            is_entry: rendered_chunk.is_entry,
-            is_dynamic_entry: rendered_chunk.is_dynamic_entry,
-            facade_module_id: rendered_chunk.facade_module_id.clone(),
-            modules: rendered_chunk.modules.clone(),
-            exports: rendered_chunk.exports.clone(),
-            module_ids: rendered_chunk.module_ids.clone(),
+            is_entry,
+            is_dynamic_entry,
+            facade_module_id,
+            modules,
+            exports,
+            module_ids,
             imports: ecma_meta.imports,
             dynamic_imports: ecma_meta.dynamic_imports,
             map,
             sourcemap_filename: ecma_meta.sourcemap_filename,
-            preliminary_filename: ecma_meta.preliminary_filename.to_string(),
+            preliminary_filename,
           })));
         }
         InstantiationKind::Sourcemap(sourcemap_meta) => {
@@ -155,7 +183,7 @@ impl GenerateStage<'_> {
   async fn instantiate_chunks(
     &self,
     chunk_graph: &ChunkGraph,
-    mut printed_modules: IndexModuleRenderOutput,
+    printed_modules: IndexModuleRenderOutput,
     diagnostics: &mut Diagnostics,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
@@ -165,6 +193,7 @@ impl GenerateStage<'_> {
       index_vec![None; chunk_graph.chunk_table.len()];
     let mut index_instantiated_chunks: IndexInstantiatedChunks =
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
+    let rendered_modules_by_chunk = self.prepare_chunk_modules(chunk_graph, printed_modules);
     let render_export_items_index_vec = &chunk_graph
       .chunk_table
       .chunks
@@ -178,40 +207,59 @@ impl GenerateStage<'_> {
       })
       .collect();
 
-    try_join_all(chunk_graph.chunk_table.iter_enumerated().filter_map(|(chunk_idx, chunk)| {
-      // A record is no file; its modules are printed by the files that carry it.
-      if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
-        || self.inline_state.is_record(chunk_idx)
-      {
-        return None;
-      }
-      let module_id_to_codegen_ret =
-        chunk.modules.iter().map(|&idx| printed_modules[idx].take()).collect();
-      let carried_renders = inline_renders.remove(&chunk_idx).unwrap_or_default();
-      let resolved_paths = self.resolved_paths.as_ref();
-      Some(async move {
-        let mut ecma_ctx = GenerateContext {
+    let chunks = rendered_modules_by_chunk
+      .into_iter()
+      .enumerate()
+      .filter_map(|(idx, rendered_modules)| {
+        let chunk_idx = ChunkIdx::from(idx);
+        // A record is no file; its modules are printed by the files that carry it.
+        if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+          || self.inline_state.is_record(chunk_idx)
+        {
+          return None;
+        }
+        let ctx = GenerateContext {
           chunk_idx,
-          chunk,
+          chunk: chunk_graph.chunk_table.get(chunk_idx)?,
           options: self.options,
           link_output: self.link_output,
           used_symbol_refs,
           order_wrap_state: order_state,
+          hoisted_keep_names: &self.hoisted_keep_names,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          module_id_to_codegen_ret,
           render_export_items_index_vec,
-          resolved_paths,
+          resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,
-          carried_renders,
-          hoisted_keep_names: &self.hoisted_keep_names,
+          carried_renders: inline_renders.remove(&chunk_idx).unwrap_or_default(),
         };
-        EcmaGenerator::instantiate_chunk(&mut ecma_ctx).await
+        Some((ctx, rendered_modules))
       })
-    }))
-    .await?
-    .into_iter()
-    .for_each(|result| match result {
+      .collect::<Vec<_>>();
+
+    // Build plugin-visible module metadata in parallel, then run hooks in chunk order.
+    let generators = chunks
+      .into_par_iter()
+      .map(|(ctx, modules)| EcmaGenerator::new(ctx, modules))
+      .collect::<Vec<_>>();
+    let outputs = if matches!(
+      self.options.format,
+      rolldown_common::OutputFormat::Esm | rolldown_common::OutputFormat::Cjs
+    ) {
+      let chunks = try_join_all(generators.into_iter().map(|mut generator| async move {
+        let addons = generator.addons().await?;
+        Ok::<_, anyhow::Error>((generator, addons))
+      }))
+      .await?;
+      chunks
+        .into_par_iter()
+        .map(|(generator, addons)| Ok(generator.assemble_module(addons)))
+        .collect()
+    } else {
+      // IIFE and UMD rendering can call the asynchronous globals option.
+      try_join_all(generators.into_iter().map(EcmaGenerator::instantiate_wrapped)).await?
+    };
+    outputs.into_iter().for_each(|result| match result {
       Ok(generate_output) => {
         let base_chunk_idx = generate_output.chunk.originate_from;
         let ins_chunk_idx = index_instantiated_chunks.push(generate_output.chunk);
@@ -222,6 +270,65 @@ impl GenerateStage<'_> {
     });
 
     Ok((index_instantiated_chunks, index_chunk_to_instance))
+  }
+
+  fn prepare_chunk_modules(
+    &self,
+    chunk_graph: &ChunkGraph,
+    mut printed_modules: IndexModuleRenderOutput,
+  ) -> Vec<Vec<Option<RenderEcmaModuleOutput>>> {
+    let mut results: Vec<Vec<Option<RenderEcmaModuleOutput>>> = chunk_graph
+      .chunk_table
+      .iter_enumerated()
+      .map(|(chunk_idx, chunk)| {
+        if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+          || self.inline_state.is_record(chunk_idx)
+        {
+          Vec::new()
+        } else {
+          (0..chunk.modules.len()).map(|_| None).collect()
+        }
+      })
+      .collect();
+
+    let mut jobs: Vec<(usize, usize, rolldown_common::ModuleIdx, ModuleRenderOutput)> = Vec::new();
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx)
+        || self.inline_state.is_record(chunk_idx)
+      {
+        continue;
+      }
+      let ci = chunk_idx.index();
+      for (slot_idx, &mod_idx) in chunk.modules.iter().enumerate() {
+        if self.link_output.module_table[mod_idx].is_normal()
+          && let Some(codegen_ret) = printed_modules[mod_idx].take()
+        {
+          jobs.push((ci, slot_idx, mod_idx, codegen_ret));
+        }
+      }
+    }
+    drop(printed_modules);
+
+    let prepared: Vec<(usize, usize, RenderEcmaModuleOutput)> = jobs
+      .into_par_iter()
+      .map(|(ci, slot_idx, mod_idx, codegen_ret)| {
+        let m = self.link_output.module_table[mod_idx].as_normal().expect("checked normal above");
+        let render = if matches!(
+          self.link_output.metas[m.idx].concatenated_wrapped_module_kind,
+          ConcatenateWrappedModuleKind::None
+        ) {
+          render_ecma_module(m, self.options, codegen_ret)
+        } else {
+          render_grouped_ecma_module(m, self.options, codegen_ret)
+        };
+        (ci, slot_idx, render)
+      })
+      .collect();
+
+    for (ci, slot_idx, render) in prepared {
+      results[ci][slot_idx] = Some(render);
+    }
+    results
   }
 
   fn trace_action_assets_ready(index_assets: &AssetVec) {

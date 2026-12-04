@@ -2,16 +2,17 @@ use oxc::{
   ast::ast::{
     ExportFromDeclaration, ImportDeclaration, ImportDeclarationSpecifier, ImportOrExportKind,
   },
-  ast_visit::VisitJsMut,
+  ast_visit::VisitJs,
   str::JSStr,
 };
 
+#[derive(Default)]
 pub struct TypeImportVisitor<'ast> {
   pub imported: Vec<JSStr<'ast>>,
 }
 
-impl<'ast> VisitJsMut<'ast> for TypeImportVisitor<'ast> {
-  fn visit_import_declaration(&mut self, decl: &mut ImportDeclaration<'ast>) {
+impl<'ast> VisitJs<'ast> for TypeImportVisitor<'ast> {
+  fn visit_import_declaration(&mut self, decl: &ImportDeclaration<'ast>) {
     match decl.import_kind {
       ImportOrExportKind::Type => {
         self.imported.push(decl.source.value);
@@ -31,7 +32,7 @@ impl<'ast> VisitJsMut<'ast> for TypeImportVisitor<'ast> {
     }
   }
 
-  fn visit_export_from_declaration(&mut self, decl: &mut ExportFromDeclaration<'ast>) {
+  fn visit_export_from_declaration(&mut self, decl: &ExportFromDeclaration<'ast>) {
     match decl.export_kind {
       ImportOrExportKind::Type => {
         self.imported.push(decl.source.value);

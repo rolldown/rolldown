@@ -1012,8 +1012,9 @@ fn wrapped_esm_target_is_reachable(
 }
 
 /// Whether an included, unwrapped forwarder discharges every static-import obligation.
-/// An import must be included, non-nested, and non-consumer-local to discharge its targets.
-/// Otherwise, the caller delegates only the targets collected by [`forwarder_discharged_targets`].
+/// An import discharges its targets only when [`record_is_init_obligation`] lets the forwarder
+/// emit them, so a consumer-local route discharges nothing. When some import does not discharge,
+/// the caller delegates only the targets collected by [`forwarder_discharged_targets`].
 fn eager_forwarder_discharges_own_hops(
   ctx: &WrappedEsmInitTargetContext<'_>,
   module_idx: ModuleIdx,
@@ -1025,11 +1026,17 @@ fn eager_forwarder_discharges_own_hops(
   ctx.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt().all(
     |(stmt_idx, stmt_info)| {
       stmt_info.import_records.iter().all(|rec_idx| {
-        module.import_records[*rec_idx].kind != ImportKind::Import
-          || module.import_records[*rec_idx].is_defer_phase()
-          || (meta.stmt_info_included.has_bit(stmt_idx)
-            && !ctx.order_wrap_state.is_nested_reexport_record(module_idx, *rec_idx)
-            && !ctx.order_wrap_state.is_consumer_local_reexport_record(module_idx, *rec_idx))
+        let rec = &module.import_records[*rec_idx];
+        rec.kind != ImportKind::Import
+          || rec.is_defer_phase()
+          || record_is_init_obligation(
+            ObligationPurpose::Emit,
+            ctx.order_wrap_state,
+            module,
+            rec,
+            *rec_idx,
+            meta.stmt_info_included.has_bit(stmt_idx),
+          )
       })
     },
   )

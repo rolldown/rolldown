@@ -50,7 +50,8 @@ fn parse_json_with_surrogates(
   let Ok(mut ast) = EcmaCompiler::parse_expr_as_program("", source, SourceType::default()) else {
     return Err(error);
   };
-  ast.program.with_mut(|fields| {
+  // SAFETY: The normalizer rebuilds properties with the program allocator.
+  unsafe { ast.program_cell_mut() }.with_mut(|fields| {
     JsonNormalizer { allocator: fields.allocator }.visit_program(fields.program);
   });
   Ok(ast)
@@ -119,22 +120,25 @@ pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
   let source = ArcStr::from("");
   let allocator = Allocator::default();
 
-  EcmaAst::from_allocator_and_source(source, allocator, |allocator| {
-    let builder = AstBuilder::new(allocator);
-    let expr = json_value_to_expression(value, &builder);
-    let stmt = oxc::ast::ast::Statement::new_expression_statement(SPAN, expr, &builder);
+  // SAFETY: Every JSON node is constructed with the supplied allocator.
+  unsafe {
+    EcmaAst::from_allocator_and_source(source, allocator, |allocator| {
+      let builder = AstBuilder::new(allocator);
+      let expr = json_value_to_expression(value, &builder);
+      let stmt = oxc::ast::ast::Statement::new_expression_statement(SPAN, expr, &builder);
 
-    oxc::ast::ast::Program::new(
-      SPAN,
-      SourceType::default().with_module(true),
-      "",
-      [],
-      None,
-      [],
-      [stmt],
-      &builder,
-    )
-  })
+      oxc::ast::ast::Program::new(
+        SPAN,
+        SourceType::default().with_module(true),
+        "",
+        [],
+        None,
+        [],
+        [stmt],
+        &builder,
+      )
+    })
+  }
 }
 
 /// Converts a `serde_json::Value` to an oxc `Expression`.
@@ -231,7 +235,7 @@ mod tests {
       (r#""\ud83d\ude00""#, vec![0xd83d, 0xde00]),
       (r#""\\ud800""#, "\\ud800".encode_utf16().collect()),
     ] {
-      let ast = parse_json_to_ecma_ast(json).unwrap();
+      let mut ast = parse_json_to_ecma_ast(json).unwrap();
       let oxc::ast::ast::Statement::ExpressionStatement(statement) = &ast.program().body[0] else {
         panic!("JSON must produce an expression statement");
       };
@@ -244,7 +248,7 @@ mod tests {
 
   #[test]
   fn test_json_surrogate_keys_and_duplicate_properties() {
-    let ast = parse_json_to_ecma_ast(
+    let mut ast = parse_json_to_ecma_ast(
       r#"{"\ud800":1,"kept":true,"\uD800":2,"\u005f_proto__":0,"__proto__":{"text":"\udfff"}}"#,
     )
     .unwrap();
@@ -275,7 +279,7 @@ mod tests {
   fn test_json_overwritten_surrogate_values() {
     for json in [r#"{"value":"\ud800","value":1}"#, r#"{"value":{"nested":["\udfff"]},"value":1}"#]
     {
-      let ast = parse_json_to_ecma_ast(json).unwrap();
+      let mut ast = parse_json_to_ecma_ast(json).unwrap();
       assert_eq!(Codegen::new().build(ast.program()).code, "({ \"value\": 1 });\n");
     }
   }
@@ -318,7 +322,7 @@ mod tests {
   }
 
   fn to_code(value: &Value) -> String {
-    let ast = json_value_to_ecma_ast(value);
+    let mut ast = json_value_to_ecma_ast(value);
     Codegen::new().build(ast.program()).code
   }
 

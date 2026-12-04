@@ -50,6 +50,7 @@ pub struct BundleHandle {
   pub(crate) options: SharedNormalizedBundlerOptions,
   pub(crate) plugin_driver: SharedPluginDriver,
   pub(crate) closed: Arc<AtomicBool>,
+  pub(crate) close_hooks_completed: Arc<AtomicBool>,
 }
 
 impl BundleHandle {
@@ -72,16 +73,17 @@ impl BundleHandle {
     &self.plugin_driver
   }
 
-  /// Close the handle. If watch build error handling completed every `closeBundle` hook, skip the
-  /// hook run and leave the driver intact.
-  ///
-  /// A panicking hook becomes an error, and the driver is cleared after the hook attempt.
-  pub async fn close(&self) -> anyhow::Result<()> {
-    if self.closed.swap(true, Ordering::SeqCst) {
+  /// Whether build error handling already ran the `closeBundle` hooks.
+  pub fn close_hooks_completed(&self) -> bool {
+    self.close_hooks_completed.load(Ordering::SeqCst)
+  }
+
+  /// Run the `closeBundle` hooks unless build error handling already ran them.
+  pub async fn run_close_bundle_hooks(&self) -> anyhow::Result<()> {
+    if self.close_hooks_completed() {
       return Ok(());
     }
-    let result = match AssertUnwindSafe(self.plugin_driver.close_bundle(None)).catch_unwind().await
-    {
+    match AssertUnwindSafe(self.plugin_driver.close_bundle(None)).catch_unwind().await {
       Ok(result) => result,
       Err(payload) => {
         let message = panic_payload_message(&*payload);
@@ -90,7 +92,15 @@ impl BundleHandle {
         discard_panic_payload(payload);
         Err(anyhow::anyhow!("closeBundle hook panicked: {message}"))
       }
-    };
+    }
+  }
+
+  /// Run the `closeBundle` hooks, then clear the driver, also when a hook fails.
+  pub async fn close(&self) -> anyhow::Result<()> {
+    if self.closed.swap(true, Ordering::SeqCst) {
+      return Ok(());
+    }
+    let result = self.run_close_bundle_hooks().await;
     self.plugin_driver.clear();
     crate::utils::build_activity::notify_memory_released();
     result

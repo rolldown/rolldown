@@ -115,13 +115,9 @@ impl ChunkMinifier {
         .set(cache)
         .expect("property mangling is limited to one JavaScript chunk");
     }
-    let collapsed_map = match (map, detached_new_map) {
-      (Some(origin_map), Some(new_map)) => {
-        Some(collapse_two_sourcemaps_owned(origin_map, &new_map))
-      }
-      (origin_map, None) => origin_map,
-      (None, Some(_)) => None,
-    };
+    let collapsed_map = map
+      .zip(detached_new_map)
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
     Ok((minified_content, collapsed_map))
   }
 

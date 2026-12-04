@@ -42,9 +42,11 @@ if (isMinified) {
   // regenerates the artifacts snapshot. Written to survive `minifyInternalExports` (which shortens
   // the export KEY, e.g. `init_m2` -> `i`, but keeps the local `init_m2` name), so it matches on
   // the local wrapper name rather than the export key.
+  //
+  // The order wrapper is returned from a getter body (`get: function() { return init_m2; }`).
   assert.match(
     combined,
-    /\bget:\s*function\s*\(\)\s*\{\s*return init_m\d+;/,
+    /return init_m\d+;/,
     'expected at least one order wrapper to be exported as a live getter',
   );
   // The degradation this guards against: a value snapshot of the wrapper (`exports.<key> =

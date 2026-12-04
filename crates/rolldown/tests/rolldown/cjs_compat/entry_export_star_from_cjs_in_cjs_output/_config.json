@@ -1,0 +1,6 @@
+{
+  "config": {
+    "format": "cjs"
+  },
+  "configVariants": [{ "strictExecutionOrder": true }, { "preserveModules": true }]
+}

@@ -1,0 +1,216 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+	exports.b = 2;
+}));
+// nested.cjs
+var require_nested = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.c = 3;
+}));
+// barrel.js
+var import_cjs = require_cjs();
+var barrel_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(barrel_exports, /* @__PURE__ */ __toESM(require_nested()));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({ own: () => own }, 2);
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_cjs()));
+__reExport(main_exports, barrel_exports);
+const own = import_cjs.a;
+exports.own = own;
+Object.keys(main_exports).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return main_exports[k];
+		}
+	});
+});
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
+	exports.a = 1;
+	exports.b = 2;
+}));
+// nested.cjs
+var require_nested = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
+	exports.c = 3;
+}));
+// barrel.js
+var barrel_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({}, 2);
+function init_barrel() {
+	return (init_barrel = require_rolldown_runtime.__esmMin((() => {
+		require_rolldown_runtime.__reExport(barrel_exports, /* @__PURE__ */ require_rolldown_runtime.__toESM(require_nested()));
+	})))();
+}
+// main.js
+var main_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({ own: () => own }, 2);
+var import_cjs, own;
+function init_main() {
+	return (init_main = require_rolldown_runtime.__esmMin((() => {
+		import_cjs = require_cjs();
+		require_rolldown_runtime.__reExport(main_exports, /* @__PURE__ */ require_rolldown_runtime.__toESM(require_cjs()));
+		init_barrel();
+		require_rolldown_runtime.__reExport(main_exports, barrel_exports);
+		own = import_cjs.a;
+	})))();
+}
+init_main();
+exports.own = own;
+Object.keys(main_exports).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return main_exports[k];
+		}
+	});
+});
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
+	}
+});
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+Object.defineProperty(exports, "__exportAll", {
+	enumerable: true,
+	get: function() {
+		return __exportAll;
+	}
+});
+Object.defineProperty(exports, "__reExport", {
+	enumerable: true,
+	get: function() {
+		return __reExport;
+	}
+});
+Object.defineProperty(exports, "__toESM", {
+	enumerable: true,
+	get: function() {
+		return __toESM;
+	}
+});
+
+```
+
+# Variant: [preserve_modules: true]
+
+## Assets
+
+### _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+exports.__commonJSMin = __commonJSMin;
+exports.__exportAll = __exportAll;
+exports.__reExport = __reExport;
+exports.__toESM = __toESM;
+
+```
+
+### barrel.js
+
+```js
+const require_runtime = require("./_virtual/_rolldown/runtime.js");
+const require_nested$1 = require("./nested.js");
+// barrel.js
+var barrel_exports = /* @__PURE__ */ require_runtime.__exportAll({}, 2);
+require_runtime.__reExport(barrel_exports, /* @__PURE__ */ require_runtime.__toESM(require_nested$1.default));
+Object.defineProperty(exports, "barrel_exports", {
+	enumerable: true,
+	get: function() {
+		return barrel_exports;
+	}
+});
+
+```
+
+### cjs.js
+
+```js
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__commonJSMin(((exports) => {
+	exports.a = 1;
+	exports.b = 2;
+}));
+Object.defineProperty(exports, "default", {
+	enumerable: true,
+	get: function() {
+		return require_cjs();
+	}
+});
+
+```
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_runtime = require("./_virtual/_rolldown/runtime.js");
+const require_cjs$1 = require("./cjs.js");
+const require_barrel = require("./barrel.js");
+// main.js
+var main_exports = /* @__PURE__ */ require_runtime.__exportAll({ own: () => own }, 2);
+var import_cjs = require_cjs$1.default;
+require_runtime.__reExport(main_exports, /* @__PURE__ */ require_runtime.__toESM(require_cjs$1.default));
+require_runtime.__reExport(main_exports, require_barrel.barrel_exports);
+const own = import_cjs.a;
+exports.own = own;
+Object.keys(main_exports).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return main_exports[k];
+		}
+	});
+});
+
+```
+
+### nested.js
+
+```js
+// nested.cjs
+var require_nested = /* @__PURE__ */ require("./_virtual/_rolldown/runtime.js").__commonJSMin(((exports) => {
+	exports.c = 3;
+}));
+Object.defineProperty(exports, "default", {
+	enumerable: true,
+	get: function() {
+		return require_nested();
+	}
+});
+
+```

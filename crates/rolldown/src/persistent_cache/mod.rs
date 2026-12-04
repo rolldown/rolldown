@@ -149,8 +149,8 @@ impl PersistentScanCache {
     Arc::new(ScanCacheSession { key1_base: hasher.digest128(), enabled, ..session })
   }
 
-  /// Writes the results saved during the last scan in the background. A failed write does not
-  /// fail the build. The next scan, or `wait_for_flush`, reports it as a warning.
+  /// Writes the results saved during the last scan in the background, or inline on wasm. A failed
+  /// write does not fail the build. The next scan, or `wait_for_flush`, reports it as a warning.
   pub fn start_flush(&self) {
     if !self.store.has_pending() {
       return;

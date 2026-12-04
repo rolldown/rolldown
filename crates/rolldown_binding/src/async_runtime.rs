@@ -1475,6 +1475,29 @@ mod tests {
   }
 
   #[test]
+  fn native_reader_count_sets_macos_lanes_only() {
+    let resolved = resolve(
+      ResolvedRuntimeTarget::Native,
+      &RuntimeEnv {
+        worker_threads: Some("16".to_string()),
+        io_readers: Some(4),
+        ..RuntimeEnv::default()
+      },
+    );
+    let (lanes, blocking) = if cfg!(target_os = "macos") { (Some(8), 7) } else { (None, 15) };
+    assert_eq!(
+      (resolved.worker_threads, resolved.async_lanes, resolved.max_blocking_tasks),
+      (16, lanes, blocking)
+    );
+    // The WASI artifacts never cap their lanes.
+    let threaded = resolve(
+      ResolvedRuntimeTarget::WasiThreads,
+      &RuntimeEnv { io_readers: Some(1), ..RuntimeEnv::default() },
+    );
+    assert_eq!(threaded.async_lanes, None);
+  }
+
+  #[test]
   fn shared_native_env_overrides_and_flavor_selection() {
     // The blocking default follows the RESOLVED worker count, then reserves
     // one lane: with workers overridden to 7 the blocking cap is 6.

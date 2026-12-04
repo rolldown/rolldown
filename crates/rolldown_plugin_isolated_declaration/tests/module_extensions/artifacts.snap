@@ -1,0 +1,37 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.d.ts
+
+```ts
+export { esm } from "./module.mts";
+export { cjs } from "./module.cts";
+
+```
+
+## main.js
+
+```js
+// module.mts
+const esm = "esm";
+// module.cts
+const cjs = "cjs";
+export { cjs, esm };
+
+```
+
+## module.d.cts
+
+```cts
+export declare const cjs: "cjs";
+
+```
+
+## module.d.mts
+
+```mts
+export declare const esm: "esm";
+
+```

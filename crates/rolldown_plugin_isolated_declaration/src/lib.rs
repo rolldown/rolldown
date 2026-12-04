@@ -73,7 +73,12 @@ impl Plugin for IsolatedDeclarationPlugin {
       let codegen_ret = Codegen::new().build(&ret.program);
 
       let mut emit_dts_path = Path::new(args.stable_id).to_path_buf();
-      emit_dts_path.set_extension("d.ts");
+      let extension = match emit_dts_path.extension().and_then(|ext| ext.to_str()) {
+        Some("mts") => "d.mts",
+        Some("cts") => "d.cts",
+        _ => "d.ts",
+      };
+      emit_dts_path.set_extension(extension);
       ctx.emit_file(
         rolldown_common::EmittedAsset {
           name: None,

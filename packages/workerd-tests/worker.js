@@ -616,6 +616,50 @@ async function caseTransformMinify() {
 }
 
 // ---------------------------------------------------------------------------
+// CASE 9: modules fetched over the network inside hooks, as an esbuild-wasm
+// Worker loads them from a CDN, KV or R2. The driver's `outboundService` serves
+// https://cdn.test/ with a delay, so every `load` waits on real host I/O.
+function cdnPlugin(stats) {
+  return {
+    name: 'cdn',
+    resolveId(source, importer) {
+      if (/^https?:\/\//.test(source)) return source;
+      if (importer && (source.startsWith('./') || source.startsWith('../'))) {
+        return new URL(source, importer).href;
+      }
+      return null;
+    },
+    async load(id) {
+      if (!id.startsWith('https://')) return null;
+      stats.fetches += 1;
+      const response = await fetch(id);
+      if (!response.ok) throw new Error(`fetch ${id}: ${response.status}`);
+      const code = await response.text();
+      const moduleType = id.endsWith('.ts') ? 'ts' : id.endsWith('.json') ? 'json' : 'js';
+      return { code, moduleType };
+    },
+  };
+}
+
+async function caseCdnFetch() {
+  const before = getWorkerdRuntimeStats().liveInstances;
+  const stats = { fetches: 0 };
+  const result = await build({
+    wasmModule,
+    input: 'https://cdn.test/app/main.js',
+    plugins: [cdnPlugin(stats)],
+    output: { format: 'esm', minify: true },
+  });
+  const chunk = result.output.find((item) => item.type === 'chunk');
+  return {
+    fetches: stats.fetches,
+    code: chunk.code,
+    moduleCount: Object.keys(chunk.modules).length,
+    liveDelta: getWorkerdRuntimeStats().liveInstances - before,
+  };
+}
+
+// ---------------------------------------------------------------------------
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -645,6 +689,7 @@ export default {
           ['fireAndForgetLoad', caseFireAndForgetLoad],
           ['failedBuildReuse', caseFailedBuildReuse],
           ['transformMinify', caseTransformMinify],
+          ['cdnFetch', caseCdnFetch],
         ];
         for (const [name, fn] of steps) {
           try {

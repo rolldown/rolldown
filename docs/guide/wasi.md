@@ -115,6 +115,22 @@ const minified = await minify('input.js', code, { instance });
 
 Syntax errors come back in `errors`; they are not thrown.
 
+Hooks can await host I/O, so a plugin can load modules with `fetch` from a CDN,
+KV or R2 the way an esbuild-wasm Worker does. Rolldown loads sibling imports
+concurrently.
+
+Coming from esbuild-wasm:
+
+| esbuild-wasm                                                  | `@rolldown/browser/workerd`                                    |
+| ------------------------------------------------------------- | -------------------------------------------------------------- |
+| `initialize({ wasmModule })`                                  | `const instance = await createInstance(wasmModule)`            |
+| `build({ entryPoints, bundle: true, write: false, plugins })` | `build({ instance, input, plugins, output })`                  |
+| plugin `onResolve` / `onLoad`                                 | plugin `resolveId` / `load`                                    |
+| `onLoad` returns `{ contents, loader: 'ts' }`                 | `load` returns `{ code, moduleType: 'ts' }`                    |
+| `result.outputFiles[0].text`                                  | `result.output[0].code`                                        |
+| `transform(code, { loader: 'tsx' })`                          | `transform('input.tsx', code, { instance })`, or `lang: 'tsx'` |
+| `transform(code, { minify: true })`                           | `minify('input.js', code, { instance })`                       |
+
 Configure Wrangler to import the Wasm file as a precompiled module. The loader
 rejects byte buffers, URLs and `Response` objects, because workerd does not
 allow compiling Wasm at runtime.

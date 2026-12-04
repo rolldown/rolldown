@@ -52,8 +52,34 @@ const workerSourceText = await readFile(workerSource, 'utf8');
  * relative to `modulesRoot`, so the worker's sibling specifiers resolve to the
  * real dist artifacts; `contents` lets the worker source live outside `dist/`.
  */
+// A fake CDN for case 9: ES modules (JS, TS, JSON) that import each other by
+// relative and absolute URL. Each response waits a little, so the worker's
+// `load` hooks overlap only if the build really issues them concurrently.
+const cdnFiles = {
+  'https://cdn.test/app/main.js':
+    "import { sum } from './lib/math.ts';\nimport data from './data.json';\nimport { label } from 'https://cdn.test/pkg/label@1/index.js';\nexport const answer = sum(data.values);\nexport const text = label(answer);\n",
+  'https://cdn.test/app/lib/math.ts':
+    "import { add } from '../../pkg/add@2/index.js';\nexport function sum(values: number[]): number { return values.reduce((total: number, value: number) => add(total, value), 0); }\n",
+  'https://cdn.test/app/data.json': '{ "values": [4, 8, 15, 16, 23, 4] }',
+  'https://cdn.test/pkg/add@2/index.js': 'export const add = (a, b) => a + b;\n',
+  'https://cdn.test/pkg/label@1/index.js':
+    "import { add } from '../add@2/index.js';\nexport const label = (n) => `answer=${add(n, 0)}`;\n",
+};
+const cdnStats = { requests: 0, inFlight: 0, maxInFlight: 0 };
+async function cdnOutbound(request) {
+  const url = new URL(request.url).href;
+  cdnStats.requests += 1;
+  cdnStats.inFlight += 1;
+  cdnStats.maxInFlight = Math.max(cdnStats.maxInFlight, cdnStats.inFlight);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  cdnStats.inFlight -= 1;
+  const body = cdnFiles[url];
+  return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
+}
+
 async function dispatch(route) {
   const miniflare = new Miniflare({
+    outboundService: cdnOutbound,
     compatibilityDate: '2026-06-01',
     modulesRoot: distDir,
     modules: [
@@ -98,6 +124,7 @@ const {
   fireAndForgetLoad,
   failedBuildReuse,
   transformMinify,
+  cdnFetch,
 } = behavior.cases;
 
 // --- CASE 1: multi-module build through the high-level API -----------------
@@ -145,7 +172,7 @@ assert.equal(
 assert.equal(generated.stamp, '-transformed-by-workerd-suite');
 assert.equal(generated.moduleTag, '390-transformed-by-workerd-suite');
 console.log(
-  `  [1/8] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
+  `  [1/9] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
     `total=${generated.total}) ${elapsed()}`,
 );
 
@@ -190,7 +217,7 @@ assert.equal(
   'a FAILED build({wasmModule}) must still dispose the private instance it created',
 );
 console.log(
-  `  [2/8] error surface            ok  (${caught.errorCount} error(s), code frame ` +
+  `  [2/9] error surface            ok  (${caught.errorCount} error(s), code frame ` +
     `inlined in message, ${caught.frameCount} separate .frame, ` +
     `failed build({wasmModule}) self-disposed) ${elapsed()}`,
 );
@@ -216,7 +243,7 @@ assert.match(lifecycle.buildAfterDispose.error.message, /has been disposed/);
 assert.equal(lifecycle.instanceADisposed, true);
 assert.equal(lifecycle.instanceBDisposed, true);
 assert.equal(lifecycle.liveDelta, 0, 'the lifecycle case must leak no instance');
-console.log(`  [3/8] lifecycle contracts      ok  ${elapsed()}`);
+console.log(`  [3/9] lifecycle contracts      ok  ${elapsed()}`);
 
 // --- CASE 4: concurrency and admission -------------------------------------
 // Both promises fulfilling is not success: each build runs a distinct entry with
@@ -271,7 +298,7 @@ assert.equal(
 );
 assert.equal(concurrency.liveDelta, 0, 'the concurrency case must leak no instance');
 console.log(
-  `  [4/8] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
+  `  [4/9] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
     `${elapsed()}`,
 );
 
@@ -289,7 +316,7 @@ assert.deepEqual(
 );
 assert.ok(capabilities.memoryBytes > 0);
 console.log(
-  `  [5/8] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
+  `  [5/9] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
     `memory=${(capabilities.memoryBytes / (1024 * 1024)).toFixed(1)}MiB) ${elapsed()}`,
 );
 
@@ -306,7 +333,7 @@ assert.equal(
   0,
   'build({wasmModule}) must dispose its private instance',
 );
-console.log(`  [6/8] fire-and-forget load     ok  ${elapsed()}`);
+console.log(`  [6/9] fire-and-forget load     ok  ${elapsed()}`);
 
 // --- CASE 7: failed-build reuse --------------------------------------------
 assert.equal(failedBuildReuse.unexpectedSuccess, undefined, 'the failing builds must fail');
@@ -317,7 +344,7 @@ assert.equal(
   'the instance must still build successfully after repeated failed builds',
 );
 assert.equal(behavior.finalLiveInstances, behavior.baselineLiveInstances, 'an instance leaked');
-console.log(`  [7/8] failed-build reuse       ok  ${elapsed()}`);
+console.log(`  [7/9] failed-build reuse       ok  ${elapsed()}`);
 
 // --- CASE 8: single-file transform and minify ---------------------------------
 assert.equal(transformMinify.tsErrors, 0, 'the TypeScript transform must succeed');
@@ -347,7 +374,25 @@ assert.equal(
   0,
   'transform({wasmModule}) must dispose its private instance',
 );
-console.log(`  [8/8] transform + minify       ok  ${elapsed()}`);
+console.log(`  [8/9] transform + minify       ok  ${elapsed()}`);
+
+// --- CASE 9: modules fetched over the network inside hooks ------------------
+assert.equal(cdnFetch.fetches, 5, 'each CDN module must be fetched exactly once');
+assert.equal(cdnStats.requests, 5, 'the fake CDN must have served exactly the five modules');
+assert.ok(
+  cdnStats.maxInFlight >= 2,
+  `sibling imports must be fetched concurrently, saw at most ${cdnStats.maxInFlight} at once`,
+);
+assert.equal(cdnFetch.moduleCount, 5);
+assert.equal(cdnFetch.liveDelta, 0, 'build({wasmModule}) must dispose its private instance');
+const cdnModule = await import(
+  `data:text/javascript;base64,${Buffer.from(cdnFetch.code).toString('base64')}`
+);
+assert.equal(cdnModule.answer, 70, `CDN bundle computed answer=${cdnModule.answer}`);
+assert.equal(cdnModule.text, 'answer=70');
+console.log(
+  `  [9/9] modules fetched by hooks ok  (${cdnFetch.fetches} fetches, up to ${cdnStats.maxInFlight} at once, ${cdnFetch.code.length} bytes minified) ${elapsed()}`,
+);
 
 console.log(
   `\nOK: @rolldown/browser/workerd builds, fails, disposes and admits as expected ` +

@@ -314,16 +314,21 @@ loader; the browser build's drift allowlist in `ci.yml` is `binding.d.cts`.
 
 ### Threadless memory
 
-The threadless loaders start at `napi.wasm.threadlessInitialMemory`: 64 pages,
-4 MiB, of which 2 MiB is the stack set by `napi.wasm.stackSizeBytes` and 1.4 MiB
-static data. `initialMemory` (1 GiB) is for the threaded flavor.
+The threadless loaders start at `napi.wasm.threadlessInitialMemory`: 128 pages,
+8 MiB. 4 MiB is the stack set by `napi.wasm.stackSizeBytes`, 1.4 MiB static
+data, and the rest leaves room for the data to grow. `initialMemory` (1 GiB) is
+for the threaded flavor.
 
-Why a 2 MiB stack (napi-build's default is 64 MB): the threadless build runs
-everything on the main shadow stack, and its high-water mark is 27 KiB for a
-small bundle and 339 KiB at expression nesting depth 2000. At depth 3000 V8's
-own stack overflows first (`RangeError: Maximum call stack size exceeded`), so
-nesting can never use the shadow stack much past that. 64 MB took half of the
-128 MB Workers budget.
+Why 4 MiB (napi-build's default is 64 MB, half of the 128 MB Workers budget):
+the threadless build, and the JS thread of the threaded one (sync APIs, and the
+whole build under `ROLLDOWN_RUNTIME=single`), run on this shadow stack. Real
+bundles stay under 340 KiB. Deep nesting uses more: nested template literals
+reach 1.8 MiB right before V8's own stack overflows with Node's and workerd's
+default stack sizes (`RangeError: Maximum call stack size exceeded`), nested
+JSX 1.2 MiB at depth 1000. 4 MiB keeps twice that. A larger V8 stack
+(`node --stack-size`) can reach the end of the shadow stack first; the stack
+sits at the start of memory, so that traps (`memory access out of bounds`)
+instead of overwriting data.
 The cli checks the page range and that it stays below `maximumMemory`; a value
 below the wasm's `env.memory` minimum fails at the first instantiate. `workerd-loader.test.ts` fails above 128 MiB.
 Production committed memory needs Workers telemetry.

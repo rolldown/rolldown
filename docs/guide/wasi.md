@@ -32,6 +32,7 @@ The binding reads these once, when it loads. Later changes have no effect.
   unset, `0` or not a positive integer.
 - `ROLLDOWN_MAX_BLOCKING_THREADS` (native only): how many threads read source
   files. The default is 4 on macOS and the CPU count, from 4 to 32, elsewhere.
+  On macOS it also sets the async lanes: twice this number.
 
 | Setting                    | Value                                                                                |
 | -------------------------- | ------------------------------------------------------------------------------------ |
@@ -132,8 +133,8 @@ allow compiling Wasm at runtime.
 
 ### Memory
 
-An instance starts with 4 MiB of Wasm memory (a 2 MiB stack plus static data)
-and grows as a build needs it;
+An instance starts with 8 MiB of Wasm memory (a 4 MiB stack, static data and
+some room) and grows as a build needs it;
 `createInstance(module, { initialMemoryPages, maximumMemoryPages })` sizes it
 in 64 KiB pages. `instance.memoryBytes` and
 `getWorkerdRuntimeStats()` report address space, not the memory the platform

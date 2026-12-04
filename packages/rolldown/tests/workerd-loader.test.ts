@@ -492,15 +492,15 @@ describe.sequential('managed workerd loader', () => {
   });
 
   wasiTest(
-    'starts at the 4 MiB initial floor and stays in the Workers budget through repeated builds',
+    'starts at the 8 MiB initial floor and stays in the Workers budget through repeated builds',
     { timeout: 60_000 },
     async () => {
       const module = await WebAssembly.compile(await readFile(wasmPath));
       const moduleCount = 256;
       for (let round = 0; round < 3; round += 1) {
         const instance = await createInstance(module);
-        // `napi.wasm.threadlessInitialMemory`: the 2 MiB stack plus static data.
-        expect(instance.memoryBytes).toBe(64 * 64 * 1024);
+        // `napi.wasm.threadlessInitialMemory`: the 4 MiB stack, static data and room for both.
+        expect(instance.memoryBytes).toBe(128 * 64 * 1024);
         const bundler = new (instanceExports(instance).BindingBundler)();
         try {
           const result = await bundler.generate({

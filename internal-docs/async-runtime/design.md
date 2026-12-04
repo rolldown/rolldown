@@ -75,7 +75,8 @@ The machinery: [implementation.md](./implementation.md).
 6. **Configuration is frozen at load.** Flavor and worker count come from
    `ROLLDOWN_RUNTIME` and `ROLLDOWN_WORKER_THREADS` (on native,
    `TOKIO_WORKER_THREADS` is the fallback worker count); the async lanes and
-   the blocking cap follow from them. They are read once when the binding
+   the blocking cap follow from them and, on macOS, from the reader count
+   (`ROLLDOWN_MAX_BLOCKING_THREADS`). They are read once when the binding
    loads, so the threaded WASI loader can size its Worker pool from the same
    snapshot. There is no JS configuration API.
 

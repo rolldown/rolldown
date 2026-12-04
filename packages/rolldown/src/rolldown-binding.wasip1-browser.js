@@ -83,7 +83,7 @@ if (!__wasmResponse.ok) {
 const __wasmFile = await __wasmResponse.arrayBuffer()
 
 const __wasmMemory = new WebAssembly.Memory({
-  initial: 64,
+  initial: 128,
   maximum: 65536,
 })
 let __emnapiContext

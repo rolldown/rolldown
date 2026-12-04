@@ -70,24 +70,31 @@ fn import_options(options: Option<&Expression<'_>>, validate: bool) -> ImportOpt
     return result;
   };
   let find_property = |name: &str| {
-    object
-      .properties
-      .iter()
-      .rev()
-      .filter_map(ObjectPropertyKind::as_property)
-      .find(|property| property.key.is_specific_static_name(name))
+    object.properties.iter().rev().find_map(|property| {
+      let key = property.key()?;
+      key.is_specific_static_name(name).then_some((key, property))
+    })
   };
   let with = find_property("with");
   let assertion = if with.is_none() { find_property("assert") } else { None };
-  result.assert_span = assertion.map(|property| property.key.span());
-  let Some(attributes) = with.or(assertion) else {
+  result.assert_span = assertion.map(|(key, _)| key.span());
+  let Some((_, attributes)) = with.or(assertion) else {
     return result;
   };
-  let Expression::ObjectExpression(object) = attributes.value.get_inner_expression() else {
+  let (object, span) = match attributes {
+    ObjectPropertyKind::ObjectProperty(property) => {
+      let object = match property.value.get_inner_expression() {
+        Expression::ObjectExpression(object) => Some(object),
+        _ => None,
+      };
+      (object, property.value.span())
+    }
+    ObjectPropertyKind::MethodProperty(method) => (None, method.value.span()),
+    ObjectPropertyKind::SpreadProperty(_) => unreachable!(),
+  };
+  let Some(object) = object else {
     if validate {
-      result
-        .invalid_attributes
-        .push((attributes.value.span(), InvalidImportAttributeKind::DynamicImportOptions));
+      result.invalid_attributes.push((span, InvalidImportAttributeKind::DynamicImportOptions));
     }
     return result;
   };

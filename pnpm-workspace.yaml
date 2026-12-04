@@ -40,8 +40,8 @@ catalog:
   '@napi-rs/wasm-runtime': 1.2.7
   '@oxc-node/cli': ^0.1.0
   '@oxc-node/core': ^0.1.0
-  '@oxc-project/runtime': '=0.160.0'
-  '@oxc-project/types': '=0.160.0'
+  '@oxc-project/runtime': '=0.161.0'
+  '@oxc-project/types': '=0.161.0'
   '@pnpm/find-workspace-packages': ^6.0.9
   '@rolldown/pluginutils': ^1.0.0
   '@rollup/plugin-commonjs': ^29.0.0
@@ -59,7 +59,6 @@ catalog:
   chalk: ^5.3.0
   change-case: ^5.4.4
   connect: ^3.7.0
-  consola: ^3.4.2
   dedent: ^1.5.3
   diff: ^9.0.0
   # `overrides.emnapi` above pins the same version; keep both in sync.
@@ -74,8 +73,8 @@ catalog:
   glob: ^14.0.0
   lodash-es: ^4.17.21
   micromatch: ^4.0.8
-  oxc-parser: '=0.160.0'
-  oxc-transform: '=0.160.0'
+  oxc-parser: '=0.161.0'
+  oxc-transform: '=0.161.0'
   pathe: ^2.0.3
   react: ^19.0.0
   react-dom: ^19.0.0
@@ -88,7 +87,7 @@ catalog:
   signal-exit: 4.1.0
   source-map: 0.8.0
   tinybench: ^6.0.0
-  tinyexec: ^1.0.1
+  tinyexec: ^1.4.0
   tsx: ^4.22.0
   typescript: ^6.0.0
   unified: ^11.0.5
@@ -129,7 +128,6 @@ trustPolicyExcludePrune: true
 trustPolicyExclude:
   - chokidar@4.0.3
   - rxjs@7.8.2
-  - tsrs@7.1.0-beta.tsrs4
 
 verifyDepsBeforeRun: install
 minimumReleaseAgeExcludePrune: true

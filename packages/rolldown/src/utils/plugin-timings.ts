@@ -46,6 +46,8 @@
  * dispatch queue is what this buys; it does not distinguish running from awaiting.
  */
 
+import { isPromiseLike } from './misc';
+
 /**
  * How much of a hook's span may be double counted before its total stops being reportable,
  * as a fraction of that span.
@@ -200,22 +202,40 @@ function settle(recorder: PluginTimingsRecorder, cost: HookCost, started: number
 /**
  * Wrap one callback so its execution time is recorded.
  *
- * Returns the callback untouched when there is no recorder, so a build that is not
- * measuring pays nothing beyond one branch at setup.
+ * Returns the callback untouched when there is no recorder and no `onError`, so a build that is
+ * not measuring pays nothing beyond one branch at setup.
+ *
+ * `onError` handles what the callback throws or rejects with, after the call is settled. Doing
+ * it here rather than in a second wrapper gives an asynchronous callback one promise instead of
+ * two. A synchronous result stays synchronous.
  */
 export function measureHookCost<T extends (...args: never[]) => unknown>(
   recorder: PluginTimingsRecorder | undefined,
   owner: TimingOwner,
   hookName: string,
   handler: T,
+  onError: (error: unknown, args: Parameters<T>) => never = rethrow,
 ): T {
   if (recorder === undefined) {
-    return handler;
+    if (onError === rethrow) {
+      return handler;
+    }
+    return function (this: unknown, ...args: Parameters<T>) {
+      try {
+        const result = handler.apply(this, args);
+        if (isPromiseLike(result)) {
+          return Promise.resolve(result).catch((error: unknown) => onError(error, args));
+        }
+        return result;
+      } catch (error) {
+        return onError(error, args);
+      }
+    } as T;
   }
 
   const cost = costFor(recorder, owner, hookName);
 
-  return function (this: unknown, ...args: never[]) {
+  return function (this: unknown, ...args: Parameters<T>) {
     const started = performance.now();
     markInFlightChange(cost, started);
     cost.calls += 1;
@@ -241,18 +261,22 @@ export function measureHookCost<T extends (...args: never[]) => unknown>(
           },
           (error: unknown) => {
             settle(recorder, cost, started);
-            throw error;
+            return onError(error, args);
           },
         );
       }
     } catch (error) {
       settle(recorder, cost, started);
-      throw error;
+      return onError(error, args);
     }
 
     settle(recorder, cost, started);
     return result;
   } as T;
+}
+
+function rethrow(error: unknown): never {
+  throw error;
 }
 
 /**

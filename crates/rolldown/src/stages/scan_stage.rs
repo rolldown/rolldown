@@ -23,6 +23,7 @@ use crate::{
     ModuleLoader,
     module_loader::{ModuleLoaderOutput, VisitState},
   },
+  persistent_cache::SharedPersistentScanCache,
   type_alias::{IndexEcmaAst, IndexStmtInfos},
   types::scan_stage_cache::ScanStageCache,
 };
@@ -35,6 +36,7 @@ pub struct ScanStage<Fs: FileSystem + Clone + 'static> {
   plugin_driver: SharedPluginDriver,
   fs: Fs,
   resolver: SharedResolver<Fs>,
+  persistent_cache: Option<SharedPersistentScanCache>,
 }
 
 #[derive(Debug)]
@@ -52,6 +54,9 @@ pub struct NormalizedScanStageOutput {
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   // TODO: merge the preserve_entry_signatures_map in incremental build
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
+  /// Modules with static deferred requests lowered by an async-order fallback. Chunking
+  /// checks whether their independent async dependencies can start in the eager layout.
+  pub async_fallback_importers: Vec<ModuleIdx>,
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
   pub flat_options: FlatOptions,
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
@@ -80,6 +85,7 @@ impl NormalizedScanStageOutput {
       warnings: vec![],
       dynamic_import_exports_usage_map: self.dynamic_import_exports_usage_map.clone(),
       overrode_preserve_entry_signature_map: self.overrode_preserve_entry_signature_map.clone(),
+      async_fallback_importers: self.async_fallback_importers.clone(),
       entry_point_to_reference_ids: self.entry_point_to_reference_ids.clone(),
       flat_options: self.flat_options,
       user_defined_entry_modules: self.user_defined_entry_modules.clone(),
@@ -118,6 +124,7 @@ impl TryFrom<ScanStageOutput> for NormalizedScanStageOutput {
       warnings: value.warnings,
       dynamic_import_exports_usage_map: value.dynamic_import_exports_usage_map,
       overrode_preserve_entry_signature_map: value.overrode_preserve_entry_signature_map,
+      async_fallback_importers: Vec::new(),
       entry_point_to_reference_ids: value.entry_point_to_reference_ids,
       flat_options: value.flat_options,
       user_defined_entry_modules: value.user_defined_entry_modules,
@@ -151,8 +158,9 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     plugin_driver: SharedPluginDriver,
     fs: Fs,
     resolver: SharedResolver<Fs>,
+    persistent_cache: Option<SharedPersistentScanCache>,
   ) -> Self {
-    Self { options, plugin_driver, fs, resolver }
+    Self { options, plugin_driver, fs, resolver, persistent_cache }
   }
 
   #[tracing::instrument(target = "devtool", level = "debug", skip_all)]
@@ -160,6 +168,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     &self,
     mode: ScanMode<ArcStr>,
     cache: &mut ScanStageCache,
+    scan_warnings_mode: crate::ScanWarningsMode,
   ) -> BuildResult<ScanStageOutput> {
     let fetch_mode = match mode {
       ScanMode::Full => ScanMode::Full,
@@ -180,6 +189,13 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     };
     let (tx_clone, handler) = self.create_sourcemap_channel();
 
+    let cache_session = match &self.persistent_cache {
+      Some(persistent_cache) => {
+        Some(persistent_cache.start_scan(&self.fs, fetch_mode.is_full(), &self.options).await)
+      }
+      None => None,
+    };
+
     let mut module_loader = ModuleLoader::new(
       self.fs.clone(),
       Arc::clone(&self.options),
@@ -188,7 +204,9 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
       cache,
       fetch_mode.is_full(),
       tx_clone,
+      cache_session.clone(),
     )?;
+    module_loader.set_scan_warnings_mode(scan_warnings_mode);
 
     // For `pluginContext.emitFile` with `type: chunk`, support it at buildStart hook.
     self
@@ -203,7 +221,12 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
       .plugin_driver
       .set_context_load_modules_tx(Some(module_loader.shared_context.tx.clone()))?;
 
-    let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
+    let fetch_result = module_loader.fetch_modules(fetch_mode).await;
+    // The results saved by modules that finished are valid also when the scan failed.
+    if let Some(cache_session) = &cache_session {
+      cache_session.finish(&self.fs).await;
+    }
+    let module_loader_output = fetch_result?;
 
     if let Some(handler) = handler {
       // The maps already sit in each module's sourcemap chain, in plugin

@@ -23,7 +23,7 @@ Data shared across all connected browser tabs:
 | Build Output      | Bundled JS files on disk/memory                                         |
 | Watched Files     | Files monitored for changes                                             |
 
-**Key behavior**: Once a lazy module is fetched by any client, the graph keeps the proxy in fetched form and holds the route's modules. Pages still load every lazy route through a `/lazy` request (the full build emits `requestLazy` for every proxy), but a later compile of a fetched route skips the scan (see [design.md](./design.md#6-repeat-visits)). No compile queues a build: the build output keeps the stub until the next build of any kind takes the route from the graph.
+**Key behavior**: Once a lazy module is fetched by any client, the graph keeps the proxy in fetched form and holds the route's modules. Pages still load every lazy route through a `/lazy` request (the full build emits `requestLazy` for every proxy), but a later compile of a fetched route skips the scan (see [design.md](./design.md#6-repeat-visits)). No compile queues a build. The full build does not chunk a fetched route either: the link stage drops a dynamic entry whose only `import()` importers are lazy proxies (`drop_fetched_lazy_routes`), and the modules only the route reaches stay out of every chunk. A route that the entry graph also imports statically, or that something else imports with `import()`, is still bundled. The proxy's `import()` statement stays included, so the CommonJS bailout skips an `import()` whose importer is a lazy proxy (`scan_import_records_for_cjs_bailout`). Otherwise a CommonJS route with side effects would be included with no entry left, and code splitting would fail.
 
 ### Client Scope
 
@@ -61,12 +61,12 @@ Per-client outcomes when a fetched lazy module is later edited (see "Editing a f
 
 ### Build Output Refresh
 
-A lazy compile does not refresh the build output. No page loads a lazy route from it: every lazy `import()` calls `requestLazy`. The graph holds the route after the compile's `merge`, so the next build of any kind puts the fetched proxy and the route in the output.
+A lazy compile does not refresh the build output. No page loads a lazy route from it: every lazy `import()` calls `requestLazy`. The graph holds the route after the compile's `merge`. The next build of any kind puts the fetched proxy in the output and links the route, but leaves the route out of every chunk (`drop_fetched_lazy_routes`).
 
 After a compile that returns, and after a compile that fails past its `merge`:
 
 1. `DevEngine` notifies the coordinator via `ModuleChanged` (carrying the **raw proxy id**, `?rolldown-lazy=1` included, the watch list the compile wrote to, and `rebuild`, which is `Bundler::has_lost_hmr_update()`)
-2. Coordinator first registers that watch list — it holds the files the compile loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all
+2. Coordinator first registers that watch list — it holds the files the compile loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all. Then it replies. The compile waits for the reply before it returns the code: the page runs the route as soon as it gets the code, and an edit made before the watch starts is never seen
 3. Only when `rebuild` is true: the coordinator queues a `Rebuild` task with the proxy id as the changed file and marks output as stale. The task sees the lost update and becomes a full build that sends `FullReload` to every client, with the proxy id in `changedFiles` (see [dev-engine §9b](../dev-engine/implementation.md))
 
 The raw proxy id is only a label in that task: plugins observe it once through the `watch_change` hook, and it is the `changedFiles` entry of the `FullReload`. If a full build cleared the lost update before the task runs, the task stays a partial `Rebuild` of the proxy. The id then resolves back to itself (the resolver preserves the query) and string-matches the proxy module's key in the incremental cache. `Rebuild` tasks never generate HMR updates and merge only with other `Rebuild`s, so the `?rolldown-lazy=1` pseudo-path never reaches HMR-update computation.
@@ -215,19 +215,21 @@ After a compile that returns, or that failed after its `merge`, the dev engine d
 if result.is_ok() || merged {
   // 1. deliver assets emitted during the compile (before the code returns)
   if let Some(on_additional_assets) = ... { ... }
-  // 2. watch the compile's files; queue a build only for a lost HMR update
+  // 2. watch the compile's files and wait until they are watched;
+  //    queue a build only for a lost HMR update
   let rebuild = bundler.has_lost_hmr_update();
-  self.notify_module_changed(proxy_module_id, Arc::clone(bundler.watch_files()), rebuild);
+  self.notify_module_changed(proxy_module_id, Arc::clone(bundler.watch_files()), rebuild).await;
 }
 ```
 
 The coordinator handles `ModuleChanged`:
 
 1. Register the watch list the message carries (see "Data Lifecycle → Build Output Refresh" for why)
-2. Stop here when `rebuild` is false
-3. Queue a `TaskInput::Rebuild` with the raw proxy id as the changed file
-4. Set `has_stale_bundle_output = true`
-5. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
+2. Reply, so the compile can return its code
+3. Stop here when `rebuild` is false
+4. Queue a `TaskInput::Rebuild` with the raw proxy id as the changed file
+5. Set `has_stale_bundle_output = true`
+6. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
 
 A compile that fails before its `merge` sends nothing: the graph did not change (the proxy stays marked fetched). A failed lazy scan queues its proxy in `pending_rescans` (if the graph still imports it), next to the files that were already queued.
 
@@ -316,8 +318,20 @@ After `/lazy`, the real module and its sync deps are ordinary watched graph modu
 └─────────────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ 6. RETURN COMPILED JS TO BROWSER                                        │
+│ 6. NOTIFY COORDINATOR                                                   │
 ├─────────────────────────────────────────────────────────────────────────┤
+│  - DevEngine sends ModuleChanged { proxyModuleId,                       │
+│    rebuild = has_lost_hmr_update() }                                    │
+│  - Coordinator watches the compile's files, then replies; it queues a   │
+│    Rebuild only for a lost HMR update                                   │
+│  - The build output keeps the stub until the next build; a reload       │
+│    still loads the route via /lazy                                      │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 7. RETURN COMPILED JS TO BROWSER                                        │
+├─────────────────────────────────────────────────────────────────────────┤
+│  - Sent only after the coordinator's reply (step 6)                     │
 │  - Assets emitted during the compile already delivered via              │
 │    onAdditionalAssets (#9815)                                           │
 │  - Response is a single JS string (code only — no sourcemap channel)    │
@@ -327,17 +341,6 @@ After `/lazy`, the real module and its sync deps are ordinary watched graph modu
 │    (or rejects catchably, #9981)                                        │
 │  - Vite appends payloadDelivered(filename); the client's ack updates    │
 │    the ship map (DevEngine::notify_payload_delivered)                   │
-└─────────────────────────────────────────────────────────────────────────┘
-                                    ↓
-┌─────────────────────────────────────────────────────────────────────────┐
-│ 7. NOTIFY COORDINATOR                                                   │
-├─────────────────────────────────────────────────────────────────────────┤
-│  - DevEngine sends ModuleChanged { proxyModuleId,                       │
-│    rebuild = has_lost_hmr_update() }                                    │
-│  - Coordinator watches the compile's files; it queues a Rebuild only    │
-│    for a lost HMR update                                                │
-│  - The build output keeps the stub until the next build; a reload       │
-│    still loads the route via /lazy                                      │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -389,12 +392,12 @@ Emitters read the stable id from each module's `stable_id` field. The proxy temp
 
 **Problem**: A whole-output rebuild after each lazy compile made N compiles cost N + 1 builds. Each build also split the shared chunks again, so most chunk hashes changed, and the dev server kept a copy of each build (#11489).
 
-**Solution**: No page loads a lazy route from the build output, so a compile queues no build. The graph holds the route, and the next build of any kind puts it in the output. `ModuleChanged` still carries the watch list, and asks for a build only while an HMR update is lost:
+**Solution**: No page loads a lazy route from the build output, so a compile queues no build. The graph holds the route, and the next build of any kind links it but leaves it out of the chunks (`drop_fetched_lazy_routes`). `ModuleChanged` still carries the watch list, and asks for a build only while an HMR update is lost:
 
 ```rust
 // In DevEngine::compile_lazy_entry
 let rebuild = bundler.has_lost_hmr_update();
-self.notify_module_changed(proxy_module_id, watch_files, rebuild);
+self.notify_module_changed(proxy_module_id, watch_files, rebuild).await;
 ```
 
 See "Build Output Refresh".
@@ -450,7 +453,7 @@ The flow is:
 4. Partial scan from proxy → plugin returns fetched template
 5. Fetched template imports actual module → triggers compilation
 6. The lazy chunk registers the actual module's factory under `src/module.js`; `requestLazy("src/module.js", …)` then runs it and resolves the importer's promise
-7. After the next build, both proxy (fetched) and actual module are in the output
+7. After the next build, the graph holds both the proxy (fetched) and the actual module. Only the proxy is in the output: the link stage leaves the actual module out of every chunk (`drop_fetched_lazy_routes`)
 
 ### Issue 8: Proxy-ID Creation Must Be Idempotent (#9439)
 
@@ -507,7 +510,7 @@ E2E playground: `packages/test-dev-server/tests/playground/lazy-compilation/` (o
 
 Separate playground: `inline-common-chunks-lazy` runs lazy compilation with `experimentalInlineCommonChunks`. Two lazy routes share modules: they run once, also after a reload, the page loads no built route chunk, and an edit of a shared module hot-updates both routes.
 
-Several specs use `retry: 0` because the bugs only reproduce on the first interaction with a fresh server. Unit test: `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` pins the unknown-id rejection (#9969), the `requestLazy` rewrite, that both emitters carry ids only and load the chunk through `DevRuntime#loadLazyChunk`, that external import names do not clash when factories from different payloads meet in one payload, and that a lazy chunk carries no factory for its proxy. `crates/rolldown/src/hmr/hmr_ast_finalizer.rs` (`cargo test -p rolldown hmr_import_binding_name`) pins the escape in external import names, and that the names differ for each importer id and record number. `packages/rolldown/tests/dev/dev-watch.test.ts` pins that an HMR patch carries no factory for a proxy. `hmr_patch_carries_the_import_importer_of_an_unfetched_proxy` in `crates/rolldown_dev/src/dev_engine.rs` pins that a patch carries the module that calls `import()` on the edited module, also when no client fetched that proxy. `crates/rolldown_dev/src/dev_engine.rs` (`cargo test -p rolldown_dev --features testing lazy_`) pins the scan and build rules: a first visit queues no build and watches the route's files; a repeat visit does not scan and serves the same code and sourcemap; a retry after a failed scan scans again with no reload, and takes its proxy out of `pending_rescans`, so the next visit does not scan; a compile that failed past its `merge` still delivers its asset and watches its files, and the next visit is a repeat visit; a broken file of another route, or a broken unrelated file, does not fail a visit; a failed visit keeps the other queued files for the next HMR task; a visit with a lost HMR update reloads every client through one full build; a deleted route file still reports its error. The tests see a scan through the `resolveId` calls of a counting plugin: user plugins never see the proxy, but a scan resolves the call that the proxy replaced. `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` also pins that N compiles leave one build (#11489), and that a build after a compile still emits `requestLazy` for the fetched route.
+Several specs use `retry: 0` because the bugs only reproduce on the first interaction with a fresh server. Unit test: `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` pins the unknown-id rejection (#9969), the `requestLazy` rewrite, that both emitters carry ids only and load the chunk through `DevRuntime#loadLazyChunk`, that external import names do not clash when factories from different payloads meet in one payload, and that a lazy chunk carries no factory for its proxy. `crates/rolldown/src/hmr/hmr_ast_finalizer.rs` (`cargo test -p rolldown hmr_import_binding_name`) pins the escape in external import names, and that the names differ for each importer id and record number. `packages/rolldown/tests/dev/dev-watch.test.ts` pins that an HMR patch carries no factory for a proxy. `hmr_patch_carries_the_import_importer_of_an_unfetched_proxy` in `crates/rolldown_dev/src/dev_engine.rs` pins that a patch carries the module that calls `import()` on the edited module, also when no client fetched that proxy. `crates/rolldown_dev/src/dev_engine.rs` (`cargo test -p rolldown_dev --features testing lazy_`) pins the scan and build rules: a first visit queues no build and watches the route's files; a repeat visit does not scan and serves the same code and sourcemap; a retry after a failed scan scans again with no reload, and takes its proxy out of `pending_rescans`, so the next visit does not scan; a compile that failed past its `merge` still delivers its asset and watches its files, and the next visit is a repeat visit; a broken file of another route, or a broken unrelated file, does not fail a visit; a failed visit keeps the other queued files for the next HMR task; a visit with a lost HMR update reloads every client through one full build; a deleted route file still reports its error. The tests see a scan through the `resolveId` calls of a counting plugin: user plugins never see the proxy, but a scan resolves the call that the proxy replaced. `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` also pins that N compiles leave one build (#11489), and that a build after a compile still emits `requestLazy` for the fetched route and leaves the route's code out, for an ESM route and for a CommonJS route with side effects. It also pins that the route stays in the output when a user entry, a static import from the entry graph, or an `import()` that the lazy plugin does not handle needs it.
 
 ## Files Changed (Reference)
 

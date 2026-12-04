@@ -109,6 +109,7 @@ export async function createBundlerOptions(
     normalizedOutputPlugins,
   );
   pluginContextData.importAttributes = inputOptions.experimental?.importAttributes ?? false;
+  pluginContextData.persistentCache = !!inputOptions.experimental?.cache;
 
   // Convert `InputOptions` to `BindingInputOptions`
   const bindingInputOptions = bindingifyInputOptions(
@@ -124,7 +125,7 @@ export async function createBundlerOptions(
   );
 
   // Convert `OutputOptions` to `BindingOutputOptions`
-  const bindingOutputOptions = await bindingifyOutputOptions(
+  const bindingOutputOptions = bindingifyOutputOptions(
     outputOptions,
     pluginContextData,
     onLog,

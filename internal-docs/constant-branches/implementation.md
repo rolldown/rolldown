@@ -83,7 +83,7 @@ constant passes and the finalizer see one constant map. It adds the binding to t
 
 - The module is not an entry, and no `import()` or `import.meta.hot.accept()` loads it. Each of
   these makes every export usable.
-- No importer uses `require()`, `new URL()`, `import * as` or `export * from` on the module.
+- No importer uses `require()`, `import * as` or `export * from` on the module.
 - No importer imports or re-exports a writer by name. When each candidate of a module has such an
   import, the pass does not walk the module.
 - The module has no `export *` of a module with dynamic exports

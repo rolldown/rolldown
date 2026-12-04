@@ -38,15 +38,20 @@ impl LinkStage<'_> {
       });
     }
     let track_contextual_reads = !pure_constant_owners.is_empty();
-    self.stmt_infos.par_iter_mut().zip(self.metas.par_iter_mut()).enumerate().for_each(
-      |(idx, (stmt_infos, meta))| {
+    self
+      .stmt_infos
+      .par_iter_mut()
+      .zip(self.metas.par_iter_mut())
+      .zip(self.ast_table.par_iter_mut())
+      .enumerate()
+      .for_each(|(idx, ((stmt_infos, meta), ast))| {
         let module_idx = ModuleIdx::new(idx);
         let Some(module) = self.module_table[module_idx].as_normal() else { return };
         if module.meta.contains(EcmaViewMeta::Eval) {
           return;
         }
-        let Some(ast) = self.ast_table[module_idx].as_ref() else { return };
-        ast.program.with_dependent(|owner, dep| {
+        let Some(ast) = ast else { return };
+        ast.program_cell().with_dependent(|owner, dep| {
           let scope = self.symbols.local_db(module_idx).scoping();
           let constants = FxHashMap::default();
           let get_constant = |reference_id: ReferenceId| {
@@ -128,8 +133,7 @@ impl LinkStage<'_> {
             }
           }
         });
-      },
-    );
+      });
   }
 }
 

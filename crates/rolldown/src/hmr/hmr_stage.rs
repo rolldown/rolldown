@@ -14,8 +14,8 @@ use oxc::ast::builder::AstBuilder;
 use oxc_traverse::traverse_mut;
 use rolldown_common::{
   ClientHmrInput, ClientHmrUpdate, ExportsKind, HmrLazyChunkOutput, HmrPatch, HmrStampTable,
-  HmrUpdate, ImportKind, Module, ModuleIdx, ModuleTable, NormalModule, ScanMode, WatcherChangeKind,
-  is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id,
+  HmrUpdate, ImportKind, Module, ModuleId, ModuleIdx, ModuleTable, NormalModule, ScanMode,
+  WatcherChangeKind, is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id,
 };
 use rolldown_ecmascript::{EcmaAst, EcmaCompiler, PrintCommentsOptions, PrintOptions};
 use rolldown_error::BuildResult;
@@ -32,8 +32,10 @@ use sugar_path::SugarPath;
 
 use crate::{
   SharedOptions, SharedResolver,
+  bundler::HmrMergedModule,
   hmr::hmr_ast_finalizer::HmrAstFinalizer,
   module_loader::ModuleLoader,
+  persistent_cache::{ScanCacheSession, SharedPersistentScanCache},
   type_alias::IndexEcmaAst,
   types::scan_stage_cache::ScanStageCache,
   utils::{
@@ -49,7 +51,14 @@ pub struct HmrStageInput<'a, Fs: FileSystem + Clone + 'static> {
   pub plugin_driver: SharedPluginDriver,
   pub cache: &'a mut ScanStageCache,
   pub lost_hmr_update: &'a mut bool,
+  /// `compute_hmr_update_for_file_changes` adds the modules it merged.
+  pub merged_modules: &'a mut FxHashMap<ModuleId, HmrMergedModule>,
+  /// See `Bundler::mark_hmr_merged_modules_read_again`. `compute_hmr_update_for_file_changes`
+  /// ships these modules without the unchanged-output check, compares their interop with the
+  /// one recorded here and with the graph's one, and removes the ones it merged.
+  pub resend_modules: &'a mut FxHashMap<ModuleId, (ExportsKind, bool)>,
   pub next_hmr_patch_id: Arc<AtomicU32>,
+  pub persistent_cache: Option<SharedPersistentScanCache>,
 }
 
 impl<Fs: FileSystem + Clone + 'static> HmrStageInput<'_, Fs> {
@@ -64,6 +73,24 @@ impl<Fs: FileSystem + Clone + 'static> HmrStageInput<'_, Fs> {
 
 pub struct HmrStage<'a, Fs: FileSystem + Clone + 'static> {
   pub(crate) input: HmrStageInput<'a, Fs>,
+}
+
+impl<Fs: FileSystem + Clone + 'static> HmrStage<'_, Fs> {
+  async fn start_persistent_cache_scan(&self, read: bool) -> Option<Arc<ScanCacheSession>> {
+    let persistent_cache = self.persistent_cache.as_ref()?;
+    Some(persistent_cache.start_scan(&self.fs, read, &self.options).await)
+  }
+}
+
+/// The update does not wait for the write. The next scan or `Bundler::close` waits for it and
+/// reports a failure.
+async fn finish_persistent_cache_scan<Fs: FileSystem + Clone + 'static>(
+  cache_session: Option<&ScanCacheSession>,
+  fs: &Fs,
+) {
+  if let Some(cache_session) = cache_session {
+    cache_session.finish(fs).await;
+  }
 }
 
 impl<'a, Fs: FileSystem + Clone + 'static> Deref for HmrStage<'a, Fs> {
@@ -103,6 +130,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     stamp_table: &mut HmrStampTable,
     last_build_errored: bool,
     hot_update_hook_enabled: bool,
+    scan_warnings_outcome: &mut crate::HmrScanWarningsOutcome,
   ) -> BuildResult<Vec<ClientHmrUpdate>> {
     tracing::trace!(
       changed_files = %changed_file_paths
@@ -112,6 +140,25 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       clients = %clients.iter().map(|client| client.client_id).join(", "),
       "[HmrStage] starts computing HMR updates"
     );
+    // A full build that fails after its scan took the graph out of the cache and before
+    // `bundle_up`, or whose output warnings `on_log` turns into an error, empties the cache.
+    // `transform_dependencies` is not emptied: it can map the changed file to modules of the
+    // failed build's graph, and `module_table()` would panic. With no graph to patch, reload the
+    // clients. The next build is a full one, because there is no snapshot. The dev engine
+    // upgrades such a task to a full build before it gets here (`BundlingTask::run_inner`); this
+    // check is for direct callers.
+    // See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
+    if !self.cache.has_snapshot() {
+      return Ok(
+        clients
+          .iter()
+          .map(|client| ClientHmrUpdate {
+            client_id: client.client_id.to_string(),
+            update: HmrUpdate::FullReload { reason: "the last full build failed".to_owned() },
+          })
+          .collect(),
+      );
+    }
     // An earlier lost update stays lost: this one does not carry its edit.
     let lost_before = *self.lost_hmr_update;
 
@@ -260,6 +307,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // broken edit rebuilds byte-identical output — the graph can't tell "broke,
     // then fixed" from "nothing happened", but clients are stuck on the error
     // (overlay / fallback page) and a suppressed update would leave them there.
+    // The modules in `resend_modules` skip the capture too: no HMR patch carried the content
+    // that the graph holds.
     let pre_rebuild_renders = if last_build_errored {
       FxHashMap::default()
     } else {
@@ -267,7 +316,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         .iter()
         .filter(|module_idx| !hook_selected_modules.contains(*module_idx))
         .filter_map(|module_idx| {
-          self.module_table().modules[*module_idx].as_normal()?;
+          let module = self.module_table().modules[*module_idx].as_normal()?;
+          if self.resend_modules.contains_key(&module.id) {
+            return None;
+          }
           let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
           Some(ModuleRenderInput {
             idx: *module_idx,
@@ -295,10 +347,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         Some((*module_idx, deps.collect::<FxHashSet<_>>()))
       })
       .collect::<FxHashMap<_, _>>();
+    // `(graph, recorded)`. For a module in `resend_modules`, the clients that got the HMR stage's
+    // patch run importers rendered against the recorded interop, and a client that loaded the
+    // page after the rebuild runs importers rendered against the graph's one.
+    // See internal-docs/dev-engine/implementation.md §10.
     let pre_rebuild_interop = changed_modules
       .iter()
       .filter_map(|module_idx| {
-        Some((*module_idx, importee_interop(modules[*module_idx].as_normal()?)))
+        let module = modules[*module_idx].as_normal()?;
+        let graph = importee_interop(module);
+        let recorded = self.resend_modules.get(&module.id).copied().unwrap_or(graph);
+        Some((*module_idx, (graph, recorded)))
       })
       .collect::<FxHashMap<_, _>>();
 
@@ -322,6 +381,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let fetch_mode = ScanMode::Partial(modules_to_be_refetched);
 
+      // HMR is an incremental build: it does not read saved results, it only saves new ones.
+      let cache_session = self.start_persistent_cache_scan(false).await;
+      let fs = self.fs.clone();
       let mut module_loader = ModuleLoader::new(
         self.fs.clone(),
         Arc::clone(&self.options),
@@ -330,9 +392,25 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         self.cache,
         fetch_mode.is_full(),
         None,
+        cache_session.clone(),
       )?;
+      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
-      let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
+      let fetch_result = module_loader.fetch_modules(fetch_mode).await;
+      finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
+      let module_loader_output = match fetch_result {
+        Ok(output) => {
+          *scan_warnings_outcome =
+            crate::HmrScanWarningsOutcome::Emitted(module_loader.take_emitted_scan_warnings());
+          output
+        }
+        Err(err) => {
+          if let Some(msg) = module_loader.take_emit_warnings_error() {
+            *scan_warnings_outcome = crate::HmrScanWarningsOutcome::Failed(msg);
+          }
+          return Err(err);
+        }
+      };
 
       // We manually impl `Drop` for `ModuleLoader` to avoid missing assign `importers` to
       // `self.cache`, but rustc is not smart enough to infer actually we don't touch it in `drop`
@@ -354,6 +432,23 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       *self.lost_hmr_update = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);
       self.cache.merge(module_loader_output.into(), &plugin_driver)?;
+      // A new module counts too: when its file is in `changed_file_paths`, the rebuild finds it
+      // in the graph now and reads it again.
+      let modules = &self.input.cache.get_snapshot().module_table.modules;
+      for module in changed_modules
+        .iter()
+        .chain(new_added_modules.iter())
+        .filter_map(|module_idx| modules[*module_idx].as_normal())
+      {
+        self.input.resend_modules.remove(&module.id);
+        self.input.merged_modules.insert(
+          module.id.clone(),
+          HmrMergedModule {
+            source: module.ecma_view.source.clone(),
+            interop: importee_interop(module),
+          },
+        );
+      }
 
       let options = Arc::clone(&self.options);
       self
@@ -412,7 +507,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .filter(|module_idx| {
         let before = pre_rebuild_interop.get(module_idx);
         let after = modules[*module_idx].as_normal().map(importee_interop);
-        before.is_some_and(|before| after.is_some_and(|after| *before != after))
+        before.is_some_and(|(graph, recorded)| {
+          after.is_some_and(|after| *graph != after || *recorded != after)
+        })
       })
       .collect::<FxHashSet<_>>();
     // A lazy proxy is left out: it never runs in the client, because `requestLazy` runs the real
@@ -714,6 +811,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     if needs_scan {
       let fetch_mode = ScanMode::Partial(vec![resolved_id]);
 
+      // The modules of a lazy entry are not in memory yet, so they read saved results like a
+      // full scan does.
+      let cache_session = self.start_persistent_cache_scan(true).await;
+      let fs = self.fs.clone();
       let mut module_loader = ModuleLoader::new(
         self.fs.clone(),
         Arc::clone(&self.options),
@@ -722,10 +823,14 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         self.cache,
         fetch_mode.is_full(),
         None,
+        cache_session.clone(),
       )?;
       module_loader.set_retry_pending_rescans(false);
+      module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
 
-      let module_loader_output = module_loader.fetch_modules(fetch_mode).await?;
+      let fetch_result = module_loader.fetch_modules(fetch_mode).await;
+      finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
+      let module_loader_output = fetch_result?;
       drop(module_loader);
 
       *merged = true;
@@ -1007,7 +1112,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       self.options.optimization.is_pife_for_module_wrappers_enabled();
     let modules = &self.module_table().modules;
 
-    ast.program.with_mut(|fields| {
+    // SAFETY: The finalizer builds replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       // Re-running semantic re-stamps every NodeId. The NodeId-keyed side-table lookups
       // below still hit only because the clone is unmutated at this point: identical tree
       // shape re-derives exactly the scan-time ids (see internal-docs/ast-mutation/implementation.md).

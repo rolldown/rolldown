@@ -119,11 +119,14 @@ use crate::{
   utils::external_import_interop::ChunkAssignments,
 };
 
+mod async_fallback_chunks;
 mod chunk_ext;
 mod chunk_optimizer;
 mod code_splitting;
 mod compute_cross_chunk_links;
 mod compute_wrapped_esm_init_metadata;
+mod deferred_groups;
+mod deferred_import_facades;
 mod detect_ineffective_dynamic_imports;
 mod dynamic_already_loaded;
 mod dynamic_entry_namespace;
@@ -131,11 +134,13 @@ mod entry_facades;
 mod finalize_chunk_plan;
 mod finalize_modules;
 mod inline_common_chunks;
+mod lazy_host_inits;
 mod manual_code_splitting;
 pub mod minify_chunks;
 mod order_analysis;
 pub mod order_wrap_state;
 mod order_wrapping;
+mod place_defer_declarations;
 mod post_banner_footer;
 mod reduced_chunk_graph;
 mod render_chunk_to_assets;
@@ -207,7 +212,7 @@ impl<'a> GenerateStage<'a> {
     let used_symbol_refs = used_symbol_refs_builder.seal();
     self.compute_retained_export_symbols(&used_symbol_refs);
 
-    let mut ast_table = std::mem::take(&mut self.ast_table);
+    let ast_table = std::mem::take(&mut self.ast_table);
 
     // Cross-chunk linking in two halves. `experimentalInlineCommonChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries
@@ -229,8 +234,13 @@ impl<'a> GenerateStage<'a> {
     self.ensure_lazy_module_initialization_order(&mut chunk_graph);
 
     self.merge_cjs_namespace(&mut chunk_graph, &order_state);
+    self.merge_deferred_cjs_namespaces(&mut chunk_graph);
 
-    self.trace_action_chunks_infos(&chunk_graph);
+    // With `import defer`, the trace comes after the plan below, so that it lists the init chunks.
+    let import_defer = self.options.experimental.is_import_defer_enabled();
+    if !import_defer {
+      self.trace_action_chunks_infos(&chunk_graph);
+    }
 
     let mut warnings = vec![];
     self.compute_chunk_output_exports(
@@ -242,6 +252,19 @@ impl<'a> GenerateStage<'a> {
     if !warnings.is_empty() {
       self.link_output.diagnostics.extend(warnings);
     }
+    // After the export modes: in `cjs` output, a `Named` CommonJS entry runs its module in a
+    // getter. Before the names: the plan adds the init chunks.
+    self.plan_lazy_host_inits(
+      &mut chunk_graph,
+      &order_state,
+      &used_symbol_refs,
+      &final_esm_init_metadata,
+    );
+    if import_defer {
+      self.add_deferred_import_facades(&mut chunk_graph, &order_state);
+      self.trace_action_chunks_infos(&chunk_graph);
+    }
+
     let (index_chunk_id_to_name, inline_record_ids) =
       self.generate_chunk_name_and_preliminary_filenames(&mut chunk_graph).await?;
     for (chunk_idx, id) in inline_record_ids {
@@ -300,9 +323,11 @@ impl<'a> GenerateStage<'a> {
     }
 
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
-    self.finalize_modules(
-      &chunk_graph,
-      &mut ast_table,
+    let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
+    self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
+    let printed_modules = self.finalize_modules(
+      &mut chunk_graph,
+      ast_table,
       &resolved_file_urls,
       &used_symbol_refs,
       &order_state,
@@ -318,8 +343,11 @@ impl<'a> GenerateStage<'a> {
         }
       }
     }
+    Self::place_defer_declarations(&mut chunk_graph, defer_placements);
     self.detect_ineffective_dynamic_imports(&chunk_graph);
-    self.render_chunk_to_assets(&chunk_graph, ast_table, &used_symbol_refs, &order_state).await
+    self
+      .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)
+      .await
   }
 
   /// Notices:
@@ -334,6 +362,7 @@ impl<'a> GenerateStage<'a> {
     let mut index_chunk_id_to_representative_name = FxHashMap::default();
 
     let chunk_table = &chunk_graph.chunk_table;
+    let host_by_init_chunk = &chunk_graph.lazy_host_inits.host_by_init_chunk;
     let index_pre_generated_names_futures = chunk_table.iter_enumerated().map(|(idx, chunk)| {
       let is_record = self.inline_state.is_record(idx);
       let loaded_record = self.inline_state.loaded_record(idx);
@@ -433,9 +462,12 @@ impl<'a> GenerateStage<'a> {
             // The file an `import()` loads for an inline common chunk record has no modules of its
             // own and is named like the record.
             let named_after = loaded_record.map_or(chunk, |record| &chunk_table[record]);
-            if let Some(module_id) =
+            // An init chunk has no modules. It takes the name of its deferred module, and
+            // `name_lazy_host_init_chunks` adds `.init`.
+            let init_module = host_by_init_chunk.get(&idx).map(|(_, module_idx)| module_idx);
+            if let Some(module_id) = init_module.or_else(|| {
               named_after.modules.iter().rev().find(|each| **each != self.link_output.runtime.id())
-            {
+            }) {
               let module = &modules[*module_id];
               let name = module.id().representative_name();
               // A record is no file, so the `sanitizeFileName` hook does not run for it.
@@ -462,6 +494,8 @@ impl<'a> GenerateStage<'a> {
 
     let mut index_pre_generated_names: IndexVec<ChunkIdx, PreGeneratedChunkName> =
       try_join_all(index_pre_generated_names_futures).await?.into();
+    Self::name_lazy_host_init_chunks(chunk_graph, &mut index_pre_generated_names);
+    let lazy_host_init_reserved_names = self.lazy_host_init_reserved_names(chunk_graph);
     let index_record_module_ids: FxHashMap<ChunkIdx, Vec<rolldown_common::ModuleId>> = self
       .inline_state
       .record_indices()
@@ -514,7 +548,7 @@ impl<'a> GenerateStage<'a> {
           .module_ids
           .extend(index_record_module_ids.get(record_idx).into_iter().flatten().cloned());
       }
-      let preliminary_filename = chunk
+      let mut preliminary_filename = chunk
         .generate_preliminary_filename(
           self.options,
           &pre_rendered_chunk,
@@ -523,6 +557,13 @@ impl<'a> GenerateStage<'a> {
           &used_name_counts,
         )
         .await?;
+      if chunk_graph.lazy_host_inits.host_by_init_chunk.contains_key(chunk_id) {
+        preliminary_filename = lazy_host_inits::avoid_reserved_names(
+          preliminary_filename,
+          &lazy_host_init_reserved_names,
+          &used_name_counts,
+        );
+      }
       // Defer chunk name assignment to make sure at this point only entry chunk have a name
       // if user provided one.
       chunk.name = Some(pre_generated_chunk_name.chunk_name.clone());
@@ -654,7 +695,6 @@ impl<'a> GenerateStage<'a> {
           order_wrap_state: order_state,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          module_id_to_codegen_ret: Vec::new(),
           render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),

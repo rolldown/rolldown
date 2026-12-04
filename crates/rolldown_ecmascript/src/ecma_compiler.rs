@@ -19,12 +19,19 @@ use crate::ecma_ast::{
   EcmaAst,
   program_cell::{ProgramCell, ProgramCellDependent, ProgramCellOwner},
 };
+// Many module ASTs stay alive together until code generation. Size the first arena
+// chunk for small inputs and leave room for Oxc's footer in a 16 KiB allocation.
+// The arena grows normally if the AST needs more space.
+fn allocator_for_source(source: &str) -> Allocator {
+  Allocator::with_capacity(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
+}
+
 pub struct EcmaCompiler;
 
 impl EcmaCompiler {
   pub fn parse(id: &str, source: impl Into<ArcStr>, ty: SourceType) -> BuildResult<EcmaAst> {
     let source: ArcStr = source.into();
-    let allocator = oxc::allocator::Allocator::default();
+    let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
         let parser = Parser::new(&owner.allocator, &owner.source, ty).with_options(ParseOptions {
@@ -54,7 +61,7 @@ impl EcmaCompiler {
     ty: SourceType,
   ) -> BuildResult<EcmaAst> {
     let source: ArcStr = source.into();
-    let allocator = oxc::allocator::Allocator::default();
+    let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
         let builder = AstBuilder::new(&owner.allocator);
@@ -88,6 +95,12 @@ impl EcmaCompiler {
   }
 
   pub fn print_with(ast: &EcmaAst, options: PrintOptions) -> CodegenReturn<'_> {
+    Self::print_program_with(ast.program.program(), options)
+  }
+
+  /// `print_with` for a program that is not the program of an `EcmaAst`, for example a part of
+  /// one.
+  pub fn print_program_with<'a>(program: &Program<'a>, options: PrintOptions) -> CodegenReturn<'a> {
     let legal = if options.comments.legal { LegalComment::Inline } else { LegalComment::None };
     Codegen::new()
       .with_options(CodegenOptions {
@@ -102,7 +115,7 @@ impl EcmaCompiler {
         source_map_path: options.sourcemap.then(|| PathBuf::from(options.filename)),
         ..CodegenOptions::default()
       })
-      .build(ast.program())
+      .build(program)
   }
 
   /// The returned map borrows `source_text` (its `sourcesContent` and token names are slices

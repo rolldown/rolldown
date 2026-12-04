@@ -160,6 +160,9 @@ pub struct StmtEvalAnalyzer<'a> {
   /// Property reads on ES module namespace objects are guaranteed side-effect-free
   /// because namespace objects are frozen/sealed by spec with no getters.
   namespace_object_symbol_ids: Option<&'a FxHashSet<SymbolId>>,
+  /// The namespaces of `import defer * as ns`, when a property read of them is not pure: the read
+  /// evaluates the deferred module. See [`Self::with_deferred_namespaces`].
+  deferred_namespace_symbol_ids: Option<&'a FxHashSet<SymbolId>>,
   /// The constant values of bindings. See [`ConstantSymbolLookup`].
   constant_symbols: Option<&'a dyn ConstantSymbolLookup>,
   /// Whether the analysis of the current statement read a value from `constant_symbols`.
@@ -187,6 +190,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
       side_effect_free_call_expr_node_ids,
       pure_callee_node_ids: None,
       namespace_object_symbol_ids,
+      deferred_namespace_symbol_ids: None,
       constant_symbols,
       read_constant: Cell::new(false),
       use_constants: Cell::new(true),
@@ -203,6 +207,15 @@ impl<'a> StmtEvalAnalyzer<'a> {
   #[must_use]
   pub fn with_pure_callees(mut self, node_ids: &'a FxHashSet<NodeId>) -> Self {
     self.pure_callee_node_ids = Some(node_ids);
+    self
+  }
+
+  /// A property read of one of these namespaces is not pure, also when the namespace is in
+  /// `namespace_object_symbol_ids`. Use it for the namespaces of `import defer * as ns` in a build
+  /// that keeps the deferral.
+  #[must_use]
+  pub fn with_deferred_namespaces(mut self, ids: &'a FxHashSet<SymbolId>) -> Self {
+    self.deferred_namespace_symbol_ids = Some(ids);
     self
   }
 
@@ -285,7 +298,10 @@ impl<'a> StmtEvalAnalyzer<'a> {
     let ident = member_expr.object().as_identifier()?;
     let ref_id = ident.reference_id.get()?;
     let symbol_id = self.scope.symbol_id_for(ref_id)?;
-    Some(namespace_ids.contains(&symbol_id))
+    Some(
+      namespace_ids.contains(&symbol_id)
+        && !self.deferred_namespace_symbol_ids.is_some_and(|ids| ids.contains(&symbol_id)),
+    )
   }
 
   /// `import.meta.url` is a spec-defined side-effect-free property read, and
@@ -513,6 +529,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
           .iter()
           .flat_map(|prop| match prop {
             ast::ObjectPropertyKind::ObjectProperty(p) => [p.key.as_expression(), Some(&p.value)],
+            ast::ObjectPropertyKind::MethodProperty(p) => [p.key.as_expression(), None],
             ast::ObjectPropertyKind::SpreadProperty(s) => [Some(&s.argument), None],
           })
           .flatten(),
@@ -1350,14 +1367,15 @@ mod test {
 
   fn has_side_effect_for_tree_shaking(code: &str) -> bool {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast.program().body.iter().any(|stmt| {
+    program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
         .analyze_stmt(stmt)
         .has_side_effect_for_tree_shaking()
@@ -1366,8 +1384,9 @@ mod test {
 
   fn has_side_effect_for_tree_shaking_with_target(code: &str, target: &str) -> bool {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
@@ -1376,7 +1395,7 @@ mod test {
       oxc::transformer::EngineTargets::from_target(target).expect("valid target");
     let options = Arc::new(options);
     let flags = FlatOptions::from_shared_options(&options);
-    ast.program().body.iter().any(|stmt| {
+    program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
         .analyze_stmt(stmt)
         .has_side_effect_for_tree_shaking()
@@ -1385,15 +1404,15 @@ mod test {
 
   fn get_stmt_eval_flags(code: &str) -> Vec<StmtEvalFlags> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1410,8 +1429,9 @@ mod test {
     constants: &[(&str, ConstantValue)],
   ) -> Vec<StmtEvalFlags> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
     let constant_map: FxHashMap<_, _> = constants
@@ -1427,8 +1447,7 @@ mod test {
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1441,15 +1460,15 @@ mod test {
 
   fn get_stmt_order_sensitivity(code: &str) -> Vec<bool> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1465,14 +1484,14 @@ mod test {
     options: &Arc<NormalizedBundlerOptions>,
   ) -> Vec<(StmtEvalFlags, bool)> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let flags = FlatOptions::from_shared_options(options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1488,14 +1507,14 @@ mod test {
     options: &Arc<NormalizedBundlerOptions>,
   ) -> Vec<(StmtEvalFlags, bool)> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let flags = FlatOptions::from_shared_options(options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {

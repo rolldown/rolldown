@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct EmittedAsset {
   pub name: Option<String>,
   pub original_file_name: Option<String>,
@@ -45,7 +45,7 @@ impl EmittedAsset {
   }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct EmittedChunk {
   pub name: Option<ArcStr>,
   pub file_name: Option<ArcStr>,
@@ -95,9 +95,8 @@ pub struct FileEmitter {
   emitted_file_source_hashes: FxDashMap<ArcStr, ArcStr>,
   emitted_chunks: FxDashMap<ArcStr, ArcStr>,
   emitted_filenames: FxDashSet<ArcStr>,
-  /// Maps module IDs to their emitted file reference IDs.
-  /// Used by the asset module plugin to associate modules with emitted files
-  /// so that the `new URL()` finalizer can look up asset filenames.
+  /// Maps the id of a module that stands for an emitted file, such as an asset module, to the
+  /// file's reference id.
   module_to_file_ref: FxDashMap<ArcStr, ArcStr>,
 }
 
@@ -490,7 +489,6 @@ impl FileEmitter {
   }
 
   /// Associate a module ID with an emitted file reference ID.
-  /// This allows the `new URL()` finalizer to look up asset filenames by module ID.
   pub fn associate_module_with_file_ref(&self, module_id: &str, reference_id: &str) {
     self.module_to_file_ref.insert(ArcStr::from(module_id), ArcStr::from(reference_id));
   }

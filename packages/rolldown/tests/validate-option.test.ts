@@ -1,6 +1,20 @@
 import { rolldown } from 'rolldown';
 import { expect, test, vi } from 'vitest';
 
+test('warns about a misplaced top-level define', async () => {
+  const warn = vi.spyOn(console, 'warn');
+  const bundle = await rolldown({
+    input: './build-api/main.js',
+    cwd: import.meta.dirname,
+    // @ts-expect-error define belongs under transform
+    define: { FLAG: 'true' },
+  });
+  await bundle.close();
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('Invalid key: Expected never but received "define"'),
+  );
+});
+
 test('validate input option', async () => {
   const consoleSpy = vi.spyOn(console, 'warn');
   await rolldown({

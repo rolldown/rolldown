@@ -13,10 +13,35 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat, ModuleId,
-  ModuleIdx, NamedImport, ResolvedImportRecord, StmtInfoIdx, SymbolRef,
-  side_effects::DeterminedSideEffects,
+  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
+  ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
+  SymbolRef, side_effects::DeterminedSideEffects,
 };
+
+/// The scan results of a module that change when the build keeps the deferred evaluation of
+/// `import defer`. The other fields of `EcmaView` and `StmtInfo` keep the results of an eager
+/// import, as with `experimental.importDefer` off. Thus a build that does not support the deferral
+/// can lower each deferred import to a normal import. See internal-docs/import-defer/implementation.md.
+#[derive(Debug, Default, Clone)]
+pub struct ImportDeferScan {
+  /// The flags of each statement whose flags change when a property read of a deferred namespace
+  /// is not pure. Such a read evaluates the deferred module. `StmtInfo::eval_flags` keeps the
+  /// flags of an eager import.
+  pub eval_flags: Vec<(StmtInfoIdx, StmtEvalFlags)>,
+  /// The writes to a property of a deferred namespace (`ns.x = 1`). With an eager import, each
+  /// write is an `assign_to_import` error. A build that keeps the deferral keeps the write: the
+  /// namespace object rejects it at run time, and the write does not evaluate the module.
+  pub namespace_writes: Vec<DeferredNamespaceWrite>,
+}
+
+/// The data of the `assign_to_import` error of a write to a deferred namespace.
+#[derive(Debug, Clone)]
+pub struct DeferredNamespaceWrite {
+  pub span: Span,
+  pub name: ArcStr,
+  pub import_decl_span: Span,
+  pub imported_name: ArcStr,
+}
 
 bitflags! {
     #[derive(Debug, Default, Clone, Copy)]
@@ -50,6 +75,15 @@ pub struct RolldownFileUrlReference {
   pub reference_id: CompactStr,
   /// Optional `urlId`
   pub url_id: Option<CompactStr>,
+}
+
+/// One `new URL('path', import.meta.url)`.
+#[derive(Debug, Clone)]
+pub struct NewUrlReference {
+  pub import_record_idx: ImportRecordIdx,
+  /// The file emitted for the target. `None` for an external or ignored target, whose URL is left
+  /// as written.
+  pub file_ref: Option<ArcStr>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -123,11 +157,13 @@ impl EcmaView {
 pub struct EcmaView {
   pub dummy_record_set: FxHashSet<NodeId>,
   pub source: ArcStr,
-  /// The module size in bytes used for code splitting before rendering.
-  /// A supplied `declaredModuleSize` overrides the default.
-  /// Native JSON defaults to the length of its transformed text before parsing.
-  /// Other modules default to their code length.
-  pub pre_render_size: usize,
+  /// A declared module size that [`crate::Module::size`] uses instead of the length of the code.
+  /// It is not specific to plugins.
+  ///
+  /// It has two sources: `declaredModuleSize` returned by a `load` or `transform` hook, and Rolldown itself for native JSON, whose AST keeps no source text.
+  ///
+  /// When another kind of module cannot be measured by its code length, declare its size here too, rather than adding a field or a fallback.
+  pub declared_module_size: Option<usize>,
   pub def_format: ModuleDefFormat,
   /// Represents [Module Namespace Object](https://tc39.es/ecma262/#sec-module-namespace-exotic-objects)
   pub namespace_object_ref: SymbolRef,
@@ -151,17 +187,17 @@ pub struct EcmaView {
     reason = "the scan extends and reorders a fresh chain in place through `Arc::make_mut`, which `Arc<[T]>` cannot do"
   )]
   pub sourcemap_chain: Arc<Vec<SourcemapChainElement>>,
-  // the ids of all modules that statically import this module
-  pub importers: FxIndexSet<ModuleId>,
+  /// Sorted, unique IDs shared with plugin module info. Rebuilds replace the whole slice.
+  pub importers: ModuleIdList,
   pub importers_idx: FxIndexSet<ModuleIdx>,
-  // the ids of all modules that import this module via dynamic import()
-  pub dynamic_importers: FxIndexSet<ModuleId>,
+  /// Sorted, unique IDs of dynamic importers, shared with plugin module info.
+  pub dynamic_importers: ModuleIdList,
   // the idx of all modules that import this module via dynamic import()
   pub dynamic_importers_idx: FxIndexSet<ModuleIdx>,
   // the module ids statically imported by this module
-  pub imported_ids: FxIndexSet<ModuleId>,
+  pub imported_ids: ModuleIdList,
   // the module ids imported by this module via dynamic import()
-  pub dynamically_imported_ids: FxIndexSet<ModuleId>,
+  pub dynamically_imported_ids: ModuleIdList,
   pub side_effects: DeterminedSideEffects,
   pub ast_usage: EcmaModuleAstUsage,
   pub self_referenced_class_decl_symbol_ids: FxHashSet<SymbolId>,
@@ -169,8 +205,8 @@ pub struct EcmaView {
   pub hashbang_range: Option<Span>,
   pub directive_range: Vec<Span>,
   pub meta: EcmaViewMeta,
-  /// `NodeId` of `new URL('path', import.meta.url)` -> `ImportRecordIdx`
-  pub new_url_references: FxHashMap<NodeId, ImportRecordIdx>,
+  /// `NodeId` of `new URL('path', import.meta.url)` -> its reference.
+  pub new_url_references: FxHashMap<NodeId, NewUrlReference>,
   /// `NodeId` of `'key' in ns`, where `ns` is a namespace import -> `key`.
   pub namespace_in_checks: FxHashMap<NodeId, CompactStr>,
   /// Occurrences of `import.meta.ROLLDOWN_FILE_URL_<referenceId>[_<urlId>]`, in source order.
@@ -194,10 +230,10 @@ pub struct EcmaView {
   /// Exported `let`s that become constants when no code can call their writers.
   /// See internal-docs/constant-branches/implementation.md.
   pub deferred_write_constants: Vec<DeferredWriteConstant>,
-  /// Enum member constant values, keyed by enum name → member name → value.
+  /// Enum member constant values, keyed by the symbol of a top-level enum → member name → value.
   /// Used by the finalizer to inline `Direction.Up` style accesses across modules.
   /// Contains both const and regular enums.
-  pub enum_member_value_map: FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>>,
+  pub enum_member_value_map: FxHashMap<SymbolId, FxHashMap<CompactStr, ConstExportMeta>>,
   /// Use `Box` since it is rarely used also it could reduce the size of `EcmaView`, .
   pub json_module_none_self_reference_included_symbol: Option<Box<FxHashSet<SymbolRef>>>,
   /// Import record indices for `module.exports = require(...)` patterns.
@@ -205,21 +241,23 @@ pub struct EcmaView {
   /// Members called on a dynamic import's namespace, e.g. `foo` in
   /// `import('mod').then(ns => ns.foo())`.
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
+  /// `Some` only for a module with an `import defer` that the scanner kept.
+  pub import_defer_scan: Option<Box<ImportDeferScan>>,
 }
 
 impl EcmaView {
   /// Re-derives the importer sets from this module's `ImporterRecord`s.
   pub fn rebuild_importer_sets(&mut self, records: &[ImporterRecord]) {
-    self.importers.clear();
+    let mut importers = Vec::new();
     self.importers_idx.clear();
-    self.dynamic_importers.clear();
+    let mut dynamic_importers = Vec::new();
     self.dynamic_importers_idx.clear();
     for record in records {
       if record.kind.is_static() {
-        self.importers.insert(record.importer_path.clone());
+        importers.push(record.importer_path.clone());
         self.importers_idx.insert(record.importer_idx);
       } else {
-        self.dynamic_importers.insert(record.importer_path.clone());
+        dynamic_importers.push(record.importer_path.clone());
         // Only real `import()` edges join the walkable dynamic-importer set; `HotAccept`
         // and other non-static records are not import edges.
         if record.kind.is_dynamic() {
@@ -227,6 +265,12 @@ impl EcmaView {
         }
       }
     }
+    importers.sort_unstable();
+    importers.dedup();
+    dynamic_importers.sort_unstable();
+    dynamic_importers.dedup();
+    self.importers = importers.into_iter().collect();
+    self.dynamic_importers = dynamic_importers.into_iter().collect();
   }
 }
 

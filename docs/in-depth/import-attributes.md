@@ -18,11 +18,21 @@ import source from './settings.json' with { type: 'text' };
 console.log(settings.title, source);
 ```
 
-`type: 'json'` parses JSON, `'text'` exports a string, and `'bytes'` exports a `Uint8Array`. These built-in types take precedence over [`moduleTypes`](./module-types). A `load` hook can override the inferred type by returning `moduleType`. Other attributes are available for plugins to interpret. Static imports, re-exports, and dynamic imports with an inline `{ with: { ... } }` object can carry attributes. Rolldown cannot extract a dynamic options object supplied in a variable.
+## What reaches the runtime?
 
-## Module IDs
+With `{"title":"Draft"}` in `settings.json`, the bundle prints `Draft` and the text `{"title":"Draft"}`. Rolldown includes both values in the bundle. The runtime doesn’t have to load the JSON file.
 
-The imports share a file on disk. In `load` and `transform`, `rawId` is its resolved ID and `id` identifies the variant with its attributes.
+For bundled imports, `type: 'json'` parses JSON, `'text'` exports a string, and `'bytes'` exports a `Uint8Array`. These types take precedence over [`moduleTypes`](./module-types). Static imports and re-exports can carry attributes. In a dynamic import, write the options inline, for example `import('./settings.json', { with: { type: 'text' } })`, so Rolldown can read them at build time. The older `assert` spelling is deprecated.
+
+An external ES import keeps its attributes for the runtime, even when `experimental.importAttributes` is off. A dynamic external import can also pass an options variable through. See [Output Formats](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
+
+## Writing a plugin that reads attributes
+
+Enable `experimental.importAttributes` to inspect attributes in hooks or change them during resolution. With the option off, hooks receive empty attributes and Rolldown ignores attributes returned by a resolver. A `load` hook can override the inferred type by returning `moduleType`.
+
+### Module IDs
+
+The two imports of `settings.json` share a file on disk. In `load` and `transform`, `rawId` is its resolved ID and `id` identifies the variant with its attributes.
 
 | Plugin operation                                       | ID to use                                                     |
 | ------------------------------------------------------ | ------------------------------------------------------------- |
@@ -33,7 +43,7 @@ The imports share a file on disk. In `load` and `transform`, `rawId` is its reso
 
 Key a plugin cache by full ID so the text and JSON variants cannot overwrite each other. In `resolveId`, create the key with [`stringifyModuleId(rawId, attributes)`](/reference/Function.stringifyModuleId). To recover the parts, use [`parseModuleId(id)`](/reference/Function.parseModuleId).
 
-## Match the extension
+### Match the extension
 
 A `load` or `transform` filter sees the whole ID, including a possible query suffix. Check particular attributes in the handler. For example, this plugin counts words in a note imported `with { view: 'count' }`.
 
@@ -59,9 +69,11 @@ export function noteCount() {
 
 For `./icon.svg?raw` with attributes, `id.endsWith('?raw')` misses the extra parameter. Check the original query on `rawId` and inspect `attributes` for the variant.
 
-## Forward a resolution
+### Forward a resolution
 
-Suppose a plugin lets readers import the note next to their entry as `@starter`. Install the following resolver alongside `noteCount()` and set `moduleTypes: { '.md': 'text' }` for plain Markdown imports.
+A resolver can change attributes unless the top-level `external` option matches the import first and skips resolution. To forward the original attributes, pass the hook options to `this.resolve`.
+
+This plugin lets an entry import a neighboring note as `@starter`. Install the following resolver alongside `noteCount()` and set `moduleTypes: { '.md': 'text' }` for plain Markdown imports.
 
 ```js [starter-note.mjs]
 export function starterNote() {
@@ -101,16 +113,10 @@ if (resolved && !resolved.external) {
 }
 ```
 
-## What reaches the runtime?
+### Using a Rollup plugin
 
-With the option off, hooks receive empty attributes and Rolldown ignores attributes returned by a resolver. An external ES import still keeps the attributes written in source. With the option on, a resolver can change them. An import matched by the top-level `external` option before resolution bypasses that resolver. See [Output Formats](./non-esm-output-formats#import-attributes) for CommonJS and classic scripts.
-
-A dynamic external import whose options come from a variable keeps that expression at runtime. For a bundled import, write the `with` object directly in the call so Rolldown can read its values. The older `assert` spelling is deprecated.
-
-## Using a Rollup plugin
-
-Rolldown and Rollup 5 use the same composite ID format. Rolldown gives `type: 'json'`, `'text'`, and `'bytes'` built-in meanings; other attributes are available to plugins. External static ES imports use `with`.
+Rolldown and Rollup 5 use the same composite ID format. Rolldown interprets the three built-in types above and leaves other attributes to plugins.
 
 Use `parseModuleId` to inspect the IDs in `moduleParsed` or a chunk’s `moduleIds`. Pass the full ID to `getModuleInfo`. The `external`, `output.globals`, and `output.paths` callbacks receive no separate attributes argument. A chunk passed to `emitFile` likewise has no attributes field.
 
-Hook filters can match the full ID. Check individual attribute values in the handler. The option currently applies to Rolldown builds; Vite and Rolldown’s development mode do not support it.
+Hook filters can match the full ID. Check individual attribute values in the handler. This option currently works in Rolldown builds. Vite and Rolldown’s development mode do not support it.

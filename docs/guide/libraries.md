@@ -69,7 +69,7 @@ Declare each public module as an entry to preserve its exports. `output.preserve
 
 ## Preserve registration and styles
 
-List any distributed files that need to run when imported in the package’s `sideEffects` field. A barrel can forward a component without running its own initialization. See [which entry runs the barrel](/in-depth/dead-code-elimination#re-exports-and-code-splitting) before marking a package as side-effect-free.
+Use the `sideEffects` field to list distributed files whose imports must be kept, such as a custom element registration module or a component stylesheet. See [how to describe a package’s side effects](/in-depth/dead-code-elimination#sideeffects-in-package-json) for a `package.json` example and when it’s safe to use `false`.
 
 ## Keep a peer dependency external
 

@@ -1,0 +1,16 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// lib/style.js
+globalThis.styled = true;
+// main.js
+assert.strictEqual("x y", "x y");
+assert.strictEqual(globalThis.styled, true);
+
+```

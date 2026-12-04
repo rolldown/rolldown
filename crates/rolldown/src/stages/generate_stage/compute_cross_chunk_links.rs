@@ -554,7 +554,8 @@ impl GenerateStage<'_> {
   }
 
   /// The modules that declare the constants that the included statements of a module read, by name
-  /// or as a namespace member such as `ns.SIZE`, in source order.
+  /// or as a namespace member such as `ns.SIZE`, in source order. Each constant is followed by the
+  /// kept modules whose constants a later inline pass folded into it.
   fn read_constant_owners(&self, module_idx: ModuleIdx) -> FxIndexSet<ModuleIdx> {
     if self.link_output.global_constant_symbol_map.is_empty() {
       return FxIndexSet::default();
@@ -576,13 +577,16 @@ impl GenerateStage<'_> {
         let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
         if self.link_output.global_constant_symbol_map.contains_key(&canonical_ref) {
           owners.insert(canonical_ref.owner);
+          // A later inline pass folds constants from further modules into this value. Inclusion
+          // records the modules among them that still have to load. See
+          // internal-docs/inline-const/design.md.
+          if let Some(folded_owners) =
+            self.link_output.inlined_constant_folded_owners.get(&canonical_ref)
+          {
+            owners.extend(folded_owners.iter().copied());
+          }
         }
       }
-    }
-    // A later inline pass folds constants from further modules into the value above. Inclusion
-    // records the modules that still have to load. See internal-docs/inline-const/design.md.
-    if let Some(extra) = self.link_output.inlined_constant_load_edges.get(&module_idx) {
-      owners.extend(extra.iter().copied());
     }
     owners
   }

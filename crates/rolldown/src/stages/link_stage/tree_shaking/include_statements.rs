@@ -153,9 +153,12 @@ pub struct IncludeContext<'a> {
   /// (an import binding, or the resolved member of `ns.SIZE`) and its canonical symbol. Order
   /// wrapping reads them in `collect_frozen_reexport_usage`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
-  /// Reader module to modules that must still be loaded because a later `inlineConst` pass folded
-  /// their constants into a value the reader inlines. See internal-docs/inline-const/design.md.
-  pub inlined_constant_load_edges: FxHashMap<ModuleIdx, FxIndexSet<ModuleIdx>>,
+  /// The canonical symbol of an inlined constant to the modules that a read of it keeps, other
+  /// than the module that declares it: a later `inlineConst` pass folded their constants into its
+  /// value. Each module whose included code reads the constant loads them, so the key is the
+  /// constant and not the binding read: `ns.SIZE` resolves to the declaring module's own symbol.
+  /// See internal-docs/inline-const/design.md.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub pending_dynamic_entries: FxIndexSet<ModuleIdx>,
   pub module_namespace_included_reason: &'a mut ModuleNamespaceReasonVec,
   pub json_module_none_self_reference_included_symbol: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
@@ -227,7 +230,7 @@ impl<'a> IncludeContext<'a> {
       external_importer_modes: FxHashMap::default(),
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
-      inlined_constant_load_edges: FxHashMap::default(),
+      inlined_constant_folded_owners: FxHashMap::default(),
       pending_dynamic_entries: FxIndexSet::default(),
       module_namespace_included_reason,
       json_module_none_self_reference_included_symbol: FxHashMap::default(),
@@ -474,7 +477,8 @@ impl LinkStage<'_> {
     };
 
     self.kept_inlined_constant_reads = std::mem::take(&mut context.kept_inlined_constant_reads);
-    self.inlined_constant_load_edges = std::mem::take(&mut context.inlined_constant_load_edges);
+    self.inlined_constant_folded_owners =
+      std::mem::take(&mut context.inlined_constant_folded_owners);
 
     // Setting the json module none self reference included symbol map
     for (mi, set) in std::mem::take(&mut context.json_module_none_self_reference_included_symbol) {
@@ -793,15 +797,7 @@ fn handle_include_symbol(
     // its dependencies stay, as when the constant is not inlined. A later `inlineConst` pass folds
     // this value from other constants and drops the declaration, so those constants are visited
     // here too. See internal-docs/inline-const/design.md.
-    let mut stack = FxHashSet::default();
-    let mut kept_owners = FxHashSet::default();
-    retain_inlined_constant_side_effects(
-      ctx,
-      symbol_ref,
-      canonical_ref,
-      &mut stack,
-      &mut kept_owners,
-    );
+    retain_inlined_constant_side_effects(ctx, symbol_ref, canonical_ref);
     return;
   }
 
@@ -874,41 +870,66 @@ fn is_bypassed_inlined_constant(
 /// into it by a later `inlineConst` pass, when that module or one of its dependencies has side
 /// effects.
 ///
-/// `reader_symbol` is the binding the included code actually reads. Load edges are recorded from
-/// its module so code splitting can still reach a declaring module that no included statement
-/// names.
+/// `reader_symbol` is the binding the included code actually reads. The kept modules other than
+/// the owner of `canonical_ref` go to `inlined_constant_folded_owners`, so code splitting can still
+/// reach a declaring module that no included statement names.
 fn retain_inlined_constant_side_effects(
   ctx: &mut IncludeContext<'_>,
   reader_symbol: SymbolRef,
   canonical_ref: SymbolRef,
-  stack: &mut FxHashSet<SymbolRef>,
-  kept_owners: &mut FxHashSet<ModuleIdx>,
 ) {
-  if !stack.insert(canonical_ref) {
+  let mut kept_owners = FxHashSet::default();
+  retain_inlined_constant_owner(ctx, reader_symbol, canonical_ref, canonical_ref, &mut kept_owners);
+  let mut pending = constituent_inlined_constants(ctx, canonical_ref);
+  if pending.is_empty() {
     return;
   }
-
-  let owner = canonical_ref.owner;
-  if inlined_constant_owner_has_side_effects(ctx, owner) && kept_owners.insert(owner) {
-    ctx.kept_inlined_constant_reads.insert(reader_symbol);
-    ctx.kept_inlined_constant_reads.insert(canonical_ref);
-    // As for a constant that is not inlined, a module declared side-effect free runs its whole
-    // body, not only the side-effect statements that read no binding, and a wrapped module runs
-    // when the reader calls its `init_*`.
-    drain_body_demand_stmts(ctx, canonical_ref);
-    demand_esm_initialization(ctx, reader_symbol, canonical_ref);
-    if !ctx.is_module_included_vec.has_bit(owner) {
-      ctx.pending.push(WorkItem::Module(owner));
+  // Depth-first, in source order, and each constant only once: several folded constants can name
+  // the same constant, and a walk per path grows with the number of paths, not of constants.
+  let mut visited = FxHashSet::default();
+  visited.insert(canonical_ref);
+  pending.reverse();
+  while let Some(constant_ref) = pending.pop() {
+    if !visited.insert(constant_ref) {
+      continue;
     }
-    if reader_symbol.owner != owner {
-      ctx.inlined_constant_load_edges.entry(reader_symbol.owner).or_default().insert(owner);
-    }
+    retain_inlined_constant_owner(
+      ctx,
+      reader_symbol,
+      canonical_ref,
+      constant_ref,
+      &mut kept_owners,
+    );
+    pending.extend(constituent_inlined_constants(ctx, constant_ref).into_iter().rev());
   }
+}
 
-  for next in constituent_inlined_constants(ctx, canonical_ref) {
-    retain_inlined_constant_side_effects(ctx, reader_symbol, next, stack, kept_owners);
+/// The part of [`retain_inlined_constant_side_effects`] for one constant: `constant_ref` is
+/// `canonical_ref`, or a constant that a later `inlineConst` pass folded into it.
+fn retain_inlined_constant_owner(
+  ctx: &mut IncludeContext<'_>,
+  reader_symbol: SymbolRef,
+  canonical_ref: SymbolRef,
+  constant_ref: SymbolRef,
+  kept_owners: &mut FxHashSet<ModuleIdx>,
+) {
+  let owner = constant_ref.owner;
+  if !inlined_constant_owner_has_side_effects(ctx, owner) || !kept_owners.insert(owner) {
+    return;
   }
-  stack.remove(&canonical_ref);
+  ctx.kept_inlined_constant_reads.insert(reader_symbol);
+  ctx.kept_inlined_constant_reads.insert(constant_ref);
+  // As for a constant that is not inlined, a module declared side-effect free runs its whole
+  // body, not only the side-effect statements that read no binding, and a wrapped module runs
+  // when the reader calls its `init_*`.
+  drain_body_demand_stmts(ctx, constant_ref);
+  demand_esm_initialization(ctx, reader_symbol, constant_ref);
+  if !ctx.is_module_included_vec.has_bit(owner) {
+    ctx.pending.push(WorkItem::Module(owner));
+  }
+  if owner != canonical_ref.owner {
+    ctx.inlined_constant_folded_owners.entry(canonical_ref).or_default().insert(owner);
+  }
 }
 
 fn inlined_constant_owner_has_side_effects(ctx: &mut IncludeContext<'_>, owner: ModuleIdx) -> bool {

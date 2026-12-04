@@ -4,7 +4,7 @@ use oxc::ast::{
   Comment,
   ast::{Expression, NewExpression},
 };
-use rolldown_common::{ImportKind, ImportRecordMeta, ModuleType, get_leading_comment};
+use rolldown_common::{ImportKind, ImportRecordMeta, NewUrlReference, get_leading_comment};
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_utils::{dataurl::is_data_url, ecmascript::to_usv_str, url::decode_uri_path};
 
@@ -71,7 +71,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       ImportRecordMeta::empty(),
       None,
     );
-    self.result.import_records[idx].asserted_module_type = Some(ModuleType::Asset);
-    self.result.new_url_references.insert(expr.node_id(), idx);
+    self
+      .result
+      .new_url_references
+      .insert(expr.node_id(), NewUrlReference { import_record_idx: idx, file_ref: None });
   }
 }

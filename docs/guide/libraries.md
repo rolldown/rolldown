@@ -37,10 +37,7 @@ Point the package’s `exports` field at the two files.
 Run `npx rolldown -c`, then try both package entries from the package directory.
 
 ```sh
-node --input-type=module <<'JS'
-import { countWords } from 'note-words';
-console.log(countWords('Two words'));
-JS
+node --input-type=module -e "import { countWords } from 'note-words'; console.log(countWords('Two words'))"
 node -e "console.log(require('note-words').countWords('Two words'))"
 ```
 

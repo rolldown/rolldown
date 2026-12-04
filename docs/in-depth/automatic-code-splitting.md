@@ -129,7 +129,7 @@ node strict/main.mjs
 ```
 
 The source prints `hello, world` followed by `lazy`.
-In the default build, the loader runs the shared `show-message` chunk before `setup.mjs`, so it prints `undefined` followed by `lazy`.
+In the default build, `setup.mjs` becomes part of the entry chunk, and Node runs the shared `show-message` chunk before it, so the build prints `undefined` followed by `lazy`.
 The strict build prints the source order.
 
 With `strictExecutionOrder`, an entry file can contain just an import of another chunk and a call to the initializer. The entry’s code lives in that chunk.

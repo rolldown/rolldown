@@ -50,9 +50,7 @@ In `generateBundle`, a second plugin can read `this.getModuleInfo(id)?.meta['not
 Rolldown merges `meta` one level deep. A later hook replaces the value of each top-level key it returns.
 If `load` returns `{ 'notes-template': { kind: 'starter' }, 'notes-sync': true }` and `transform` returns `{ 'notes-template': { title: 'Untitled' } }`, the result keeps `'notes-sync'` and replaces the object that contained `kind`.
 
-## Description fields {#describe-modules-for-tools}
-
-A module’s `ModuleOptions` type and a plugin’s [`meta`](/reference/Interface.PluginMeta) both include a `description` field.
+<span id="describe-modules-for-tools"></span>`ModuleOptions` and [`PluginMeta`](/reference/Interface.PluginMeta) also have a `description` field for a short summary, such as what a virtual module is for, but Rolldown does not read it yet.
 
 ## Expose a plugin API
 

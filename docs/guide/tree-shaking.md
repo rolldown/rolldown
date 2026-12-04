@@ -30,10 +30,10 @@ Add `console.log('Formatters loaded')` at the top of `src/format.ts` and build `
 
 Add another formatter to `src/format.ts`.
 
-```js [src/format.ts]
+```ts [src/format.ts]
 const formatter = /* @__PURE__ */ new Intl.NumberFormat('en');
 
-export function formatCount(count) {
+export function formatCount(count: number) {
   return formatter.format(count);
 }
 ```

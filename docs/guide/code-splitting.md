@@ -215,4 +215,4 @@ self.onmessage = ({ data }: MessageEvent<string>) => {
 Use `src/words.ts` from [Getting Started](/guide/getting-started) and build with `npx rolldown -c`.
 In a page served from `dist`, load `<script type="module" src="./main.js"></script>`.
 The browser requests `worker.js` and prints `4`.
-If a plugin needs a content-hashed URL, [emit the worker as a chunk](/apis/plugin-api/file-urls#emit-javascript-as-a-chunk) and reference its file ID.
+If a plugin needs a content-hashed URL, [emit the worker as a chunk](/apis/plugin-api/file-urls#emit-javascript-as-a-chunk) and use the returned reference in its file URL.

@@ -39,10 +39,7 @@ Run `npm run build`. Open `dist/notes.mjs` and `dist/reading.mjs` and follow the
 Import the reading-time function from the generated entry.
 
 ```sh
-node --input-type=module <<'JS'
-import { minutesToRead } from './dist/reading.mjs';
-console.log(minutesToRead('A short note'));
-JS
+node --input-type=module -e "import { minutesToRead } from './dist/reading.mjs'; console.log(minutesToRead('A short note'))"
 ```
 
 You should see `1`. Now add a second, unused function to `src/words.ts`. If nothing imports it and defining it has no side effects, Rolldown can remove it. This is [tree shaking](./tree-shaking).

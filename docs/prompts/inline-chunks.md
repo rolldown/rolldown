@@ -152,7 +152,7 @@ Compare the chosen build with the current configuration using the measurements f
 If you can drive a browser with network throttling, compare the medians of several cold loads and moves between the measured pages.
 
 - For a new setting, recommend inlining when initial loads need fewer files.
-  If you timed them, also require that they load at least as fast.
+  If you timed them, also require that they load at least as fast, treating differences within the spread of your repeated runs as equal, and report the timings.
 - Say what it costs when moving between pages and for returning visitors after a deploy.
   A changed file makes them download the copies inside it again.
 

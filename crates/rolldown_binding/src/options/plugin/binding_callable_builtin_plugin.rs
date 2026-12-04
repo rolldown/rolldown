@@ -131,16 +131,7 @@ impl BindingCallableBuiltinPlugin {
       let (raw_id, attributes) =
         ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
       plugin
-        .call_load(
-          load_ctx,
-          &HookLoadArgs {
-            id: &id,
-            raw_id,
-            attributes: &attributes,
-            module_idx,
-            asserted_module_type: None,
-          },
-        )
+        .call_load(load_ctx, &HookLoadArgs { id: &id, raw_id, attributes: &attributes, module_idx })
         .await
         .map_err(AnyHowMaybeNapiError::into_napi_error)
         .map(|result| result.map(Into::into))

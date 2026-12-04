@@ -1,3 +1,5 @@
+//! Deprecated bundle analyzer plugin. Use Rolldown's devtools report mode for build reports.
+
 use std::{borrow::Cow, path::Path, sync::Arc};
 
 use arcstr::ArcStr;
@@ -12,6 +14,7 @@ mod render_markdown;
 use render_markdown::render_markdown;
 
 /// Plugin configuration
+#[deprecated(note = "Use `devtools: { mode: 'report' }` for build reports.")]
 #[derive(Debug, Default)]
 pub struct BundleAnalyzerPlugin {
   /// Output filename for the bundle analysis data
@@ -93,6 +96,7 @@ pub(crate) struct ModuleData {
   pub(crate) importers: Option<Vec<usize>>,
 }
 
+#[expect(deprecated)]
 impl Plugin for BundleAnalyzerPlugin {
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:bundle-analyzer")
@@ -128,6 +132,7 @@ impl Plugin for BundleAnalyzerPlugin {
   }
 }
 
+#[expect(deprecated)]
 impl BundleAnalyzerPlugin {
   fn build_analyze_data(&self, ctx: &PluginContext, bundle: &[Output]) -> AnalyzeData {
     let cwd = ctx.cwd();

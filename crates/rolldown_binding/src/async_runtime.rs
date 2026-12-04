@@ -1492,9 +1492,13 @@ mod tests {
     // The WASI artifacts never cap their lanes.
     let threaded = resolve(
       ResolvedRuntimeTarget::WasiThreads,
-      &RuntimeEnv { io_readers: Some(1), ..RuntimeEnv::default() },
+      &RuntimeEnv {
+        worker_threads: Some("4".to_string()),
+        io_readers: Some(1),
+        ..RuntimeEnv::default()
+      },
     );
-    assert_eq!(threaded.async_lanes, None);
+    assert_eq!((threaded.worker_threads, threaded.async_lanes), (4, None));
   }
 
   #[test]

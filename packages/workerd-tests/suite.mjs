@@ -47,11 +47,6 @@ for (const [label, file] of [
 
 const workerSourceText = await readFile(workerSource, 'utf8');
 
-/**
- * Run one request against a FRESH workerd isolate. Module names are paths
- * relative to `modulesRoot`, so the worker's sibling specifiers resolve to the
- * real dist artifacts; `contents` lets the worker source live outside `dist/`.
- */
 // A fake CDN for case 9: ES modules (JS, TS, JSON) that import each other by
 // relative and absolute URL. Each response waits a little, so the worker's
 // `load` hooks overlap only if the build really issues them concurrently.
@@ -77,6 +72,11 @@ async function cdnOutbound(request) {
   return body === undefined ? new Response('not found', { status: 404 }) : new Response(body);
 }
 
+/**
+ * Run one request against a FRESH workerd isolate. Module names are paths
+ * relative to `modulesRoot`, so the worker's sibling specifiers resolve to the
+ * real dist artifacts; `contents` lets the worker source live outside `dist/`.
+ */
 async function dispatch(route) {
   const miniflare = new Miniflare({
     outboundService: cdnOutbound,

@@ -119,7 +119,9 @@ Hooks can await host I/O, so a plugin can load modules with `fetch` from a CDN,
 KV or R2 the way an esbuild-wasm Worker does. Rolldown loads sibling imports
 concurrently.
 
-Coming from esbuild-wasm:
+Coming from esbuild-wasm (note that Rolldown's JSX default is the automatic
+runtime; pass `jsx: { runtime: 'classic' }` for esbuild's `React.createElement`
+output):
 
 | esbuild-wasm                                                  | `@rolldown/browser/workerd`                                    |
 | ------------------------------------------------------------- | -------------------------------------------------------------- |

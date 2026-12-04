@@ -650,6 +650,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         .map(|m| match m {
           Module::Normal(module) => action::Module {
             id: module.id.to_string(),
+            description: module.description.as_ref().map(ToString::to_string),
             is_external: false,
             imports: Some(
               module
@@ -668,6 +669,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           },
           Module::External(module) => action::Module {
             id: module.id.to_string(),
+            description: None,
             is_external: true,
             imports: None,
             importers: None,
@@ -693,9 +695,15 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .plugins()
           .iter()
           .enumerate()
-          .map(|(idx, p)| action::PluginItem {
-            name: p.call_name().into_owned(),
-            plugin_id: idx.try_into().unwrap()
+          .map(|(idx, p)| {
+            let meta = p.call_meta();
+            action::PluginItem {
+              name: p.call_name().into_owned(),
+              plugin_id: idx.try_into().unwrap(),
+              package_name: meta.package_name.map(str::to_owned),
+              version: meta.version.map(str::to_owned),
+              description: meta.description.map(str::to_owned),
+            }
           })
           .collect(),
         cwd: self.options.cwd.to_string_lossy().to_string(),

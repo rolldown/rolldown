@@ -80,6 +80,10 @@ impl Plugin for JsPlugin {
     Cow::Owned(self.name.clone())
   }
 
+  fn meta(&self) -> rolldown_plugin::PluginMeta<'_> {
+    self.inner.meta.as_ref().map(super::BindingPluginMeta::as_meta).unwrap_or_default()
+  }
+
   // --- Build hooks ---
 
   async fn build_start(

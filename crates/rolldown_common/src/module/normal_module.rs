@@ -7,6 +7,7 @@ use crate::{
 use crate::{EcmaView, IndexModules, Interop, Module, ModuleType};
 use std::ops::{Deref, DerefMut};
 
+use arcstr::ArcStr;
 use itertools::Itertools;
 use oxc_index::IndexVec;
 use oxc_str::{CompactStr, format_compact_str};
@@ -16,6 +17,7 @@ pub struct NormalModule {
   pub exec_order: u32,
   pub idx: ModuleIdx,
   pub id: ModuleId,
+  pub description: Option<ArcStr>,
   /// `stable_id` is calculated based on `id` to be stable across machine and os.
   pub stable_id: StableModuleId,
   // Pretty resource id for debug. It can go in a `//` comment; see `ResolvedId::debug_id`.
@@ -53,6 +55,7 @@ impl NormalModule {
   ) -> ModuleInfo {
     ModuleInfo {
       code: Some(self.ecma_view.source.clone()),
+      description: self.description.clone(),
       id: self.id.clone(),
       is_entry,
       importers: self.ecma_view.importers.clone(),

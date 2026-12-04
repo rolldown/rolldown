@@ -94,6 +94,9 @@ impl ViteReporterPlugin {
 }
 
 impl Plugin for ViteReporterPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Reports Vite build progress and output file sizes.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-reporter")
   }

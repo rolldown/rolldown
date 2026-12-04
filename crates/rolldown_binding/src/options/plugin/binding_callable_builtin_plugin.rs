@@ -22,7 +22,8 @@ use crate::options::plugin::types::{
 use crate::utils::spawn_boxed_future;
 
 use super::{
-  binding_builtin_plugin::BindingBuiltinPlugin,
+  BindingPluginMeta, binding_builtin_plugin::BindingBuiltinPlugin,
+  types::binding_builtin_plugin_name::BindingBuiltinPluginName,
   types::binding_resolved_external::BindingResolvedExternal,
   types::binding_vite_plugin_custom::BindingVitePluginCustom,
 };
@@ -35,6 +36,11 @@ pub struct BindingCallableBuiltinPlugin {
 
 #[napi]
 impl BindingCallableBuiltinPlugin {
+  #[napi]
+  pub fn get_meta(name: BindingBuiltinPluginName) -> BindingPluginMeta {
+    name.meta().into()
+  }
+
   #[napi(constructor)]
   pub fn new(plugin: BindingBuiltinPlugin) -> napi::Result<Self> {
     let inner: SharedPluginable = plugin.try_into()?;

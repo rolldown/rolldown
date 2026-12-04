@@ -31,6 +31,9 @@ export function transformModuleInfo(
     get code() {
       return info.code;
     },
+    get description() {
+      return info.description ?? undefined;
+    },
     id,
     importers: info.importers,
     dynamicImporters: info.dynamicImporters,

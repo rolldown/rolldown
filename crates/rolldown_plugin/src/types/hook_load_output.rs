@@ -5,6 +5,7 @@ use rolldown_sourcemap::SourceMap;
 #[derive(Debug, Default)]
 pub struct HookLoadOutput {
   pub code: ArcStr,
+  pub description: Option<ArcStr>,
   pub map: Option<SourceMap>,
   pub side_effects: Option<HookSideEffects>,
   /// The module's size, used instead of the length of its code.

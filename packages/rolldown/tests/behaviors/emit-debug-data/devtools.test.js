@@ -1,4 +1,5 @@
-import { rolldown } from 'rolldown';
+import { rolldown, VERSION } from 'rolldown';
+import { viteModulePreloadPolyfillPlugin } from 'rolldown/experimental';
 
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { expect, test } from 'vitest';
 // The `.rolldown` dir is generated under `InputOptions.cwd`, which `runBundle` sets to this directory.
 const dotRolldownFileName = join(import.meta.dirname, 'node_modules/.rolldown');
 const requestedSessionId = 'requested-devtools-session';
+const polyfillId = '\0vite/modulepreload-polyfill.js';
 
 function normalizePath(path) {
   return path.replaceAll('\\', '/');
@@ -22,6 +24,12 @@ test(`emit data for devtool`, async () => {
     rmSync(dotRolldownFileName, { recursive: true, force: true });
   }
 
+  const polyfill = viteModulePreloadPolyfillPlugin();
+  expect(polyfill.meta).toMatchObject({
+    packageName: 'rolldown',
+    version: VERSION,
+    description: expect.stringMatching(/preload/i),
+  });
   const renderedModuleSizes = await runBundle();
 
   const dotRolldownDir = readdirSync(dotRolldownFileName);
@@ -51,6 +59,12 @@ test(`emit data for devtool`, async () => {
 
   const moduleGraphReady = logs.find((event) => event.action === 'ModuleGraphReady');
   expect(moduleGraphReady).toBeDefined();
+  expect(moduleGraphReady.modules.find((module) => module.id === polyfillId)?.description).toMatch(
+    /modulepreload/i,
+  );
+  expect(
+    moduleGraphReady.modules.find((module) => module.id === '\0rolldown/runtime.js')?.description,
+  ).toMatch(/runtime/i);
   const entryModule = moduleGraphReady.modules.find((module) => /[\\/]index\.ts$/.test(module.id));
   expect(entryModule).toBeDefined();
   expect(entryModule.imports).toContainEqual(
@@ -201,6 +215,21 @@ test(`emit data for devtool`, async () => {
     .map((line) => JSON.parse(line));
   expect(metaEvents.length).toBeGreaterThan(0);
   expect(metaEvents.every((event) => event.session_id === requestedSessionId)).toBe(true);
+  const sessionMeta = metaEvents.find((event) => event.action === 'SessionMeta');
+  expect(sessionMeta.plugins.find((plugin) => plugin.name === polyfill.name)).toMatchObject({
+    package_name: polyfill.meta.packageName,
+    version: polyfill.meta.version,
+    description: polyfill.meta.description,
+  });
+  expect(sessionMeta.plugins.find((plugin) => plugin.name === 'builtin:data-url')).toMatchObject({
+    package_name: 'rolldown',
+    version: VERSION,
+    description: expect.stringMatching(/data URL/i),
+  });
+  expect(sessionMeta.plugins.find((plugin) => plugin.name === 'test')).toMatchObject({
+    package_name: 'example-plugin',
+    version: '1.0.0',
+  });
 
   async function runBundle() {
     const bundle = await rolldown({
@@ -208,7 +237,7 @@ test(`emit data for devtool`, async () => {
         sessionId: requestedSessionId,
       },
       cwd: import.meta.dirname,
-      input: join(import.meta.dirname, 'index.ts'),
+      input: [join(import.meta.dirname, 'index.ts'), 'vite/modulepreload-polyfill'],
       resolve: {
         // This needs to be explicitly set for now because oxc resolver doesn't
         // assume default exports conditions. Rolldown will ship with a default that
@@ -216,8 +245,13 @@ test(`emit data for devtool`, async () => {
         conditionNames: ['import'],
       },
       plugins: [
+        polyfill,
         {
           name: 'test',
+          meta: { packageName: 'example-plugin', version: '1.0.0' },
+          buildEnd() {
+            expect(this.getModuleInfo(polyfillId)?.description).toMatch(/modulepreload/i);
+          },
           renderChunk(code) {
             return code + '\n// test';
           },

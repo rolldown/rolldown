@@ -22,6 +22,9 @@ pub struct Alias {
 }
 
 impl Plugin for ViteAliasPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Resolves imports using Vite's configured aliases.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-alias")
   }

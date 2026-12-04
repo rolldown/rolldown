@@ -53,6 +53,32 @@ impl std::fmt::Debug for BindingBuiltinPlugin<'_> {
   }
 }
 
+impl BindingBuiltinPluginName {
+  pub(super) fn meta(self) -> rolldown_plugin::PluginMeta<'static> {
+    match self {
+      Self::BundleAnalyzer => BundleAnalyzerPlugin::META,
+      Self::EsmExternalRequire => EsmExternalRequirePlugin::META,
+      Self::Inject => InjectPlugin::META,
+      Self::IsolatedDeclaration => IsolatedDeclarationPlugin::META,
+      Self::OxcRuntime => OxcRuntimePlugin::META,
+      Self::Replace => ReplacePlugin::META,
+      Self::ViteAlias => ViteAliasPlugin::META,
+      Self::ViteBuildImportAnalysis => ViteBuildImportAnalysisPlugin::META,
+      Self::ViteDynamicImportVars => ViteDynamicImportVarsPlugin::META,
+      Self::ViteImportGlob => ViteImportGlobPlugin::META,
+      Self::ViteJson => ViteJsonPlugin::META,
+      Self::ViteLoadFallback => ViteLoadFallbackPlugin::META,
+      Self::ViteManifest => ViteManifestPlugin::META,
+      Self::ViteModulePreloadPolyfill => ViteModulePreloadPolyfillPlugin::META,
+      Self::ViteReactRefreshWrapper => ViteReactRefreshWrapperPlugin::META,
+      Self::ViteReporter => ViteReporterPlugin::META,
+      Self::ViteResolve => ViteResolvePlugin::META,
+      Self::ViteTransform => ViteTransformPlugin::META,
+      Self::ViteWebWorkerPost => ViteWebWorkerPostPlugin::META,
+    }
+  }
+}
+
 impl TryFrom<BindingBuiltinPlugin<'_>> for SharedPluginable {
   type Error = napi::Error;
 

@@ -123,8 +123,6 @@ pub struct RuntimeEnv {
   /// `TOKIO_WORKER_THREADS`: the native fallback when `worker_threads` is not a
   /// positive integer.
   pub tokio_worker_threads: Option<String>,
-  /// `ROLLDOWN_MAX_BLOCKING_THREADS`.
-  pub max_blocking_threads: Option<String>,
 }
 
 impl RuntimeEnv {
@@ -133,7 +131,6 @@ impl RuntimeEnv {
       runtime: std::env::var("ROLLDOWN_RUNTIME").ok(),
       worker_threads: std::env::var("ROLLDOWN_WORKER_THREADS").ok(),
       tokio_worker_threads: std::env::var("TOKIO_WORKER_THREADS").ok(),
-      max_blocking_threads: std::env::var("ROLLDOWN_MAX_BLOCKING_THREADS").ok(),
     }
   }
 }
@@ -186,17 +183,18 @@ fn native_async_lanes(worker_threads: usize, io_readers: usize, is_macos: bool) 
   (is_macos && worker_threads > 2 * io_readers).then_some(2 * io_readers)
 }
 
-fn clamp_shared_blocking_tasks(
+/// Blocking closures may take every async lane but one, which stays free for futures.
+/// Source reads do not use them: they run on the reader threads that
+/// `ROLLDOWN_MAX_BLOCKING_THREADS` sizes.
+fn shared_blocking_tasks(
   flavor: RuntimeFlavor,
   worker_threads: usize,
   async_lanes: Option<usize>,
-  requested: usize,
 ) -> usize {
   match flavor {
     RuntimeFlavor::CurrentThread => 1,
     RuntimeFlavor::MultiThread => {
-      let lanes = async_lanes.unwrap_or(worker_threads).min(worker_threads);
-      requested.min(lanes.saturating_sub(1).max(1))
+      async_lanes.unwrap_or(worker_threads).min(worker_threads).saturating_sub(1).max(1)
     }
   }
 }
@@ -259,10 +257,7 @@ fn resolve_runtime_config_for(
   };
   #[cfg(target_family = "wasm")]
   let async_lanes = None;
-  let requested_blocking_tasks =
-    resolve_thread_count(env.max_blocking_threads.clone(), worker_threads, worker_threads);
-  let max_blocking_tasks =
-    clamp_shared_blocking_tasks(flavor, worker_threads, async_lanes, requested_blocking_tasks);
+  let max_blocking_tasks = shared_blocking_tasks(flavor, worker_threads, async_lanes);
   ResolvedRuntimeConfig { target, flavor, worker_threads, max_blocking_tasks, async_lanes }
 }
 
@@ -1548,11 +1543,7 @@ mod tests {
   fn shared_multi_thread_one_worker_override_reports_effective_two_worker_minimum() {
     let resolved = resolve(
       ResolvedRuntimeTarget::Native,
-      &RuntimeEnv {
-        worker_threads: Some("1".to_string()),
-        max_blocking_threads: Some("8".to_string()),
-        ..RuntimeEnv::default()
-      },
+      &RuntimeEnv { worker_threads: Some("1".to_string()), ..RuntimeEnv::default() },
     );
     assert_eq!(resolved.flavor, RuntimeFlavor::MultiThread);
     assert_eq!(
@@ -1618,7 +1609,6 @@ mod tests {
         runtime: Some("multi".to_string()),
         worker_threads: Some("9".to_string()),
         tokio_worker_threads: None,
-        max_blocking_threads: Some("3".to_string()),
       },
     );
     assert_eq!(overridden.flavor, RuntimeFlavor::CurrentThread);
@@ -1630,26 +1620,25 @@ mod tests {
   fn threaded_wasi_runs_multi_thread_by_default_within_two_to_four_workers() {
     // `ROLLDOWN_RUNTIME` unset, `multi`, or unknown all give the MultiThread default.
     for runtime in [None, Some("multi"), Some("multi-thread"), Some("turbo")] {
-      let resolve_threads = |worker_threads: Option<&str>, max_blocking_threads: Option<&str>| {
+      let resolve_threads = |worker_threads: Option<&str>| {
         resolve(
           ResolvedRuntimeTarget::WasiThreads,
           &RuntimeEnv {
             runtime: runtime.map(str::to_string),
             worker_threads: worker_threads.map(str::to_string),
             tokio_worker_threads: None,
-            max_blocking_threads: max_blocking_threads.map(str::to_string),
           },
         )
       };
 
       // Clamped to the 4-worker ceiling; blocking admission keeps one runnable lane.
-      let wide = resolve_threads(Some("9"), Some("3"));
+      let wide = resolve_threads(Some("9"));
       assert_eq!(wide.target, ResolvedRuntimeTarget::WasiThreads);
       assert_eq!(wide.flavor, RuntimeFlavor::MultiThread, "ROLLDOWN_RUNTIME={runtime:?}");
       assert_eq!((wide.worker_threads, wide.max_blocking_tasks), (4, 3));
 
       // Unset defaults to two workers, the MultiThread minimum.
-      let unset = resolve_threads(None, None);
+      let unset = resolve_threads(None);
       assert_eq!(
         (unset.flavor, unset.worker_threads, unset.max_blocking_tasks),
         (RuntimeFlavor::MultiThread, 2, 1),
@@ -1657,8 +1646,8 @@ mod tests {
       );
 
       // Values inside the range pass through; below it rises to the minimum.
-      assert_eq!(resolve_threads(Some("3"), None).worker_threads, 3);
-      assert_eq!(resolve_threads(Some("1"), None).worker_threads, 2);
+      assert_eq!(resolve_threads(Some("3")).worker_threads, 3);
+      assert_eq!(resolve_threads(Some("1")).worker_threads, 2);
     }
   }
 }

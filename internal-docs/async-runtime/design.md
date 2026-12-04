@@ -72,12 +72,12 @@ The machinery: [implementation.md](./implementation.md).
    completions arrive in bursts, and waking one parked drainer per completion
    cost the PR 3 to 15% against tokio before this.
 
-6. **Configuration is frozen at load.** Flavor, worker count and blocking cap
-   come from `ROLLDOWN_RUNTIME`, `ROLLDOWN_WORKER_THREADS` and
-   `ROLLDOWN_MAX_BLOCKING_THREADS` (on native, `TOKIO_WORKER_THREADS` is the
-   fallback worker count), read once when the binding loads, so the
-   threaded WASI loader can size its Worker pool from the same snapshot.
-   There is no JS configuration API.
+6. **Configuration is frozen at load.** Flavor and worker count come from
+   `ROLLDOWN_RUNTIME` and `ROLLDOWN_WORKER_THREADS` (on native,
+   `TOKIO_WORKER_THREADS` is the fallback worker count); the async lanes and
+   the blocking cap follow from them. They are read once when the binding
+   loads, so the threaded WASI loader can size its Worker pool from the same
+   snapshot. There is no JS configuration API.
 
 7. **Generations do not overlap.** Shutdown closes admission, cancels or
    finishes accepted work and joins every worker thread, so TLS destructors

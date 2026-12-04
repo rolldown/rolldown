@@ -77,11 +77,11 @@ an already-failed handle, which a caller would not notice.
 
 ## Configuration
 
-- `RuntimeEnv::from_process()` is the only env read: `ROLLDOWN_RUNTIME`,
-  `ROLLDOWN_WORKER_THREADS`, `TOKIO_WORKER_THREADS` (native fallback when the
-  Rolldown value is missing, zero or malformed) and
-  `ROLLDOWN_MAX_BLOCKING_THREADS`. The park deadline and the drainer linger
-  stay at the crate defaults.
+- `RuntimeEnv::from_process()` is the only runtime env read: `ROLLDOWN_RUNTIME`,
+  `ROLLDOWN_WORKER_THREADS` and `TOKIO_WORKER_THREADS` (native fallback when the
+  Rolldown value is missing, zero or malformed). `ROLLDOWN_MAX_BLOCKING_THREADS`
+  sizes the native reader pool instead (`rolldown_utils::futures`). The park
+  deadline and the drainer linger stay at the crate defaults.
 - `resolve_runtime_config_for(target, env)` is the pure table:
 
   | target        | default flavor | `ROLLDOWN_RUNTIME=single` | `=multi`      | `ROLLDOWN_WORKER_THREADS`                                                                     |
@@ -95,8 +95,7 @@ an already-failed handle, which a caller would not notice.
   threads, not on these workers. MultiThread runs at least 2 workers,
   CurrentThread 1. `async_lanes` is `2 x readers` (8) on native macOS when that
   is below the worker count, else unset (every worker). The blocking cap is 1
-  on CurrentThread and `min(requested, lanes - 1)` on MultiThread. Why: design.md,
-  "Sizing".
+  on CurrentThread and `lanes - 1` on MultiThread. Why: design.md, "Sizing".
 
 - `resolved_runtime_config()` is a `OnceLock` forced by `lib.rs` `init()`, so
   a later `process.env` change cannot make the report differ from the runtime.

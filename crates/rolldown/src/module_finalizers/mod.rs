@@ -2600,8 +2600,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     &self,
     expr: &mut ast::NewExpression<'ast>,
   ) -> Option<()> {
-    let &rec_idx = self.ctx.module.new_url_references.get(&expr.node_id())?;
-    let rec = &self.ctx.module.import_records[rec_idx];
+    let reference = self.ctx.module.new_url_references.get(&expr.node_id())?;
+    let file_ref = reference.file_ref.as_ref()?;
+    let rec = &self.ctx.module.import_records[reference.import_record_idx];
     let is_callee_global_url = matches!(expr.callee.as_identifier(), Some(ident) if ident.name == "URL" && self.is_global_identifier_reference(ident));
 
     if !is_callee_global_url {
@@ -2625,12 +2626,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       _ => return None,
     }
 
-    let importee =
-      rec.resolved_module.and_then(|module_idx| self.ctx.modules[module_idx].as_normal())?;
-
-    // Look up the emitted asset filename via the FileEmitter bridge
-    let ref_id = self.ctx.file_emitter.file_ref_for_module(&importee.id)?;
-    let filename = self.ctx.file_emitter.get_file_name(&ref_id).ok()?;
+    let filename = self.ctx.file_emitter.get_file_name(file_ref).ok()?;
     let abs_path = self.ctx.options.cwd.join(&self.ctx.options.out_dir).join(filename.as_str());
     let mut import_path = self.ctx.chunk.relative_path_for(abs_path.as_path());
     // Keep the query and fragment, e.g. `sprite.svg#icon`, since they are part of the URL.

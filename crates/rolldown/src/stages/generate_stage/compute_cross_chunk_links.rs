@@ -2013,15 +2013,25 @@ impl GenerateStage<'_> {
     order_live_symbols: &FxHashSet<SymbolRef>,
     symbol_chunk_table: &SymbolChunkTable,
   ) {
-    // The loop below reads these once per module. They depend only on the link output.
-    let constant_owners: IndexVec<ModuleIdx, FxIndexSet<ModuleIdx>> = chunk_graph
-      .module_to_chunk
-      .par_iter_enumerated()
-      .map(|(module_idx, chunk)| {
-        if chunk.is_some() { self.read_constant_owners(module_idx) } else { FxIndexSet::default() }
-      })
-      .collect::<Vec<_>>()
-      .into();
+    // The loop below reads these once per module, and only with more than one chunk. They depend
+    // only on the link output.
+    let constant_owners: IndexVec<ModuleIdx, FxIndexSet<ModuleIdx>> =
+      if chunk_graph.chunk_table.len() > 1 {
+        chunk_graph
+          .module_to_chunk
+          .par_iter_enumerated()
+          .map(|(module_idx, chunk)| {
+            if chunk.is_some() {
+              self.read_constant_owners(module_idx)
+            } else {
+              FxIndexSet::default()
+            }
+          })
+          .collect::<Vec<_>>()
+          .into()
+      } else {
+        IndexVec::new()
+      };
     // For each module that has been absorbed as a facade namespace, we need to know
     // which other modules dynamically import it so we can tell whether the absorbed
     // namespace must be published cross-chunk. `EntryPoint::related_stmt_infos` only

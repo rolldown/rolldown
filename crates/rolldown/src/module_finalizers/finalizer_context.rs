@@ -79,7 +79,7 @@ pub struct ScopeHoistingFinalizerContext<'me> {
   /// True if any module in the bundle has enum member values to inline.
   /// Allows skipping enum inlining checks in the hot visitor path for enum-free bundles.
   pub has_enum_inlining: bool,
-  /// `experimentalInlineCommonChunks`: records and the bridges this chunk reads them through.
+  /// `inlineChunks`: records and the bridges this chunk reads them through.
   pub inline_state: &'me InlineCommonChunksState,
 }
 

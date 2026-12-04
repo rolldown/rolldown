@@ -19,7 +19,7 @@ test('uses the UTF-8 source size when inlining native JSON', async () => {
     const chunks = getOutputChunk(
       await bundle.generate({
         format: 'esm',
-        codeSplitting: { experimentalInlineCommonChunks: { maxSize: 256 } },
+        codeSplitting: { inlineChunks: { maxSize: 256 } },
       }),
     );
     const dataChunks = chunks.filter((chunk) => chunk.moduleIds.includes('./shared.json'));

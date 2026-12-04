@@ -179,7 +179,7 @@ fn verify_raw_options(raw_options: &crate::BundlerOptions) -> BuildResult<Vec<Bu
   if errors.is_empty() { Ok(warnings) } else { Err(errors.into()) }
 }
 
-/// `experimentalInlineCommonChunks` only works on one output shape. Any other shape is a
+/// `inlineChunks` only works on one output shape. Any other shape is a
 /// configuration error, so `maxSize > 0` either applies the selection rules or fails, never
 /// silently does nothing. See internal-docs/inline-common-chunks/design.md.
 fn verify_inline_common_chunks_options(
@@ -280,7 +280,7 @@ pub fn prepare_build_context(
       max_duplicated_size: options.max_duplicated_size.map_or(u64::MAX, |size| size as u64),
       exclude: options.exclude.clone().unwrap_or_default(),
     });
-  // `experimentalInlineCommonChunks` needs wrap-all strict execution order, so it turns the option
+  // `inlineChunks` needs wrap-all strict execution order, so it turns the option
   // on when the user left it out; `verify_raw_options` rejected an explicit `false`.
   let strict_execution_order =
     raw_options.strict_execution_order.unwrap_or_else(|| inline_common_chunks.is_some());

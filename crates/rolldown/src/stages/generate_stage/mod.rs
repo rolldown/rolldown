@@ -166,7 +166,7 @@ pub struct GenerateStage<'a> {
   /// `paths` option, it is resolved asynchronously here before entering sync rendering code,
   /// avoiding the need for `invoke_sync` which can cause deadlocks.
   resolved_paths: Option<PathsOutputOption>,
-  /// Decisions of `experimentalInlineCommonChunks`; empty unless the option is on.
+  /// Decisions of `inlineChunks`; empty unless the option is on.
   inline_state: InlineCommonChunksState,
   /// Carrier -> the records it prints, finalized and rendered for it (`finalize_inline_copies`);
   /// moved out when the files are instantiated.
@@ -215,7 +215,7 @@ impl<'a> GenerateStage<'a> {
 
     let ast_table = std::mem::take(&mut self.ast_table);
 
-    // Cross-chunk linking in two halves. `experimentalInlineCommonChunks` decides on the derived
+    // Cross-chunk linking in two halves. `inlineChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries
     // that demand (it only adds edges to the runtime chunk) into the one commit. Records stay
     // live chunks throughout, so their own edges are derived like any other chunk's, and the

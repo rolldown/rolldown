@@ -227,8 +227,11 @@ fn verify_inline_common_chunks_options(
     "`output.strictExecutionOrder` not to be `false` (when omitted, it is turned on)",
   );
   require(
-    matches!(raw_options.preserve_entry_signatures, Some(PreserveEntrySignatures::False)),
-    "`preserveEntrySignatures` to be explicitly set to `false`",
+    matches!(
+      raw_options.preserve_entry_signatures,
+      Some(PreserveEntrySignatures::False | PreserveEntrySignatures::ExportsOnly)
+    ),
+    "`preserveEntrySignatures` to be explicitly set to `false` to allow removing unused entry exports or to `'exports-only'` to preserve them",
   );
   require(raw_options.preserve_modules != Some(true), "`output.preserveModules` to be off");
   let experimental = raw_options.experimental.as_ref();

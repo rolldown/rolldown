@@ -668,9 +668,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // If it is in partial scan mode, we need to invalidate the changed modules
     // and re-fetch them, do nothing in full scan mode. Files re-queued by a
     // previous aborted scan (`pending_rescans`) are retried alongside, unless
-    // `retry_pending_rescans` is off.
+    // `retry_pending_rescans` is off. A file deleted since it was queued is dropped:
+    // a rebuild can queue it from `pending_build_rescans` after the HMR stage of
+    // its task left the queue.
     let retried_rescans = if self.retry_pending_rescans {
-      std::mem::take(&mut self.cache.pending_rescans)
+      let queued = std::mem::take(&mut self.cache.pending_rescans);
+      queued.into_iter().filter(|queued| !self.cache.is_deleted_module(&queued.id)).collect()
     } else {
       self.cache.pending_rescans.retain(|queued| fetch_mode.iter().all(|id| id.id != queued.id));
       Vec::new()

@@ -1753,9 +1753,9 @@ mod tests {
     assert!(!state_after_visit.last_build_errored && !state_after_visit.has_stale_output);
   }
 
-  /// Deleting a fetched route's file rescans the proxy in the HMR stage, and that scan fails
-  /// to resolve the file. The proxy is then queued for a rescan, so the next compile scans and
-  /// reports the missing file instead of serving the deleted module from the graph.
+  /// Deleting a fetched route's file puts the file in `ScanStageCache::deleted_paths`, and the
+  /// HMR stage does not fetch the proxy. So the next compile scans and reports the missing file
+  /// instead of serving the deleted module from the graph.
   #[cfg(feature = "testing")]
   #[tokio::test]
   async fn lazy_repeat_visit_reports_a_deleted_route_file() {

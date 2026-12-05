@@ -12,7 +12,32 @@ fn main() {
   // wasi-libc's `malloc`, so Rust allocations take the same lock.
   // See internal-docs/async-runtime/implementation.md, "Threaded WASI heap sync".
   emit_use_mimalloc_cfg();
+  emit_threadless_initial_memory();
   setup();
+}
+
+/// `wasm32-wasip1` imports a memory that the loader creates with `napi.wasm.threadlessInitialMemory`
+/// pages. Without `--initial-memory`, the linker's minimum is only data plus stack, and wasi-libc's
+/// `malloc` never uses the pages between that and the loader's size: it grows past them. Matching the
+/// two lets `malloc` use those pages, so more builds stay at or under 64 MiB, where V8 still counts
+/// grown wasm memory at its size instead of rounding it up to 128 MiB.
+fn emit_threadless_initial_memory() {
+  if std::env::var("TARGET").as_deref() != Ok("wasm32-wasip1") {
+    return;
+  }
+  let manifest_dir =
+    std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by Cargo");
+  let package_json =
+    std::path::Path::new(&manifest_dir).join("../../packages/rolldown/package.json");
+  println!("cargo::rerun-if-changed={}", package_json.display());
+  let text = std::fs::read_to_string(&package_json).expect("read packages/rolldown/package.json");
+  let pages: u64 = text
+    .split("\"threadlessInitialMemory\":")
+    .nth(1)
+    .and_then(|rest| rest.trim_start().split(|c: char| !c.is_ascii_digit()).next())
+    .and_then(|digits| digits.parse().ok())
+    .expect("napi.wasm.threadlessInitialMemory in packages/rolldown/package.json");
+  println!("cargo::rustc-link-arg=--initial-memory={}", pages * 64 * 1024);
 }
 
 /// Sets `cfg(use_mimalloc)` when mimalloc is the global allocator. `mimalloc-safe` is

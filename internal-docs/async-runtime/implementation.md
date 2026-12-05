@@ -356,6 +356,14 @@ The threadless loaders start at `napi.wasm.threadlessInitialMemory`: 128 pages,
 data, and the rest leaves room for the data to grow. `initialMemory` (1 GiB) is
 for the threaded flavor.
 
+`crates/rolldown_binding/build.rs` links `wasm32-wasip1` with `--initial-memory`
+set to the same 128 pages (read from `package.json`). Without it the module's
+minimum is only stack plus data (88 pages), and wasi-libc's `malloc` starts its
+heap there and grows past the loader's pages, never using the 2.5 MiB between.
+In workerd, V8 counts grown wasm memory rounded up to a power of two, so a build
+that stays at or under 64 MiB is charged 64 MiB and one just over it 128 MiB;
+see [workerd managed instance](../workerd-managed-instance/implementation.md).
+
 Why 4 MiB (napi-build's default is 64 MB, half of the 128 MB Workers budget):
 the threadless build, and the JS thread of the threaded one (sync APIs, and the
 whole build under `ROLLDOWN_RUNTIME=single`), run on this shadow stack. Real

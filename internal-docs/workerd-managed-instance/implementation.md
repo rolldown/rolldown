@@ -77,8 +77,10 @@ result stays readable after disposal and keeps no instance alive.
 What a plugin keeps still holds its binding wrapper, whose methods close over
 the instance's emnapi env, so it keeps that instance's Memory alive. The native
 data behind a wrapper waits for its GC finalizer, as on every other build.
-Wasm memory adds no GC pressure, so rebuilds on one instance grow its memory
-until the host collects. Freeing that data earlier is a separate change
+V8 counts wasm memory as external memory, rounded up to a power of two once it
+has grown (V8 15.8+: 67 MiB is counted as 128 MiB), next to about 7.4 MiB for the
+compiled module and 7.5 MiB for each instance. Wasm memory never shrinks, so
+rebuilds on one instance keep its peak until the instance is dropped. Freeing that data earlier is a separate change
 (#11899).
 
 ## Tests

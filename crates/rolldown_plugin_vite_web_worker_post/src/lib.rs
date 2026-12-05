@@ -12,6 +12,10 @@ use crate::ast_visitor::WebWorkerPostVisitor;
 pub struct ViteWebWorkerPostPlugin;
 
 impl Plugin for ViteWebWorkerPostPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Rewrites import.meta to use the worker location in web worker bundles.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-web-worker-post")
   }

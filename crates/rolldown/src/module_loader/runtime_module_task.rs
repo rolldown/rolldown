@@ -172,6 +172,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       repr_name: "rolldown_runtime".to_string(),
       stable_id: StableModuleId::new(&RUNTIME_MODULE_ID, &self.ctx.options.cwd),
       id: RUNTIME_MODULE_ID,
+      description: Some(arcstr::literal!("Rolldown runtime helpers used by the bundle.")),
 
       debug_id: stabilize_id(RUNTIME_MODULE_KEY, &self.ctx.options.cwd),
       exec_order: u32::MAX,

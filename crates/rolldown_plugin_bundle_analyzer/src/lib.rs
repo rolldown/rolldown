@@ -94,6 +94,10 @@ pub(crate) struct ModuleData {
 }
 
 impl Plugin for BundleAnalyzerPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Reports which modules and dependencies each chunk contains.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:bundle-analyzer")
   }

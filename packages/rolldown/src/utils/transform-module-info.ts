@@ -31,6 +31,18 @@ export function transformModuleInfo(
     get code() {
       return info.code;
     },
+    get description() {
+      return info.description ?? undefined;
+    },
+    set description(value: ModuleInfo['description']) {
+      // A plugin can override the description on its own ModuleInfo snapshot.
+      Object.defineProperty(this, 'description', {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    },
     id,
     importers: info.importers,
     dynamicImporters: info.dynamicImporters,

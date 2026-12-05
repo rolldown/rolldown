@@ -13,4 +13,13 @@ pub struct InputItem {
 pub struct PluginItem {
   pub name: String,
   pub plugin_id: u32,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[ts(optional)]
+  pub package_name: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[ts(optional)]
+  pub version: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[ts(optional)]
+  pub description: Option<String>,
 }

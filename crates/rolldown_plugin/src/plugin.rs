@@ -30,7 +30,33 @@ pub type HookResolveFileUrlReturn = Result<Option<String>>;
 pub type HookInjectionOutputReturn = Result<Option<String>>;
 pub type HookHotUpdateReturn = Result<Option<Vec<ArcStr>>>;
 
+/// Informational metadata exposed to tools inspecting the build.
+/// See internal-docs/devtools/implementation.md.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PluginMeta<'a> {
+  pub package_name: Option<&'a str>,
+  pub version: Option<&'a str>,
+  pub description: Option<&'a str>,
+}
+
+impl PluginMeta<'static> {
+  pub const fn builtin(description: &'static str) -> Self {
+    Self {
+      package_name: Some("rolldown"),
+      version: Some(env!("CARGO_PKG_VERSION")),
+      description: Some(description),
+    }
+  }
+}
+
 pub trait Plugin: Any + Debug + Send + Sync + 'static {
+  const META: PluginMeta<'static> =
+    PluginMeta { package_name: None, version: None, description: None };
+
+  fn meta(&self) -> PluginMeta<'_> {
+    Self::META
+  }
+
   fn new_shared(plugin: Self) -> SharedPluginable
   where
     Self: Sized,

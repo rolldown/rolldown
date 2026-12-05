@@ -38,6 +38,10 @@ impl ChunkImportMapPlugin {
 }
 
 impl Plugin for ChunkImportMapPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Generates an import map from stable chunk names to output files.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:chunk-import-map")
   }

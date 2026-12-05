@@ -26,6 +26,10 @@ pub struct ViteManifestPlugin {
 }
 
 impl Plugin for ViteManifestPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Generates Vite's build manifest of output chunks and assets.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-manifest")
   }

@@ -10,6 +10,10 @@ use rolldown_utils::dataurl::is_data_url;
 pub struct ViteLoadFallbackPlugin;
 
 impl Plugin for ViteLoadFallbackPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Loads files whose module IDs include a query string or fragment.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-load-fallback")
   }

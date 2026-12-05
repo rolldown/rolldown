@@ -32,6 +32,10 @@ pub struct ViteDynamicImportVarsPlugin {
 }
 
 impl Plugin for ViteDynamicImportVarsPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Expands variable dynamic imports into a set of matching modules.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-dynamic-import-vars")
   }
@@ -58,6 +62,9 @@ impl Plugin for ViteDynamicImportVarsPlugin {
   async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == DYNAMIC_IMPORT_HELPER).then_some(HookLoadOutput {
       code: arcstr::literal!(include_str!("dynamic-import-helper.js")),
+      description: Some(arcstr::literal!(
+        "Looks up the module matched by a variable dynamic import."
+      )),
       ..Default::default()
     }))
   }

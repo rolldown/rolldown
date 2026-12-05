@@ -279,6 +279,9 @@ impl ViteResolvePlugin {
 }
 
 impl Plugin for ViteResolvePlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Resolves imports using Vite's module resolution rules.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("rolldown:vite-resolve")
   }
@@ -609,6 +612,9 @@ impl Plugin for ViteResolvePlugin {
       };
       return Ok(Some(HookLoadOutput {
         code: format!("import * as m from {module_id_literal};module.exports = {value};").into(),
+        description: Some(
+          format!("Exposes the external module {module_id} to require() in ESM output.").into(),
+        ),
         ..Default::default()
       }));
     }
@@ -619,34 +625,27 @@ impl Plugin for ViteResolvePlugin {
       // that throws on property access.
       let is_browser_field_false = id_without_prefix.is_empty();
 
-      if self.resolve_options.is_bundled {
+      let code = if self.resolve_options.is_bundled {
         if self.resolve_options.is_production || is_browser_field_false {
           // rolldown treats missing export as an error, and will break the bundle.
           // So use cjs to avoid it.
-          return Ok(Some(HookLoadOutput {
-            code: arcstr::literal!("module.exports = {}"),
-            ..Default::default()
-          }));
+          arcstr::literal!("module.exports = {}")
         } else {
-          return Ok(Some(HookLoadOutput {
-            // trim leading `:`
-            code: get_development_build_browser_external_module_code(&id_without_prefix[1..]),
-            ..Default::default()
-          }));
+          // trim leading `:`
+          get_development_build_browser_external_module_code(&id_without_prefix[1..])
         }
       } else if self.resolve_options.is_production || is_browser_field_false {
         // unbundled dev serves this module as is, so it needs to be esm
-        return Ok(Some(HookLoadOutput {
-          code: arcstr::literal!("export default {}"),
-          ..Default::default()
-        }));
+        arcstr::literal!("export default {}")
       } else {
-        return Ok(Some(HookLoadOutput {
-          // trim leading `:`
-          code: get_development_dev_browser_external_module_code(&id_without_prefix[1..]),
-          ..Default::default()
-        }));
-      }
+        // trim leading `:`
+        get_development_dev_browser_external_module_code(&id_without_prefix[1..])
+      };
+      return Ok(Some(HookLoadOutput {
+        code,
+        description: Some(arcstr::literal!("Stub for a module excluded from the browser build.")),
+        ..Default::default()
+      }));
     }
 
     if args.id.starts_with(OPTIONAL_PEER_DEP_ID) {
@@ -659,6 +658,9 @@ impl Plugin for ViteResolvePlugin {
           peer_dep,
           parent_dep,
           self.resolve_options.is_production,
+        ),
+        description: Some(
+          format!("Stub for {parent_dep}'s missing optional peer dependency {peer_dep}.").into(),
         ),
         ..Default::default()
       }));

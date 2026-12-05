@@ -13,7 +13,7 @@ use crate::{
   HookAddonArgs, HookBuildEndArgs, HookBuildStartArgs, HookCloseBundleArgs, HookFilterArgs,
   HookGenerateBundleArgs, HookInjectionOutputReturn, HookLoadArgs, HookRenderChunkArgs,
   HookRenderStartArgs, HookResolveFileUrlArgs, HookResolveIdArgs, HookTransformArgs, HookUsage,
-  Plugin, PluginHookMeta, SharedLoadPluginContext, SharedTransformPluginContext,
+  Plugin, PluginHookMeta, PluginMeta, SharedLoadPluginContext, SharedTransformPluginContext,
   types::{
     hook_hot_update_args::HookHotUpdateArgs, hook_render_error::HookRenderErrorArgs,
     hook_transform_ast_args::HookTransformAstArgs, hook_write_bundle_args::HookWriteBundleArgs,
@@ -114,6 +114,7 @@ macro_rules! define_hooks {
 pub struct Pluginable {
   plugin: Box<ErasedPlugin>,
   name: fn(&ErasedPlugin) -> Cow<'static, str>,
+  meta: fn(&ErasedPlugin) -> PluginMeta<'_>,
   hook_filter_matches: fn(&ErasedPlugin, &PluginContext, HookFilterArgs<'_>) -> bool,
   hook_usage: HookUsage,
   hooks: PluginHooks,
@@ -350,6 +351,7 @@ impl Pluginable {
     Self {
       plugin: Box::new(plugin),
       name: name::<T>,
+      meta: meta::<T>,
       hook_filter_matches: hook_filter_matches::<T>,
       hook_usage,
       hooks,
@@ -363,6 +365,10 @@ impl Pluginable {
 
   pub fn call_name(&self) -> Cow<'static, str> {
     (self.name)(self.plugin.as_ref())
+  }
+
+  pub fn call_meta(&self) -> PluginMeta<'_> {
+    (self.meta)(self.plugin.as_ref())
   }
 
   pub fn call_hook_filter_matches(&self, ctx: &PluginContext, args: HookFilterArgs<'_>) -> bool {
@@ -390,6 +396,10 @@ fn plugin_ref<T: Plugin>(plugin: &ErasedPlugin) -> &T {
 
 fn name<T: Plugin>(plugin: &ErasedPlugin) -> Cow<'static, str> {
   Plugin::name(plugin_ref::<T>(plugin))
+}
+
+fn meta<T: Plugin>(plugin: &ErasedPlugin) -> PluginMeta<'_> {
+  Plugin::meta(plugin_ref::<T>(plugin))
 }
 
 fn hook_filter_matches<T: Plugin>(

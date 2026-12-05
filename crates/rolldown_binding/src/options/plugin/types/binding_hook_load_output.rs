@@ -15,6 +15,7 @@ use crate::types::binding_sourcemap::BindingSourcemap;
 pub struct BindingHookLoadOutput {
   #[napi(ts_type = "string")]
   pub code: BindingSharedString,
+  pub description: Option<String>,
   #[napi(ts_type = "boolean | 'no-treeshake'")]
   pub module_side_effects: Option<BindingHookSideEffects>,
   pub declared_module_size: Option<f64>,
@@ -28,6 +29,7 @@ impl TryFrom<BindingHookLoadOutput> for HookLoadOutput {
   fn try_from(value: BindingHookLoadOutput) -> Result<Self, Self::Error> {
     Ok(Self {
       code: value.code.into(),
+      description: value.description.map(Into::into),
       map: value.map.map(TryInto::try_into).transpose()?,
       side_effects: value.module_side_effects.map(TryInto::try_into).transpose()?,
       declared_module_size: value
@@ -43,6 +45,7 @@ impl From<HookLoadOutput> for BindingHookLoadOutput {
   fn from(value: HookLoadOutput) -> Self {
     Self {
       code: value.code.into(),
+      description: value.description.map(|description| description.to_string()),
       map: value.map.map(|map| map.to_json_string().into()),
       module_side_effects: value.side_effects.map(Into::into),
       #[expect(clippy::cast_precision_loss, reason = "module sizes are far below 2^53")]

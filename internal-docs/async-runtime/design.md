@@ -258,9 +258,10 @@ Three facts follow:
 
 **What checks them.** clippy checks the `.await` part of rule 2
 (`await_holding_lock`, `await_holding_refcell_ref`, and the DashMap types in
-`clippy.toml`). Review checks the rest. The Rust tests poll a build on a tokio
-thread, so its Rayon calls go to Rayon's global pool and nothing stacks on
-them. Only the Node tests and the bench run the real layout.
+`clippy.toml`). Review checks the rest. The fixture tests, the Node tests and
+the bench poll each build on a runtime worker, so they run the real layout;
+other Rust tests that poll a build on their own thread send its Rayon calls to
+Rayon's global pool, where nothing stacks.
 
 **Rejected: prevent stacking in the runtime.** Three designs were tried. Each
 closed one hang and opened another. Polling futures on their own threads would

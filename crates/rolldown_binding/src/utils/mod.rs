@@ -42,7 +42,7 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
     let result = napi::bindgen_prelude::execute_tokio_future_with_finalize_callback(
       env.raw(),
       fut,
-      |env, value| unsafe { T::to_napi_value(env, value) },
+      |env, value| unsafe { resolved_value_to_js(env, value) },
       Some(Box::new(|_| crate::shutdown_async_runtime())),
     );
     match result {
@@ -54,7 +54,40 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
     }
   }
   #[cfg(not(all(target_family = "wasm", tokio_unstable)))]
-  env.spawn_future(fut)
+  {
+    let promise =
+      napi::bindgen_prelude::execute_tokio_future(env.raw(), fut, |env, value| unsafe {
+        resolved_value_to_js(env, value)
+      })?;
+    Ok(PromiseRaw::new(env.raw(), promise))
+  }
+}
+
+/// Converts the value of a settled binding future for its promise.
+///
+/// A conversion that throws leaves the exception pending. napi-rs then rejects the promise with a
+/// new error, and Node-API refuses that call while an exception is pending, so the promise never
+/// settles. Taking the exception out makes it the rejection.
+unsafe fn resolved_value_to_js<T: ToNapiValue>(
+  env: napi::sys::napi_env,
+  value: T,
+) -> napi::Result<napi::sys::napi_value> {
+  unsafe { T::to_napi_value(env, value) }.map_err(|error| {
+    let mut pending = false;
+    let mut exception = std::ptr::null_mut();
+    if unsafe { napi::sys::napi_is_exception_pending(env, &raw mut pending) }
+      == napi::sys::Status::napi_ok
+      && pending
+      && unsafe { napi::sys::napi_get_and_clear_last_exception(env, &raw mut exception) }
+        == napi::sys::Status::napi_ok
+    {
+      napi::Error::from(unsafe {
+        napi::bindgen_prelude::Unknown::from_raw_unchecked(env, exception)
+      })
+    } else {
+      error
+    }
+  })
 }
 
 #[napi]

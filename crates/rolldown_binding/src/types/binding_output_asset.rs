@@ -79,37 +79,108 @@ fn asset_source_for_js<'env>(
       #[cfg(not(target_family = "wasm"))]
       object.set_named_property("inner", BufferSlice::copy_from(env, value)?)?;
       #[cfg(target_family = "wasm")]
-      object.set_named_property("inner", js_owned_buffer(env, value)?)?;
+      object.set_named_property("inner", js_owned_bytes(env, value)?)?;
     }
   }
   Ok(object)
 }
 
-/// A `Buffer` that holds a copy of `data` in the JS heap only.
+/// A copy of `data` in the JS heap only: a `Buffer`, or a `Uint8Array` when the runtime has no
+/// `Buffer` (browsers, workerd without `nodejs_compat`).
 ///
 /// `BufferSlice::copy_from` also asks for the data pointer of the copy. emnapi answers with a
 /// second copy in Wasm memory, which only a GC finalizer frees. Without that pointer,
 /// `napi_create_buffer_copy` keeps no Wasm memory.
 /// See internal-docs/bundler-data-lifecycle/implementation.md.
 #[cfg(target_family = "wasm")]
-fn js_owned_buffer<'env>(
+fn js_owned_bytes<'env>(
   env: &'env Env,
   data: &[u8],
 ) -> napi::Result<napi::bindgen_prelude::Unknown<'env>> {
+  use napi::sys;
+
+  let raw_env = env.raw();
   let mut value = std::ptr::null_mut();
-  napi::check_status!(
-    unsafe {
-      napi::sys::napi_create_buffer_copy(
-        env.raw(),
-        data.len(),
-        data.as_ptr().cast(),
-        std::ptr::null_mut(),
-        &raw mut value,
-      )
-    },
-    "Failed to copy the asset source to JS"
-  )?;
-  Ok(unsafe { napi::bindgen_prelude::Unknown::from_raw_unchecked(env.raw(), value) })
+  if has_buffer(raw_env) {
+    napi::check_status!(
+      unsafe {
+        sys::napi_create_buffer_copy(
+          raw_env,
+          data.len(),
+          data.as_ptr().cast(),
+          std::ptr::null_mut(),
+          &raw mut value,
+        )
+      },
+      "Failed to copy the asset source to JS"
+    )?;
+  } else {
+    // `slice()` copies a view of `data` in Wasm memory into the JS heap, and the view is dropped.
+    // Nothing between the two allocates in Wasm memory, so no memory growth detaches the view.
+    let mut view = std::ptr::null_mut();
+    let mut slice = std::ptr::null_mut();
+    napi::check_status!(
+      unsafe {
+        emnapi_create_memory_view(
+          raw_env,
+          EMNAPI_UINT8_ARRAY,
+          data.as_ptr().cast_mut().cast(),
+          data.len(),
+          None,
+          std::ptr::null_mut(),
+          &raw mut view,
+        )
+      },
+      "Failed to view the asset source"
+    )?;
+    napi::check_status!(
+      unsafe { sys::napi_get_named_property(raw_env, view, c"slice".as_ptr(), &raw mut slice) },
+      "Failed to get Uint8Array slice"
+    )?;
+    napi::check_status!(
+      unsafe { sys::napi_call_function(raw_env, view, slice, 0, std::ptr::null(), &raw mut value) },
+      "Failed to copy the asset source to JS"
+    )?;
+  }
+  Ok(unsafe { napi::bindgen_prelude::Unknown::from_raw_unchecked(raw_env, value) })
+}
+
+/// Whether emnapi can make a `Buffer`. emnapi looks for `Buffer` once, when it starts, so this
+/// asks once per Wasm instance, by making an empty `Buffer`.
+#[cfg(target_family = "wasm")]
+fn has_buffer(env: napi::sys::napi_env) -> bool {
+  static HAS_BUFFER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+  *HAS_BUFFER.get_or_init(|| {
+    let mut buffer = std::ptr::null_mut();
+    let status =
+      unsafe { napi::sys::napi_create_buffer(env, 0, std::ptr::null_mut(), &raw mut buffer) };
+    if status != napi::sys::Status::napi_pending_exception {
+      return true;
+    }
+    // emnapi threw its "does not support Buffer" error.
+    let mut error = std::ptr::null_mut();
+    unsafe { napi::sys::napi_get_and_clear_last_exception(env, &raw mut error) };
+    false
+  })
+}
+
+/// `emnapi_memory_view_type::emnapi_uint8_array`.
+#[cfg(target_family = "wasm")]
+const EMNAPI_UINT8_ARRAY: i32 = 1;
+
+#[cfg(target_family = "wasm")]
+#[link(wasm_import_module = "emnapi")]
+unsafe extern "C" {
+  /// A typed array over Wasm memory, with no copy. See emnapi's `emnapi.h`.
+  fn emnapi_create_memory_view(
+    env: napi::sys::napi_env,
+    typedarray_type: i32,
+    external_data: *mut std::ffi::c_void,
+    byte_length: usize,
+    finalize_cb: napi::sys::napi_finalize,
+    finalize_hint: *mut std::ffi::c_void,
+    result: *mut napi::sys::napi_value,
+  ) -> napi::sys::napi_status;
 }
 
 /// The getters of `BindingOutputAsset` as plain data.

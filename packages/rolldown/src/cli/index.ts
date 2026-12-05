@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { version } from '../../package.json';
+import '../process-exit';
 import { parseCliArguments } from './arguments';
 import { showHelp } from './commands/help';
 import { logger } from './logger';

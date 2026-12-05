@@ -37,10 +37,12 @@ point). The timer host is a record-only stub, not upstream's JS relay (see
 
 ### Process exit
 
-On native, `setup.ts` calls `markProcessExiting()` from the main thread's
-`process` `exit` event. After that, `shutdown` at environment teardown returns
-at once: the workers stay parked and the process exit ends them, as it ends
-main's global Rayon pool.
+On native, `process-exit.ts` calls `markProcessExiting()` from the main
+thread's `process` `exit` event. After that, `shutdown` at environment teardown
+returns at once: the workers stay parked and the process exit ends them, as it
+ends main's global Rayon pool. The main entry (through `setup.ts`) and the CLI
+import it. A process that loads only a sub-entry, such as `rolldown/utils`,
+keeps the full `shutdown`: safe, only slower to exit.
 
 - Why: a full `shutdown` joins every pool worker. Each one then runs mimalloc's
   thread teardown, and those run one at a time under a lock all threads share.
@@ -50,9 +52,13 @@ main's global Rayon pool.
 - Not "stop without joining": workers would then run their thread teardown
   while the main thread runs the process teardown, mimalloc's included.
 - Worker threads and WASI keep the full `shutdown`: only the native main
-  thread marks the exit. If an embedder fires `exit` and loads the binding
-  again in the same process, the runtime was never stopped, so the next
-  registration reuses it.
+  thread marks the exit.
+- Only a real exit marks it: `process._exiting` is true for a natural exit and
+  for `process.exit()`, false for a plain `process.emit('exit')`. Electron
+  emits `exit` when a renderer's context goes away while the process lives on;
+  that teardown must still cancel and wait for the page's tasks.
+- `process.exit()` runs no environment cleanup hooks at all, so on that path
+  the workers were never joined, with or without the mark.
 
 ## Rust core: facades, module loader, Rayon
 

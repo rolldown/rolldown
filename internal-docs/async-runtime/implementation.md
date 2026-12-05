@@ -50,8 +50,9 @@ only slower to exit.
 - Why: a full `shutdown` joins every pool worker. Each one then runs mimalloc's
   thread teardown, and those run one at a time under a lock all threads share.
   The pool threads own the pages of scan, link and generate, so the cost grows
-  with the build: react-10000 on a 13-core Linux VM spent 14.5 ms from the
-  `exit` event to the process end, main 8.8 ms, and 7.0 ms with the skip.
+  with the build: react-10000 on a 13-vCPU Linux VM (OrbStack on an M4 Pro)
+  spent 14.4 ms from the `exit` event to the process end, main 9.2 ms, and
+  6.9 ms with the skip.
 - Not "stop without joining": workers would then run their thread teardown
   while the main thread runs the process teardown, mimalloc's included.
 - Worker threads and WASI keep the full `shutdown`: only the native main

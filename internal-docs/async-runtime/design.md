@@ -210,7 +210,10 @@ admits one blocking task and runs it inline.
 
 Measured on an M4 Pro (14 cores), an M5 Ultra (36 cores, macOS) and a 32-vCPU
 Linux VM on the M5 Ultra, against main (tokio plus the global Rayon pool), with
-interleaved runs on the rolldown benchmarks:
+interleaved runs on the rolldown benchmarks. Every Linux number here comes from
+an OrbStack VM on a Mac: macOS schedules its vCPUs (on performance and
+efficiency cores on the M4 Pro), so the Linux conclusions about thread counts
+are not bare-metal Linux evidence; bare-metal Linux is unmeasured.
 
 - The PR's old default, 1.5 x physical cores, lost up to 40% on the M5 Ultra
   (react-10000 578 vs 414 ms, 2.3x the CPU): idle workers cost CPU and wakeups,
@@ -224,10 +227,11 @@ interleaved runs on the rolldown benchmarks:
 - Capping the async lanes at 8 on the 36-core Mac while the pool keeps 36 for
   the link and render stages: react-10000 -6%, react-dashboard -4%, Vite
   react-dashboard -13%, three -6% against main. On the M4 Pro 7 lanes is best
-  and 8 is within noise. On Linux any cap is slower (8 lanes +10 to +17%), so
-  the cap is macOS only.
-- The Linux result matches the readers: Linux reads scale with cores, so its
-  reader pool does too, and nothing in the kernel makes fewer lanes cheaper.
+  and 8 is within noise. On the Linux VM any cap was slower (8 lanes +10 to
+  +17%), so the cap is macOS only.
+- That matches the readers: on Linux main sizes the reader pool by the cores
+  because Linux reads scale with them, and nothing in the kernel makes fewer
+  lanes cheaper. The reader count is main's rule and this PR keeps it.
 - On a 13-vCPU Linux VM the scan was slower than main's. That VM is OrbStack on
   the M4 Pro: macOS schedules its vCPUs on performance and efficiency cores, so
   its numbers are not bare-metal Linux numbers, and nothing that depends on

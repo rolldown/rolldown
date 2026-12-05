@@ -1075,11 +1075,14 @@ impl GenerateStage<'_> {
         continue;
       };
       let is_emitted_entry_chunk = if meta.contains(ChunkMeta::EmittedChunk) {
-        if matches!(chunk.preserve_entry_signature, Some(PreserveEntrySignatures::AllowExtension)) {
+        if matches!(chunk.preserve_entry_signature, Some(PreserveEntrySignatures::AllowExtension))
+          && chunk.file_name.is_none()
+        {
           true
         } else {
-          // If an emitted chunk has other `preserveEntrySignatures` values, we can't optimize it.
-          // The facade chunk needs to be preserved.
+          // If an emitted chunk has other `preserveEntrySignatures` values or an explicit
+          // `fileName`, we can't optimize it. The facade chunk needs to be preserved.
+          // See internal-docs/code-splitting/implementation.md.
           continue;
         }
       } else {

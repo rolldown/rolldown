@@ -36,11 +36,11 @@ impl Fixture {
   }
 
   pub fn run_integration_test(self) {
-    run_on_runtime(self.run_inner(vec![]));
+    rolldown_utils::futures::block_on(self.run_inner(vec![]));
   }
 
   pub fn run_integration_test_with_plugins(self, plugins: Vec<SharedPluginable>) {
-    run_on_runtime(self.run_inner(plugins));
+    rolldown_utils::futures::block_on(self.run_inner(plugins));
   }
 
   async fn run_inner(self, plugins: Vec<SharedPluginable>) {
@@ -126,16 +126,5 @@ impl Fixture {
         ..Default::default()
       });
     }
-  }
-}
-
-/// Polls the test on a runtime worker, as production polls a build, so its Rayon calls run on the
-/// runtime's pool and other work can stack on them. Polled on the test thread, they would go to
-/// Rayon's global pool instead. See internal-docs/async-runtime/design.md, "Rules for code on the
-/// runtime".
-fn run_on_runtime(test: impl Future<Output = ()> + Send + 'static) {
-  let task = rolldown_utils::futures::spawn(Box::pin(test));
-  if let Err(err) = rolldown_utils::futures::block_on(task) {
-    panic!("{err}");
   }
 }

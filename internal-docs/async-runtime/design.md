@@ -245,8 +245,9 @@ Three facts follow:
    `OnceLock` or `LazyLock` initializer. Copy what you need, drop the guard,
    then call. Work stacked on your thread, or on a thread that runs one of your
    jobs, may take the same lock and never return. A value that only your own
-   stack can reach (`&mut`, or `!Sync`) is fine. So is an `async_lock::Mutex`:
-   a task that wants it gets `Pending`.
+   function can reach (a local, or a `&mut` you hold) is fine; a thread-local
+   is reachable by stacked work. So is an `async_lock::Mutex`: a task that
+   wants it gets `Pending`.
 3. **A Rayon job is plain CPU or file work.** It ends without help from a
    future. Await what the job needs first and pass the value in. To use a Rayon
    result in a future, spawn the job and await its channel (`spawn_on_rayon`).
@@ -258,10 +259,13 @@ Three facts follow:
 
 **What checks them.** clippy checks the `.await` part of rule 2
 (`await_holding_lock`, `await_holding_refcell_ref`, and the DashMap types in
-`clippy.toml`). Review checks the rest. The fixture tests, the Node tests and
-the bench poll each build on a runtime worker, so they run the real layout;
-other Rust tests that poll a build on their own thread send its Rayon calls to
-Rayon's global pool, where nothing stacks.
+`clippy.toml`). Review checks the rest. The Rust tests that build through
+`rolldown_testing`'s `IntegrationTest` (every fixture and most tests under
+`crates/rolldown/tests`), the Node tests and the bench run each build on a
+runtime worker, so they run the real layout. A Rust test that awaits
+`Bundler` itself on its own thread sends the build's Rayon calls to Rayon's
+global pool, where nothing stacks. clippy does not see a guard inside another
+type (`Option<Ref>`).
 
 **Rejected: prevent stacking in the runtime.** Three designs were tried. Each
 closed one hang and opened another. Polling futures on their own threads would

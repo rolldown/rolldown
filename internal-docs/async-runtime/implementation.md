@@ -131,8 +131,7 @@ an already-failed handle, which a caller would not notice.
 - Root `Cargo.toml` `[patch.crates-io]` also points `napi-async-runtime` at a
   local copy with the wake coalescing, idle spin, `async_lanes`, worker exit
   hook, a second run queue (one for all workers) for what pool workers
-  schedule, taken before other threads' wakes, a spinner that hands its spin to
-  a parked lingerer when it finds work (Linux only), and sharded hot-path
+  schedule, taken before other threads' wakes, and sharded hot-path
   counters (its default `runnable-gauges` feature stays off here) (design.md,
   "Sizing"). CI cannot build that path: it waits for a
   napi-async-runtime release with these changes.

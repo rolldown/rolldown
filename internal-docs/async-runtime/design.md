@@ -257,20 +257,15 @@ are not bare-metal Linux evidence; bare-metal Linux is unmeasured.
 - JS hooks were 4 to 6% slower on that VM because the JS thread woke workers
   itself: 3 to 5 times main's JS-thread futex wakes on a hook-heavy build. Only
   one idle drainer spins at a time, and it stopped spinning when it found work,
-  so the JS thread's next push had to wake a parked one. On Linux the spinner
-  now wakes a parked lingerer to take over the spin before it runs what it
-  found, as tokio's last searching worker notifies another worker. The
-  JS-thread wakes dropped to about 1.3 to 2 times main's, at no extra CPU
-  against the plain spin (the PR still uses about 18% more CPU than main on
-  that benchmark), and the hook round-trip benchmark went from +4.6% to +1.1%
-  (sync) and +5.7% to +2.9% (async) against main in paired runs; builds moved
-  by up to about 2%, none slower. Bare-metal Linux is unmeasured, and the VM's
-  futex wakes cost more than bare metal's, so the gain there may be smaller.
-- The handoff is Linux only. On macOS (M4 Pro) it gained no wall time, cost
-  about 11% more CPU on the hook benchmark and made react-dashboard (a JS
-  plugin per CSS file) 1.4 to 2.3% slower. Other targets (Windows, Android,
-  FreeBSD, threaded WASI) are unmeasured and keep the plain spin; threadless
-  WASI has no spin at all.
+  so the JS thread's next push had to wake a parked one.
+- Rejected: a spinner that hands its spin to a parked lingerer when it finds
+  work, as tokio's last searching worker notifies another worker. On that VM it
+  cut the JS-thread wakes to about 1.3 to 2 times main's and the hook
+  round-trip gap from +4.6% to +1.1% (sync) and +5.7% to +2.9% (async), but the
+  VM is not Linux evidence, and on macOS (M4 Pro) it gained no wall time, cost
+  about 11% more CPU on the hook benchmark and made react-dashboard (a JS plugin
+  per CSS file) 1.4 to 2.3% slower. Every target keeps the plain spin;
+  threadless WASI has no spin at all.
 
 ## Unresolved Questions
 

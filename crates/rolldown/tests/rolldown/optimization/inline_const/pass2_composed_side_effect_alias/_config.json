@@ -1,0 +1,10 @@
+{
+  "config": {
+    "optimization": {
+      "inlineConst": {
+        "mode": "all",
+        "pass": 2
+      }
+    }
+  }
+}

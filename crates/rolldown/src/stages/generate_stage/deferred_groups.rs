@@ -88,9 +88,8 @@ impl GenerateStage<'_> {
           // Concatenation would put the body inside the root's hoisted function.
           && !meta.needs_lexical_esm_wrapper
           && matches!(meta.wrap_kind(), WrapKind::Esm)
-          && meta.wrapper_ref.is_some()
+          && meta.has_included_wrapper()
           && !meta.is_tla_or_contains_tla_dependency
-          && (meta.import_defer_tracked_deps.is_none() || keeps_wrapper.contains(&idx))
           && !meta.dynamic_defer_target
           && !chunk_graph.deferred_modules_run_at_load.contains(&idx)
           && !anchors.contains(&idx)
@@ -396,8 +395,9 @@ impl GenerateStage<'_> {
       .map(|&symbol_ref| symbols.canonical_ref_for(symbol_ref))
       .collect::<FxHashSet<_>>();
     for (idx, meta) in metas.iter_enumerated() {
-      // `x_deferred` calls `init_x`.
-      if meta.deferred_namespace_ref.is_some() {
+      // `x_deferred` calls `init_x`. A state record is the wrapper: the ready checks of the
+      // tracked importers call it, so the module can be a root but not a member.
+      if meta.deferred_namespace_ref.is_some() || meta.import_defer_tracked_deps.is_some() {
         keeps_wrapper.insert(idx);
       }
       if meta.wrapper_ref.is_some_and(|wrapper_ref| {

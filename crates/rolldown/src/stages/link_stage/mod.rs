@@ -313,10 +313,16 @@ impl<'a> LinkStage<'a> {
     // The passes above only relax statement flags. Module verdicts must follow before
     // `reference_needed_symbols` derives import flags from them.
     self.recompute_analyzed_side_effects();
+    if self.options.experimental.is_import_defer_enabled() {
+      self.reference_deferred_completions();
+    }
     self.reference_needed_symbols();
     self.prune_constant_branches();
     self.drop_fetched_lazy_routes();
     self.include_statements(&unreachable_import_expression_node_ids);
+    if self.options.experimental.is_import_defer_enabled() {
+      self.contract_tracked_dependencies();
+    }
     self.compute_tla();
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();

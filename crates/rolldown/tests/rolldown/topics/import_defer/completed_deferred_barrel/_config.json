@@ -1,0 +1,9 @@
+{
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "snapshot": false
+}

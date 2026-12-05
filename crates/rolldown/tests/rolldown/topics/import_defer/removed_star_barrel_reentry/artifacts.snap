@@ -1,0 +1,60 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib/b.js
+function init_b() {
+	return (init_b = __esmState((() => {
+		// f.js
+		globalThis.log ??= [];
+		globalThis.log.push("f reads " + globalThis.readT2());
+	}), () => []))(arguments[0]);
+}
+// q.js
+function init_q() {
+	return (init_q = __esmState((() => {
+		init_b(init_q);
+	}), () => [init_b]))(arguments[0]);
+}
+// t2.js
+var value$1;
+function init_t2() {
+	return (init_t2 = __esmState((() => {
+		init_q(init_t2);
+		value$1 = "t2:F";
+	}), () => [init_q]))(arguments[0]);
+}
+// setup.js
+globalThis.readT2 = () => {
+	try {
+		return __esmDefer(init_t2), value$1;
+	} catch (error) {
+		return error.name;
+	}
+};
+// p1.js
+function init_p1() {
+	return (init_p1 = __esmState((() => {
+		init_b(init_p1);
+	}), () => [init_b]))(arguments[0]);
+}
+// t1.js
+var value;
+function init_t1() {
+	return (init_t1 = __esmState((() => {
+		init_p1(init_t1);
+		value = "t1:F";
+	}), () => [init_p1]))(arguments[0]);
+}
+// log.js
+const log = globalThis.log ??= [];
+// main.js
+log.push("main " + (__esmDefer(init_t1), value));
+export { log };
+
+```

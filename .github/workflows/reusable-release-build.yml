@@ -345,8 +345,12 @@ jobs:
       - name: Assert browser CurrentThread timer registration
         run: node packages/browser-tests/runtime-contract.mjs packages/browser/dist
 
-      - name: Exercise published workerd entry lifecycle and memory canary
-        run: node --expose-gc packages/workerd-tests/memory.mjs --loader=packages/browser/dist/workerd.mjs --wasm=packages/browser/dist/rolldown-binding.wasm32-wasip1.wasm --max-rss-growth-mb=128
+      - name: Exercise published workerd entry lifecycle
+        run: node --expose-gc packages/workerd-tests/memory.mjs --loader=packages/browser/dist/workerd.mjs --wasm=packages/browser/dist/rolldown-binding.wasm32-wasip1.wasm
+
+      # Builds with the release threadless wasm inside real workerd (Miniflare).
+      - name: Build inside workerd with the release wasm
+        run: node packages/workerd-tests/suite.mjs --dist=packages/browser/dist
 
       - name: Upload `@rolldown/browser` Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

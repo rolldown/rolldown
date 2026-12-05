@@ -14,8 +14,8 @@ another build or to the native binary.
 ## Runtime flavors
 
 The threaded build defaults to the `MultiThread` flavor. Set
-`ROLLDOWN_RUNTIME=single` to run it on `CurrentThread`. On every host, the
-threaded build's heap stays below 2 GiB.
+`ROLLDOWN_RUNTIME=single` to run it on `CurrentThread`. The threaded build
+starts with 1 GiB of memory and can grow to 4 GiB.
 
 The threadless build always runs `CurrentThread`, and the native binary always
 runs `MultiThread`. Both ignore `ROLLDOWN_RUNTIME`.

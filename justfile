@@ -126,15 +126,16 @@ test-async-runtime-binding:
   cargo test -p rolldown_binding --lib classic_bundler::tests::
   cargo test -p rolldown_binding --lib env_config::tests::
 
-# Run the scheduler unit tests and the node suite on the native MultiThread
-# runtime. Requires `just build-rolldown-async-runtime` first.
+# Run the scheduler unit tests and the teardown probe, which needs the test-only
+# runtime hooks. The regular node jobs run the rest of the suite on the same runtime.
+# Requires `just build-rolldown-async-runtime` first.
 [unix]
 test-async-runtime:
   #!/usr/bin/env bash
   set -euo pipefail
   cargo test -p rolldown_utils
   just test-async-runtime-binding
-  vp run --filter rolldown-tests test:main
+  ROLLDOWN_TEST_REQUIRE_SHARED_ASYNC_RUNTIME=1 vp run --filter rolldown-tests test:main async-runtime-worker-teardown.test.ts
 
 # --- `t` series commands provide scenario-specific shortcut commands for testing compared to `test` series commands.
 

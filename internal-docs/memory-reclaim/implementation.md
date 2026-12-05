@@ -22,7 +22,7 @@ Rolldown keeps long-lived worker threads and uses mimalloc. Freed memory stays r
 
 ## Invariants
 
-- Each round must reach every thread. A task on the runtime calls `rayon::spawn_broadcast`, which queues one job for each worker of the pool it runs on. The reclaim thread is not in that pool, so a `rayon::broadcast` from it would go to the global pool and create it. The reclaim thread waits at most 100 ms, because a worker can be stuck in a transform-time `block_on`.
+- Each round must reach every thread. A task on the runtime calls `rayon::spawn_broadcast`, which queues one job for each worker of the pool it runs on. The reclaim thread is not in that pool, so a `rayon::broadcast` from it would go to the global pool and create it. The reclaim thread waits at most 100 ms, because a worker can be busy in a blocking closure or a long poll; a missed worker is retried with backoff (step 5).
 - Each started native reader has its own queue. A round waits up to 100 ms in total for the readers to finish settling their pages before purging. A blocked reader keeps at most one queued visit and skips it if its deadline has passed.
 - mimalloc must be 3.6 or newer, which added `mi_theap_quiescent_abandon`. Otherwise reclaim stays off.
 - `libmimalloc-sys2` declares the 3.6 functions and options used here, with 3.x option numbers, only since 0.2 and only behind its `extended` and `v3` features. Rolldown does not depend on it directly, so `memory_reclaim.rs` declares them itself, matching `mimalloc.h` of the version in `CHECKED_MIMALLOC`. A debug build panics at load with any other version, and CI tests a debug build, so a mimalloc update has to check them again. A release build with another version skips the options.

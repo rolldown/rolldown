@@ -70,7 +70,7 @@ describe.skipIf(process.platform !== 'linux' || isWasiTest)('native runtime work
     // Select a CPU the parent can use; CI containers need not have CPU 0 available.
     const allowed = readFileSync('/proc/self/status', 'utf8').match(/^Cpus_allowed_list:\s*(\d+)/m);
     expect(allowed).not.toBeNull();
-    // 1.5x one CPU rounds down to 1; MultiThread keeps at least two workers.
+    // One CPU gives a default of 1 worker; MultiThread raises it to 2.
     expect(countWorkers({}, allowed![1])).toBe(2);
     // Explicit overrides remain authoritative even when the process has only one CPU.
     expect(countWorkers({ ROLLDOWN_WORKER_THREADS: '3' }, allowed![1])).toBe(3);

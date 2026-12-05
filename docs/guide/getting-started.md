@@ -63,9 +63,14 @@ See [WASI and workerd](/guide/wasi).
 If you are using a platform that a prebuilt binary is not distributed, you have the following options:
 
 - Use the Wasm build
-  1. Install the Wasm build's package next to `rolldown`, at the same version (`rolldown` does not list it as an optional dependency, so it is never installed automatically). Replace `<version>` with the installed `rolldown` version:
-     - With threads (`wasm32-wasip1-threads`): `npm install @rolldown/binding-wasm32-wasi@<version>`
-     - Without threads (`wasm32-wasip1`): `npm install @rolldown/binding-wasm32-wasip1@<version>`
+  1. Install the Wasm build. `rolldown` lists both Wasm packages (`@rolldown/binding-wasm32-wasi` with threads and `@rolldown/binding-wasm32-wasip1` without) as optional dependencies for the `wasm32` CPU, so package managers skip them unless asked:
+     - For npm, run `npm install --cpu=wasm32`.
+     - For yarn or pnpm, add the following content to your `.yarnrc.yml` or `pnpm-workspace.yaml`:
+       ```yaml
+       supportedArchitectures:
+         cpu:
+           - wasm32
+       ```
   2. Make Rolldown load the Wasm build.
      - If the prebuilt binary is not available, Rolldown will fallback to the Wasm binary automatically.
      - In case you need to force Rolldown to use the Wasm build, you can set `NAPI_RS_FORCE_WASI=error` environment variable.

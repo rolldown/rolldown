@@ -235,12 +235,7 @@ jobs:
       - name: Build Rolldown with the shared async runtime
         run: just build-rolldown-async-runtime
 
-      # tests/dev/*.test.ts import this workspace package at module scope, so collection
-      # fails without its dist/.
-      - name: Build `@rolldown/test-dev-server`
-        run: vp run --filter '@rolldown/test-dev-server' build
-
-      - name: Scheduler unit tests + node suite
+      - name: Scheduler unit tests + teardown probe
         run: just test-async-runtime
 
       - name: Prove the production graphs are tokio-free

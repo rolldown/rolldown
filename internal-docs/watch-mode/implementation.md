@@ -204,7 +204,7 @@ Changes accumulate in an `invalidatedIds` Map during the delay window — both p
 
 ### Rolldown's Approach
 
-The `WatcherState::Debouncing` state does the same thing with a deadline reset. `wait_for_debounce_input()` runs an unbiased `futures` `select!` over the mpsc receiver and a `rolldown_utils::time::sleep_until(deadline)` timer:
+The `WatcherState::Debouncing` state does the same thing with a deadline reset. `wait_for_debounce_input()` runs a biased `futures::select_biased!` over the mpsc receiver (polled first) and a `rolldown_utils::time::sleep_until(deadline)` timer. A message already in the channel wins over a deadline that is already due, so every part of a notification that has arrived joins the current build:
 
 - File change → `Idle` becomes `Debouncing { changes, deadline }`
 - More changes → deadline resets, changes accumulate with kind consolidation per path

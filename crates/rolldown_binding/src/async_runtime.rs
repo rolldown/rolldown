@@ -36,9 +36,10 @@ fn to_napi_error(error: impl std::fmt::Display) -> napi::Error {
 }
 
 // SAFETY: `shutdown` closes admission, waits for the scheduler generation to quiesce,
-// joins native workers and releases active resources. Independently, napi-rs permanently
-// retains the native image once a module that registered this backend exported
-// successfully, so externally cloned wakers cannot call into unmapped code.
+// joins native workers and releases active resources. On native, after `markProcessExiting`,
+// it returns without joining: the process is exiting, and napi-rs permanently retains the
+// native image once a module that registered this backend exported successfully, so neither
+// the workers left parked nor externally cloned wakers can call into unmapped code.
 unsafe impl AsyncRuntime for RolldownAsyncRuntime {
   fn spawn(
     &self,

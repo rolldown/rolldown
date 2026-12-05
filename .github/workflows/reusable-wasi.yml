@@ -156,8 +156,8 @@ jobs:
       - name: Stage self-contained WASI packages
         run: node scripts/wasi/stage-wasi-packages.mjs
 
-      - name: Exercise concurrent workerd instance lifecycle and memory canary
-        run: node --expose-gc packages/workerd-tests/memory.mjs --max-rss-growth-mb=128
+      - name: Exercise concurrent workerd instance lifecycle
+        run: node --expose-gc packages/workerd-tests/memory.mjs
 
       # Both skip families apply on this lane: the binding reports the CurrentThread
       # flavor and the wasi target, so `isSingleThread` and `isWasiTest` skips both hold

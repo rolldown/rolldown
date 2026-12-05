@@ -228,7 +228,10 @@ interleaved runs on the rolldown benchmarks:
   the cap is macOS only.
 - The Linux result matches the readers: Linux reads scale with cores, so its
   reader pool does too, and nothing in the kernel makes fewer lanes cheaper.
-- On a 13-vCPU Linux VM the scan was slower than main's. Two runtime changes
+- On a 13-vCPU Linux VM the scan was slower than main's. That VM is OrbStack on
+  the M4 Pro: macOS schedules its vCPUs on performance and efficiency cores, so
+  its numbers are not bare-metal Linux numbers, and nothing that depends on
+  thread counts or core types was tuned from it. Two runtime changes
   closed part of it, and only together; why both are needed is not known.
   - Queue order. A new module task's first poll only starts its read, so reads
     overlap with parsing only if that poll comes soon. With one shared FIFO,
@@ -257,11 +260,13 @@ interleaved runs on the rolldown benchmarks:
   against the plain spin (the PR still uses about 18% more CPU than main on
   that benchmark), and the hook round-trip benchmark went from +4.6% to +1.1%
   (sync) and +5.7% to +2.9% (async) against main in paired runs; builds moved
-  by about 1% at most.
+  by up to about 2%, none slower. Bare-metal Linux is unmeasured, and the VM's
+  futex wakes cost more than bare metal's, so the gain there may be smaller.
 - The handoff is Linux only. On macOS (M4 Pro) it gained no wall time, cost
   about 11% more CPU on the hook benchmark and made react-dashboard (a JS
   plugin per CSS file) 1.4 to 2.3% slower. Other targets (Windows, Android,
-  FreeBSD, WASI) are unmeasured and keep the plain spin.
+  FreeBSD, threaded WASI) are unmeasured and keep the plain spin; threadless
+  WASI has no spin at all.
 
 ## Unresolved Questions
 

@@ -228,6 +228,20 @@ interleaved runs on the rolldown benchmarks:
   the cap is macOS only.
 - The Linux result matches the readers: Linux reads scale with cores, so its
   reader pool does too, and nothing in the kernel makes fewer lanes cheaper.
+- Queue order matters for the scan. A new module task's first poll only starts
+  its read, so reads overlap with parsing only if that poll comes soon. With
+  one shared FIFO, a worker's own spawns waited behind the parse work the
+  readers had woken, and reads came in bursts with the pool idle between them
+  (13-vCPU Linux VM, react-10000: 7 of 25 five-millisecond windows with no
+  read; main had none). The runtime now takes a worker's own spawns and wakes
+  from a local queue first, as tokio takes a worker's local queue before its
+  inject queue.
+- Per-runnable shared counters cost the same on every worker: each update moved
+  one cache line between all of them. The event counters are now sharded per
+  thread, and the live gauges sit behind a feature that rolldown leaves off.
+- With both, no case of the 15 on that VM is significantly slower than main.
+  What remains there: react-10000's scan about 6% slower, and JS hook round
+  trips about 5 to 6% slower.
 
 ## Unresolved Questions
 

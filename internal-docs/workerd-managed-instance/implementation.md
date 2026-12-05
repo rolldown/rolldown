@@ -81,7 +81,14 @@ V8 counts wasm memory as external memory, next to about 7.4 MiB for the
 compiled module and 7.5 MiB for an instance. In workerd 2026-11-23 (V8 15.8.62)
 grown memory is counted rounded up to a power of two (67 MiB counts as 128 MiB);
 workerd 2026-07-30 (V8 15.0) counts the exact size. Wasm memory never shrinks,
-so rebuilds on one instance keep its peak until the instance is dropped. Freeing that data earlier is a separate change
+so rebuilds on one instance keep its peak until the instance is dropped.
+
+`build()` waits one macrotask before it returns. emnapi releases a threadsafe
+function's references (the plugin hooks, and through them the build's plugin
+context data) in a `setImmediate` task, and workerd drops a task still pending
+when the request returns. Without the wait, each build kept about 0.17 MiB of JS
+heap for the life of the isolate (20 builds of 1000 modules: 8.6 to 11.9 MiB
+live after GC; with it 8.4 to 9.6). Freeing that data earlier is a separate change
 (#11899).
 
 ## Tests

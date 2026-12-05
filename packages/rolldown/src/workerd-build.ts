@@ -157,9 +157,23 @@ async function onInstance<T>(
  */
 export async function build(options: WorkerdBuildOptions): Promise<RolldownOutput> {
   const { instance, wasmModule, output = {}, ...inputOptions } = options ?? {};
-  return onInstance('build', { instance, wasmModule }, async () =>
-    toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false })),
-  );
+  return onInstance('build', { instance, wasmModule }, async () => {
+    try {
+      return toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false }));
+    } finally {
+      await afterPendingFinalizers();
+    }
+  });
+}
+
+/**
+ * emnapi releases a threadsafe function's references (the plugin hooks, and through
+ * them the build's plugin context data) in a `setImmediate` task. workerd drops a task
+ * still pending when the request returns, so without this wait each build would keep
+ * those references for the life of the isolate.
+ */
+function afterPendingFinalizers(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /**

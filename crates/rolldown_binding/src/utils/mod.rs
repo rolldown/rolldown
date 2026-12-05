@@ -63,11 +63,10 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
   }
 }
 
-/// Converts the value of a settled binding future for its promise.
-///
-/// A conversion that throws leaves the exception pending. napi-rs then rejects the promise with a
-/// new error, and Node-API refuses that call while an exception is pending, so the promise never
-/// settles. Taking the exception out makes it the rejection.
+/// Converts the value of a settled binding future for its promise. If the conversion throws,
+/// napi-rs 3.16.3 rejects while the exception is pending, which Node-API refuses, so the promise
+/// never settles: take the exception and reject with the thrown value instead. Remove once
+/// napi-rs does this itself (napi-rs/napi-rs#3768).
 unsafe fn resolved_value_to_js<T: ToNapiValue>(
   env: napi::sys::napi_env,
   value: T,
@@ -81,7 +80,7 @@ unsafe fn resolved_value_to_js<T: ToNapiValue>(
       && unsafe { napi::sys::napi_get_and_clear_last_exception(env, &raw mut exception) }
         == napi::sys::Status::napi_ok
     {
-      napi::Error::from(unsafe {
+      napi::Error::from_unknown_without_coercion(unsafe {
         napi::bindgen_prelude::Unknown::from_raw_unchecked(env, exception)
       })
     } else {

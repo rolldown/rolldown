@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use crate::EcmaCompiler;
 use arcstr::ArcStr;
 use oxc::{
-  allocator::{Allocator, CloneIn},
+  allocator::{Allocator, CloneIn, CloneInOptions, CloneInSemanticIds, CloneInSize},
   ast::ast::{Program, Statement},
   span::SourceType,
 };
@@ -103,19 +103,42 @@ impl EcmaAst {
   }
 
   /// Copies the program and its semantic IDs to an independent arena for caching or finalization.
+  /// The arena has exactly the size the copy needs. Strings from the source text are not copied.
+  /// They become slices of the module's source, which the copy keeps.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
-    let program = ProgramCell::new(
-      ProgramCellOwner {
-        source: self.source().clone(),
-        allocator: Allocator::with_capacity(self.program.borrow_owner().allocator.used_bytes()),
-      },
+    let program = self.program.program();
+    let source = self.source().clone();
+    let size = program.clone_in_size(&clone_in_options(program, &source));
+    let mut capacity = 0;
+    let cell = ProgramCell::new(
+      ProgramCellOwner { source, allocator: Allocator::with_exact_capacity(size) },
       |owner| {
-        let program = self.program.program().clone_in_with_semantic_ids(&owner.allocator);
-        ProgramCellDependent { program }
+        capacity = owner.allocator.capacity();
+        let options = clone_in_options(program, &owner.source);
+        ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }
       },
     );
-    EcmaAst { program, source_type: self.source_type }
+    debug_assert_eq!(
+      cell.borrow_owner().allocator.capacity(),
+      capacity,
+      "the clone outgrew its size"
+    );
+    EcmaAst { program: cell, source_type: self.source_type }
+  }
+}
+
+/// Options which clone strings inside `program.source_text` as slices of `source`.
+///
+/// The parser copies the source text into its arena, and most strings of the AST are slices of
+/// that copy. `source` is the module's own text, which the clone keeps. If its contents differ
+/// from `program.source_text`, every string is copied.
+fn clone_in_options<'a>(program: &Program<'_>, source: &'a str) -> CloneInOptions<'a> {
+  let options = CloneInOptions::new(CloneInSemanticIds::With);
+  if program.source_text == source {
+    options.share_source(program.source_text, source)
+  } else {
+    options
   }
 }
 

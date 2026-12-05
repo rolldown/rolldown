@@ -83,7 +83,7 @@ pub enum RawMinifyOptions {
   Bool(bool),
   #[default]
   DeadCodeEliminationOnly,
-  Object(RawMinifyOptionsDetailed),
+  Object(Box<RawMinifyOptionsDetailed>),
 }
 
 /// Original source and flags from a JavaScript `RegExp`.
@@ -172,7 +172,7 @@ impl RawMinifyOptions {
           remove_whitespace,
           ascii_only,
           legal_comments,
-        } = value;
+        } = *value;
         let mangle = mangle.map(|m| m.into_mangle_options(options.keep_names, options.format));
         let compress = compress.map(|c| {
           c.into_compress_options(
@@ -230,14 +230,14 @@ mod tests {
     let options = NormalizedBundlerOptions::default();
 
     let from_bool = RawMinifyOptions::Bool(true).normalize(&options);
-    let from_object = RawMinifyOptions::Object(RawMinifyOptionsDetailed {
+    let from_object = RawMinifyOptions::Object(Box::new(RawMinifyOptionsDetailed {
       mangle: Some(RawMangleOptions::default()),
       mangle_properties: None,
       compress: Some(RawCompressOptions::default()),
       remove_whitespace: true,
       ascii_only: false,
       legal_comments: None,
-    })
+    }))
     .normalize(&options);
 
     assert_eq!(format!("{from_bool:?}"), format!("{from_object:?}"));

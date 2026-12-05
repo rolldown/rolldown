@@ -85,6 +85,9 @@ only slower to exit.
   there, so their `par_iter` work stays on that pool. A Rayon call from a thread
   outside it (the JS thread inside `block_on`, say) would use the global
   registry.
+- A worker that waits in a Rayon call runs other queued work on top of the
+  waiting code, so code on the pool follows design.md, "Rules for code on the
+  runtime".
 
 ### Spawned tasks do not inherit the tracing subscriber
 

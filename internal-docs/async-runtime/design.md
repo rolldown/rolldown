@@ -65,8 +65,9 @@ The machinery: [implementation.md](./implementation.md).
    See "Sizing" below.
 
 4. **Blocking work cannot take every lane.** The blocking cap is
-   `async_lanes - 1`, so blocking closures cannot starve runnable futures.
-   There is no hidden reserve worker.
+   `async_lanes - 1`, so blocking closures cannot starve runnable futures,
+   as long as no blocking closure waits for a future (see "Rules for code on
+   the runtime"). There is no hidden reserve worker.
 
 5. **Wakeups are batched and coalesced.** A wake enqueues a runnable; at most
    one bounded drain loop per lane goes to Rayon. One Rayon job per wake would
@@ -205,6 +206,65 @@ CPU, so they do not compete with the workers, and macOS gets slower past about
 **Rejected: a small fixed blocking cap.** On MultiThread, `async_lanes - 1` is a
 liveness rule (one lane always stays runnable), not a tuned value; CurrentThread
 admits one blocking task and runs it inline.
+
+## Rules for code on the runtime
+
+One pool runs futures, blocking closures and Rayon jobs. The cost is that work
+can stack on one thread. The runtime does not prevent it, so code that runs on
+the pool follows the rules below.
+
+**How work stacks.** A worker that waits in a Rayon call (`join`, `scope`,
+`par_iter`, `install`) does not sleep. Rayon gives it other queued jobs. One of
+them can be a drain job of the runtime, which polls other futures and runs
+blocking closures on top of the code that waits. That code continues only after
+everything above it has returned. `block_on` on a worker stacks work in the
+same way.
+
+Three facts follow:
+
+- Work above you cannot wait for you. You are below it on the same stack.
+- A parked worker keeps the lane of every drain frame on its stack. When parked
+  workers hold all `async_lanes`, no future is polled, even if other workers
+  are idle. So the blocking cap (principle 4) keeps a lane free only while no
+  blocking closure waits for a future.
+- A task that a worker woke can sit in that worker's private slot. No other
+  thread can run it until that worker returns to its drain loop.
+
+**The rules.**
+
+1. **A worker waits only for the OS.** A blocking closure, a Rayon job, a poll
+   or a `Drop` may read and write files. It may wait for a plain OS thread
+   (deferred drop, sourcemap worker, devtools writer, cache flush) if that
+   thread never waits for the runtime or for JavaScript. It must not wait for a
+   future, a task, a JS callback, or a channel or lock that only those feed. It
+   must not call `block_on`. Tests and the bench call `block_on` from their own
+   thread.
+2. **No blocking lock across a Rayon call, a `block_on` or an `.await`.** This
+   covers `Mutex` and `RwLock` guards (std, parking_lot), every DashMap and
+   DashSet guard, entry and iterator, a `RefCell` borrow, and a running
+   `OnceLock` or `LazyLock` initializer. Copy what you need, drop the guard,
+   then call. Work stacked on your thread, or on a thread that runs one of your
+   jobs, may take the same lock and never return. A value that only your own
+   stack can reach (`&mut`, or `!Sync`) is fine. So is an `async_lock::Mutex`:
+   a task that wants it gets `Pending`.
+3. **A Rayon job is plain CPU or file work.** It ends without help from a
+   future. Await what the job needs first and pass the value in. To use a Rayon
+   result in a future, spawn the job and await its channel (`spawn_on_rayon`).
+4. **Across a Rayon call the thread is not yours.** Do not keep a thread-local
+   borrow open across it. A task must carry its own tracing span, because it
+   can see the span of the code below it. Time measured around the call
+   includes the work of other tasks. Keep blocking closures short: one that
+   waits 30 s can hold the Rayon call of another build for 30 s.
+
+**What checks them.** clippy checks the `.await` part of rule 2
+(`await_holding_lock`, `await_holding_refcell_ref`, and the DashMap types in
+`clippy.toml`). Review checks the rest. The Rust tests poll a build on a tokio
+thread, so its Rayon calls go to Rayon's global pool and nothing stacks on
+them. Only the Node tests and the bench run the real layout.
+
+**Rejected: prevent stacking in the runtime.** Three designs were tried. Each
+closed one hang and opened another. Polling futures on their own threads would
+end stacking, but it gives up principle 2.
 
 ## Sizing
 

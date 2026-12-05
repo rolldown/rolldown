@@ -129,7 +129,8 @@ an already-failed handle, which a caller would not notice.
   a later `process.env` change cannot make the report differ from the runtime.
 - Root `Cargo.toml` `[patch.crates-io]` also points `napi-async-runtime` at a
   local copy with the wake coalescing, idle spin, `async_lanes`, worker exit
-  hook, a local queue for a worker's own spawns and wakes, and sharded hot-path
+  hook, a second run queue (one for all workers) for what pool workers
+  schedule, taken before other threads' wakes, and sharded hot-path
   counters (its default `runnable-gauges` feature stays off here) (design.md,
   "Sizing"). CI cannot build that path: it waits for a
   napi-async-runtime release with these changes.

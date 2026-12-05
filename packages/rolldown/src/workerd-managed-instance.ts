@@ -23,6 +23,8 @@ export type WorkerdModuleInput = WasiModuleInput;
 /**
  * The size of the linear memory the instance allocates. Omitted, it is
  * `initialPages..maximumPages` of the loader's compiled descriptor.
+ * `initialMemoryPages` must be at least that `initialPages` (128): the module
+ * is linked with it as its minimum.
  */
 export interface WorkerdInstanceOptions {
   initialMemoryPages?: number;

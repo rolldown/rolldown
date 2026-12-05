@@ -360,9 +360,12 @@ for the threaded flavor.
 set to the same 128 pages (read from `package.json`). Without it the module's
 minimum is only stack plus data (88 pages), and wasi-libc's `malloc` starts its
 heap there and grows past the loader's pages, never using the 2.5 MiB between.
-In workerd, V8 counts grown wasm memory rounded up to a power of two, so a build
-that stays at or under 64 MiB is charged 64 MiB and one just over it 128 MiB;
-see [workerd managed instance](../workerd-managed-instance/implementation.md).
+`createInstance` therefore rejects `initialMemoryPages` below 128.
+In workerd 2026-11-23 (V8 15.8.62), V8's external-memory counter rounds grown
+wasm memory up to a power of two: over 32 and up to 64 MiB counts as 64 MiB,
+over 64 and up to 128 MiB as 128 MiB. So this saves counted memory only for a build whose peak was just over
+a power of two; react-1000 went from 67.3 to 65.4 MiB and still counts as 128.
+See [workerd managed instance](../workerd-managed-instance/implementation.md).
 
 Why 4 MiB (napi-build's default is 64 MB, half of the 128 MB Workers budget):
 the threadless build, and the JS thread of the threaded one (sync APIs, and the

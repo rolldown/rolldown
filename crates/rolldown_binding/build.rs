@@ -19,8 +19,7 @@ fn main() {
 /// `wasm32-wasip1` imports a memory that the loader creates with `napi.wasm.threadlessInitialMemory`
 /// pages. Without `--initial-memory`, the linker's minimum is only data plus stack, and wasi-libc's
 /// `malloc` never uses the pages between that and the loader's size: it grows past them. Matching the
-/// two lets `malloc` use those pages, so more builds stay at or under 64 MiB, where V8 still counts
-/// grown wasm memory at its size instead of rounding it up to 128 MiB.
+/// two lets `malloc` use them. See internal-docs/async-runtime/implementation.md, "Threadless memory".
 fn emit_threadless_initial_memory() {
   if std::env::var("TARGET").as_deref() != Ok("wasm32-wasip1") {
     return;
@@ -31,12 +30,18 @@ fn emit_threadless_initial_memory() {
     std::path::Path::new(&manifest_dir).join("../../packages/rolldown/package.json");
   println!("cargo::rerun-if-changed={}", package_json.display());
   let text = std::fs::read_to_string(&package_json).expect("read packages/rolldown/package.json");
-  let pages: u64 = text
+  let rest = text
     .split("\"threadlessInitialMemory\":")
     .nth(1)
-    .and_then(|rest| rest.trim_start().split(|c: char| !c.is_ascii_digit()).next())
-    .and_then(|digits| digits.parse().ok())
-    .expect("napi.wasm.threadlessInitialMemory in packages/rolldown/package.json");
+    .expect("napi.wasm.threadlessInitialMemory in packages/rolldown/package.json")
+    .trim_start();
+  let digits_end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+  let pages: u64 = rest[..digits_end]
+    .parse()
+    .ok()
+    .filter(|pages| *pages > 0)
+    .filter(|_| rest[digits_end..].starts_with([',', '}', ' ', '\n', '\r']))
+    .expect("napi.wasm.threadlessInitialMemory must be a positive integer number of pages");
   println!("cargo::rustc-link-arg=--initial-memory={}", pages * 64 * 1024);
 }
 

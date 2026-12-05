@@ -130,16 +130,11 @@ impl EcmaAst {
 
 /// Options which clone strings inside `program.source_text` as slices of `source`.
 ///
-/// The parser copies the source text into its arena, and most strings of the AST are slices of
-/// that copy. `source` is the module's own text, which the clone keeps. If its contents differ
-/// from `program.source_text`, every string is copied.
+/// Most strings of the AST are slices of `program.source_text`. `Parser::new` parses the module's
+/// own text in place, so that is `source`, which the clone keeps, and sharing costs nothing.
+/// oxc shares a string only if `source` has the same bytes at its offset, and copies it otherwise.
 fn clone_in_options<'a>(program: &Program<'_>, source: &'a str) -> CloneInOptions<'a> {
-  let options = CloneInOptions::new(CloneInSemanticIds::With);
-  if program.source_text == source {
-    options.share_source(program.source_text, source)
-  } else {
-    options
-  }
+  CloneInOptions::new(CloneInSemanticIds::With).share_source(program.source_text, source)
 }
 
 impl Debug for EcmaAst {

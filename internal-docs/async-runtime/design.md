@@ -82,6 +82,18 @@ The machinery: [implementation.md](./implementation.md).
    thread is the bottleneck and spent 2.6x tokio's time in those wakes
    (+3.7% wall); with the spin it matches main.
 
+   A busy drainer also does not hand its Rayon worker back after every 64
+   runnables. Leaving made `finish_draining` respawn a drainer through
+   `spawn_fifo`, and each respawn woke Rayon sleepers that found nothing and
+   spun 33 `sched_yield` rounds (about 1,100 respawns per build in a JS-hook
+   microbenchmark; this exit caused about half of them). For 500 us after its
+   first budget exhaustion the outermost frame instead runs one unit of
+   pending Rayon work in place and keeps draining, then leaves as before. The
+   window bounds the extra wait it adds for a Rayon `join` that picked up the
+   drain job: at most 500 us, 64 more runnables and one Rayon job. On Linux
+   lobehub a 10-round run showed the gap to main fall from 3.3% to 1.1%, but a
+   5-round run showed no change (2.9% vs 2.8%); macOS did not change.
+
 6. **Configuration is frozen at load.** Flavor and worker count come from
    `ROLLDOWN_RUNTIME` and `ROLLDOWN_WORKER_THREADS` (on native,
    `TOKIO_WORKER_THREADS` is the fallback worker count); the async lanes and

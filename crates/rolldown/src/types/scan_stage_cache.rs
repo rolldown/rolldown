@@ -38,13 +38,14 @@ pub struct ScanStageCache {
   pub pending_rescans: Vec<ResolvedId>,
   /// Files of a build that failed after its scan had updated the cache, in `buildEnd` for example;
   /// every build fetches them again until one gets through its scan, so the error keeps surfacing
-  /// until the files are fixed. HMR updates leave them queued: they do not run `buildEnd`. Only
-  /// files the graph still needs are queued; see [`Self::still_needed`].
+  /// until the files are fixed. A file deleted since then is dropped instead. HMR updates leave them
+  /// queued: they do not run `buildEnd`. Only files the graph still needs are queued; see
+  /// [`Self::still_needed`].
   pub pending_build_rescans: Vec<ResolvedId>,
-  /// Lazy proxies of a deleted route file. The HMR stage does not fetch them again, because a
-  /// fetched proxy imports the deleted file. So the next compile of such a proxy scans and
-  /// reports the missing file, instead of serving the deleted route from the graph.
-  pub deleted_lazy_proxies: FxHashSet<ArcStr>,
+  /// Files that a delete removed, as `to_slash` paths, until an event brings them back. Their
+  /// modules stay in the graph with their last code, so this set tells which modules are gone.
+  /// See [`Self::is_deleted_module`].
+  pub deleted_paths: FxHashSet<String>,
   pub user_defined_entry: FxHashSet<ModuleId>,
   /// Common directory of the entries of the last full scan, configured and emitted. A partial scan
   /// does not see every entry, so the path externals it adds render relative to this directory.
@@ -141,7 +142,7 @@ impl ScanStageCache {
   /// Of `resolved_ids`, the files to fetch again after a failed build: entries, or files something
   /// still imports on `importers`, the freshest edge state. A broken file whose last import was
   /// removed must not fail every later build; a fresh build of the same tree would succeed without
-  /// it.
+  /// it. A deleted file is not fetched again either (see [`Self::is_deleted_module`]).
   ///
   /// # Panic
   /// - if the snapshot is unset
@@ -156,6 +157,9 @@ impl ScanStageCache {
         if self.user_defined_entry.contains(&resolved_id.id) {
           return true;
         }
+        if self.is_deleted_id(resolved_id.id.as_str()) {
+          return false;
+        }
         let Some(state) = self.module_id_to_idx.get(&resolved_id.id) else {
           return false;
         };
@@ -164,6 +168,61 @@ impl ScanStageCache {
           || importers.get(idx).is_some_and(|records| !records.is_empty())
       })
       .collect()
+  }
+
+  /// Whether updates and rebuilds skip the module `id`, because a delete removed its file: the
+  /// module is the file's own module, or the file's path plus a query or a fragment, such as its
+  /// `?query` variants (`dep.js?split`) and the lazy proxies of both. A configured entry does not
+  /// count: the config still needs it, so a scan fetches it and reports the missing file. A lazy
+  /// compile still scans a deleted proxy, to report the missing file.
+  /// See internal-docs/dev-engine/implementation.md ("Delete handling").
+  pub fn is_deleted_module(&self, id: &ModuleId) -> bool {
+    self.is_deleted_id(id.as_str()) && !self.user_defined_entry.contains(id)
+  }
+
+  /// Adds to `live` every module that imports the deleted module `idx`, directly or through other
+  /// deleted modules. These are the modules to fetch in place of a deleted one: one that still
+  /// imports the deleted file reports the missing file. `walked` holds the deleted modules that
+  /// were walked already.
+  ///
+  /// # Panic
+  /// - if the snapshot is unset
+  pub fn add_live_importers_of_deleted(
+    &self,
+    idx: ModuleIdx,
+    walked: &mut FxHashSet<ModuleIdx>,
+    live: &mut impl Extend<ModuleIdx>,
+  ) {
+    let modules = &self.get_snapshot().module_table.modules;
+    let mut stack = vec![idx];
+    while let Some(deleted_idx) = stack.pop() {
+      if !walked.insert(deleted_idx) {
+        continue;
+      }
+      for importer in self.importers.get(deleted_idx).into_iter().flatten() {
+        let importer_deleted = modules
+          .get(importer.importer_idx)
+          .and_then(Module::as_normal)
+          .is_some_and(|module| self.is_deleted_module(&module.id));
+        if importer_deleted {
+          stack.push(importer.importer_idx);
+        } else {
+          live.extend([importer.importer_idx]);
+        }
+      }
+    }
+  }
+
+  /// Whether `id` is a path in [`Self::deleted_paths`], or such a path plus a suffix that starts
+  /// at a `?` or a `#`. A path can itself hold `?` or `#` (`/my#app/dep.js`), so every cut point
+  /// is tried.
+  fn is_deleted_id(&self, id: &str) -> bool {
+    if self.deleted_paths.is_empty() {
+      return false;
+    }
+    let id = id.to_slash();
+    self.deleted_paths.contains(id.as_ref())
+      || id.match_indices(['?', '#']).any(|(cut, _)| self.deleted_paths.contains(&id[..cut]))
   }
 
   pub fn merge(

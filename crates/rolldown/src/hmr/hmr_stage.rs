@@ -178,22 +178,21 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // watched non-module file the module reads at runtime), so identical output does not make
     // the update empty. Vite ships hook-returned modules unconditionally.
     let mut hook_selected_modules = FxHashSet::default();
-    // A module counts as deleted when its id is a deleted path, or a deleted path plus a query or
-    // fragment: the file's own module, its `?query` variants (`dep.js?split`) and the lazy
-    // proxies of both. It counts for every file of the batch, so a folder delete is handled as
-    // one. A path can itself hold `?` or `#` (`/my#app/dep.js`), so every cut point is tried.
-    let deleted_paths = changed_file_paths
-      .iter()
-      .filter(|(_, event)| **event == WatcherChangeKind::Delete)
-      .map(|(path, _)| path.to_slash())
-      .collect::<FxHashSet<_>>();
+    // The deletes of the whole batch count before any file is handled, so a folder delete is
+    // handled as one. A delete of an earlier batch still counts, because its modules stay in the
+    // graph: a later batch can reach them from a file they import.
+    for (path, event) in changed_file_paths {
+      let path = path.to_slash().into_owned();
+      if *event == WatcherChangeKind::Delete {
+        self.cache.deleted_paths.insert(path);
+      } else {
+        self.cache.deleted_paths.remove(&path);
+      }
+    }
     let is_deleted = |module_idx: ModuleIdx| {
-      !deleted_paths.is_empty()
-        && self.module_table().modules[module_idx].as_normal().is_some_and(|module| {
-          let id = module.id.as_arc_str().to_slash();
-          deleted_paths.contains(id.as_ref())
-            || id.match_indices(['?', '#']).any(|(cut, _)| deleted_paths.contains(&id[..cut]))
-        })
+      self.module_table().modules[module_idx]
+        .as_normal()
+        .is_some_and(|module| self.cache.is_deleted_module(&module.id))
     };
     let mut deleted_modules = FxHashSet::default();
     for (changed_file_path, event) in changed_file_paths {
@@ -271,19 +270,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       // its own importers.
       for module_idx in affected_modules {
         if is_deleted(module_idx) {
-          let mut stack = vec![module_idx];
-          while let Some(deleted_idx) = stack.pop() {
-            if !deleted_modules.insert(deleted_idx) {
-              continue;
-            }
-            for importer in self.cache.importers.get(deleted_idx).into_iter().flatten() {
-              if is_deleted(importer.importer_idx) {
-                stack.push(importer.importer_idx);
-              } else {
-                changed_modules.insert(importer.importer_idx);
-              }
-            }
-          }
+          self.cache.add_live_importers_of_deleted(
+            module_idx,
+            &mut deleted_modules,
+            &mut changed_modules,
+          );
         } else {
           changed_modules.insert(module_idx);
           if hook_replaced {
@@ -294,19 +285,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     }
 
     // An earlier failed scan may have queued a deleted module. It is not fetched again either.
-    let deleted_module_ids = deleted_modules
-      .iter()
-      .filter_map(|&idx| {
-        self.module_table().modules[idx].as_normal().map(|module| module.id.clone())
-      })
-      .collect::<Vec<_>>();
-    self.cache.pending_rescans.retain(|queued| !deleted_module_ids.contains(&queued.id));
-    self.cache.deleted_lazy_proxies.extend(
-      deleted_module_ids
-        .iter()
-        .filter(|id| is_lazy_proxy(id.as_arc_str()))
-        .map(|id| id.as_arc_str().clone()),
-    );
+    let pending_rescans = std::mem::take(&mut self.cache.pending_rescans);
+    self.cache.pending_rescans = pending_rescans
+      .into_iter()
+      .filter(|queued| !self.cache.is_deleted_module(&queued.id))
+      .collect();
 
     tracing::trace!(
       changed_modules = %changed_modules
@@ -852,7 +835,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           .any(|rec| rec.kind == ImportKind::DynamicImport && rec.resolved_module.is_some())
       });
     let needs_scan = !route_merged
-      || self.cache.deleted_lazy_proxies.contains(module_id)
+      || self.cache.is_deleted_module(&resolved_id.id)
       || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
 
     let phase_start = Instant::now();
@@ -879,11 +862,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       let fetch_result = module_loader.fetch_modules(fetch_mode).await;
       finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
       drop(module_loader);
-      if fetch_result.is_err() && self.cache.deleted_lazy_proxies.contains(module_id) {
-        // The mark already makes the next compile scan. Queued, the proxy would also be fetched
-        // by every HMR update and fail it, though only the deleted file may still import it.
-        self.cache.pending_rescans.retain(|queued| queued.id.as_str() != module_id);
-      }
       let module_loader_output = fetch_result?;
 
       *merged = true;
@@ -892,7 +870,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         .cache
         .merge(module_loader_output.into(), &plugin_driver)
         .map_err(|e| vec![anyhow::anyhow!(e).into()])?;
-      self.cache.deleted_lazy_proxies.remove(module_id);
     }
     let scan_time = phase_start.elapsed();
 

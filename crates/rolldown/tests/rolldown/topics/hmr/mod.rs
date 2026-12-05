@@ -4,6 +4,7 @@ mod delete_query_variant_only;
 mod delete_query_variant_route;
 mod delete_query_variant_still_imported;
 mod delete_query_variant_two_files;
+mod delete_query_variant_two_steps;
 mod failing_patch;
 mod no_reload_after_full_build;
 mod query_variant_load_fallback;

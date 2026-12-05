@@ -312,12 +312,18 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
 /// A changed external module is not fetched, because it has no hooks to run. It is marked as
 /// invalidated, so the first resolution of its id in this scan sets its kind again: a changed
 /// file that was external can become a normal module.
+///
+/// A deleted module is not fetched either, as in an HMR update. Its importers are fetched in its
+/// place, so one that still imports the deleted file reports the missing file, also when a
+/// `hotUpdate` hook kept the HMR stage from fetching them.
 fn changed_resolved_ids(changed_ids: &[ArcStr], cache: &mut ScanStageCache) -> Vec<ResolvedId> {
   let Some(snapshot) = cache.snapshot() else {
     return Vec::new();
   };
   let mut resolved_ids = Vec::with_capacity(changed_ids.len());
   let mut external_ids = Vec::new();
+  let mut deleted_modules = FxHashSet::default();
+  let mut importers_of_deleted = Vec::new();
   for changed_id in changed_ids {
     // The dev engine passes file paths for edits, and module ids for lazy compilation.
     let module_id = ModuleId::new(changed_id.as_str());
@@ -332,11 +338,17 @@ fn changed_resolved_ids(changed_ids: &[ArcStr], cache: &mut ScanStageCache) -> V
       }
     };
     match snapshot.module_table.modules.get(idx) {
+      Some(Module::Normal(module)) if cache.is_deleted_module(&module.id) => {
+        cache.add_live_importers_of_deleted(idx, &mut deleted_modules, &mut importers_of_deleted);
+      }
       Some(Module::Normal(module)) => resolved_ids.push(module.originative_resolved_id.clone()),
       Some(Module::External(module)) => external_ids.push((module.id.clone(), idx)),
       None => {}
     }
   }
+  resolved_ids.extend(importers_of_deleted.into_iter().filter_map(|idx| {
+    snapshot.module_table.modules.get(idx)?.as_normal().map(|m| m.originative_resolved_id.clone())
+  }));
   for (module_id, idx) in external_ids {
     cache.module_id_to_idx.insert(module_id, VisitState::Invalidate(idx));
   }

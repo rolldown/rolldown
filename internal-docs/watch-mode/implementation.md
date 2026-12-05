@@ -18,6 +18,7 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 - Accepts a single config or an array of configs.
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
 - Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
+- A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
 
 ```typescript
 interface RolldownWatcher {
@@ -297,6 +298,8 @@ meaning of a resolved close promise.
 ### Error Recovery
 
 Build errors do **not** stop the watcher. On error, `event('ERROR')` is emitted with the error details and a `result` handle. The watcher continues watching — when the user fixes the error and saves, a rebuild triggers.
+
+When build error handling completes every `closeBundle` hook, closing the result skips those hooks and leaves the shared driver state intact. The next build clears stale driver state before it starts. At shutdown the watch task clears its last driver after closing the bundler, even if an event result still holds the handle. The coordinator then drops its watch tasks, and the binding releases the watcher's option callbacks. If a hook fails during build error handling, the first close of the result starts the hook sequence again.
 
 ## Plugin Hooks
 

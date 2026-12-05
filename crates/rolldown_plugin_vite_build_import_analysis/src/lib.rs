@@ -10,7 +10,7 @@ use rolldown_common::side_effects::HookSideEffects;
 use rolldown_plugin::{
   HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
   HookResolveIdReturn, HookTransformAstArgs, HookTransformAstReturn, HookUsage, Plugin,
-  PluginContext, SharedLoadPluginContext,
+  PluginContext, PluginHookMeta, SharedLoadPluginContext,
 };
 
 use self::ast_visit::BuildImportAnalysisVisitor;
@@ -45,12 +45,20 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
     )
   }
 
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
   async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == PRELOAD_HELPER_ID).then_some(HookLoadOutput {
       code: self.preload_code.clone(),
       side_effects: Some(HookSideEffects::False),
       ..Default::default()
     }))
+  }
+
+  fn load_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
   }
 
   async fn transform_ast(
@@ -60,7 +68,8 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
   ) -> HookTransformAstReturn {
     let mut ast = args.ast;
     let preload_marker_module_id = args.stable_id.to_owned();
-    ast.program.with_mut(|fields| {
+    // SAFETY: The visitor builds replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       let ast_builder = AstBuilder::new(fields.allocator);
       let mut visitor = BuildImportAnalysisVisitor::new(
         ast_builder,

@@ -15,7 +15,7 @@ Source: `crates/rolldown/src/stages/link_stage/reference_needed_symbols.rs`.
 
 Before this pass, cross-module optimization can re-analyze a statement that calls a pure function. For separate exports and direct parameter returns, it keeps potentially effectful reads even when the AST shows a simple identifier or a namespace member. A `NamespaceAlias` or unresolved namespace member can lower to a property read that invokes a CommonJS getter.
 
-A synchronous `export function` whose parameters have no effectful defaults and whose only statement returns one of its plain parameters is pure once the linker has resolved its stable binding. The call is not pure when an argument reads a global variable, because that read can run a getter on `globalThis` or throw a `ReferenceError`. The linker can discard a statement using this proof when it only stores or discards plain values, including ordinary object properties, array elements and calls covered by the same proof. A statement with a computed key, a spread, or an operator or other call that consumes the result is analyzed without the proof, because these can run conversion code. The return value can carry a callback, so this proof cannot make a dynamic import in that callback unreachable.
+A synchronous `export function` whose parameters have no effectful defaults and whose only statement returns one of its plain parameters is pure once the linker has resolved its stable binding. The call is not pure when an argument reads a global variable, because that read can run a getter on `globalThis` or throw a `ReferenceError`. The linker can discard a statement using this proof when it only stores or discards plain values, including object data properties, object methods with static keys, array elements and calls covered by the same proof. Creating an object method leaves its parameters and body unevaluated. A statement with a computed key, a spread, or an operator or other call that consumes the result is analyzed without the proof, because these can run conversion code. The return value can carry a callback, so this proof cannot make a dynamic import in that callback unreachable.
 
 ## Pipeline placement
 
@@ -89,13 +89,18 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → init_foo(); use(x);
   ```
 
-- **`Import`, `WrapKind::Esm`, reexport-all** — push `wrapper_ref` (`init_foo`); `side_effect=true` unconditionally (a reexport-all of a wrapped ESM importee always runs, regardless of `importee.side_effects`). Additionally, when the importee has dynamic exports, push `__reExport`, set `ReExportDynamicExports`, and push importer & importee namespace refs.
+- **`Import`, `WrapKind::Esm`, reexport-all** — push `wrapper_ref` (`init_foo`); `side_effect=true` (a reexport-all of a wrapped ESM importee always runs, regardless of `importee.side_effects`). Additionally, when the importee has dynamic exports, push `__reExport`, set `ReExportDynamicExports`, and push importer & importee namespace refs.
 
   ```js
   // foo.js (esm, wrapped, has dynamic exports via re-export of cjs)
   // index.js: export * from './foo';
   //   → init_foo(); __reExport(index_exports, foo_exports);
   ```
+
+  Exception: an importer in an `import defer` closure (`wrapped_by_import_defer`), in a build with one chunk, with an importee that has no dynamic exports. There, the eager rule applies: `side_effect = importee.side_effects.has_side_effects()`. Tree shaking then keeps the statement only for a used binding or a side effect, so an `export *` target that no code uses leaves the output, as in the eager build.
+  - A target that stays in the output still gets its init call from the importer. The finalizer emits the excluded-statement targets (`transitive_init_targets`) in place of the excluded statement. These targets are the wrapped modules that are included and in the chunk of the importer, so the call order is unchanged.
+  - One chunk means: code splitting is off, and at most one module has a user-defined or emitted entry point. Do not count `entries` here: before `include_statements`, it also holds each `import()` target.
+  - Why one chunk only: the excluded-statement targets do not include a module in another chunk. With more chunks, a target in another chunk would lose its init call, and its init would run later than in native ESM.
 
 - **`Require`, `WrapKind::None`** — nothing; a `require` against a flat-ESM importee that wasn't promoted is a no-op at this layer.
 
@@ -107,12 +112,12 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → const f = require_foo();
   ```
 
-- **`Require`, `WrapKind::Esm`** — push `wrapper_ref` and importee namespace ref; push `__toCommonJS` unless `IsRequireUnused`.
+- **`Require`, `WrapKind::Esm`** — push `wrapper_ref` and the importee namespace ref. A used result requests `__requireESM` and records `UseCachedEsmRequire` when export names are fixed, the module has no explicit `module.exports` export, and the record is non-JSON. All other used results request `__toCommonJS`.
 
   ```js
   // foo.js (esm, wrapped): export const x = 1;
   // index.js: const f = require('./foo');
-  //   → const f = (init_foo(), __toCommonJS(foo_exports));
+  //   → const f = (init_foo(), __requireESM(foo_exports));
   ```
 
 - **`DynamicImport`, code-splitting on, CJS importee** — push `__toESM`; the chunk produced for the importee gets normalized at the call site.
@@ -214,7 +219,7 @@ builds emit a chunk no entry loads. The consumer then initializes the canonical 
 ## Implementation constraints
 
 - **Parallel mutation through raw-pointer casts.** The pass walks modules in parallel via `par_iter()` (which yields `&NormalModule`) but writes to two of the importer's fields, `stmt_infos` and `depended_runtime_helper`. Both are mutated through `addr_of!(...).cast_mut()`. Safety relies on per-module isolation: each closure mutates only the importer it was handed, and all cross-module reads (e.g. `self.module_table[importee_idx]`, `self.metas[..]`) touch other modules' state through `&self`. Don't widen the casts beyond those two fields without rebuilding the safety argument.
-- **Cross-record metadata writes are deferred.** The closure cannot mutate `importer.import_records[rec_id].meta` directly (the iterator gives `&NormalModule`), so the runtime-`__require` polyfill arm collects `(rec_id, ImportRecordMeta::CallRuntimeRequire)` into a per-module `record_meta_pairs` and applies the writes serially after the parallel walk joins. This is the only deferred write; if a future arm needs to mutate other per-record state, route it through the same defer list rather than introducing a second mechanism.
+- **Cross-record metadata writes are deferred.** The parallel walk borrows each importer as `&NormalModule`. It collects `CallRuntimeRequire` and `UseCachedEsmRequire` with their record IDs in the per-module `record_meta_pairs`. A serial pass applies the flags after the parallel walk joins.
 
 ## Notes for editors
 

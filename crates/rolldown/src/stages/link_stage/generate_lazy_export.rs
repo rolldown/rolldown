@@ -25,6 +25,7 @@ use rolldown_utils::{
 use smallvec::smallvec;
 
 use super::LinkStage;
+use crate::ast_scanner::facade_symbol_reserve;
 
 /// Index of the first statement after the namespace statement (index 0).
 const FIRST_TOP_LEVEL_STMT_IDX: StmtInfoIdx = StmtInfoIdx::from_raw_unchecked(1);
@@ -108,7 +109,8 @@ enum LazyExportWrap {
 /// Takes the expression of the first statement (which must be an `ExpressionStatement`)
 /// and replaces the statement with either `module.exports = expr` or `export default expr`.
 fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
-  ecma_ast.program.with_mut(|fields| {
+  // SAFETY: The wrapper reuses the original expression and allocates in its arena.
+  unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let ast_builder = AstBuilder::new(fields.allocator);
     let Some(stmt) = fields.program.body.first_mut() else { unreachable!() };
     stmt.replace_with(|old| {
@@ -154,7 +156,8 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   // (local, (exported, legal_ident))
   let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
     FxIndexMap::default();
-  let transformed = ecma_ast.program.with_mut(|fields| {
+  // SAFETY: The export declarations use the program allocator and its existing properties.
+  let transformed = unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let mut index_map = FxIndexMap::default();
     let ast_builder = AstBuilder::new(fields.allocator);
     let program = fields.program;
@@ -231,7 +234,9 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
             }
           }
         }
-        ast::ObjectPropertyKind::SpreadProperty(_) => unreachable!(),
+        ast::ObjectPropertyKind::MethodProperty(_) | ast::ObjectPropertyKind::SpreadProperty(_) => {
+          unreachable!("JSON objects contain only data properties")
+        }
       }
     }
     // recreate Json Module
@@ -258,19 +263,22 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   }
   let original_symbol_ref_db = std::mem::take(link_staged.symbols.local_db_mut(module_idx));
   // recreate semantic data
+  let facade_symbol_reserve =
+    facade_symbol_reserve(ecma_ast.program(), module.hmr_hot_ref.is_some());
   #[expect(clippy::cast_possible_truncation)]
   let scoping = ecma_ast.make_symbol_table_and_scope_tree_with_semantic_builder(
     SemanticBuilder::new().with_stats(Stats {
       nodes: declaration_binding_names.len().next_power_of_two() as u32,
       scopes: 1,
-      symbols: declaration_binding_names.len() as u32,
+      symbols: declaration_binding_names.len() as u32 + facade_symbol_reserve,
       references: declaration_binding_names.len() as u32 * 2u32,
     }),
   );
 
   // update semantic data of module
   let root_scope_id = scoping.root_scope_id();
-  let mut symbol_ref_db = SymbolRefDbForModule::new(scoping, module_idx, root_scope_id);
+  let mut symbol_ref_db =
+    SymbolRefDbForModule::new(scoping, module_idx, root_scope_id, facade_symbol_reserve);
   // Re-create facade symbols in the new scoping. The JSON module was re-parsed above,
   // producing a new Scoping with fresh symbol IDs, so old facade IDs are invalid.
   // We allocate new IDs by name and update the module's references.
@@ -338,5 +346,7 @@ fn unwrap_json_module(link_staged: &mut LinkStage, module_idx: ModuleIdx) {
     *link_staged.stmt_infos[module_idx].get_mut(wrapper_stmt_idx) = StmtInfo::default();
   }
   meta.wrapper_ref = None;
+  meta.import_defer_tracked_deps = None;
+  meta.deferred_self_check = false;
   meta.set_wrap_kind(WrapKind::None);
 }

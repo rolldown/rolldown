@@ -12,9 +12,6 @@ use crate::{
   utils::external_import_interop::import_record_needs_interop,
 };
 use itertools::Itertools;
-use oxc::ast::ast::{
-  AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression, Statement,
-};
 use oxc::semantic::NodeId;
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
@@ -24,7 +21,6 @@ use rolldown_common::{
   UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_ecmascript::EcmaAst;
-use rolldown_ecmascript_utils::StatementExt;
 use rolldown_utils::concat_string;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -113,57 +109,11 @@ pub(super) fn order_wrapper_is_reexport_transparent(
 ) -> bool {
   meta.shimmed_missing_exports.is_empty()
     && meta.execution_dependencies.is_empty()
-    && ast.is_some_and(|ast| {
-      ast.program().body.iter().all(|stmt| statement_has_no_local_wrapper_body(stmt, keep_names))
-    })
-}
-
-fn statement_has_no_local_wrapper_body(stmt: &Statement, keep_names: bool) -> bool {
-  // Static import/re-export statements may lower to init forwarding or namespace glue, but that
-  // work is routed per consumer for transparent wrappers and is not a module-local executable body.
-  if stmt.is_module_declaration_with_source() {
-    return true;
-  }
-  match stmt {
-    Statement::FunctionDeclaration(_) => !keep_names,
-    Statement::ExportDefaultDeclaration(export) => {
-      matches!(export.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
-        && !keep_names
-    }
-    Statement::ExportDeclaration(export) => match &export.declaration {
-      Declaration::FunctionDeclaration(_) => !keep_names,
-      _ => false,
-    },
-    Statement::ExportNamedDeclaration(_) => true,
-    _ => false,
-  }
-}
-
-fn statement_is_direct_reexport(stmt: &Statement) -> bool {
-  matches!(stmt, Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_))
+    && ast.is_some_and(|ast| ast.has_only_imports_export_clauses_or_functions(!keep_names))
 }
 
 pub(super) fn synchronous_cycle_modules(modules: &IndexModules) -> FxHashSet<ModuleIdx> {
-  let mut graph = petgraph::prelude::DiGraphMap::<ModuleIdx, ()>::new();
-  for module in modules.iter().filter_map(|module| module.as_normal()) {
-    graph.add_node(module.idx);
-    for rec in &module.import_records {
-      if matches!(rec.kind, ImportKind::Import | ImportKind::Require)
-        && let Some(importee_idx) = rec.resolved_module
-        && modules[importee_idx].is_normal()
-      {
-        graph.add_edge(module.idx, importee_idx, ());
-      }
-    }
-  }
-
-  let mut cyclic = FxHashSet::default();
-  for component in petgraph::algo::tarjan_scc(&graph) {
-    if component.len() > 1 || graph.contains_edge(component[0], component[0]) {
-      cyclic.extend(component);
-    }
-  }
-  cyclic
+  crate::utils::synchronous_cycle_modules(modules, |_, _| true)
 }
 
 /// Eligibility here must stay independent of the order-wrap plan: pre-chunk placement, the
@@ -225,10 +175,10 @@ pub(super) fn consumer_local_reexport_plan(
       let Some(ast) = input.asts[module_idx].as_ref() else {
         continue;
       };
-      if ast.program().body.is_empty()
-        || !ast.program().body.iter().enumerate().all(|(stmt_idx, stmt)| {
-          !meta.stmt_info_included.has_bit(StmtInfoIdx::from(stmt_idx + 1))
-            || statement_is_direct_reexport(stmt)
+      let reexports = ast.direct_reexport_flags();
+      if reexports.len() == 0
+        || !reexports.enumerate().all(|(stmt_idx, is_reexport)| {
+          !meta.stmt_info_included.has_bit(StmtInfoIdx::from(stmt_idx + 1)) || is_reexport
         })
       {
         continue;
@@ -355,13 +305,14 @@ pub(super) fn consumer_local_reexport_plan(
     }
   }
 
-  let records = consumer_local_reexport_records(input, &required_modules);
+  let records = consumer_local_reexport_records(input, &required_modules, &accepted_modules);
   ConsumerLocalReexportPlan { modules, carriers, records }
 }
 
 fn consumer_local_reexport_records(
   input: &OrderLoweringInput<'_>,
   required_modules: &FxHashSet<ModuleIdx>,
+  route_modules: &FxHashSet<ModuleIdx>,
 ) -> Vec<(ModuleIdx, ImportRecordIdx)> {
   if !input.tree_shaking {
     return Vec::new();
@@ -381,7 +332,9 @@ fn consumer_local_reexport_records(
     .filter_map(|module| {
       let module = module.as_normal()?;
       let meta = &input.linking[module.idx];
+      // A route owns no init calls, so it can't be a mixed module.
       (meta.is_included
+        && !route_modules.contains(&module.idx)
         && supported_module(module.idx)
         && !matches!(
           module.side_effects,
@@ -392,12 +345,8 @@ fn consumer_local_reexport_records(
             | ModuleNamespaceIncludedReason::ReExportDynamicExports,
         )
         && input.asts[module.idx].as_ref().is_some_and(|ast| {
-          ast.program().body.iter().any(statement_is_direct_reexport)
-            && !ast
-              .program()
-              .body
-              .iter()
-              .all(|stmt| statement_has_no_local_wrapper_body(stmt, input.keep_names))
+          ast.direct_reexport_flags().any(|is_reexport| is_reexport)
+            && !ast.has_only_imports_export_clauses_or_functions(!input.keep_names)
         }))
       .then_some(module)
     })
@@ -597,27 +546,8 @@ impl FrozenReexportUsage {
 
 impl GenerateStage<'_> {
   fn top_level_awaits_import(&self, &(importer, stmt, node, _): &DynamicImportSite) -> Option<()> {
-    let body = &self.ast_table[importer].as_ref()?.program().body;
-    let expr = match &body[stmt.index() - 1] {
-      Statement::VariableDeclaration(decl) => {
-        let [decl] = decl.declarations.as_slice() else { return None };
-        decl.init.as_ref()?
-      }
-      Statement::ExpressionStatement(stmt) => match stmt.expression.get_inner_expression() {
-        Expression::AssignmentExpression(assign)
-          if assign.operator.is_assign()
-            && matches!(assign.left, AssignmentTarget::AssignmentTargetIdentifier(_)) =>
-        {
-          &assign.right
-        }
-        expr => expr,
-      },
-      _ => return None,
-    };
-    let Expression::AwaitExpression(awaited) = expr.get_inner_expression() else { return None };
-    let argument = awaited.argument.get_inner_expression();
-    let Expression::ImportExpression(import) = argument else { return None };
-    (argument.node_id() == node && import.options.is_none()).then_some(())
+    let ast = self.ast_table[importer].as_ref()?;
+    (ast.top_level_awaited_import(stmt.index() - 1)? == node).then_some(())
   }
 
   pub(super) fn plan_grouped_dynamic_imports(
@@ -647,12 +577,16 @@ impl GenerateStage<'_> {
       let sites = entry.related_stmt_infos.iter().filter(|&&(importer, stmt, _, record)| {
         self.is_included_dynamic_import_record(importer, stmt, record, target)
       });
+      let mut is_kept = self.kept_importee(target);
       if !is_pure_dynamic_entry_chunk(facade_chunk)
         || facade_chunk.entry_module_idx() != Some(target)
         || !facade_chunk.modules.is_empty()
         || !module.importers_idx.is_empty()
         || meta.is_tla_or_contains_tla_dependency
-        || meta.load_dependencies.iter().any(|&dep| dep != target && dep != runtime)
+        || meta
+          .load_dependencies
+          .iter()
+          .any(|&dep| dep != target && dep != runtime && (module.meta.has_eval() || is_kept(dep)))
         || !self.is_order_wrap_eligible(target)
         || !sites.clone().any(|&(importer, ..)| {
           chunk_graph.module_to_chunk[importer] == Some(host)
@@ -1569,10 +1503,10 @@ impl GenerateStage<'_> {
   /// pre-lowering consumer. Restricted to a sole-consumer host — see
   /// [`RuntimeMergeCascade::SingleConsumerOnly`].
   ///
-  /// Esm output only. Under cjs output, `compute_cross_chunk_links` later gives every ESM-exports
-  /// entry chunk — including the zero-module facades minted above — a `__toCommonJS` demand that
-  /// is invisible here, so a fold could hand an entry chunk with no demand at all a brand-new
-  /// require edge into a user chunk. Other formats keep the standalone/evicted layout.
+  /// Esm output only. Other formats, cjs included, keep the standalone/evicted layout. The limit
+  /// was added for a `__toCommonJS` demand that `compute_cross_chunk_links` gave every
+  /// ESM-exports entry chunk under cjs output, invisible here. That demand no longer exists, but
+  /// a fold under cjs output changes runtime placement and needs its own check.
   pub(super) fn fold_runtime_chunk_after_order_lowering(
     &self,
     chunk_graph: &mut ChunkGraph,

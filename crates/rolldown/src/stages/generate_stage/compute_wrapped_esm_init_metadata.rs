@@ -2,7 +2,6 @@
 
 use std::ops::Deref;
 
-use oxc::ast::ast::{Declaration, Statement};
 use oxc_index::IndexVec;
 use rolldown_common::{
   ChunkIdx, ConstExportMeta, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
@@ -264,36 +263,9 @@ fn init_is_noop(meta: &LinkingMetadata, ast: Option<&EcmaAst>, keep_names: bool)
   // their binding is unused). We deliberately check non-included statements too: a
   // statement that is *not* a function declaration is treated as making the init non-empty,
   // which only ever keeps a redundant (harmless) init call — never drops a needed one.
-  ast.is_some_and(|ast| {
-    ast.program().body.iter().all(|stmt| contributes_no_closure_body(stmt, keep_names))
-  })
-}
-
-/// Whether a top-level statement contributes nothing to the `__esm` closure body. Qualifying
-/// statements:
-/// - function declarations (`function f(){}`) — hoisted out of the closure;
-/// - `export function f(){}` — same, just re-exported;
-/// - source-less export clauses (`export {}`, `export { a, b }`) — namespace-level only; any
-///   actual bindings they reference live in separate statements that are checked on their own.
-///
-/// Everything else (variables, classes, expressions, and crucially any `import`/`export … from`
-/// which can lower to an eager init call inside the closure) is treated as making the init
-/// non-empty. Being conservative here only keeps a redundant (harmless) init call — it never
-/// drops a needed one. A [`debug_assert!`] in the finalizer guards this classification against
-/// the actual closure contents.
-fn contributes_no_closure_body(stmt: &Statement, keep_names: bool) -> bool {
-  match stmt {
-    // With `keepNames`, a function declaration gets a `__name(fn, "...")` assignment inserted
-    // into the wrapper closure to preserve `fn.name` (see `insert_keep_name_statements`), so the
-    // init is no longer a no-op.
-    Statement::FunctionDeclaration(_) => !keep_names,
-    Statement::ExportDeclaration(export) => match &export.declaration {
-      Declaration::FunctionDeclaration(_) => !keep_names,
-      _ => false,
-    },
-    Statement::ExportNamedDeclaration(_) => true,
-    _ => false,
-  }
+  // Source-less export clauses add no code. With keep_names, even a hoisted function
+  // can add a name-restoration call to the wrapper.
+  ast.is_some_and(|ast| ast.contains_only_named_exports_and_functions(!keep_names))
 }
 
 /// For each non-included static import/re-export statement of `module`, the wrapped-ESM modules
@@ -324,7 +296,7 @@ fn transitive_esm_init_targets(
     }
     for &rec_idx in &stmt_info.import_records {
       let rec = &module.import_records[rec_idx];
-      if rec.kind != ImportKind::Import {
+      if rec.kind != ImportKind::Import || rec.is_defer_phase() {
         continue;
       }
       if ctx.order_state.is_consumer_local_reexport_record(module.idx, rec_idx) {
@@ -557,6 +529,9 @@ fn collect_legacy_esm_init_targets(
       targets.push(WrappedEsmInitTarget::Module(importee.idx));
     } else {
       for rec in importee.import_records.iter().rev() {
+        if rec.is_defer_phase() {
+          continue;
+        }
         if let Some(sub_importee_idx) = rec.resolved_module {
           stack.push(sub_importee_idx);
         }

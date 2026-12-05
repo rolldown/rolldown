@@ -1,11 +1,12 @@
-import type {
-  BindingAssetSource,
-  BindingModules,
-  BindingOutputAsset,
-  BindingOutputAssetData,
-  BindingOutputChunk,
-  BindingOutputChunkData,
-  ExternalMemoryStatus,
+import {
+  type BindingAssetSource,
+  type BindingModules,
+  type BindingOutputAsset,
+  type BindingOutputAssetData,
+  type BindingOutputChunk,
+  type BindingOutputChunkData,
+  type BindingOutputs,
+  trackOutputExternalMemory,
 } from '../binding.cjs';
 
 // A wasm binding gives outputs as plain data, because the GC does not see Wasm memory (see
@@ -14,33 +15,15 @@ import type {
 // they return a new array or object on each call, because a plugin can change a returned value
 // in place and `collectChunkChange` compares it with a new one.
 
-const FREED_ERROR =
-  'Memory has been freed by `freeExternalMemory()`. Cannot access properties. To prevent this, use `freeExternalMemory(handle, true)` with `keepDataAlive`.';
-
-function dropData(hadData: boolean): ExternalMemoryStatus {
-  return hadData ? { freed: true } : { freed: false, reason: 'Memory has already been freed' };
-}
-
 // Native identities are addresses, so negative numbers never match one.
 let lastCodeIdentity = 0;
 
 class PlainOutputChunk implements BindingOutputChunk {
-  #data: BindingOutputChunkData | undefined;
+  readonly #chunk: BindingOutputChunkData;
   readonly #codeIdentity = --lastCodeIdentity;
 
   constructor(data: BindingOutputChunkData) {
-    this.#data = data;
-  }
-
-  get #chunk(): BindingOutputChunkData {
-    if (!this.#data) throw new Error(FREED_ERROR);
-    return this.#data;
-  }
-
-  dropInner(): ExternalMemoryStatus {
-    const hadData = this.#data !== undefined;
-    this.#data = undefined;
-    return dropData(hadData);
+    this.#chunk = data;
   }
 
   getIsEntry(): boolean {
@@ -63,6 +46,10 @@ class PlainOutputChunk implements BindingOutputChunk {
     return [...this.#chunk.exports];
   }
 
+  getContentByteLength(): number {
+    return this.#chunk.contentByteLength;
+  }
+
   getFileName(): string {
     return this.#chunk.fileName;
   }
@@ -78,6 +65,10 @@ class PlainOutputChunk implements BindingOutputChunk {
 
   getDynamicImports(): Array<string> {
     return [...this.#chunk.dynamicImports];
+  }
+
+  getImmutable(): boolean {
+    return this.#chunk.immutable;
   }
 
   getCode(): string {
@@ -106,25 +97,22 @@ class PlainOutputChunk implements BindingOutputChunk {
 }
 
 class PlainOutputAsset implements BindingOutputAsset {
-  #data: BindingOutputAssetData | undefined;
+  readonly #asset: BindingOutputAssetData;
 
   constructor(data: BindingOutputAssetData) {
-    this.#data = data;
+    this.#asset = data;
   }
 
-  get #asset(): BindingOutputAssetData {
-    if (!this.#data) throw new Error(FREED_ERROR);
-    return this.#data;
-  }
-
-  dropInner(): ExternalMemoryStatus {
-    const hadData = this.#data !== undefined;
-    this.#data = undefined;
-    return dropData(hadData);
+  getContentByteLength(): number {
+    return this.#asset.contentByteLength;
   }
 
   getFileName(): string {
     return this.#asset.fileName;
+  }
+
+  getImmutable(): boolean {
+    return this.#asset.immutable;
   }
 
   getOriginalFileName(): string | null {
@@ -159,4 +147,14 @@ export function toBindingOutputAsset(
   asset: BindingOutputAsset | BindingOutputAssetData,
 ): BindingOutputAsset {
   return 'source' in asset ? new PlainOutputAsset(asset) : asset;
+}
+
+/**
+ * `trackOutputExternalMemory` for the outputs that are binding objects. Plain data is already in
+ * the JS heap, and the binding takes only its own objects.
+ */
+export function trackNativeOutputMemory({ chunks, assets }: BindingOutputs): void {
+  const nativeChunks = chunks.filter((chunk): chunk is BindingOutputChunk => !('code' in chunk));
+  const nativeAssets = assets.filter((asset): asset is BindingOutputAsset => !('source' in asset));
+  trackOutputExternalMemory(nativeChunks, nativeAssets);
 }

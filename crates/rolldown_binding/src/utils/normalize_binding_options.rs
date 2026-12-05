@@ -24,7 +24,8 @@ use crate::{
   types::{binding_rendered_chunk::rendered_chunk_for_js, js_callback::MaybeAsyncJsCallbackExt},
 };
 use napi::bindgen_prelude::{Either, Either3, FnArgs};
-use oxc::transformer::EngineTargets;
+use oxc::{codegen::LegalComment, transformer::EngineTargets};
+use oxc_minify_napi::LegalCommentsMode;
 use rolldown::{
   AddonOutputOption, AssetFilenamesOutputOption, BundlerConfig, BundlerOptions,
   ChunkFilenamesOutputOption, CodeSplittingMode, EsModuleFlag, HashCharacters,
@@ -376,16 +377,18 @@ fn normalize_reset_js_module_options_option(
 }
 
 fn normalize_create_js_module_options_option(
-  create_js_module_options: Option<UntrackedJsCallback<FnArgs<(String, Option<u32>)>, ()>>,
+  create_js_module_options: Option<
+    UntrackedJsCallback<FnArgs<(String, Option<u32>, Option<String>, Option<String>)>, ()>,
+  >,
   callbacks: &JsCallbackRelease,
 ) -> Option<rolldown::CreateJsModuleOptions> {
   create_js_module_options.map(|ts_fn| {
     let ts_fn = callbacks.track(ts_fn);
-    rolldown::CreateJsModuleOptions::new(Arc::new(move |module_id, receipt| {
+    rolldown::CreateJsModuleOptions::new(Arc::new(move |module_id, receipt, meta, own_meta| {
       let ts_fn = ts_fn.clone();
       Box::pin(async move {
         ts_fn
-          .invoke_async(FnArgs { data: (module_id, receipt) })
+          .invoke_async(FnArgs { data: (module_id, receipt, meta, own_meta) })
           .await
           .context("createJsModuleOptions option")
           .map_err(anyhow::Error::from)
@@ -821,19 +824,28 @@ pub fn normalize_binding_options(
               None | Some(Either::A(true)) => Some(RawCompressOptions::default()),
               Some(Either::B(o)) => Some(napi_compress_options_to_raw_compress_options(o).map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?),
             };
+            let (remove_whitespace, ascii_only, legal_comments) = match opts.codegen {
+              None => (true, false, None),
+              Some(Either::A(remove_whitespace)) => (remove_whitespace, false, None),
+              Some(Either::B(codegen)) => (
+                codegen.remove_whitespace.unwrap_or(true),
+                codegen.ascii_only.unwrap_or(false),
+                codegen.legal_comments.map(|legal| match legal {
+                  Either::A(LegalCommentsMode::None) => LegalComment::None,
+                  Either::A(LegalCommentsMode::Inline) => LegalComment::Inline,
+                  Either::A(LegalCommentsMode::Eof) => LegalComment::Eof,
+                  Either::A(LegalCommentsMode::External) => LegalComment::External,
+                  Either::B(linked) => LegalComment::Linked(linked.linked),
+                }),
+              ),
+            };
             Ok(RawMinifyOptions::Object(RawMinifyOptionsDetailed {
               mangle,
               mangle_properties: mangle_properties.map(Box::new),
               compress,
-              remove_whitespace: match &opts.codegen {
-                None => true,
-                Some(Either::A(bool)) => *bool,
-                Some(Either::B(codegen_opts)) => codegen_opts.remove_whitespace.unwrap_or(true),
-              },
-              ascii_only: match &opts.codegen {
-                Some(Either::B(codegen_opts)) => codegen_opts.ascii_only.unwrap_or(false),
-                None | Some(Either::A(_)) => false,
-              },
+              remove_whitespace,
+              ascii_only,
+              legal_comments,
             }))
           }
         }

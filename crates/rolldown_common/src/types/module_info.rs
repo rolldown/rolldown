@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use arcstr::ArcStr;
 use oxc_str::CompactStr;
-use rolldown_utils::indexmap::FxIndexSet;
+use rolldown_utils::dashmap::FxDashMap;
 
 use crate::{ExportsKind, ModuleId, side_effects::DeterminedSideEffects};
 
@@ -9,10 +11,10 @@ pub struct ModuleInfo {
   pub code: Option<ArcStr>,
   pub id: ModuleId,
   pub is_entry: bool,
-  pub importers: FxIndexSet<ModuleId>,
-  pub dynamic_importers: FxIndexSet<ModuleId>,
-  pub imported_ids: FxIndexSet<ModuleId>,
-  pub dynamically_imported_ids: FxIndexSet<ModuleId>,
+  pub importers: ModuleIdList,
+  pub dynamic_importers: ModuleIdList,
+  pub imported_ids: ModuleIdList,
+  pub dynamically_imported_ids: ModuleIdList,
   pub exports: Vec<CompactStr>,
   pub input_format: ExportsKind,
   pub side_effects: Option<ModuleInfoSideEffects>,
@@ -66,13 +68,80 @@ impl ModuleInfo {
       code: None,
       id,
       is_entry,
-      importers: FxIndexSet::default(),
-      dynamic_importers: FxIndexSet::default(),
-      imported_ids: FxIndexSet::default(),
-      dynamically_imported_ids: FxIndexSet::default(),
+      importers: ModuleIdList::default(),
+      dynamic_importers: ModuleIdList::default(),
+      imported_ids: ModuleIdList::default(),
+      dynamically_imported_ids: ModuleIdList::default(),
       exports: vec![],
       input_format: ExportsKind::None,
       side_effects,
     }
+  }
+}
+
+/// Immutable module IDs shared by the scan graph and its plugin snapshots. Empty lists
+/// have no shared allocation and incur no reference-count traffic across scanner threads.
+#[derive(Debug, Clone, Default)]
+pub struct ModuleIdList(Option<Arc<[ModuleId]>>);
+
+impl std::ops::Deref for ModuleIdList {
+  type Target = [ModuleId];
+
+  fn deref(&self) -> &Self::Target {
+    self.0.as_deref().unwrap_or_default()
+  }
+}
+
+impl FromIterator<ModuleId> for ModuleIdList {
+  fn from_iter<I: IntoIterator<Item = ModuleId>>(items: I) -> Self {
+    let mut items = items.into_iter().peekable();
+    Self(items.peek().is_some().then(|| items.collect()))
+  }
+}
+
+#[derive(Debug, Default)]
+pub struct ModuleInfoMap(FxDashMap<ArcStr, Arc<ModuleInfo>>);
+
+impl std::ops::Deref for ModuleInfoMap {
+  type Target = FxDashMap<ArcStr, Arc<ModuleInfo>>;
+
+  fn deref(&self) -> &Self::Target {
+    &self.0
+  }
+}
+
+// Plugin contexts can outlive the build and keep this map until Node finalizes them.
+// Only the last owner can release it. A finalizer can run on the JS thread, so its
+// completion must be independent of workers that may be waiting for JS.
+// See internal-docs/bundler-data-lifecycle/implementation.md.
+#[cfg(not(target_family = "wasm"))]
+impl Drop for ModuleInfoMap {
+  fn drop(&mut self) {
+    const MIN_MODULES: usize = 4096;
+    const MAX_WORKERS: usize = 4;
+    if self.0.len() < MIN_MODULES {
+      return;
+    }
+    let workers = rolldown_utils::rayon::current_num_threads().min(MAX_WORKERS);
+    if workers == 1 {
+      return;
+    }
+    let shards = self.0.shards_mut();
+    let batch_size = shards.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+      let mut batches = shards.chunks_mut(batch_size);
+      let first = batches.next().expect("DashMap has at least one shard");
+      for batch in batches {
+        // If a worker cannot start, DashMap's ordinary drop releases its shard.
+        let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
+          for shard in batch {
+            shard.get_mut().clear();
+          }
+        });
+      }
+      for shard in first {
+        shard.get_mut().clear();
+      }
+    });
   }
 }

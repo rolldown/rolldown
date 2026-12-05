@@ -6,7 +6,7 @@ export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;
 export var __hasOwnProp = Object.prototype.hasOwnProperty;
 export var __esm = (fn, res, err) =>
-  function () {
+  () => {
     if (err) throw err[0];
     try {
       return (fn && (res = (0, fn[__getOwnPropNames(fn)[0]])((fn = 0))), res);
@@ -23,11 +23,9 @@ export var __esmMin = (fn, res, err) => () => {
   }
 };
 export var __commonJS = (cb, mod) =>
-  function () {
-    return (
-      mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
-    );
-  };
+  () => (
+    mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
+  );
 export var __commonJSMin = (cb, mod) => () => (
   mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
 );
@@ -131,5 +129,16 @@ export var __toBinary = /* @__PURE__ */ (() => {
       bytes[j++] = (c2 << 6) | c3;
     }
     return bytes;
+  };
+})();
+// See internal-docs/runtime-helpers/implementation.md.
+export var __requireESM = /* @__PURE__ */ (() => {
+  var cache = new WeakMap();
+  return (mod) => {
+    var value = cache.get(mod);
+    if (value) return value;
+    value = __toCommonJS(mod);
+    cache.set(mod, value);
+    return value;
   };
 })();

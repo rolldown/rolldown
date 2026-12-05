@@ -44,7 +44,7 @@ The benchmark was ran on the following environment:
 
 #### Containers and CPU emulation
 
-Rolldown's native runtime uses 1.5 times the smaller of the physical CPU count and the parallelism available to the process, rounded down. On Linux, available parallelism accounts for CPU affinity and cgroup CPU quotas. This prevents a container from sizing its runtime from the host's unrestricted physical CPU count.
+Rolldown's native runtime uses one worker thread per CPU available to the process. On Linux, this accounts for CPU affinity and cgroup CPU quotas, so a container does not size its runtime from the host's CPU count.
 
 When building under CPU emulation such as QEMU, reducing concurrency can help diagnose stalls or excessive overhead:
 
@@ -55,6 +55,18 @@ ROLLDOWN_WORKER_THREADS=2 RAYON_NUM_THREADS=2 npm run build
 Set these variables before starting the process. The native runtime uses the first valid positive integer from `ROLLDOWN_WORKER_THREADS`, then `TOKIO_WORKER_THREADS`, before computing its default. Explicit overrides are not capped by CPU availability. `RAYON_NUM_THREADS` controls Rayon's separate pool and may also affect other Rust-based plugins in the same process. `UV_THREADPOOL_SIZE` controls Node.js's separate libuv pool, not Rolldown's runtime.
 
 Prefer running the build on the builder's native architecture when possible. A successful build with reduced concurrency does not by itself identify the cause of a hang; include the exact dependency versions, container image, emulator version, CPU limits, and reproduction when reporting one.
+
+#### Memory after a build
+
+When Rolldown is idle, it gives the memory it no longer uses back to the operating system. This happens 0.5 seconds after the last build ends or the last output is collected, and never starts while a build runs. The next build takes that memory back from the operating system, which costs some CPU time.
+
+`ROLLDOWN_MEMORY_RECLAIM_DELAY` changes this. A number sets the idle time in milliseconds, 500 by default. `off` turns the cleanup off.
+
+```sh
+ROLLDOWN_MEMORY_RECLAIM_DELAY=off npm run build
+```
+
+Set it before starting the process. It only works on Linux, macOS, Windows, FreeBSD and Android.
 
 ### Plugins
 

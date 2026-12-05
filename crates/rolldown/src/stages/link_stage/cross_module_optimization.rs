@@ -6,7 +6,7 @@ use oxc::{
     ast::{
       Argument, ArrowFunctionExpression, BindingIdentifier, BindingPattern, CallExpression,
       Declaration, ExportDeclaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
-      Expression, Function, IdentifierReference, MemberExpression, Statement,
+      Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
     },
     builder::AstBuilder,
   },
@@ -20,7 +20,7 @@ use rolldown_common::{
   StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -234,20 +234,23 @@ impl LinkStage<'_> {
     all_unreachable_node_ids: &mut FxHashSet<(ModuleIdx, NodeId)>,
     modules_to_process: Option<&FxHashSet<ModuleIdx>>,
   ) -> FxHashSet<SymbolRef> {
+    // Each worker reads the previous pass's constants and returns updates for its own module.
+    // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
-      .sorted_modules
-      .par_iter()
-      .filter_map(|item| {
-        if modules_to_process.is_some_and(|filter| !filter.contains(item)) {
+      .ast_table
+      .par_iter_mut_enumerated()
+      .filter_map(|(module_idx, ast)| {
+        if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
         }
-        let module = self.module_table[*item].as_normal()?;
-        let module_idx = module.idx;
-        let ast =
-          self.ast_table[module_idx].as_ref().expect("ast should be set in a normal module");
-        // A dummy map to fits the api of `ConstEvalCtx`
+        let module = self.module_table[module_idx].as_normal()?;
+        // sort_modules assigns an execution order to each reachable module.
+        if module.exec_order == u32::MAX {
+          return None;
+        }
+        let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        ast.program.with_dependent(|owner, dep| {
+        ast.program_cell().with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
@@ -290,7 +293,10 @@ impl LinkStage<'_> {
             .named_imports
             .iter()
             .filter_map(|(local_ref, named_import)| {
-              matches!(named_import.imported, Specifier::Star).then_some(local_ref.symbol)
+              // A property read on a deferred namespace evaluates the deferred module.
+              (matches!(named_import.imported, Specifier::Star)
+                && !module.import_records[named_import.record_idx].is_defer_phase())
+              .then_some(local_ref.symbol)
             })
             .collect();
           let mut ctx = CrossModuleOptimizationRunnerContext {
@@ -754,10 +760,9 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       self.can_remove &= match expr.get_inner_expression() {
         // Creating a function does not evaluate its body or parameters.
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return,
-        Expression::ObjectExpression(obj) => obj
-          .properties
-          .iter()
-          .all(|prop| prop.as_property().is_some_and(|property| !property.key.is_computed())),
+        Expression::ObjectExpression(obj) => {
+          obj.properties.iter().all(|prop| prop.key().is_some_and(|key| !key.is_computed()))
+        }
         Expression::ArrayExpression(array) => array
           .elements
           .iter()
@@ -765,6 +770,8 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
         Expression::CallExpression(call) => {
           self.ctx.pure_callee_node_ids.contains(&call.callee.node_id())
         }
+        // The walk below checks each item.
+        Expression::SequenceExpression(_) => true,
         expr => expr.as_identifier().is_some() || expr.is_literal(),
       };
     }
@@ -783,6 +790,14 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       .is_none_or(|test| test.get_inner_expression().to_boolean(self.ctx.eval_ctx) == Some(false));
     if self.can_remove {
       walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_object_method_property(&mut self, method: &ObjectMethodProperty<'ast>) {
+    if self.only_plain_values {
+      self.visit_property_key(&method.key);
+    } else {
+      walk_js::walk_object_method_property(self, method);
     }
   }
 

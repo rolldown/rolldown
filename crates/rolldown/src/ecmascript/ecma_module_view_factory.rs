@@ -4,8 +4,8 @@ use oxc::span::Span;
 use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, EcmaRelated, EcmaView, EcmaViewMeta, FlatOptions, ImportRecordIdx, ModuleId,
-  ModuleSideEffectsOverrides, RawImportRecord, ResolvedId, SharedNormalizedBundlerOptions,
-  SideEffectsWithoutHook, StmtEvalFlags,
+  ModuleIdList, ModuleSideEffectsOverrides, ModuleType, RawImportRecord, ResolvedId,
+  SharedNormalizedBundlerOptions, SideEffectsWithoutHook, StmtEvalFlags,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 use rolldown_error::BuildResult;
@@ -31,10 +31,14 @@ pub async fn create_ecma_view(
   ctx: &mut CreateModuleContext<'_>,
   args: CreateModuleViewArgs,
 ) -> BuildResult<CreateEcmaViewReturn> {
-  let CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects } = args;
+  let CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects, declared_module_size } =
+    args;
+  let json_source_len =
+    matches!(ctx.module_type, ModuleType::Json).then(|| source.as_bytes().len());
   let ParseToEcmaAstResult {
     mut ast,
     scoping,
+    facade_symbol_reserve,
     has_lazy_export,
     warnings,
     preserve_jsx,
@@ -48,18 +52,19 @@ pub async fn create_ecma_view(
   let repr_name = module_id.representative_name();
   let repr_name = legitimize_identifier_name(&repr_name);
 
-  let scan_result = ast.program.with_mut(|fields| {
-    let program = &*fields.program;
+  let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+    let program = &dep.program;
     let scanner = AstScanner::new(
       ctx.module_idx,
       scoping,
+      facade_symbol_reserve,
       &repr_name,
       ctx.resolved_id.module_def_format,
-      fields.source,
+      &owner.source,
       &module_id,
       &program.comments,
       ctx.options,
-      fields.allocator,
+      &owner.allocator,
       ctx.flat_options,
     );
     scanner.scan(program)
@@ -67,6 +72,7 @@ pub async fn create_ecma_view(
 
   let ScanResult {
     commonjs_exports,
+    cjs_literal_export_names,
     named_imports,
     mut named_exports,
     stmt_infos,
@@ -98,6 +104,7 @@ pub async fn create_ecma_view(
     deferred_write_constants,
     cjs_reexport_require_node_ids: _,
     cjs_reexport_import_record_ids,
+    import_defer_scan,
   } = scan_result;
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
@@ -124,8 +131,10 @@ pub async fn create_ecma_view(
   // TODO: Should we check if there are `check_side_effects_for` returns false but there are side effects in the module?
   let ecma_view = EcmaView {
     source: ast.source().clone(),
+    declared_module_size: declared_module_size.or(json_source_len),
     named_imports,
     named_exports,
+    cjs_literal_export_names,
     imports,
     default_export_ref,
     exports_kind,
@@ -133,12 +142,12 @@ pub async fn create_ecma_view(
     def_format: ctx.resolved_id.module_def_format,
     sourcemap_chain: Arc::new(sourcemap_chain),
     import_records: IndexVec::default(),
-    importers: FxIndexSet::default(),
+    importers: ModuleIdList::default(),
     importers_idx: FxIndexSet::default(),
-    dynamic_importers: FxIndexSet::default(),
+    dynamic_importers: ModuleIdList::default(),
     dynamic_importers_idx: FxIndexSet::default(),
-    imported_ids: FxIndexSet::default(),
-    dynamically_imported_ids: FxIndexSet::default(),
+    imported_ids: ModuleIdList::default(),
+    dynamically_imported_ids: ModuleIdList::default(),
     side_effects,
     meta: {
       let mut meta = ecma_view_meta;
@@ -168,6 +177,7 @@ pub async fn create_ecma_view(
     json_module_none_self_reference_included_symbol: None,
     cjs_reexport_import_record_ids,
     dynamic_import_called_names,
+    import_defer_scan,
   };
 
   let ecma_related =

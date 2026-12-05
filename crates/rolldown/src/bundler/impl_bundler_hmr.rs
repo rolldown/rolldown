@@ -34,9 +34,37 @@ impl Bundler {
     last_build_errored: bool,
     hot_update_hook_enabled: bool,
   ) -> BuildResult<Vec<ClientHmrUpdate>> {
+    let mut scan_warnings_outcome = crate::HmrScanWarningsOutcome::NotEmitted;
+    self
+      .compute_hmr_update_for_file_changes_with_outcome(
+        changed_file_paths,
+        clients,
+        stamp_table,
+        next_hmr_patch_id,
+        last_build_errored,
+        hot_update_hook_enabled,
+        &mut scan_warnings_outcome,
+      )
+      .await
+  }
+
+  #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_arguments)]
+  pub async fn compute_hmr_update_for_file_changes_with_outcome(
+    &mut self,
+    changed_file_paths: &FxIndexMap<String, WatcherChangeKind>,
+    clients: &[ClientHmrInput<'_>],
+    stamp_table: &mut HmrStampTable,
+    next_hmr_patch_id: Arc<AtomicU32>,
+    last_build_errored: bool,
+    hot_update_hook_enabled: bool,
+    scan_warnings_outcome: &mut crate::HmrScanWarningsOutcome,
+  ) -> BuildResult<Vec<ClientHmrUpdate>> {
     // HMR partial scans use the shared rayon pool without passing through
     // `BundleFactory::build_bundle`; wait for any deferred drops here too.
     crate::utils::defer_drop::drain();
+    let _activity = crate::utils::build_activity::BuildActivity::enter();
+    self.hmr_merged_modules.clear();
 
     let Some(plugin_driver) = self.last_bundle_handle.as_ref().map(|ctx| &ctx.plugin_driver) else {
       return Err(anyhow::format_err!(
@@ -50,17 +78,46 @@ impl Bundler {
       plugin_driver: Arc::clone(plugin_driver),
       cache: &mut self.cache,
       lost_hmr_update: &mut self.lost_hmr_update,
+      merged_modules: &mut self.hmr_merged_modules,
+      resend_modules: &mut self.hmr_resend_modules,
       next_hmr_patch_id,
+      persistent_cache: self.bundle_factory.persistent_cache.clone(),
     });
-    hmr_stage
+    let result = hmr_stage
       .compute_hmr_update_for_file_changes(
         changed_file_paths,
         clients,
         stamp_table,
         last_build_errored,
         hot_update_hook_enabled,
+        scan_warnings_outcome,
       )
-      .await
+      .await;
+    if result.is_err() {
+      self.hmr_merged_modules.clear();
+    }
+    result
+  }
+
+  /// Call after a rebuild that read again the files of the last successful
+  /// `compute_hmr_update_for_file_changes`. A save that lands between the two reaches the graph
+  /// only through the rebuild, so no HMR patch carried it. The modules whose source the rebuild
+  /// changed go to `hmr_resend_modules`: the next HMR update that changes one of them ships it
+  /// even when its output equals the graph's. See internal-docs/dev-engine/implementation.md §10.
+  pub fn mark_hmr_merged_modules_read_again(&mut self) {
+    let merged = std::mem::take(&mut self.hmr_merged_modules);
+    let Some(snapshot) = self.cache.snapshot() else { return };
+    for (id, merged) in merged {
+      let read_again = self
+        .cache
+        .module_id_to_idx
+        .get(&id)
+        .and_then(|state| snapshot.module_table.modules[state.idx()].as_normal())
+        .is_some_and(|module| module.ecma_view.source != merged.source);
+      if read_again {
+        self.hmr_resend_modules.insert(id, merged.interop);
+      }
+    }
   }
 
   /// Compute the top-level-evaluated set of the current snapshot: the modules whose
@@ -150,9 +207,12 @@ impl Bundler {
   /// Compile a lazy entry module and return compiled code plus the pending-payload
   /// entry the delivery-time ship-map write consumes.
   ///
-  /// This is called when a dynamically imported module is first requested at runtime.
-  /// The module was previously stubbed with a proxy, and now we need to compile the
-  /// actual module and its dependencies.
+  /// Serves a lazy route to a client. A first visit scans the route into the graph; a repeat
+  /// visit renders it from the graph (see internal-docs/lazy-compilation/design.md, "Repeat
+  /// Visits").
+  ///
+  /// `merged` becomes `true` once the compile merges a scan into the graph, also when a later
+  /// step fails. See `HmrStage::compile_lazy_entry`.
   pub async fn compile_lazy_entry(
     &mut self,
     module_id: String,
@@ -160,10 +220,12 @@ impl Bundler {
     evaluated: &FxHashMap<ArcStr, u32>,
     stamp_table: &HmrStampTable,
     next_hmr_patch_id: Arc<AtomicU32>,
+    merged: &mut bool,
   ) -> BuildResult<HmrLazyChunkOutput> {
     // HMR partial scans use the shared rayon pool without passing through
     // `BundleFactory::build_bundle`; wait for any deferred drops here too.
     crate::utils::defer_drop::drain();
+    let _activity = crate::utils::build_activity::BuildActivity::enter();
 
     let Some(plugin_driver) = self.last_bundle_handle.as_ref().map(|ctx| &ctx.plugin_driver) else {
       panic!("Lazy compilation requires at least one bundle to be built first");
@@ -175,8 +237,11 @@ impl Bundler {
       plugin_driver: Arc::clone(plugin_driver),
       cache: &mut self.cache,
       lost_hmr_update: &mut self.lost_hmr_update,
+      merged_modules: &mut self.hmr_merged_modules,
+      resend_modules: &mut self.hmr_resend_modules,
       next_hmr_patch_id,
+      persistent_cache: self.bundle_factory.persistent_cache.clone(),
     });
-    hmr_stage.compile_lazy_entry(&module_id, shipped, evaluated, stamp_table).await
+    hmr_stage.compile_lazy_entry(&module_id, shipped, evaluated, stamp_table, merged).await
   }
 }

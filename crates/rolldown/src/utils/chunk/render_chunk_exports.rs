@@ -3,8 +3,9 @@ use std::fmt::Write as _;
 
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkKind, ExportsKind, GetLocalDb, IndexModules, ModuleIdx, NormalizedBundlerOptions,
-  OutputExports, OutputFormat, Platform, SymbolRef, SymbolRefDb, SymbolRefFlags, WrapKind,
+  Chunk, ChunkKind, ExportsKind, GetLocalDb, ImportRecordMeta, IndexModules, ModuleIdx,
+  NormalizedBundlerOptions, OutputExports, OutputFormat, Platform, SymbolRef, SymbolRefDb,
+  SymbolRefFlags, WrapKind,
 };
 use rolldown_utils::{
   concat_string,
@@ -26,6 +27,10 @@ pub fn render_wrapped_entry_chunk(
 ) -> Option<String> {
   if let ChunkKind::EntryPoint { module: entry_id, .. } = ctx.chunk.kind {
     let entry_meta = &ctx.link_output.metas[entry_id];
+    // A module of a deferred closure evaluates on request, not when its chunk loads.
+    if ctx.chunk_graph.lazy_dynamic_defer_host(entry_id, entry_meta) == Some(ctx.chunk_idx) {
+      return None;
+    }
     if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
       if matches!(ctx.options.format, OutputFormat::Cjs)
         && let Some(host_idx) = ctx.chunk_graph.module_to_chunk[entry_id]
@@ -55,6 +60,7 @@ pub fn render_wrapped_entry_chunk(
               "default",
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
+              ctx.options.format,
             ))
           } else {
             // module.exports = require_xxx();
@@ -67,6 +73,7 @@ pub fn render_wrapped_entry_chunk(
               "default",
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
+              ctx.options.format,
             ))
           } else {
             // return require_xxx();
@@ -241,7 +248,17 @@ pub fn render_chunk_exports(
             .symbol_db
             .canonical_name_for_or_original(canonical_ref, &chunk.canonical_names);
           let rendered_canonical_name = escape_non_ascii(canonical_name, ascii_only);
-          if let Some(ns_alias) = &symbol.namespace_alias {
+          // The finalizer declares the exports synthesized for a CommonJS star export.
+          let declared_by_finalizer = || {
+            let owner = link_output.module_table[canonical_ref.owner].as_normal().unwrap();
+            owner.named_imports.get(&canonical_ref).is_some_and(|import| {
+              let record = &owner.import_records[import.record_idx];
+              record.meta.contains(ImportRecordMeta::CjsStarNamedExports)
+            })
+          };
+          if let Some(ns_alias) = &symbol.namespace_alias
+            && !declared_by_finalizer()
+          {
             let canonical_ns_name = link_output
               .symbol_db
               .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
@@ -293,6 +310,14 @@ pub fn render_chunk_exports(
           let wrapper_exports_default = matches!(options.format, OutputFormat::Cjs)
             && matches!(export_mode, Some(OutputExports::Default))
             && matches!(link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs);
+          // A lazy host loads without running its module: `init_x()` assigns the bindings
+          // later. A value copy at load keeps `undefined`, also for a `const`, so each export is
+          // a getter, as in a common chunk. The mode stays `Named`, because other chunks import
+          // `init_x`, which is not a declared export (`export_mode_module`).
+          // See internal-docs/import-defer/implementation.md.
+          let is_lazy_defer_host =
+            ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
+              == Some(ctx.chunk_idx);
           if !wrapper_exports_default && !export_items.is_empty() {
             let rendered_items = export_items
               .into_iter()
@@ -335,8 +360,13 @@ pub fn render_chunk_exports(
                        export branch (`exports.{exported_name} = {exported_value}`): it would \
                        freeze the pre-rebind function and re-run the module body",
                     );
-                    if is_order_wrapper_ref || keep_live_binding {
-                      render_object_define_property(&exported_name, &exported_value, ascii_only)
+                    if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
+                      render_object_define_property(
+                        &exported_name,
+                        &exported_value,
+                        ascii_only,
+                        options.format,
+                      )
                     } else if exported_name.as_str() == "__proto__" {
                       // `__proto__` has special semantics - assigning to it sets the prototype
                       // instead of creating a property. We must use Object.defineProperty to
@@ -408,12 +438,18 @@ pub fn render_chunk_exports(
             .symbol_db
             .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
+          // The CommonJS lexer recognizes this re-export pattern with function syntax.
+          let (for_each, getter_start, getter_end) = if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
+            (").forEach(function (k) {\n", "function () { return ", "; }\n")
+          } else {
+            (").forEach((k) => {\n", "() => ", ",\n")
+          };
           let import_stmt = if ctx.options.external_live_bindings {
             concat_string!(
-              "Object.keys(",binding_ref_name, ").forEach(function (k) {\n",
+              "Object.keys(",binding_ref_name, for_each,
               "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
               "    enumerable: true,\n",
-              "    get: function () { return ",binding_ref_name,"[k]; }\n",
+              "    get: ",getter_start,binding_ref_name,"[k]",getter_end,
               "  });\n",
               "});\n"
             )
@@ -423,7 +459,7 @@ pub fn render_chunk_exports(
               "Object.prototype.hasOwnProperty.call(",binding_ref_name, ", '__proto__') &&\n",
               "  !Object.prototype.hasOwnProperty.call(exports, '__proto__') &&\n",
               "  Object.defineProperty(exports, '__proto__', { enumerable: true, value: ",binding_ref_name,"['__proto__'] });\n",
-              "Object.keys(",binding_ref_name, ").forEach(function (k) {\n",
+              "Object.keys(",binding_ref_name, for_each,
               "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) exports[k] = ",binding_ref_name,"[k];\n",
               "});\n"
             )
@@ -454,6 +490,7 @@ pub fn render_chunk_exports(
                 &exported_name,
                 &escape_non_ascii(&exported_value, ascii_only),
                 ascii_only,
+                options.format,
               )
             })
             .collect::<Vec<_>>();
@@ -470,18 +507,29 @@ pub fn render_chunk_exports(
 }
 
 #[inline]
-pub fn render_object_define_property(key: &str, value: &str, ascii_only: bool) -> String {
+pub fn render_object_define_property(
+  key: &str,
+  value: &str,
+  ascii_only: bool,
+  format: OutputFormat,
+) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
+  // Keep the function-expression getter syntax supported by Node's CommonJS lexer.
+  let (getter_start, getter_end) = if matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
+    ("function () {\n    return ", ";\n  }")
+  } else {
+    ("() => ", "")
+  };
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
     ", {
   enumerable: true,
-  get: function () {
-    return ",
+  get: ",
+    getter_start,
     value,
-    ";
-  }
+    getter_end,
+    "
 });"
   )
 }

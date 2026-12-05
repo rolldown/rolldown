@@ -60,6 +60,8 @@ Data that survives across all builds. It is either immutable configuration or in
 
 **Reset rules:** `module_infos` and `transform_dependencies` are reset to fresh `Arc::default()` on `FullBuild` and `IncrementalFullBuild` (via `BundleFactory::create_bundle`). They are preserved across `IncrementalBuild`.
 
+**Resolver cache at close:** `ClassicBundler::close()` (`rolldown()`) clears the resolver cache on the deferred-drop worker after `closeBundle`, since no later build uses it. Plugin contexts that JS still holds keep the resolver and the options, and the options keep a tsconfig resolver that shares the same cache. Without the clear, the JS thread frees the cache when V8 finalizes those contexts. For the CLI that happens at exit and took about 9 ms on a 25k-module build.
+
 ### Tier 2: Bundle-Level (Per-Build)
 
 Data created fresh for each build and discarded (or consumed) when the build completes.
@@ -133,6 +135,10 @@ permanently broken:
 | Scoping            | `create_output` / `make_copy` clone `symbol_ref_db` _without_ scoping (a perf optimization) | `merge_immutable_fields_for_cache` reinstates scoping from the link stage |
 | Side-effect writes | `ScanStageCache::apply_module_side_effects_overrides` `take`s the snapshot out              | `set_snapshot` puts it back                                               |
 
+Once a large native build has instantiated its chunks, each module's linking metadata and statement table have had their last reader. Rayon frees them while `renderChunk` hooks and chunk minification run. A non-incremental build releases its symbol scopes in that job too. An incremental build keeps the scopes through generation so it can restore the scan cache even when a render hook fails. Small builds use the ordinary end-of-generation cleanup path.
+
+The scan graph and plugin `ModuleInfo` snapshots share immutable slices of dependency IDs. Outgoing IDs keep the order of first import. Incoming IDs are sorted and deduplicated when the scan rebuilds the importer lists. A rebuild replaces the slices and keeps the separate module-index sets used for graph traversal. Full scans rebuild and publish incoming lists in parallel after every `moduleParsed` hook finishes. Dependency resolution updates the published snapshot’s outgoing lists using copy-on-write, so an earlier reader keeps its original view. Full scans with lazy barrel disabled can also update just the incoming lists and entry flag. Partial scans and lazy barrels rebuild the snapshot from the final import records. A plugin that retains its context may keep the module-info map after the build closes. Only its last owner releases the map. For large native graphs, the caller and up to three scoped helpers free disjoint shards, so a JavaScript finalizer can complete independently of other builds on Rayon.
+
 Each repair therefore runs **unconditionally**:
 
 - `with_cached_bundle` moves the cache back on every outcome — it never `?`-bails.
@@ -172,7 +178,11 @@ master copy everything else is recovered from:
   files something still imports on the freshest edge state. A broken file
   whose last import was removed by this very scan is dropped, otherwise its
   retry would fail every later build that a fresh build of the same tree
-  would pass.
+  would pass. A lazy compile's scan
+  (`ModuleLoader::set_retry_pending_rescans(false)`) takes from the queue
+  only the proxy it fetches, and on failure adds that proxy back next to the
+  files that were already queued (see
+  [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).
 
 Two consumers depend on that queue's contents:
 
@@ -186,11 +196,40 @@ Two consumers depend on that queue's contents:
 
 A build that fails after its scan updated the cache has merged the scanned modules, so a later build would not fetch them again, and an error that depends on fetching them would not come back: a problem a plugin collects while transforming and reports in `buildEnd`, for example. `repair_cache_after_failed_build` therefore queues the files the scan fetched in `ScanStageCache::pending_build_rescans`, again only those the graph still needs (`ScanStageCache::still_needed`), and every build fetches them again, through `pending_rescans`, until one gets through its scan. HMR updates leave that queue alone, because they do not run `buildEnd`.
 
-The invariant this buys: **between builds the cache is either empty
-(`snapshot` is `None`: fresh bundler, or a full build failed before `bundle_up`) or a
-valid graph any partial scan can build on.** `Bundler::incremental_bundle`
-picks the scan mode from that property alone (`has_snapshot`), and no other
-consumer needs to reason about failed builds.
+The invariant this buys: **between builds the cache is either empty or a
+valid graph any partial scan can build on.** The cache is empty (`snapshot`
+is `None`) in three cases:
+
+- a fresh bundler;
+- a full build that failed after its scan took the graph out of the cache
+  and before `bundle_up` (a full scan drops the cache in `ModuleLoader::new`,
+  and `repair_cache_after_failed_build` empties it). A full build that fails
+  earlier, in `invalidate_js_side_cache` (`Bundler::with_cached_bundle`),
+  keeps the snapshot;
+- a full build whose output warnings `on_log` turned into an error
+  (`Bundler::reset_cache_after_failed_full_build`, called by the dev engine's
+  `BundlingTask::rebuild`).
+
+Any other full build that fails after `bundle_up` (`renderChunk` or
+`generateBundle` throws, for example) keeps the snapshot it committed.
+
+`Bundler::incremental_bundle` picks the scan mode from that property alone
+(`has_snapshot`). The HMR stage checks the same property before it reads the
+graph:
+
+- `HmrStage::compute_hmr_update_for_file_changes` returns a `FullReload` for
+  every client, and the next build is a full one. Without the check, a change
+  of an `addWatchFile` file would panic. `transform_dependencies` lives in the
+  plugin driver, not in the cache. A full build resets it only when the next
+  bundle is created (`BundleFactory::create_bundle`), so the failed build
+  itself registers its entries, and emptying the cache does not remove them.
+  They map the file to modules of the failed build's graph, which is gone.
+  The dev engine does not reach this check: `BundlingTask::run_inner` turns an
+  HMR task with no snapshot into a full build first (see
+  [dev-engine](../dev-engine/implementation.md), §9b).
+- `HmrStage::compile_lazy_entry` returns an error.
+
+No other consumer needs to reason about failed builds.
 
 **Why keep a cache from a failed build at all?** Committing a _torn_ cache is
 worse than dropping it: an empty snapshot panics the next `get_snapshot()`, and
@@ -264,7 +303,9 @@ A plugin that keeps `this` does not close the loop either. The plugin context ow
 
 **Why:** the GC of the JS engine does not see Wasm memory. A native object whose data is in Wasm memory looks small to the GC, so the GC can wait very long before it collects the object and frees the data. Plain data lives in the JS heap, where the GC sees its size. On native, V8 is told the size of an output instead (rolldown/rolldown#11655).
 
-**How JS reads both forms:** rendered chunks and modules and module info have the same property names in both forms. Output chunks and assets are read through methods, so `packages/rolldown/src/utils/plain-output-data.ts` gives the plain data the same methods, and returns a new array on each call as the binding does.
+**How JS reads both forms:** rendered chunks and modules and module info have the same property names in both forms. Output chunks and assets are read through methods, so `packages/rolldown/src/utils/plain-output-data.ts` gives the plain data the same methods, and returns a new array on each call as the binding does. `trackOutputExternalMemory` takes only binding objects, so `trackNativeOutputMemory` in the same file leaves plain data out.
+
+**Asset bytes:** on wasm, `getSource()` and the plain data give the bytes as a `Buffer` that only the JS heap holds (`js_owned_buffer` in `crates/rolldown_binding/src/types/binding_output_asset.rs`). `BufferSlice::copy_from` also asks for the data pointer of its copy, and emnapi answers with a second copy in Wasm memory that only a GC finalizer frees. A napi-rs `Buffer` made from a `Vec` has the same problem: on the threads build it is a view of the `Vec` in Wasm memory, and its finalizer frees the `Vec`.
 
 **Cost:** a wasm build copies every field when the data crosses to JS, also the fields that JS never reads.
 
@@ -278,7 +319,7 @@ A plugin that keeps `this` does not close the loop either. The plugin context ow
 
 3. **Mixed module infos between IncrementalFullBuild calls** (rolldown/rolldown#6894) — If too many files changed, dev mode triggers a second `IncrementalFullBuild`, but the code only cleared `module_infos` in `create_bundle()` (for `FullBuild`), not in the incremental bundle creation path. Two builds' metadata got mixed. Fix: single `create_bundle(BundleMode, Option<ScanStageCache>)` method that handles all modes.
 
-4. **Unnecessary `ScanStageCache` materialization in non-incremental watch mode** (rolldown/rolldown#6894) — Earlier versions materialized scan-stage state even when watch mode ran with `incremental: false`, making the separation problem visible. `BundleMode` made this explicit. Current code resets `ScanStageCache` when incremental build is disabled (see `Bundle::scan_modules()`), so it is no longer retained across non-incremental builds.
+4. **Unnecessary `ScanStageCache` materialization in non-incremental watch mode** (rolldown/rolldown#6894) — Earlier versions materialized scan-stage state even when watch mode ran with `incremental: false`, making the separation problem visible. `BundleMode` made this explicit. After `buildEnd`, a non-incremental build defers the drop of its owned `ScanStageCache`. Output hooks share the bundler’s resolver and can still call `this.resolve()`. Watch mode clears the resolver cache before a rebuild.
 
 ## JS callback lifetime
 
@@ -312,7 +353,7 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 
 ### Limits
 
-- When an event result close starts after the release of its watcher, that close runs `closeBundle` with released functions. This happens only for the result of an earlier build. The watcher close already runs `closeBundle` for the last build.
+- An earlier build result can outlive its watcher's option callbacks. If closing that result runs `closeBundle`, the hooks run with those callbacks already released. Watcher shutdown closes the last build's handle.
 - Some close calls return before other work ends:
   - `bundle.close()` during a build that started before it.
   - `watcher.close()` during an event result close.

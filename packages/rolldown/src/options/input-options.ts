@@ -272,9 +272,13 @@ export type OptimizationOptions = {
    *
    * Enabling this option improves the start up performance of the generated bundle with the cost of a slight increase in bundle size.
    *
+   * The wrappers of the modules that `import defer` evaluates lazily (see `experimental.importDefer`) use the PIFE pattern also with `platform: 'neutral'`. Set this option to `false` to turn it off for them too.
+   *
    * {@include ./docs/optimization-pife-for-module-wrappers.md}
    *
-   * @default true
+   * @default
+   * - `false` if the platform is `'neutral'`
+   * - `true` for other platforms
    */
   pifeForModuleWrappers?: boolean;
 };
@@ -551,6 +555,10 @@ export interface InputOptions {
      * The expected behavior for JS/TS files is still being discussed and may
      * change in future releases. See [#7258](https://github.com/rolldown/rolldown/issues/7258) for more context.
      * :::
+     *
+     * :::warning
+     * In watch mode, if a plugin's `resolveId` returns a relative id for a file referenced by `new URL()`, changing that file does not trigger a rebuild unless `watch.watcher.usePolling` is `true`. Return an absolute id to avoid this.
+     * :::
      * @example
      * ```js
      * // main.js
@@ -578,7 +586,7 @@ export interface InputOptions {
      *
      * Available options:
      * - `exec-order`: Almost equivalent to the topological order of the module graph, but specially handling when module graph has cycle.
-     * - `module-id`: This is more friendly for gzip compression, especially for some javascript static asset lib (e.g. icon library)
+     * - `module-id`: This is more friendly for gzip compression, especially for some JavaScript static asset lib (e.g. icon library)
      *
      * > [!NOTE]
      * > Try to sort the modules by their module id if possible (Since rolldown scope hoist all modules in the chunk, we only try to sort those modules by module id if we could ensure runtime behavior is correct after sorting).
@@ -672,42 +680,6 @@ export interface InputOptions {
      */
     incrementalBuild?: boolean;
     /**
-     * Use native Rust implementation of MagicString for source map generation.
-     *
-     * [MagicString](https://github.com/rich-harris/magic-string) is a JavaScript library commonly used by bundlers
-     * for string manipulation and source map generation. When enabled, rolldown will use a native Rust
-     * implementation of MagicString instead of the JavaScript version, providing significantly better performance
-     * during source map generation and code transformation.
-     *
-     * **Benefits**
-     *
-     * - **Improved Performance**: The native Rust implementation is typically faster than the JavaScript version,
-     *   especially for large codebases with extensive source maps.
-     * - **Background Processing**: Source map generation is performed asynchronously in a background thread,
-     *   allowing the main bundling process to continue without blocking. This parallel processing can significantly
-     *   reduce overall build times when working with JavaScript transform hooks.
-     * - **Better Integration**: Seamless integration with rolldown's native Rust architecture.
-     *
-     * @example
-     * ```js
-     * export default {
-     *   experimental: {
-     *     nativeMagicString: true
-     *   },
-     *   output: {
-     *     sourcemap: true
-     *   }
-     * }
-     * ```
-     *
-     * > [!NOTE]
-     * > This is an experimental feature. While it aims to provide identical behavior to the JavaScript
-     * > implementation, there may be edge cases. Please report any discrepancies you encounter.
-     * > For a complete working example, see [examples/native-magic-string](https://github.com/rolldown/rolldown/tree/main/examples/native-magic-string)
-     * @default false
-     */
-    nativeMagicString?: boolean;
-    /**
      * Control chunk optimizations.
      *
      * `true` enables both common-chunk merging and redundant dynamic chunk-load avoidance.
@@ -750,6 +722,113 @@ export interface InputOptions {
      * @default false
      */
     importAttributes?: boolean;
+    /**
+     * Keep the deferred evaluation of `import defer * as ns from './x'` and `import.defer('./x')`.
+     *
+     * When this option is on, a deferred module evaluates when a property of its namespace is
+     * first accessed, not when its importer evaluates. When this option is off, Rolldown lowers
+     * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
+     *
+     * Some builds cannot keep the deferred evaluation yet, for example a build with
+     * `output.codeSplitting.experimentalInlineCommonChunks`. Then Rolldown lowers every deferred
+     * import in the build to a normal import and emits a warning with the reason. The RFC lists
+     * these builds.
+     *
+     * In `esm` output, a deferred import of an external module stays `import defer` or
+     * `import.defer()`, so the target runtime must support them.
+     *
+     * @see {@link https://github.com/rolldown/rolldown/discussions/11887 | RFC}
+     * @see {@link https://github.com/rolldown/rolldown/issues/11980 | Tracking issue}
+     * @see {@link https://github.com/tc39/proposal-defer-import-eval | Proposal}
+     * @default false
+     */
+    importDefer?: boolean;
+    /**
+     * Save the scan results of modules on disk, so that a new build can reuse them, for example
+     * after a restart.
+     *
+     * A module gets a saved result only when every `resolveId`, `resolveDynamicImport`, `load`
+     * and `transform` hook that ran for it has `cache: true`. When Rolldown reuses the result,
+     * it does not call these hooks for the module again.
+     *
+     * `false` and no value both turn the cache off.
+     *
+     * @example
+     * ```js
+     * export default {
+     *   plugins: [
+     *     {
+     *       name: 'my-plugin',
+     *       transform: {
+     *         cache: true,
+     *         handler(code, id) {},
+     *       },
+     *     },
+     *   ],
+     *   experimental: {
+     *     cache: {
+     *       dir: 'node_modules/.cache/rolldown',
+     *       buildDependencies: ['rolldown.config.js'],
+     *     },
+     *   },
+     * }
+     * ```
+     *
+     * @default false
+     * @hidden not ready for public usage yet
+     */
+    cache?:
+      | false
+      | {
+          /**
+           * The directory of the cache. A relative path is resolved against `cwd`.
+           */
+          dir: string;
+          /**
+           * Rolldown removes cache data that no build used for this many milliseconds.
+           *
+           * Without a value, Rolldown removes nothing.
+           */
+          maxAge?: number;
+          /**
+           * A string for inputs that Rolldown cannot see, such as a value that a plugin reads
+           * from `process.env`. When the string changes, no saved result is reused.
+           */
+          cacheKey?: string;
+          /**
+           * Files that the build depends on, such as the config file and the files it imports.
+           * When the content of one of them changes, no saved result is reused.
+           *
+           * Rolldown does not follow the imports of these files, so list every file.
+           */
+          buildDependencies?: string[];
+          /**
+           * Paths of files that Rolldown treats as unchanged, so it does not read them to check
+           * for changes. A string is a glob, and a `RegExp` is tested against the path with
+           * forward slashes.
+           *
+           * Use it only when a change to these files also changes a file in
+           * `buildDependencies`. For example, match the files in `node_modules` and list the
+           * lock file of the package manager. Rolldown ignores this option when
+           * `resolve.symlinks` is `false`.
+           */
+          assumeUnchanged?: (string | RegExp)[];
+          /**
+           * Treat hooks that do not set `cache` as if they had `cache: true`. A hook with
+           * `cache: false` is never cached.
+           *
+           * Rolldown cannot check this, so the build result can be wrong. Use it only for tests
+           * and measurements. The `resolveId` value also applies to `resolveDynamicImport`.
+           */
+          assumeCacheableHooks?: {
+            /** @default false */
+            resolveId?: boolean;
+            /** @default false */
+            load?: boolean;
+            /** @default false */
+            transform?: boolean;
+          };
+        };
   };
   /**
    * Configure how the code is transformed. This process happens after the `transform` hook.
@@ -863,7 +942,6 @@ export interface InputOptions {
 
 interface OverwriteInputOptionsForCli {
   external?: string[];
-  inject?: Record<string, string>;
   treeshake?: boolean;
 }
 

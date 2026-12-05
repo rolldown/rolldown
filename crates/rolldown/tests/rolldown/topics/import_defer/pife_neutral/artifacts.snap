@@ -1,0 +1,62 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lazy.js
+var value$1;
+function init_lazy() {
+	return (init_lazy = __esmSync((() => {
+		globalThis.events.push("lazy");
+		value$1 = "lazy";
+	})))();
+}
+// required.js
+var required_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var value;
+var init_required = __esmMin(() => {
+	globalThis.events.push("required");
+	value = "required";
+});
+// main.js
+function run() {
+	return [(init_lazy(true), value$1), (init_required(), __requireESM(required_exports)).value];
+}
+export { run };
+
+```
+
+# Variant: [pife_for_module_wrappers: false]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lazy.js
+var value$1;
+function init_lazy() {
+	return (init_lazy = __esmSync(() => {
+		globalThis.events.push("lazy");
+		value$1 = "lazy";
+	}))();
+}
+// required.js
+var required_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var value;
+var init_required = __esmMin(() => {
+	globalThis.events.push("required");
+	value = "required";
+});
+// main.js
+function run() {
+	return [(init_lazy(true), value$1), (init_required(), __requireESM(required_exports)).value];
+}
+export { run };
+
+```

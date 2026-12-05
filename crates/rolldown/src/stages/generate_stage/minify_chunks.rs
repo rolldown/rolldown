@@ -1,15 +1,16 @@
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
 
 use oxc::{
-  codegen::{self, CodegenOptions, CommentOptions},
+  codegen::{CodegenOptions, CommentOptions, LegalComment},
   minifier::{ManglePropertyCache, MinifierOptions as OxcMinifierOptions},
   span::SourceType,
 };
 use oxc_allocator::AllocatorPool;
 use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
 use rolldown_ecmascript::EcmaCompiler;
-use rolldown_error::{BuildDiagnostic, BuildResult, InvalidOptionType};
-use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
+use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
+use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
+use rolldown_utils::rayon::current_num_threads;
 
 use crate::type_alias::IndexInstantiatedChunks;
 
@@ -32,8 +33,9 @@ impl ChunkMinifier {
   pub fn new(
     options: &NormalizedBundlerOptions,
     chunks: &IndexInstantiatedChunks,
+    diagnostics: &mut Diagnostics,
   ) -> BuildResult<Option<Self>> {
-    let Some((compress, minify_options, remove_whitespace, ascii_only)) =
+    let Some((compress, minify_options, remove_whitespace, ascii_only, legal_comments)) =
       chunk_minify_options(&options.minify)
     else {
       return Ok(None);
@@ -46,6 +48,16 @@ impl ChunkMinifier {
           .into(),
       );
     }
+    let legal_comments = match legal_comments {
+      Some(LegalComment::External | LegalComment::Linked(_)) => {
+        diagnostics.push(
+          BuildDiagnostic::invalid_option(InvalidOptionType::UnsupportedMinifyLegalComments)
+            .with_severity_warning(),
+        );
+        None
+      }
+      mode => mode,
+    };
     let codegen_options = CodegenOptions {
       minify: remove_whitespace,
       ascii_only: options.charset.is_ascii() || ascii_only,
@@ -53,10 +65,10 @@ impl ChunkMinifier {
         normal: !remove_whitespace,
         jsdoc: options.comments.jsdoc && !remove_whitespace,
         annotation: options.comments.annotation,
-        legal: if options.comments.legal || !remove_whitespace {
-          codegen::LegalComment::Inline
-        } else {
-          codegen::LegalComment::None
+        legal: match legal_comments {
+          Some(mode) => mode.clone(),
+          None if options.comments.legal || !remove_whitespace => LegalComment::Inline,
+          None => LegalComment::None,
         },
       },
       ..CodegenOptions::default()
@@ -66,7 +78,7 @@ impl ChunkMinifier {
       minify_options: minify_options.clone(),
       codegen_options,
       source_type: options.format.source_type().with_jsx(true),
-      allocator_pool: AllocatorPool::new(rayon::current_num_threads()),
+      allocator_pool: AllocatorPool::new(current_num_threads()),
       property_mangle_cache: OnceLock::new(),
     }))
   }
@@ -79,35 +91,44 @@ impl ChunkMinifier {
   #[tracing::instrument(level = "debug", skip_all)]
   pub fn minify(
     &self,
-    content: &str,
-    map: Option<&SourceMap>,
+    content: String,
+    map: Option<SourceMap>,
     filename: &str,
   ) -> BuildResult<(String, Option<SourceMap>)> {
+    let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
-    // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
-    let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
-      &allocator_guard,
-      content,
-      self.source_type,
-      map.is_some(),
-      filename,
-      self.compress,
-      self.minify_options.clone(),
-      self.codegen_options.clone(),
-    )?;
+    let (minified_content, detached_new_map, chunk_property_mangle_cache) = {
+      // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
+      let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
+        &allocator_guard,
+        &content,
+        self.source_type,
+        has_map,
+        filename,
+        self.compress,
+        self.minify_options.clone(),
+        self.codegen_options.clone(),
+      )?;
+      let detached = new_map.map(|m| {
+        let p = m.into_parts();
+        let names = p.names.into_iter().map(|n| Cow::Owned(n.into_owned())).collect();
+        SourceMap::new(None, names, None, vec![], vec![], p.tokens, None)
+      });
+      (minified_content, detached, chunk_property_mangle_cache)
+    };
+    // Release the Oxc AST arena and unminified chunk string before sourcemap composition allocates.
+    drop(allocator_guard);
+    drop(content);
+
     if let Some(cache) = chunk_property_mangle_cache {
       self
         .property_mangle_cache
         .set(cache)
         .expect("property mangling is limited to one JavaScript chunk");
     }
-    let collapsed_map = match (map, &new_map) {
-      (Some(origin_map), Some(new_map)) => Some(collapse_sourcemaps(&[origin_map, new_map])),
-      _ => {
-        // TODO: Map is dirty. Should we reset the `chunk.map` to `None`?
-        None
-      }
-    };
+    let collapsed_map = map
+      .zip(detached_new_map)
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
     Ok((minified_content, collapsed_map))
   }
 
@@ -131,7 +152,7 @@ impl GenerateStage<'_> {
     options: &NormalizedBundlerOptions,
     outputs: &[Output],
   ) -> BuildResult<()> {
-    let Some((_, minify_options, _, _)) = chunk_minify_options(&options.minify) else {
+    let Some((_, minify_options, ..)) = chunk_minify_options(&options.minify) else {
       return Ok(());
     };
     if minify_options.mangle_properties.is_some()
@@ -155,13 +176,17 @@ impl GenerateStage<'_> {
 
 fn chunk_minify_options(
   options: &MinifyOptions,
-) -> Option<(bool, &OxcMinifierOptions, bool, bool)> {
+) -> Option<(bool, &OxcMinifierOptions, bool, bool, Option<&LegalComment>)> {
   match options {
     MinifyOptions::Disabled => None,
-    MinifyOptions::DeadCodeEliminationOnly(options) => Some((false, options, false, false)),
-    MinifyOptions::Enabled(options) => {
-      Some((true, &options.options, options.remove_whitespace, options.ascii_only))
-    }
+    MinifyOptions::DeadCodeEliminationOnly(options) => Some((false, options, false, false, None)),
+    MinifyOptions::Enabled(options) => Some((
+      true,
+      &options.options,
+      options.remove_whitespace,
+      options.ascii_only,
+      options.legal_comments.as_ref(),
+    )),
   }
 }
 

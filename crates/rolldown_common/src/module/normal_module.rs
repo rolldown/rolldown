@@ -55,16 +55,8 @@ impl NormalModule {
       code: Some(self.ecma_view.source.clone()),
       id: self.id.clone(),
       is_entry,
-      importers: {
-        let mut value = self.ecma_view.importers.clone();
-        value.sort_unstable();
-        value
-      },
-      dynamic_importers: {
-        let mut value = self.ecma_view.dynamic_importers.clone();
-        value.sort_unstable();
-        value
-      },
+      importers: self.ecma_view.importers.clone(),
+      dynamic_importers: self.ecma_view.dynamic_importers.clone(),
       imported_ids: self.ecma_view.imported_ids.clone(),
       dynamically_imported_ids: self.ecma_view.dynamically_imported_ids.clone(),
       // https://github.com/rollup/rollup/blob/7a8ac460c62b0406a749e367dbd0b74973282449/src/Module.ts#L331
@@ -151,7 +143,7 @@ impl NormalModule {
 
   #[expect(clippy::cast_precision_loss)]
   pub fn size(&self) -> f64 {
-    self.ecma_view.source.len() as f64
+    self.ecma_view.declared_module_size.unwrap_or(self.ecma_view.source.len()) as f64
   }
 
   pub fn is_hmr_self_accepting_module(&self) -> bool {

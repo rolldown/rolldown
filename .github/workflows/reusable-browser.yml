@@ -33,7 +33,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.7.0'
+          version: '1.9.0'
           cache: true
 
       - name: Setup Rust

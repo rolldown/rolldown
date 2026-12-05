@@ -286,11 +286,12 @@ the seed only; the client-side decision is unchanged.
   up empty, every client gets `HmrUpdate::Noop` (a server no-op,
   distinct from the client no-op in principle 2). `Noop` is server-wide:
   a client whose patch would carry no factory still gets a push with
-  `changedIds` and a new `seq`. Two cases ship anyway: everything after
+  `changedIds` and a new `seq`. Three cases ship anyway: everything after
   an errored build (clients stuck on the error overlay must receive the
-  recovery), and modules a `hotUpdate` hook returned (the change may
+  recovery), modules a `hotUpdate` hook returned (the change may
   live outside the module's own code, so identical output proves
-  nothing).
+  nothing), and modules for which a rebuild read other content after an
+  HMR update (the graph holds a save that no client got).
 
 The rules of both steps are in
 [dev-engine/implementation.md](../dev-engine/implementation.md).
@@ -388,8 +389,9 @@ build error already on screen, the shared Vite client hook
 page never fully loaded.
 
 The engine emits a full reload on its own only when the graph must be
-rebuilt from scratch: a tsconfig change, or an update that failed after
-it merged its edit into the graph, so no client received the edit
+rebuilt from scratch: a tsconfig change, an update that failed after
+it merged its edit into the graph, so no client received the edit, or a
+file change after a failed full build left no graph to patch
 (`bundling_task.rs`). Vite's
 server sends its own reload in two more places. Once after the initial
 build, for the fallback page. And when a page request finds the output

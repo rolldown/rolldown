@@ -245,8 +245,17 @@ interleaved runs on the rolldown benchmarks:
   - Together: react-10000's scan about 4.5 ms faster than before, in three
     separate runs. In the 15-case benchmark (interleaved, 20 rounds) no case is
     significantly slower than main; a phase-timing run still showed react-3000
-    and react-10000 about 2% slower. What remains: react-10000's scan about 6
-    to 7% slower, and JS hook round trips about 4 to 6% slower.
+    and react-10000 about 2% slower. react-10000's scan is still about 6 to 7%
+    slower.
+- JS hooks were 4 to 6% slower on that VM because the JS thread woke workers
+  itself: 3 to 4.5 times main's JS-thread futex wakes on a hook-heavy build.
+  Only one idle drainer spins at a time, and it stopped spinning when it found
+  work, so the JS thread's next push had to wake a parked one. The spinner now
+  wakes a parked lingerer to take over the spin before it runs what it found,
+  as tokio's last searching worker notifies another worker. The JS-thread wakes
+  dropped to 1.4 to 1.9 times main's, the hook round-trip benchmark went from
+  +4.3% to -0.6% (sync) and +4.8% to +2.5% (async), and react-dashboard (a JS
+  plugin per CSS file) from -3.0% to -4.4% against main.
 
 ## Unresolved Questions
 

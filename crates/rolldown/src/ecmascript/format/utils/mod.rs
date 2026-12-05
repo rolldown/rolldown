@@ -47,7 +47,12 @@ pub fn external_import_kind<'a>(
         if ctx.link_output.module_table[canonical.owner].is_external() { local } else { canonical };
       ctx.used_symbol_refs.contains(&binding)
     }),
-    _ => ctx.link_output.used_external_symbols.contains(&importee.namespace_ref),
+    // An entry-level external needs a binding for the key merge in the chunk exports.
+    // See internal-docs/external-star-exports/implementation.md.
+    _ => {
+      ctx.chunk.is_entry_level_external(importee.idx)
+        || ctx.link_output.used_external_symbols.contains(&importee.namespace_ref)
+    }
   };
   if used {
     return Some(ExternalImportKind::Used(importee));
@@ -188,6 +193,22 @@ pub fn render_modules_with_peek_runtime_module_at_first(
   module_sources: &mut RenderedModuleSources,
   import_code: String,
 ) {
+  render_modules_with_peek_runtime_module_at_first_and_hooks(
+    ctx,
+    source_joiner,
+    module_sources,
+    import_code,
+    |_, _| {},
+  );
+}
+
+pub fn render_modules_with_peek_runtime_module_at_first_and_hooks(
+  ctx: &GenerateContext<'_>,
+  source_joiner: &mut SourceJoiner<'_>,
+  module_sources: &mut RenderedModuleSources,
+  import_code: String,
+  mut after_module: impl FnMut(ModuleIdx, &mut SourceJoiner<'_>),
+) {
   let mut module_sources_peekable = module_sources.iter_mut().peekable();
   match module_sources_peekable.peek() {
     Some(RenderedModuleSource { module_idx, .. })
@@ -207,7 +228,9 @@ pub fn render_modules_with_peek_runtime_module_at_first(
 
   // chunk content
   module_sources_peekable.for_each(|module_source| {
+    let module_idx = module_source.module_idx;
     module_source.append_all_to(source_joiner);
+    after_module(module_idx, source_joiner);
   });
 }
 

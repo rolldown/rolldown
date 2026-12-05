@@ -1,0 +1,47 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+require("ext1");
+// snapshot.js
+const snapshot = require("./state.js").value;
+// ns.js
+var ns_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(ns_exports, require("ext0"));
+// m0.js
+globalThis.order.push(`snapshot:${snapshot}`);
+globalThis.order.push(`ns:${Object.keys(ns_exports).includes("e0")}`);
+if (snapshot !== 0) throw new Error("snapshot must precede ext0");
+
+```
+
+## e1.js
+
+```js
+require("./state.js");
+require("./e0.js");
+
+```
+
+## state.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// state.js
+let value = 0;
+globalThis.setValue = (x) => {
+	value = x;
+};
+Object.defineProperty(exports, "value", {
+	enumerable: true,
+	get: function() {
+		return value;
+	}
+});
+
+```

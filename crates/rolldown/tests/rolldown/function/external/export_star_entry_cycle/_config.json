@@ -1,0 +1,15 @@
+{
+  "_comment": "Two cyclic entries share an implementation chunk, with `m0` requesting `ext0` before `ext1` and `m2` requesting `ext1` before `ext0`. Both entries must preserve their native external evaluation order.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./m0.js" },
+      { "name": "e2", "import": "./m2.js" }
+    ],
+    "external": ["ext0", "ext1"]
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

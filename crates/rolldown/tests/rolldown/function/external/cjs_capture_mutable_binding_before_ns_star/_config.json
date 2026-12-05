@@ -1,0 +1,12 @@
+{
+  "_comment": "When `snapshot.js` captures an imported mutable binding before `ns.js` (`export * from 'ext0'`) mutates it via a setter, `e1` must not promote `require('ext0')` ahead of `e0`, where `snapshot.js` evaluates.",
+  "config": {
+    "format": "cjs",
+    "input": [
+      { "name": "e0", "import": "./m0.js" },
+      { "name": "e1", "import": "./m1.js" },
+      { "name": "state", "import": "./state.js" }
+    ],
+    "external": ["ext0", "ext1"]
+  }
+}

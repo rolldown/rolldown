@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## dep.js
 
 ```js
-var node_path = require("node:path");
+let node_path = require("node:path");
 Object.keys(node_path).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,
@@ -31,10 +31,10 @@ exports.seen = seen;
 ## mid.js
 
 ```js
+let node_path = require("node:path");
 // mid.js
 var mid_default = { name: "value" };
 exports.default = mid_default;
-var node_path = require("node:path");
 Object.keys(node_path).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,

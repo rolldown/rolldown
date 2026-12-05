@@ -6,6 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
+import * as import_node_path from "node:path";
 // HIDDEN [\0rolldown/runtime.js]
 // shared-equality.js
 function isEqual(left, right) {
@@ -22,7 +23,6 @@ var utilities_exports = /* @__PURE__ */ __exportAll({
 	hasExpectedValue: () => hasExpectedValue,
 	isEqual: () => isEqual
 }, 2);
-import * as import_node_path from "node:path";
 __reExport(utilities_exports, import_node_path);
 function hasExpectedValue(actual) {
 	return actual === "expected";
@@ -54,6 +54,7 @@ init_main();
 ### main.js
 
 ```js
+import * as import_node_path from "node:path";
 // HIDDEN [\0rolldown/runtime.js]
 // shared-equality.js
 const hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -65,7 +66,6 @@ var utilities_exports = /* @__PURE__ */ __exportAll({
 	hasExpectedValue: () => hasExpectedValue,
 	isEqual: () => isEqual
 }, 2);
-import * as import_node_path from "node:path";
 __reExport(utilities_exports, import_node_path);
 function hasExpectedValue(actual) {
 	return actual === "expected";

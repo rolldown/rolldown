@@ -10,16 +10,19 @@ use crate::{
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 use itertools::Either;
-use rolldown_common::{AddonRenderContext, ExportsKind, OutputExports, StaticImport};
+use rolldown_common::{
+  AddonRenderContext, ExportsKind, ModuleIdx, NamedImport, OutputExports, StaticImport,
+};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
   concat_string,
   ecmascript::{escape_non_ascii, property_access_str_with_ascii, to_ecma_string_literal},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::utils::{
-  external_import_kind, render_chunk_directives, render_modules_with_peek_runtime_module_at_first,
+  external_import_kind, render_chunk_directives,
+  render_modules_with_peek_runtime_module_at_first_and_hooks,
 };
 
 #[expect(clippy::needless_pass_by_value)]
@@ -74,12 +77,51 @@ pub fn render_cjs<'code>(
 
   // Runtime module should be placed before the generated `requires` in CJS format.
   // Because, we might need to generate `__toESM(require(...))` that relies on the runtime module.
-  render_modules_with_peek_runtime_module_at_first(
+  let deferred_by_anchor = ctx.chunk_graph.cjs_deferred_external_requires.get(&ctx.chunk_idx);
+  let direct_external_imports = deferred_by_anchor.map(|_| {
+    ctx
+      .chunk
+      .direct_imports_from_external_modules
+      .iter()
+      .map(|(importee_idx, named_imports)| (*importee_idx, named_imports.as_slice()))
+      .collect::<FxHashMap<_, _>>()
+  });
+  let mut emitted_deferred_anchors = FxHashSet::default();
+  render_modules_with_peek_runtime_module_at_first_and_hooks(
     ctx,
     &mut source_joiner,
     module_sources,
     render_cjs_chunk_imports(ctx),
+    |module_idx, joiner| {
+      if let Some(by_anchor) = deferred_by_anchor
+        && let Some(ext_indices) = by_anchor.get(&module_idx)
+      {
+        emitted_deferred_anchors.insert(module_idx);
+        let code = render_cjs_deferred_externals(
+          ctx,
+          ext_indices,
+          direct_external_imports.as_ref().expect("built alongside deferred_by_anchor"),
+        );
+        if !code.is_empty() {
+          joiner.append_source(code);
+        }
+      }
+    },
   );
+  if let Some(by_anchor) = deferred_by_anchor {
+    let direct = direct_external_imports.as_ref().expect("built alongside deferred_by_anchor");
+    for &module_idx in &ctx.chunk.modules {
+      if emitted_deferred_anchors.contains(&module_idx) {
+        continue;
+      }
+      if let Some(ext_indices) = by_anchor.get(&module_idx) {
+        let code = render_cjs_deferred_externals(ctx, ext_indices, direct);
+        if !code.is_empty() {
+          source_joiner.append_source(code);
+        }
+      }
+    }
+  }
 
   if let Some(source) = render_wrapped_entry_chunk(ctx, Some(&export_mode)) {
     source_joiner.append_source(source);
@@ -112,21 +154,31 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
     .chunk
     .direct_imports_from_external_modules
     .iter()
-    .map(|(importee_idx, named_imports)| (*importee_idx, named_imports))
+    .map(|(importee_idx, named_imports)| (*importee_idx, named_imports.as_slice()))
     .collect::<FxHashMap<_, _>>();
+  let deferred_externals: FxHashSet<ModuleIdx> = ctx
+    .chunk_graph
+    .cjs_deferred_external_requires
+    .get(&ctx.chunk_idx)
+    .map(|by_anchor| by_anchor.values().flatten().copied().collect())
+    .unwrap_or_default();
   // The chunk imports and the external imports in the order of `static_imports`, then the external
-  // modules that the chunk takes symbols from without importing them directly. An entry-level
-  // `export *` from an external module that the chunk does not import otherwise is not written
-  // here.
+  // modules that the chunk takes symbols from without importing them directly. Entry-level
+  // externals are part of `direct_imports_from_external_modules` and bound in place for the key
+  // merge in the chunk exports.
   ctx
     .chunk
     .static_imports
     .iter()
     .filter_map(|static_import| match *static_import {
       StaticImport::Chunk(exporter_id) => Some(Either::Left(exporter_id)),
-      StaticImport::External(importee_idx) => direct_external_imports
-        .get(&importee_idx)
-        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports)))),
+      StaticImport::External(importee_idx) => (!deferred_externals.contains(&importee_idx))
+        .then(|| {
+          direct_external_imports
+            .get(&importee_idx)
+            .map(|named_imports| Either::Right((importee_idx, Some(*named_imports))))
+        })
+        .flatten(),
     })
     .chain(
       ctx
@@ -183,122 +235,162 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
         }
       }
       Either::Right((importee_idx, named_imports)) => {
-        let importee = ctx.link_output.module_table[importee_idx]
-          .as_external()
-          .expect("Should be external module here");
-
-        let file_name = importee.get_file_name(ctx.resolved_paths);
-        let import_path = to_ecma_string_literal(
-          &importee.import_path_from_file_name(ctx.chunk, file_name.clone()),
+        render_cjs_external_import(
+          ctx,
+          importee_idx,
+          named_imports,
           ascii_only,
+          &mut s,
+          &mut conversions,
         );
-        let require_path_str = concat_string!("require(", import_path, ")");
-
-        let Some(kind) = external_import_kind(ctx, importee, std::iter::empty()) else { return };
-        if kind.is_used() {
-          let external_module_symbol_name = ctx
-            .link_output
-            .symbol_db
-            .canonical_name_for_or_original(importee.namespace_ref, &ctx.chunk.canonical_names);
-          let external_module_symbol_name =
-            escape_non_ascii(external_module_symbol_name, ascii_only);
-          // `named_imports` only covers imports written by modules that live in this chunk, so the
-          // mode set also folds in what the inclusion pass recorded for observers landing here.
-          // Deconflicting derives the mixed-mode binding names from this same call.
-          let interop_modes = chunk_external_interop_modes(
-            ctx.link_output,
-            ChunkAssignments::from_graph(ctx.chunk_graph),
-            ctx.chunk_idx,
-            importee.namespace_ref,
-            named_imports.map(Vec::as_slice),
-          );
-          if let Some(interop_modes) = interop_modes {
-            // A module of a deferred closure loads the external lazily with `__toESMCached`, in
-            // this chunk or in another chunk (`has_lazy_namespace_load`). The binding of each chunk
-            // uses the same helper and key, so all loads give one namespace object. The key is the
-            // file name of the external, which is the same in all chunks.
-            let cache_key = ctx.link_output.metas[importee_idx]
-              .has_lazy_namespace_load
-              .then(|| to_ecma_string_literal(&file_name, ascii_only));
-            let to_esm_fn = ctx.finalized_string_pattern_for_symbol_ref(
-              ctx.link_output.runtime.resolve_symbol(if cache_key.is_some() {
-                "__toESMCached"
-              } else {
-                "__toESM"
-              }),
-              ctx.chunk_idx,
-              &ctx.chunk.canonical_names,
-            );
-            // `__toESMCached("ext", ` or `__toESM(`.
-            let to_esm_call_start = match &cache_key {
-              Some(cache_key) => concat_string!(to_esm_fn, "(", cache_key, ", "),
-              None => concat_string!(to_esm_fn, "("),
-            };
-            let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
-            if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref)
-            {
-              // Mixed-mode: emit two __toESM bindings (node-mode and non-node-mode)
-              s.push_str(&concat_string!(
-                "let ",
-                external_module_symbol_name.as_ref(),
-                " = ",
-                require_path_str,
-                ";\n"
-              ));
-              conversions.push_str(&concat_string!(
-                "let ",
-                escape_non_ascii(node_mode_name, ascii_only),
-                " = ",
-                to_esm_call_start,
-                external_module_symbol_name.as_ref(),
-                ", 1);\n",
-                external_module_symbol_name.as_ref(),
-                " = ",
-                to_esm_call_start,
-                external_module_symbol_name.as_ref(),
-                ");\n"
-              ));
-            } else {
-              // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
-              // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
-              // Those readers take this plain binding, so non-Node is the mode that matches them.
-              let node_mode_arg =
-                if interop_modes.node_esm && !interop_modes.non_node_esm { ", 1" } else { "" };
-              s.push_str(&concat_string!(
-                "let ",
-                external_module_symbol_name.as_ref(),
-                " = ",
-                require_path_str,
-                ";\n"
-              ));
-              conversions.push_str(&concat_string!(
-                external_module_symbol_name.as_ref(),
-                " = ",
-                to_esm_call_start,
-                external_module_symbol_name.as_ref(),
-                node_mode_arg,
-                ");\n"
-              ));
-            }
-          } else {
-            // generate code like:
-            // let external_module_symbol_name = require("external-module");
-            let require_external = concat_string!(
-              "let ",
-              external_module_symbol_name.as_ref(),
-              " = ",
-              require_path_str,
-              ";\n"
-            );
-            s.push_str(&require_external);
-          }
-        } else {
-          s.push_str(&require_path_str);
-          s.push_str(";\n");
-        }
       }
     });
 
   s.push_str(&conversions);
   s
+}
+
+fn render_cjs_deferred_externals(
+  ctx: &GenerateContext<'_>,
+  ext_indices: &[ModuleIdx],
+  direct_external_imports: &FxHashMap<ModuleIdx, &[(ModuleIdx, NamedImport)]>,
+) -> String {
+  let ascii_only = ctx.options.charset.is_ascii();
+  let mut s = String::new();
+  let mut conversions = String::new();
+  for &importee_idx in ext_indices {
+    if let Some(&named_imports) = direct_external_imports.get(&importee_idx) {
+      render_cjs_external_import(
+        ctx,
+        importee_idx,
+        Some(named_imports),
+        ascii_only,
+        &mut s,
+        &mut conversions,
+      );
+    }
+  }
+  s.push_str(&conversions);
+  s
+}
+
+fn render_cjs_external_import(
+  ctx: &GenerateContext<'_>,
+  importee_idx: ModuleIdx,
+  named_imports: Option<&[(ModuleIdx, NamedImport)]>,
+  ascii_only: bool,
+  s: &mut String,
+  conversions: &mut String,
+) {
+  let importee = ctx.link_output.module_table[importee_idx]
+    .as_external()
+    .expect("Should be external module here");
+
+  let file_name = importee.get_file_name(ctx.resolved_paths);
+  let import_path = to_ecma_string_literal(
+    &importee.import_path_from_file_name(ctx.chunk, file_name.clone()),
+    ascii_only,
+  );
+  let require_path_str = concat_string!("require(", import_path, ")");
+
+  let Some(kind) = external_import_kind(ctx, importee, std::iter::empty()) else { return };
+  if kind.is_used() {
+    let external_module_symbol_name = ctx
+      .link_output
+      .symbol_db
+      .canonical_name_for_or_original(importee.namespace_ref, &ctx.chunk.canonical_names);
+    let external_module_symbol_name = escape_non_ascii(external_module_symbol_name, ascii_only);
+    // `named_imports` only covers imports written by modules that live in this chunk, so the
+    // mode set also folds in what the inclusion pass recorded for observers landing here.
+    // Deconflicting derives the mixed-mode binding names from this same call.
+    let interop_modes = chunk_external_interop_modes(
+      ctx.link_output,
+      ChunkAssignments::from_graph(ctx.chunk_graph),
+      ctx.chunk_idx,
+      importee.namespace_ref,
+      named_imports,
+    );
+    if let Some(interop_modes) = interop_modes {
+      // A module of a deferred closure loads the external lazily with `__toESMCached`, in
+      // this chunk or in another chunk (`has_lazy_namespace_load`). The binding of each chunk
+      // uses the same helper and key, so all loads give one namespace object. The key is the
+      // file name of the external, which is the same in all chunks.
+      let cache_key = ctx.link_output.metas[importee_idx]
+        .has_lazy_namespace_load
+        .then(|| to_ecma_string_literal(&file_name, ascii_only));
+      let to_esm_fn = ctx.finalized_string_pattern_for_symbol_ref(
+        ctx.link_output.runtime.resolve_symbol(if cache_key.is_some() {
+          "__toESMCached"
+        } else {
+          "__toESM"
+        }),
+        ctx.chunk_idx,
+        &ctx.chunk.canonical_names,
+      );
+      // `__toESMCached("ext", ` or `__toESM(`.
+      let to_esm_call_start = match &cache_key {
+        Some(cache_key) => concat_string!(to_esm_fn, "(", cache_key, ", "),
+        None => concat_string!(to_esm_fn, "("),
+      };
+      let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
+      if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref) {
+        // Mixed-mode: emit two __toESM bindings (node-mode and non-node-mode)
+        s.push_str(&concat_string!(
+          "let ",
+          external_module_symbol_name.as_ref(),
+          " = ",
+          require_path_str,
+          ";\n"
+        ));
+        conversions.push_str(&concat_string!(
+          "let ",
+          escape_non_ascii(node_mode_name, ascii_only),
+          " = ",
+          to_esm_call_start,
+          external_module_symbol_name.as_ref(),
+          ", 1);\n",
+          external_module_symbol_name.as_ref(),
+          " = ",
+          to_esm_call_start,
+          external_module_symbol_name.as_ref(),
+          ");\n"
+        ));
+      } else {
+        // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
+        // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
+        // Those readers take this plain binding, so non-Node is the mode that matches them.
+        let node_mode_arg =
+          if interop_modes.node_esm && !interop_modes.non_node_esm { ", 1" } else { "" };
+        s.push_str(&concat_string!(
+          "let ",
+          external_module_symbol_name.as_ref(),
+          " = ",
+          require_path_str,
+          ";\n"
+        ));
+        conversions.push_str(&concat_string!(
+          external_module_symbol_name.as_ref(),
+          " = ",
+          to_esm_call_start,
+          external_module_symbol_name.as_ref(),
+          node_mode_arg,
+          ");\n"
+        ));
+      }
+    } else {
+      // generate code like:
+      // let external_module_symbol_name = require("external-module");
+      let require_external = concat_string!(
+        "let ",
+        external_module_symbol_name.as_ref(),
+        " = ",
+        require_path_str,
+        ";\n"
+      );
+      s.push_str(&require_external);
+    }
+  } else {
+    s.push_str(&require_path_str);
+    s.push_str(";\n");
+  }
 }

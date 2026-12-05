@@ -1,0 +1,19 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// ns.js
+var ns_exports = /* @__PURE__ */ __exportAll({ getC: () => getC }, 2);
+__reExport(ns_exports, require("ext0"));
+const getC = () => import("ext2");
+require("ext1");
+require("ext2");
+// main.js
+globalThis.order.push(`ns:${Object.keys(ns_exports).includes("e0")}`);
+
+```

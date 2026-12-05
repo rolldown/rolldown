@@ -1,0 +1,49 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+export * from "ext0";
+import "ext1";
+
+```
+
+## e2.js
+
+```js
+import "ext1";
+import "./e0.js";
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### e0.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+let ext0 = require("ext0");
+require("ext1");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+### e2.js
+
+```js
+require("ext1");
+require("./e0.js");
+
+```

@@ -1,0 +1,15 @@
+{
+  "_comment": "Non-empty entry `e1` reaches `m3` (`ext1`) before `e0` (`export * from 'ext0'`). Both entries must preserve their native external evaluation order in CJS and ESM.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./m0.js" },
+      { "name": "e1", "import": "./m1.js" }
+    ],
+    "external": ["ext0", "ext1"]
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

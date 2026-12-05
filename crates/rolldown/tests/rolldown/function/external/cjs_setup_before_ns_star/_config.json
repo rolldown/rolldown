@@ -1,0 +1,7 @@
+{
+  "_comment": "Single-chunk CJS entry imports bundled `setup.js`, observes `ns.js` (`export * from 'ext0'`), and re-exports `* from 'ext1'`. `setup` must run before `ext0`, and `ext1` must load right after `ns` before `main`'s body.",
+  "config": {
+    "format": "cjs",
+    "external": ["ext0", "ext1"]
+  }
+}

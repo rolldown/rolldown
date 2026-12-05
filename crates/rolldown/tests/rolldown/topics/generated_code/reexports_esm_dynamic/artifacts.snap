@@ -7,10 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import assert from "node:assert";
+import * as import_foo from "foo";
 // HIDDEN [\0rolldown/runtime.js]
 // lib.mjs
 var lib_exports = /* @__PURE__ */ __exportAll({}, 2);
-import * as import_foo from "foo";
 __reExport(lib_exports, import_foo);
 // reexports.mjs
 var reexports_exports = /* @__PURE__ */ __exportAll({}, 2);

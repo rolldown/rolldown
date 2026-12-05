@@ -1,0 +1,11 @@
+{
+  "_comment": "When `setup.js` and `ns.js` (`export * from 'ext0'`) share an imported CJS chunk (`e0`), `e1` must not promote `require('ext0')` ahead of `e0`, because that would bypass `setup.js`.",
+  "config": {
+    "format": "cjs",
+    "input": [
+      { "name": "e0", "import": "./m0.js" },
+      { "name": "e1", "import": "./m1.js" }
+    ],
+    "external": ["ext0", "ext1"]
+  }
+}

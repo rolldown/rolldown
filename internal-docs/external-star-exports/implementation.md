@@ -4,7 +4,7 @@
 
 ## Summary
 
-One walk in the generate stage decides which live entry chunks re-export which externals at entry level. Both the per-chunk list and the set of entry-level star records are rebuilt together on each call.
+One walk in the generate stage decides which live entry chunks re-export which externals at entry level. Those externals join the chunk's direct external imports, and the printers upgrade them in place in `static_imports` order.
 
 ## Terms
 
@@ -33,11 +33,41 @@ One walk in the generate stage decides which live entry chunks re-export which e
 
 ## Consumers
 
-- **Namespace emission.** `LinkingMetadata::ns_star_external_re_export_emitted(is_entry_level, format)` decides if the namespace declaration merges the external at runtime. In ESM, the merge is `import * as` plus `__reExport`. In other formats, the merge is `__reExport(ns, require(...))`. The finalizer (`generate_declaration_of_module_namespace_object`) and the runtime sweep (`runtime_helpers_still_demanded`) call this function.
-- **Renderers.** `render_esm` prints `export * from` for each external in `entry_level_external_module_idx`. `render_chunk_exports` merges keys for CJS, IIFE, and UMD.
-- **Guards.** The order-wrap facade collapse, dynamic-entry namespace extraction, deferred-import facade selection, `preserveModules` export-mode selection, and inline common chunk selection check `entry_level_external_module_idx`.
+- **Namespace emission.** `LinkingMetadata::ns_star_external_re_export_emitted(is_entry_level, format)` decides if the namespace declaration merges the external at runtime. In ESM, `render_esm_chunk_imports` hoists `import * as` into `static_imports` source order and the finalizer prints `__reExport`. In other formats, the merge is `__reExport(ns, require(...))`. Three parts call this function: the finalizer (`generate_declaration_of_module_namespace_object`), the runtime sweep (`runtime_helpers_still_demanded`), and `ChunkGraph::namespace_renders_external_star`.
+- **Chunk imports** (`compute_cross_chunk_links.rs`).
+  - `collect_depended_symbols` adds each entry-level external of a chunk to `imports_from_external_modules`, so `static_imports` orders it together with the other chunk and external imports.
+  - `collect_external_import` also adds ESM `namespace_renders_external_star` externals so `render_esm_chunk_imports` hoists `import * as` in `static_imports` source order.
+  - `chunk_import_ranks` expands an empty entry facade's entry module in source order so direct externals and directly imported chunks stay ahead of the facade's host chunk.
+  - `preserve_entry_external_order` preserves each live entry chunk's native DFS order of side-effectful externals:
+    - In CommonJS, defers top-level entry externals that natively follow a same-chunk body `__reExport(ns, require(...))` merge right after that anchor module (`ChunkGraph::cjs_deferred_external_requires`), keeping earlier bundled setup code ahead of both externals, ignoring non-eager (`import()` / deferred) records at the anchor, and preserving relative order between deferred and remaining eager externals.
+    - Across ESM and CJS chunk imports, inserts each out-of-order external right before the earliest conflicting top-level import slot (keeping earlier setup chunks ahead of it, skipping promotion whenever it would jump ahead of an order-sensitive bundled initializer — as identified by `order_sensitive_modules` in `fold_execution_order.rs` or `EcmaViewMeta::ExecutionOrderSensitive` — that natively precedes that external, and recording hoisted pairs in `ChunkGraph::hoisted_entry_external_imports`).
+- **ESM** (`render_esm_chunk_imports`).
+  - Prints no bare import for an entry-level external. It prints `export * from` in its `static_imports` slot after any named imports of the external, with `ExternalModule::attributes`.
+  - Prints `import * as` for namespace-rendered external star records in `static_imports` source order.
+  - `has_evaluation_phase_import` checks `hoisted_entry_external_imports` so `experimental.importDefer` keeps bare imports hoisted onto entry chunks.
+- **CJS, IIFE, UMD.**
+  - `external_import_kind` treats an entry-level external as `Used` in non-ESM formats, so `render_cjs_chunk_imports` and `render_chunk_external_imports` bind it in place (also when its namespace symbol is unused or side-effect-free), and `ecma_generator` keeps it in `chunk.imports`.
+  - `render_chunk_exports` prints only the key merge, iterating `direct_imports_from_external_modules` so merges stay in import order.
+  - `determine_export_mode` resolves `auto` to `named` for a chunk with entry-level externals.
+  - IIFE and UMD count these externals in `has_exports`.
+- **Guards.** The order-wrap facade collapse, dynamic-entry namespace extraction, deferred-import facade selection, `preserveModules` export-mode selection, and inline common chunk selection (via direct external imports) skip chunks with entry-level externals.
 
 ## Tests
+
+These fixtures check the position and binding at runtime:
+
+- `function/external/export_star_keeps_import_order`
+- `function/external/export_star_entry_cycle`
+- `function/external/export_star_cjs_shared_dependency`
+- `function/external/export_star_setup_before_external`
+- `function/external/cjs_export_star_after_ns_star`
+- `function/external/cjs_setup_before_ns_star`
+- `function/external/cjs_deferred_external_with_lazy_import`
+- `function/external/cjs_setup_and_conflict_share_slot`
+- `function/external/cjs_capture_mutable_binding_before_ns_star`
+- `function/external/cjs_export_star_loads_before_body`
+- `function/external/cjs_export_star_with_bare_import`
+- `function/external/export_star_side_effect_free`
 
 These fixtures cover the walk-back, the runtime sweep, and the facades:
 

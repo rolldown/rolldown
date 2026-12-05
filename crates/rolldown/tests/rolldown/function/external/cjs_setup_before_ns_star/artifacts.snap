@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// setup.js
+globalThis.order.push("setup");
+globalThis.setupRan = true;
+// ns.js
+var ns_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(ns_exports, require("ext0"));
+let ext1 = require("ext1");
+// main.js
+globalThis.order.push(`ns:${Object.keys(ns_exports).includes("e0")}`);
+Object.keys(ext1).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext1[k];
+		}
+	});
+});
+
+```

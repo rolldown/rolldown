@@ -1,0 +1,46 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import * as import_ext0 from "ext0";
+export * from "ext1";
+// HIDDEN [\0rolldown/runtime.js]
+// m2.js
+var m2_exports = /* @__PURE__ */ __exportAll({ v2: () => 2 }, 2);
+__reExport(m2_exports, import_ext0);
+// main.js
+const keys = Object.keys(m2_exports).sort();
+export { keys };
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// m2.js
+var m2_exports = /* @__PURE__ */ __exportAll({ v2: () => 2 }, 2);
+__reExport(m2_exports, require("ext0"));
+let ext1 = require("ext1");
+// main.js
+const keys = Object.keys(m2_exports).sort();
+exports.keys = keys;
+Object.keys(ext1).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext1[k];
+		}
+	});
+});
+
+```

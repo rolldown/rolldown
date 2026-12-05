@@ -1,0 +1,14 @@
+{
+  "_comment": "An entry-level `export * from 'ext'` must still bind `ext` in CJS/IIFE and emit `export *` in ESM even when `treeshake.moduleSideEffects` is `false`.",
+  "config": {
+    "external": ["ext"],
+    "treeshake": {
+      "moduleSideEffects": false
+    }
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

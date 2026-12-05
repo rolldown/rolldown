@@ -107,7 +107,9 @@ pub struct Chunk {
   pub chunk_reason_type: Box<ChunkReasonType>,
   pub preserve_entry_signature: Option<PreserveEntrySignatures>,
   pub depended_runtime_helper: RuntimeHelper,
-  /// The externals that this entry chunk re-exports at entry level, sorted by exec order.
+  /// The externals that this entry chunk re-exports at entry level, sorted by exec order. The
+  /// printers upgrade the import of each external to `export * from` (ESM), or to a bound
+  /// `require`/parameter plus a key merge (CJS, IIFE, UMD).
   /// See `internal-docs/external-star-exports/implementation.md`.
   pub entry_level_external_module_idx: Vec<ModuleIdx>,
   /// Ordered chunk imports and external import candidates for rendering, including direct external

@@ -12,7 +12,7 @@ use crate::{
 use anyhow::Result;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  AddonRenderContext, ChunkIdx, EcmaAssetMeta, InstantiatedChunk, ModuleId, ModuleIdx,
+  AddonRenderContext, ChunkIdx, EcmaAssetMeta, ExportsKind, InstantiatedChunk, ModuleId, ModuleIdx,
   OutputFormat, RenderedModule, RollupRenderedChunk, StaticImport, StrictMode,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
@@ -186,23 +186,24 @@ impl<'a> EcmaGenerator<'a> {
     let chunk = ctx.chunk;
     let indirect = &chunk.import_symbol_from_external_modules;
     let mut emitted: FxIndexSet<_> = chunk.body_external_imports.iter().copied().collect();
-    let mut stars: FxIndexSet<_> = chunk.entry_level_external_module_idx.iter().copied().collect();
-    stars.retain(|id| ctx.options.format.is_esm() || !indirect.contains(id));
+    if ctx.options.format.is_esm()
+      && chunk
+        .entry_module(&ctx.link_output.module_table)
+        .is_some_and(|module| matches!(module.exports_kind, ExportsKind::Esm))
+    {
+      emitted.extend(chunk.entry_level_external_module_idx.iter().copied());
+    }
     let emitted_id = |id: ModuleIdx, names: &[(ModuleIdx, rolldown_common::NamedImport)]| {
       let importee = ctx.link_output.module_table[id].as_external().unwrap();
       let kind = external_import_kind(&ctx, importee, names.iter().map(|(_, i)| i.imported_as))?;
       (!matches!(ctx.options.format, OutputFormat::Iife) || kind.is_used()).then_some(id)
     };
     for (id, names) in &chunk.direct_imports_from_external_modules {
-      if !ctx.options.format.is_esm() {
-        stars.swap_remove(id);
-      }
       emitted.extend(emitted_id(*id, names));
     }
     if matches!(ctx.options.format, OutputFormat::Cjs) {
       emitted.extend(indirect.iter().filter_map(|&id| emitted_id(id, &[])));
     }
-    emitted.extend(stars);
     emitted.extend(chunk.node_require_import().map(|(id, _)| id));
     let mut static_imports = chunk.static_imports.clone();
     static_imports.retain(|import| match import {

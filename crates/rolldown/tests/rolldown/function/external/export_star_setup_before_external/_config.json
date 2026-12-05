@@ -1,0 +1,16 @@
+{
+  "_comment": "Entry `e1` imports a separate `setup` chunk before `m2`/`m3` (`ext1`) and `e0` (`export * from 'ext0'`). Hoisting `ext1` must place it after `setup` and before `e0` in both ESM and CJS.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./m0.js" },
+      { "name": "e1", "import": "./m1.js" },
+      { "name": "setup", "import": "./setup.js" }
+    ],
+    "external": ["ext0", "ext1"]
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

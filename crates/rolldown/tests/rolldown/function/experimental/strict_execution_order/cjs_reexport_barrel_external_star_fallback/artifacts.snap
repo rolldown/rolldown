@@ -16,6 +16,7 @@ export { loadRoute };
 
 ```js
 import { a as __toESM, i as __reExport, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
+import * as import_ext_lib from "ext-lib";
 // node_modules/pure-barrel/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -37,7 +38,6 @@ var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 	cloneDeep: () => import_clone_deep.default,
 	cn: () => cn
 }, 2);
-import * as import_ext_lib from "ext-lib";
 __reExport(pure_barrel_exports, import_ext_lib);
 var import_clone_deep;
 function init_pure_barrel() {
@@ -103,6 +103,7 @@ export { loadRoute };
 ### main2.js
 
 ```js
+import * as import_ext_lib from "ext-lib";
 // HIDDEN [\0rolldown/runtime.js]
 // node_modules/pure-barrel/cn.js
 globalThis.__events.push("cn");
@@ -121,7 +122,6 @@ var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 	cloneDeep: () => import_clone_deep.default,
 	cn: () => cn
 }, 2);
-import * as import_ext_lib from "ext-lib";
 __reExport(pure_barrel_exports, import_ext_lib);
 var import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 // main.js

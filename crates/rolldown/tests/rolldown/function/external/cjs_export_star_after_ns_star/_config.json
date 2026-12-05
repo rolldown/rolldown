@@ -1,0 +1,11 @@
+{
+  "_comment": "Entry observes a dependency's namespace (which merges `ext0`) before `export * from 'ext1'`. CJS must still evaluate `ext0` before `ext1`.",
+  "config": {
+    "external": ["ext0", "ext1"]
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

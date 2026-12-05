@@ -22,8 +22,9 @@ Object.defineProperty(exports, "a_exports", {
 ## a.cjs
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+let local_external = require("local-external");
 require("./a-lmCMYtQK.cjs");
-var local_external = require("local-external");
 Object.keys(local_external).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 		enumerable: true,

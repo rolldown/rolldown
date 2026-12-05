@@ -4,7 +4,8 @@ use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
-  ImportRecordIdx, ModuleIdx, PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
+  ImportRecordIdx, ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation,
+  RuntimeHelper, SymbolRef, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -71,6 +72,15 @@ pub struct ChunkGraph {
   /// entry level (see `Chunk::entry_level_external_module_idx`).
   /// `find_entry_level_external_module` rebuilds this set and those lists together.
   pub entry_level_star_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  /// `(entry_chunk, external_module)` pairs hoisted onto a live entry chunk by
+  /// `preserve_entry_external_order` so that the entry preserves its native external evaluation
+  /// order ahead of shared/re-exported chunk imports (and CJS body namespace merges).
+  pub hoisted_entry_external_imports: FxHashSet<(ChunkIdx, ModuleIdx)>,
+  /// In CommonJS, entry-chunk external `require()` statements deferred after a same-chunk module
+  /// whose namespace declaration merges an earlier external via `__reExport(ns, require(...))`.
+  /// Keeps earlier bundled setup code in the chunk ahead of both externals while preserving
+  /// relative external order.
+  pub cjs_deferred_external_requires: FxHashMap<ChunkIdx, FxHashMap<ModuleIdx, Vec<ModuleIdx>>>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -161,6 +171,8 @@ impl ChunkGraph {
       deferred_modules_run_at_load: FxHashSet::default(),
       run_at_load_anchors: FxHashMap::default(),
       entry_level_star_records: FxHashSet::default(),
+      hoisted_entry_external_imports: FxHashSet::default(),
+      cjs_deferred_external_requires: FxHashMap::default(),
     }
   }
 
@@ -172,6 +184,26 @@ impl ChunkGraph {
     rec_idx: ImportRecordIdx,
   ) -> bool {
     self.entry_level_star_records.contains(&(module_idx, rec_idx))
+  }
+
+  /// Whether the importer's namespace declaration renders this `export * from '<external>'`
+  /// record, with its own `import * as` (ESM, hoisted into chunk imports) or `require` (other
+  /// formats).
+  /// See internal-docs/external-star-exports/implementation.md.
+  pub fn namespace_renders_external_star(
+    &self,
+    meta: &LinkingMetadata,
+    importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+    rec_meta: ImportRecordMeta,
+    format: OutputFormat,
+  ) -> bool {
+    rec_meta.contains(ImportRecordMeta::IsExportStar)
+      && meta.namespace_included
+      && meta.ns_star_external_re_export_emitted(
+        self.is_entry_level_star_record(importer_idx, rec_idx),
+        format,
+      )
   }
 
   /// This method groups the reference IDs of emitted entries by the index of the output chunk.

@@ -13,9 +13,7 @@ use rolldown_utils::{
     escape_non_ascii, property_access_str_with_ascii, to_ecma_string_literal,
     to_module_import_export_name_with_ascii,
   },
-  indexmap::FxIndexSet,
 };
-use rustc_hash::FxHashSet;
 
 use crate::ast_scanner::const_eval::eval_can_assign;
 use crate::esm_init_obligations::{WrappedEsmInitTarget, collect_entry_reexported_wrapper_inits};
@@ -404,78 +402,67 @@ pub fn render_chunk_exports(
             s.push_str(&rendered_items.join("\n"));
           }
 
-          let meta = &ctx.link_output.metas[module.idx];
-          let external_modules = meta
-            .star_exports_from_external_modules
-            .iter()
-            .filter_map(|rec_idx| module.ecma_view.import_records[*rec_idx].resolved_module)
-            .chain(ctx.chunk.entry_level_external_module_idx.iter().copied())
-            .collect::<FxIndexSet<ModuleIdx>>();
+          // The chunk imports bind every entry-level external (`render_cjs_chunk_imports`,
+          // `render_chunk_external_imports`), so only the key merge is left here. Iterating
+          // `direct_imports_from_external_modules` preserves `static_imports` source order.
+          // See internal-docs/external-star-exports/implementation.md.
+          for (external_idx, _) in &ctx.chunk.direct_imports_from_external_modules {
+            if !ctx.chunk.is_entry_level_external(*external_idx) {
+              continue;
+            }
+            let external = &ctx.link_output.module_table[*external_idx]
+              .as_external()
+              .expect("Should be external module here");
+            let binding_ref_name = ctx
+              .link_output
+              .symbol_db
+              .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
+            let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
+            // The CommonJS lexer recognizes this re-export pattern with function syntax.
+            let (for_each, getter_start, getter_end) =
+              if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
+                (").forEach(function (k) {\n", "function () { return ", "; }\n")
+              } else {
+                (").forEach((k) => {\n", "() => ", ",\n")
+              };
+            let import_stmt = if ctx.options.external_live_bindings {
+              concat_string!(
+                "Object.keys(",
+                binding_ref_name,
+                for_each,
+                "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
+                "    enumerable: true,\n",
+                "    get: ",
+                getter_start,
+                binding_ref_name,
+                "[k]",
+                getter_end,
+                "  });\n",
+                "});\n"
+              )
+            } else {
+              // Assigning `exports['__proto__']` would replace the prototype instead of adding an export.
+              concat_string!(
+                "Object.prototype.hasOwnProperty.call(",
+                binding_ref_name,
+                ", '__proto__') &&\n",
+                "  !Object.prototype.hasOwnProperty.call(exports, '__proto__') &&\n",
+                "  Object.defineProperty(exports, '__proto__', { enumerable: true, value: ",
+                binding_ref_name,
+                "['__proto__'] });\n",
+                "Object.keys(",
+                binding_ref_name,
+                for_each,
+                "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) exports[k] = ",
+                binding_ref_name,
+                "[k];\n",
+                "});\n"
+              )
+            };
 
-          // Track already imported external modules to avoid duplicates
-          // First check if any of these external modules have already been imported elsewhere in the chunk
-          let mut imported_external_modules: FxHashSet<SymbolRef> = ctx
-            .chunk
-            .direct_imports_from_external_modules
-            .iter()
-            .map(|(idx, _)| {
-              let external = &ctx.link_output.module_table[*idx]
-                .as_external()
-                .expect("Should be external module here");
-              external.namespace_ref
-            })
-            .chain(ctx.chunk.import_symbol_from_external_modules.iter().map(|idx| {
-              let external = &ctx.link_output.module_table[*idx]
-                .as_external()
-                .expect("Should be external module here");
-              external.namespace_ref
-            }))
-            .collect();
-          external_modules.iter().for_each(|idx| {
-          let external = &ctx.link_output.module_table[*idx].as_external().expect("Should be external module here");
-          let binding_ref_name = ctx
-            .link_output
-            .symbol_db
-            .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
-          let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
-          // The CommonJS lexer recognizes this re-export pattern with function syntax.
-          let (for_each, getter_start, getter_end) = if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
-            (").forEach(function (k) {\n", "function () { return ", "; }\n")
-          } else {
-            (").forEach((k) => {\n", "() => ", ",\n")
-          };
-          let import_stmt = if ctx.options.external_live_bindings {
-            concat_string!(
-              "Object.keys(",binding_ref_name, for_each,
-              "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
-              "    enumerable: true,\n",
-              "    get: ",getter_start,binding_ref_name,"[k]",getter_end,
-              "  });\n",
-              "});\n"
-            )
-          } else {
-            // Assigning `exports['__proto__']` would replace the prototype instead of adding an export.
-            concat_string!(
-              "Object.prototype.hasOwnProperty.call(",binding_ref_name, ", '__proto__') &&\n",
-              "  !Object.prototype.hasOwnProperty.call(exports, '__proto__') &&\n",
-              "  Object.defineProperty(exports, '__proto__', { enumerable: true, value: ",binding_ref_name,"['__proto__'] });\n",
-              "Object.keys(",binding_ref_name, for_each,
-              "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) exports[k] = ",binding_ref_name,"[k];\n",
-              "});\n"
-            )
-          };
-
-          s.push('\n');
-          // Only generate require statement if this external module hasn't been imported yet
-          if imported_external_modules.insert(external.namespace_ref) {
-            let import_path = to_ecma_string_literal(
-              &external.get_import_path(chunk, ctx.resolved_paths),
-              ascii_only,
-            );
-            writeln!(s, "var {binding_ref_name} = require({import_path});").unwrap();
+            s.push('\n');
+            s.push_str(&import_stmt);
           }
-          s.push_str(&import_stmt);
-        });
         }
         ChunkKind::Common => {
           let rendered_items = export_items

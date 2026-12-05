@@ -84,26 +84,6 @@ pub fn render_esm<'code>(
   // Register inline common chunk records and initialize their bridges before this file's module bodies run.
   render_inline_records(ctx, &mut source_joiner, carried_sources);
 
-  if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
-    if matches!(entry_module.exports_kind, ExportsKind::Esm) {
-      for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        let importee = &ctx.link_output.module_table[importee_idx];
-        if let Some(m) = importee.as_external() {
-          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // The attributes are part of the external module in both modes, so every import and
-          // re-export of it carries them.
-          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
-          source_joiner.append_source(concat_string!(
-            "export * from ",
-            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
-            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
-            "\n"
-          ));
-        }
-      }
-    }
-  }
-
   // chunk content
   render_chunk_content(ctx, module_sources, &mut source_joiner);
 
@@ -457,8 +437,36 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
     .map(|(importee_id, named_imports)| (*importee_id, named_imports))
     .collect::<FxHashMap<_, _>>();
   let mut rendered_external_import_namespace_modules = FxHashSet::default();
-  // The chunk imports and the external imports in the order of `static_imports`. An entry-level
-  // `export *` from an external module is written after the imports.
+  // Only an ESM entry module re-exports externals at entry level.
+  let renders_entry_level = ctx
+    .chunk
+    .entry_module(&ctx.link_output.module_table)
+    .is_some_and(|module| matches!(module.exports_kind, ExportsKind::Esm));
+  // Hoist `import * as` for ESM namespace-rendered `export * from '<external>'` records into
+  // `static_imports` order so they evaluate in source order alongside other static imports.
+  let mut ns_star_imports: FxHashMap<ModuleIdx, Vec<SymbolRef>> = FxHashMap::default();
+  for &module_idx in &ctx.chunk.modules {
+    let Some(module) = ctx.link_output.module_table[module_idx].as_normal() else {
+      continue;
+    };
+    let meta = &ctx.link_output.metas[module_idx];
+    for &rec_idx in &meta.star_exports_from_external_modules {
+      let rec = &module.import_records[rec_idx];
+      if let Some(ext_idx) = rec.resolved_module
+        && ctx.chunk_graph.namespace_renders_external_star(
+          meta,
+          module_idx,
+          rec_idx,
+          rec.meta,
+          ctx.options.format,
+        )
+      {
+        ns_star_imports.entry(ext_idx).or_default().push(rec.namespace_ref);
+      }
+    }
+  }
+  // The chunk imports and the external imports in the order of `static_imports`. Entry-level
+  // externals are upgraded to `export * from` in place.
   for static_import in &ctx.chunk.static_imports {
     let exporter_id = match *static_import {
       StaticImport::Chunk(exporter_id) => exporter_id,
@@ -472,7 +480,35 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
           .as_external()
           .expect("Should be external module here");
         if let Some(named_imports) = named_imports {
-          let mut has_importee_imported = false;
+          // An entry-level external is upgraded to `export * from` in place. That statement loads
+          // the external too, so the external needs no bare import.
+          // See internal-docs/external-star-exports/implementation.md.
+          let is_entry_level =
+            renders_entry_level && ctx.chunk.is_entry_level_external(importee_id);
+          let ns_stars = ns_star_imports.get(&importee_id);
+          let mut has_importee_imported = is_entry_level || ns_stars.is_some();
+          if let Some(ns_refs) = ns_stars {
+            let ext_name = importee.get_import_path(ctx.chunk, ctx.resolved_paths);
+            let with_clause = importee.attributes.to_with_clause(ascii_only);
+            let mut seen_aliases = FxHashSet::default();
+            for &ns_ref in ns_refs {
+              let alias = ctx
+                .link_output
+                .symbol_db
+                .canonical_name_for_or_original(ns_ref, &ctx.chunk.canonical_names);
+              let rendered_alias = escape_non_ascii(alias, ascii_only);
+              if seen_aliases.insert(rendered_alias.to_string()) {
+                s.push_str(&concat_string!(
+                  "import * as ",
+                  rendered_alias,
+                  " from ",
+                  to_ecma_string_literal(&ext_name, ascii_only),
+                  with_clause.as_ref().map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+                  ";\n"
+                ));
+              }
+            }
+          }
           s += &render_named_imports(
             ctx,
             importee,
@@ -481,6 +517,16 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             &mut rendered_external_import_namespace_modules,
             has_evaluation_phase_import(ctx, importee_id),
           );
+          if is_entry_level {
+            let ext_name = importee.get_import_path(ctx.chunk, ctx.resolved_paths);
+            let with_clause = importee.attributes.to_with_clause(ascii_only);
+            s.push_str(&concat_string!(
+              "export * from ",
+              to_ecma_string_literal(&ext_name, ascii_only),
+              with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+              ";\n"
+            ));
+          }
         }
         if let Some((_, name)) = factory {
           s += &create_import_declaration(
@@ -589,6 +635,7 @@ fn is_defer_phase_import(
 /// only in the defer phase gets no bare `import 'ext'` for its side effects.
 fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
   !ctx.options.experimental.is_import_defer_enabled()
+    || ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, external_idx))
     || ctx.chunk.modules.iter().any(|module_idx| {
       ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
         module.import_records.iter().any(|rec| {

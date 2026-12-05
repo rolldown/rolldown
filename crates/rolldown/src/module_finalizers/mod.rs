@@ -2261,23 +2261,25 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       match self.ctx.options.format {
         OutputFormat::Esm => {
           let re_export_name = self.canonical_name_for_runtime("__reExport");
-          let stmts = export_all_externals_rec_ids.iter().copied().flat_map(|idx| {
+          // `render_esm_chunk_imports` hoists `import * as <ns> from "<ext>"` into `static_imports`
+          // order; keep `rendered_external_imports` so `chunk.imports` retains side-effect-free
+          // externals too.
+          let stmts = export_all_externals_rec_ids.iter().copied().filter_map(|idx| {
             let rec = &self.ctx.module.import_records[idx];
             if !self.ctx.linking_info.ns_star_external_re_export_emitted(
               self.ctx.chunk_graph.is_entry_level_star_record(self.ctx.module.idx, idx),
               self.ctx.options.format,
             ) {
-              return vec![];
+              return None;
             }
             // importee_exports
             let importee_namespace_name = self.canonical_name_for(rec.namespace_ref);
-            let Some(Module::External(module)) =
-              rec.resolved_module.and_then(|module_idx| self.ctx.modules.get(module_idx))
+            let Module::External(module) =
+              rec.resolved_module.and_then(|module_idx| self.ctx.modules.get(module_idx))?
             else {
-              return vec![];
+              return None;
             };
             self.rendered_external_imports.push(module.idx);
-            let importee_name = &module.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
             // construct `__reExport(importer_exports, importee_exports)`
             let call_expr = CallExpression::new_re_export_call(
               Expression::new_id_ref_expr(SPAN, re_export_name, self),
@@ -2285,21 +2287,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               Expression::new_id_ref_expr(SPAN, importee_namespace_name, self),
               self,
             );
-            // Insert `import * as ns from 'ext'`external module in esm format
-            let mut import_stmt =
-              Statement::new_import_star_stmt(importee_name, importee_namespace_name, self);
-            if let Statement::ImportDeclaration(decl) = &mut import_stmt {
-              decl.with_clause = self.new_with_clause(&module.attributes);
-            }
-            vec![
-              import_stmt,
-              // Insert `__reExport(foo_exports, ns)`
-              ast::Statement::new_expression_statement(
-                SPAN,
-                Expression::CallExpression(call_expr.into_in(self.allocator())),
-                self,
-              ),
-            ]
+            Some(ast::Statement::new_expression_statement(
+              SPAN,
+              Expression::CallExpression(call_expr.into_in(self.allocator())),
+              self,
+            ))
           });
           re_export_external_stmts = Some(stmts.collect::<Vec<_>>());
         }
@@ -4316,36 +4308,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         self,
       ),
       false,
-      self,
-    ))
-  }
-
-  /// `with { type: "json" }`, or `None` without attributes.
-  fn new_with_clause(
-    &self,
-    attributes: &ImportAttributes,
-  ) -> Option<allocator::Box<'ast, ast::WithClause<'ast>>> {
-    if attributes.is_empty() {
-      return None;
-    }
-    let entries = attributes.iter().map(|(key, value)| {
-      let key = if is_validate_identifier_name(key) {
-        ast::ImportAttributeKey::new_identifier(SPAN, ast::Str::from_str_in(key, self), self)
-      } else {
-        ast::ImportAttributeKey::new_string_literal(
-          SPAN,
-          ast::Str::from_str_in(key, self),
-          None,
-          self,
-        )
-      };
-      let value = ast::StringLiteral::new(SPAN, ast::Str::from_str_in(value, self), None, self);
-      ast::ImportAttribute::new(SPAN, key, value, self)
-    });
-    Some(ast::WithClause::boxed(
-      SPAN,
-      ast::WithClauseKeyword::With,
-      oxc::allocator::Vec::from_iter_in(entries, self),
       self,
     ))
   }

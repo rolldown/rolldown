@@ -1,0 +1,7 @@
+{
+  "_comment": "CJS namespace-star anchor `ns.js` contains an uncalled dynamic `import('ext2')`. Only eager static imports block deferral, and deferred externals must preserve relative order (`ext0 -> ext1 -> ext2`).",
+  "config": {
+    "format": "cjs",
+    "external": ["ext0", "ext1", "ext2"]
+  }
+}

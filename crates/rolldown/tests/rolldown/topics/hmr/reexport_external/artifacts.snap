@@ -6,8 +6,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
+import * as import_node_assert from "node:assert";
 import * as assertNS from "node:assert";
 import assert, { deepStrictEqual, ok as assertOk, default as assertDefault } from "node:assert";
+import * as import_node_util from "node:util";
 // HIDDEN [\0rolldown/runtime.js]
 __rolldown_runtime__.registerGraph({
 	ids: [
@@ -39,7 +41,6 @@ var reexport_exports = /* @__PURE__ */ __exportAll({
 	assertOk: () => assertOk,
 	value: () => value
 }, 2);
-import * as import_node_util from "node:util";
 __reExport(reexport_exports, import_node_util);
 __rolldown_runtime__.createModuleHotContext("reexport.js");
 __rolldown_runtime__.registerModule("reexport.js", { exports: reexport_exports });
@@ -48,7 +49,6 @@ var shadow_exports = /* @__PURE__ */ __exportAll({
 	shadowWorks: () => shadowWorks,
 	value: () => value
 }, 2);
-import * as import_node_assert from "node:assert";
 __reExport(shadow_exports, import_node_assert);
 __rolldown_runtime__.createModuleHotContext("shadow.js");
 __rolldown_runtime__.registerModule("shadow.js", { exports: shadow_exports });

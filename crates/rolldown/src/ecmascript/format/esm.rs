@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use rolldown_common::{
   AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, ExportsKind,
-  ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
-  Specifier, StaticImport, SymbolRef, WrapKind,
+  ExternalModule, ImportKind, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY, Specifier, StaticImport,
+  SymbolRef, WrapKind,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -589,13 +589,22 @@ fn is_defer_phase_import(
 /// only in the defer phase gets no bare `import 'ext'` for its side effects.
 fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
   !ctx.options.experimental.is_import_defer_enabled()
-    || ctx.chunk.modules.iter().any(|module_idx| {
-      ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
-        module.import_records.iter().any(|rec| {
+    || ctx.chunk.modules.iter().any(|&module_idx| {
+      ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
+        let meta = &ctx.link_output.metas[module_idx];
+        module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
           rec.kind == ImportKind::Import
             && rec.resolved_module == Some(external_idx)
             && !rec.is_defer_phase()
-            && !rec.meta.contains(ImportRecordMeta::IsExportStar)
+            && ctx.chunk_graph.external_star_needs_chunk_import(
+              ctx.chunk_idx,
+              meta,
+              module_idx,
+              rec_idx,
+              rec.meta,
+              external_idx,
+              ctx.options.format,
+            )
         })
       })
     })

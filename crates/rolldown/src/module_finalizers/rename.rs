@@ -189,7 +189,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           };
           if let Some(symbol_id) = ident.symbol_id.get() {
             let name = KeepNameId::SymbolId(symbol_id);
-            self.process_keep_name_for_expression(Some(name), &mut assign_pat.right);
+            self.process_keep_name_for_initializer(Some(name), &mut assign_pat.right);
             let canonical_name = self.canonical_name_for((self.ctx.idx, symbol_id).into());
             if ident.name != canonical_name {
               ident.name = oxc::ast::ast::Str::from_str_in(canonical_name, self).into();

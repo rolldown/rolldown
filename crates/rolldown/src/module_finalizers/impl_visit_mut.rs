@@ -37,17 +37,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     if self.ctx.options.keep_names
       && let BindingPattern::BindingIdentifier(id) = pattern
     {
-      self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
-    }
-  }
-
-  fn process_keep_names_for_var_declaration(&self, decl: &mut ast::VariableDeclaration<'ast>) {
-    if self.ctx.options.keep_names {
-      for decl in &mut decl.declarations {
-        if let Some(init) = &mut decl.init {
-          self.preserve_initializer_name(&decl.id, init);
-        }
-      }
+      self.process_keep_name_for_initializer(id.symbol_id.get().map(KeepNameId::SymbolId), init);
     }
   }
 
@@ -864,7 +854,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
       && let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.binding
     {
       let name = id.reference_id.get().map(KeepNameId::ReferenceId);
-      self.process_keep_name_for_expression(name, &mut it.init);
+      self.process_keep_name_for_initializer(name, &mut it.init);
     }
     walk_js_mut::walk_assignment_target_with_default(self, it);
   }
@@ -879,7 +869,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         && let Some(init) = &mut prop.init
       {
         let name = prop.binding.reference_id.get().map(KeepNameId::ReferenceId);
-        self.process_keep_name_for_expression(name, init);
+        self.process_keep_name_for_initializer(name, init);
       }
       if let Some(target) =
         self.generate_finalized_simple_assignment_target_for_reference(&prop.binding)
@@ -925,8 +915,14 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_for_statement_init(&mut self, it: &mut ast::ForStatementInit<'ast>) {
-    if let ast::ForStatementInit::VariableDeclaration(decl) = it {
-      self.process_keep_names_for_var_declaration(decl);
+    if self.ctx.options.keep_names
+      && let ast::ForStatementInit::VariableDeclaration(decl) = it
+    {
+      for declarator in &mut decl.declarations {
+        if let Some(init) = &mut declarator.init {
+          self.preserve_initializer_name(&declarator.id, init);
+        }
+      }
     }
     walk_js_mut::walk_for_statement_init(self, it);
     if self.state.contains(TraverseState::TopLevel)
@@ -962,7 +958,17 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     // keep_name transformation
     match it {
       ast::Declaration::VariableDeclaration(decl) => {
-        self.process_keep_names_for_var_declaration(decl);
+        if self.ctx.options.keep_names {
+          for declarator in &mut decl.declarations {
+            let (BindingPattern::BindingIdentifier(id), Some(init)) =
+              (&declarator.id, &mut declarator.init)
+            else {
+              continue;
+            };
+            self
+              .process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
+          }
+        }
       }
       ast::Declaration::FunctionDeclaration(decl) => {
         let keep_name_id =

@@ -1,0 +1,21 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import { result } from "./early.mjs";
+// HIDDEN [\0rolldown/runtime.js]
+// dep.js
+function Capture() {
+	return "outside";
+}
+// main.js
+function f(Capture$1 = { Capture: () => {} }.Capture) {
+	return [Capture(), Capture$1.name];
+}
+export { f, result };
+
+```

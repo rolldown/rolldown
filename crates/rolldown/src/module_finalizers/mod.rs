@@ -10,12 +10,13 @@ use oxc::{
     VariableDeclarationKind,
   },
   span::{GetSpan, GetSpanMut, SPAN, Span},
+  syntax::operator::BinaryOperator,
   transformer::ESFeature,
 };
 use rolldown_common::{
   AstScopes, Chunk, ChunkIdx, ChunkKind, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent,
   EcmaModuleAstUsage, ExportsKind, ImportAttributes, ImportKind, ImportRecordIdx, ImportRecordMeta,
-  InlineConstMode, MemberExprProp, MemberExprRefResolution, Module, ModuleIdx,
+  InlineConstMode, MemberExprProp, MemberExprRefResolution, MinifyOptions, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule, OutputExports,
   OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, SymbolRef, SymbolRefFlags,
   WrapKind, is_lazy_proxy,
@@ -3851,6 +3852,65 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let new_name = CompactStr::new(canonical_name);
     let insert_position = self.cur_stmt_index + 1;
     Some((insert_position, original_name, new_name))
+  }
+
+  fn process_keep_name_for_initializer(
+    &self,
+    keep_name_id: Option<KeepNameId>,
+    expr: &mut Expression<'ast>,
+  ) {
+    if self.ctx.options.keep_names
+      && self.ctx.runtime.id() != self.ctx.idx
+      && expr.is_anonymous_function_definition()
+      && let Some((name, _)) = keep_name_id.and_then(|id| self.get_keep_name_info(id))
+    {
+      expr.replace_with(|value| self.name_via_object_literal(name, value));
+    }
+  }
+
+  /// `({ name: <anonymous function or class> }).name` gives the value its name during evaluation.
+  fn name_via_object_literal(&self, name: &str, value: Expression<'ast>) -> Expression<'ast> {
+    if matches!(&self.ctx.options.minify, MinifyOptions::Enabled(minify) if minify.options.mangle_properties.is_some())
+    {
+      // The property mangler sees a dynamic key. Compression can fold it after mangling.
+      let key = || {
+        Expression::new_binary_expression(
+          SPAN,
+          Expression::new_string_literal(SPAN, ast::Str::from_str_in("", self), None, self),
+          BinaryOperator::Addition,
+          Expression::new_string_literal(SPAN, ast::Str::from_str_in(name, self), None, self),
+          self,
+        )
+      };
+      let property = ObjectPropertyKind::new_object_property(
+        SPAN,
+        ast::PropertyKey::from(key()),
+        value,
+        false,
+        self,
+      );
+      return Expression::new_computed_member_expression(
+        SPAN,
+        Expression::new_object_expression(SPAN, [property], self),
+        key(),
+        false,
+        self,
+      );
+    }
+    let property = ObjectPropertyKind::new_object_property(
+      SPAN,
+      self.own_data_property_key(name),
+      value,
+      false,
+      self,
+    );
+    let object = Expression::new_object_expression(SPAN, [property], self);
+    Expression::new_member_expr_or_ident_ref(
+      object,
+      &[MemberExprProp { name: name.into(), span: SPAN, optional: false }],
+      SPAN,
+      self,
+    )
   }
 
   fn process_keep_name_for_expression(

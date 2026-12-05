@@ -253,13 +253,15 @@ interleaved runs on the rolldown benchmarks:
   so the JS thread's next push had to wake a parked one. On Linux the spinner
   now wakes a parked lingerer to take over the spin before it runs what it
   found, as tokio's last searching worker notifies another worker. The
-  JS-thread wakes dropped to 1.3 to 1.9 times main's at no extra CPU, and the
-  hook round-trip benchmark went from +4.6% to +1.1% (sync) and +5.7% to +2.9%
-  (async) against main in paired runs; builds moved by about 1% at most.
+  JS-thread wakes dropped to about 1.3 to 2 times main's, at no extra CPU
+  against the plain spin (the PR still uses about 18% more CPU than main on
+  that benchmark), and the hook round-trip benchmark went from +4.6% to +1.1%
+  (sync) and +5.7% to +2.9% (async) against main in paired runs; builds moved
+  by about 1% at most.
 - The handoff is Linux only. On macOS (M4 Pro) it gained no wall time, cost
   about 11% more CPU on the hook benchmark and made react-dashboard (a JS
-  plugin per CSS file) 1.4 to 2.3% slower. Windows and threaded WASI are
-  unmeasured and keep the plain spin.
+  plugin per CSS file) 1.4 to 2.3% slower. Other targets (Windows, Android,
+  FreeBSD, WASI) are unmeasured and keep the plain spin.
 
 ## Unresolved Questions
 

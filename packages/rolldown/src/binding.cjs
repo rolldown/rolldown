@@ -951,6 +951,7 @@ module.exports.getNativeMemoryStats = nativeBinding.getNativeMemoryStats
 module.exports.getRuntimeCapabilities = nativeBinding.getRuntimeCapabilities
 module.exports.initTraceSubscriber = nativeBinding.initTraceSubscriber
 module.exports.isCurrentThreadHostRegistrationActive = nativeBinding.isCurrentThreadHostRegistrationActive
+module.exports.markProcessExiting = nativeBinding.markProcessExiting
 module.exports.registerCurrentThreadTaskHost = nativeBinding.registerCurrentThreadTaskHost
 module.exports.registerTimerHost = nativeBinding.registerTimerHost
 module.exports.reserveCurrentThreadHostRegistration = nativeBinding.reserveCurrentThreadHostRegistration

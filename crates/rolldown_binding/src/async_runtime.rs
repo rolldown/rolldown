@@ -19,6 +19,17 @@ use rolldown_utils::async_runtime::{
 
 struct RolldownAsyncRuntime;
 
+#[cfg(not(target_family = "wasm"))]
+static PROCESS_EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called from the main thread's `process` `exit` event. The native runtime then skips its
+/// shutdown at environment teardown and leaves its workers parked for the process exit to end.
+#[napi]
+pub fn mark_process_exiting() {
+  #[cfg(not(target_family = "wasm"))]
+  PROCESS_EXITING.store(true, std::sync::atomic::Ordering::Release);
+}
+
 /// Every async-runtime error reaches JavaScript as a plain reason string.
 fn to_napi_error(error: impl std::fmt::Display) -> napi::Error {
   napi::Error::from_reason(error.to_string())
@@ -65,6 +76,11 @@ unsafe impl AsyncRuntime for RolldownAsyncRuntime {
   }
 
   fn shutdown(&self) -> napi::Result<()> {
+    // See "Process exit" in internal-docs/async-runtime/implementation.md.
+    #[cfg(not(target_family = "wasm"))]
+    if PROCESS_EXITING.load(std::sync::atomic::Ordering::Acquire) {
+      return Ok(());
+    }
     shutdown().map_err(to_napi_error)
   }
 

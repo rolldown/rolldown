@@ -3581,6 +3581,12 @@ export interface JsOutputChunk {
   dynamicImports?: Array<string>
 }
 
+/**
+ * Called from the main thread's `process` `exit` event. The native runtime then skips its
+ * shutdown at environment teardown and leaves its workers parked for the process exit to end.
+ */
+export declare function markProcessExiting(): void
+
 /** Error emitted from native side, it only contains kind and message, no stack trace. */
 export interface NativeError {
   kind: string

@@ -35,6 +35,25 @@ point). The timer host is a record-only stub, not upstream's JS relay (see
   from napi's wasm cleanup exports, so a loader can turn the event loop between
   the phases. Native napi calls only `shutdown`.
 
+### Process exit
+
+On native, `setup.ts` calls `markProcessExiting()` from the main thread's
+`process` `exit` event. After that, `shutdown` at environment teardown returns
+at once: the workers stay parked and the process exit ends them, as it ends
+main's global Rayon pool.
+
+- Why: a full `shutdown` joins every pool worker. Each one then runs mimalloc's
+  thread teardown, and those run one at a time under a lock all threads share.
+  The pool threads own the pages of scan, link and generate, so the cost grows
+  with the build: react-10000 on a 13-core Linux VM spent 14.5 ms from the
+  `exit` event to the process end, main 8.8 ms, and 7.0 ms with the skip.
+- Not "stop without joining": workers would then run their thread teardown
+  while the main thread runs the process teardown, mimalloc's included.
+- Worker threads and WASI keep the full `shutdown`: only the native main
+  thread marks the exit. If an embedder fires `exit` and loads the binding
+  again in the same process, the runtime was never stopped, so the next
+  registration reuses it.
+
 ## Rust core: facades, module loader, Rayon
 
 - `rolldown_utils/src/time.rs` re-exports `sleep_until`; `futures.rs` re-exports

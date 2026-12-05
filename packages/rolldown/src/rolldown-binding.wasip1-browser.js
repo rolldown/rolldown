@@ -1497,6 +1497,7 @@ export const getNativeMemoryStats = __napiModule.exports.getNativeMemoryStats
 export const getRuntimeCapabilities = __napiModule.exports.getRuntimeCapabilities
 export const initTraceSubscriber = __napiModule.exports.initTraceSubscriber
 export const isCurrentThreadHostRegistrationActive = __napiModule.exports.isCurrentThreadHostRegistrationActive
+export const markProcessExiting = __napiModule.exports.markProcessExiting
 export const registerCurrentThreadTaskHost = __napiModule.exports.registerCurrentThreadTaskHost
 export const registerTimerHost = __napiModule.exports.registerTimerHost
 export const reserveCurrentThreadHostRegistration = __napiModule.exports.reserveCurrentThreadHostRegistration

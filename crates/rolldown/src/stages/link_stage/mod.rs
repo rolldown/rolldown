@@ -1,3 +1,5 @@
+use std::collections::hash_map::Entry;
+
 use arcstr::ArcStr;
 use itertools::Itertools;
 use oxc::span::Span;
@@ -6,9 +8,9 @@ use oxc_index::{IndexVec, index_vec};
 use rolldown_common::common_debug_symbol_ref;
 use rolldown_common::{
   ConstExportMeta, DependedRuntimeHelperMap, EntryPoint, EntryPointKind, FlatOptions, ImportKind,
-  ModuleIdx, ModuleTable, PreserveEntrySignatures, RetainedExportSymbols, RuntimeModuleBrief,
-  StmtInfoIdx, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  Module, ModuleIdx, ModuleTable, PreserveEntrySignatures, RetainedExportSymbols,
+  RuntimeModuleBrief, StmtInfoIdx, SymbolRef, SymbolRefDb, UsedExternalSymbols,
+  UsedSymbolRefsBuilder, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_error::Diagnostics;
 #[cfg(target_family = "wasm")]
@@ -192,6 +194,21 @@ impl<'a> LinkStage<'a> {
 
     scan_stage_output.entry_points.extend(rest);
 
+    // Derived from the module table so that a partial scan cannot leave it stale.
+    let mut dynamic_import_exports_usage_map =
+      FxHashMap::<ModuleIdx, DynamicImportExportsUsage>::default();
+    for module in scan_stage_output.module_table.modules.iter().filter_map(Module::as_normal) {
+      for (rec_idx, usage) in &module.ecma_view.dynamic_import_rec_exports_usage {
+        let Some(importee) = module.import_records[*rec_idx].resolved_module else { continue };
+        match dynamic_import_exports_usage_map.entry(importee) {
+          Entry::Vacant(vac) => {
+            vac.insert(usage.clone());
+          }
+          Entry::Occupied(mut occ) => occ.get_mut().merge(usage.clone()),
+        }
+      }
+    }
+
     let module_count = scan_stage_output.module_table.modules.len();
     let stmt_infos = std::mem::take(&mut scan_stage_output.stmt_infos);
     let modules_ref = &scan_stage_output.module_table.modules;
@@ -266,7 +283,7 @@ impl<'a> LinkStage<'a> {
       runtime: scan_stage_output.runtime,
       diagnostics: scan_stage_output.warnings.into(),
       ast_table: scan_stage_output.index_ecma_ast,
-      dynamic_import_exports_usage_map: scan_stage_output.dynamic_import_exports_usage_map,
+      dynamic_import_exports_usage_map,
       options,
       used_symbol_refs_builder: UsedSymbolRefsBuilder::default(),
       used_external_symbols: UsedExternalSymbols::default(),

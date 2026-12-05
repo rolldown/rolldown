@@ -11,7 +11,6 @@ use oxc::semantic::{ScopeId, Scoping};
 use oxc::span::Span;
 use oxc::transformer_plugins::ReplaceGlobalDefinesConfig;
 use oxc_index::IndexVec;
-use rolldown_common::dynamic_import_usage::DynamicImportExportsUsage;
 use rolldown_common::{
   AddEntryModuleMsg, EcmaModuleAstUsage, EcmaRelated, EntryPoint, EntryPointKind, ExternalModule,
   ExternalModuleTaskResult, FlatOptions, HybridIndexVec, ImportKind, ImportRecordMeta,
@@ -184,7 +183,6 @@ pub struct ModuleLoaderOutput {
   pub entry_points: Vec<EntryPoint>,
   pub runtime: RuntimeModuleBrief,
   pub warnings: Vec<BuildDiagnostic>,
-  pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   // Empty if it is a full scan
   pub new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
@@ -724,7 +722,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let mut runtime_brief = None;
     let mut work_queue: VecDeque<(ModuleIdx, ImportedExports)> = VecDeque::new();
     let mut dynamic_import_entry_ids = FxHashMap::default();
-    let mut dynamic_import_exports_usage_pairs = vec![];
 
     loop {
       let event = if self.remaining == 0 && pending_entries.is_empty() {
@@ -775,14 +772,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           let NormalModuleTaskResult {
             mut module,
             mut barrel_info,
-            ecma_related:
-              EcmaRelated {
-                ast,
-                symbols,
-                mut dynamic_import_rec_exports_usage,
-                preserve_jsx,
-                stmt_infos,
-              },
+            ecma_related: EcmaRelated { ast, symbols, preserve_jsx, stmt_infos },
             resolved_deps,
             raw_import_records,
             mut warnings,
@@ -909,10 +899,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             });
             self.mark_module_importers_changed(idx);
 
-            // Defer usage merging - with only one consumer, keep fetch actions simple
-            if let Some(usage) = dynamic_import_rec_exports_usage.remove(&rec_idx) {
-              dynamic_import_exports_usage_pairs.push((idx, usage));
-            }
             // This filter excludes external modules, so that each bit position in code
             // splitting stays equal to a `ChunkIdx`. `is_external` comes from this import
             // record, but it is the same as the kind of the module at `idx`. If the two
@@ -1150,21 +1136,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       );
     }
 
-    let dynamic_import_exports_usage_map = dynamic_import_exports_usage_pairs.into_iter().fold(
-      FxHashMap::default(),
-      |mut acc, (idx, usage)| {
-        match acc.entry(idx) {
-          Entry::Vacant(vac) => {
-            vac.insert(usage);
-          }
-          Entry::Occupied(mut occ) => {
-            occ.get_mut().merge(usage);
-          }
-        }
-        acc
-      },
-    );
-
     let is_dense_index_vec = self.intermediate_normal_modules.modules.is_index_vec();
     let driver = &self.shared_context.plugin_driver;
     // A full non-barrel scan has already published the final exports and outgoing edges.
@@ -1278,7 +1249,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       entry_points,
       module_table,
       warnings: all_warnings,
-      dynamic_import_exports_usage_map,
       overrode_preserve_entry_signature_map,
       entry_point_to_reference_ids,
       symbol_ref_db: std::mem::take(&mut self.symbol_ref_db),

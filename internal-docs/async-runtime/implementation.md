@@ -41,8 +41,11 @@ On native, `process-exit.ts` calls `markProcessExiting()` from the main
 thread's `process` `exit` event. After that, `shutdown` at environment teardown
 returns at once: the workers stay parked and the process exit ends them, as it
 ends main's global Rayon pool. The main entry (through `setup.ts`) and the CLI
-import it. A process that loads only a sub-entry, such as `rolldown/utils`,
-keeps the full `shutdown`: safe, only slower to exit.
+import it; the CLI imports it right before the bundle commands, after
+`--environment` has set the variables the binding reads when it loads. A
+process that loads only another entry, such as `rolldown/utils`,
+`rolldown/experimental` or `rolldown/config`, keeps the full `shutdown`: safe,
+only slower to exit.
 
 - Why: a full `shutdown` joins every pool worker. Each one then runs mimalloc's
   thread teardown, and those run one at a time under a lock all threads share.

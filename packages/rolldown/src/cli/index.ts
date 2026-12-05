@@ -1,6 +1,5 @@
 import process from 'node:process';
 import { version } from '../../package.json';
-import '../process-exit';
 import { parseCliArguments } from './arguments';
 import { showHelp } from './commands/help';
 import { logger } from './logger';
@@ -41,6 +40,7 @@ async function main() {
   }
 
   // Binding-backed modules read runtime environment variables during module initialization.
+  await import('../process-exit');
   const { bundleWithCliOptions, bundleWithConfig } = await import('./commands/bundle');
 
   if (cliOptions.config || cliOptions.config === '') {

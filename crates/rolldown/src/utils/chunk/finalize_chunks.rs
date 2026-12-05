@@ -73,7 +73,6 @@ pub async fn finalize_assets(
   let index_direct_dependencies: IndexVec<InsChunkIdx, Vec<InsChunkIdx>> =
     index_instantiated_chunks
       .par_iter()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .map(|asset| {
         if let StrOrBytes::Str(content) = &asset.content {
           find_hash_placeholders(content, &HASH_PLACEHOLDER_LEFT_FINDER)
@@ -104,7 +103,6 @@ pub async fn finalize_assets(
   let hash_base = hash_characters.base();
   let index_standalone_content_hashes: IndexVec<InsChunkIdx, String> = index_instantiated_chunks
     .par_iter()
-    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .map(|chunk| {
       // Normalize rolldown-generated placeholders before hashing so the hash is stable across
       // their (transient) index drift. See `internal-docs/chunk-hash/implementation.md` for the full reasoning.
@@ -134,7 +132,6 @@ pub async fn finalize_assets(
   let mut index_final_hashes: IndexVec<InsChunkIdx, (String, u128)> = (0
     ..index_instantiated_chunks.len())
     .into_par_iter()
-    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .map(|asset_idx| {
       let mut hasher = Xxh3::default();
       let asset_idx = InsChunkIdx::from(asset_idx);
@@ -170,7 +167,6 @@ pub async fn finalize_assets(
 
   let mut assets: AssetVec = index_instantiated_chunks
     .into_par_iter()
-    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .enumerate()
     .map(|(asset_idx, mut instantiated_chunk)| {
       let asset_idx = InsChunkIdx::from(asset_idx);
@@ -440,7 +436,6 @@ fn generate_sourcemap_hashes_by_idx(
 ) -> Vec<(InsChunkIdx, String)> {
   assets
     .par_iter()
-    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
     .enumerate()
     .filter_map(|(idx, asset)| {
       let idx = InsChunkIdx::from(idx);

@@ -122,7 +122,9 @@ impl Drop for ModuleInfoMap {
     if self.0.len() < MIN_MODULES {
       return;
     }
-    let workers = rolldown_utils::rayon::current_num_threads().min(MAX_WORKERS);
+    // Not `rayon::current_num_threads`: off a pool thread it would create Rayon's global pool.
+    let workers =
+      std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(MAX_WORKERS);
     if workers == 1 {
       return;
     }

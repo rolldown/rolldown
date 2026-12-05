@@ -64,11 +64,12 @@ If you are using a platform that a prebuilt binary is not distributed, you have 
 
 - Use the Wasm build
   1. Install the Wasm build. `rolldown` lists both Wasm packages (`@rolldown/binding-wasm32-wasi` with threads and `@rolldown/binding-wasm32-wasip1` without) as optional dependencies for the `wasm32` CPU, so package managers skip them unless asked:
-     - For npm, run `npm install --cpu=wasm32`.
-     - For yarn or pnpm, add the following content to your `.yarnrc.yml` or `pnpm-workspace.yaml`:
+     - For npm, run `npm install --cpu=wasm32`. npm then installs packages for the `wasm32` CPU only, so other packages' native binaries are skipped too. Put `cpu=wasm32` in `.npmrc` to keep this for later installs.
+     - For yarn or pnpm, add the following content to your `.yarnrc.yml` or `pnpm-workspace.yaml`, which keeps the native binaries for your CPU as well:
        ```yaml
        supportedArchitectures:
          cpu:
+           - current
            - wasm32
        ```
   2. Make Rolldown load the Wasm build.

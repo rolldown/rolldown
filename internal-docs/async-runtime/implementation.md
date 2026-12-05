@@ -131,7 +131,7 @@ an already-failed handle, which a caller would not notice.
   local copy with the wake coalescing, idle spin, `async_lanes`, worker exit
   hook, a second run queue (one for all workers) for what pool workers
   schedule, taken before other threads' wakes, a spinner that hands its spin to
-  a parked lingerer when it finds work, and sharded hot-path
+  a parked lingerer when it finds work (Linux only), and sharded hot-path
   counters (its default `runnable-gauges` feature stays off here) (design.md,
   "Sizing"). CI cannot build that path: it waits for a
   napi-async-runtime release with these changes.

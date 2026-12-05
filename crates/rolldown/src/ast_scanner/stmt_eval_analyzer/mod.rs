@@ -448,6 +448,44 @@ impl<'a> StmtEvalAnalyzer<'a> {
     chain_root_ident(expr).is_some_and(|first| manual_pure_functions.contains(first))
   }
 
+  fn analyze_value(&self, expr: &Expression) -> StmtEvalFacts {
+    let original = self.analyze_expr(expr);
+    if original.has_unknown_side_effect()
+      && matches!(
+        expr.get_inner_expression(),
+        Expression::ObjectExpression(_) | Expression::CallExpression(_)
+      )
+      && self.namespace_object_symbol_ids.is_some_and(|ids| !ids.is_empty())
+      && self.is_pure_namespace_value(expr)
+    {
+      return original.without_unknown_side_effect();
+    }
+    original
+  }
+
+  fn is_pure_namespace_value(&self, value: &Expression) -> bool {
+    match value.get_inner_expression() {
+      Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| {
+        prop
+          .as_property()
+          .is_some_and(|prop| !prop.key.is_computed() && self.is_pure_namespace_value(&prop.value))
+      }),
+      Expression::CallExpression(call) if call.pure && !self.flat_options.ignore_annotations() => {
+        let callee = call.callee.get_inner_expression();
+        matches!(callee, Expression::StaticMemberExpression(_))
+          && self.is_namespace_member_access(callee.to_member_expression()) == Some(true)
+          && call
+            .arguments
+            .iter()
+            .all(|arg| arg.as_expression().is_some_and(|arg| self.is_pure_namespace_value(arg)))
+      }
+      value @ Expression::StaticMemberExpression(_) => {
+        self.is_namespace_member_access(value.to_member_expression()) == Some(true)
+      }
+      value => value.is_literal(),
+    }
+  }
+
   fn analyze_expr(&self, expr: &Expression) -> StmtEvalFacts {
     // Peel transparent wrappers (`(x)`, `x as T`, `x satisfies T`, `x!`, `<T>x`, `x<T>`)
     // — they add no runtime semantics, so we recurse into the inner expression.
@@ -633,7 +671,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
             {
               StmtEvalFacts::from_unknown_side_effect()
             }
-            _ => declarator.init.as_ref().map(|init| self.analyze_expr(init)).unwrap_or_default(),
+            _ => declarator.init.as_ref().map(|init| self.analyze_value(init)).unwrap_or_default(),
           };
         }
         facts
@@ -741,7 +779,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
         use oxc::ast::ast::ExportDefaultDeclarationKind;
         match &default_decl.declaration {
           decl @ oxc::ast::match_expression!(ExportDefaultDeclarationKind) => {
-            self.analyze_expr(decl.to_expression())
+            self.analyze_value(decl.to_expression())
           }
           ast::ExportDefaultDeclarationKind::FunctionDeclaration(_) => StmtEvalFacts::default(),
           ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
@@ -792,7 +830,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
       }
       // Language-level: everything else
       oxc::ast::match_declaration!(Statement) => self.analyze_decl(stmt.to_declaration()),
-      Statement::ExpressionStatement(expr) => self.analyze_expr(&expr.expression),
+      Statement::ExpressionStatement(expr) => self.analyze_value(&expr.expression),
       Statement::BlockStatement(block) => self.analyze_block(block),
       Statement::DoWhileStatement(do_while) => {
         self.analyze_stmt_inner(&do_while.body) | self.analyze_expr(&do_while.test)

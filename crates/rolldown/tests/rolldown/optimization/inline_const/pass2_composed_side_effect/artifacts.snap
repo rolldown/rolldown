@@ -1,0 +1,32 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// lib/style.js
+globalThis.styled = true;
+// main.js
+assert.strictEqual("x y", "x y");
+assert.strictEqual(globalThis.styled, true);
+
+```
+
+# Variant: pass1: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 1 })]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// lib/style.js
+globalThis.styled = true;
+// main.js
+assert.strictEqual(`x y`, "x y");
+assert.strictEqual(globalThis.styled, true);
+
+```

@@ -82,14 +82,18 @@ compiled module and 7.5 MiB for an instance. In workerd 2026-11-23 (V8 15.8.62)
 grown memory is counted rounded up to a power of two (67 MiB counts as 128 MiB);
 workerd 2026-07-30 (V8 15.0) counts the exact size. Wasm memory never shrinks,
 so rebuilds on one instance keep its peak until the instance is dropped.
+Freeing that data earlier is a separate change (#11899).
 
 `build()` waits one macrotask before it returns. emnapi releases a threadsafe
 function's references (the plugin hooks, and through them the build's plugin
-context data) in a `setImmediate` task, and workerd drops a task still pending
-when the request returns. Without the wait, each build kept about 0.17 MiB of JS
-heap for the life of the isolate (20 builds of 1000 modules: 8.6 to 11.9 MiB
-live after GC; with it 8.4 to 9.6). Freeing that data earlier is a separate change
-(#11899).
+context data) in a `setImmediate` task, and outside Durable Objects workerd
+cancels a request's pending timers, `setImmediate` included, when the request
+returns. One wait is enough: when `bundle.close()` resolves, only emnapi's final
+`finalize` tasks are still queued, and a `setTimeout(0)` runs after them. Without
+the wait, 15 strong references leaked per build (20 builds of 1000 modules: live
+heap after GC 8.6 to 11.9 MiB; with it 8.4 to 9.6, the rest mostly emnapi's
+free-id list). Running those tasks costs about 3 ms per build in workerd
+2026-11-23 (a one-module build 8.9 to 12.2 ms).
 
 ## Tests
 

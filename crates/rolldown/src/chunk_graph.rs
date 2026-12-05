@@ -3,8 +3,8 @@ use itertools::Itertools;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta, ModuleIdx,
-  PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
+  ImportRecordIdx, ModuleIdx, PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -67,6 +67,10 @@ pub struct ChunkGraph {
   /// its place. The finalizer of the anchor calls `init_x()` at the end of its code, so that the
   /// module still runs at its place.
   pub run_at_load_anchors: FxHashMap<ModuleIdx, ModuleIdx>,
+  /// The `export * from '<external>'` records that at least one live entry chunk re-exports at
+  /// entry level (see `Chunk::entry_level_external_module_idx`).
+  /// `find_entry_level_external_module` rebuilds this set and those lists together.
+  pub entry_level_star_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -156,7 +160,18 @@ impl ChunkGraph {
       split_async_group_chunks: FxHashSet::default(),
       deferred_modules_run_at_load: FxHashSet::default(),
       run_at_load_anchors: FxHashMap::default(),
+      entry_level_star_records: FxHashSet::default(),
     }
+  }
+
+  /// Returns true if at least one live entry chunk re-exports this `export * from '<external>'`
+  /// record at entry level.
+  pub fn is_entry_level_star_record(
+    &self,
+    module_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+  ) -> bool {
+    self.entry_level_star_records.contains(&(module_idx, rec_idx))
   }
 
   /// This method groups the reference IDs of emitted entries by the index of the output chunk.

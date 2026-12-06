@@ -1,15 +1,29 @@
 # WASI and workerd support
 
-Rolldown publishes two WASI builds:
+Pick the package by where Rolldown runs:
 
-- `wasm32-wasip1-threads` (`@rolldown/binding-wasm32-wasi`) uses threads and
-  shared memory.
-- `wasm32-wasip1` (`@rolldown/binding-wasm32-wasip1`) has no threads and uses
-  unshared memory. `@rolldown/browser` uses this build.
+| Package             | Build                                         | Runs in                                       |
+| ------------------- | --------------------------------------------- | --------------------------------------------- |
+| `rolldown`          | Native binary                                 | Node.js                                       |
+| `@rolldown/browser` | Multi-threaded Wasm (`wasm32-wasip1-threads`) | Web pages with cross-origin isolation         |
+| `@rolldown/workerd` | Single-thread Wasm (`wasm32-wasip1`)          | Cloudflare Workers (workerd) and any web page |
 
-In Node.js, set `NAPI_RS_WASI_FLAVOR=wasm32-wasip1` (or `wasm32-wasi` for the
-threaded build) to load exactly that build. Rolldown then never falls back to
-another build or to the native binary.
+The two Wasm packages trade speed for memory. Pick the one that fits:
+
+- `@rolldown/browser` uses threads and shared memory. It builds faster and uses
+  more memory: its Wasm memory starts at 1 GiB. Shared memory needs
+  `SharedArrayBuffer`, so serve the page with
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`. It has the full `rolldown` API.
+- `@rolldown/workerd` has no threads and needs no cross-origin isolation. It
+  uses less memory (an instance starts at 8 MiB) and builds more slowly. It has
+  `build()`, `transform()` and `minify()`, with no file system, dev server or
+  watch mode. See [`@rolldown/workerd`](#rolldown-workerd) below.
+
+In Node.js, `rolldown` falls back to the threaded Wasm package
+(`@rolldown/binding-wasm32-wasi`) when no native binary fits. Set
+`NAPI_RS_WASI_FLAVOR=wasm32-wasi` to load exactly that build. Rolldown then
+never falls back to the native binary.
 
 ## Runtime flavors
 
@@ -17,8 +31,8 @@ The threaded build defaults to the `MultiThread` flavor. Set
 `ROLLDOWN_RUNTIME=single` to run it on `CurrentThread`. The threaded build
 starts with 1 GiB of memory, and its heap can grow to just under 2 GiB.
 
-The threadless build always runs `CurrentThread`, and the native binary always
-runs `MultiThread`. Both ignore `ROLLDOWN_RUNTIME`.
+The threadless build (`@rolldown/workerd`) always runs `CurrentThread`, and the
+native binary always runs `MultiThread`. Both ignore `ROLLDOWN_RUNTIME`.
 
 ### Environment variables
 
@@ -47,31 +61,30 @@ The binding reads these once, when it loads. Later changes have no effect.
 
 ## Support matrix
 
-Call `getRuntimeSupport()` from `rolldown/experimental` to check the loaded
-build instead of guessing from environment variables. Its field names are in
-parentheses below.
+Call `getRuntimeSupport()` from `rolldown/experimental` or
+`@rolldown/browser/experimental` to check the loaded build instead of guessing
+from environment variables. Its field names are in parentheses below. Threaded
+WASI is the Node.js fallback and `@rolldown/browser`.
 
-| Feature (field)                         | Native | Threaded WASI                  | Threadless WASI             |
-| --------------------------------------- | ------ | ------------------------------ | --------------------------- |
-| One-shot `rolldown()` / `build()`       | Yes    | Yes                            | Yes                         |
-| `dev()` (`dev`)                         | Yes    | Yes on `MultiThread` (default) | No                          |
-| `watch()` (`watch`)                     | Yes    | No                             | No                          |
-| `@rolldown/browser/workerd` (`workerd`) | No     | No                             | Through `@rolldown/browser` |
+| Feature (field)                   | Native | Threaded WASI                  | `@rolldown/workerd` |
+| --------------------------------- | ------ | ------------------------------ | ------------------- |
+| One-shot `rolldown()` / `build()` | Yes    | Yes                            | `build()`           |
+| `dev()` (`dev`)                   | Yes    | Yes on `MultiThread` (default) | No                  |
+| `watch()` (`watch`)               | Yes    | No                             | No                  |
 
-`threadlessWasi` is true when the loaded binding is the threadless build.
 Unsupported features throw `ERR_ROLLDOWN_UNSUPPORTED_RUNTIME_FEATURE` before
 any work starts, so they fail at once instead of hanging.
 
 `viteImportGlobPlugin()` does not follow directory symlinks on WASI.
 
-## Cloudflare Workers (workerd)
+## `@rolldown/workerd`
 
-`@rolldown/browser/workerd` bundles in memory with the usual `input`, `plugins`
-and `output` options:
+`@rolldown/workerd` bundles in memory with the usual `input`, `plugins` and
+`output` options. In Cloudflare Workers:
 
 ```js
-import { build, createInstance } from '@rolldown/browser/workerd';
-import wasmModule from '@rolldown/browser/workerd/wasm';
+import wasmModule from '@rolldown/workerd/wasm';
+import { build, createInstance } from '@rolldown/workerd';
 
 const instance = await createInstance(wasmModule);
 
@@ -100,12 +113,20 @@ export default {
 - `meta.magicString` is not available on this build. Reading it in `transform`
   or `renderChunk` throws. Return `{ code }` from the hook instead.
 
+In a web page, fetch and compile the Wasm file (`@rolldown/workerd/wasm`)
+yourself, then pass the module the same way. `wasmUrl` is where the page serves
+that file:
+
+```js
+const wasmModule = await WebAssembly.compileStreaming(fetch(wasmUrl));
+```
+
 `transform()` and `minify()` work on one file, like esbuild's `transform`.
 They take the same `instance` or `wasmModule` option as `build()`. Nothing is read
 from disk, so pass `tsconfig` as inline options when you need it:
 
 ```js
-import { minify, transform } from '@rolldown/browser/workerd';
+import { minify, transform } from '@rolldown/workerd';
 
 const { code, errors } = await transform('input.tsx', source, {
   instance,
@@ -125,7 +146,7 @@ Coming from esbuild-wasm (note that Rolldown's JSX default is the automatic
 runtime; pass `jsx: { runtime: 'classic' }` for esbuild's `React.createElement`
 output):
 
-| esbuild-wasm                                                  | `@rolldown/browser/workerd`                                    |
+| esbuild-wasm                                                  | `@rolldown/workerd`                                            |
 | ------------------------------------------------------------- | -------------------------------------------------------------- |
 | `initialize({ wasmModule })`                                  | `const instance = await createInstance(wasmModule)`            |
 | `build({ entryPoints, bundle: true, write: false, plugins })` | `build({ instance, input, plugins, output })`                  |

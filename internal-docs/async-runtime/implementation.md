@@ -280,8 +280,6 @@ CurrentThread wake (no token crosses JS):
   callback, plugin hook, worker or `BindingDevEngine`.
 - `watchSupported` is false on every wasm artifact. `watch()` checks it first
   and throws synchronously, before any options hook or watcher exists.
-- `workerd` is true only in the package build that exposes
-  `@rolldown/browser/workerd`.
 - `tests/wasi-runtime-lifecycle-case.mjs` (run by
   `tests/wasi-runtime-lifecycle.mjs` on both threaded lanes) asserts
   `getRuntimeSupport().dev === !laneIsSingle`.
@@ -299,23 +297,26 @@ threadless WASI, browser build.**
 
 Why two: design.md, "Why two WASI artifacts".
 
-| Artifact                  | threaded (`wasm32-wasip1-threads`)                  | single-thread (`wasm32-wasip1`)                         |
-| ------------------------- | --------------------------------------------------- | ------------------------------------------------------- |
-| wasm                      | `rolldown-binding.wasm32-wasi.wasm`                 | `rolldown-binding.wasm32-wasip1.wasm`                   |
-| node loader               | `rolldown-binding.wasi.cjs`                         | `rolldown-binding.wasip1.cjs`                           |
-| browser loader            | `rolldown-binding.wasi-browser.js`                  | `rolldown-binding.wasip1-browser.js`                    |
-| deferred (workerd) loader | —                                                   | `rolldown-binding.wasip1-deferred.js`                   |
-| worker scripts            | `wasi-worker.mjs`, `wasi-worker-browser.mjs`        | —                                                       |
-| npm dir / package         | `npm/wasm32-wasi` → `@rolldown/binding-wasm32-wasi` | `npm/wasm32-wasip1` → `@rolldown/binding-wasm32-wasip1` |
+| Artifact                  | threaded (`wasm32-wasip1-threads`)                  | single-thread (`wasm32-wasip1`)          |
+| ------------------------- | --------------------------------------------------- | ---------------------------------------- |
+| wasm                      | `rolldown-binding.wasm32-wasi.wasm`                 | `rolldown-binding.wasm32-wasip1.wasm`    |
+| node loader               | `rolldown-binding.wasi.cjs`                         | `rolldown-binding.wasip1.cjs`            |
+| browser loader            | `rolldown-binding.wasi-browser.js`                  | `rolldown-binding.wasip1-browser.js`     |
+| deferred (workerd) loader | —                                                   | `rolldown-binding.wasip1-deferred.js`    |
+| worker scripts            | `wasi-worker.mjs`, `wasi-worker-browser.mjs`        | —                                        |
+| npm dir / package         | `npm/wasm32-wasi` → `@rolldown/binding-wasm32-wasi` | none; `@rolldown/workerd` ships the wasm |
 
 The short suffix `-wasm32-wasi` is the **threaded** package.
 
 - `build-binding.ts` runs `napi build` (the cli commits its outputs
   atomically) and deletes the `.node` / `.wasm` artifacts on failure.
   `--preserve-generated-sources` restores the committed text files after a
-  test-feature build (`just build-rolldown-async-runtime`).
-- `scripts/wasi/stage-wasi-packages.mjs` installs the bundled loaders into both
-  packages, removes the vendored `buffer` / emnapi / wasm-runtime /
+  test-feature build (`just build-rolldown-async-runtime`). It also sets files
+  aside so the threadless flavor stays out of the root package
+  ([workerd-managed-instance](../workerd-managed-instance/implementation.md),
+  "Package build").
+- `scripts/wasi/stage-wasi-packages.mjs` installs the bundled loaders into the
+  threaded package, removes the vendored emnapi / wasm-runtime /
   `@napi-rs/async-runtime` dependencies, and fails on a bare runtime import left
   (`bare-runtime-imports.mjs`).
 - The `emnapi` override in `pnpm-workspace.yaml` pins the runtime matching the
@@ -333,14 +334,15 @@ The generated loader hard-codes the version it expects from each
 
 ### Declaration regen order
 
-A WASI build writes only its own flavor's loaders and `.d.cts`, and points
-`browser.js` at its own package. A native build re-renders every WASI flavor's
-loaders from the `// napi-rs-artifact-metadata:` header of the **committed**
-loader, writes each `.d.cts` back unchanged, and points `browser.js` at the
-threadless package. So a merge that takes another branch's WASI loader drops
-this branch's exports at the next native build, until that flavor's WASI build
-runs again. After a binding-surface change, a cli bump or such a merge, run each
-WASI build, in any order, then native:
+A WASI build writes only its own flavor's loaders and `.d.cts`. A native build
+re-renders the threaded loaders from the `// napi-rs-artifact-metadata:` header
+of the **committed** loader, writes the `.d.cts` back unchanged and points
+`browser.js` at the threaded package. Neither the native nor the threaded build
+touches the threadless files, and the threadless build leaves `binding.cjs`,
+`binding.d.cts` and `browser.js` alone. So after a merge that takes another
+branch's WASI loader, that loader keeps the other branch's exports until that
+flavor's WASI build runs again. After a binding-surface change, a cli bump or
+such a merge, run each WASI build, in any order, then native:
 
 ```text
 just build-rolldown-wasi         # threaded loaders + .d.cts
@@ -348,8 +350,9 @@ just build-rolldown-wasi-single  # threadless loaders + .d.cts
 just build-rolldown              # native last: browser.js and dist back to native
 ```
 
-CI's "Check no diff" (`reusable-native-build.yml`) covers every committed
-loader; the browser build's drift allowlist in `ci.yml` is `binding.d.cts`.
+CI's "Check no diff" covers the threaded loaders after the native build
+(`reusable-native-build.yml`) and the threadless ones after
+`just build-rolldown-wasi-single` (`reusable-wasi.yml`).
 
 ### Threadless memory
 
@@ -462,15 +465,14 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
 ### Publishing and CI
 
 - `napi.rootPublisher: "pnpm"` makes the pre-publish validator check
-  `publishConfig.exports` instead of `exports`. The threadless target makes
-  pre-publish add the `./workerd` / `./wasm` / `./wasm.wasm` facade subpaths to
-  that map.
-  No CI lane runs that facade, npm/Yarn installs, or the threaded
-  `wasi-browser.js` in Chromium.
-- Packed packages are tested in Chrome (`packages/browser-tests`), in the
-  WebContainer fallback test, and for the `workerd` export condition.
-- Real workerd: `ci.yml` runs `packages/workerd-tests/suite.mjs`;
-  `reusable-wasi.yml` and `reusable-release-build.yml` run `memory.mjs`.
+  `publishConfig.exports` instead of `exports`. `napi.targets` has no
+  threadless target, so pre-publish adds no root facade subpaths to that map.
+  No CI lane runs npm/Yarn installs.
+- Packed packages are tested in Chrome (`packages/browser-tests`, the threaded
+  `@rolldown/browser` with COOP and COEP), in the WebContainer fallback test,
+  and for the `workerd` export condition of `@rolldown/workerd` (`suite.mjs`).
+- Real workerd: `reusable-wasi.yml` and `reusable-release-build.yml` run
+  `packages/workerd-tests/suite.mjs` and `memory.mjs`.
 - The managed workerd instance:
   [workerd-managed-instance](../workerd-managed-instance/implementation.md).
 

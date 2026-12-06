@@ -1,8 +1,9 @@
 # Workerd Managed Instance — Implementation
 
-`@rolldown/browser/workerd` runs rolldown in workerd on the threadless
-`wasm32-wasip1` binding. Each `createInstance()` owns its N-API state, emnapi
-context and unshared memory.
+`@rolldown/workerd` (`packages/workerd`) runs rolldown on the threadless
+`wasm32-wasip1` binding, in workerd and in web pages without cross-origin
+isolation. Each `createInstance()` owns its N-API state, emnapi context and
+unshared memory. Why it is its own package: [design.md](./design.md).
 
 ```
   src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build(), transform(), minify()
@@ -23,6 +24,25 @@ context and unshared memory.
   missing header fails the build), minus the seven host exports and
   `getRuntimeCapabilities` (static while no instance is active).
 - Consumers import the wasm under a `CompiledWasm` rule (`docs/guide/wasi.md`).
+
+## Package build
+
+- `build.ts` `TARGET=workerd` (`workerd-pkg`) runs only
+  `bundleManagedWorkerdLoaders()` (`workerd.mjs`, `workerd.browser.mjs`,
+  `workerd.d.mts`) and copies `rolldown-binding.wasm32-wasip1.wasm` and
+  `workerd-wasm.d.ts` from `packages/rolldown/src` into `packages/workerd/dist`.
+  The package has no runtime dependencies.
+- Scripts: `build-workerd-pkg:debug|release` in `packages/rolldown` (threadless
+  binding, then `build-node`); `build`, `build:release` and `build-node` (glue
+  only) in `packages/workerd`; `just build-workerd`, `just build-workerd-release`.
+- `napi.targets` in `packages/rolldown/package.json` lists only
+  `wasm32-wasip1-threads`, so pre-publish adds no threadless binding package and
+  no root facade. `build-binding.ts` still builds `--target wasm32-wasip1`.
+  napi deletes an unlisted flavor's files on every other build and adds the
+  flavor to the root loader when it builds it, so `build-binding.ts` sets files
+  aside around the napi build: the threadless build keeps `binding.cjs`,
+  `binding.d.cts` and `browser.js`; every other build keeps
+  `rolldown-binding.wasip1*` and `rolldown-binding.wasm32-wasip1.*`.
 
 ## Invariants
 
@@ -97,9 +117,21 @@ free-id list). Running those tasks costs about 3 ms per build in workerd
 
 ## Tests
 
-`packages/workerd-tests/suite.mjs` (real workerd via Miniflare) and `memory.mjs`
-(concurrent instances, RSS budget); `packages/rolldown/tests/workerd-loader.test.ts`,
-`workerd-build.test.ts` and `workerd-output-ownership.test.ts`.
+- `packages/workerd-tests/suite.mjs` (real workerd via Miniflare, against
+  `packages/workerd/dist`). Before the cases it checks the bundle (no bare
+  emnapi, wasm-runtime or Buffer import, both CurrentThread hosts) and packs the
+  package to resolve `@rolldown/workerd` and `./wasm` under the `workerd`
+  condition.
+- `memory.mjs` (concurrent instances, RSS budget), against the source deferred
+  loader by default.
+- `packages/rolldown/tests/workerd-loader.test.ts`, `workerd-build.test.ts` and
+  `workerd-output-ownership.test.ts` (the last two load the built dist when it
+  exists); `exports-consistency.test.ts` pins the export map.
+- CI: `reusable-wasi.yml` builds the glue after `just build-rolldown-wasi-single`
+  and runs `suite.mjs` and `memory.mjs`; the `build-rolldown-workerd` job of
+  `reusable-release-build.yml` builds the release package, runs both against it
+  and uploads `workerd-artifact`, which `publish-to-npm.yml` and
+  `publish-to-pkg.pr.new.yml` publish.
 
 Related: [async-runtime/implementation.md](../async-runtime/implementation.md)
 (WASI artifacts and loaders), [async-runtime/design.md](../async-runtime/design.md)

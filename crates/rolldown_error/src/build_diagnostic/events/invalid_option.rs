@@ -13,6 +13,7 @@ pub enum InvalidOptionType {
   InvalidContext(String),
   IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(String),
   IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures,
+  OnDemandWrappingWithoutStrictExecutionOrder,
   InvalidFilenamePattern { pattern: String, pattern_name: String },
   InvalidFilenameSubstitution { name: String, pattern_name: String },
   CodeSplittingDisabledWithMultipleInputs,
@@ -86,6 +87,9 @@ impl BuildEvent for InvalidOption {
             "",
             "- Set `preserveEntrySignatures` either to `false` or 'allow-extension' in your config",
           ].join("\n")
+        }
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder => {
+          "`experimental.onDemandWrapping` has no effect because `output.strictExecutionOrder` is disabled. Enable `output.strictExecutionOrder` or remove `experimental.onDemandWrapping`.".to_string()
         }
         InvalidOptionType::InvalidFilenamePattern { pattern, pattern_name } => {
           format!(

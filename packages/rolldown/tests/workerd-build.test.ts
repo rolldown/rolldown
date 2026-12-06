@@ -8,7 +8,7 @@ import * as bindingProxy from '../src/binding-workerd-proxy';
 import { RolldownMagicString as stubRolldownMagicString } from '../src/workerd-stubs/binding-magic-string';
 import type * as workerdEntryTypes from '../src/workerd';
 
-const distDir = new URL('../../browser/dist/', import.meta.url);
+const distDir = new URL('../../workerd/dist/', import.meta.url);
 const distWorkerdPath = fileURLToPath(new URL('workerd.mjs', distDir));
 const distWasmPath = fileURLToPath(new URL('rolldown-binding.wasm32-wasip1.wasm', distDir));
 
@@ -152,7 +152,7 @@ describe('workerd build() source entry', () => {
     const { build } = await import('../src/workerd-build');
     const fakeInstance = { dispose() {} };
     await expect(build({ instance: fakeInstance as never, input: 'x' })).rejects.toThrowError(
-      /only functional from the bundled @rolldown\/browser\/workerd entry/,
+      /only functional from the bundled @rolldown\/workerd entry/,
     );
     await expect(build({ input: 'x' } as never)).rejects.toThrowError(
       /exactly one of `instance` or `wasmModule`/,

@@ -1,16 +1,20 @@
-// End-to-end suite for `@rolldown/browser/workerd` inside real workerd (via
+// End-to-end suite for `@rolldown/workerd` inside real workerd (via
 // Miniflare): multi-module build, error surface, lifecycle/admission.
 //
-// Runs against `packages/browser/dist`; browser-tests' prepare-fixture.mjs
-// checks the packed package's `workerd` export condition.
+// Runs against `packages/workerd/dist`, and first checks what the packed
+// package exports.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
 import { Miniflare } from 'miniflare';
+
+import { findBareRuntimeImports } from '../../scripts/wasi/bare-runtime-imports.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -21,7 +25,7 @@ const args = new Map(
     .filter((entry) => entry.length === 2),
 );
 
-const distDir = path.resolve(repoRoot, args.get('--dist') ?? 'packages/browser/dist');
+const distDir = path.resolve(repoRoot, args.get('--dist') ?? 'packages/workerd/dist');
 
 // ---------------------------------------------------------------------------
 // Artifact preflight: a missing artifact is a hard failure naming the command
@@ -31,21 +35,97 @@ const wasmBinary = path.join(distDir, 'rolldown-binding.wasm32-wasip1.wasm');
 const workerSource = path.join(repoRoot, 'packages/workerd-tests/worker.js');
 
 for (const [label, file] of [
-  ['@rolldown/browser workerd entry', workerdEntry],
+  ['@rolldown/workerd entry', workerdEntry],
   ['single-thread WASI binary', wasmBinary],
   ['workerd suite worker', workerSource],
 ]) {
   if (!existsSync(file)) {
     throw new Error(
       `Missing ${label}: ${path.relative(repoRoot, file)}\n` +
-        'Build it first with `just build-browser` (or, on the WASI lane, ' +
+        'Build it first with `just build-workerd` (or, on the WASI lane, ' +
         '`just build-rolldown-wasi-single` followed by ' +
-        "`vp run --filter '@rolldown/browser' build-node`).",
+        "`vp run --filter '@rolldown/workerd' build-node`).",
     );
   }
 }
 
 const workerSourceText = await readFile(workerSource, 'utf8');
+
+// The bundle must carry its own emnapi, wasm runtime and Buffer, and register
+// both CurrentThread hosts. Property names survive bundling; local names may not.
+const workerdEntryText = await readFile(workerdEntry, 'utf8');
+assert.deepEqual(findBareRuntimeImports(workerdEntryText, 'module'), []);
+assert.doesNotMatch(workerdEntryText, /from\s+['"]node:/);
+for (const exportName of [
+  'getCurrentThreadTaskHostContractVersion',
+  'isCurrentThreadHostRegistrationActive',
+  'reserveCurrentThreadHostRegistration',
+  'registerCurrentThreadTaskHost',
+  'unregisterCurrentThreadTaskHost',
+  'registerTimerHost',
+  'unregisterTimerHost',
+]) {
+  assert.match(
+    workerdEntryText,
+    new RegExp('([\'"`])' + exportName + '\\1|\\.' + exportName + '\\b'),
+  );
+}
+assert.match(
+  workerdEntryText,
+  /The managed workerd binding does not support CurrentThread task hosting/,
+);
+assert.match(
+  workerdEntryText,
+  /The managed workerd binding does not support exact timer-host disposal/,
+);
+assert.match(workerdEntryText, /CurrentThread task-host contract version/);
+assert.match(workerdEntryText, /CURRENT_THREAD_TASK_HOST_CONTRACT_VERSION\w* = 4\b/);
+assert.match(workerdEntryText, /Cannot dispose this workerd Rolldown instance with/);
+assert.doesNotMatch(
+  workerdEntryText,
+  /driveCurrentThreadRuntimeTasks|cancelCurrentThreadRuntimeTaskDispatch|dispatchHigh|dispatchLow/,
+);
+
+// Cloudflare's bundlers load the package through the `workerd` export
+// condition. Resolve it from the packed tarball; realpathSync throws if a file
+// was not packed.
+const packageDir = path.dirname(distDir);
+const packRoot = mkdtempSync(path.join(tmpdir(), 'rolldown-workerd-pack-'));
+try {
+  const [{ filename }] = JSON.parse(
+    execFileSync('npm', ['pack', '--json', '--pack-destination', packRoot], {
+      cwd: packageDir,
+      encoding: 'utf8',
+    }),
+  );
+  const installed = path.join(packRoot, 'node_modules/@rolldown/workerd');
+  mkdirSync(installed, { recursive: true });
+  execFileSync('tar', [
+    '-xzf',
+    path.join(packRoot, filename),
+    '-C',
+    installed,
+    '--strip-components=1',
+  ]);
+  for (const [specifier, file] of [
+    ['@rolldown/workerd', 'dist/workerd.browser.mjs'],
+    ['@rolldown/workerd/wasm', 'dist/rolldown-binding.wasm32-wasip1.wasm'],
+  ]) {
+    const url = execFileSync(
+      process.execPath,
+      [
+        '--conditions=workerd',
+        '--input-type=module',
+        '-e',
+        `console.log(import.meta.resolve(${JSON.stringify(specifier)}))`,
+      ],
+      { cwd: packRoot, encoding: 'utf8' },
+    ).trim();
+    assert.equal(fileURLToPath(url), realpathSync(path.join(installed, file)), specifier);
+  }
+} finally {
+  rmSync(packRoot, { recursive: true, force: true });
+}
 
 // A fake CDN for case 9: ES modules (JS, TS, JSON) that import each other by
 // relative and absolute URL. Each response waits a little, so the worker's
@@ -395,6 +475,6 @@ console.log(
 );
 
 console.log(
-  `\nOK: @rolldown/browser/workerd builds, fails, disposes and admits as expected ` +
+  `\nOK: @rolldown/workerd builds, fails, disposes and admits as expected ` +
     `inside real workerd (${elapsed()})`,
 );

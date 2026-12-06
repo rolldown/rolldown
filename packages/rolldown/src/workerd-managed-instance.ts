@@ -1,5 +1,5 @@
 /**
- * The instance handle `@rolldown/browser/workerd` exposes.
+ * The instance handle `@rolldown/workerd` exposes.
  *
  * The `@napi-rs/cli` deferred loader owns everything below the N-API boundary:
  * module validation, a fresh claimed Memory per instance, per-instance

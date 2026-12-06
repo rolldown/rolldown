@@ -20,6 +20,10 @@ const buildMeta = (function makeBuildMeta() {
   // - ESM for browser bundlers (used in Vite and running in the browser)
   type TargetBrowserPkg = 'browser-pkg';
 
+  // Refer to `@rolldown/workerd` package: only the managed-instance entries on
+  // the single-thread (wasm32-wasip1) binding.
+  type TargetWorkerdPkg = 'workerd-pkg';
+
   // Refer to `rolldown` package
   type TargetRolldownPkg = 'rolldown-pkg';
 
@@ -31,6 +35,7 @@ const buildMeta = (function makeBuildMeta() {
 
   const target:
     | TargetBrowserPkg
+    | TargetWorkerdPkg
     | TargetRolldownPkg
     | TargetRolldownPkgWasi
     | TargetRolldownPkgWasiSingle = (function determineTarget() {
@@ -40,6 +45,8 @@ const buildMeta = (function makeBuildMeta() {
         return 'rolldown-pkg';
       case 'browser':
         return 'browser-pkg';
+      case 'workerd':
+        return 'workerd-pkg';
       case 'rolldown-wasi':
         return 'rolldown-pkg-wasi';
       case 'rolldown-wasi-single':
@@ -50,7 +57,12 @@ const buildMeta = (function makeBuildMeta() {
     }
   })();
 
-  const pkgRoot = target === 'browser-pkg' ? nodePath.resolve(__dirname, '../browser') : __dirname;
+  const pkgRoot =
+    target === 'browser-pkg'
+      ? nodePath.resolve(__dirname, '../browser')
+      : target === 'workerd-pkg'
+        ? nodePath.resolve(__dirname, '../workerd')
+        : __dirname;
 
   return {
     isCI: !!process.env.CI,
@@ -63,10 +75,9 @@ const buildMeta = (function makeBuildMeta() {
       target === 'browser-pkg' ||
       target === 'rolldown-pkg-wasi' ||
       target === 'rolldown-pkg-wasi-single',
-    // `@rolldown/browser` and the wasi-single dist ship the single-thread
-    // (wasm32-wasip1) artifact set; only the threaded wasi dist ships the
-    // threaded (wasm32-wasi) set.
-    wasmSingleThread: target === 'browser-pkg' || target === 'rolldown-pkg-wasi-single',
+    // Only the wasi-single dist ships the single-thread (wasm32-wasip1) loaders;
+    // `@rolldown/browser` and the threaded wasi dist ship the threaded set.
+    wasmSingleThread: target === 'rolldown-pkg-wasi-single',
   };
 })();
 
@@ -135,11 +146,18 @@ if (buildMeta.target === 'browser-pkg') {
   fs.rmSync(buildMeta.buildOutputDir, { recursive: true, force: true });
   fs.mkdirSync(buildMeta.buildOutputDir, { recursive: true });
 
+  if (buildMeta.target === 'workerd-pkg') {
+    await bundleManagedWorkerdLoaders();
+    for (const file of ['rolldown-binding.wasm32-wasip1.wasm', 'workerd-wasm.d.ts']) {
+      fs.copyFileSync(nodePath.resolve('src', file), nodePath.join(buildMeta.buildOutputDir, file));
+    }
+    return;
+  }
+
   for (const config of configs) {
     await build(config);
   }
   if (buildMeta.target === 'browser-pkg') {
-    await bundleManagedWorkerdLoaders();
     await bundleBrowserWasiLoaders();
     await bundleThreadedWasiLoaders();
   }
@@ -185,7 +203,6 @@ function withShared({
         isReleasingPkgInCI: buildMeta.isReleasingPkgInCI,
         desireWasmFiles: buildMeta.desireWasmFiles,
         wasmSingleThread: buildMeta.wasmSingleThread,
-        workerdPackageApi: buildMeta.target === 'browser-pkg',
       }),
       isBrowserBuild && removeBuiltModules(),
       options.plugins,
@@ -197,22 +214,19 @@ function withShared({
       target: 'node22',
       define: {
         'import.meta.browserBuild': String(isBrowserBuild),
-        'import.meta.workerdPackageApi': String(buildMeta.target === 'browser-pkg'),
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
       },
     },
   };
 }
 
-// Keep the managed workerd entries self-contained so release staging can reuse
-// the same public factory across every package that ships them.
+// Self-contained bundles: `@rolldown/workerd` has no runtime dependencies.
 // See internal-docs/workerd-managed-instance/implementation.md.
 async function bundleManagedWorkerdLoaders() {
   // The workerd entries drive the browser pipeline against per-instance managed
   // bindings, so from the pipeline's point of view they are browser builds.
   const workerdDefine = {
     'import.meta.browserBuild': 'true',
-    'import.meta.workerdPackageApi': 'true',
     // Same polyfill as the browser package build: workerd has no ambient
     // `process`, and the logger init reads this flag.
     'process.env.ROLLDOWN_TEST': 'false',
@@ -295,7 +309,7 @@ async function bundleBrowserWasiLoaders() {
   await build({
     input: bindingFileWasi,
     platform: 'node',
-    external: [/^node:/, /^@rolldown\/binding-wasm32-wasip1(?:\/|$)/],
+    external: [/^node:/, /^@rolldown\/binding-wasm32-wasi(?:\/|$)/],
     output: {
       file: nodePath.join(buildMeta.buildOutputDir, nodePath.basename(bindingFileWasi)),
       format: 'cjs',

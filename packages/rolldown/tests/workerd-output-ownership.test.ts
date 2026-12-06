@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import type * as workerdEntryTypes from '../src/workerd';
 import type { OutputChunk } from '../src/types/rolldown-output';
 
-const distDir = new URL('../../browser/dist/', import.meta.url);
+const distDir = new URL('../../workerd/dist/', import.meta.url);
 const distWorkerdPath = fileURLToPath(new URL('workerd.mjs', distDir));
 const distWasmPath = fileURLToPath(new URL('rolldown-binding.wasm32-wasip1.wasm', distDir));
 

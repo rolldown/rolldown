@@ -1,0 +1,54 @@
+{
+  "name": "@rolldown/workerd",
+  "version": "1.4.0",
+  "description": "Rolldown on single-thread WebAssembly, for Cloudflare Workers and web pages without cross-origin isolation.",
+  "keywords": [
+    "bundler",
+    "cloudflare-workers",
+    "esbuild-wasm",
+    "rolldown",
+    "wasm",
+    "workerd"
+  ],
+  "homepage": "https://rolldown.rs/",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rolldown/rolldown.git",
+    "directory": "packages/workerd"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "THIRD-PARTY-LICENSE"
+  ],
+  "type": "module",
+  "main": "./dist/workerd.mjs",
+  "module": "./dist/workerd.mjs",
+  "types": "./dist/workerd.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/workerd.d.mts",
+      "workerd": "./dist/workerd.browser.mjs",
+      "browser": "./dist/workerd.browser.mjs",
+      "default": "./dist/workerd.mjs"
+    },
+    "./wasm": {
+      "types": "./dist/workerd-wasm.d.ts",
+      "workerd": "./dist/rolldown-binding.wasm32-wasip1.wasm",
+      "default": "./dist/rolldown-binding.wasm32-wasip1.wasm"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "pnpm run build:debug",
+    "build:debug": "pnpm run --filter rolldown build-workerd-pkg:debug",
+    "build:release": "pnpm run --filter rolldown build-workerd-pkg:release",
+    "build-node": "TARGET='workerd' pnpm run --filter rolldown build-node",
+    "publint": "publint ."
+  }
+}

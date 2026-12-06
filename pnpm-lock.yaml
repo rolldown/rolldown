@@ -1244,6 +1244,8 @@ importers:
         specifier: 'catalog:'
         version: 2.9.1
 
+  packages/workerd: {}
+
   packages/workerd-tests:
     devDependencies:
       miniflare:

@@ -8,29 +8,23 @@ import { describe, expect, test } from 'vitest';
 describe('getRuntimeSupport', () => {
   test('reports complete public workflow support', () => {
     const support = getRuntimeSupport();
-    expect(Object.keys(support).sort()).toEqual(['dev', 'threadlessWasi', 'watch', 'workerd']);
-    expect(Object.getOwnPropertyDescriptor(support, 'workerd')).toMatchObject({
-      enumerable: true,
-      value: false,
-    });
+    expect(Object.keys(support).sort()).toEqual(['dev', 'threadlessWasi', 'watch']);
     if (support.watch) {
       // Native: every workflow.
       expect(support).toEqual({
         dev: true,
         watch: true,
         threadlessWasi: false,
-        workerd: false,
       });
     } else if (support.threadlessWasi) {
       expect(support).toEqual({
         dev: false,
         watch: false,
         threadlessWasi: true,
-        workerd: false,
       });
     } else {
       // Threaded WASI: `dev` follows the flavor, the rest is fixed.
-      expect(support).toMatchObject({ watch: false, workerd: false });
+      expect(support).toMatchObject({ watch: false, threadlessWasi: false });
     }
   });
 

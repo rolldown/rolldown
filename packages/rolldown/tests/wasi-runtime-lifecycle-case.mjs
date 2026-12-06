@@ -54,7 +54,6 @@ assert.deepEqual(getRuntimeSupport(), {
   dev: !laneIsSingle,
   watch: false,
   threadlessWasi: false,
-  workerd: false,
 });
 
 await check('worker loader retries rejected inherited execArgv', () => {

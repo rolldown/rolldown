@@ -26,7 +26,7 @@ export interface WorkerdBuildOptions extends InputOptions {
   instance?: WorkerdRolldownInstance;
   /**
    * A precompiled threadless Rolldown Wasm module (for workerd: imported under
-   * a `CompiledWasm` rule, e.g. `import mod from '@rolldown/browser/workerd/wasm'`).
+   * a `CompiledWasm` rule, e.g. `import mod from '@rolldown/workerd/wasm'`).
    * `build()` creates a private instance and disposes it before returning.
    * Pass exactly one of `instance` or `wasmModule`.
    */
@@ -128,9 +128,9 @@ async function onInstance<T>(
     (bindingNamespace as { __isWorkerdBindingProxy?: unknown }).__isWorkerdBindingProxy !== true
   ) {
     throw new Error(
-      `The workerd ${api}() API is only functional from the bundled @rolldown/browser/workerd ` +
-        'entry, where the binding is routed to managed instances. In Node.js or the browser, ' +
-        'use the rolldown / @rolldown/browser package APIs instead.',
+      `The workerd ${api}() API is only functional from the bundled @rolldown/workerd ` +
+        'entry, where the binding is routed to managed instances. In Node.js, use the ' +
+        'rolldown package instead.',
     );
   }
   // No await before entering: a `dispose()` made right after this call is

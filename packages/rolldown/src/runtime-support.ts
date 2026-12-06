@@ -6,18 +6,8 @@ import type { BindingRuntimeCapabilities } from './binding.cjs';
 export interface RuntimeSupport {
   dev: boolean;
   watch: boolean;
-  /**
-   * Whether the loaded binding is the threadless WASI flavor required by
-   * managed workerd loaders. This does not assert that the current package
-   * exposes `@rolldown/browser/workerd`.
-   */
+  /** Whether the loaded binding is the threadless WASI flavor (`wasm32-wasip1`). */
   threadlessWasi: boolean;
-  /**
-   * Whether the loaded package exposes its managed workerd entry for this
-   * binding. This is true for the threadless `@rolldown/browser` package, not
-   * for a standalone threadless binding loaded through another package.
-   */
-  workerd: boolean;
 }
 
 export type RuntimeFeature = keyof RuntimeSupport;
@@ -26,14 +16,12 @@ const FEATURE_NAMES: Record<RuntimeFeature, string> = {
   dev: 'dev()',
   watch: 'watch()',
   threadlessWasi: 'threadless WASI compatibility',
-  workerd: 'the managed workerd loader',
 };
 
 const FEATURE_ALTERNATIVES: Record<RuntimeFeature, string> = {
   dev: 'Use a MultiThread runtime.',
   watch: 'Use one-shot builds on WASI or run watch mode with a native binding.',
   threadlessWasi: 'Use the threadless WASI artifact.',
-  workerd: 'Use @rolldown/browser/workerd with the threadless WASI artifact.',
 };
 
 export class UnsupportedRuntimeFeatureError extends Error {
@@ -63,12 +51,10 @@ export class UnsupportedRuntimeFeatureError extends Error {
  */
 export function getRuntimeSupport(): RuntimeSupport {
   const runtime = binding.getRuntimeCapabilities();
-  const threadlessWasi = runtime.target === 'wasi' && !runtime.threads;
   return {
     dev: runtime.devSupported,
     watch: runtime.watchSupported,
-    threadlessWasi,
-    workerd: threadlessWasi && import.meta.workerdPackageApi === true,
+    threadlessWasi: runtime.target === 'wasi' && !runtime.threads,
   };
 }
 

@@ -20,7 +20,6 @@ test.runIf(threadedWasi && !laneIsSingle)('runs MultiThread by default on thread
     dev: true,
     watch: false,
     threadlessWasi: false,
-    workerd: false,
   });
 });
 
@@ -31,7 +30,6 @@ test.runIf(threadedWasi && laneIsSingle)(
       dev: false,
       watch: false,
       threadlessWasi: false,
-      workerd: false,
     });
   },
 );
@@ -41,7 +39,6 @@ test.runIf(threadedWasi)(
   { timeout: 20_000 },
   async () => {
     expect(support.threadlessWasi).toBe(false);
-    expect(support.workerd).toBe(false);
 
     let releaseLoad!: () => void;
     const loadGate = new Promise<void>((resolve) => {

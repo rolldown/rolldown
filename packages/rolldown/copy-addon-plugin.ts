@@ -8,7 +8,6 @@ interface CopyAddonPluginOptions {
   isReleasingPkgInCI: boolean;
   desireWasmFiles: boolean;
   wasmSingleThread?: boolean;
-  workerdPackageApi?: boolean;
 }
 
 // Per-flavor WASI artifact sets, named distinctly so both can co-exist under
@@ -33,7 +32,6 @@ export const CopyAddonPlugin = ({
   isReleasingPkgInCI,
   desireWasmFiles,
   wasmSingleThread,
-  workerdPackageApi,
 }: CopyAddonPluginOptions): Plugin => {
   const addonsToEmit = new Map<string, string>();
   let outputDir = '';
@@ -42,9 +40,6 @@ export const CopyAddonPlugin = ({
     const wasmFileList = wasmSingleThread ? WASM_FILE_LIST_SINGLE : WASM_FILE_LIST_THREADED;
     for (const file of wasmFileList) {
       addonsToEmit.set(join(srcDir, file), '');
-    }
-    if (workerdPackageApi) {
-      addonsToEmit.set(join(srcDir, 'workerd-wasm.d.ts'), '');
     }
   }
   return {

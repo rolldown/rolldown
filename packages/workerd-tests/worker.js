@@ -1,6 +1,6 @@
 // The worker half of `packages/workerd-tests/suite.mjs`: runs INSIDE workerd and
 // returns JSON reports the driver asserts on. The sibling specifiers below come
-// from the driver's explicit Miniflare `modules` list (`@rolldown/browser` dist).
+// from the driver's explicit Miniflare `modules` list (`@rolldown/workerd` dist).
 import * as workerdApi from './workerd.browser.mjs';
 import wasmModule from './rolldown-binding.wasm32-wasip1.wasm';
 

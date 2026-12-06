@@ -119,6 +119,10 @@ test-webcontainer-fallback:
 test-browser:
   vp run --filter browser-tests test:browser
 
+# Run the built `@rolldown/workerd` inside real workerd. Requires `just build-workerd` first.
+test-workerd:
+  vp run --filter workerd-tests test:suite
+
 # Run the async-runtime unit tests in the N-API binding. This recipe is their
 # CI home: the workspace-wide `test-rust` recipe excludes `rolldown_binding`.
 test-async-runtime-binding:
@@ -306,6 +310,14 @@ build-browser:
 # Build `@rolldown/browser` located in `packages/browser` itself and its `.wasm` binding in release mode.
 build-browser-release:
   vp run --filter "@rolldown/browser" build:release
+
+# Build `@rolldown/workerd` located in `packages/workerd` and its single-thread `.wasm` binding.
+build-workerd:
+  vp run --filter "@rolldown/workerd" build:debug
+
+# Build `@rolldown/workerd` located in `packages/workerd` and its single-thread `.wasm` binding in release mode.
+build-workerd-release:
+  vp run --filter "@rolldown/workerd" build:release
 
 # Build `@rolldown/test-dev-server` located in `packages/test-dev-server`.
 build-test-dev-server:

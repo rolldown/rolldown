@@ -363,7 +363,8 @@ set to the same 128 pages (read from `package.json`). Without it the module's
 minimum is only stack plus data (88 pages), and wasi-libc's `malloc` starts its
 heap there and grows past the loader's pages, never using the 2.5 MiB between.
 `createInstance` therefore rejects `initialMemoryPages` below 128.
-`wasm32-wasip1-threads` keeps the linker's minimum (87 pages). There napi's
+`wasm32-wasip1-threads` keeps the linker's minimum (87 pages in the release
+build). There napi's
 heap-sync `sbrk` starts at `__heap_end`, uses the loaders' 16384 pages before
 it grows, and never passes 2^31, so `--initial-memory` would gain nothing. The
 low minimum also lets the `forced-growth` and `handoff` stress lanes start the

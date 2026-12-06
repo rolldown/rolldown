@@ -998,19 +998,27 @@ pub async fn build_on_runtime(
 }
 
 /// libtest captures a thread's output into the test that spawned it, and the first test spawns the
-/// runtime workers, so a later build's panic report would be lost and its `JoinError` keeps only
-/// the message. Write panics on runtime workers to the real stderr, which libtest does not capture.
+/// runtime workers (and they spawn the reader and helper threads), so a later build's panic report
+/// would be lost and its `JoinError` keeps only the message. Write panics on those threads to the
+/// real stderr, which libtest does not capture. libtest names every test thread after its test.
 fn report_worker_panics_on_stderr() {
   static INSTALL: std::sync::Once = std::sync::Once::new();
   INSTALL.call_once(|| {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
       let thread = std::thread::current();
-      if let Some(name) = thread.name().filter(|name| name.starts_with("napi-async-runtime")) {
+      let name = thread.name();
+      if name
+        .is_none_or(|name| name.starts_with("napi-async-runtime") || name.starts_with("rolldown-"))
+      {
         use std::io::Write as _;
-        let backtrace = std::backtrace::Backtrace::capture();
+        let backtrace = if std::env::var_os("RUST_BACKTRACE").is_some_and(|value| value != "0") {
+          std::backtrace::Backtrace::force_capture()
+        } else {
+          std::backtrace::Backtrace::capture()
+        };
         let mut stderr = std::io::stderr().lock();
-        let _ = writeln!(stderr, "thread '{name}' {info}");
+        let _ = writeln!(stderr, "thread '{}' {info}", name.unwrap_or("<unnamed>"));
         if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
           let _ = writeln!(stderr, "{backtrace}");
         }

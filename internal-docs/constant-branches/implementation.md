@@ -7,9 +7,21 @@ statement inclusion. It removes references confined to unreachable branches of r
 statements, including function bodies. This prevents dead helpers from becoming cross-chunk
 exports, which otherwise become roots for the per-chunk minifier.
 
-The pass also removes context-dependent ESM constant reads that smart inlining substitutes in a
-condition or logical expression. It retains reads that still need a binding or a module's
-evaluation. Chunk placement and import generation can then use the same live references.
+The pass also classifies context-dependent ESM constant reads that smart inlining substitutes in a
+condition or logical expression:
+
+- When the declaring module and its dependencies have no side effects (and for `inlineConst.pass >
+  1`, the constant is a direct literal without referenced symbols), the reference is dropped from
+  `StmtInfo::referenced_symbols` so chunk placement does not pull the declaring module into a
+  shared chunk.
+- When the declaring module or a dependency has side effects and the constant is a direct literal
+  (no referenced symbols in its declaration), the reference stays in `StmtInfo::referenced_symbols`
+  and is recorded in `LinkingMetadata::inlined_constant_reads`. Tree-shaking keeps the declaring
+  module's side effects and initialization (`retain_inlined_constant_side_effects`) without marking
+  the constant binding live, and cross-chunk linking omits the binding import while keeping any
+  required bare chunk import or ESM `init_*` wrapper.
+- Aliases, folded constants referencing other symbols, and reads that also have a live use in the
+  same statement remain normal live references.
 
 ## Shared decision, not independent optimizations
 

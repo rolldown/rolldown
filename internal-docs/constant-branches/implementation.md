@@ -11,7 +11,7 @@ The pass also classifies context-dependent ESM constant reads that smart inlinin
 condition or logical expression:
 
 - When the declaring module and its dependencies have no side effects (and for `inlineConst.pass >
-1`, the constant is a direct literal without referenced symbols), the reference is dropped from
+  1`, the constant is a direct literal without referenced symbols), the reference is dropped from
   `StmtInfo::referenced_symbols` so chunk placement does not pull the declaring module into a
   shared chunk.
 - When the declaring module or a dependency has side effects and the constant is a direct literal

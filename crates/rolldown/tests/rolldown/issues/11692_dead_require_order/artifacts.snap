@@ -1,0 +1,20 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// u.js
+var init_u = __esmMin((() => {
+	globalThis.__issue11692RequireOrder.push("u");
+}));
+// a.js
+globalThis.__issue11692RequireOrder.push("a");
+// main.js
+init_u();
+globalThis.__issue11692RequireOrder.push("U");
+
+```

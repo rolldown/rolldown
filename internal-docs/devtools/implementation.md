@@ -230,6 +230,8 @@ All actions except `StringRef` carry injected `session_id`, `build_id`, and `tim
 
 `PackageGraphReady.packages` contains packages discovered from resolved module `package.json` files. `is_used` is true when at least one module for that package appears in a generated chunk, and false when all resolved modules for that package are tree-shaken. `dependency_type` is `direct` when any module in the package is imported by a source module under the build `cwd` and outside `node_modules`; otherwise it is `transitive`. This uses the importer graph and does not inspect `package.json` dependency fields. `size` is the sum of the package's rendered module code bytes after tree-shaking/codegen and before chunk-level `renderChunk`, minification, banners, and final asset emission. `modules` contains the package's generated chunk module IDs, and `chunk_ids` contains the matching `ChunkGraphReady` chunk IDs; both arrays are empty for unused packages. The packages are sorted by package name, version, package root, and package id. Rolldown does not emit a duplicate flag; consumers can identify duplicate packages by grouping non-null package names and checking whether a group contains multiple versions or package roots.
 
+`SessionMeta.plugins` lists each plugin's `name`, `plugin_id` (its index in the plugin driver, the same ID the hook events carry), and `is_js`: whether its hooks run in JavaScript (`Plugin::is_js`, true only for the binding's `JsPlugin`). Plugin names are free-form, so consumers look up `is_js` by `plugin_id` instead of guessing from a `builtin:` or `rolldown:` prefix.
+
 ## TypeScript Codegen
 
 Action types are defined as Rust structs with `#[derive(ts_rs::TS, serde::Serialize)]`. The codegen pipeline:

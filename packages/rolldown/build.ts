@@ -271,7 +271,7 @@ async function bundleManagedWorkerdLoaders() {
       entryFileNames: '[name].mjs',
       codeSplitting: false,
     },
-    plugins: [dts({ emitDtsOnly: true }), removeIncludeTagsFromDts()],
+    plugins: [dts({ dtsOnly: true }), removeIncludeTagsFromDts()],
   });
 }
 

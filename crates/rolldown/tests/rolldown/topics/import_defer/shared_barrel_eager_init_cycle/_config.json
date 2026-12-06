@@ -1,0 +1,59 @@
+{
+  "_comment": "Five deferred targets enter a removed side-effect-free tracked cycle (`a -> c -> b -> c`). The cycle SCC is below the shared-unit savings threshold and is dropped as a unit instead of keeping only `eager_b`, preserving native leaf order `[0, 1, 2]` across all configurations.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "other",
+        "import": "./other.js"
+      }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "preserve",
+      "preserveModules": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "separate_barrel",
+      "codeSplitting": {
+        "groups": [
+          {
+            "name": "shared",
+            "test": "/lib/[bc]\\.js$"
+          }
+        ]
+      },
+      "_snapshot": false
+    },
+    {
+      "_configName": "separate_leaves",
+      "codeSplitting": {
+        "groups": [
+          {
+            "name": "leaves",
+            "test": "/f[0-2]\\.js$"
+          }
+        ]
+      },
+      "_snapshot": false
+    }
+  ]
+}

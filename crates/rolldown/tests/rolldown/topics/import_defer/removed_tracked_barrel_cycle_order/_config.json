@@ -1,0 +1,47 @@
+{
+  "_comment": "One deferred target enters a removed side-effect-free tracked cycle (`c -> b -> c`) directly without shared helpers. Normalizing `Direct` to `ViaRemovedTracked` before recording the visit to `c` skips the cyclic back edge `b -> c` and preserves native leaf order `[0, 1, 2]`.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "other",
+        "import": "./other.js"
+      }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "preserve",
+      "preserveModules": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "separate_leaves",
+      "codeSplitting": {
+        "groups": [
+          {
+            "name": "leaves",
+            "test": "/f[0-2]\\.js$"
+          }
+        ]
+      },
+      "_snapshot": false
+    }
+  ]
+}

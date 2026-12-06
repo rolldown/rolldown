@@ -1498,7 +1498,8 @@ impl GenerateStage<'_> {
       let targets = &mut dependencies[module.idx];
       for target in init_targets {
         let target_idx = match target {
-          WrappedEsmInitTarget::Module(target_idx) => target_idx,
+          WrappedEsmInitTarget::Module(target_idx)
+          | WrappedEsmInitTarget::SharedDeferredEagerInit(target_idx) => target_idx,
           WrappedEsmInitTarget::CjsCarrier(key) => {
             pre_chunk_order_state
               .order_cjs_carrier(key)

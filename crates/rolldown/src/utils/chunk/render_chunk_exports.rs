@@ -100,6 +100,15 @@ pub fn render_wrapped_entry_chunk(
               .expect("entry CJS carrier should exist")
               .wrapper_ref
           }
+          WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+            let meta = &ctx.link_output.metas[*module_idx];
+            debug_assert!(!meta.is_tla_or_contains_tla_dependency);
+            meta
+              .shared_deferred_eager_init
+              .as_ref()
+              .expect("shared deferred eager init target should have metadata")
+              .symbol
+          }
         };
         let wrapper_name = ctx.finalized_string_pattern_for_symbol_ref(
           wrapper_ref,

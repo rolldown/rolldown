@@ -20,7 +20,7 @@ use crate::{
 use arcstr::ArcStr;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, GetLocalDb, ImportKind, ModuleIdx, NormalModule,
-  OutputFormat, StmtInfo, SymbolRef, WrapKind,
+  OutputFormat, StmtInfo, StmtInfos, SymbolRef, WrapKind,
 };
 use rolldown_utils::{concat_string, ecmascript::legitimize_identifier_name};
 use rustc_hash::FxHashMap;
@@ -178,8 +178,9 @@ pub fn deconflict_chunk_symbols(
         // finalizer's `remove_unused_top_level_stmt`); without it a user top-level binding named
         // `__esmMin`/`__esm` co-hosted with the runtime collides with the forced helper declaration.
         .filter(|(idx, stmt_info)| {
-          (meta.stmt_info_included.has_bit(*idx)
-            || order_wrap_state.forces_runtime_stmt(&link_output.runtime, module.idx, stmt_info))
+          (*idx != StmtInfos::NAMESPACE_STMT_IDX || !meta.native_chunk_namespace)
+            && (meta.stmt_info_included.has_bit(*idx)
+              || order_wrap_state.forces_runtime_stmt(&link_output.runtime, module.idx, stmt_info))
             && !stmt_info.import_records.iter().any(|rec_idx| {
               order_wrap_state.has_order_cjs_carrier(
                 crate::stages::generate_stage::order_wrap_state::OrderCjsCarrierKey {

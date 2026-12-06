@@ -124,8 +124,9 @@ impl GenerateStage<'_> {
       // Namespace-object channel: `create_exports_for_ecma_modules` put `__exportAll` (and
       // `__reExport` for star re-exports of externals) on the namespace statement. The
       // statement renders only when `finalized_module_namespace_ref_usage` retained the
-      // namespace; mirror `generate_declaration_of_module_namespace_object`.
-      if meta.namespace_included {
+      // namespace and it is not served natively by the chunk; mirror
+      // `generate_declaration_of_module_namespace_object`.
+      if meta.namespace_included && !meta.native_chunk_namespace {
         if !meta.is_canonical_exports_empty() || self.options.generated_code.symbols {
           // `__exportAll` (over-approximate: the finalizer may still render `var ns = {}` if
           // every export got trimmed from the object literal, but keeping the runtime for

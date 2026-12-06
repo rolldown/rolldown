@@ -173,6 +173,11 @@ pub struct LinkingMetadata {
   /// from `module_namespace_included_reason` together with the module's `exports_kind` and
   /// `has_dynamic_exports`; only meaningful for passes that run after it.
   pub namespace_included: bool,
+  /// When `true` (only under `preserveModules` with ESM output), this module's preserved chunk
+  /// exports its exact static namespace interface, so other chunks import it natively via
+  /// `import * as ns from './module.js'` and this module neither emits nor exports a synthesized
+  /// `__exportAll` namespace object.
+  pub native_chunk_namespace: bool,
   /// Tracks which statements in this module are included after tree-shaking.
   /// Each entry corresponds to a statement in the module's `stmt_infos`.
   pub stmt_info_included: IndexBitSet<StmtInfoIdx>,

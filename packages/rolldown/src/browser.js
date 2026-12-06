@@ -1,1 +1,1 @@
-export * from '@rolldown/binding-wasm32-wasip1'
+export * from '@rolldown/binding-wasm32-wasi'

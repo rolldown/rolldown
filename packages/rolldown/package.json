@@ -170,7 +170,6 @@
       "armv7-unknown-linux-gnueabihf",
       "powerpc64le-unknown-linux-gnu",
       "s390x-unknown-linux-gnu",
-      "wasm32-wasip1",
       "wasm32-wasip1-threads",
       "x86_64-apple-darwin",
       "x86_64-pc-windows-msvc",

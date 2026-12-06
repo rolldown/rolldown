@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +55,16 @@ console.info('args:', napiArgs);
 const restoreGeneratedSources = process.argv.includes(PRESERVE_FLAG)
   ? snapshotGeneratedSources()
   : () => {};
+// `napi.targets` lists only the threaded WASI flavor; `@rolldown/workerd` ships
+// the threadless wasm. napi deletes an unlisted flavor's files unless it builds
+// that flavor, and then adds the flavor to the root loader. So the threadless
+// build and the other builds each leave the other's files alone.
+// See internal-docs/workerd-managed-instance/implementation.md.
+const restoreSetAside = setAside(
+  argsOptions.target === WASI_SINGLE_TARGET
+    ? (name) => name === 'binding.cjs' || name === 'binding.d.cts' || name === 'browser.js'
+    : (name) => /^rolldown-binding\.(?:wasip1[.-]|wasm32-wasip1\.)/.test(name),
+);
 try {
   const { task } = await napiCli.build(napiArgs);
   await task;
@@ -64,7 +82,19 @@ try {
   }
   process.exitCode = 1;
 } finally {
+  restoreSetAside();
   restoreGeneratedSources();
+}
+
+function setAside(match: (name: string) => boolean): () => void {
+  const names = readdirSync(SOURCE_DIR).filter(match);
+  if (names.length === 0) return () => {};
+  const dir = mkdtempSync(join(__dirname, '.src.napi-stage-set-aside-'));
+  for (const name of names) renameSync(join(SOURCE_DIR, name), join(dir, name));
+  return () => {
+    for (const name of names) renameSync(join(dir, name), join(SOURCE_DIR, name));
+    rmSync(dir, { recursive: true, force: true });
+  };
 }
 
 function isGeneratedSource(name: string): boolean {

@@ -230,7 +230,7 @@ impl<'a> GenerateStage<'a> {
         FinalEsmInitMetadataAvailability::Sealed(&final_esm_init_metadata),
       );
     }
-    self.commit_cross_chunk_links(&mut chunk_graph, link_state, &used_symbol_refs);
+    self.commit_cross_chunk_links(&mut chunk_graph, link_state, &used_symbol_refs, &order_state);
     self.apply_inline_common_chunks_links(&mut chunk_graph);
 
     self.ensure_lazy_module_initialization_order(&mut chunk_graph);

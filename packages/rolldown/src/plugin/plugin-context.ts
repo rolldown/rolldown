@@ -187,7 +187,9 @@ export interface PluginContextResolveOptions {
    * The value for {@linkcode ResolveIdExtraOptions.isEntry | isEntry} passed to
    * {@linkcode Plugin.resolveId | resolveId} hooks.
    *
-   * @default `false` if there's an importer, `true` otherwise.
+   * Unlike Rollup, it defaults to `false` even when no importer is passed.
+   *
+   * @default false
    */
   isEntry?: boolean;
   /**

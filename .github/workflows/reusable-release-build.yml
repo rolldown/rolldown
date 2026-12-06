@@ -81,11 +81,6 @@ jobs:
             build: |
               vp run --filter rolldown build-binding:wasi:release
 
-          - os: ubuntu-latest
-            target: wasm32-wasip1
-            build: |
-              vp run --filter rolldown build-binding:wasi-single:release
-
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -322,7 +317,7 @@ jobs:
           save-cache: false
 
       - name: Add WASI target
-        run: rustup target add wasm32-wasip1-threads wasm32-wasip1
+        run: rustup target add wasm32-wasip1-threads
 
       - wait: vp-setup
 
@@ -342,16 +337,6 @@ jobs:
         # Binaries are built in the previous steps. Unlike in local development, we only need to build the node package itself.
         run: vp run --filter "@rolldown/browser" build:release
 
-      - name: Assert browser CurrentThread timer registration
-        run: node packages/browser-tests/runtime-contract.mjs packages/browser/dist
-
-      - name: Exercise published workerd entry lifecycle
-        run: node --expose-gc packages/workerd-tests/memory.mjs --loader=packages/browser/dist/workerd.mjs --wasm=packages/browser/dist/rolldown-binding.wasm32-wasip1.wasm
-
-      # Builds with the release threadless wasm inside real workerd (Miniflare).
-      - name: Build inside workerd with the release wasm
-        run: node packages/workerd-tests/suite.mjs --dist=packages/browser/dist
-
       - name: Upload `@rolldown/browser` Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -367,6 +352,61 @@ jobs:
           name: threaded-wasi-loader-artifact
           path: |
             packages/rolldown/artifacts/threaded-wasi-loaders/**
+
+  build-rolldown-workerd:
+    strategy:
+      fail-fast: false
+    name: Build `@rolldown/workerd` Package
+    runs-on: namespace-profile-linux-x64-default
+    steps:
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        id: vp-setup
+        background: true
+        with:
+          version: '1.9.0'
+          cache: true
+
+      - name: Setup Rust
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          # No caching to avoid cache poisoning in release artifacts
+          restore-cache: false
+          save-cache: false
+
+      - name: Add WASI target
+        run: rustup target add wasm32-wasip1
+
+      - wait: vp-setup
+
+      # The native binding runs build.ts, which bundles the package.
+      - name: Build Node binding
+        run: vp run --filter rolldown build-binding
+
+      - name: Determine Version
+        if: ${{ inputs.version != 'noop' }}
+        run: node --import @oxc-node/core/register ./scripts/misc/bump-version.js ${ROLLDOWN_VERSION}
+        env:
+          ROLLDOWN_VERSION: ${{ inputs.version }}
+
+      - name: Build `@rolldown/workerd`
+        run: vp run --filter "@rolldown/workerd" build:release
+
+      - name: Exercise published workerd entry lifecycle
+        run: node --expose-gc packages/workerd-tests/memory.mjs --loader=packages/workerd/dist/workerd.mjs --wasm=packages/workerd/dist/rolldown-binding.wasm32-wasip1.wasm
+
+      # Builds with the release threadless wasm inside real workerd (Miniflare).
+      - name: Build inside workerd with the release wasm
+        run: node packages/workerd-tests/suite.mjs --dist=packages/workerd/dist
+
+      - name: Upload `@rolldown/workerd` Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: workerd-artifact
+          path: |
+            packages/workerd/dist/**
 
   build-rolldown-debug:
     strategy:

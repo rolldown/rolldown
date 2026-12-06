@@ -142,19 +142,30 @@ jobs:
       - name: Threaded WASI pool worker preload
         run: timeout 300 vp run --filter rolldown-tests test:wasi-pool-preload
 
-      - name: Build Rolldown with non-threaded WASI binding
-        run: just build-rolldown-wasi-single
-
-      # The same suite on the threadless loader runs only its in-flight dispose case.
-      - name: Threadless WASI dispose over in-flight work
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-pool-preload
-
-      # Glue only — reuses the single-thread binding built above instead of recompiling WASI.
+      # Glue only: reuses the threaded binding built above instead of recompiling WASI.
       - name: Build `@rolldown/browser` artifacts
         run: vp run --filter '@rolldown/browser' build-node
 
       - name: Stage self-contained WASI packages
         run: node scripts/wasi/stage-wasi-packages.mjs
+
+      - name: Build Rolldown with non-threaded WASI binding
+        run: just build-rolldown-wasi-single
+
+      # The threadless build rewrites only its own committed loaders, byte-identically.
+      - name: Check no diff
+        run: git diff --exit-code -- packages/rolldown/src
+
+      # The same suite on the threadless loader runs only its in-flight dispose case.
+      - name: Threadless WASI dispose over in-flight work
+        run: timeout 300 vp run --filter rolldown-tests test:wasi-pool-preload
+
+      # Glue only: reuses the single-thread binding built above instead of recompiling WASI.
+      - name: Build `@rolldown/workerd`
+        run: vp run --filter '@rolldown/workerd' build-node
+
+      - name: Test `@rolldown/workerd` end-to-end in real workerd
+        run: node packages/workerd-tests/suite.mjs
 
       - name: Exercise concurrent workerd instance lifecycle
         run: node --expose-gc packages/workerd-tests/memory.mjs

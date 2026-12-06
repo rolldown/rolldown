@@ -547,7 +547,7 @@ In the default mode, imported chunks and external modules evaluate before the ch
 
 ### The Problem
 
-When `strict_execution_order` is **not** enabled, CJS modules are wrapped in `__commonJSMin()` and their body doesn't execute until the wrapper's init function (`require_xxx()`) is explicitly called. Some ESM modules may also be wrapped in `__esm()` (e.g., those with circular dependencies or TLA), but most ESM modules remain unwrapped — their top-level code executes eagerly in the order it appears in the bundle.
+With `strict_execution_order` disabled, CJS modules wrapped in `__commonJSMin()` run on the first call to `require_xxx()`. Wrapped ESM modules initialize through an `init_*()` call. Unwrapped ESM modules execute at their position in the bundle.
 
 During scope hoisting, each `require_xxx()` init call is placed at the point where the CJS module is first referenced. This default placement can produce incorrect initialization order when unwrapped ESM modules reference different wrapped CJS modules that have a dependency between them.
 

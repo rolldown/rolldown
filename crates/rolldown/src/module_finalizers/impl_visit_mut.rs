@@ -319,6 +319,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           body_kind: EsmWrapperBodyKind::Sync,
           decl_kind: EsmWrapperDeclKind::HoistedFunction,
           state: None,
+          async_deps: allocator::Vec::new_in(&ast_builder),
         },
         &ast_builder,
       ));
@@ -1045,15 +1046,26 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `function init_foo() { return (init_foo = __esmMin(() => { <statements> }))(); }` or the
   /// `var` form, at the end of `program`.
   fn push_esm_wrapper_stmt(
-    &self,
+    &mut self,
     program: &mut ast::Program<'ast>,
     wrapper_ref: SymbolRef,
     statements: allocator::Vec<'ast, Statement<'ast>>,
     dependency_count: usize,
     wrapper_mode: ModuleWrapperMode,
   ) {
-    let (esm_ref_expr, _) =
-      self.finalized_expr_for_symbol_ref(self.esm_wrapper_runtime_ref(), false, false);
+    let async_deps = self.async_dep_inits.take();
+    let use_esm_async = async_deps.is_some();
+    let esm_ref = if use_esm_async {
+      self.canonical_ref_for_runtime("__esmAsync")
+    } else {
+      self.esm_wrapper_runtime_ref()
+    };
+    let async_body = if use_esm_async {
+      self.ctx.linking_info.has_own_tla
+    } else {
+      self.ctx.linking_info.is_tla_or_contains_tla_dependency
+    };
+    let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
     let wrap_ref_name = self.canonical_name_for(wrapper_ref);
     program.body.push(Statement::new_esm_wrapper_stmt(
       EsmWrapperStmtOptions {
@@ -1073,13 +1085,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         } else {
           EsmWrapperCallKind::Plain
         },
-        body_kind: if self.ctx.linking_info.is_tla_or_contains_tla_dependency {
-          EsmWrapperBodyKind::Async
-        } else {
-          EsmWrapperBodyKind::Sync
-        },
+        body_kind: if async_body { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
         decl_kind: self.esm_wrapper_decl_kind(wrapper_mode),
         state: self.esm_wrapper_state(dependency_count),
+        async_deps: async_deps.unwrap_or_else(|| allocator::Vec::new_in(self)),
       },
       self,
     ));
@@ -1090,7 +1099,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// printed with an empty closure, so the text has no code of the module, and its only `{}` is
   /// the closure body.
   fn group_root_wrapper_text(
-    &self,
+    &mut self,
     program: &mut ast::Program<'ast>,
     wrapper_ref: SymbolRef,
     wrapper_mode: ModuleWrapperMode,

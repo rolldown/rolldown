@@ -10,10 +10,11 @@ use rolldown_utils::{concat_string, dashmap::FxDashMap, make_unique_name::make_u
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  chunk_graph::{ChunkGraph, LazyHostInit, LazyHostInits},
+  chunk_graph::{ChunkGraph, LazyHostInit, LazyHostInitChunk, LazyHostInits},
   esm_init_obligations::{
     ObligationPurpose, WrappedEsmInitTarget, WrappedEsmInitTargetContext,
-    collect_wrapped_esm_init_targets_for_import_record, record_is_init_obligation,
+    collect_entry_reexported_wrapper_inits, collect_wrapped_esm_init_targets_for_import_record,
+    record_is_init_obligation,
   },
   stages::link_stage::LinkStageOutput,
 };
@@ -76,9 +77,9 @@ impl GenerateStage<'_> {
   /// initializes the module right after its import of the host. In `esm` output, an init chunk
   /// with no modules imports `init_x` from the host and calls it, and the chunk imports the init
   /// chunk right after the host. In `cjs` output, the chunk calls `require_x.init_x()` after the
-  /// `require()` of the host. The importer then does not call `init_x()` in its body. A common
-  /// chunk can hold more than one deferred module, so each init chunk calls the init function of
-  /// one module.
+  /// `require()` of the host. The importer then does not call `init_x()` in its body. Adjacent
+  /// synchronous init calls in `esm` output that share the same host, consumer chunks, and
+  /// contiguous order coalesce into a single init chunk (`coalesce_adjacent_lazy_host_inits`).
   ///
   /// The init then runs before the body of the chunk, so each step that runs before the module in
   /// native ESM must also run before the init:
@@ -92,9 +93,10 @@ impl GenerateStage<'_> {
   ///   importer: a module of the same chunk, a CommonJS module that a getter runs, an init function
   ///   that the importer calls for a module behind an unwrapped re-export, and the preparation of a
   ///   deferred import with top-level await (`__esmGather`).
-  /// - A chunk initializes a module only when a static import of the chunk after the init can run
-  ///   code at load (`chunk_runs_code_at_load`). Otherwise the call in the body runs in the same
-  ///   order.
+  /// - A chunk initializes a module only when its wrapper is not a no-op (`init_is_noop`) and
+  ///   either a static import of the chunk after the init can run new code at load or an earlier
+  ///   static import loads a split async group chunk (`summarize_chunk_load`). Otherwise the call
+  ///   in the body runs in the same order.
   /// - The host must not import the chunk, directly or through other chunks. In such a cycle, the
   ///   module can read bindings of the chunk before its body runs.
   /// - With `strictExecutionOrder`, only with `preserveModules`. Without it, a module of a common
@@ -131,19 +133,22 @@ impl GenerateStage<'_> {
     {
       return;
     }
-    let mut planner = LazyHostInitPlanner {
+    let planner = LazyHostInitPlanner {
       link_output: self.link_output,
       options: self.options,
       chunk_graph,
       order_state,
       used_symbol_refs,
       final_esm_init_metadata,
-      loads_split_async_group: chunks_loading_split_async_groups(chunk_graph),
-      runs_code_at_load: FxHashMap::default(),
+      reverse_static_imports: IndexVec::new(),
+      runs_only_declarations: IndexVec::new(),
+      runs_code_at_load: FxHashSet::default(),
+      can_suspend_at_load: FxHashSet::default(),
+      loads_split_async_group: FxHashSet::default(),
     };
     chunk_graph.lazy_host_inits = planner.plan();
     if matches!(self.options.format, OutputFormat::Esm) {
-      self.add_lazy_host_init_chunks(chunk_graph);
+      self.add_lazy_host_init_chunks(chunk_graph, order_state);
     }
   }
 
@@ -849,13 +854,17 @@ impl GenerateStage<'_> {
     reached.len() == moved.len()
   }
 
-  /// `esm` output: adds the init chunk of each module of `inits_by_chunk`. Each chunk that
-  /// initializes the module imports the init chunk right after the import of
-  /// `LazyHostInit::after`, and after the init chunks of the earlier modules there. An init chunk
-  /// is a common chunk with no modules, so the naming, the plugin hooks, the hashes and the
-  /// minifier handle it as any other chunk. It is last in `sorted_chunk_idx_vec`, so the other
-  /// chunks keep their names.
-  fn add_lazy_host_init_chunks(&self, chunk_graph: &mut ChunkGraph) {
+  /// `esm` output: adds the init chunks for `inits_by_chunk`. Adjacent synchronous init calls that
+  /// share the same host, the exact same set of consumer chunks, and the same contiguous order in
+  /// every consumer (within the same `LazyHostInit::after` slot) coalesce into a single init chunk.
+  /// Asynchronous (`tla_tainted`) init calls stay in their own init chunks so sibling top-level
+  /// awaits remain concurrent and synchronous errors before an `await` do not turn asynchronous.
+  ///
+  /// Each consumer chunk imports the init chunk right after `LazyHostInit::after`, and after any
+  /// earlier init chunks there. An init chunk is a common chunk with no modules, so the naming,
+  /// the plugin hooks, the hashes and the minifier handle it as any other chunk. It is last in
+  /// `sorted_chunk_idx_vec`, so the other chunks keep their names.
+  fn add_lazy_host_init_chunks(&self, chunk_graph: &mut ChunkGraph, order_state: &OrderWrapState) {
     let symbol_db = &self.link_output.symbol_db;
     let mut importers = chunk_graph
       .lazy_host_inits
@@ -864,30 +873,60 @@ impl GenerateStage<'_> {
       .map(|(chunk_idx, inits)| (*chunk_idx, inits.clone()))
       .collect::<Vec<_>>();
     importers.sort_unstable_by_key(|(chunk_idx, _)| *chunk_idx);
-    let mut init_chunk_by_module: FxHashMap<(ChunkIdx, ModuleIdx), ChunkIdx> = FxHashMap::default();
+
+    let next_in_run = self.coalesce_adjacent_lazy_host_inits(&importers, order_state);
+
+    let mut init_chunk_by_head: FxHashMap<ModuleIdx, ChunkIdx> = FxHashMap::default();
+    let mut host_by_init_chunk: FxHashMap<ChunkIdx, LazyHostInitChunk> = FxHashMap::default();
     for (chunk_idx, inits) in importers {
-      // The import before the previous init, and the number of init chunks after that import so
-      // far. The inits after one import are next to each other in `inits`.
+      // The import before the previous init chunk, and the number of init chunks after that import
+      // so far. The inits after one import are next to each other in `inits`.
       let mut previous: Option<(ChunkIdx, usize)> = None;
-      for LazyHostInit { after, host: host_idx, module } in inits {
+      let mut index = 0;
+      while index < inits.len() {
+        let LazyHostInit { after, host: host_idx, module: head } = inits[index];
+        let mut run_len = 1;
+        let mut tail = head;
+        while let Some(&next) = next_in_run.get(&tail) {
+          debug_assert!(
+            index + run_len < inits.len()
+              && inits[index + run_len].module == next
+              && inits[index + run_len].after == after
+              && inits[index + run_len].host == host_idx,
+            "coalesced init run must appear contiguously with matching host and after in every consumer"
+          );
+          tail = next;
+          run_len += 1;
+        }
+        let run = &inits[index..index + run_len];
+        index += run_len;
+
         let offset = match previous {
           Some((previous_after, count)) if previous_after == after => count,
           _ => 0,
         };
         previous = Some((after, offset + 1));
-        let init_idx = if let Some(&init_idx) = init_chunk_by_module.get(&(host_idx, module)) {
+        let init_idx = if let Some(&init_idx) = init_chunk_by_head.get(&head) {
           init_idx
         } else {
-          let host = &chunk_graph.chunk_table[host_idx];
-          let wrapper_ref = self.link_output.metas[module]
-            .wrapper_ref
-            .map(|wrapper_ref| symbol_db.canonical_ref_for(wrapper_ref));
-          // The import of `init_x` by the chunk, which the host exports under this reference.
-          let import_ref = chunk_graph.chunk_table[chunk_idx].imports_from_other_chunks[&host_idx]
+          let modules: Vec<ModuleIdx> = run.iter().map(|init| init.module).collect();
+          let import_items: Vec<CrossChunkImportItem> = modules
             .iter()
-            .find(|item| Some(symbol_db.canonical_ref_for(item.import_ref)) == wrapper_ref)
-            .expect("the plan checks that the chunk imports `init_x`")
-            .import_ref;
+            .map(|&module| {
+              let wrapper_ref = self.link_output.metas[module]
+                .wrapper_ref
+                .map(|wrapper_ref| symbol_db.canonical_ref_for(wrapper_ref));
+              // The import of `init_x` by the chunk, which the host exports under this reference.
+              let import_ref = chunk_graph.chunk_table[chunk_idx].imports_from_other_chunks
+                [&host_idx]
+                .iter()
+                .find(|item| Some(symbol_db.canonical_ref_for(item.import_ref)) == wrapper_ref)
+                .expect("the plan checks that the chunk imports `init_x`")
+                .import_ref;
+              CrossChunkImportItem { import_ref, import_chunk_namespace: false }
+            })
+            .collect();
+          let host = &chunk_graph.chunk_table[host_idx];
           let mut init = Chunk::new(
             None,
             None,
@@ -901,13 +940,11 @@ impl GenerateStage<'_> {
           init.output_exports = OutputExports::Named;
           init.static_imports.push(StaticImport::Chunk(host_idx));
           init.cross_chunk_imports.push(host_idx);
-          init.imports_from_other_chunks.insert(
-            host_idx,
-            vec![CrossChunkImportItem { import_ref, import_chunk_namespace: false }],
-          );
+          init.imports_from_other_chunks.insert(host_idx, import_items);
           let init_idx = chunk_graph.add_chunk(init);
           chunk_graph.sorted_chunk_idx_vec.push(init_idx);
-          init_chunk_by_module.insert((host_idx, module), init_idx);
+          init_chunk_by_head.insert(head, init_idx);
+          host_by_init_chunk.insert(init_idx, LazyHostInitChunk { host: host_idx, modules });
           init_idx
         };
         let chunk = &mut chunk_graph.chunk_table[chunk_idx];
@@ -930,8 +967,57 @@ impl GenerateStage<'_> {
         chunk.imports_from_other_chunks.shift_insert(index + 1 + offset, init_idx, vec![]);
       }
     }
-    chunk_graph.lazy_host_inits.host_by_init_chunk =
-      init_chunk_by_module.into_iter().map(|(target, init_idx)| (init_idx, target)).collect();
+    chunk_graph.lazy_host_inits.host_by_init_chunk = host_by_init_chunk;
+  }
+
+  /// Finds adjacent synchronous init pairs `(prev -> curr)` that share the same host, the exact
+  /// same consumer chunks, and appear immediately adjacent within the same `after` slot in every
+  /// consumer. Because each consumer initializes a module at most once, these edges partition the
+  /// modules into unique maximal runs without cycles.
+  fn coalesce_adjacent_lazy_host_inits(
+    &self,
+    importers: &[(ChunkIdx, Vec<LazyHostInit>)],
+    order_state: &OrderWrapState,
+  ) -> FxHashMap<ModuleIdx, ModuleIdx> {
+    let mut consumers_by_module: FxHashMap<ModuleIdx, Vec<ChunkIdx>> = FxHashMap::default();
+    for (chunk_idx, inits) in importers {
+      for init in inits {
+        let consumers = consumers_by_module.entry(init.module).or_default();
+        debug_assert_ne!(
+          consumers.last().copied(),
+          Some(*chunk_idx),
+          "each consumer initializes a deferred module at most once"
+        );
+        consumers.push(*chunk_idx);
+      }
+    }
+    let is_sync_init = |module: ModuleIdx| {
+      order_state
+        .esm_init_target(module, &self.link_output.metas[module])
+        .is_some_and(|target| !target.tla_tainted)
+    };
+    let mut adjacent_counts: FxHashMap<(ModuleIdx, ModuleIdx), usize> = FxHashMap::default();
+    for (_, inits) in importers {
+      for pair in inits.windows(2) {
+        let [prev, curr] = pair else { continue };
+        if prev.after == curr.after
+          && prev.host == curr.host
+          && is_sync_init(prev.module)
+          && is_sync_init(curr.module)
+          && consumers_by_module[&prev.module] == consumers_by_module[&curr.module]
+        {
+          *adjacent_counts.entry((prev.module, curr.module)).or_default() += 1;
+        }
+      }
+    }
+    let mut next_in_run: FxHashMap<ModuleIdx, ModuleIdx> = FxHashMap::default();
+    for ((prev, curr), count) in adjacent_counts {
+      if count == consumers_by_module[&prev].len() {
+        let previous = next_in_run.insert(prev, curr);
+        debug_assert!(previous.is_none(), "a coalesced init module has at most one successor");
+      }
+    }
+    next_in_run
   }
 
   /// The init chunk of a lazy host gets the name of the host with `.init`: `x.init`, or
@@ -945,7 +1031,8 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     names: &mut IndexVec<ChunkIdx, PreGeneratedChunkName>,
   ) {
-    for (&init_idx, &(host_idx, _)) in &chunk_graph.lazy_host_inits.host_by_init_chunk {
+    for (&init_idx, init_chunk) in &chunk_graph.lazy_host_inits.host_by_init_chunk {
+      let host_idx = init_chunk.host;
       let base_idx = if matches!(chunk_graph.chunk_table[host_idx].kind, ChunkKind::Common) {
         init_idx
       } else {
@@ -1001,34 +1088,40 @@ pub(super) fn avoid_reserved_names(
   if name == original { filename } else { PreliminaryFilename::new(name, None) }
 }
 
-/// A static import waits for a split async group member even through intermediate chunks.
-fn chunks_loading_split_async_groups(graph: &ChunkGraph) -> FxHashSet<ChunkIdx> {
-  let mut loads_async = graph.split_async_group_chunks.clone();
-  if loads_async.is_empty() {
-    return loads_async;
-  }
-  let mut importers = IndexVec::from_vec(vec![Vec::new(); graph.chunk_table.len()]);
-  for (idx, chunk) in graph.chunk_table.iter_enumerated() {
-    if graph.chunk_is_live(idx) {
-      for import in &chunk.static_imports {
-        if let StaticImport::Chunk(dep) = *import {
-          importers[dep].push(idx);
-        }
-      }
-    }
-  }
-  let mut stack: Vec<_> = loads_async.iter().copied().collect();
+/// Propagates a chunk property backwards over `reverse_static_imports`, returning every live chunk
+/// in `seeds` and every live chunk that transitively statically imports one.
+fn propagate_reverse_static_imports(
+  reverse_static_imports: &IndexVec<ChunkIdx, Vec<ChunkIdx>>,
+  seeds: FxHashSet<ChunkIdx>,
+) -> FxHashSet<ChunkIdx> {
+  let mut result = seeds;
+  let mut stack: Vec<_> = result.iter().copied().collect();
   while let Some(idx) = stack.pop() {
-    for &importer in &importers[idx] {
-      if loads_async.insert(importer) {
+    for &importer in &reverse_static_imports[idx] {
+      if result.insert(importer) {
         stack.push(importer);
       }
     }
   }
-  loads_async
+  result
 }
 
-/// The read-only inputs of `plan_lazy_host_inits`.
+/// Per-importing-chunk static-import reachability facts, computed once per chunk in `plan()` so
+/// every `lazy_host_to_init` lookup is O(1).
+struct ChunkLoadSummary {
+  /// First index in `chunk.static_imports` for each statically imported chunk.
+  chunk_positions: FxHashMap<ChunkIdx, usize>,
+  /// Chunks that can transitively reach this chunk via static imports (empty when this chunk has
+  /// no incoming static imports).
+  reaches_self: FxHashSet<ChunkIdx>,
+  /// Smallest `static_imports` index whose chunk loads a split async group chunk.
+  first_split_async_pos: Option<usize>,
+  /// Largest `static_imports` index that can execute code at load not already synchronously
+  /// completed by earlier static imports (`0..index`).
+  last_new_code_pos: Option<usize>,
+}
+
+/// The read-only inputs and precomputed chunk-graph reachability tables of `plan_lazy_host_inits`.
 struct LazyHostInitPlanner<'a> {
   link_output: &'a LinkStageOutput,
   options: &'a NormalizedBundlerOptions,
@@ -1036,16 +1129,23 @@ struct LazyHostInitPlanner<'a> {
   order_state: &'a OrderWrapState,
   used_symbol_refs: &'a UsedSymbolRefs,
   final_esm_init_metadata: &'a FinalEsmInitMetadata,
+  /// Reverse static chunk import edges (`importee -> importers`) across live chunks.
+  reverse_static_imports: IndexVec<ChunkIdx, Vec<ChunkIdx>>,
+  /// Whether each chunk itself runs only declarations (no module body or tail runs at load).
+  runs_only_declarations: IndexVec<ChunkIdx, bool>,
+  /// Live chunks that can execute code at load, directly or via static imports.
+  runs_code_at_load: FxHashSet<ChunkIdx>,
+  /// Live chunks that can suspend at top-level `await` when loaded, directly or via static imports.
+  can_suspend_at_load: FxHashSet<ChunkIdx>,
+  /// Live chunks that statically reach a chunk in `ChunkGraph::split_async_group_chunks`.
   loads_split_async_group: FxHashSet<ChunkIdx>,
-  /// The memo of `chunk_runs_code_at_load`.
-  runs_code_at_load: FxHashMap<ChunkIdx, bool>,
 }
 
 impl LazyHostInitPlanner<'_> {
   /// For each chunk, the modules that it initializes, the imports that their inits follow, and the
   /// moved calls, in the order of its `static_imports`. The init chunks come later
   /// (`GenerateStage::add_lazy_host_init_chunks`).
-  fn plan(&mut self) -> LazyHostInits {
+  fn plan(mut self) -> LazyHostInits {
     let mut plan = LazyHostInits::default();
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
@@ -1061,6 +1161,7 @@ impl LazyHostInitPlanner<'_> {
     if hosts_of_deferred_modules.is_empty() {
       return plan;
     }
+    self.precompute_chunk_load_facts();
     let runtime_idx = link_output.runtime.id();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
       if !chunk_graph.chunk_is_live(chunk_idx)
@@ -1071,6 +1172,7 @@ impl LazyHostInitPlanner<'_> {
       {
         continue;
       }
+      let summary = self.summarize_chunk_load(chunk_idx);
       // The modules that the chunk initializes, with the positions in `static_imports` of the
       // imports that their inits follow.
       let mut inits: Vec<(usize, LazyHostInit)> = vec![];
@@ -1105,7 +1207,7 @@ impl LazyHostInitPlanner<'_> {
               earlier_imports_at_load = false;
             }
             for &rec_idx in &stmt_info.import_records {
-              match self.unkept_import_load_step(chunk_idx, importer, rec_idx) {
+              match self.unkept_import_load_step(chunk_idx, &summary, importer, rec_idx) {
                 ImportLoadStep::AtLoad(position) => {
                   last_position = Some(last_position.map_or(position, |last| last.max(position)));
                 }
@@ -1129,7 +1231,7 @@ impl LazyHostInitPlanner<'_> {
             }
             // An earlier import at the position of the host runs while the host loads, so before
             // the init. For example, an earlier deferred module of the same common chunk.
-            match self.lazy_host_to_init(chunk_idx, target_idx, last_position) {
+            match self.lazy_host_to_init(chunk_idx, &summary, target_idx, last_position) {
               Some((init, position)) if earlier_imports_at_load => {
                 if !keeps_call {
                   plan.moved_calls.insert((importer_idx, target_idx));
@@ -1142,13 +1244,15 @@ impl LazyHostInitPlanner<'_> {
                 }
                 last_position = Some(position);
               }
-              _ => match self.import_load_step(chunk_idx, importer, rec_idx, target_idx) {
-                ImportLoadStep::AtLoad(position) => {
-                  last_position = Some(last_position.map_or(position, |last| last.max(position)));
+              _ => {
+                match self.import_load_step(chunk_idx, &summary, importer, rec_idx, target_idx) {
+                  ImportLoadStep::AtLoad(position) => {
+                    last_position = Some(last_position.map_or(position, |last| last.max(position)));
+                  }
+                  ImportLoadStep::NoCode => {}
+                  ImportLoadStep::InBody => earlier_imports_at_load = false,
                 }
-                ImportLoadStep::NoCode => {}
-                ImportLoadStep::InBody => earlier_imports_at_load = false,
-              },
+              }
             }
           }
         }
@@ -1158,7 +1262,7 @@ impl LazyHostInitPlanner<'_> {
           break;
         }
       }
-      self.add_declined_inits(chunk_idx, &mut inits, &mut plan.moved_calls);
+      self.add_declined_inits(chunk_idx, &summary, &mut inits, &mut plan.moved_calls);
       if !inits.is_empty() {
         // A stable sort: the inits after one import keep the order of the imports.
         inits.sort_by_key(|(position, _)| *position);
@@ -1166,6 +1270,137 @@ impl LazyHostInitPlanner<'_> {
       }
     }
     plan
+  }
+
+  /// Precomputes reverse static imports, `runs_only_declarations`, `runs_code_at_load`, and
+  /// `can_suspend_at_load` once for all live chunks in O(V + E).
+  fn precompute_chunk_load_facts(&mut self) {
+    let chunk_graph = self.chunk_graph;
+    let chunk_count = chunk_graph.chunk_table.len();
+    let mut reverse_static_imports = IndexVec::from_vec(vec![Vec::new(); chunk_count]);
+    let mut runs_only_declarations = IndexVec::from_vec(vec![true; chunk_count]);
+    let mut runs_code_seeds = FxHashSet::default();
+    let mut suspend_seeds = FxHashSet::default();
+
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if !chunk_graph.chunk_is_live(chunk_idx) {
+        continue;
+      }
+      let only_decls = self.compute_chunk_runs_only_declarations(chunk_idx);
+      runs_only_declarations[chunk_idx] = only_decls;
+      if !only_decls {
+        runs_code_seeds.insert(chunk_idx);
+      }
+      if self.chunk_suspends_at_load_directly(chunk_idx) {
+        suspend_seeds.insert(chunk_idx);
+      }
+      for &import in &chunk.static_imports {
+        match import {
+          StaticImport::External(_) => {
+            runs_code_seeds.insert(chunk_idx);
+          }
+          StaticImport::Chunk(dep) => {
+            reverse_static_imports[dep].push(chunk_idx);
+          }
+        }
+      }
+    }
+
+    self.runs_code_at_load =
+      propagate_reverse_static_imports(&reverse_static_imports, runs_code_seeds);
+    self.can_suspend_at_load =
+      propagate_reverse_static_imports(&reverse_static_imports, suspend_seeds);
+    self.loads_split_async_group = if chunk_graph.split_async_group_chunks.is_empty() {
+      FxHashSet::default()
+    } else {
+      propagate_reverse_static_imports(
+        &reverse_static_imports,
+        chunk_graph.split_async_group_chunks.iter().copied().collect(),
+      )
+    };
+    self.reverse_static_imports = reverse_static_imports;
+    self.runs_only_declarations = runs_only_declarations;
+  }
+
+  /// Computes per-importing-chunk static-import reachability once in a single forward pass.
+  ///
+  /// For any candidate `position`, a later static import runs new code at load iff
+  /// `last_new_code_pos > Some(position)`. Any earlier chunk that cannot reach `chunk_idx` and
+  /// cannot suspend at top-level `await` finishes synchronously before later imports run, so its
+  /// entire transitive subgraph enters `sync_loaded` once (O(V_reachable + E_reachable) total).
+  /// Chunks that can suspend at top-level `await` are never marked synchronously loaded, so a later
+  /// static import reaching one still counts as new load-time work. `first_split_async_pos`
+  /// records the earliest import reaching `ChunkGraph::split_async_group_chunks`.
+  fn summarize_chunk_load(&self, chunk_idx: ChunkIdx) -> ChunkLoadSummary {
+    let mut reaches_self = FxHashSet::default();
+    if !self.reverse_static_imports[chunk_idx].is_empty() {
+      reaches_self.insert(chunk_idx);
+      let mut stack = vec![chunk_idx];
+      while let Some(cur) = stack.pop() {
+        for &importer in &self.reverse_static_imports[cur] {
+          if reaches_self.insert(importer) {
+            stack.push(importer);
+          }
+        }
+      }
+    }
+
+    let static_imports = &self.chunk_graph.chunk_table[chunk_idx].static_imports;
+    let mut chunk_positions = FxHashMap::default();
+    let mut first_split_async_pos = None;
+    let mut last_new_code_pos = None;
+    let mut sync_loaded = FxHashSet::from_iter([chunk_idx]);
+    let mut stack = vec![];
+
+    for (index, &import) in static_imports.iter().enumerate() {
+      match import {
+        StaticImport::External(_) => {
+          // Externals are never marked as already evaluated because an earlier chunk may import
+          // an external only in the defer phase.
+          last_new_code_pos = Some(index);
+        }
+        StaticImport::Chunk(dep) => {
+          chunk_positions.entry(dep).or_insert(index);
+          if self.can_suspend_at_load.contains(&dep) {
+            if self.loads_split_async_group.contains(&dep) {
+              first_split_async_pos.get_or_insert(index);
+            }
+            last_new_code_pos = Some(index);
+            continue;
+          }
+          if reaches_self.contains(&dep) {
+            if self.runs_code_at_load.contains(&dep) {
+              last_new_code_pos = Some(index);
+            }
+            continue;
+          }
+          if sync_loaded.insert(dep) {
+            let mut runs_new_code = false;
+            stack.push(dep);
+            while let Some(node) = stack.pop() {
+              if !self.runs_only_declarations[node] {
+                runs_new_code = true;
+              }
+              for &next_import in &self.chunk_graph.chunk_table[node].static_imports {
+                match next_import {
+                  StaticImport::External(_) => runs_new_code = true,
+                  StaticImport::Chunk(next) => {
+                    if sync_loaded.insert(next) {
+                      stack.push(next);
+                    }
+                  }
+                }
+              }
+            }
+            if runs_new_code {
+              last_new_code_pos = Some(index);
+            }
+          }
+        }
+      }
+    }
+
+    ChunkLoadSummary { chunk_positions, reaches_self, first_split_async_pos, last_new_code_pos }
   }
 
   /// The inits that the plan declines, when the call in the body runs the module too late. The
@@ -1189,29 +1424,32 @@ impl LazyHostInitPlanner<'_> {
   /// order, and the chunk does not add it: the call stays in the body.
   /// See internal-docs/import-defer/implementation.md ("Declined inits").
   fn add_declined_inits(
-    &mut self,
+    &self,
     chunk_idx: ChunkIdx,
+    summary: &ChunkLoadSummary,
     inits: &mut Vec<(usize, LazyHostInit)>,
     moved_calls: &mut FxHashSet<(ModuleIdx, ModuleIdx)>,
   ) {
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
     let runtime_idx = link_output.runtime.id();
-    let static_imports = &chunk_graph.chunk_table[chunk_idx].static_imports;
     let mut declined: Vec<DeclinedInit> = vec![];
     // The first import of the chunk whose module stays in the body only because of `import defer`.
     let mut limit = usize::MAX;
-    let stays_in_body = |module_idx: ModuleIdx, limit: &mut usize| {
-      let Some(module_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else { return };
-      if module_chunk_idx != chunk_idx {
-        // A chunk that the chunk does not import runs nothing at load before the body.
-        let position = static_imports
-          .iter()
-          .position(|import| *import == StaticImport::Chunk(module_chunk_idx))
-          .unwrap_or(0);
-        *limit = (*limit).min(position);
-      }
-    };
+    let stays_in_body =
+      |module_idx: ModuleIdx, last_position: &mut Option<usize>, limit: &mut usize| {
+        let Some(module_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else { return };
+        if module_chunk_idx != chunk_idx {
+          // A chunk that the chunk does not import runs nothing at load before the body.
+          let position = summary
+            .chunk_positions
+            .get(&module_chunk_idx)
+            .copied()
+            .map_or(0, |position| last_position.map_or(position, |last| last.max(position)));
+          *limit = (*limit).min(position);
+          *last_position = Some(last_position.map_or(position, |last| last.max(position)));
+        }
+      };
     for &importer_idx in &chunk_graph.chunk_table[chunk_idx].modules {
       let Some(importer) = link_output.module_table[importer_idx].as_normal() else {
         continue;
@@ -1229,7 +1467,7 @@ impl LazyHostInitPlanner<'_> {
         if !importer_meta.stmt_info_included.has_bit(stmt_idx) {
           for &rec_idx in &stmt_info.import_records {
             if let ImportLoadStep::AtLoad(position) =
-              self.unkept_import_load_step(chunk_idx, importer, rec_idx)
+              self.unkept_import_load_step(chunk_idx, summary, importer, rec_idx)
             {
               last_position = Some(last_position.map_or(position, |last| last.max(position)));
             }
@@ -1244,7 +1482,7 @@ impl LazyHostInitPlanner<'_> {
           }
           if rec.is_defer_phase() {
             if self.deferred_import_has_preparation(target_idx) {
-              stays_in_body(target_idx, &mut limit);
+              stays_in_body(target_idx, &mut last_position, &mut limit);
             }
             continue;
           }
@@ -1268,7 +1506,7 @@ impl LazyHostInitPlanner<'_> {
             let has_other_init = inits.iter().any(|(_, other)| other.module == module_idx)
               || declined.iter().any(|other| other.init.module == module_idx);
             if let Some((init, position)) =
-              self.lazy_host_to_init(chunk_idx, module_idx, last_position)
+              self.lazy_host_to_init(chunk_idx, summary, module_idx, last_position)
             {
               if !has_other_init {
                 declined.push(DeclinedInit {
@@ -1280,19 +1518,20 @@ impl LazyHostInitPlanner<'_> {
               last_position = Some(position);
               has_init = true;
             } else if !has_other_init
+              && !self.final_esm_init_metadata.init_is_noop(module_idx)
               && self.init_host(module_idx).is_some_and(|host_idx| host_idx != chunk_idx)
             {
-              stays_in_body(module_idx, &mut limit);
+              stays_in_body(module_idx, &mut last_position, &mut limit);
             }
           }
           let step = if is_forwarded {
             // The module with no wrapper loads with its chunk. The importer calls the init
             // functions of the modules behind it.
-            self.chunk_load_step(chunk_idx, target_idx)
+            self.chunk_load_step(chunk_idx, summary, target_idx)
           } else if has_init {
             ImportLoadStep::NoCode
           } else {
-            self.import_load_step(chunk_idx, importer, rec_idx, target_idx)
+            self.import_load_step(chunk_idx, summary, importer, rec_idx, target_idx)
           };
           if let ImportLoadStep::AtLoad(position) = step {
             last_position = Some(last_position.map_or(position, |last| last.max(position)));
@@ -1326,14 +1565,20 @@ impl LazyHostInitPlanner<'_> {
   /// that the init follows, when the chunk can initialize the module there: the chunk imports
   /// `init_x` from the host (`init_host`), and the host does not import the chunk. The init
   /// follows the import of the host, or the last earlier import of the importer (`last_position`)
-  /// when that import is a chunk after the host. A later import must run code at load, or an earlier
-  /// import of a split async group member must be able to suspend.
+  /// when that import is a chunk after the host. A later import must run new code at load, or an
+  /// earlier import must load a split async group chunk.
   fn lazy_host_to_init(
-    &mut self,
+    &self,
     chunk_idx: ChunkIdx,
+    summary: &ChunkLoadSummary,
     target_idx: ModuleIdx,
     last_position: Option<usize>,
   ) -> Option<(LazyHostInit, usize)> {
+    // A no-op wrapper runs no statements and has no dependencies, so initializing it before later
+    // imports has no observable effect.
+    if self.final_esm_init_metadata.init_is_noop(target_idx) {
+      return None;
+    }
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
     let chunk = &chunk_graph.chunk_table[chunk_idx];
@@ -1349,49 +1594,20 @@ impl LazyHostInitPlanner<'_> {
     let imports_wrapper = chunk.imports_from_other_chunks.get(&host_idx).is_some_and(|items| {
       items.iter().any(|item| symbol_db.canonical_ref_for(item.import_ref) == wrapper_ref)
     });
-    let host_position =
-      chunk.static_imports.iter().position(|import| *import == StaticImport::Chunk(host_idx))?;
-    if !imports_wrapper || self.chunk_imports_chunk(host_idx, chunk_idx) {
+    let host_position = *summary.chunk_positions.get(&host_idx)?;
+    if !imports_wrapper || summary.reaches_self.contains(&host_idx) {
       return None;
     }
     let position = last_position.map_or(host_position, |last| last.max(host_position));
     let StaticImport::Chunk(after) = chunk.static_imports[position] else {
       return None;
     };
-    let later_import_runs_code =
-      chunk.static_imports[position + 1..].iter().any(|import| match *import {
-        StaticImport::External(_) => true,
-        StaticImport::Chunk(importee_idx) => self.chunk_runs_code_at_load(importee_idx),
-      });
-    // A body following an async static import would wait for its completion. An init chunk
-    // after that import instead starts the sibling while the earlier module is suspended.
-    let earlier_async = !self.loads_split_async_group.is_empty()
-      && chunk.static_imports[..=position].iter().any(|import| {
-        matches!(import,
-        StaticImport::Chunk(idx) if self.loads_split_async_group.contains(idx))
-      });
+    let later_import_runs_code = summary.last_new_code_pos.is_some_and(|last| last > position);
+    // A body following an async split group chunk would wait for its completion. An init chunk
+    // after that import instead starts the sibling while the split group member is suspended.
+    let earlier_async = summary.first_split_async_pos.is_some_and(|first| first <= position);
     (later_import_runs_code || earlier_async)
       .then_some((LazyHostInit { after, host: host_idx, module: target_idx }, position))
-  }
-
-  /// Whether the load of `from` loads `to`, through the static imports of the chunks.
-  fn chunk_imports_chunk(&self, from: ChunkIdx, to: ChunkIdx) -> bool {
-    let chunk_table = &self.chunk_graph.chunk_table;
-    let mut visited = FxHashSet::from_iter([from]);
-    let mut stack = vec![from];
-    while let Some(chunk_idx) = stack.pop() {
-      for import in &chunk_table[chunk_idx].static_imports {
-        if let StaticImport::Chunk(importee_idx) = *import {
-          if importee_idx == to {
-            return true;
-          }
-          if visited.insert(importee_idx) {
-            stack.push(importee_idx);
-          }
-        }
-      }
-    }
-    false
   }
 
   /// Where the import `rec_idx` of the importer runs when the chunk loads, for an import with no
@@ -1401,6 +1617,7 @@ impl LazyHostInitPlanner<'_> {
   fn unkept_import_load_step(
     &self,
     chunk_idx: ChunkIdx,
+    summary: &ChunkLoadSummary,
     importer: &NormalModule,
     rec_idx: ImportRecordIdx,
   ) -> ImportLoadStep {
@@ -1416,7 +1633,7 @@ impl LazyHostInitPlanner<'_> {
     {
       return ImportLoadStep::NoCode;
     }
-    self.chunk_load_step(chunk_idx, target_idx)
+    self.chunk_load_step(chunk_idx, summary, target_idx)
   }
 
   /// Where the import `rec_idx` of the importer runs, when the chunk loads. An import through
@@ -1425,6 +1642,7 @@ impl LazyHostInitPlanner<'_> {
   fn import_load_step(
     &self,
     chunk_idx: ChunkIdx,
+    summary: &ChunkLoadSummary,
     importer: &NormalModule,
     rec_idx: ImportRecordIdx,
     target_idx: ModuleIdx,
@@ -1434,26 +1652,29 @@ impl LazyHostInitPlanner<'_> {
     {
       return ImportLoadStep::InBody;
     }
-    self.chunk_load_step(chunk_idx, target_idx)
+    self.chunk_load_step(chunk_idx, summary, target_idx)
   }
 
   /// Where the module `target_idx` runs, when the chunk `chunk_idx` loads. An external module and
   /// a module with no wrapper in another chunk run when their chunk loads. A wrapped module runs at
   /// load only through the tail of its own entry chunk (`runs_by_tail`), or when its common chunk
-  /// runs it at load (`ChunkGraph::deferred_modules_run_at_load`). A module of the same chunk runs
-  /// in the body.
-  fn chunk_load_step(&self, chunk_idx: ChunkIdx, target_idx: ModuleIdx) -> ImportLoadStep {
+  /// runs it at load (`ChunkGraph::deferred_modules_run_at_load`). A no-op wrapped module runs no
+  /// body code of its own, only its chunk at load when that chunk runs code. A module of the same
+  /// chunk runs in the body.
+  fn chunk_load_step(
+    &self,
+    chunk_idx: ChunkIdx,
+    summary: &ChunkLoadSummary,
+    target_idx: ModuleIdx,
+  ) -> ImportLoadStep {
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
-    let static_imports = &chunk_graph.chunk_table[chunk_idx].static_imports;
-    let step_of = |import: StaticImport| {
-      static_imports
-        .iter()
-        .position(|item| *item == import)
-        .map_or(ImportLoadStep::NoCode, ImportLoadStep::AtLoad)
-    };
     if link_output.module_table[target_idx].as_normal().is_none() {
-      return step_of(StaticImport::External(target_idx));
+      return chunk_graph.chunk_table[chunk_idx]
+        .static_imports
+        .iter()
+        .position(|item| *item == StaticImport::External(target_idx))
+        .map_or(ImportLoadStep::NoCode, ImportLoadStep::AtLoad);
     }
     let Some(target_chunk_idx) = chunk_graph.module_to_chunk[target_idx] else {
       return ImportLoadStep::NoCode;
@@ -1468,7 +1689,21 @@ impl LazyHostInitPlanner<'_> {
       || chunk_graph.deferred_modules_run_at_load.contains(&target_idx)
       || self.runs_by_tail(target_chunk_idx, target_idx)
     {
-      step_of(StaticImport::Chunk(target_chunk_idx))
+      summary
+        .chunk_positions
+        .get(&target_chunk_idx)
+        .copied()
+        .map_or(ImportLoadStep::NoCode, ImportLoadStep::AtLoad)
+    } else if self.final_esm_init_metadata.init_is_noop(target_idx) {
+      if self.runs_code_at_load.contains(&target_chunk_idx) {
+        summary
+          .chunk_positions
+          .get(&target_chunk_idx)
+          .copied()
+          .map_or(ImportLoadStep::NoCode, ImportLoadStep::AtLoad)
+      } else {
+        ImportLoadStep::NoCode
+      }
     } else {
       ImportLoadStep::InBody
     }
@@ -1568,15 +1803,9 @@ impl LazyHostInitPlanner<'_> {
       && meta.import_defer_tracked_deps.is_some()
   }
 
-  /// A lazy host, a common chunk containing only lazy initializers, and the runtime run code
-  /// at load only through their static imports. An external
-  /// import runs code. Any other chunk counts as one that runs code. A cycle of chunk imports adds
-  /// nothing.
-  fn chunk_runs_code_at_load(&mut self, chunk_idx: ChunkIdx) -> bool {
-    if let Some(&result) = self.runs_code_at_load.get(&chunk_idx) {
-      return result;
-    }
-    self.runs_code_at_load.insert(chunk_idx, false);
+  /// Whether `chunk_idx` itself executes only declarations (no module body or tail runs when it
+  /// loads), ignoring its static imports.
+  fn compute_chunk_runs_only_declarations(&self, chunk_idx: ChunkIdx) -> bool {
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
     let chunk = &chunk_graph.chunk_table[chunk_idx];
@@ -1584,18 +1813,97 @@ impl LazyHostInitPlanner<'_> {
     let is_lazy_host = matches!(chunk.kind, ChunkKind::EntryPoint { module, .. }
       if chunk_graph.lazy_dynamic_defer_host(module, &link_output.metas[module])
         == Some(chunk_idx));
-    let runs_only_declarations = chunk.modules.iter().all(|&module_idx| {
+    if let ChunkKind::EntryPoint { module: entry_id, .. } = chunk.kind
+      && !is_lazy_host
+      && (self.runs_by_tail(chunk_idx, entry_id)
+        || self
+          .order_state
+          .consumer_local_namespace_targets(entry_id)
+          .is_some_and(|targets| !targets.is_empty())
+        || (chunk_graph.module_to_chunk[entry_id] != Some(chunk_idx)
+          && !self.options.is_strict_execution_order_enabled()
+          && !collect_entry_reexported_wrapper_inits(
+            entry_id,
+            &link_output.metas[entry_id],
+            &link_output.metas,
+            &link_output.module_table.modules,
+            &link_output.symbol_db,
+            None,
+          )
+          .is_empty()))
+    {
+      return false;
+    }
+    chunk.modules.iter().all(|&module_idx| {
       module_idx == runtime_idx
         || (is_lazy_host && !matches!(link_output.metas[module_idx].wrap_kind(), WrapKind::None))
         || (matches!(chunk.kind, ChunkKind::Common)
           && self.init_host(module_idx) == Some(chunk_idx))
-    });
-    let result = !runs_only_declarations
-      || chunk.static_imports.iter().any(|import| match *import {
-        StaticImport::External(_) => true,
-        StaticImport::Chunk(importee_idx) => self.chunk_runs_code_at_load(importee_idx),
-      });
-    self.runs_code_at_load.insert(chunk_idx, result);
-    result
+    })
+  }
+
+  /// Whether loading `chunk_idx` itself can suspend at top-level `await` (ignoring its static
+  /// imports, which are propagated by `precompute_chunk_load_facts`).
+  fn chunk_suspends_at_load_directly(&self, chunk_idx: ChunkIdx) -> bool {
+    let chunk_graph = self.chunk_graph;
+    if chunk_graph.split_async_group_chunks.contains(&chunk_idx) {
+      return true;
+    }
+    let chunk = &chunk_graph.chunk_table[chunk_idx];
+    let link_output = self.link_output;
+    if let ChunkKind::EntryPoint { module: entry_id, .. } = chunk.kind {
+      let entry_meta = &link_output.metas[entry_id];
+      if self.runs_by_tail(chunk_idx, entry_id)
+        && self
+          .order_state
+          .esm_init_target(entry_id, entry_meta)
+          .is_some_and(|target| target.tla_tainted)
+      {
+        return true;
+      }
+      if let Some(targets) = self.order_state.consumer_local_namespace_targets(entry_id)
+        && targets.iter().any(|target| match *target {
+          WrappedEsmInitTarget::Module(target) => self
+            .order_state
+            .esm_init_target(target, &link_output.metas[target])
+            .is_some_and(|init| init.tla_tainted),
+          WrappedEsmInitTarget::CjsCarrier(_) => false,
+          WrappedEsmInitTarget::SharedDeferredEagerInit(target) => {
+            link_output.metas[target].is_tla_or_contains_tla_dependency
+          }
+        })
+      {
+        return true;
+      }
+      if chunk_graph.module_to_chunk[entry_id] != Some(chunk_idx)
+        && !self.options.is_strict_execution_order_enabled()
+        && entry_meta.is_tla_or_contains_tla_dependency
+        && collect_entry_reexported_wrapper_inits(
+          entry_id,
+          entry_meta,
+          &link_output.metas,
+          &link_output.module_table.modules,
+          &link_output.symbol_db,
+          None,
+        )
+        .iter()
+        .any(|init| init.tla_tainted)
+      {
+        return true;
+      }
+    }
+    let runtime_idx = link_output.runtime.id();
+    chunk.modules.iter().any(|&module_idx| {
+      if module_idx == runtime_idx {
+        return false;
+      }
+      let meta = &link_output.metas[module_idx];
+      if matches!(meta.wrap_kind(), WrapKind::None)
+        || chunk_graph.deferred_modules_run_at_load.contains(&module_idx)
+      {
+        return meta.is_tla_or_contains_tla_dependency;
+      }
+      false
+    })
   }
 }

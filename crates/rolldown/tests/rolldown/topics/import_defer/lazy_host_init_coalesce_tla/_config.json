@@ -1,0 +1,13 @@
+{
+  "_comment": "Adjacent init calls on the same host with the same consumer must NOT coalesce when one of them has top-level await (`t1`). Keeping `t1.init.js` separate from `t2.init.js` lets the ESM loader start `t2` while `t1` is suspended at `await`.",
+  "config": {
+    "input": [
+      { "name": "entry_defer", "import": "./entry_defer.js" },
+      { "name": "entry_eager", "import": "./entry_eager.js" },
+      { "name": "entry_y", "import": "./entry_y.js" }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

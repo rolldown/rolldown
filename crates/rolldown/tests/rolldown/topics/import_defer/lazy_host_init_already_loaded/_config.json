@@ -1,0 +1,15 @@
+{
+  "_comment": "When `b`'s chunk already transitively imports the only code-running chunk (`shared`), later imports (`c` and `shared`) execute no new code at load. Thus `b`, `a2` (imported after `b` through the barrel even though `a2` lives in earlier `a2.js`), and `c` stay in `entry_1`'s body in exact source order, while `a1` still runs before `shared` via `a1.init.js`.",
+  "config": {
+    "input": [
+      { "name": "entry_defer", "import": "./entry_defer.js" },
+      { "name": "entry_1", "import": "./entry_1.js" },
+      { "name": "entry_2", "import": "./entry_2.js" },
+      { "name": "entry_3", "import": "./entry_3.js" },
+      { "name": "entry_4", "import": "./entry_4.js" }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

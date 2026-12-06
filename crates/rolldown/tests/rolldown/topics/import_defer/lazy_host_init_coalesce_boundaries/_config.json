@@ -1,0 +1,15 @@
+{
+  "_comment": "Adjacent init calls on the same host must NOT coalesce when consumers initialize them in different orders (`r1`/`r2`), or when consumers initialize different subsets (`p1`/`p2`, where `entry_sub_2` defers `p2`). Standalone execution verifies each entry's exact call order and deferral.",
+  "config": {
+    "input": [
+      { "name": "entry_defer", "import": "./entry_defer.js" },
+      { "name": "entry_rev_1", "import": "./entry_rev_1.js" },
+      { "name": "entry_rev_2", "import": "./entry_rev_2.js" },
+      { "name": "entry_sub_1", "import": "./entry_sub_1.js" },
+      { "name": "entry_sub_2", "import": "./entry_sub_2.js" }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

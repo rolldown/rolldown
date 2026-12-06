@@ -30,6 +30,9 @@ impl AssetModulePlugin {
 }
 
 impl Plugin for AssetModulePlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Emits imported assets and exports their URLs.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:asset-module")
   }
@@ -98,6 +101,7 @@ impl AssetModulePlugin {
 
     Ok(Some(HookLoadOutput {
       code: code.into(),
+      description: Some(arcstr::literal!("Exports the URL of the emitted asset.")),
       module_type: Some(ModuleType::Js),
       // Mark as side-effect-free so tree-shaking excludes the module's statements
       // when nothing uses its export.

@@ -1657,6 +1657,7 @@ export declare class BindingBundler {
 }
 
 export declare class BindingCallableBuiltinPlugin {
+  static getMeta(name: BindingBuiltinPluginName): BindingPluginMeta
   constructor(plugin: BindingBuiltinPlugin)
   getOrder(hookName: string): string | null
   resolveId(id: string, importer?: string | undefined | null, options?: BindingHookJsResolveIdOptions | undefined | null): Promise<BindingHookJsResolveIdOutput | undefined | null>
@@ -1943,6 +1944,7 @@ export declare class BindingModuleInfo {
   isEntry: boolean
   inputFormat: 'es' | 'cjs' | 'unknown'
   get code(): string | null
+  get description(): string | null
 }
 
 export declare class BindingNormalizedOptions {
@@ -2624,6 +2626,7 @@ export interface BindingHookLoadExtraArgs {
 
 export interface BindingHookLoadOutput {
   code: string
+  description?: string
   moduleSideEffects?: boolean | 'no-treeshake'
   declaredModuleSize?: number
   map?: BindingSourcemap
@@ -3086,8 +3089,15 @@ export interface BindingPluginHookMeta {
   cache?: boolean
 }
 
+export interface BindingPluginMeta {
+  packageName?: string
+  version?: string
+  description?: string
+}
+
 export interface BindingPluginOptions {
   name: string
+  meta?: BindingPluginMeta
   hookUsage: number
   buildStart?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable>
   buildStartMeta?: BindingPluginHookMeta

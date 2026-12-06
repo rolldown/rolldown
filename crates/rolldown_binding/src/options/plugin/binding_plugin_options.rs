@@ -37,10 +37,38 @@ use super::{
 pub type BindingPluginOrBuiltinPlugin<'env> =
   Either<BindingPluginOptions, BindingBuiltinPlugin<'env>>;
 
+#[napi_derive::napi(object)]
+pub struct BindingPluginMeta {
+  pub package_name: Option<String>,
+  pub version: Option<String>,
+  pub description: Option<String>,
+}
+
+impl From<rolldown_plugin::PluginMeta<'_>> for BindingPluginMeta {
+  fn from(meta: rolldown_plugin::PluginMeta<'_>) -> Self {
+    Self {
+      package_name: meta.package_name.map(str::to_owned),
+      version: meta.version.map(str::to_owned),
+      description: meta.description.map(str::to_owned),
+    }
+  }
+}
+
+impl BindingPluginMeta {
+  pub fn as_meta(&self) -> rolldown_plugin::PluginMeta<'_> {
+    rolldown_plugin::PluginMeta {
+      package_name: self.package_name.as_deref(),
+      version: self.version.as_deref(),
+      description: self.description.as_deref(),
+    }
+  }
+}
+
 #[napi_derive::napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct BindingPluginOptions {
   pub name: String,
+  pub meta: Option<BindingPluginMeta>,
   pub hook_usage: u32,
   #[napi(
     ts_type = "(ctx: BindingPluginContext, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable>"

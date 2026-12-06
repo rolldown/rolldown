@@ -10,6 +10,12 @@ use rolldown_plugin::{HookLoadArgs, PluginDriver, SharedModuleCacheRecorder};
 use rolldown_utils::url::clean_url;
 use rustc_hash::FxHashMap;
 
+#[derive(Clone, Default)]
+pub struct LoadMetadata {
+  pub declared_module_size: Option<usize>,
+  pub description: Option<ArcStr>,
+}
+
 #[expect(clippy::too_many_arguments)]
 pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   plugin_driver: &PluginDriver,
@@ -17,7 +23,7 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   fs: Fs,
   sourcemap_chain: &mut Vec<SourcemapChainElement>,
   side_effects: &mut Option<HookSideEffects>,
-  declared_module_size: &mut Option<usize>,
+  metadata: &mut LoadMetadata,
   options: &NormalizedBundlerOptions,
   is_read_from_disk: &mut bool,
   module_idx: ModuleIdx,
@@ -48,8 +54,12 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
           plugin_driver.set_hook_side_effects(&resolved_id.id, *side_effects, v);
           *side_effects = Some(v);
         }
-        if let Some(v) = load_hook_output.declared_module_size {
-          *declared_module_size = Some(v);
+        metadata.declared_module_size = load_hook_output.declared_module_size;
+        if let Some(description) = load_hook_output.description {
+          if let Some(mut info) = plugin_driver.module_infos.get_mut(resolved_id.id.as_str()) {
+            std::sync::Arc::make_mut(info.value_mut()).description = Some(description.clone());
+          }
+          metadata.description = Some(description);
         }
         (Some(load_hook_output.code.to_string()), load_hook_output.module_type)
       })

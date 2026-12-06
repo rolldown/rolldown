@@ -26,6 +26,10 @@ pub struct ViteBuildImportAnalysisPlugin {
 }
 
 impl Plugin for ViteBuildImportAnalysisPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Adds dependency preloading to dynamic imports in Vite builds.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-build-import-analysis")
   }
@@ -52,6 +56,7 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
   async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == PRELOAD_HELPER_ID).then_some(HookLoadOutput {
       code: self.preload_code.clone(),
+      description: Some(arcstr::literal!("Preloads dependencies of dynamically imported chunks.")),
       side_effects: Some(HookSideEffects::False),
       ..Default::default()
     }))

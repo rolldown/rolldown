@@ -373,8 +373,8 @@ is created, kept, or reused:
 
 `crates/rolldown/src/stages/scan_stage.rs:41`. Fields include `module_table`,
 `index_ecma_ast` (parsed AST per module), `stmt_infos`, `entry_points`,
-`symbol_ref_db`, `runtime`, `dynamic_import_exports_usage_map`,
-`user_defined_entry_modules`, `tla_module_count`, `tla_keyword_span_map`.
+`symbol_ref_db`, `runtime`, `user_defined_entry_modules`, `tla_module_count`,
+`tla_keyword_span_map`.
 
 `make_copy` (`scan_stage.rs:65`) clones the snapshot but clones
 `symbol_ref_db` via `clone_without_scoping` (a performance optimization —
@@ -583,6 +583,8 @@ arm is `unreachable!()`.
    the new rows. The cleanup is global because deleting or retargeting an import
    produces no row for the old target. Drop stale entries left without call
    sites; the merge can re-add an unspanned import with empty `related_stmt_infos`.
+   Other entries match on every field, as in a full scan, and bring along the
+   reference ids and `preserveSignature` of emitted chunks.
 6. **Patch barrel modules** — drain
    `barrel_state.resolved_barrel_modules` and write the resolved import records
    back into the cached modules.

@@ -1,0 +1,13 @@
+{
+  "_comment": "With default ESM splitting, `eager.js` imports shared async `startup.js`, entry-local synchronous `setup.js`, and deferred `feature.js`. `feature.init.js` must not be emitted solely because `startup.js` can suspend, otherwise `feature.js` initializes before `setup.js` runs in `eager.js`.",
+  "config": {
+    "input": [
+      { "name": "defer", "import": "./defer.js" },
+      { "name": "eager", "import": "./eager.js" },
+      { "name": "other", "import": "./other.js" }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

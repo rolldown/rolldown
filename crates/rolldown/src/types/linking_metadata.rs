@@ -40,6 +40,13 @@ pub struct InlinedConstantReads {
   pub members: FxHashSet<NodeId>,
 }
 
+#[derive(Debug)]
+pub struct InlinedDynamicNamespace {
+  /// This link-time alias resolves to the ordinary namespace binding in the output.
+  pub alias: SymbolRef,
+  pub referenced_symbols: Vec<SymbolOrMemberExprRef>,
+}
+
 /// Module metadata about linking
 #[derive(Debug, Default)]
 #[expect(clippy::struct_excessive_bools)]
@@ -179,6 +186,7 @@ pub struct LinkingMetadata {
   /// Set when the runtime module has side effects (e.g. dev/HMR mode).
   pub has_side_effectful_runtime_dep: bool,
   pub module_namespace_included_reason: ModuleNamespaceIncludedReason,
+  pub inlined_dynamic_namespace: Option<Box<InlinedDynamicNamespace>>,
   /// Final decision on whether this module's namespace object is retained in the output.
   /// Computed by [`crate::stages::generate_stage`]'s `finalized_module_namespace_ref_usage`
   /// from `module_namespace_included_reason` together with the module's `exports_kind` and

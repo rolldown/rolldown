@@ -164,6 +164,9 @@ jobs:
       - name: Build `@rolldown/workerd`
         run: vp run --filter '@rolldown/workerd' build-node
 
+      - name: Lint `@rolldown/workerd` with publint
+        run: vp run --filter '@rolldown/workerd' publint
+
       - name: Test `@rolldown/workerd` end-to-end in real workerd
         run: node packages/workerd-tests/suite.mjs
 

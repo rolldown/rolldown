@@ -23,4 +23,5 @@ pub mod error;
 pub mod js_callback;
 pub mod js_callback_release;
 pub mod output_external_memory;
+pub mod plain_data;
 pub mod preserve_entry_signatures;

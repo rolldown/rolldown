@@ -386,9 +386,11 @@ JSX 1.2 MiB at depth 1000. 4 MiB keeps twice that. A larger V8 stack
 (`node --stack-size`) can reach the end of the shadow stack first; the stack
 sits at the start of memory, so that traps (`memory access out of bounds`)
 instead of overwriting data.
-The cli checks the page range and that it stays below `maximumMemory`; a value
-below the wasm's `env.memory` minimum fails at the first instantiate. `workerd-loader.test.ts` fails above 128 MiB.
-Production committed memory needs Workers telemetry.
+
+For `initialMemoryPages`, the cli checks the page range and that it stays below
+`maximumMemory`; a value below the wasm's `env.memory` minimum fails at the
+first instantiate. `workerd-loader.test.ts` fails above 128 MiB. Production
+committed memory needs Workers telemetry.
 
 ### Pool worker preload
 

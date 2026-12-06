@@ -314,9 +314,10 @@ fn with_log(options: BundlerOptions, logs: &Arc<Mutex<Vec<String>>>) -> BundlerO
 async fn build(options: BundlerOptions, plugins: Vec<SharedPluginable>) -> BuildResult {
   let logs = Arc::new(Mutex::new(vec![]));
   let options = with_log(options, &logs);
-  let mut bundler = Bundler::with_plugins(options, plugins).expect("create bundler");
-  let BundleOutput { assets, warnings, .. } =
-    bundler.generate().await.expect("build should succeed");
+  let bundler = Bundler::with_plugins(options, plugins).expect("create bundler");
+  let (mut bundler, output) =
+    rolldown_testing::integration_test::build_on_runtime(bundler, false).await;
+  let BundleOutput { assets, warnings, .. } = output.expect("build should succeed");
   bundler.close().await.expect("close");
   let mut files: Vec<(String, String)> = assets
     .iter()

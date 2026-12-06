@@ -984,14 +984,38 @@ setTimeout(async () => {{
 /// pool and other work can stack on them. The checks stay on the test thread, where the test
 /// harness captures their output. See internal-docs/async-runtime/design.md, "Rules for code on
 /// the runtime".
-async fn build_on_runtime(
+pub async fn build_on_runtime(
   mut bundler: Bundler,
   write: bool,
 ) -> (Bundler, BuildResult<BundleOutput>) {
+  report_worker_panics_on_stderr();
   rolldown_utils::futures::spawn(Box::pin(async move {
     let output = if write { bundler.write().await } else { bundler.generate().await };
     (bundler, output)
   }))
   .await
-  .unwrap_or_else(|err| panic!("the build panicked: {err}"))
+  .unwrap_or_else(|err| panic!("the build panicked: {err} (where: see stderr)"))
+}
+
+/// libtest captures a thread's output into the test that spawned it, and the first test spawns the
+/// runtime workers, so a later build's panic report would be lost and its `JoinError` keeps only
+/// the message. Write panics on runtime workers to the real stderr, which libtest does not capture.
+fn report_worker_panics_on_stderr() {
+  static INSTALL: std::sync::Once = std::sync::Once::new();
+  INSTALL.call_once(|| {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+      let thread = std::thread::current();
+      if let Some(name) = thread.name().filter(|name| name.starts_with("napi-async-runtime")) {
+        use std::io::Write as _;
+        let backtrace = std::backtrace::Backtrace::capture();
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "thread '{name}' {info}");
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+          let _ = writeln!(stderr, "{backtrace}");
+        }
+      }
+      previous(info);
+    }));
+  });
 }

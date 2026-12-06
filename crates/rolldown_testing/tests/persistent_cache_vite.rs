@@ -409,9 +409,11 @@ async fn build(project: &Project, setup: &Setup) -> BuildResult {
   };
   let options =
     if setup.no_cache { BundlerOptions { experimental: None, ..options } } else { options };
-  let mut bundler =
+  let bundler =
     Bundler::with_plugins(options, setup.plugins(project, &recorder, &transformed_count)).unwrap();
-  let BundleOutput { assets, .. } = bundler.generate().await.expect("build should succeed");
+  let (mut bundler, output) =
+    rolldown_testing::integration_test::build_on_runtime(bundler, false).await;
+  let BundleOutput { assets, .. } = output.expect("build should succeed");
   bundler.close().await.expect("close");
   let mut files: Vec<(String, String)> = assets
     .iter()

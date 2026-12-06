@@ -280,11 +280,15 @@ impl GenerateStage<'_> {
 
     // While the graph has a cycle, a move succeeds only if it leaves the graph acyclic. So a graph
     // that still has a cycle here is the graph the pass started with, and every move left in
-    // `rejected_moves` was last tried against it. A cyclic graph with no such move costs nothing.
+    // `rejected_moves` was last tried against it. A cyclic graph with no such move costs nothing,
+    // and neither does one whose moves only the order check rejected.
     // With a plan, `fold_without_groups` made this check on its graph, which has no group nodes.
     let cycles = if is_planned {
       cycles_without_groups
-    } else if !rejected_moves.is_empty() && !reduced_chunk_graph.is_acyclic() {
+    } else if !rejected_moves.is_empty()
+      && reduced_chunk_graph.rejected_a_move_for_a_cycle()
+      && !reduced_chunk_graph.is_acyclic()
+    {
       self.initial_fold_graph_cycles(
         &reduced_chunk_graph,
         &atoms,
@@ -727,7 +731,7 @@ impl GenerateStage<'_> {
 
   /// The entry module behind each entry bit, in the bit order `determine_reachable_modules_for_entry`
   /// assigns (`link_output.entries` flattened, one bit per entry point).
-  fn flattened_entry_modules(&self) -> Vec<ModuleIdx> {
+  pub(super) fn flattened_entry_modules(&self) -> Vec<ModuleIdx> {
     self
       .link_output
       .entries
@@ -1394,7 +1398,6 @@ impl GenerateStage<'_> {
         module_table: &self.link_output.module_table,
       },
       EntryOrders::new(
-        &self.link_output.module_table,
         flattened_entry_modules,
         &order.order_sensitive,
         module_to_atom_idx,
@@ -1444,7 +1447,6 @@ impl GenerateStage<'_> {
       );
     }
     let mut moved = vec![false; prepared.atoms.len()];
-    let mut rejected_a_move = false;
     for (atom_idx, atom) in prepared.atoms.iter().enumerate() {
       let Some(reduced) = &prepared.reduced_bits_by_atom[atom_idx] else {
         continue;
@@ -1467,23 +1469,22 @@ impl GenerateStage<'_> {
           index_splitting_info[module_idx].bits = reduced.clone();
           index_splitting_info[module_idx].share_count = share_count;
         }
-      } else {
-        rejected_a_move = true;
       }
     }
     // As in `optimize_dynamic_entry_bits`: a graph that still has a cycle is the graph the pass
     // started with.
-    let initial_cycles = if rejected_a_move && !reduced_chunk_graph.is_acyclic() {
-      self.initial_fold_graph_cycles(
-        &reduced_chunk_graph,
-        &prepared.atoms,
-        &prepared.module_to_atom_idx,
-        &flattened_entry_modules,
-        used_symbol_refs_builder,
-      )
-    } else {
-      vec![]
-    };
+    let initial_cycles =
+      if reduced_chunk_graph.rejected_a_move_for_a_cycle() && !reduced_chunk_graph.is_acyclic() {
+        self.initial_fold_graph_cycles(
+          &reduced_chunk_graph,
+          &prepared.atoms,
+          &prepared.module_to_atom_idx,
+          &flattened_entry_modules,
+          used_symbol_refs_builder,
+        )
+      } else {
+        vec![]
+      };
     Some(FoldWithoutGroups { prepared, moved, initial_cycles })
   }
 

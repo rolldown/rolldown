@@ -1,0 +1,15 @@
+{
+  "_comment": "`main.js` runs `late.js` after `setup.js`, and `late.js` shares a chunk with `base.js`. `setup.js` imports `base.js`, so that chunk ran before `setup.js` already, and the merge of `setup.js` into the chunk of `main.js` does not change the order.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "second", "import": "./second.js" }
+    ],
+    "experimental": {
+      "chunkOptimization": {
+        "mergeCommonChunks": true,
+        "avoidRedundantChunkLoads": false
+      }
+    }
+  }
+}

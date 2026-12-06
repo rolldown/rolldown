@@ -7,8 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as init_m0 } from "./m0.js";
-export { n as v2 } from "./m2.js";
 export * from "ext1";
+export { n as v2 } from "./m2.js";
 export * from "ext0";
 init_m0();
 

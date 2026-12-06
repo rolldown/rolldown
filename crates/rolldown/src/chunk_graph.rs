@@ -77,6 +77,11 @@ pub struct ChunkGraph {
   /// via `import './lib.js'` alongside another entry that does `export * from './lib.js'`).
   /// Non-entry chunks hosting those modules must still emit a bare import of the external.
   pub entry_level_star_records_needing_chunk_import: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  /// Entry-level external re-exports (`(entry_chunk, external_module)`) emitted at their
+  /// `static_imports` position instead of after chunk imports (ESM) or at the end of chunk exports
+  /// (CJS), because a later static import or body external load in the chunk would otherwise run
+  /// another external ahead of them.
+  pub hoisted_entry_external_imports: FxHashSet<(ChunkIdx, ModuleIdx)>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -168,6 +173,7 @@ impl ChunkGraph {
       run_at_load_anchors: FxHashMap::default(),
       entry_level_star_records: FxHashSet::default(),
       entry_level_star_records_needing_chunk_import: FxHashSet::default(),
+      hoisted_entry_external_imports: FxHashSet::default(),
     }
   }
 

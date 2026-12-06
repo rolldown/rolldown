@@ -17,7 +17,8 @@ One walk in the generate stage decides which live entry chunks re-export which e
 
 - `Chunk::entry_level_external_module_idx: Vec<ModuleIdx>`: the externals that this entry chunk re-exports at entry level, sorted by exec order. Each `(specifier, attributes)` combination is already a distinct `ExternalModule` (`internal-docs/import-attributes/implementation.md`).
 - `ChunkGraph::entry_level_star_records`: the entry-level star records, as `(module, record)` pairs. Code reads the set through `ChunkGraph::is_entry_level_star_record`.
-- `ChunkGraph::entry_level_star_records_needing_chunk_import`: subset of `entry_level_star_records` whose owning module is also reachable (via static/require edges) from at least one included entry that does not flatten the record on a live entry chunk. Code reads it through `ChunkGraph::external_star_needs_chunk_import`.
+- `ChunkGraph::entry_level_star_records_needing_chunk_import`: subset of `entry_level_star_records` whose owning module is also reachable (via static/require edges) from at least one included entry that does not flatten the record on a live entry chunk, or lives in a non-entry chunk where a later statically reachable dependency emits a side-effectful bare star-export external import. Code reads it through `ChunkGraph::external_star_needs_chunk_import`.
+- `ChunkGraph::hoisted_entry_external_imports`: `(entry_chunk, external_module)` pairs emitted at their `static_imports` position on ESM and CJS entry chunks when a later non-cyclic, non-conflicting static import emits a side-effectful bare star-export external import that would otherwise evaluate ahead of them (never ahead of an earlier entry-local bundled or wrapped body module in CJS).
 
 ## Producer
 
@@ -38,9 +39,11 @@ One walk in the generate stage decides which live entry chunks re-export which e
 - **Namespace emission.** `LinkingMetadata::ns_star_external_re_export_emitted(is_entry_level, format)` decides if the namespace declaration merges the external at runtime. In ESM, the merge is `import * as` plus `__reExport`. In other formats, the merge is `__reExport(ns, require(...))`. Three parts call this function: the finalizer (`generate_declaration_of_module_namespace_object`), the runtime sweep (`runtime_helpers_still_demanded`), and `ChunkGraph::namespace_renders_external_star`.
 - **Chunk imports** (`compute_cross_chunk_links.rs`).
   - `collect_external_import` adds the external of each static import record (including `export *` records) when `ChunkGraph::external_star_needs_chunk_import` is true and `is_lazy_external_import` is false. An entry-level star record whose importer is only reachable through entries that already flatten the record (or whose hosting chunk already re-exports it at entry level) does not add a redundant bare import.
+  - `preserve_entry_external_order_for_common_chunks` promotes an entry-level star record hosted in a `Common` chunk into `entry_level_star_records_needing_chunk_import` (and the chunk's direct external imports) when a dependency statically reachable strictly after that record emits a side-effectful bare star-export external import (`chunk_star_added_external`) in that chunk or a chunk it imports, skipping CJS promotions when `chunk_has_earlier_body_module` finds an earlier same-chunk or wrapped module (`WrapKind::Esm`, `WrapKind::Cjs`, or `order_state.has_order_wrapper`) on the common chunk or any flattening entry.
+  - `preserve_entry_external_order_for_entry_chunks` records `(entry_chunk, external)` in `hoisted_entry_external_imports` for ESM/CJS entry chunks when an entry-level external is directly ranked ahead of a later non-cyclic static import that emits a side-effectful bare star-export external import (`side_effects.has_side_effects()`), skipping CJS hoists when an earlier bundled same-chunk or wrapped body module (`WrapKind::Esm`, `WrapKind::Cjs`, or `order_state.has_order_wrapper`) appears before the external in the entry's own static import order (`chunk_has_earlier_body_module`) and ignoring externals reached by another entry strictly before this entry module or chunk (`externals_reached_before_entry`).
   - `chunk_import_ranks` ranks an empty entry facade's entry-module host chunk ahead of direct re-export shortcut chunks when the facade has entry-level externals, so externals imported by the host run before those of re-exported sub-chunks (including under `strictExecutionOrder`).
-- **ESM** (`render_esm_chunk_imports`). `render_esm` prints `entry_level_external_module_idx` re-exports, and `has_evaluation_phase_import` mirrors `external_star_needs_chunk_import` so `experimental.importDefer` keeps bare imports for external star records that need a chunk import.
-- **CJS, IIFE, UMD.** `render_cjs_chunk_imports` binds direct bare imports of entry-level externals so `Object.keys(<name>)` never hits `ReferenceError`. `render_chunk_exports` merges keys for CJS, IIFE, and UMD, skipping `var <name> = require(...)` when already bound.
+- **ESM** (`render_esm_chunk_imports`). `render_esm_chunk_imports` emits `export * from` in place for externals in `hoisted_entry_external_imports`, `render_esm` prints the remaining `entry_level_external_module_idx` re-exports, and `has_evaluation_phase_import` mirrors `external_star_needs_chunk_import` so `experimental.importDefer` keeps bare imports for external star records that need a chunk import.
+- **CJS, IIFE, UMD.** `render_cjs_chunk_imports` emits `var <name> = require(...)` at the `static_imports` position for CJS externals in `hoisted_entry_external_imports` (and binds direct bare imports of entry-level externals so `Object.keys(<name>)` never hits `ReferenceError`). `render_chunk_exports` merges keys for CJS, IIFE, and UMD, skipping `var <name> = require(...)` when already bound.
 - **Guards.** The order-wrap facade collapse, dynamic-entry namespace extraction, deferred-import facade selection, `preserveModules` export-mode selection, and inline common chunk selection check `entry_level_external_module_idx`.
 
 ## Tests
@@ -54,7 +57,9 @@ These fixtures check the import of an unused external star record:
 - `issues/11092_manual_group_cjs_sibling`
 - `issues/11092_import_attributes`
 - `issues/11092_import_defer`
+- `issues/11092_entry_star_order`
 - `issues/11092_cjs_mutual_group_cycle`
+- `packages/rolldown/tests/behaviors/external-star-entry-order.test.ts`
 
 These fixtures cover the walk-back, the runtime sweep, and the facades:
 

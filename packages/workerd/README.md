@@ -1,6 +1,6 @@
 # @rolldown/workerd
 
-Rolldown on the single-thread WebAssembly build (`wasm32-wasip1`). It needs no threads and no `SharedArrayBuffer`, so it runs in Cloudflare Workers (workerd) and in web pages without cross-origin isolation.
+Rolldown on the single-thread WebAssembly build (`wasm32-wasip1`). It needs no threads and no `SharedArrayBuffer`, so it runs where WebAssembly threads are not available, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation.
 
 It uses less memory than [`@rolldown/browser`](https://www.npmjs.com/package/@rolldown/browser), which runs the multi-threaded build, but it builds more slowly. In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown).
 

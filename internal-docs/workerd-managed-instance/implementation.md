@@ -1,8 +1,8 @@
-# Workerd Managed Instance — Implementation
+# Workerd Managed Instance Implementation
 
 `@rolldown/workerd` (`packages/workerd`) runs rolldown on the threadless
-`wasm32-wasip1` binding, in workerd and in web pages without cross-origin
-isolation. Each `createInstance()` owns its N-API state, emnapi context and
+`wasm32-wasip1` binding, in runtimes without WebAssembly threads: workerd and web
+pages without cross-origin isolation. Each `createInstance()` owns its N-API state, emnapi context and
 unshared memory. Why it is its own package: [design.md](./design.md).
 
 ```

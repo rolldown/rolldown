@@ -12,8 +12,8 @@ Rolldown ships two Wasm packages, and the user picks one by memory and speed:
 `@rolldown/browser` keeps the full API. `@rolldown/workerd` exports only the
 managed-instance API from its root (`build`, `transform`, `minify`,
 `createInstance`, `getWorkerdRuntimeStats`) and the `.wasm` file from `./wasm`.
-It runs in any single-thread runtime: Cloudflare Workers (workerd) and web
-pages without cross-origin isolation. The machinery:
+It runs in runtimes without WebAssembly threads: workerd (Cloudflare Workers)
+and web pages without cross-origin isolation. The machinery:
 [implementation.md](./implementation.md).
 
 ## Decisions

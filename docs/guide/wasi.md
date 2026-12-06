@@ -2,11 +2,11 @@
 
 Pick the package by where Rolldown runs:
 
-| Package             | Build                                         | Runs in                                       |
-| ------------------- | --------------------------------------------- | --------------------------------------------- |
-| `rolldown`          | Native binary                                 | Node.js                                       |
-| `@rolldown/browser` | Multi-threaded Wasm (`wasm32-wasip1-threads`) | Web pages with cross-origin isolation         |
-| `@rolldown/workerd` | Single-thread Wasm (`wasm32-wasip1`)          | Cloudflare Workers (workerd) and any web page |
+| Package             | Build                                         | Runs in                                                                                                      |
+| ------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `rolldown`          | Native binary                                 | Node.js                                                                                                      |
+| `@rolldown/browser` | Multi-threaded Wasm (`wasm32-wasip1-threads`) | Web pages with cross-origin isolation                                                                        |
+| `@rolldown/workerd` | Single-thread Wasm (`wasm32-wasip1`)          | Runtimes without WebAssembly threads: workerd (Cloudflare Workers), web pages without cross-origin isolation |
 
 The two Wasm packages trade speed for memory. Pick the one that fits:
 

@@ -1100,6 +1100,9 @@ impl GenerateStage<'_> {
               .esm_init_target(*module_idx, &self.link_output.metas[*module_idx])
               .is_some_and(|target| !target.tla_tainted),
             WrappedEsmInitTarget::CjsCarrier(_) => true,
+            WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+              !self.link_output.metas[*module_idx].is_tla_or_contains_tla_dependency
+            }
           })
         } else {
           order_state

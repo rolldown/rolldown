@@ -1,0 +1,37 @@
+{
+  "_comment": "`t1.js` and `t2.js` re-export `{ g }` (`IsReExportOnly`) through side-effect-free `lib/b.js`, which dominates `f.js`. Even with default code splitting enabled, `f.js` must keep its nearest tracked dominator `lib/b.js` across `include_statements` so re-entrant `t2.value` throws `TypeError`, and must drop the synthetic `f -> b` reference before `patch_module_dependencies` so `codeSplitting.groups` does not pull `lib/b.js` into `f`'s chunk.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict_cjs",
+      "strictExecutionOrder": true,
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "grouped",
+      "codeSplitting": {
+        "groups": [
+          {
+            "name": "leaf",
+            "test": "[\\\\/]f\\.js$"
+          }
+        ]
+      }
+    }
+  ]
+}

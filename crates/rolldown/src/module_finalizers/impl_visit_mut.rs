@@ -24,7 +24,7 @@ use rolldown_error::EmptyImportMetaKind;
 
 use crate::{
   module_finalizers::{FinalizedExprProcessHint, KeepNameId, ModuleWrapperMode, TraverseState},
-  types::linking_metadata::DeferredAccess,
+  types::linking_metadata::{DeferredAccess, SharedDeferredEagerInit},
   utils::renamer::cjs_wrapper_fixed_params,
 };
 
@@ -1171,6 +1171,67 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           dependency_count: 0,
           own_tla: false,
           end_and_fail: None,
+        }),
+      },
+      self,
+    )
+  }
+
+  /// Hoisted eager initializer shared by importers of a removed tracked barrel. Kept separate from
+  /// `shared_deferred_deps_stmt` so eager calls never complete the readiness lookup.
+  pub(super) fn shared_deferred_eager_init_stmt(
+    &self,
+    eager_init: &SharedDeferredEagerInit,
+  ) -> Statement<'ast> {
+    let is_tla = self.ctx.linking_info.is_tla_or_contains_tla_dependency;
+    let mut statements = allocator::Vec::with_capacity_in(eager_init.targets.len(), self);
+    for &target_idx in &eager_init.targets {
+      let target_meta = &self.ctx.linking_infos[target_idx];
+      let (init_ref, is_tracked, tla_tainted, mark_pure) =
+        if let Some(nested) = &target_meta.shared_deferred_eager_init {
+          (nested.symbol, true, target_meta.is_tla_or_contains_tla_dependency, false)
+        } else {
+          let target = self
+            .ctx
+            .order_wrap_state
+            .esm_init_target(target_idx, target_meta)
+            .expect("shared deferred eager init target should have a wrapper");
+          (
+            target.wrapper_ref,
+            target_meta.import_defer_tracked_deps.is_some(),
+            target.tla_tainted,
+            self.ctx.final_esm_init_metadata.init_is_noop(target_idx),
+          )
+        };
+      let call = self.tracked_init_call_expr(
+        init_ref,
+        is_tracked,
+        tla_tainted,
+        Some(eager_init.symbol),
+        mark_pure,
+        SPAN,
+      );
+      statements.push(Statement::new_expression_statement(SPAN, call, self));
+    }
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(eager_init.symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements,
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: if is_tla { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback(&[]),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: is_tla.then(|| {
+            (
+              self.finalized_expr_for_runtime_symbol("__esmEnd"),
+              self.finalized_expr_for_runtime_symbol("__esmFail"),
+            )
+          }),
         }),
       },
       self,

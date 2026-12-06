@@ -1,0 +1,20 @@
+{
+  "_comment": "With default code splitting, `runner.js` re-exports `{ reader }` from the side-effect-free `lib/barrel.js` (`IsReExportOnly`). `reference_deferred_completions` keeps `lib/barrel.js`'s wrapper so `runner.js` completes `lib/barrel.js` before `reader.js` reads `target.value`.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

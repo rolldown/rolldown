@@ -125,6 +125,13 @@ impl GenerateStage<'_> {
           add_call(module.idx, target, rec.kind == ImportKind::Import && !rec.is_defer_phase());
         }
       }
+      if let Some(eager_init) = &metas[module.idx].shared_deferred_eager_init {
+        for &target in &eager_init.targets {
+          if groupable.contains(&target) {
+            add_call(module.idx, target, false);
+          }
+        }
+      }
       for targets in final_esm_init_metadata
         .transitive_init_targets(module.idx)
         .into_iter()
@@ -340,6 +347,7 @@ impl GenerateStage<'_> {
                 callers.entry(target).or_default().push(None);
               }
             }
+            WrappedEsmInitTarget::SharedDeferredEagerInit(_) => {}
           }
         }
       }

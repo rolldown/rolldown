@@ -294,7 +294,7 @@ impl<'a> LinkStage<'a> {
     }
     self.determine_module_exports_kind();
     self.determine_safely_merge_cjs_ns();
-    let deferred_esm_targets = self.wrap_modules();
+    let (deferred_esm_targets, dominated_modules) = self.wrap_modules();
     self.generate_lazy_export();
     self.create_deferred_namespaces(&deferred_esm_targets);
     self.determine_side_effects();
@@ -314,11 +314,13 @@ impl<'a> LinkStage<'a> {
     self.reference_needed_symbols();
     self.prune_constant_branches();
     self.drop_fetched_lazy_routes();
+    let dominator_refs = self.reference_tracked_dominators(&dominated_modules);
     self.include_statements(&unreachable_import_expression_node_ids);
+    self.unreference_tracked_dominators(dominator_refs);
+    self.compute_tla();
     if self.options.experimental.is_import_defer_enabled() {
       self.contract_tracked_dependencies();
     }
-    self.compute_tla();
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();

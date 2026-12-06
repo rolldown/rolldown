@@ -22,7 +22,7 @@ impl LinkStage<'_> {
   /// each `import()` target, which only `include_statements` removes when code splitting is off.
   /// Only the modules that `import defer` wraps use it, so a build without `importDefer` does not
   /// count the entries.
-  pub(super) fn is_single_chunk_import_defer_build(&self) -> bool {
+  fn is_single_chunk_import_defer_build(&self) -> bool {
     self.options.experimental.is_import_defer_enabled()
       && self.options.code_splitting.is_disabled()
       && self

@@ -163,13 +163,16 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
       oxc_program.hashbang.take();
       oxc_program.directives.clear();
       let lookup = finalizer.ctx.linking_info.shared_deferred_deps;
-      if lookup.is_some_and(|lookup| lookup.lookup_only) {
+      if finalizer.ctx.linking_info.is_synthetic_deferred_only() {
         oxc_program.body.clear();
       } else {
         finalizer.visit_program(oxc_program);
       }
       if let Some(lookup) = lookup {
         oxc_program.body.push(finalizer.shared_deferred_deps_stmt(lookup.symbol));
+      }
+      if let Some(eager_init) = &finalizer.ctx.linking_info.shared_deferred_eager_init {
+        oxc_program.body.push(finalizer.shared_deferred_eager_init_stmt(eager_init));
       }
 
       let mut diagnostics = {

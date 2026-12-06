@@ -104,7 +104,7 @@ impl GenerateStage<'_> {
     let results = metas
       .par_iter_enumerated()
       .filter_map(|(module_idx, meta)| {
-        if !meta.is_included || meta.shared_deferred_deps.is_some_and(|lookup| lookup.lookup_only) {
+        if !meta.is_included || meta.is_synthetic_deferred_only() {
           return None;
         }
         let init_target = order_state.esm_init_target(module_idx, meta)?;
@@ -243,6 +243,13 @@ impl EsmInitTargetContext<'_> {
             .is_some_and(|carrier| self.metas[carrier.importee].is_included)
         }
       }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+        let meta = &self.metas[module_idx];
+        meta.shared_deferred_eager_init.is_some()
+          && self
+            .placement
+            .map_or(meta.is_included, |(graph, _)| graph.module_is_in_live_chunk(module_idx))
+      }
     }
   }
 }
@@ -315,6 +322,7 @@ fn transitive_esm_init_targets(
   // traversed at most once and each target is attributed to the first statement that reaches
   // it (matching the finalizer's per-module emission dedup).
   let mut visited = FxHashSet::default();
+  let mut legacy_walk = LegacyInitWalkVisited::default();
   for (stmt_idx, stmt_info) in stmt_infos.iter_enumerated_without_namespace_stmt() {
     let stmt_is_included = meta.stmt_info_included.has_bit(stmt_idx);
     if stmt_is_included && !ctx.order_wrap {
@@ -431,7 +439,7 @@ fn transitive_esm_init_targets(
           &chunk_graph.module_to_chunk,
           chunk_idx,
           root,
-          &mut visited,
+          &mut legacy_walk,
           &mut targets,
         );
       }
@@ -530,40 +538,89 @@ fn order_wrap_record_forwards(
       && reexport_record_owns_hop(order_state, importer_idx, rec_idx, is_reexport))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LegacyInitWalkState {
+  /// Walking through removed modules without yet encountering a removed tracked module or an
+  /// included cross-chunk wrapper.
+  Direct,
+  /// Walked through at least one removed tracked module (before any included wrapper), so
+  /// surviving ESM wrappers are emitted even across chunks.
+  ViaRemovedTracked,
+  /// Crossed an included wrapper in another chunk without `ViaRemovedTracked`; continue the
+  /// legacy same-chunk walk only and never upgrade to `ViaRemovedTracked`.
+  SameChunkOnly,
+}
+
+#[derive(Default)]
+struct LegacyInitWalkVisited {
+  visited: FxHashSet<(ModuleIdx, LegacyInitWalkState)>,
+  emitted: FxHashSet<ModuleIdx>,
+}
+
 fn collect_legacy_esm_init_targets(
   modules: &IndexModules,
   metas: &LinkingMetadataVec,
   module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
   chunk_idx: ChunkIdx,
   root: ModuleIdx,
-  visited: &mut FxHashSet<ModuleIdx>,
+  walk: &mut LegacyInitWalkVisited,
   targets: &mut Vec<WrappedEsmInitTarget>,
 ) {
-  let mut stack = vec![root];
-  while let Some(module_idx) = stack.pop() {
+  let mut stack = vec![(root, LegacyInitWalkState::Direct)];
+  while let Some((module_idx, state)) = stack.pop() {
     let Module::Normal(importee) = &modules[module_idx] else { continue };
     let importee_linking_info = &metas[importee.idx];
     if !matches!(importee_linking_info.wrap_kind(), WrapKind::Esm) {
       continue;
     }
 
-    if !visited.insert(importee.idx) {
+    let has_included_wrapper = importee_linking_info.has_included_wrapper();
+    // Normalize `Direct` to `ViaRemovedTracked` before recording the visit to a removed tracked
+    // module so a cyclic back edge (`c -> b -> c`) matches the initial visit instead of
+    // re-entering `c` and emitting its later leaves out of order.
+    let effective_state = if !has_included_wrapper
+      && state == LegacyInitWalkState::Direct
+      && importee_linking_info.import_defer_tracked_deps.is_some()
+    {
+      LegacyInitWalkState::ViaRemovedTracked
+    } else {
+      state
+    };
+
+    if !walk.visited.insert((importee.idx, effective_state)) || walk.emitted.contains(&importee.idx)
+    {
       continue;
     }
 
-    // A removed barrel can own a shared readiness lookup. Eager imports still forward
-    // through it to the surviving initializers.
-    if importee_linking_info.has_included_wrapper()
-      && module_to_chunk[importee.idx] == Some(chunk_idx)
+    // A removed barrel can own a shared readiness lookup (`deps_*`) and/or a shared eager
+    // initializer (`eager_*`). Eager imports stop at `eager_*` when present (outside
+    // `SameChunkOnly`), and otherwise forward through the removed barrel to its surviving
+    // initializers — preserving cross-chunk eager initialization once a removed tracked module is
+    // crossed.
+    if has_included_wrapper
+      && (module_to_chunk[importee.idx] == Some(chunk_idx)
+        || effective_state == LegacyInitWalkState::ViaRemovedTracked)
     {
+      walk.emitted.insert(importee.idx);
       targets.push(WrappedEsmInitTarget::Module(importee.idx));
+    } else if !has_included_wrapper
+      && effective_state != LegacyInitWalkState::SameChunkOnly
+      && importee_linking_info.shared_deferred_eager_init.is_some()
+    {
+      walk.emitted.insert(importee.idx);
+      targets.push(WrappedEsmInitTarget::SharedDeferredEagerInit(importee.idx));
     } else {
+      let next_state =
+        if has_included_wrapper { LegacyInitWalkState::SameChunkOnly } else { effective_state };
       for rec in importee.import_records.iter().rev() {
-        if rec.is_defer_phase() {
+        if rec.is_defer_phase()
+          || (next_state == LegacyInitWalkState::ViaRemovedTracked
+            && rec.kind != ImportKind::Import)
+        {
           continue;
         }
         if let Some(sub_importee_idx) = rec.resolved_module {
-          stack.push(sub_importee_idx);
+          stack.push((sub_importee_idx, next_state));
         }
       }
     }

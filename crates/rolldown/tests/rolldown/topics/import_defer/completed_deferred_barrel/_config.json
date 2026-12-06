@@ -4,6 +4,5 @@
     "experimental": {
       "importDefer": true
     }
-  },
-  "snapshot": false
+  }
 }

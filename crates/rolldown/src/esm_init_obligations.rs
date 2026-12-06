@@ -294,12 +294,13 @@ pub struct WrappedEsmInitTargetContext<'a> {
 pub enum WrappedEsmInitTarget {
   Module(ModuleIdx),
   CjsCarrier(OrderCjsCarrierKey),
+  SharedDeferredEagerInit(ModuleIdx),
 }
 
 impl WrappedEsmInitTarget {
   pub fn owner(self) -> ModuleIdx {
     match self {
-      Self::Module(module_idx) => module_idx,
+      Self::Module(module_idx) | Self::SharedDeferredEagerInit(module_idx) => module_idx,
       Self::CjsCarrier(key) => key.importer,
     }
   }

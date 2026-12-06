@@ -1,0 +1,28 @@
+{
+  "_comment": "2-hop removed barrel chain (`t1 -> lib/b [removed tracked] -> lib/b2 [removed untracked] -> f [surviving untracked in separate chunk]`). `t1` dominates `f` (via `lib/alt`), so `lib/b` is removed while tracked, `lib/b2` and `f` are untracked, and `f` is placed in its own chunk. Both `collect_legacy_esm_init_targets` (`via_removed_tracked`) and `contract_tracked_dependencies` (`used_symbol_refs_builder`) must traverse through `lib/b2` to `f`.",
+  "config": {
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "leaf",
+          "test": "[\\\\/]f\\.js$"
+        }
+      ]
+    },
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

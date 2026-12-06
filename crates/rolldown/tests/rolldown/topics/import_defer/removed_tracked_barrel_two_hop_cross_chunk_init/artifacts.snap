@@ -1,0 +1,48 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## leaf.js
+
+```js
+import { n as __esmMin } from "./rolldown-runtime.js";
+// f.js
+function init_f() {
+	return (init_f = __esmMin((() => {
+		globalThis.log ??= [];
+		globalThis.log.push("f");
+	})))();
+}
+export { init_f as t };
+
+```
+
+## main.js
+
+```js
+import { r as __esmState, t as __esmDefer } from "./rolldown-runtime.js";
+import { t as init_f } from "./leaf.js";
+function init_t1() {
+	return (init_t1 = __esmState((() => {
+		init_f();
+	}), () => []))(arguments[0]);
+}
+function init_t2() {
+	return (init_t2 = __esmState((() => {}), () => []))(arguments[0]);
+}
+// main.js
+globalThis.log ??= [];
+globalThis.log.push("main " + (__esmDefer(init_t1), "t1"));
+const readT2 = () => (__esmDefer(init_t2), "t2");
+export { readT2 };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as n, __esmState as r, __esmDefer as t };
+
+```

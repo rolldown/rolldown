@@ -42,6 +42,18 @@ pub struct SharedDeferredDeps {
   pub lookup_only: bool,
 }
 
+/// The eager initializer shared by importers of a removed tracked barrel. Kept separate from
+/// [`SharedDeferredDeps`] so eager calls never complete the readiness lookup and never expose
+/// `wrapper_ref` to unrelated selective imports through the barrel.
+/// See internal-docs/import-defer/implementation.md.
+#[derive(Debug, Clone)]
+pub struct SharedDeferredEagerInit {
+  pub symbol: SymbolRef,
+  pub targets: Vec<ModuleIdx>,
+  /// True when the module had no included original statements before `contract_tracked_dependencies`.
+  pub synthetic_only: bool,
+}
+
 /// Module metadata about linking
 #[derive(Debug, Default)]
 #[expect(clippy::struct_excessive_bools)]
@@ -149,6 +161,7 @@ pub struct LinkingMetadata {
   /// for the `__esmDefer` readiness walk. See internal-docs/import-defer/implementation.md.
   pub import_defer_tracked_deps: Option<Vec<ModuleIdx>>,
   pub shared_deferred_deps: Option<SharedDeferredDeps>,
+  pub shared_deferred_eager_init: Option<SharedDeferredEagerInit>,
   /// Only this synchronous wrapper can be active at a read; no graph record is necessary.
   pub deferred_self_check: bool,
   /// The local bindings of `import defer * as ns from './x'` in this module where `./x` is a
@@ -201,6 +214,13 @@ impl LinkingMetadata {
 
   pub fn deferred_readiness_ref(&self) -> Option<SymbolRef> {
     self.shared_deferred_deps.map(|lookup| lookup.symbol).or(self.wrapper_ref)
+  }
+
+  /// Whether this module is kept solely to host synthetic deferred-import facades (`deps_*`
+  /// and/or `eager_*`) after tree shaking excluded all of its original statements.
+  pub fn is_synthetic_deferred_only(&self) -> bool {
+    self.shared_deferred_deps.is_some_and(|lookup| lookup.lookup_only)
+      || self.shared_deferred_eager_init.as_ref().is_some_and(|eager| eager.synthetic_only)
   }
 
   pub fn commonjs_wrapper_helper(&self, profiler_names: bool) -> &'static str {

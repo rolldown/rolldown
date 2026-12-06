@@ -1,0 +1,41 @@
+{
+  "_comment": "`c.js` is included only via side-effectful dependency propagation through `lib/d.js`, so `init_c` is not marked used during `include_statements`. `contract_tracked_dependencies` contracts `a.js -> lib/b.js -> c.js` and must insert `init_c` into `used_symbol_refs_builder` so cross-chunk links export and import it in ESM and CJS.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "other",
+        "import": "./other.js"
+      }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "preserve",
+      "preserveModules": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "preserve_cjs",
+      "preserveModules": true,
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

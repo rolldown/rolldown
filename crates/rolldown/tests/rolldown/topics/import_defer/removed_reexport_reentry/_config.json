@@ -9,6 +9,17 @@
     {
       "_configName": "preserve",
       "preserveModules": true
+    },
+    {
+      "_configName": "preserve_cjs",
+      "preserveModules": true,
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
     }
   ]
 }

@@ -1,4 +1,5 @@
 {
+  "snapshot": false,
   "config": {
     "input": [
       { "name": "alt", "import": "./alt.js" },

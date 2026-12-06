@@ -14,9 +14,9 @@ function runFresh(file, checkExpr) {
 assert.deepEqual(
   runFresh(
     './dist/dep-entry.js',
-    '{ val: mod.readDep(true), styleLoaded: !!globalThis.styleLoaded, depReady: !!globalThis.depState?.ready }',
+    '{ val: mod.readDep(true), len: mod.readDepLen(true), styleLoaded: !!globalThis.styleLoaded, depReady: !!globalThis.depState?.ready }',
   ),
-  { val: 'dep-long-string-value', styleLoaded: true, depReady: true },
+  { val: 'dep-long-string-value', len: 21, styleLoaded: true, depReady: true },
   'dep-entry',
 );
 
@@ -38,6 +38,17 @@ assert.deepEqual(
   'ns-barrel-entry',
 );
 
+if (!globalThis.__configName || globalThis.__configName === 'cjs') {
+  assert.deepEqual(
+    runFresh(
+      './dist/pure-mid-entry.js',
+      '{ val: mod.readPureMid(true), midEffectLoaded: !!globalThis.midEffectLoaded }',
+    ),
+    { val: 'leaf-long-string-value', midEffectLoaded: true },
+    'pure-mid-entry',
+  );
+}
+
 assert.deepEqual(
   runFresh(
     './dist/wrapped-entry.js',
@@ -53,6 +64,7 @@ assert.deepEqual(
     val: [
       'dep-long-string-value',
       'barrel-long-string-value',
+      'leaf-long-string-value',
       'wrapped-long-string-value',
       'wrapped-long-string-value',
     ],

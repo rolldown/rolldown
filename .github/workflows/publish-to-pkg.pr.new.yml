@@ -122,6 +122,12 @@ jobs:
           path: packages/browser/dist
           name: browser-artifact
 
+      - name: Download `@rolldown/workerd` Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages/workerd/dist
+          name: workerd-artifact
+
       - name: Download bundled threaded WASI loaders
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -146,4 +152,4 @@ jobs:
           find ./packages/ -type d -maxdepth 1 -exec cp THIRD-PARTY-LICENSE {} \;
 
       - name: Release
-        run: vpx pkg-pr-new publish --compact --pnpm './packages/rolldown/npm/*' './packages/rolldown' './packages/browser' './packages/debug' --packageManager=pnpm,npm,yarn --commentWithDev
+        run: vpx pkg-pr-new publish --compact --pnpm './packages/rolldown/npm/*' './packages/rolldown' './packages/browser' './packages/workerd' './packages/debug' --packageManager=pnpm,npm,yarn --commentWithDev

@@ -1,9 +1,4 @@
-import {
-  BindingBundler,
-  shutdownAsyncRuntime,
-  startAsyncRuntime,
-  trackOutputExternalMemory,
-} from '../../binding.cjs';
+import { BindingBundler, trackOutputExternalMemory } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
 import type { HasProperty, TypeAssert } from '../../types/assert';
@@ -35,7 +30,6 @@ export class RolldownBuild {
   constructor(inputOptions: InputOptions) {
     this.#inputOptions = inputOptions;
     this.#bundler = new BindingBundler();
-    startAsyncRuntime();
   }
 
   /**
@@ -95,9 +89,9 @@ export class RolldownBuild {
    * ```
    */
   async close(): Promise<void> {
-    // Every cleanup step (`BindingBundler.close`, release the async runtime) runs exactly once,
-    // even when the native close fails, and a repeated `close` never re-runs any of them. The first
-    // caller gets any error; a repeat only waits.
+    // `BindingBundler.close` runs exactly once, and a repeated `close` never re-runs it: the
+    // native close takes the last bundle handle, so a second native close would resolve before
+    // the first one's `closeBundle` ends. The first caller gets any error; a repeat only waits.
     // See internal-docs/rust-classic-bundler/implementation.md ("Close Mechanism").
     if (this.#closing) {
       await this.#closing.catch(noop);
@@ -108,12 +102,7 @@ export class RolldownBuild {
   }
 
   async #close(): Promise<void> {
-    try {
-      // `BindingBundler.close` spawns onto the runtime, so release only after it settles.
-      await this.#bundler.close();
-    } finally {
-      shutdownAsyncRuntime();
-    }
+    await this.#bundler.close();
   }
 
   /** @hidden documented in close method */

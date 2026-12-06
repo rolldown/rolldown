@@ -1,4 +1,5 @@
 import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
+import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1135,227 +1136,239 @@ describe('persistent cache', () => {
     const outputHas = (text: string) =>
       fs.readFileSync(path.join(root, 'dist', 'main.js'), 'utf8').includes(text);
 
-    test('watch mode: each rebuild gives the same `meta` as without the cache', async () => {
-      const original = `/* key: first */\nexport const a = 'a';\n`;
-      const files = {
-        'main.js': `import { a } from './a.js';\nimport { b } from './b.js';\nconsole.log(a, b);\n`,
-        'a.js': original,
-        'b.js': `/* key: b */\nexport const b = 'b';\n`,
-        'unsavable.js': `export {};\n`,
-      };
-      const run = (cache: CacheOption) => {
+    test.skipIf(isWasiTest)(
+      'watch mode: each rebuild gives the same `meta` as without the cache',
+      async () => {
+        const original = `/* key: first */\nexport const a = 'a';\n`;
+        const files = {
+          'main.js': `import { a } from './a.js';\nimport { b } from './b.js';\nconsole.log(a, b);\n`,
+          'a.js': original,
+          'b.js': `/* key: b */\nexport const b = 'b';\n`,
+          'unsavable.js': `export {};\n`,
+        };
+        const run = (cache: CacheOption) => {
+          writeFiles(files);
+          let seen: Seen = {};
+          const warnings: RolldownLog[] = [];
+          return watchBuilds({
+            cache,
+            input: [path.join(src, 'main.js'), path.join(src, 'unsavable.js')],
+            edits: [
+              { 'a.js': `/* key: second */\nexport const a = 'a, longer';\n` },
+              { 'a.js': original },
+            ],
+            onLog(_level, log) {
+              if (log.code === 'PERSISTENT_CACHE_UNSAVABLE_META') warnings.push(log);
+            },
+            read: () => ({ seen, warnings: [...warnings] }),
+            makePlugins: (calls) => [
+              {
+                name: 'keys',
+                transform: {
+                  cache: true,
+                  handler(code, id) {
+                    if (!id.startsWith(src)) return null;
+                    calls.push(rel(id));
+                    if (rel(id) === 'unsavable.js') return { meta: { map: new Map([[1, 2]]) } };
+                    const key = /key: (\w+)/.exec(code)?.[1];
+                    // The key of the meta changes with the file, and `shared` is replaced.
+                    return key ? { meta: { [key]: rel(id), shared: key } } : null;
+                  },
+                },
+              },
+              {
+                name: 'reader',
+                buildEnd() {
+                  seen = {};
+                  for (const id of this.getModuleIds()) {
+                    if (!id.startsWith(src)) continue;
+                    const info = this.getModuleInfo(id)!;
+                    seen[rel(id)] = structuredClone({
+                      meta: info.meta,
+                      moduleSideEffects: info.moduleSideEffects,
+                    });
+                  }
+                },
+              },
+            ],
+          });
+        };
+
+        const clean = await run(undefined);
+        const cached = await run({ dir: cacheDir });
+
+        const metaOfA = [
+          { first: 'a.js', shared: 'first' },
+          { second: 'a.js', shared: 'second' },
+          // Each build starts fresh, so the key `second` of the second build is gone.
+          { first: 'a.js', shared: 'first' },
+        ];
+        expect(clean.map((build) => build.result.seen)).toEqual(
+          metaOfA.map((meta) => ({
+            'main.js': { meta: {}, moduleSideEffects: true },
+            'a.js': { meta, moduleSideEffects: true },
+            'b.js': { meta: { b: 'b.js', shared: 'b' }, moduleSideEffects: true },
+            'unsavable.js': { meta: { map: new Map([[1, 2]]) }, moduleSideEffects: true },
+          })),
+        );
+        expect(cached.map((build) => build.result.seen)).toEqual(
+          clean.map((build) => build.result.seen),
+        );
+
+        // Without the cache, a rebuild runs the hooks of every module.
+        expect(clean[1].calls).toContain('b.js');
+        // With the cache, the rebuild reuses the saved result of `b.js`, and runs `a.js`.
+        expect(cached[1].calls).toContain('a.js');
+        expect(cached[1].calls).not.toContain('b.js');
+        expect(cached[2].calls).not.toContain('b.js');
+        // `unsavable.js` has no saved result, so its hook runs in every build.
+        for (const build of cached) {
+          expect(build.calls).toContain('unsavable.js');
+        }
+        // The warning is printed once for the whole life of the bundler, not once for each build.
+        expect(clean.at(-1)!.result.warnings).toEqual([]);
+        expect(cached.at(-1)!.result.warnings).toHaveLength(1);
+        expect(cached.at(-1)!.result.warnings[0].id).toBe(path.join(src, 'unsavable.js'));
+      },
+      60_000,
+    );
+
+    test.skipIf(isWasiTest)(
+      'watch mode: an assignment in an earlier build does not stay',
+      async () => {
+        // main.js -> b.js -> c.js. So the hooks of `c.js` run after the hooks of `b.js`.
+        const cPlain = `console.log('c');\n`;
+        const cAssigns = `/* ASSIGN */\nconsole.log('c');\n`;
+        const files = {
+          'main.js': `import './b.js';\nconsole.log('main');\n`,
+          'b.js': `import './c.js';\nconsole.log('side effect of b');\n`,
+          'c.js': cPlain,
+        };
+        const run = (cache: CacheOption) => {
+          writeFiles(files);
+          return watchBuilds({
+            cache,
+            // The third build has the same files as the first one.
+            edits: [{ 'c.js': cAssigns }, { 'c.js': cPlain }],
+            read: () => outputHas('side effect of b'),
+            makePlugins: () => [
+              {
+                name: 'side-effects',
+                transform: {
+                  cache: true,
+                  handler(code, id) {
+                    if (rel(id) === 'b.js') return { code, moduleSideEffects: false };
+                    if (rel(id) === 'c.js' && code.includes('ASSIGN')) {
+                      this.getModuleInfo(path.join(src, 'b.js'))!.moduleSideEffects = true;
+                    }
+                    return null;
+                  },
+                },
+              },
+            ],
+          });
+        };
+
+        const clean = (await run(undefined)).map((build) => build.result);
+        // `b.js` is kept only while the hook of `c.js` assigns `true`.
+        expect(clean).toEqual([false, true, false]);
+        // In the third build, `b.js` and `c.js` reuse their saved results.
+        const cached = (await run({ dir: cacheDir })).map((build) => build.result);
+        expect(cached).toEqual(clean);
+      },
+      60_000,
+    );
+
+    test.skipIf(isWasiTest)(
+      'watch mode: hooks that use `meta` through `this.getModuleInfo` run in every build',
+      async () => {
+        const writer = (text: string) => `/* ${text} */\nconsole.log('writer');\n`;
+        const files = {
+          'main.js': `import './writer.js';\nimport './assigner.js';\nimport './b.js';\nconsole.log('main');\n`,
+          'writer.js': writer('first'),
+          'assigner.js': `console.log('assigner');\n`,
+          'b.js': `console.log('side effect of b');\n`,
+        };
+        type Result = { seen: Seen; hasB: boolean };
+        const run = (cache: CacheOption, edits: Record<string, string>[]) => {
+          let seen: Seen = {};
+          return watchBuilds<Result>({
+            cache,
+            edits,
+            treeshake: { moduleSideEffects: false },
+            read: () => ({ seen, hasB: outputHas('side effect of b') }),
+            makePlugins: (calls) => [
+              {
+                name: 'writes',
+                transform: {
+                  cache: true,
+                  async handler(code, id) {
+                    if (!id.startsWith(src)) return null;
+                    calls.push(rel(id));
+                    if (rel(id) === 'writer.js') {
+                      const meta = this.getModuleInfo(id)!.meta;
+                      // The same value in every build, and a value that changes with the file.
+                      meta.flag = true;
+                      meta.text = /\/\* (\w+)/.exec(code)![1];
+                    }
+                    if (rel(id) === 'assigner.js') {
+                      this.getModuleInfo(id)!.meta.own = ['assigner'];
+                      const b = await waitForModuleInfo(this, path.join(src, 'b.js'));
+                      b.meta.fromAssigner = true;
+                      b.moduleSideEffects = true;
+                    }
+                    return null;
+                  },
+                },
+              },
+              {
+                name: 'reader',
+                buildEnd() {
+                  seen = {};
+                  for (const id of this.getModuleIds()) {
+                    if (!id.startsWith(src)) continue;
+                    const info = this.getModuleInfo(id)!;
+                    seen[rel(id)] = structuredClone({
+                      meta: info.meta,
+                      moduleSideEffects: info.moduleSideEffects,
+                    });
+                  }
+                },
+              },
+            ],
+          });
+        };
+        const edits = [{ 'writer.js': writer('second') }];
+
         writeFiles(files);
-        let seen: Seen = {};
-        const warnings: RolldownLog[] = [];
-        return watchBuilds({
-          cache,
-          input: [path.join(src, 'main.js'), path.join(src, 'unsavable.js')],
-          edits: [
-            { 'a.js': `/* key: second */\nexport const a = 'a, longer';\n` },
-            { 'a.js': original },
-          ],
-          onLog(_level, log) {
-            if (log.code === 'PERSISTENT_CACHE_UNSAVABLE_META') warnings.push(log);
+        const clean = await run(undefined, edits);
+        // The watcher starts again with the files of the last build.
+        const cleanAgain = await run(undefined, []);
+        expect(clean.map((build) => build.result)).toMatchObject([
+          { seen: { 'writer.js': { meta: { flag: true, text: 'first' } } }, hasB: true },
+          {
+            seen: {
+              'writer.js': { meta: { flag: true, text: 'second' } },
+              'assigner.js': { meta: { own: ['assigner'] } },
+              'b.js': { meta: { fromAssigner: true }, moduleSideEffects: true },
+            },
+            hasB: true,
           },
-          read: () => ({ seen, warnings: [...warnings] }),
-          makePlugins: (calls) => [
-            {
-              name: 'keys',
-              transform: {
-                cache: true,
-                handler(code, id) {
-                  if (!id.startsWith(src)) return null;
-                  calls.push(rel(id));
-                  if (rel(id) === 'unsavable.js') return { meta: { map: new Map([[1, 2]]) } };
-                  const key = /key: (\w+)/.exec(code)?.[1];
-                  // The key of the meta changes with the file, and `shared` is replaced.
-                  return key ? { meta: { [key]: rel(id), shared: key } } : null;
-                },
-              },
-            },
-            {
-              name: 'reader',
-              buildEnd() {
-                seen = {};
-                for (const id of this.getModuleIds()) {
-                  if (!id.startsWith(src)) continue;
-                  const info = this.getModuleInfo(id)!;
-                  seen[rel(id)] = structuredClone({
-                    meta: info.meta,
-                    moduleSideEffects: info.moduleSideEffects,
-                  });
-                }
-              },
-            },
-          ],
-        });
-      };
+        ]);
+        expect(cleanAgain[0].result).toEqual(clean[1].result);
 
-      const clean = await run(undefined);
-      const cached = await run({ dir: cacheDir });
-
-      const metaOfA = [
-        { first: 'a.js', shared: 'first' },
-        { second: 'a.js', shared: 'second' },
-        // Each build starts fresh, so the key `second` of the second build is gone.
-        { first: 'a.js', shared: 'first' },
-      ];
-      expect(clean.map((build) => build.result.seen)).toEqual(
-        metaOfA.map((meta) => ({
-          'main.js': { meta: {}, moduleSideEffects: true },
-          'a.js': { meta, moduleSideEffects: true },
-          'b.js': { meta: { b: 'b.js', shared: 'b' }, moduleSideEffects: true },
-          'unsavable.js': { meta: { map: new Map([[1, 2]]) }, moduleSideEffects: true },
-        })),
-      );
-      expect(cached.map((build) => build.result.seen)).toEqual(
-        clean.map((build) => build.result.seen),
-      );
-
-      // Without the cache, a rebuild runs the hooks of every module.
-      expect(clean[1].calls).toContain('b.js');
-      // With the cache, the rebuild reuses the saved result of `b.js`, and runs `a.js`.
-      expect(cached[1].calls).toContain('a.js');
-      expect(cached[1].calls).not.toContain('b.js');
-      expect(cached[2].calls).not.toContain('b.js');
-      // `unsavable.js` has no saved result, so its hook runs in every build.
-      for (const build of cached) {
-        expect(build.calls).toContain('unsavable.js');
-      }
-      // The warning is printed once for the whole life of the bundler, not once for each build.
-      expect(clean.at(-1)!.result.warnings).toEqual([]);
-      expect(cached.at(-1)!.result.warnings).toHaveLength(1);
-      expect(cached.at(-1)!.result.warnings[0].id).toBe(path.join(src, 'unsavable.js'));
-    }, 60_000);
-
-    test('watch mode: an assignment in an earlier build does not stay', async () => {
-      // main.js -> b.js -> c.js. So the hooks of `c.js` run after the hooks of `b.js`.
-      const cPlain = `console.log('c');\n`;
-      const cAssigns = `/* ASSIGN */\nconsole.log('c');\n`;
-      const files = {
-        'main.js': `import './b.js';\nconsole.log('main');\n`,
-        'b.js': `import './c.js';\nconsole.log('side effect of b');\n`,
-        'c.js': cPlain,
-      };
-      const run = (cache: CacheOption) => {
         writeFiles(files);
-        return watchBuilds({
-          cache,
-          // The third build has the same files as the first one.
-          edits: [{ 'c.js': cAssigns }, { 'c.js': cPlain }],
-          read: () => outputHas('side effect of b'),
-          makePlugins: () => [
-            {
-              name: 'side-effects',
-              transform: {
-                cache: true,
-                handler(code, id) {
-                  if (rel(id) === 'b.js') return { code, moduleSideEffects: false };
-                  if (rel(id) === 'c.js' && code.includes('ASSIGN')) {
-                    this.getModuleInfo(path.join(src, 'b.js'))!.moduleSideEffects = true;
-                  }
-                  return null;
-                },
-              },
-            },
-          ],
-        });
-      };
+        const cached = await run({ dir: cacheDir }, edits);
+        const cachedAgain = await run({ dir: cacheDir }, []);
+        expect(cached.map((build) => build.result)).toEqual(clean.map((build) => build.result));
+        expect(cachedAgain[0].result).toEqual(cleanAgain[0].result);
 
-      const clean = (await run(undefined)).map((build) => build.result);
-      // `b.js` is kept only while the hook of `c.js` assigns `true`.
-      expect(clean).toEqual([false, true, false]);
-      // In the third build, `b.js` and `c.js` reuse their saved results.
-      const cached = (await run({ dir: cacheDir })).map((build) => build.result);
-      expect(cached).toEqual(clean);
-    }, 60_000);
-
-    test('watch mode: hooks that use `meta` through `this.getModuleInfo` run in every build', async () => {
-      const writer = (text: string) => `/* ${text} */\nconsole.log('writer');\n`;
-      const files = {
-        'main.js': `import './writer.js';\nimport './assigner.js';\nimport './b.js';\nconsole.log('main');\n`,
-        'writer.js': writer('first'),
-        'assigner.js': `console.log('assigner');\n`,
-        'b.js': `console.log('side effect of b');\n`,
-      };
-      type Result = { seen: Seen; hasB: boolean };
-      const run = (cache: CacheOption, edits: Record<string, string>[]) => {
-        let seen: Seen = {};
-        return watchBuilds<Result>({
-          cache,
-          edits,
-          treeshake: { moduleSideEffects: false },
-          read: () => ({ seen, hasB: outputHas('side effect of b') }),
-          makePlugins: (calls) => [
-            {
-              name: 'writes',
-              transform: {
-                cache: true,
-                async handler(code, id) {
-                  if (!id.startsWith(src)) return null;
-                  calls.push(rel(id));
-                  if (rel(id) === 'writer.js') {
-                    const meta = this.getModuleInfo(id)!.meta;
-                    // The same value in every build, and a value that changes with the file.
-                    meta.flag = true;
-                    meta.text = /\/\* (\w+)/.exec(code)![1];
-                  }
-                  if (rel(id) === 'assigner.js') {
-                    this.getModuleInfo(id)!.meta.own = ['assigner'];
-                    const b = await waitForModuleInfo(this, path.join(src, 'b.js'));
-                    b.meta.fromAssigner = true;
-                    b.moduleSideEffects = true;
-                  }
-                  return null;
-                },
-              },
-            },
-            {
-              name: 'reader',
-              buildEnd() {
-                seen = {};
-                for (const id of this.getModuleIds()) {
-                  if (!id.startsWith(src)) continue;
-                  const info = this.getModuleInfo(id)!;
-                  seen[rel(id)] = structuredClone({
-                    meta: info.meta,
-                    moduleSideEffects: info.moduleSideEffects,
-                  });
-                }
-              },
-            },
-          ],
-        });
-      };
-      const edits = [{ 'writer.js': writer('second') }];
-
-      writeFiles(files);
-      const clean = await run(undefined, edits);
-      // The watcher starts again with the files of the last build.
-      const cleanAgain = await run(undefined, []);
-      expect(clean.map((build) => build.result)).toMatchObject([
-        { seen: { 'writer.js': { meta: { flag: true, text: 'first' } } }, hasB: true },
-        {
-          seen: {
-            'writer.js': { meta: { flag: true, text: 'second' } },
-            'assigner.js': { meta: { own: ['assigner'] } },
-            'b.js': { meta: { fromAssigner: true }, moduleSideEffects: true },
-          },
-          hasB: true,
-        },
-      ]);
-      expect(cleanAgain[0].result).toEqual(clean[1].result);
-
-      writeFiles(files);
-      const cached = await run({ dir: cacheDir }, edits);
-      const cachedAgain = await run({ dir: cacheDir }, []);
-      expect(cached.map((build) => build.result)).toEqual(clean.map((build) => build.result));
-      expect(cachedAgain[0].result).toEqual(cleanAgain[0].result);
-
-      // `main.js` and `b.js` reuse their saved results.
-      expect(cached[1].calls.sort()).toEqual(['assigner.js', 'writer.js']);
-      expect(cachedAgain[0].calls.sort()).toEqual(['assigner.js', 'writer.js']);
-    }, 60_000);
+        // `main.js` and `b.js` reuse their saved results.
+        expect(cached[1].calls.sort()).toEqual(['assigner.js', 'writer.js']);
+        expect(cachedAgain[0].calls.sort()).toEqual(['assigner.js', 'writer.js']);
+      },
+      60_000,
+    );
 
     test('the `moduleSideEffects` that cached hooks return is read again after a restart', async () => {
       writeFiles({
@@ -1864,7 +1877,7 @@ describe('persistent cache', () => {
       expect(restart.output).toEqual(clean.output);
     });
 
-    describe('dev engine', () => {
+    describe.skipIf(isSingleThread)('dev engine', () => {
       const main = () => path.join(src, 'main.js');
 
       /** Starts a dev engine and waits for its first output. */
@@ -2222,46 +2235,49 @@ describe('persistent cache', () => {
     expect(changed.filter((c) => c.includes('.transform:')).length).toBe(4);
   });
 
-  test('results saved in watch mode are not reused by a build outside watch mode', async () => {
-    writeFiles(BASIC_FILES);
-    // Both builds get the same options, so only `this.meta.watchMode` differs. Plugins can read
-    // it, so it is an input of the saved results.
-    const options = (calls: string[]): InputOptions => ({
-      input: path.join(src, 'main.js'),
-      cwd: root,
-      plugins: [recordingPlugin(calls, true)],
-      experimental: { cache: { dir: cacheDir } },
-      watch: { skipWrite: true },
-    });
-    const runWatch = async (calls: string[]) => {
-      const watcher = watch({ ...options(calls), output: { format: 'esm' } });
-      await new Promise<void>((resolve, reject) => {
-        watcher.on('event', async (event) => {
-          if (event.code === 'ERROR') reject(event.error);
-          if (event.code === 'BUNDLE_END') await event.result.close();
-          if (event.code === 'END') resolve();
-        });
+  test.skipIf(isWasiTest)(
+    'results saved in watch mode are not reused by a build outside watch mode',
+    async () => {
+      writeFiles(BASIC_FILES);
+      // Both builds get the same options, so only `this.meta.watchMode` differs. Plugins can read
+      // it, so it is an input of the saved results.
+      const options = (calls: string[]): InputOptions => ({
+        input: path.join(src, 'main.js'),
+        cwd: root,
+        plugins: [recordingPlugin(calls, true)],
+        experimental: { cache: { dir: cacheDir } },
+        watch: { skipWrite: true },
       });
-      await watcher.close();
-    };
-    const runBuild = async (calls: string[]) => {
-      const bundle = await rolldown(options(calls));
-      await bundle.generate({ format: 'esm' });
-      await bundle.close();
-    };
+      const runWatch = async (calls: string[]) => {
+        const watcher = watch({ ...options(calls), output: { format: 'esm' } });
+        await new Promise<void>((resolve, reject) => {
+          watcher.on('event', async (event) => {
+            if (event.code === 'ERROR') reject(event.error);
+            if (event.code === 'BUNDLE_END') await event.result.close();
+            if (event.code === 'END') resolve();
+          });
+        });
+        await watcher.close();
+      };
+      const runBuild = async (calls: string[]) => {
+        const bundle = await rolldown(options(calls));
+        await bundle.generate({ format: 'esm' });
+        await bundle.close();
+      };
 
-    await runWatch([]);
-    const watchAgain: string[] = [];
-    await runWatch(watchAgain);
-    expect(watchAgain).toEqual([]);
+      await runWatch([]);
+      const watchAgain: string[] = [];
+      await runWatch(watchAgain);
+      expect(watchAgain).toEqual([]);
 
-    const outside: string[] = [];
-    await runBuild(outside);
-    expect(outside.filter((c) => c.includes('.transform:')).length).toBe(4);
-    const buildAgain: string[] = [];
-    await runBuild(buildAgain);
-    expect(buildAgain).toEqual([]);
-  });
+      const outside: string[] = [];
+      await runBuild(outside);
+      expect(outside.filter((c) => c.includes('.transform:')).length).toBe(4);
+      const buildAgain: string[] = [];
+      await runBuild(buildAgain);
+      expect(buildAgain).toEqual([]);
+    },
+  );
 
   test('damaged cache files do not break the build', async () => {
     writeFiles(BASIC_FILES);

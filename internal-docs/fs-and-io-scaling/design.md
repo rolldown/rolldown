@@ -2,11 +2,11 @@
 
 ## Summary
 
-Rolldown reads source files while Tokio workers scan the module graph. The native reader pool limits concurrent reads and keeps blocking file calls off those workers. Oxc caches per-path metadata. [Implementation](./implementation.md)
+Rolldown reads source files while the runtime's workers scan the module graph. The native reader pool limits concurrent reads and keeps blocking file calls off those workers. Oxc caches per-path metadata. [Implementation](./implementation.md)
 
 ## Design principles and trade-offs
 
-Sharded persistent OS reader threads keep blocking file calls off Tokio workers without funneling thousands of reads through Tokio's single global blocking-pool mutex. On macOS (XNU / APFS), `open`/`read`/`close` contends on vnode and namecache locks past ~4 concurrent readers, so macOS defaults to `4` reader shards (`ROLLDOWN_MAX_BLOCKING_THREADS` overrides this when set). On Linux (`ext4`/`xfs` lockless RCU path walk) and other native targets, file reads scale well with core count, so the pool defaults to `available_parallelism().clamp(4, 32)` and spawns each shard lazily on first use so small builds only start as many threads as they touch.
+Sharded persistent OS reader threads keep blocking file calls off the runtime's workers without funneling thousands of reads through Tokio's single global blocking-pool mutex. On macOS (XNU / APFS), `open`/`read`/`close` contends on vnode and namecache locks past ~4 concurrent readers, so macOS defaults to `4` reader shards (`ROLLDOWN_MAX_BLOCKING_THREADS` overrides this when set). On Linux (`ext4`/`xfs` lockless RCU path walk) and other native targets, file reads scale well with core count, so the pool defaults to `available_parallelism().clamp(4, 32)` and spawns each shard lazily on first use so small builds only start as many threads as they touch.
 
 With warm fixtures on the 36-core M5 Ultra, replacing the sharded 4-reader pool with Tokio’s blocking pool (also capped at 4 blocking threads) added 8.0 ms at 14 workers and 15.0 ms at 36 workers on React 10k, along with 144 ms and 303 ms of aggregate system CPU, respectively; on the dashboard, the corresponding wall-time increases were 2.3 ms and 4.3 ms.
 

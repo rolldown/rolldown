@@ -23,7 +23,9 @@ derive_more = { workspace = true }
 futures = { workspace = true }
 indexmap = { workspace = true }
 itertools = { workspace = true }
-napi = { workspace = true }
+# `async-runtime` is the pluggable async-runtime SPI; `napi/async` stays off because it
+# pulls in tokio.
+napi = { workspace = true, features = ["async-runtime"] }
 napi-derive = { workspace = true }
 oxc = { workspace = true }
 oxc_napi = { workspace = true }
@@ -63,6 +65,7 @@ rolldown_plugin_vite_transform = { workspace = true }
 rolldown_plugin_vite_web_worker_post = { workspace = true }
 regex = { workspace = true }
 rolldown_sourcemap = { workspace = true }
+rolldown_std_utils = { workspace = true }
 rolldown_tracing = { workspace = true }
 rolldown_utils = { workspace = true }
 rolldown_watcher = { workspace = true }
@@ -104,6 +107,7 @@ chrome-tracing = ["rolldown_tracing/chrome-tracing"]
 # Keeps mimalloc compiled but not installed. Use `--no-default-features` to skip compiling it.
 default_global_allocator = []
 disable_panic_hook = []
+runtime-submission-failure-test = []
 # Use mimalloc as the global allocator. Building it needs cmake.
 mimalloc = ["dep:mimalloc-safe"]
 # Wrap mimalloc with allocation counters exposed via `getNativeMemoryStats()`.

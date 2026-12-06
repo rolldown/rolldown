@@ -120,7 +120,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   }
 
   /// The cache data of a build is written in the background while the build links and
-  /// generates. A one-time build waits for it, so that the process does not exit first.
+  /// generates (inline on wasm). A one-time build waits for it, so that the process does not
+  /// exit first.
   pub async fn wait_for_persistent_cache_flush(&self) {
     if let Some(persistent_cache) = &self.persistent_cache {
       persistent_cache.wait_for_flush(&self.options).await;

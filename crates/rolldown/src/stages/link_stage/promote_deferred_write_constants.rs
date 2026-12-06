@@ -4,6 +4,7 @@ use rolldown_common::{
   SymbolRefFlags, side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::IndexBitSet;
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 #[cfg(target_family = "wasm")]
 use rolldown_utils::rayon::IteratorExt as _;
 use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
@@ -69,6 +70,7 @@ impl LinkStage<'_> {
     // Read each importer one time, also when it imports many modules with candidates.
     let import_uses = importers
       .par_iter()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .map(|importer_idx| self.import_uses(*importer_idx, &has_candidates))
       .flatten_iter()
       .collect::<Vec<_>>();
@@ -88,6 +90,7 @@ impl LinkStage<'_> {
 
     let promoted = candidate_modules
       .par_iter()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .filter_map(|module_idx| {
         let used = match used_symbols.get(module_idx) {
           Some(None) => return None,

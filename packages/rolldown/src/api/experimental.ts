@@ -1,4 +1,4 @@
-import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../binding.cjs';
+import { BindingBundler } from '../binding.cjs';
 import type { InputOptions } from '../options/input-options';
 import { PluginDriver } from '../plugin/plugin-driver';
 import { createBundlerOptions } from '../utils/create-bundler-option';
@@ -33,18 +33,12 @@ export const scan = async (
 
   const bundler = new BindingBundler();
 
-  startAsyncRuntime();
-
   // On the error path `cleanup` runs from both `catch` and `finally`, so it must be idempotent.
   let cleanedUp = false;
   async function cleanup() {
     if (cleanedUp) return;
     cleanedUp = true;
-    try {
-      await bundler.close();
-    } finally {
-      shutdownAsyncRuntime();
-    }
+    await bundler.close();
   }
 
   let cleanupPromise = Promise.resolve();

@@ -2,6 +2,7 @@ use rolldown_common::{
   ImportKind, ImportRecordMeta, Module, ModuleIdx, ModuleType, OutputFormat, RuntimeHelper,
   StmtInfos, SymbolRef,
 };
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use rolldown_utils::{
   index_vec_ext::IndexVecRefExt, indexmap::FxIndexSet, rayon::ParallelIterator,
 };
@@ -82,6 +83,7 @@ impl LinkStage<'_> {
     let processed_module_results = self
       .metas
       .par_iter_enumerated()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .map(|(module_idx, meta)| {
         let mut extended_dependencies = FxIndexSet::default();
         if !meta.depended_runtime_helper.is_empty() {

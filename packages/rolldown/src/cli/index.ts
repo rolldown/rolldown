@@ -40,6 +40,7 @@ async function main() {
   }
 
   // Binding-backed modules read runtime environment variables during module initialization.
+  await import('../process-exit');
   const { bundleWithCliOptions, bundleWithConfig } = await import('./commands/bundle');
 
   if (cliOptions.config || cliOptions.config === '') {

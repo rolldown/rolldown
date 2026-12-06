@@ -1,9 +1,4 @@
-import {
-  type BindingWatcherEvent,
-  BindingWatcher,
-  shutdownAsyncRuntime,
-  startAsyncRuntime,
-} from '../../binding.cjs';
+import { type BindingWatcherEvent, BindingWatcher } from '../../binding.cjs';
 import { aggregateBindingErrorsIntoJsError } from '../../utils/error';
 import type { WatchOptions } from '../../options/watch-options';
 import { PluginDriver } from '../../plugin/plugin-driver';
@@ -64,7 +59,6 @@ class Watcher {
     this.closed = false;
     this.inner = inner;
     this.emitter = emitter;
-    startAsyncRuntime();
     emitter.close = () => this.close();
 
     // Defer so watch() returns the emitter before the first build,
@@ -76,11 +70,7 @@ class Watcher {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    try {
-      await this.inner.close();
-    } finally {
-      shutdownAsyncRuntime();
-    }
+    await this.inner.close();
   }
 
   private async run(): Promise<void> {

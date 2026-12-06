@@ -91,6 +91,7 @@
 /packages/bench/                                        @hyfdev @shulaoda
 /packages/browser/                                      @shulaoda @hyfdev
 /packages/debug/                                        @hyfdev @IWANABETHATGUY
+/packages/workerd/                                      @shulaoda @hyfdev
 /packages/rollup-tests/                                 @sapphi-red @hyfdev
 /packages/vite-tests/                                   @sapphi-red @shulaoda
 

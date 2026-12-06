@@ -16,7 +16,6 @@ use rolldown_common::{
 use rolldown_ecmascript::EcmaAst;
 use rolldown_ecmascript_utils::{ExpressionFactoryExt as _, StatementFactoryExt as _};
 use rolldown_utils::ecmascript::legitimize_json_local_binding_name;
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
   indexmap::FxIndexMap,
@@ -45,6 +44,7 @@ impl LinkStage<'_> {
       .modules
       .par_iter_mut()
       .zip(self.stmt_infos.par_iter_mut())
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .filter_map(|(m, stmt_infos)| m.as_normal_mut().map(|m| (m, stmt_infos)))
       .filter(|(module, _)| module.meta.has_lazy_export())
       .for_each(|(module, stmt_infos)| {

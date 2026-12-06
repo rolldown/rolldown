@@ -11,6 +11,7 @@ use rolldown_common::{
   dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_error::Diagnostics;
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 #[cfg(target_family = "wasm")]
 use rolldown_utils::rayon::IteratorExt as _;
 use rolldown_utils::{
@@ -167,6 +168,7 @@ impl<'a> LinkStage<'a> {
         .module_table
         .modules
         .par_iter_mut()
+        .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
         .filter_map(|m| {
           let m = m.as_normal_mut()?;
           Some(std::mem::take(&mut m.constant_export_map).into_iter().map(|(symbol_id, v)| {
@@ -229,6 +231,7 @@ impl<'a> LinkStage<'a> {
     let (scan_time_side_effects, metas) = if module_count >= 256 {
       let (side_effects_vec, metas_vec): (Vec<_>, Vec<_>) = modules_ref
         .par_iter()
+        .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
         .map(|module| (build_side_effect(module), build_meta(module)))
         .unzip();
       (IndexVec::from_vec(side_effects_vec), IndexVec::from_vec(metas_vec))

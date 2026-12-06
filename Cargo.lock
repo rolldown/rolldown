@@ -59,6 +59,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arcstr"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -86,6 +95,12 @@ dependencies = [
  "event-listener-strategy",
  "pin-project-lite",
 ]
+
+[[package]]
+name = "async-task"
+version = "4.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de"
 
 [[package]]
 name = "autocfg"
@@ -128,9 +143,9 @@ dependencies = [
  "rolldown_resolver",
  "rolldown_sourcemap",
  "rolldown_tracking_allocator",
+ "rolldown_utils",
  "rolldown_workspace",
  "rustc-hash",
- "tokio",
 ]
 
 [[package]]
@@ -409,7 +424,6 @@ dependencies = [
  "oorandom",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -1287,8 +1301,7 @@ dependencies = [
 [[package]]
 name = "napi"
 version = "3.16.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3638796ff28754eaeca96cda32e0c4e2e30b83d0e53f32a4537d6a8bcf15f532"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -1302,21 +1315,32 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
- "tokio",
  "tracing",
+]
+
+[[package]]
+name = "napi-async-runtime"
+version = "0.2.11"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
+dependencies = [
+ "arc-swap",
+ "async-task",
+ "crossbeam-deque",
+ "futures",
+ "napi-sys",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
 name = "napi-build"
 version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 
 [[package]]
 name = "napi-derive"
 version = "3.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3f284288c8a2a4a66519e24dcc0cbfa1b7e0abc37bdd073185c68276f08f3d3"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -1329,8 +1353,7 @@ dependencies = [
 [[package]]
 name = "napi-derive-backend"
 version = "8.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32477ed34450779386e6aaa3b33bcf3916035b7de0fee68b73716f65a3894003"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1342,8 +1365,7 @@ dependencies = [
 [[package]]
 name = "napi-sys"
 version = "3.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d153beb7d5c973f4b9395be8a83054a28968b61188f1dd1a2cc2321af22daea2"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "libloading",
 ]
@@ -2656,6 +2678,7 @@ dependencies = [
  "rolldown_plugin_vite_transform",
  "rolldown_plugin_vite_web_worker_post",
  "rolldown_sourcemap",
+ "rolldown_std_utils",
  "rolldown_tracing",
  "rolldown_tracking_allocator",
  "rolldown_utils",
@@ -3371,6 +3394,7 @@ dependencies = [
  "json-escape-simd",
  "memchr",
  "mime",
+ "napi-async-runtime",
  "nodejs-built-in-modules",
  "nom",
  "oxc",
@@ -3384,7 +3408,6 @@ dependencies = [
  "rustc-hash",
  "simdutf8",
  "sugar_path",
- "tokio",
  "uuid",
  "xxhash-rust",
 ]

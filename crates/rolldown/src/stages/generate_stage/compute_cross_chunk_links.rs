@@ -256,7 +256,13 @@ impl GenerateStage<'_> {
       .collect::<Vec<_>>();
     let index_importee_ranks = index_import_ranks
       .iter()
-      .map(|ranks| ranks.as_ref().filter(|_| !is_strict_execution_order).map(|ranks| &ranks.chunks))
+      .zip(chunk_graph.chunk_table.iter())
+      .map(|(ranks, chunk)| {
+        ranks
+          .as_ref()
+          .filter(|_| !is_strict_execution_order || is_empty_entry_facade_with_star(chunk))
+          .map(|r| &r.chunks)
+      })
       .collect::<Vec<_>>();
 
     let index_sorted_cross_chunk_imports = index_cross_chunk_imports
@@ -390,6 +396,15 @@ impl GenerateStage<'_> {
     );
 
     #[cfg(debug_assertions)]
+    self.debug_assert_committed_cross_chunk_links(chunk_graph, predicted_static_import_edges);
+  }
+
+  #[cfg(debug_assertions)]
+  fn debug_assert_committed_cross_chunk_links(
+    &self,
+    chunk_graph: &ChunkGraph,
+    predicted_static_import_edges: IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
+  ) {
     for (chunk_idx, predicted_edges) in predicted_static_import_edges.into_iter_enumerated() {
       let actual_edges =
         chunk_graph.chunk_table[chunk_idx].imports_from_other_chunks.keys().copied().collect();
@@ -407,7 +422,6 @@ impl GenerateStage<'_> {
     // static cycle, so the "entry-facade transitive init imports" edge source is not constructible.
     // Assert it so a future change that gives a facade static indegree trips here instead of silently
     // defeating the projection.
-    #[cfg(debug_assertions)]
     if self.options.is_strict_execution_order_enabled() {
       let empty_facades = chunk_graph
         .chunk_table
@@ -481,9 +495,34 @@ impl GenerateStage<'_> {
       rank
     };
     // The stack pops the lead module first.
+    let mut importees = vec![];
+    let mut visited = FxHashSet::default();
     let mut stack = match chunk.kind {
       ChunkKind::EntryPoint { module, .. } => {
-        chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+        if chunk.modules.is_empty()
+          && !chunk.entry_level_external_module_idx.is_empty()
+          && let Some(host) = chunk_graph.module_to_chunk[module]
+          && host != chunk_idx
+        {
+          // Empty entry facade with entry-level `export *`: load the entry module's host chunk
+          // before any direct re-export shortcut chunk (e.g., `export { v } from "./m2.js"`),
+          // so externals imported by the host run before those of re-exported sub-chunks.
+          ranks.entry(host).or_insert_with(&mut take_rank);
+          visited.insert(module);
+          self.push_kept_static_importees(module, &mut importees);
+          if let Some(normal) = module_table[module].as_normal() {
+            for rec in &normal.import_records {
+              if rec.meta.contains(ImportRecordMeta::IsExportStar)
+                && let Some(target) = rec.resolved_module
+              {
+                importees.push(target);
+              }
+            }
+          }
+          importees.drain(..).rev().collect::<Vec<_>>()
+        } else {
+          chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+        }
       }
       ChunkKind::Common => {
         // The runtime module has no import records, so no module of the chunk imports it.
@@ -499,8 +538,6 @@ impl GenerateStage<'_> {
         vec![lead_module]
       }
     };
-    let mut importees = vec![];
-    let mut visited = FxHashSet::default();
     let mut walked = 0;
     while let Some(module_idx) = stack.pop() {
       if !visited.insert(module_idx) {
@@ -1115,9 +1152,13 @@ impl GenerateStage<'_> {
     }
   }
 
+  #[expect(clippy::too_many_arguments)]
   fn collect_external_import(
     &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
     importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
     import_record: &ResolvedImportRecord,
     external_module_idx: ModuleIdx,
     imports_from_external_modules: &mut FxHashMap<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>,
@@ -1130,9 +1171,19 @@ impl GenerateStage<'_> {
     {
       dynamic_imports_from_external_modules.insert(external_module_idx);
     }
-    // Ensure the external module is imported in case it has side effects.
+    // Ensure the external module is imported in case it has side effects. An `export * from`
+    // record is imported by its chunk when `external_star_needs_chunk_import` is true (unless a
+    // deferred CJS closure loads it lazily).
     if matches!(import_record.kind, ImportKind::Import)
-      && !import_record.meta.contains(ImportRecordMeta::IsExportStar)
+      && chunk_graph.external_star_needs_chunk_import(
+        chunk_idx,
+        &self.link_output.metas[importer_idx],
+        importer_idx,
+        rec_idx,
+        import_record.meta,
+        external_module_idx,
+        self.options.format,
+      )
       && !self.is_lazy_external_import(importer_idx, import_record)
     {
       imports_from_external_modules.entry(external_module_idx).or_default();
@@ -1267,23 +1318,30 @@ impl GenerateStage<'_> {
           };
           module
             .import_records
-            .iter()
-            .filter_map(|rec| rec.resolved_module.map(|module_idx| (rec, module_idx)))
-            .for_each(|(rec, module_idx)| match &self.link_output.module_table[module_idx] {
-              Module::Normal(_) => self.collect_dynamic_chunk_import(
-                chunk_graph,
-                module.idx,
-                rec,
-                module_idx,
-                cross_chunk_dynamic_imports,
-              ),
-              Module::External(_) => self.collect_external_import(
-                module.idx,
-                rec,
-                module_idx,
-                imports_from_external_modules,
-                dynamic_imports_from_external_modules,
-              ),
+            .iter_enumerated()
+            .filter_map(|(rec_idx, rec)| {
+              rec.resolved_module.map(|module_idx| (rec_idx, rec, module_idx))
+            })
+            .for_each(|(rec_idx, rec, module_idx)| {
+              match &self.link_output.module_table[module_idx] {
+                Module::Normal(_) => self.collect_dynamic_chunk_import(
+                  chunk_graph,
+                  module.idx,
+                  rec,
+                  module_idx,
+                  cross_chunk_dynamic_imports,
+                ),
+                Module::External(_) => self.collect_external_import(
+                  chunk_graph,
+                  chunk_id,
+                  module.idx,
+                  rec_idx,
+                  rec,
+                  module_idx,
+                  imports_from_external_modules,
+                  dynamic_imports_from_external_modules,
+                ),
+              }
             });
 
           module
@@ -2713,6 +2771,12 @@ impl GenerateStage<'_> {
 /// rank order, in the positions that they already have. The other importees, for example the
 /// runtime chunk, keep their positions.
 /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+fn is_empty_entry_facade_with_star(chunk: &rolldown_common::Chunk) -> bool {
+  matches!(chunk.kind, ChunkKind::EntryPoint { .. })
+    && chunk.modules.is_empty()
+    && !chunk.entry_level_external_module_idx.is_empty()
+}
+
 fn sort_chunk_importees(
   chunk_graph: &ChunkGraph,
   importees: &mut [ChunkIdx],

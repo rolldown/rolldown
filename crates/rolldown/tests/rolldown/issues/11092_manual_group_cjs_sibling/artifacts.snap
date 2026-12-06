@@ -1,0 +1,34 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e1.js
+
+```js
+require("./grp.js");
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+## e2.js
+
+```js
+require("./grp.js");
+
+```
+
+## grp.js
+
+```js
+require("ext1");
+
+```

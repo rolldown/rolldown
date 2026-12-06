@@ -845,6 +845,7 @@ impl GenerateStage<'_> {
   /// See internal-docs/external-star-exports/implementation.md.
   pub(super) fn find_entry_level_external_module(&mut self, chunk_graph: &mut ChunkGraph) {
     let previous_records = std::mem::take(&mut chunk_graph.entry_level_star_records);
+    chunk_graph.entry_level_star_records_needing_chunk_import.clear();
     for chunk in chunk_graph.chunk_table.iter_mut() {
       chunk.entry_level_external_module_idx.clear();
     }
@@ -889,17 +890,65 @@ impl GenerateStage<'_> {
             externals.insert(importee_idx);
           }
         }
-        (!records.is_empty()).then_some((chunk_idx, records, externals))
+        (!records.is_empty()).then_some((chunk_idx, *module, records, externals))
       })
       .collect::<Vec<_>>();
 
-    for (chunk_idx, records, externals) in walks {
+    let mut flattened_by_entry: FxHashMap<ModuleIdx, FxHashSet<(ModuleIdx, ImportRecordIdx)>> =
+      FxHashMap::default();
+    for (chunk_idx, entry_module, records, externals) in walks {
       let mut externals = externals.into_iter().collect_vec();
       // Each statically imported external has a different exec order, so the order of the hash
       // set does not change the result.
       externals.sort_unstable_by_key(|idx| module_table[*idx].exec_order());
       chunk_graph.chunk_table[chunk_idx].entry_level_external_module_idx = externals;
+      flattened_by_entry.entry(entry_module).or_default().extend(records.iter().copied());
       chunk_graph.entry_level_star_records.extend(records);
+    }
+
+    if !chunk_graph.entry_level_star_records.is_empty() {
+      let mut records_by_owner: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>> = FxHashMap::default();
+      for &(owner, rec_idx) in &chunk_graph.entry_level_star_records {
+        records_by_owner.entry(owner).or_default().push(rec_idx);
+      }
+      // Check whether any entry (including dynamic entries whose facade collapsed) can reach a
+      // star-record owner via static/require imports without flattening that record at entry level.
+      for &entry_mod in self.link_output.entries.keys() {
+        if !self.link_output.metas[entry_mod].is_included {
+          continue;
+        }
+        let flattened = flattened_by_entry.get(&entry_mod);
+        let mut stack = vec![entry_mod];
+        let mut visited = FxHashSet::default();
+        while let Some(mod_idx) = stack.pop() {
+          if !visited.insert(mod_idx) {
+            continue;
+          }
+          if let Some(rec_indices) = records_by_owner.get(&mod_idx) {
+            for &rec_idx in rec_indices {
+              if !flattened.is_some_and(|set| set.contains(&(mod_idx, rec_idx))) {
+                chunk_graph
+                  .entry_level_star_records_needing_chunk_import
+                  .insert((mod_idx, rec_idx));
+              }
+            }
+          }
+          let Module::Normal(module) = &module_table[mod_idx] else {
+            continue;
+          };
+          for rec in &module.import_records {
+            if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+              continue;
+            }
+            let Some(target) = rec.resolved_module else {
+              continue;
+            };
+            if module_table[target].is_normal() && self.link_output.metas[target].is_included {
+              stack.push(target);
+            }
+          }
+        }
+      }
     }
 
     // The seeds are the modules with an entry-level star record from this walk or from the

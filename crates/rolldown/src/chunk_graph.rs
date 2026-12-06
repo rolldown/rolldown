@@ -4,7 +4,8 @@ use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
-  ImportRecordIdx, ModuleIdx, PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
+  ImportRecordIdx, ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation,
+  RuntimeHelper, SymbolRef, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -71,6 +72,11 @@ pub struct ChunkGraph {
   /// entry level (see `Chunk::entry_level_external_module_idx`).
   /// `find_entry_level_external_module` rebuilds this set and those lists together.
   pub entry_level_star_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  /// Subset of `entry_level_star_records` whose owning module is also reachable from at least one
+  /// entry that does not flatten the record at entry level (for example, a shared chunk imported
+  /// via `import './lib.js'` alongside another entry that does `export * from './lib.js'`).
+  /// Non-entry chunks hosting those modules must still emit a bare import of the external.
+  pub entry_level_star_records_needing_chunk_import: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -161,6 +167,7 @@ impl ChunkGraph {
       deferred_modules_run_at_load: FxHashSet::default(),
       run_at_load_anchors: FxHashMap::default(),
       entry_level_star_records: FxHashSet::default(),
+      entry_level_star_records_needing_chunk_import: FxHashSet::default(),
     }
   }
 
@@ -174,6 +181,56 @@ impl ChunkGraph {
     self.entry_level_star_records.contains(&(module_idx, rec_idx))
   }
 
+  /// Whether the importer's namespace declaration renders this `export * from '<external>'`
+  /// record, with its own `import * as` (ESM) or `require` (other formats).
+  /// See internal-docs/external-star-exports/implementation.md.
+  pub fn namespace_renders_external_star(
+    &self,
+    meta: &LinkingMetadata,
+    importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+    rec_meta: ImportRecordMeta,
+    format: OutputFormat,
+  ) -> bool {
+    rec_meta.contains(ImportRecordMeta::IsExportStar)
+      && meta.namespace_included
+      && meta.ns_star_external_re_export_emitted(
+        self.is_entry_level_star_record(importer_idx, rec_idx),
+        format,
+      )
+  }
+
+  /// Whether a static import record needs a bare chunk import on `chunk_idx`.
+  ///
+  /// Non-star imports always return `true`. An external `export *` record returns `false` when:
+  /// - the importer's namespace declaration renders the external import itself,
+  /// - `chunk_idx` already re-exports `external_idx` at entry level, or
+  /// - the record is flattened at entry level and every entry that can reach the importer already
+  ///   flattens the record on its live entry chunk.
+  ///
+  /// See internal-docs/external-star-exports/implementation.md.
+  #[expect(clippy::too_many_arguments)]
+  pub fn external_star_needs_chunk_import(
+    &self,
+    chunk_idx: ChunkIdx,
+    meta: &LinkingMetadata,
+    importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+    rec_meta: ImportRecordMeta,
+    external_idx: ModuleIdx,
+    format: OutputFormat,
+  ) -> bool {
+    if !rec_meta.contains(ImportRecordMeta::IsExportStar) {
+      return true;
+    }
+    if self.namespace_renders_external_star(meta, importer_idx, rec_idx, rec_meta, format)
+      || self.chunk_table[chunk_idx].is_entry_level_external(external_idx)
+    {
+      return false;
+    }
+    !self.is_entry_level_star_record(importer_idx, rec_idx)
+      || self.entry_level_star_records_needing_chunk_import.contains(&(importer_idx, rec_idx))
+  }
   /// This method groups the reference IDs of emitted entries by the index of the output chunk.
   ///
   /// If the chunk optimizer removes an entry facade from the output, another chunk provides the

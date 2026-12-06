@@ -310,6 +310,7 @@ The other JSON data has these fields:
 ## Limitations
 
 - [`watch()`](/reference/Function.watch), `rolldown --watch` and the dev engine (`experimental.devMode`) do not write a report.
+- A build with no module imports omits `module-graph.json`.
 - A build writes the report or the devtools log (`mode: 'full'`, the default). It does not write both.
 - The report is inside `node_modules`, so a clean install deletes it, together with the pinned baseline.
 - One bundle writes one report: when a bundle writes several outputs, the first output sets the folder, and the report describes the last output.
@@ -317,5 +318,5 @@ The other JSON data has these fields:
 ## Related tools
 
 - The default `'full'` mode writes the complete devtools event log. Use this mode when you need every event in `@rolldown/debug` or Vite DevTools.
-- [`bundleAnalyzerPlugin`](/builtin-plugins/bundle-analyzer) writes one analysis file of chunks and modules into the output folder. The report adds build and plugin timings, package data and the changes between builds. Rolldown writes the report outside the output folder.
+- The deprecated [`bundleAnalyzerPlugin`](/builtin-plugins/bundle-analyzer) writes one analysis file of chunks and modules into the output folder. Use the build report for bundle analysis, including chunk and module graphs, build and plugin timings, package data and changes between builds.
 - [`@rolldown/perf-kit`](/in-depth/perf-kit) measures page load, server startup and Cloudflare Worker startup for a coding agent that makes your app start faster. It reads `module-graph.json` to [find code that can load later](/in-depth/perf-kit#find-code-that-can-load-later), and it reads `chunk-graph.json` to [find chunks that start late](/in-depth/perf-kit#configure-the-build).

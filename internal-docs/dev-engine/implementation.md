@@ -808,8 +808,47 @@ Per changed file:
    again — the same contract as `watchChange`.
    The builtin `import.meta.glob` plugin uses this chain. See
    [import-meta-glob](../import-meta-glob/implementation.md).
-3. **Delete handling** — a deleted module cannot be re-fetched; the
-   update starts from its importers instead.
+3. **Delete handling** — `ScanStageCache::deleted_paths` holds the
+   files that a delete removed, until a create or update event brings
+   them back. The stage updates it from the whole batch before it
+   handles any file, so a folder delete is handled as one. A delete of
+   an earlier batch still counts. A watcher can report a folder delete
+   in several batches. The deleted modules stay in the graph with their
+   last code, so a later batch can reach them from a file they import.
+   A module counts as deleted (`ScanStageCache::is_deleted_module`)
+   when its id is such a path, or such a path plus a query or fragment:
+   the file's own module, its `?query` variants (`dep.js?split`,
+   rolldown#11970) and the lazy proxies of both. A configured entry
+   never counts: the config still needs it, so the update fetches it and
+   reports the missing file until the file is back. An entry that a
+   plugin emitted counts like any other module, because the cache keeps
+   it after the plugin stops emitting it.
+   - A deleted module is not fetched again. The update starts from its
+     importers instead, and an importer that counts as deleted too
+     passes this on to its own importers.
+   - A missing file still reports its error when an importer still
+     imports it, because the importer's resolution fails.
+   - A deleted module leaves `pending_rescans`, and
+     `ScanStageCache::still_needed` keeps none, so a failed scan never
+     queues one. A partial scan that retries `pending_rescans` drops a
+     deleted module too: a rebuild can queue one from
+     `pending_build_rescans`.
+   - A partial rebuild does not fetch a deleted file either. It fetches
+     the file's live importers in its place, as the HMR stage does
+     (`changed_resolved_ids` in `crates/rolldown/src/stages/scan_stage.rs`,
+     `ScanStageCache::add_live_importers_of_deleted`). So an importer
+     that still imports the file reports it, also when a `hotUpdate` hook
+     kept the HMR stage from fetching it.
+   - The next compile of a deleted lazy route scans and reports the
+     missing file (see
+     [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).
+   - A watcher can report a file's delete in a later batch than the
+     delete of a file it imports. The first batch then fetches the
+     importer from a missing file and fails once. The next batch
+     handles the delete.
+   - Tests: the `delete_query_variant_*` fixtures in
+     `crates/rolldown/tests/rolldown/topics/hmr/`, and
+     `packages/rolldown/tests/dev/dev-delete-query-variant.test.ts`.
 
 Then, across all files of the batch:
 

@@ -1,7 +1,13 @@
 mod add_watch_dir;
 mod add_watch_file;
+mod delete_query_variant_only;
+mod delete_query_variant_route;
+mod delete_query_variant_still_imported;
+mod delete_query_variant_two_files;
+mod delete_query_variant_two_steps;
 mod failing_patch;
 mod no_reload_after_full_build;
+mod query_variant_load_fallback;
 mod recover_after_generate_bundle_error;
 mod reload_after_failed_full_build;
 mod reload_after_failed_patch;

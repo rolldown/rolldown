@@ -178,6 +178,23 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // watched non-module file the module reads at runtime), so identical output does not make
     // the update empty. Vite ships hook-returned modules unconditionally.
     let mut hook_selected_modules = FxHashSet::default();
+    // The deletes of the whole batch count before any file is handled, so a folder delete is
+    // handled as one. A delete of an earlier batch still counts, because its modules stay in the
+    // graph: a later batch can reach them from a file they import.
+    for (path, event) in changed_file_paths {
+      let path = path.to_slash().into_owned();
+      if *event == WatcherChangeKind::Delete {
+        self.cache.deleted_paths.insert(path);
+      } else {
+        self.cache.deleted_paths.remove(&path);
+      }
+    }
+    let is_deleted = |module_idx: ModuleIdx| {
+      self.module_table().modules[module_idx]
+        .as_normal()
+        .is_some_and(|module| self.cache.is_deleted_module(&module.id))
+    };
+    let mut deleted_modules = FxHashSet::default();
     for (changed_file_path, event) in changed_file_paths {
       let changed_path = Path::new(changed_file_path);
       let changed_file_path = ArcStr::from(changed_file_path.to_slash());
@@ -247,12 +264,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         }
       }
 
+      // A deleted module is not fetched again: a variant reads the deleted file, and a fetched
+      // proxy imports it. The update starts from its importers instead. An importer that is
+      // deleted too (a variant is often imported by the deleted module itself) passes this on to
+      // its own importers.
       for module_idx in affected_modules {
-        if *event == WatcherChangeKind::Delete && Some(module_idx) == own_module_idx {
-          // A deleted module cannot be re-fetched — start the update from its importers.
-          if let Some(importers) = self.cache.importers.get(module_idx) {
-            changed_modules.extend(importers.iter().map(|imp| imp.importer_idx));
-          }
+        if is_deleted(module_idx) {
+          self.cache.add_live_importers_of_deleted(
+            module_idx,
+            &mut deleted_modules,
+            &mut changed_modules,
+          );
         } else {
           changed_modules.insert(module_idx);
           if hook_replaced {
@@ -261,6 +283,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         }
       }
     }
+
+    // An earlier failed scan may have queued a deleted module. It is not fetched again either.
+    let pending_rescans = std::mem::take(&mut self.cache.pending_rescans);
+    self.cache.pending_rescans = pending_rescans
+      .into_iter()
+      .filter(|queued| !self.cache.is_deleted_module(&queued.id))
+      .collect();
 
     tracing::trace!(
       changed_modules = %changed_modules
@@ -795,7 +824,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // template has an `import()`, and a failed scan never reaches `merge`, so a resolved
     // `import()` on the proxy means the graph already holds the route (from an earlier compile
     // or a build after the proxy was marked fetched). A route whose own proxy
-    // waits for a rescan scans again, so a deleted route file reports its error.
+    // waits for a rescan, or whose file a delete removed, scans again, so a deleted route file
+    // reports its error.
     // See internal-docs/lazy-compilation/design.md ("Repeat Visits").
     let route_merged =
       self.module_table().modules[entry_module_idx].as_normal().is_some_and(|proxy| {
@@ -804,8 +834,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           .iter()
           .any(|rec| rec.kind == ImportKind::DynamicImport && rec.resolved_module.is_some())
       });
-    let needs_scan =
-      !route_merged || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
+    let needs_scan = !route_merged
+      || self.cache.is_deleted_module(&resolved_id.id)
+      || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
 
     let phase_start = Instant::now();
     if needs_scan {
@@ -830,8 +861,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let fetch_result = module_loader.fetch_modules(fetch_mode).await;
       finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
-      let module_loader_output = fetch_result?;
       drop(module_loader);
+      let module_loader_output = fetch_result?;
 
       *merged = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);

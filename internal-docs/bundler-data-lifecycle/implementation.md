@@ -26,6 +26,7 @@ Bundler (long-lived)
   │     ├── importers
   │     ├── modules_with_changed_importers
   │     ├── pending_rescans
+  │     ├── deleted_paths
   │     ├── barrel_state
   │     ├── module_idx_by_abs_path
   │     └── module_idx_by_stable_id
@@ -89,6 +90,7 @@ Bundler.cache (ScanStageCache) ──(move)──> Bundle.cache (temporary holde
 | `importers`                      | Reverse dependency graph                                                                      |
 | `modules_with_changed_importers` | Modules whose `importers` records a partial scan mutated; drained by `merge`                  |
 | `pending_rescans`                | Work queue: files of an aborted (and reverted) partial scan; retried by the next partial scan |
+| `deleted_paths`                  | Files a delete removed; updates and rebuilds skip their modules                               |
 | `barrel_state`                   | Barrel export optimization state                                                              |
 | `module_idx_by_abs_path`         | Path-based lookup for watcher                                                                 |
 | `module_idx_by_stable_id`        | Stable ID lookup for HMR                                                                      |
@@ -175,13 +177,15 @@ master copy everything else is recovered from:
 - the scanned files go into `ScanStageCache::pending_rescans`, a work queue
   the next partial scan drains, so their errors keep surfacing until the
   files are fixed. Only files the graph still needs are queued — entries, or
-  files something still imports on the freshest edge state. A broken file
+  files something still imports on the freshest edge state, and never a
+  deleted file (see "Delete handling" in
+  [dev-engine/implementation.md](../dev-engine/implementation.md)). A broken file
   whose last import was removed by this very scan is dropped, otherwise its
   retry would fail every later build that a fresh build of the same tree
   would pass. A lazy compile's scan
   (`ModuleLoader::set_retry_pending_rescans(false)`) takes from the queue
   only the proxy it fetches, and on failure adds that proxy back next to the
-  files that were already queued (see
+  files that were already queued, unless the route's file is deleted (see
   [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).
 
 Two consumers depend on that queue's contents:
@@ -194,7 +198,7 @@ Two consumers depend on that queue's contents:
   revert, while the failed scan's modules still exist in `module_id_to_idx`
   and the live edge list.
 
-A build that fails after its scan updated the cache has merged the scanned modules, so a later build would not fetch them again, and an error that depends on fetching them would not come back: a problem a plugin collects while transforming and reports in `buildEnd`, for example. `repair_cache_after_failed_build` therefore queues the files the scan fetched in `ScanStageCache::pending_build_rescans`, again only those the graph still needs (`ScanStageCache::still_needed`), and every build fetches them again, through `pending_rescans`, until one gets through its scan. HMR updates leave that queue alone, because they do not run `buildEnd`.
+A build that fails after its scan updated the cache has merged the scanned modules, so a later build would not fetch them again, and an error that depends on fetching them would not come back: a problem a plugin collects while transforming and reports in `buildEnd`, for example. `repair_cache_after_failed_build` therefore queues the files the scan fetched in `ScanStageCache::pending_build_rescans`, again only those the graph still needs (`ScanStageCache::still_needed`), and every build fetches them again, through `pending_rescans`, until one gets through its scan. A file deleted since then is dropped instead. HMR updates leave that queue alone, because they do not run `buildEnd`.
 
 The invariant this buys: **between builds the cache is either empty or a
 valid graph any partial scan can build on.** The cache is empty (`snapshot`

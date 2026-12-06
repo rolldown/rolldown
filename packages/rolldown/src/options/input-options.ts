@@ -613,7 +613,7 @@ export interface InputOptions {
      * This map includes chunks with hashed filenames. Entry keys use their facade module ID. Common chunks
      * use their name; later chunks with the same name use the smallest module key among their original members.
      * Module keys distinguish cwd-relative filesystem paths from verbatim non-path IDs.
-     * Modules copied into a file by `experimentalInlineCommonChunks` remain in `moduleIds` but do not
+     * Modules copied into a file by `inlineChunks` remain in `moduleIds` but do not
      * affect that file's key.
      * Keeping these keys independent of content hashes reduces cascading cache invalidation when
      * a dependency changes.
@@ -730,7 +730,7 @@ export interface InputOptions {
      * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
      *
      * Some builds cannot keep the deferred evaluation yet, for example a build with
-     * `output.codeSplitting.experimentalInlineCommonChunks`. Then Rolldown lowers every deferred
+     * `output.codeSplitting.inlineChunks`. Then Rolldown lowers every deferred
      * import in the build to a normal import and emits a warning with the reason. The RFC lists
      * these builds.
      *

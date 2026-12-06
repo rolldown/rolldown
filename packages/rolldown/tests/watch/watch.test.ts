@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ModuleInfo, RolldownWatcher, WatchOptions } from 'rolldown';
+import type { ModuleInfo, OutputOptions, RolldownWatcher, WatchOptions } from 'rolldown';
 import { rolldown, watch as _watch } from 'rolldown';
 import { esmExternalRequirePlugin } from 'rolldown/plugins';
 import { sleep } from 'rolldown-tests/utils';
@@ -2080,5 +2080,162 @@ test.concurrent(
     } finally {
       await watcher.close();
     }
+  },
+);
+
+test.concurrent(
+  'watch emits ERROR and END when setup fails in options hook',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-options-hook-error',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'fail-options',
+          options() {
+            throw new Error('options setup failed');
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    let errorMessage: string | undefined;
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errorMessage = event.error.message;
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'END']);
+    expect(errorMessage).toBe('options setup failed');
+  },
+);
+
+test.concurrent(
+  'watch does not emit setup ERROR after immediate watcher.close()',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-close-before-setup-error',
+      retryCount,
+    );
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        codeSplitting: false,
+        manualChunks: () => 'vendor',
+      },
+    });
+    const events: string[] = [];
+    const closeFn = vi.fn();
+    watcher.on('event', (event) => {
+      events.push(event.code);
+    });
+    watcher.on('close', closeFn);
+
+    await watcher.close();
+    await sleep(50);
+
+    expect(closeFn).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([]);
+  },
+);
+
+test.concurrent.for([
+  ['configs', 'bad-first'],
+  ['configs', 'good-first'],
+  ['outputs', 'bad-first'],
+  ['outputs', 'good-first'],
+] as const)(
+  'watch isolates setup failure to its task (%s, %s)',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ([shape, order], { task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      `watch-sibling-setup-error-${shape}-${order}`,
+      retryCount,
+      'export const answer = 42;\n',
+    );
+    const badFile = path.join(dir, 'bad.js');
+    const validFile = path.join(dir, 'valid.js');
+    const badOutput: OutputOptions = {
+      format: 'es',
+      file: badFile,
+      codeSplitting: false,
+      manualChunks: () => 'vendor',
+    };
+    const goodOutput: OutputOptions = {
+      format: 'es',
+      file: validFile,
+    };
+    const outputs = order === 'bad-first' ? [badOutput, goodOutput] : [goodOutput, badOutput];
+    const config =
+      shape === 'configs'
+        ? outputs.map((output) => ({ input, output }))
+        : { input, output: outputs };
+
+    const watcher = watch(config);
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const errors: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errors.push(event.error.message);
+          await event.result.close();
+        } else if (event.code === 'BUNDLE_END') {
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(
+      order === 'bad-first'
+        ? ['START', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']
+        : ['START', 'BUNDLE_START', 'BUNDLE_END', 'ERROR', 'END'],
+    );
+    expect(errors).toEqual([
+      'Invalid configuration: "output.manualChunks" cannot be used when "output.codeSplitting" is set to false.',
+    ]);
+    expect(fs.existsSync(badFile)).toBe(false);
+    expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
   },
 );

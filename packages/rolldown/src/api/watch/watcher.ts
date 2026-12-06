@@ -1,4 +1,5 @@
 import {
+  type BindingBundlerOptions,
   type BindingWatcherEvent,
   BindingWatcher,
   shutdownAsyncRuntime,
@@ -9,11 +10,53 @@ import type { WatchOptions } from '../../options/watch-options';
 import { PluginDriver } from '../../plugin/plugin-driver';
 import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { arraify } from '../../utils/misc';
-import type { WatcherEmitter } from './watch-emitter';
+import type { RolldownWatcherEvent, WatcherEmitter } from './watch-emitter';
+
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+async function emitSetupErrorEvents(
+  emitter: WatcherEmitter,
+  errors: readonly Error[],
+  isClosed: () => boolean,
+): Promise<void> {
+  for (const error of errors) {
+    if (isClosed()) return;
+    await emitter.emit('event', {
+      code: 'ERROR',
+      error,
+      result: { close: async () => {} },
+    } satisfies RolldownWatcherEvent);
+  }
+}
+
+async function emitSetupErrors(
+  emitter: WatcherEmitter,
+  errors: readonly Error[],
+  isClosed: () => boolean,
+): Promise<void> {
+  if (isClosed()) return;
+  await emitter.emit('event', { code: 'START' } satisfies RolldownWatcherEvent);
+  await emitSetupErrorEvents(emitter, errors, isClosed);
+  if (isClosed()) return;
+  await emitter.emit('event', { code: 'END' } satisfies RolldownWatcherEvent);
+}
 
 function createEventCallback(
   emitter: WatcherEmitter,
+  initialFailedSlots?: readonly Error[][],
+  isClosed: () => boolean = () => false,
 ): (event: BindingWatcherEvent) => Promise<void> {
+  // Interleave tasks that failed option setup into the initial build cycle at their original
+  // config/output positions so valid sibling watch tasks still run and write their outputs.
+  let nextFailedSlot = initialFailedSlots ? 0 : -1;
+
+  const flushFailedSlot = async (slot: number) => {
+    if (!initialFailedSlots || slot < 0 || slot >= initialFailedSlots.length) return;
+    await emitSetupErrorEvents(emitter, initialFailedSlots[slot], isClosed);
+  };
+
   return async (event: BindingWatcherEvent) => {
     switch (event.eventKind()) {
       case 'event': {
@@ -26,6 +69,9 @@ function createEventCallback(
             output: [output],
             result,
           });
+          if (nextFailedSlot >= 0) {
+            await flushFailedSlot(nextFailedSlot++);
+          }
         } else if (code === 'ERROR') {
           const data = event.bundleErrorData();
           await emitter.emit('event', {
@@ -33,8 +79,25 @@ function createEventCallback(
             error: aggregateBindingErrorsIntoJsError(data.error),
             result: data.result,
           });
+          if (nextFailedSlot >= 0) {
+            await flushFailedSlot(nextFailedSlot++);
+          }
+        } else if (code === 'START') {
+          await emitter.emit('event', { code: 'START' });
+          if (nextFailedSlot === 0) {
+            await flushFailedSlot(nextFailedSlot++);
+          }
+        } else if (code === 'END') {
+          if (initialFailedSlots && nextFailedSlot >= 0) {
+            while (nextFailedSlot < initialFailedSlots.length) {
+              await flushFailedSlot(nextFailedSlot++);
+            }
+            nextFailedSlot = -1;
+            if (isClosed()) return;
+          }
+          await emitter.emit('event', { code: 'END' });
         } else {
-          await emitter.emit('event', { code: code as 'START' | 'BUNDLE_START' | 'END' });
+          await emitter.emit('event', { code: code as 'BUNDLE_START' });
         }
         break;
       }
@@ -102,19 +165,58 @@ export async function createWatcher(
     await emitter.emit('close');
   };
 
-  const options = arraify(input);
-  const bundlerOptions = await Promise.all(
-    options
-      .map((option) =>
-        arraify(option.output || {}).map(async (output) => {
-          const inputOptions = await PluginDriver.callOptionsHook(option, true);
-          return createBundlerOptions(inputOptions, output, true);
-        }),
-      )
-      .flat(),
-  );
-  if (closed) return;
-  const callback = createEventCallback(emitter);
-  const bindingWatcher = new BindingWatcher(bundlerOptions, callback);
-  new Watcher(emitter, bindingWatcher);
+  const failedSlots: Error[][] = [[]];
+  try {
+    const options = arraify(input);
+    const settled = await Promise.allSettled(
+      options
+        .map((option) =>
+          arraify(option.output || {}).map(async (output) => {
+            const inputOptions = await PluginDriver.callOptionsHook(option, true);
+            return createBundlerOptions(inputOptions, output, true);
+          }),
+        )
+        .flat(),
+    );
+    if (closed) return;
+
+    const validOptions: BindingBundlerOptions[] = [];
+    let hasFailedTasks = false;
+    for (const result of settled) {
+      if (result.status === 'fulfilled') {
+        validOptions.push(result.value);
+        failedSlots.push([]);
+      } else {
+        hasFailedTasks = true;
+        failedSlots[failedSlots.length - 1].push(toError(result.reason));
+      }
+    }
+
+    if (validOptions.length === 0 && hasFailedTasks) {
+      const errors = failedSlots[0];
+      // Defer so watch() returns the emitter before START/ERROR/END fire, matching
+      // Watcher's nextTick startup. See internal-docs/watch-mode/implementation.md.
+      process.nextTick(() => {
+        void emitSetupErrors(emitter, errors, () => closed);
+      });
+      return;
+    }
+
+    let watcher: Watcher | undefined;
+    const callback = createEventCallback(
+      emitter,
+      hasFailedTasks ? failedSlots : undefined,
+      () => watcher?.closed ?? closed,
+    );
+    const bindingWatcher = new BindingWatcher(validOptions, callback);
+    watcher = new Watcher(emitter, bindingWatcher);
+  } catch (err) {
+    if (closed) return;
+    const errors = [...failedSlots.flat(), toError(err)];
+    // Defer so watch() returns the emitter before START/ERROR/END fire, matching
+    // Watcher's nextTick startup. See internal-docs/watch-mode/implementation.md.
+    process.nextTick(() => {
+      void emitSetupErrors(emitter, errors, () => closed);
+    });
+  }
 }

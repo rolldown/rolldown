@@ -156,6 +156,11 @@ pub struct LinkStage<'a> {
   pub relaxed_side_effect_modules: FxHashSet<ModuleIdx>,
   /// Lazily computed static-import components for entry-independent constant lookups.
   import_cycles: refine_stmt_side_effects::ImportCycles,
+  /// Provenance for unwrapping `WrapKind::Esm` modules whose only `codeSplitting: false`
+  /// dynamic importers were eliminated by tree-shaking (issue #11692). Stays `None` on builds
+  /// with code splitting enabled, dev mode, tree-shaking disabled, or no unwrap candidates.
+  pub(in crate::stages::link_stage) dead_dynamic_import_unwrap:
+    Option<wrapping::DeadDynamicImportUnwrapState>,
 }
 
 impl<'a> LinkStage<'a> {
@@ -288,6 +293,7 @@ impl<'a> LinkStage<'a> {
       tla_keyword_span_map: scan_stage_output.tla_keyword_span_map,
       has_enum_inlining: false,
       promoted_constant_writers: Vec::new(),
+      dead_dynamic_import_unwrap: None,
     }
   }
 
@@ -322,6 +328,7 @@ impl<'a> LinkStage<'a> {
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();
     self.patch_module_dependencies();
+    self.prune_unreachable_modules_after_unwrapping();
 
     tracing::trace!(
       modules = self.metas.len(),

@@ -1,0 +1,22 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function() {
+	// HIDDEN [\0rolldown/runtime.js]
+	// heavy.js
+	var import_cjs_dep = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+		module.exports = { value: 42 };
+	})))());
+	function Heavy() {
+		return `cjs:${import_cjs_dep.default.value}`;
+	}
+	// main.js
+	globalThis.__issue11692CjsResult = Heavy();
+})();
+
+```

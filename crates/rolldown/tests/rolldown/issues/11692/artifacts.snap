@@ -1,0 +1,28 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function() {
+	// names.js
+	const NAMES = {
+		A: "a",
+		B: "b",
+		C: "c"
+	};
+	// label.js
+	function label(value) {
+		return `[${value}]`;
+	}
+	// heavy.js
+	function Heavy() {
+		return label(NAMES.A);
+	}
+	// main.js
+	globalThis.__issue11692Result = Heavy();
+})();
+
+```

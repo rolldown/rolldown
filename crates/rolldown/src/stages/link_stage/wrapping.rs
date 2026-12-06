@@ -1,10 +1,11 @@
 use oxc::semantic::ScopeFlags;
-use oxc_index::index_vec;
+use oxc_index::{IndexVec, index_vec};
 use petgraph::prelude::DiGraphMap;
 use rolldown_common::{
-  ExportsKind, GetLocalDb, ImportKind, IndexModules, Module, ModuleIdx, NormalModule,
-  NormalizedBundlerOptions, OutputFormat, RuntimeHelper, RuntimeModuleBrief, Specifier, StmtInfo,
-  StmtInfoMeta, StmtInfos, SymbolRefDb, TaggedSymbolRef, WrapKind,
+  ExportsKind, GetLocalDb, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules, Module,
+  ModuleIdx, ModuleNamespaceIncludedReason, NormalModule, NormalizedBundlerOptions, OutputFormat,
+  RuntimeHelper, RuntimeModuleBrief, Specifier, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRefDb, TaggedSymbolRef, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -13,6 +14,18 @@ use smallvec::smallvec;
 use crate::types::linking_metadata::{DeferredCjsNamespace, LinkingMetadata, LinkingMetadataVec};
 
 use super::LinkStage;
+
+/// Tracks `codeSplitting: false` dynamic-import wrapping provenance so `include_statements` can
+/// unwrap `WrapKind::Esm` modules whose only dynamic importers were tree-shaken (issue #11692),
+/// without touching modules wrapped for `require()`, CommonJS, `import defer`, or live `import()`.
+#[derive(Debug, Default)]
+pub(in crate::stages::link_stage) struct DeadDynamicImportUnwrapState {
+  pub dynamic_import_records: Vec<(ModuleIdx, ImportRecordIdx, ModuleIdx)>,
+  pub require_wrap_roots: Vec<ModuleIdx>,
+  pub permanent_wrapped: IndexBitSet<ModuleIdx>,
+  pub visited_via_dynamic_in_sort: IndexBitSet<ModuleIdx>,
+  pub did_unwrap: bool,
+}
 
 struct Context<'a> {
   pub visited_modules: &'a mut IndexBitSet<ModuleIdx>,
@@ -179,6 +192,8 @@ impl LinkStage<'_> {
       self.wrap_grouped_eager_siblings(&mut deferred_closure);
     }
 
+    self.record_permanent_wrapped_modules();
+
     for m in &self.module_table.modules {
       let Some(ecma_module) = m.as_normal() else { continue };
       let idx = ecma_module.idx;
@@ -199,6 +214,349 @@ impl LinkStage<'_> {
       self.reference_tracked_dependency_wrappers();
     }
     deferred_esm_targets
+  }
+
+  #[inline]
+  pub(in crate::stages::link_stage) fn can_unwrap_dead_dynamic_import_esm(&self) -> bool {
+    self.options.code_splitting.is_disabled()
+      && !self.options.is_dev_mode_enabled()
+      && self.options.treeshake.is_some()
+  }
+
+  /// Marks every module wrapped for any non-dynamic reason (`require()`, `WrapKind::Cjs`,
+  /// `import defer`) and its transitive non-dynamic dependencies as permanently wrapped.
+  /// Drops tracking state immediately if no dynamic-import-only `WrapKind::Esm` candidate exists.
+  fn record_permanent_wrapped_modules(&mut self) {
+    let Some(mut state) = self.dead_dynamic_import_unwrap.take() else {
+      return;
+    };
+    let runtime_idx = self.runtime.id();
+    let module_count = self.module_table.modules.len();
+    let mut permanent_wrapped = IndexBitSet::new(module_count);
+    let mut stack = Vec::new();
+    let push_root = |idx: ModuleIdx,
+                     permanent_wrapped: &mut IndexBitSet<ModuleIdx>,
+                     stack: &mut Vec<ModuleIdx>,
+                     modules: &IndexModules| {
+      if idx != runtime_idx && modules[idx].is_normal() && permanent_wrapped.set_bit(idx) {
+        stack.push(idx);
+      }
+    };
+
+    for &idx in &state.require_wrap_roots {
+      push_root(idx, &mut permanent_wrapped, &mut stack, &self.module_table.modules);
+    }
+    state.require_wrap_roots.clear();
+    state.require_wrap_roots.shrink_to_fit();
+
+    for (idx, meta) in self.metas.iter_enumerated() {
+      if matches!(meta.wrap_kind(), WrapKind::Cjs) || meta.wrapped_by_import_defer {
+        push_root(idx, &mut permanent_wrapped, &mut stack, &self.module_table.modules);
+      }
+    }
+
+    while let Some(idx) = stack.pop() {
+      let Module::Normal(module) = &self.module_table[idx] else { continue };
+      for rec in &module.import_records {
+        if rec.kind != ImportKind::DynamicImport
+          && let Some(dep_idx) = rec.resolved_module
+        {
+          push_root(dep_idx, &mut permanent_wrapped, &mut stack, &self.module_table.modules);
+        }
+      }
+    }
+
+    let mut has_candidate = false;
+    let mut visited = IndexBitSet::new(module_count);
+    for &(_, _, target_idx) in &state.dynamic_import_records {
+      if target_idx != runtime_idx
+        && !permanent_wrapped.has_bit(target_idx)
+        && self.module_table[target_idx].is_normal()
+        && visited.set_bit(target_idx)
+      {
+        stack.push(target_idx);
+      }
+    }
+    while let Some(idx) = stack.pop() {
+      if matches!(self.metas[idx].wrap_kind(), WrapKind::Esm) {
+        has_candidate = true;
+        break;
+      }
+      let Module::Normal(module) = &self.module_table[idx] else { continue };
+      for rec in &module.import_records {
+        if rec.kind != ImportKind::DynamicImport
+          && let Some(dep_idx) = rec.resolved_module
+          && dep_idx != runtime_idx
+          && !permanent_wrapped.has_bit(dep_idx)
+          && self.module_table[dep_idx].is_normal()
+          && visited.set_bit(dep_idx)
+        {
+          stack.push(dep_idx);
+        }
+      }
+    }
+
+    if has_candidate {
+      state.permanent_wrapped = permanent_wrapped;
+      self.dead_dynamic_import_unwrap = Some(state);
+    }
+  }
+
+  /// Surgically unwraps `WrapKind::Esm` modules that were wrapped solely due to
+  /// `codeSplitting: false` `import()` calls that tree-shaking eliminated (issue #11692).
+  /// Never unwraps modules reachable from `require()`, `WrapKind::Cjs`, `import defer`, or
+  /// surviving `import()` edges, and touches only the unwrapped subgraph and its direct importers.
+  pub(in crate::stages::link_stage) fn unwrap_dead_dynamic_import_esm_modules(
+    &mut self,
+    is_module_included_vec: &mut IndexBitSet<ModuleIdx>,
+    is_stmt_info_included_vec: &mut IndexVec<ModuleIdx, IndexBitSet<StmtInfoIdx>>,
+    used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
+  ) {
+    let Some(state) = self.dead_dynamic_import_unwrap.take() else {
+      return;
+    };
+    let runtime_idx = self.runtime.id();
+    let module_count = self.module_table.modules.len();
+
+    let mut live_dynamic_roots = Vec::new();
+    let mut dead_dynamic_records = Vec::new();
+    for &(importer_idx, rec_idx, target_idx) in &state.dynamic_import_records {
+      let is_live = is_module_included_vec.has_bit(importer_idx)
+        && self.module_table[importer_idx].as_normal().is_some_and(|importer| {
+          let rec = &importer.import_records[rec_idx];
+          if rec.meta.contains(ImportRecordMeta::DeadDynamicImport) {
+            return false;
+          }
+          self.stmt_infos[importer_idx]
+            .iter_enumerated()
+            .find(|(_, stmt_info)| stmt_info.import_records.contains(&rec_idx))
+            .is_none_or(|(stmt_idx, _)| is_stmt_info_included_vec[importer_idx].has_bit(stmt_idx))
+        });
+      if is_live {
+        live_dynamic_roots.push(target_idx);
+      } else {
+        dead_dynamic_records.push((importer_idx, rec_idx, target_idx));
+      }
+    }
+
+    if dead_dynamic_records.is_empty() {
+      return;
+    }
+
+    let mut must_stay_wrapped = state.permanent_wrapped;
+    let mut stack = Vec::new();
+    for target_idx in live_dynamic_roots {
+      if target_idx != runtime_idx
+        && self.module_table[target_idx].is_normal()
+        && must_stay_wrapped.set_bit(target_idx)
+      {
+        stack.push(target_idx);
+      }
+    }
+    while let Some(idx) = stack.pop() {
+      let Module::Normal(module) = &self.module_table[idx] else { continue };
+      for rec in &module.import_records {
+        if rec.kind != ImportKind::DynamicImport
+          && let Some(dep_idx) = rec.resolved_module
+          && dep_idx != runtime_idx
+          && self.module_table[dep_idx].is_normal()
+          && must_stay_wrapped.set_bit(dep_idx)
+        {
+          stack.push(dep_idx);
+        }
+      }
+    }
+
+    let mut unwrapped_modules = IndexBitSet::new(module_count);
+    let mut unwrapped_list = Vec::new();
+    for &(_, _, target_idx) in &dead_dynamic_records {
+      if target_idx != runtime_idx
+        && !must_stay_wrapped.has_bit(target_idx)
+        && matches!(self.metas[target_idx].wrap_kind(), WrapKind::Esm)
+        && unwrapped_modules.set_bit(target_idx)
+      {
+        stack.push(target_idx);
+      }
+    }
+    while let Some(idx) = stack.pop() {
+      unwrapped_list.push(idx);
+      let Module::Normal(module) = &self.module_table[idx] else { continue };
+      for rec in &module.import_records {
+        if rec.kind != ImportKind::DynamicImport
+          && let Some(dep_idx) = rec.resolved_module
+          && dep_idx != runtime_idx
+          && !must_stay_wrapped.has_bit(dep_idx)
+          && matches!(self.metas[dep_idx].wrap_kind(), WrapKind::Esm)
+          && unwrapped_modules.set_bit(dep_idx)
+        {
+          stack.push(dep_idx);
+        }
+      }
+    }
+
+    if unwrapped_list.is_empty() {
+      return;
+    }
+
+    let mut unwrapped_wrapper_refs = FxHashSet::default();
+    let mut affected_importers = FxHashSet::default();
+    let mut needs_resort = false;
+    for &idx in &unwrapped_list {
+      if is_module_included_vec.has_bit(idx) && state.visited_via_dynamic_in_sort.has_bit(idx) {
+        needs_resort = true;
+      }
+      let meta = &mut self.metas[idx];
+      meta.set_wrap_kind(WrapKind::None);
+      if let Some(wrapper_ref) = meta.wrapper_ref.take() {
+        unwrapped_wrapper_refs.insert(wrapper_ref);
+        used_symbol_refs_builder.remove(wrapper_ref);
+        meta.referenced_symbols_by_entry_point_chunk.retain(|(sym_ref, _)| *sym_ref != wrapper_ref);
+      }
+      if let Some(wrapper_stmt_idx) = meta.wrapper_stmt_info.take() {
+        *self.stmt_infos[idx].get_mut(wrapper_stmt_idx) = StmtInfo::default();
+        is_stmt_info_included_vec[idx].clear_bit(wrapper_stmt_idx);
+      }
+      if let Module::Normal(module) = &self.module_table[idx] {
+        affected_importers.extend(module.importers_idx.iter().copied());
+        affected_importers.extend(module.dynamic_importers_idx.iter().copied());
+      }
+    }
+    for &(importer_idx, _, target_idx) in &dead_dynamic_records {
+      if unwrapped_modules.has_bit(target_idx) {
+        affected_importers.insert(importer_idx);
+      }
+    }
+
+    for importer_idx in affected_importers {
+      let Module::Normal(importer) = &self.module_table[importer_idx] else { continue };
+      for stmt_info in &mut self.stmt_infos[importer_idx].infos {
+        if stmt_info.import_records.is_empty() {
+          continue;
+        }
+        stmt_info.referenced_symbols.retain(|reference| match reference {
+          SymbolOrMemberExprRef::Symbol(sym_ref) => !unwrapped_wrapper_refs.contains(sym_ref),
+          SymbolOrMemberExprRef::MemberExpr(_) => true,
+        });
+        for &rec_idx in &stmt_info.import_records {
+          let rec = &importer.import_records[rec_idx];
+          let Some(importee_idx) = rec.resolved_module else { continue };
+          if !unwrapped_modules.has_bit(importee_idx) {
+            continue;
+          }
+          match rec.kind {
+            ImportKind::Import => {
+              let is_reexport_all = rec.meta.contains(ImportRecordMeta::IsExportStar);
+              stmt_info.eval_flags =
+                (is_reexport_all && self.metas[importee_idx].has_dynamic_exports).into();
+            }
+            ImportKind::DynamicImport if rec.meta.contains(ImportRecordMeta::DeadDynamicImport) => {
+              if let Module::Normal(importee) = &self.module_table[importee_idx] {
+                let has_other_live_ref_to_importee =
+                  stmt_info.import_records.iter().any(|&other| {
+                    other != rec_idx
+                      && importer.import_records[other].resolved_module == Some(importee_idx)
+                      && !importer.import_records[other]
+                        .meta
+                        .contains(ImportRecordMeta::DeadDynamicImport)
+                  });
+                if !has_other_live_ref_to_importee {
+                  let ns_ref = importee.namespace_object_ref;
+                  stmt_info.referenced_symbols.retain(|reference| match reference {
+                    SymbolOrMemberExprRef::Symbol(sym_ref) => *sym_ref != ns_ref,
+                    SymbolOrMemberExprRef::MemberExpr(_) => true,
+                  });
+                }
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+    }
+
+    let any_remaining_esm_wrapper = must_stay_wrapped.index_of_one().any(|idx| {
+      let meta = &self.metas[idx];
+      is_module_included_vec.has_bit(idx)
+        && matches!(meta.wrap_kind(), WrapKind::Esm)
+        && meta.import_defer_tracked_deps.is_none()
+        && !meta.deferred_self_check
+    });
+    if !any_remaining_esm_wrapper {
+      let helper_name = if self.options.profiler_names { "__esm" } else { "__esmMin" };
+      let esm_helper_ref = self.runtime.resolve_symbol(helper_name);
+      for &stmt_idx in self.stmt_infos[runtime_idx].declared_stmts_by_symbol(&esm_helper_ref) {
+        is_stmt_info_included_vec[runtime_idx].clear_bit(stmt_idx);
+      }
+      used_symbol_refs_builder.remove(esm_helper_ref);
+      if is_stmt_info_included_vec[runtime_idx].bit_count() == 0
+        && !self.module_table[runtime_idx].side_effects().has_side_effects()
+      {
+        is_module_included_vec.clear_bit(runtime_idx);
+      }
+    }
+
+    if needs_resort {
+      let dead_record_set: FxHashSet<(ModuleIdx, ImportRecordIdx)> = dead_dynamic_records
+        .iter()
+        .map(|&(importer_idx, rec_idx, _)| (importer_idx, rec_idx))
+        .collect();
+      let mut extra_roots = Vec::new();
+      let mut seen_extra = IndexBitSet::new(module_count);
+      for &(_, _, target_idx) in &dead_dynamic_records {
+        if !self.entries.contains_key(&target_idx) && seen_extra.set_bit(target_idx) {
+          extra_roots.push(target_idx);
+        }
+      }
+      self.resort_modules_ignoring_dead_dynamic_imports(&dead_record_set, &extra_roots);
+    }
+
+    self.dead_dynamic_import_unwrap =
+      Some(DeadDynamicImportUnwrapState { did_unwrap: true, ..Default::default() });
+  }
+
+  /// Drops modules that became unreachable from any entry once dead dynamic-import wrappers were
+  /// removed, preserving code-splitting's invariant that every included normal module has
+  /// non-empty reachability bits.
+  pub(in crate::stages::link_stage) fn prune_unreachable_modules_after_unwrapping(&mut self) {
+    if !self.dead_dynamic_import_unwrap.as_ref().is_some_and(|state| state.did_unwrap) {
+      return;
+    }
+    let runtime_idx = self.runtime.id();
+    let mut reachable = IndexBitSet::new(self.module_table.modules.len());
+    let mut stack = Vec::new();
+    for &entry_idx in self.entries.keys() {
+      if self.module_table[entry_idx].is_normal()
+        && self.metas[entry_idx].is_included
+        && reachable.set_bit(entry_idx)
+      {
+        stack.push(entry_idx);
+      }
+    }
+    while let Some(idx) = stack.pop() {
+      for &dep_idx in &self.metas[idx].load_dependencies {
+        if self.module_table[dep_idx].is_normal()
+          && self.metas[dep_idx].is_included
+          && reachable.set_bit(dep_idx)
+        {
+          stack.push(dep_idx);
+        }
+      }
+    }
+    for idx in self.metas.indices() {
+      if !self.metas[idx].is_included || reachable.has_bit(idx) {
+        continue;
+      }
+      if self.module_table[idx].is_normal() {
+        let meta = &mut self.metas[idx];
+        meta.is_included = false;
+        meta.stmt_info_included = IndexBitSet::new(self.stmt_infos[idx].len());
+        meta.module_namespace_included_reason = ModuleNamespaceIncludedReason::empty();
+        meta.depended_runtime_helper = RuntimeHelper::default();
+        if idx == runtime_idx {
+          self.used_symbol_refs_builder.remove_owned_by(runtime_idx);
+        }
+      }
+    }
   }
 }
 

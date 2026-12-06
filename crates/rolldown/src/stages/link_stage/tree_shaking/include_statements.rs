@@ -494,6 +494,12 @@ impl LinkStage<'_> {
       rec.meta.insert(ImportRecordMeta::DeadDynamicImport);
     }
 
+    self.unwrap_dead_dynamic_import_esm_modules(
+      &mut is_module_included_vec,
+      &mut is_stmt_info_included_vec,
+      &mut used_symbol_refs_builder,
+    );
+
     self
       .module_table
       .modules

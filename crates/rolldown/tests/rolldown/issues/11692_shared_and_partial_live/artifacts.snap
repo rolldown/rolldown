@@ -1,0 +1,59 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function() {
+	// HIDDEN [\0rolldown/runtime.js]
+	// exclusive.js
+	const exclusive = { tag: "exclusive" };
+	// shared.js
+	var shared;
+	var init_shared = __esmMin((() => {
+		shared = { tag: "shared" };
+	}));
+	// heavy.js
+	init_shared();
+	function heavy() {
+		return `${exclusive.tag}:${shared.tag}`;
+	}
+	// partial-dep.js
+	var partialDep;
+	var init_partial_dep = __esmMin((() => {
+		partialDep = { tag: "dep" };
+	}));
+	// partial.js
+	var partial_exports = /* @__PURE__ */ __exportAll({ partial: () => partial });
+	function partial() {
+		return `partial:${partialDep.tag}`;
+	}
+	var init_partial = __esmMin((() => {
+		init_partial_dep();
+	}));
+	// other.js
+	var other_exports = /* @__PURE__ */ __exportAll({ other: () => other });
+	function other() {
+		return `other:${shared.tag}`;
+	}
+	var init_other = __esmMin((() => {
+		init_shared();
+	}));
+	// live-lazy.js
+	function liveOther() {
+		return Promise.resolve().then(() => (init_other(), other_exports));
+	}
+	function livePartial() {
+		return Promise.resolve().then(() => (init_partial(), partial_exports));
+	}
+	// main.js
+	globalThis.__issue11692Shared = {
+		heavyVal: heavy(),
+		loadOther: liveOther,
+		loadPartial: livePartial
+	};
+})();
+
+```

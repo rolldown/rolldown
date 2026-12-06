@@ -1,0 +1,27 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function() {
+	// early.js
+	globalThis.__issue11692Order.push("early");
+	// heavy.js
+	globalThis.__issue11692Order.push("heavy");
+	function Heavy() {
+		return "H";
+	}
+	// cycle-b.js
+	globalThis.__issue11692Order.push("cycle-b");
+	const b = ["b"].join("");
+	// cycle-a.js
+	globalThis.__issue11692Order.push("cycle-a");
+	const a = `a:${b}`;
+	// main.js
+	globalThis.__issue11692Order.push(Heavy(), a);
+})();
+
+```

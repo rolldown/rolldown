@@ -82,6 +82,11 @@ impl UsedSymbolRefsBuilder {
   }
 
   #[inline]
+  pub fn remove(&mut self, symbol_ref: SymbolRef) {
+    self.inner.remove(symbol_ref);
+  }
+
+  #[inline]
   pub fn contains(&self, symbol_ref: &SymbolRef) -> bool {
     self.inner.contains(symbol_ref)
   }
@@ -123,6 +128,17 @@ impl UsedSymbolSet {
   }
 
   #[inline]
+  fn remove(&mut self, symbol: SymbolRef) {
+    if symbol.symbol.index() < 64
+      && let Some(bits) = self.first_64_by_module.get_mut(symbol.owner.index())
+    {
+      *bits &= !(1 << symbol.symbol.index());
+    } else {
+      self.overflow.remove(&symbol);
+    }
+  }
+
+  #[inline]
   fn contains(&self, symbol: &SymbolRef) -> bool {
     if symbol.symbol.index() < 64
       && let Some(bits) = self.first_64_by_module.get(symbol.owner.index())
@@ -147,10 +163,13 @@ fn removing_one_module_clears_its_low_and_high_symbols() {
     }
   }
   builder.remove_owned_by(ModuleIdx::from_raw(1));
+  builder.remove(symbol(0, 63));
+  builder.remove(symbol(0, 129));
   let symbols = builder.seal();
   for owner in 0..3 {
     for index in [0, 63, 64, 129] {
-      assert_eq!(symbols.contains(&symbol(owner, index)), owner != 1);
+      let expected = owner != 1 && !(owner == 0 && matches!(index, 63 | 129));
+      assert_eq!(symbols.contains(&symbol(owner, index)), expected);
     }
     assert!(!symbols.contains(&symbol(owner, 62)));
   }

@@ -26,18 +26,38 @@ impl LinkStage<'_> {
     // a `require()` that returns a promise. See
     // internal-docs/linking/determine-module-exports-kind/implementation.md.
     let code_splitting_disabled = self.options.code_splitting.is_disabled();
-    let required: Vec<ModuleIdx> = self
-      .module_table
-      .modules
-      .iter()
-      .filter_map(Module::as_normal)
-      .flat_map(|m| &m.import_records)
-      .filter(|rec| {
-        rec.kind == ImportKind::Require
-          || (rec.kind == ImportKind::DynamicImport && code_splitting_disabled)
-      })
-      .filter_map(|rec| rec.resolved_module)
-      .collect();
+    let track_dynamic_unwrap = self.dead_dynamic_import_unwrap.is_some();
+    let mut required = Vec::new();
+    let mut require_wrap_roots = Vec::new();
+    let mut dynamic_import_records = Vec::new();
+    for m in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      for (rec_idx, rec) in m.import_records.iter_enumerated() {
+        let Some(target_idx) = rec.resolved_module else { continue };
+        match rec.kind {
+          ImportKind::Require => {
+            required.push(target_idx);
+            if track_dynamic_unwrap && self.module_table[target_idx].is_normal() {
+              require_wrap_roots.push(target_idx);
+            }
+          }
+          ImportKind::DynamicImport if code_splitting_disabled => {
+            required.push(target_idx);
+            if track_dynamic_unwrap && self.module_table[target_idx].is_normal() {
+              dynamic_import_records.push((m.idx, rec_idx, target_idx));
+            }
+          }
+          _ => {}
+        }
+      }
+    }
+    if track_dynamic_unwrap {
+      if dynamic_import_records.is_empty() {
+        self.dead_dynamic_import_unwrap = None;
+      } else if let Some(state) = &mut self.dead_dynamic_import_unwrap {
+        state.require_wrap_roots = require_wrap_roots;
+        state.dynamic_import_records = dynamic_import_records;
+      }
+    }
     for module_idx in required {
       if let Some(module) = self.module_table[module_idx].as_normal() {
         let wrap_kind = match module.exports_kind {

@@ -60,11 +60,31 @@ const restoreGeneratedSources = process.argv.includes(PRESERVE_FLAG)
 // that flavor, and then adds the flavor to the root loader. So the threadless
 // build and the other builds each leave the other's files alone.
 // See internal-docs/workerd-managed-instance/implementation.md.
+const ROOT_LOADERS = ['binding.cjs', 'binding.d.cts', 'browser.js'];
+if (argsOptions.target === WASI_SINGLE_TARGET) {
+  // A threadless build killed earlier can leave these set aside; napi would then write its own.
+  const missing = ROOT_LOADERS.filter((name) => !existsSync(join(SOURCE_DIR, name)));
+  if (missing.length > 0) {
+    throw new Error(
+      `${missing.join(', ')} missing from packages/rolldown/src: run \`git checkout -- packages/rolldown/src\``,
+    );
+  }
+}
 const restoreSetAside = setAside(
   argsOptions.target === WASI_SINGLE_TARGET
-    ? (name) => name === 'binding.cjs' || name === 'binding.d.cts' || name === 'browser.js'
+    ? (name) => ROOT_LOADERS.includes(name)
     : (name) => /^rolldown-binding\.(?:wasip1[.-]|wasm32-wasip1\.)/.test(name),
 );
+for (const [signal, code] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+] as const) {
+  process.once(signal, () => {
+    restoreSetAside();
+    restoreGeneratedSources();
+    process.exit(code);
+  });
+}
 try {
   const { task } = await napiCli.build(napiArgs);
   await task;
@@ -89,9 +109,12 @@ try {
 function setAside(match: (name: string) => boolean): () => void {
   const names = readdirSync(SOURCE_DIR).filter(match);
   if (names.length === 0) return () => {};
-  const dir = mkdtempSync(join(__dirname, '.src.napi-stage-set-aside-'));
+  const dir = mkdtempSync(join(__dirname, '.build-binding-set-aside-'));
   for (const name of names) renameSync(join(SOURCE_DIR, name), join(dir, name));
+  let restored = false;
   return () => {
+    if (restored) return;
+    restored = true;
     for (const name of names) renameSync(join(dir, name), join(SOURCE_DIR, name));
     rmSync(dir, { recursive: true, force: true });
   };

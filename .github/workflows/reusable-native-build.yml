@@ -57,8 +57,8 @@ jobs:
       - name: Build Native Rolldown
         run: just build-rolldown
 
-      # Non-wasi builds regenerate every declared wasi flavor's loaders byte-identically
-      # (each with its own `hasThreads`) and write each `.d.cts` back unchanged — see
+      # Non-wasi builds regenerate the threaded wasi loaders byte-identically, and
+      # build-binding.ts sets the threadless files aside, so nothing changes. See
       # internal-docs/async-runtime/implementation.md, "Declaration regen order".
       - name: Check no diff
         run: git diff --exit-code

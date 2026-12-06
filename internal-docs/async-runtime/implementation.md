@@ -1,4 +1,4 @@
-# Async Runtime — Implementation
+# Async Runtime Implementation
 
 > The rationale lives in [design.md](./design.md). Cite sections by title.
 
@@ -100,7 +100,7 @@ the caller wraps it (`with_current_subscriber()`). See
 
 `Watcher::run()` and `DevEngine::run()` submit their coordinator with
 `try_spawn` and map a rejection to an error (`WatcherStartError` for the
-watcher — preserving the coordinator for retry or drop — and a `BuildResult`
+watcher, which keeps the coordinator for retry or drop, and a `BuildResult`
 error for the dev engine).
 A refused start is unreachable from JS: native stops the runtime only when the
 last env is torn down, and on WASI a restart after dispose does nothing. The
@@ -290,7 +290,7 @@ Structured plugin error metadata works on every artifact. napi keeps a thrown va
 without coercion (primitives too) and `ToNapiValue for JsError` returns it
 verbatim; `BindingError::from_napi_error` shares it with `try_clone`.
 
-**On every napi bump, rerun the three metadata regressions — threaded WASI,
+**On every napi bump, rerun the three metadata regressions: threaded WASI,
 threadless WASI, browser build.**
 
 ## WASI artifacts
@@ -302,8 +302,8 @@ Why two: design.md, "Why two WASI artifacts".
 | wasm                      | `rolldown-binding.wasm32-wasi.wasm`                 | `rolldown-binding.wasm32-wasip1.wasm`    |
 | node loader               | `rolldown-binding.wasi.cjs`                         | `rolldown-binding.wasip1.cjs`            |
 | browser loader            | `rolldown-binding.wasi-browser.js`                  | `rolldown-binding.wasip1-browser.js`     |
-| deferred (workerd) loader | —                                                   | `rolldown-binding.wasip1-deferred.js`    |
-| worker scripts            | `wasi-worker.mjs`, `wasi-worker-browser.mjs`        | —                                        |
+| deferred (workerd) loader | none                                                | `rolldown-binding.wasip1-deferred.js`    |
+| worker scripts            | `wasi-worker.mjs`, `wasi-worker-browser.mjs`        | none                                     |
 | npm dir / package         | `npm/wasm32-wasi` → `@rolldown/binding-wasm32-wasi` | none; `@rolldown/workerd` ships the wasm |
 
 The short suffix `-wasm32-wasi` is the **threaded** package.
@@ -497,12 +497,12 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
 
 ## Related
 
-- [design.md](./design.md) — principles and the two WASI artifacts
+- [design.md](./design.md): principles and the two WASI artifacts
 - [workerd-managed-instance](../workerd-managed-instance/implementation.md)
-- [napi-rs `wasi-heap-sync-design.md`](https://github.com/napi-rs/napi-rs/blob/main/cli/docs/wasi-heap-sync-design.md)
-  — the threaded WASI memory-size bug and its fix
-- [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md) —
+- [napi-rs `wasi-heap-sync-design.md`](https://github.com/napi-rs/napi-rs/blob/main/cli/docs/wasi-heap-sync-design.md):
+  the threaded WASI memory-size bug and its fix
+- [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md):
   rebuild ownership and `ScanStageCache`; deferred drops are in
   [Deferred drop worker](#deferred-drop-worker)
-- [watch-mode](../watch-mode/implementation.md) — the `sleep_until` consumer
-- `docs/guide/wasi.md` — flavors, environment variables, support matrix
+- [watch-mode](../watch-mode/implementation.md): the `sleep_until` consumer
+- `docs/guide/wasi.md`: flavors, environment variables, support matrix

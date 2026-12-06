@@ -21,6 +21,6 @@ export default {
 };
 ```
 
-The package exports `build`, `transform`, `minify`, `createInstance` and `getWorkerdRuntimeStats`. It has no file system, dev server or watch mode: modules come from plugins.
+The package exports `build`, `transform`, `minify`, `createInstance` and `getWorkerdRuntimeStats`. It has no file system, dev server or watch mode: modules come from plugins. In a web page without a Wasm-aware bundler, pass `WebAssembly.compileStreaming(fetch(wasmUrl))` as `wasmModule`.
 
 [Read the guide](https://rolldown.rs/guide/wasi) for instances, memory and the Wrangler setup.

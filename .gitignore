@@ -66,6 +66,7 @@ build/Release
 .napi-rs-filesystem-reconciliation.*
 .napi-rs-filesystem-transaction.*
 .src.napi-stage-*
+.build-binding-set-aside-*
 
 # Dependency directories
 node_modules/

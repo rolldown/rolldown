@@ -21,7 +21,7 @@ const FEATURE_NAMES: Record<RuntimeFeature, string> = {
 const FEATURE_ALTERNATIVES: Record<RuntimeFeature, string> = {
   dev: 'Use a MultiThread runtime.',
   watch: 'Use one-shot builds on WASI or run watch mode with a native binding.',
-  threadlessWasi: 'Use the threadless WASI artifact.',
+  threadlessWasi: 'Use `@rolldown/workerd`.',
 };
 
 export class UnsupportedRuntimeFeatureError extends Error {

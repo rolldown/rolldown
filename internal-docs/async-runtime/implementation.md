@@ -131,13 +131,14 @@ an already-failed handle, which a caller would not notice.
 
 - `resolved_runtime_config()` is a `OnceLock` forced by `lib.rs` `init()`, so
   a later `process.env` change cannot make the report differ from the runtime.
-- Root `Cargo.toml` `[patch.crates-io]` also points `napi-async-runtime` at a
-  local copy with the wake coalescing, idle spin, `async_lanes`, worker exit
-  hook, a second run queue (one for all workers) for what pool workers
-  schedule, taken before other threads' wakes, and sharded hot-path
-  counters (its default `runnable-gauges` feature stays off here) (design.md,
-  "Sizing"). CI cannot build that path: it waits for a
-  napi-async-runtime release with these changes.
+- Root `Cargo.toml` `[patch.crates-io]` takes `napi-async-runtime`, with the
+  napi crates, from one commit of
+  [napi-rs/napi-rs#3770](https://github.com/napi-rs/napi-rs/pull/3770): wake
+  coalescing, idle spin, `async_lanes`, the worker exit hook, a second run
+  queue (one for all workers) for what pool workers schedule, taken before
+  other threads' wakes, and sharded hot-path counters (its default
+  `runnable-gauges` feature stays off here) (design.md, "Sizing"). The patch
+  goes once that PR ships in a release.
 - `[patch.crates-io]` `parking_lot_core`: on
   `wasm32-wasip1-threads` the released crate picks a parker that panics
   (stable rustc never sets `target_feature = "atomics"`); the fork parks on

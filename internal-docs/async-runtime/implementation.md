@@ -363,17 +363,18 @@ set to the same 128 pages (read from `package.json`). Without it the module's
 minimum is only stack plus data (88 pages), and wasi-libc's `malloc` starts its
 heap there and grows past the loader's pages, never using the 2.5 MiB between.
 `createInstance` therefore rejects `initialMemoryPages` below 128.
-`wasm32-wasip1-threads` keeps the linker's minimum (87 pages in the release
-build). There napi's heap-sync `sbrk` starts at `__heap_end`, uses the loaders'
-16384 pages before it grows, and never passes 2^31, so `--initial-memory` would
-gain nothing. The low minimum also lets the `forced-growth` and `handoff` stress
-lanes start the memory small; linked at 16384 pages, a build never grows there.
 In workerd 2026-11-23 (V8 15.8.62), V8's external-memory counter rounds grown
 wasm memory up to a power of two: over 32 and up to 64 MiB counts as 64 MiB,
 over 64 and up to 128 MiB as 128 MiB. So this saves counted memory only for a
 build whose peak was just over a power of two; react-1000 went from 67.3 to 65.4
 MiB and still counts as 128. See [workerd managed
 instance](../workerd-managed-instance/implementation.md).
+
+`wasm32-wasip1-threads` keeps the linker's minimum (87 pages in the release
+build). There napi's heap-sync `sbrk` starts at `__heap_end`, uses the loaders'
+16384 pages before it grows, and never passes 2^31, so `--initial-memory` would
+gain nothing. The low minimum also lets the `forced-growth` and `handoff` stress
+lanes start the memory small; linked at 16384 pages, a build never grows there.
 
 Why 4 MiB (napi-build's default is 64 MB, half of the 128 MB Workers budget):
 the threadless build, and the JS thread of the threaded one (sync APIs, and the

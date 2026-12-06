@@ -126,14 +126,21 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
       StaticImport::Chunk(exporter_id) => Some(Either::Left(exporter_id)),
       StaticImport::External(importee_idx) => direct_external_imports
         .get(&importee_idx)
-        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports)))),
+        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports), false)))
+        .or_else(|| {
+          ctx
+            .chunk_graph
+            .hoisted_entry_external_imports
+            .contains(&(ctx.chunk_idx, importee_idx))
+            .then_some(Either::Right((importee_idx, None, true)))
+        }),
     })
     .chain(
       ctx
         .chunk
         .import_symbol_from_external_modules
         .iter()
-        .map(|importee_idx| Either::Right((*importee_idx, None))),
+        .map(|importee_idx| Either::Right((*importee_idx, None, false))),
     )
     .for_each(|import| match import {
       Either::Left(exporter_id) => {
@@ -182,7 +189,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           }
         }
       }
-      Either::Right((importee_idx, named_imports)) => {
+      Either::Right((importee_idx, named_imports, hoisted_entry_star)) => {
         let importee = ctx.link_output.module_table[importee_idx]
           .as_external()
           .expect("Should be external module here");
@@ -193,6 +200,11 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           ascii_only,
         );
         let require_path_str = concat_string!("require(", import_path, ")");
+
+        if hoisted_entry_star {
+          render_cjs_entry_star_require(ctx, importee, &require_path_str, ascii_only, &mut s);
+          return;
+        }
 
         let Some(kind) = external_import_kind(ctx, importee, std::iter::empty()) else { return };
         if kind.is_used() {

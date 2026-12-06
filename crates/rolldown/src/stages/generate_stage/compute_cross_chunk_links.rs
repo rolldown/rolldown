@@ -203,12 +203,13 @@ impl GenerateStage<'_> {
     chunk_graph: &mut ChunkGraph,
     state: CrossChunkLinkState,
     used_symbol_refs: &UsedSymbolRefs,
+    order_state: &super::order_wrap_state::OrderWrapState,
   ) {
     #[cfg(debug_assertions)]
     let predicted_static_import_edges = state.static_importee_table(chunk_graph);
     let CrossChunkLinkState {
       index_chunk_exported_symbols,
-      index_chunk_direct_imports_from_external_modules,
+      mut index_chunk_direct_imports_from_external_modules,
       mut index_chunk_indirect_imports_from_external_modules,
       index_imports_from_other_chunks,
       index_cross_chunk_imports,
@@ -235,6 +236,13 @@ impl GenerateStage<'_> {
       &index_chunk_exported_symbols,
       used_symbol_refs,
       &order_live_symbols,
+    );
+
+    self.preserve_entry_external_order_for_common_chunks(
+      chunk_graph,
+      &mut index_chunk_direct_imports_from_external_modules,
+      &index_cross_chunk_imports,
+      order_state,
     );
 
     // The strict path keeps the `exec_order` sort of chunk importees: its order analysis models
@@ -395,6 +403,11 @@ impl GenerateStage<'_> {
       },
     );
 
+    self.preserve_entry_external_order_for_entry_chunks(
+      chunk_graph,
+      &index_import_ranks,
+      order_state,
+    );
     #[cfg(debug_assertions)]
     self.debug_assert_committed_cross_chunk_links(chunk_graph, predicted_static_import_edges);
   }
@@ -2754,6 +2767,505 @@ impl GenerateStage<'_> {
     }
   }
 
+  /// When a non-entry chunk hosts a module whose `export * from '<external>'` record was flattened
+  /// by an entry chunk, emitting no bare import on the non-entry chunk can still reverse external
+  /// evaluation order if a later statically reachable dependency now emits a live bare star-export
+  /// external import in that chunk or a chunk it imports. Add the bare import on the non-entry
+  /// chunk in that case so the externals evaluate in source order (unless CJS hoisting would run
+  /// `require(external)` ahead of an earlier bundled/wrapped module in this chunk or any
+  /// flattening entry).
+  fn preserve_entry_external_order_for_common_chunks(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    index_chunk_direct_imports_from_external_modules: &mut IndexVec<
+      ChunkIdx,
+      ChunkDirectExternalImports,
+    >,
+    index_cross_chunk_imports: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
+    if chunk_graph.entry_level_star_records.is_empty() {
+      return;
+    }
+    let format = self.options.format;
+    let is_cjs = matches!(format, OutputFormat::Cjs);
+    let mut candidates: Vec<(ChunkIdx, ModuleIdx, ImportRecordIdx, ModuleIdx)> = vec![];
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if !matches!(chunk.kind, ChunkKind::Common) || !chunk_graph.chunk_is_live(chunk_idx) {
+        continue;
+      }
+      for &module_idx in &chunk.modules {
+        let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+          continue;
+        };
+        let meta = &self.link_output.metas[module_idx];
+        for (rec_idx, rec) in module.import_records.iter_enumerated() {
+          if rec.kind != ImportKind::Import || !rec.meta.contains(ImportRecordMeta::IsExportStar) {
+            continue;
+          }
+          let Some(external_idx) = rec.resolved_module else {
+            continue;
+          };
+          if !self.link_output.module_table[external_idx].is_external()
+            || !chunk_graph.is_entry_level_star_record(module_idx, rec_idx)
+            || chunk_graph
+              .entry_level_star_records_needing_chunk_import
+              .contains(&(module_idx, rec_idx))
+            || chunk_graph
+              .namespace_renders_external_star(meta, module_idx, rec_idx, rec.meta, format)
+            || self.is_lazy_external_import(module_idx, rec)
+          {
+            continue;
+          }
+          if is_cjs
+            && (self.chunk_has_earlier_body_module(
+              chunk_graph,
+              chunk_idx,
+              module_idx,
+              external_idx,
+              order_state,
+            ) || chunk_graph.chunk_table.iter_enumerated().any(
+              |(entry_chunk_idx, entry_chunk)| {
+                let ChunkKind::EntryPoint { module: entry_mod, .. } = entry_chunk.kind else {
+                  return false;
+                };
+                chunk_graph.chunk_is_live(entry_chunk_idx)
+                  && entry_chunk.is_entry_level_external(external_idx)
+                  && self.chunk_has_earlier_body_module(
+                    chunk_graph,
+                    entry_chunk_idx,
+                    entry_mod,
+                    external_idx,
+                    order_state,
+                  )
+              },
+            ))
+          {
+            continue;
+          }
+          candidates.push((chunk_idx, module_idx, rec_idx, external_idx));
+        }
+      }
+    }
+    if candidates.is_empty() {
+      return;
+    }
+    // Precompute, for each candidate `(module_idx, rec_idx)`, the externals and normal modules
+    // reachable strictly after `rec_idx` in `module_idx`'s static/require import graph.
+    let after_reach: Vec<(Vec<ModuleIdx>, Vec<ModuleIdx>)> = candidates
+      .iter()
+      .map(|&(_, module_idx, rec_idx, _)| {
+        let mut later_direct_exts = vec![];
+        let mut reachable_mods = vec![];
+        let mut visited = FxHashSet::default();
+        visited.insert(module_idx);
+        let mut stack = vec![];
+        if let Some(module) = self.link_output.module_table[module_idx].as_normal() {
+          for (idx, rec) in module.import_records.iter_enumerated() {
+            if idx <= rec_idx || !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+              continue;
+            }
+            let Some(target) = rec.resolved_module else {
+              continue;
+            };
+            if self.link_output.module_table[target].is_external() {
+              later_direct_exts.push(target);
+            } else if self.link_output.metas[target].is_included {
+              stack.push(target);
+            }
+          }
+        }
+        while let Some(curr) = stack.pop() {
+          if !visited.insert(curr) {
+            continue;
+          }
+          reachable_mods.push(curr);
+          let Some(module) = self.link_output.module_table[curr].as_normal() else {
+            continue;
+          };
+          for rec in &module.import_records {
+            if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+              continue;
+            }
+            let Some(target) = rec.resolved_module else {
+              continue;
+            };
+            if self.link_output.module_table[target].is_normal()
+              && self.link_output.metas[target].is_included
+            {
+              stack.push(target);
+            }
+          }
+        }
+        (later_direct_exts, reachable_mods)
+      })
+      .collect();
+    loop {
+      let mut changed = false;
+      for (idx, &(chunk_idx, module_idx, rec_idx, external_idx)) in candidates.iter().enumerate() {
+        if chunk_graph
+          .entry_level_star_records_needing_chunk_import
+          .contains(&(module_idx, rec_idx))
+        {
+          continue;
+        }
+        let (later_direct_exts, reachable_mods) = &after_reach[idx];
+        if later_direct_exts.is_empty() && reachable_mods.is_empty() {
+          continue;
+        }
+        let chunk_emits_star_ext = |c: ChunkIdx, ext: ModuleIdx| {
+          index_chunk_direct_imports_from_external_modules[c].contains_key(&ext)
+            && self.chunk_star_added_external(chunk_graph, c, ext)
+        };
+        let mut loads_later_external = later_direct_exts
+          .iter()
+          .any(|&ext| ext != external_idx && chunk_emits_star_ext(chunk_idx, ext));
+        if !loads_later_external && !reachable_mods.is_empty() {
+          let mut reachable_chunks = FxHashSet::default();
+          let mut stack = vec![chunk_idx];
+          while let Some(curr) = stack.pop() {
+            if !reachable_chunks.insert(curr) {
+              continue;
+            }
+            stack.extend(
+              index_cross_chunk_imports[curr]
+                .iter()
+                .copied()
+                .chain(chunk_graph.chunk_table[curr].imports_from_other_chunks.keys().copied()),
+            );
+          }
+          'mods: for &target_mod in reachable_mods {
+            let Some(target_chunk) = chunk_graph.module_to_chunk[target_mod] else {
+              continue;
+            };
+            if !reachable_chunks.contains(&target_chunk) {
+              continue;
+            }
+            let Some(target_normal) = self.link_output.module_table[target_mod].as_normal() else {
+              continue;
+            };
+            for rec in &target_normal.import_records {
+              if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+                continue;
+              }
+              let Some(ext) = rec.resolved_module else {
+                continue;
+              };
+              if ext != external_idx
+                && self.link_output.module_table[ext].is_external()
+                && chunk_emits_star_ext(target_chunk, ext)
+              {
+                loads_later_external = true;
+                break 'mods;
+              }
+            }
+          }
+        }
+        if loads_later_external {
+          chunk_graph.entry_level_star_records_needing_chunk_import.insert((module_idx, rec_idx));
+          index_chunk_direct_imports_from_external_modules[chunk_idx]
+            .entry(external_idx)
+            .or_default();
+          changed = true;
+        }
+      }
+      if !changed {
+        break;
+      }
+    }
+  }
+
+  /// Marks entry-level external re-exports on ESM/CJS entry chunks that precede a side-effectful
+  /// bare star-export external load (directly or in a later imported chunk) so the format printer
+  /// emits them at their `static_imports` position instead of after that star-added load.
+  ///
+  /// Three guards prevent regressions:
+  /// 1. Only side-effectful externals (`side_effects.has_side_effects()`) can trigger hoisting, so
+  ///    a pure external read by another entry never moves a `require()` ahead of local setup code.
+  /// 2. In CJS, an entry-level external is not hoisted ahead of an earlier bundled module
+  ///    (`!= entry_mod`) that appears before it in `entry_mod`'s own static import order and
+  ///    executes after the CJS import header (either hosted in this chunk or wrapped in an
+  ///    initializer such as `strictExecutionOrder` / `WrapKind::Esm` / `WrapKind::Cjs`) while
+  ///    emitting executable body code (side-effectful or containing included runtime statements).
+  /// 3. On a statically imported entry chunk, a later star-added external is ignored as a hoist
+  ///    trigger if it lies on a chunk cycle back to this chunk or if another entry reaches that
+  ///    external strictly before reaching this entry module (or this chunk) in source DFS order.
+  fn preserve_entry_external_order_for_entry_chunks(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    index_import_ranks: &[Option<ChunkImportRanks>],
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
+    chunk_graph.hoisted_entry_external_imports.clear();
+    let format = self.options.format;
+    if !matches!(format, OutputFormat::Esm | OutputFormat::Cjs)
+      || chunk_graph.entry_level_star_records.is_empty()
+    {
+      return;
+    }
+    let is_cjs = matches!(format, OutputFormat::Cjs);
+    let statically_imported_chunks: FxHashSet<ChunkIdx> = chunk_graph
+      .chunk_table
+      .iter_enumerated()
+      .filter(|&(idx, _)| chunk_graph.chunk_is_live(idx))
+      .flat_map(|(_, chunk)| chunk.imports_from_other_chunks.keys().copied())
+      .collect();
+    let mut hoisted = vec![];
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      let ChunkKind::EntryPoint { module: entry_mod, .. } = chunk.kind else {
+        continue;
+      };
+      if !chunk_graph.chunk_is_live(chunk_idx)
+        || chunk.entry_level_external_module_idx.is_empty()
+        || !chunk
+          .entry_module(&self.link_output.module_table)
+          .is_some_and(|m| matches!(m.exports_kind, rolldown_common::ExportsKind::Esm))
+      {
+        continue;
+      }
+      let Some(ranks) = index_import_ranks[chunk_idx.index()].as_ref() else {
+        continue;
+      };
+      let conflicting_externals = if statically_imported_chunks.contains(&chunk_idx) {
+        self.externals_reached_before_entry(chunk_graph, chunk_idx, entry_mod)
+      } else {
+        FxHashSet::default()
+      };
+      let direct_star_added: FxHashSet<ModuleIdx> = chunk
+        .direct_imports_from_external_modules
+        .iter()
+        .filter(|(ext_idx, _)| {
+          !conflicting_externals.contains(ext_idx)
+            && self.chunk_star_added_external(chunk_graph, chunk_idx, *ext_idx)
+        })
+        .map(|&(ext_idx, _)| ext_idx)
+        .collect();
+      let mut later_star_externals: FxHashSet<ModuleIdx> = FxHashSet::default();
+      for &static_import in chunk.static_imports.iter().rev() {
+        match static_import {
+          StaticImport::Chunk(dep_chunk) => {
+            let mut visited = FxHashSet::default();
+            let mut stack = vec![dep_chunk];
+            let mut reaches_self = false;
+            let mut dep_externals = vec![];
+            while let Some(curr) = stack.pop() {
+              if curr == chunk_idx {
+                reaches_self = true;
+                continue;
+              }
+              if !visited.insert(curr) {
+                continue;
+              }
+              let curr_chunk = &chunk_graph.chunk_table[curr];
+              for &(ext_idx, _) in &curr_chunk.direct_imports_from_external_modules {
+                if !conflicting_externals.contains(&ext_idx)
+                  && self.chunk_star_added_external(chunk_graph, curr, ext_idx)
+                {
+                  dep_externals.push(ext_idx);
+                }
+              }
+              stack.extend(curr_chunk.imports_from_other_chunks.keys().copied());
+            }
+            if !reaches_self {
+              later_star_externals.extend(dep_externals);
+            }
+          }
+          StaticImport::External(ext_idx) => {
+            if direct_star_added.contains(&ext_idx) {
+              later_star_externals.insert(ext_idx);
+            } else if chunk.is_entry_level_external(ext_idx)
+              && !chunk.direct_imports_from_external_modules.iter().any(|&(id, _)| id == ext_idx)
+              && ranks.externals.contains_key(&ext_idx)
+              && later_star_externals.iter().any(|&other| other != ext_idx)
+              && !(is_cjs
+                && self.chunk_has_earlier_body_module(
+                  chunk_graph,
+                  chunk_idx,
+                  entry_mod,
+                  ext_idx,
+                  order_state,
+                ))
+            {
+              hoisted.push((chunk_idx, ext_idx));
+              later_star_externals.insert(ext_idx);
+            }
+          }
+        }
+      }
+    }
+    chunk_graph.hoisted_entry_external_imports.extend(hoisted);
+  }
+
+  /// True iff `entry_mod`'s own static import order reaches a bundled normal module (`!= entry_mod`)
+  /// before `ext_idx` that executes after the CJS import header — either because it lives in
+  /// `chunk_idx` or because it is wrapped (`WrapKind::Esm` / `WrapKind::Cjs`, e.g. under
+  /// `strictExecutionOrder` or shared CJS modules, where `require("./dep.cjs")` only defines the
+  /// initializer and the entry invokes it later) — and emits executable body code (either
+  /// side-effectful or containing included runtime statements such as reading a mutable cross-chunk
+  /// binding), so hoisting `require(ext_idx)` to the CJS import header would run `ext_idx` ahead of
+  /// that setup/capture code.
+  fn chunk_has_earlier_body_module(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    entry_mod: ModuleIdx,
+    ext_idx: ModuleIdx,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) -> bool {
+    let runtime_idx = self.link_output.runtime.id();
+    let mut visited = FxHashSet::default();
+    let mut importees = vec![];
+    let mut stack = vec![entry_mod];
+    while let Some(module_idx) = stack.pop() {
+      if module_idx == ext_idx {
+        return false;
+      }
+      if !visited.insert(module_idx) {
+        continue;
+      }
+      if module_idx != entry_mod
+        && module_idx != runtime_idx
+        && let Some(normal) = self.link_output.module_table[module_idx].as_normal()
+      {
+        let meta = &self.link_output.metas[module_idx];
+        let runs_after_cjs_header = chunk_graph.module_to_chunk[module_idx] == Some(chunk_idx)
+          || !meta.wrap_kind().is_none()
+          || order_state.has_order_wrapper(module_idx);
+        if runs_after_cjs_header {
+          let has_included_body = self.link_output.stmt_infos[module_idx]
+            .iter_enumerated()
+            .skip(1)
+            .any(|(stmt_idx, _)| meta.stmt_info_included.has_bit(stmt_idx));
+          if normal.side_effects.has_side_effects() || has_included_body {
+            return true;
+          }
+        }
+      }
+      if module_idx != runtime_idx {
+        self.push_kept_static_importees(module_idx, &mut importees);
+        stack.extend(importees.drain(..).rev());
+      }
+    }
+    false
+  }
+
+  /// Collects externals encountered strictly before `entry_mod` (or before first entering
+  /// `chunk_idx` when `other_entry` lives outside `chunk_idx` and never reaches `entry_mod`) in
+  /// the source-order static/require DFS of any other included entry. Hoisting an entry-level
+  /// external on `entry_mod`'s chunk ahead of any such external can invert that sibling entry's
+  /// dependency order; externals only reached after `entry_mod` do not conflict.
+  fn externals_reached_before_entry(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    entry_mod: ModuleIdx,
+  ) -> FxHashSet<ModuleIdx> {
+    let mut conflicting = FxHashSet::default();
+    for &other_entry in self.link_output.entries.keys() {
+      if other_entry == entry_mod || !self.link_output.metas[other_entry].is_included {
+        continue;
+      }
+      let other_in_chunk = chunk_graph.module_to_chunk[other_entry] == Some(chunk_idx);
+      let mut visited = FxHashSet::default();
+      let mut seen_externals = vec![];
+      let mut stack = vec![other_entry];
+      let mut reached_entry = false;
+      let mut first_chunk_hit_externals_len = None;
+      while let Some(curr) = stack.pop() {
+        if curr == entry_mod {
+          reached_entry = true;
+          break;
+        }
+        if !visited.insert(curr) {
+          continue;
+        }
+        if !other_in_chunk
+          && first_chunk_hit_externals_len.is_none()
+          && chunk_graph.module_to_chunk[curr] == Some(chunk_idx)
+        {
+          first_chunk_hit_externals_len = Some(seen_externals.len());
+        }
+        if self.link_output.module_table[curr].is_external() {
+          seen_externals.push(curr);
+          continue;
+        }
+        let Some(module) = self.link_output.module_table[curr].as_normal() else {
+          continue;
+        };
+        for rec in module.import_records.iter().rev() {
+          if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+            continue;
+          }
+          let Some(target) = rec.resolved_module else {
+            continue;
+          };
+          if self.link_output.module_table[target].is_external()
+            || self.link_output.metas[target].is_included
+          {
+            stack.push(target);
+          }
+        }
+      }
+      if reached_entry {
+        conflicting.extend(seen_externals);
+      } else if let Some(len) = first_chunk_hit_externals_len {
+        conflicting.extend(seen_externals.into_iter().take(len));
+      }
+    }
+    conflicting
+  }
+
+  /// True iff `chunk_idx` emits an eager, side-effectful bare import for `external_idx` solely
+  /// because of an `export * from '<external>'` record (not because of an ordinary static
+  /// import). Pure externals (`!side_effects.has_side_effects()`) have no observable evaluation
+  /// effect and never trigger order-preserving hoists.
+  fn chunk_star_added_external(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    external_idx: ModuleIdx,
+  ) -> bool {
+    let Some(importee) = self.link_output.module_table[external_idx].as_external() else {
+      return false;
+    };
+    if !importee.side_effects.has_side_effects() {
+      return false;
+    }
+    let format = self.options.format;
+    let import_defer = self.options.experimental.is_import_defer_enabled();
+    let mut has_star_import = false;
+    for &module_idx in &chunk_graph.chunk_table[chunk_idx].modules {
+      let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+        continue;
+      };
+      let meta = &self.link_output.metas[module_idx];
+      for (rec_idx, rec) in module.import_records.iter_enumerated() {
+        if rec.kind != ImportKind::Import || rec.resolved_module != Some(external_idx) {
+          continue;
+        }
+        if import_defer && rec.is_defer_phase() {
+          continue;
+        }
+        if !rec.meta.contains(ImportRecordMeta::IsExportStar) {
+          return false;
+        }
+        if chunk_graph.external_star_needs_chunk_import(
+          chunk_idx,
+          meta,
+          module_idx,
+          rec_idx,
+          rec.meta,
+          external_idx,
+          format,
+        ) && !self.is_lazy_external_import(module_idx, rec)
+        {
+          has_star_import = true;
+        }
+      }
+    }
+    has_star_import
+  }
+
   /// [`LinkingMetadata::is_inlined_json_key`](crate::types::linking_metadata::LinkingMetadata::is_inlined_json_key)
   /// for the module that owns `symbol_ref`.
   fn is_inlined_json_key(&self, symbol_ref: SymbolRef) -> bool {
@@ -2766,6 +3278,8 @@ impl GenerateStage<'_> {
     })
   }
 }
+
+type ChunkDirectExternalImports = FxHashMap<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>;
 
 /// Sorts the importees of a chunk by `exec_order`. Then the importees that `ranks` contains get
 /// rank order, in the positions that they already have. The other importees, for example the

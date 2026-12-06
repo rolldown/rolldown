@@ -4,13 +4,13 @@
 
 ## Summary
 
-Native source reads use a platform-sized sharded reader pool, and OS filesystem operations delegate to Oxc.
+Native source reads run on Tokio's blocking pool, and OS filesystem operations delegate to Oxc.
 
 ## Components & Invariants
 
-### 1. Native source reads (`crates/rolldown_utils/src/futures.rs`)
+### 1. Native source reads (`crates/rolldown/src/utils/load_source.rs`)
 
-The load hook runs before the filesystem fallback. On native targets, `read_on_io_pool` dispatches each file read in round-robin order across a sharded pool of lazily spawned persistent OS threads (`rolldown-io-0..N`), each with its own `mpsc` queue (avoiding Tokio's single global blocking-pool mutex). By default, `N` is `4` on macOS (avoiding XNU/APFS vnode & namecache lock contention) and `available_parallelism().clamp(4, 32)` on Linux and other native targets, with `ROLLDOWN_MAX_BLOCKING_THREADS` overriding `N` when set. The worker reads the source and sends the result through a oneshot channel to the waiting module task. Parsing and subsequent hooks continue in that task. Wasm uses the existing inline filesystem path. The [idle memory reclaim round](../memory-reclaim/implementation.md) also visits native readers that have already started.
+The load hook runs before the filesystem fallback. On native targets, the fallback reads the file with `spawn_blocking`, and the module task awaits the result. The blocking pool has at most `ROLLDOWN_MAX_BLOCKING_THREADS` threads, 4 by default (`crates/rolldown_binding/src/lib.rs`). Wasm reads inline.
 
 ### 2. `OsFileSystem` (`crates/rolldown_fs/src/os.rs`)
 

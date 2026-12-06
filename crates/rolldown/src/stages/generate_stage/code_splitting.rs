@@ -23,7 +23,7 @@ use rolldown_common::{
   ImportRecordMeta, IndexModules, Module, ModuleId, ModuleIdx, ModuleNamespaceIncludedReason,
   ModuleTag, ModuleTagBitSet, ModuleTagRegistry, ModuleType, NormalModule, OutputExports,
   OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, RetainedExportSymbols,
-  SymbolRef, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
+  SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_error::BuildResult;
 use rolldown_std_utils::PathBufExt as _;
@@ -659,14 +659,19 @@ impl GenerateStage<'_> {
     for (chunk_idx, mut safely_merge_cjs_ns_map) in chunk_list.into_iter_enumerated() {
       let finalized_cjs_ns_map = &mut chunk_graph.finalized_cjs_ns_map_idx_vec[chunk_idx];
       for symbol_refs in safely_merge_cjs_ns_map.values_mut() {
-        let mut iter = symbol_refs.iter();
-        let first = iter.next();
-        if let Some(first) = first {
-          finalized_cjs_ns_map.insert(*first, *first);
-          for symbol_ref in iter {
-            self.link_output.symbol_db.link(*symbol_ref, *first);
-            finalized_cjs_ns_map.insert(*symbol_ref, *first);
+        let first = symbol_refs[0];
+        let root = cjs_namespace_link_root(
+          &chunk_graph.chunk_table[chunk_idx],
+          &self.link_output.symbol_db,
+          symbol_refs,
+        );
+        // The import statement of the first importer declares the namespace, under the name of
+        // the root.
+        for &symbol_ref in symbol_refs.iter() {
+          if symbol_ref != root {
+            self.link_output.symbol_db.link(symbol_ref, root);
           }
+          finalized_cjs_ns_map.insert(symbol_ref, first);
         }
       }
     }
@@ -685,12 +690,6 @@ impl GenerateStage<'_> {
   /// - The first record by execution order keeps each declaration, so a linked record gets its
   ///   object at the same time or earlier. `import_x` and `x_deferred` link apart, because a
   ///   record with only static accesses keeps `import_x` and drops its object.
-  /// - The links go to the first symbol whose canonical symbol is a key of
-  ///   `exports_to_other_chunks` (another chunk imports it, or its entry chunk exports it), else
-  ///   to the first symbol. `commit_cross_chunk_links` builds that table before this merge, and a
-  ///   read in `cjs` output looks it up by the canonical symbol after it. Thus the canonical
-  ///   symbol of each key must stay a key. A second key can link to the root: the chunk then
-  ///   exports one object under two names.
   ///
   /// See internal-docs/import-defer/implementation.md ("Shared CommonJS namespaces").
   pub fn merge_deferred_cjs_namespaces(&mut self, chunk_graph: &mut ChunkGraph) {
@@ -725,13 +724,8 @@ impl GenerateStage<'_> {
     let symbol_db = &mut self.link_output.symbol_db;
     // Links the symbols of one group, in execution order. The first symbol keeps the declaration.
     let mut link_group = |chunk_idx: ChunkIdx, symbols: &[SymbolRef]| {
-      let Some((&first, rest)) = symbols.split_first() else { return };
-      let exports = &chunk_table[chunk_idx].exports_to_other_chunks;
-      let root = symbols
-        .iter()
-        .copied()
-        .find(|symbol_ref| exports.contains_key(&symbol_db.canonical_ref_for(*symbol_ref)))
-        .unwrap_or(first);
+      let Some((_, rest)) = symbols.split_first() else { return };
+      let root = cjs_namespace_link_root(&chunk_table[chunk_idx], symbol_db, symbols);
       for &symbol_ref in symbols {
         if symbol_ref != root {
           symbol_db.link(symbol_ref, root);
@@ -1695,6 +1689,27 @@ pub(super) fn module_namespace_is_referenced(
   } else {
     false
   }
+}
+
+/// The symbol that the merged CommonJS namespaces `symbols` of `chunk` link to. `symbols` is in
+/// execution order. The root is the first symbol whose canonical symbol is a key of
+/// `exports_to_other_chunks` (another chunk imports it, or its entry chunk exports it), else the
+/// first symbol. `commit_cross_chunk_links` builds that table before the merges, and a read in
+/// `cjs` output looks it up by the canonical symbol after them. Thus the canonical symbol of each
+/// key must stay a key. A second key can link to the root: the chunk then exports one object under
+/// two names.
+fn cjs_namespace_link_root(
+  chunk: &Chunk,
+  symbol_db: &SymbolRefDb,
+  symbols: &[SymbolRef],
+) -> SymbolRef {
+  symbols
+    .iter()
+    .copied()
+    .find(|symbol_ref| {
+      chunk.exports_to_other_chunks.contains_key(&symbol_db.canonical_ref_for(*symbol_ref))
+    })
+    .unwrap_or(symbols[0])
 }
 
 fn propagate_has_dynamic_exports(

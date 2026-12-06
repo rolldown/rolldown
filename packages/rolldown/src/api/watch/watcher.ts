@@ -13,7 +13,23 @@ import { arraify } from '../../utils/misc';
 import type { RolldownWatcherEvent, WatcherEmitter } from './watch-emitter';
 
 function toError(err: unknown): Error {
-  return err instanceof Error ? err : new Error(String(err));
+  if (err instanceof Error) return err;
+  try {
+    return new Error(String(err));
+  } catch {
+    return new Error(Object.prototype.toString.call(err));
+  }
+}
+
+async function emitWatcherEvent(
+  emitter: WatcherEmitter,
+  event: RolldownWatcherEvent,
+): Promise<void> {
+  try {
+    await emitter.emit('event', event);
+  } catch (err) {
+    console.error('watcher on_event listener error:', err);
+  }
 }
 
 async function emitSetupErrorEvents(
@@ -23,11 +39,11 @@ async function emitSetupErrorEvents(
 ): Promise<void> {
   for (const error of errors) {
     if (isClosed()) return;
-    await emitter.emit('event', {
+    await emitWatcherEvent(emitter, {
       code: 'ERROR',
       error,
       result: { close: async () => {} },
-    } satisfies RolldownWatcherEvent);
+    });
   }
 }
 
@@ -37,10 +53,10 @@ async function emitSetupErrors(
   isClosed: () => boolean,
 ): Promise<void> {
   if (isClosed()) return;
-  await emitter.emit('event', { code: 'START' } satisfies RolldownWatcherEvent);
+  await emitWatcherEvent(emitter, { code: 'START' });
   await emitSetupErrorEvents(emitter, errors, isClosed);
   if (isClosed()) return;
-  await emitter.emit('event', { code: 'END' } satisfies RolldownWatcherEvent);
+  await emitWatcherEvent(emitter, { code: 'END' });
 }
 
 function createEventCallback(
@@ -63,29 +79,37 @@ function createEventCallback(
         const code = event.bundleEventKind();
         if (code === 'BUNDLE_END') {
           const { duration, output, result } = event.bundleEndData();
-          await emitter.emit('event', {
+          const bundleEndEvent: RolldownWatcherEvent = {
             code: 'BUNDLE_END',
             duration,
             output: [output],
             result,
-          });
+          };
           if (nextFailedSlot >= 0) {
+            await emitWatcherEvent(emitter, bundleEndEvent);
             await flushFailedSlot(nextFailedSlot++);
+          } else {
+            await emitter.emit('event', bundleEndEvent);
           }
         } else if (code === 'ERROR') {
           const data = event.bundleErrorData();
-          await emitter.emit('event', {
+          const errorEvent: RolldownWatcherEvent = {
             code: 'ERROR',
             error: aggregateBindingErrorsIntoJsError(data.error),
             result: data.result,
-          });
+          };
           if (nextFailedSlot >= 0) {
+            await emitWatcherEvent(emitter, errorEvent);
             await flushFailedSlot(nextFailedSlot++);
+          } else {
+            await emitter.emit('event', errorEvent);
           }
         } else if (code === 'START') {
-          await emitter.emit('event', { code: 'START' });
           if (nextFailedSlot === 0) {
+            await emitWatcherEvent(emitter, { code: 'START' });
             await flushFailedSlot(nextFailedSlot++);
+          } else {
+            await emitter.emit('event', { code: 'START' });
           }
         } else if (code === 'END') {
           if (initialFailedSlots && nextFailedSlot >= 0) {

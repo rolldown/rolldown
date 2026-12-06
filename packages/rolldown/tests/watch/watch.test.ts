@@ -2239,3 +2239,178 @@ test.concurrent.for([
     expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
   },
 );
+
+test.concurrent(
+  'watch continues to END when an async setup ERROR listener rejects',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-setup-error-listener-reject',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        codeSplitting: false,
+        manualChunks: () => 'vendor',
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          await event.result.close();
+          throw new Error('listener failed');
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'END']);
+  },
+);
+
+test.concurrent(
+  'watch delivers remaining setup ERROR events and valid siblings after a listener rejects',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      'watch-setup-error-listener-reject-mixed',
+      retryCount,
+      'export const answer = 42;\n',
+    );
+    const validFile = path.join(dir, 'valid.js');
+    const watcher = watch([
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-1.js') },
+        plugins: [
+          {
+            name: 'fail-1',
+            options() {
+              throw new Error('first setup failure');
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-2.js') },
+        plugins: [
+          {
+            name: 'fail-2',
+            options() {
+              throw new Error('second setup failure');
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: validFile },
+      },
+    ]);
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const errors: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errors.push(event.error.message);
+          await event.result.close();
+          if (errors.length === 1) {
+            throw new Error('listener failed');
+          }
+        } else if (event.code === 'BUNDLE_END') {
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']);
+    expect(errors).toEqual(['first setup failure', 'second setup failure']);
+    expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
+  },
+);
+
+test.concurrent(
+  'watch isolates unprintable thrown setup values to their task',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      'watch-setup-error-unprintable',
+      retryCount,
+      'export const answer = 42;\n',
+    );
+    const validFile = path.join(dir, 'valid.js');
+    const watcher = watch([
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad.js') },
+        plugins: [
+          {
+            name: 'throw-null-proto',
+            options() {
+              throw Object.create(null);
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: validFile },
+      },
+    ]);
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const errors: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errors.push(event.error.message);
+          await event.result.close();
+        } else if (event.code === 'BUNDLE_END') {
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']);
+    expect(errors).toEqual(['[object Object]']);
+    expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
+  },
+);

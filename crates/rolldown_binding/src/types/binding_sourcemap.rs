@@ -55,6 +55,8 @@ impl TryFrom<BindingJsonSourcemap> for rolldown_sourcemap::SourceMap {
       names: value.names.unwrap_or_default(),
       debug_id: value.debug_id,
       ignore_list: value.ignore_list.or(value.x_google_ignore_list),
+      scopes: None,
+      ranges: None,
     })
     .context("Failed to convert json sourcemap to struct")
   }

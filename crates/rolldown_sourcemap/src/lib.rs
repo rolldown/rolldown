@@ -187,6 +187,9 @@ fn trace_single_map(map: &oxc_sourcemap::SourceMap<'_>) -> SourceMap {
     token_chunks: None,
     ignore_list,
     debug_id: map.get_debug_id().map(owned),
+    // The encoded scope info refers to the old source and name ids.
+    scopes: None,
+    ranges: None,
   })
 }
 

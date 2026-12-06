@@ -481,9 +481,19 @@ impl GenerateStage<'_> {
       rank
     };
     // The stack pops the lead module first.
+    let mut facade_host = None;
     let mut stack = match chunk.kind {
       ChunkKind::EntryPoint { module, .. } => {
-        chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+        if chunk.modules.is_empty() && chunk_graph.module_to_chunk[module] != Some(chunk_idx) {
+          // An empty entry facade runs its entry module through the host chunk, so the entry's
+          // static dependencies run before that host chunk.
+          facade_host = chunk_graph.module_to_chunk[module];
+          let mut importees = vec![];
+          self.push_kept_static_importees(module, &mut importees);
+          importees.into_iter().rev().collect::<Vec<_>>()
+        } else {
+          chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+        }
       }
       ChunkKind::Common => {
         // The runtime module has no import records, so no module of the chunk imports it.
@@ -525,6 +535,11 @@ impl GenerateStage<'_> {
           }
         }
       }
+    }
+    if let Some(host) = facade_host
+      && host != chunk_idx
+    {
+      ranks.entry(host).or_insert_with(&mut take_rank);
     }
     if matches!(chunk.kind, ChunkKind::Common) {
       let module_count =

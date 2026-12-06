@@ -2367,15 +2367,32 @@ test.concurrent(
       'export const answer = 42;\n',
     );
     const validFile = path.join(dir, 'valid.js');
+    const throwingTag = Object.defineProperty(Object.create(null), Symbol.toStringTag, {
+      get() {
+        throw new Error('toStringTag failed');
+      },
+    });
     const watcher = watch([
       {
         input,
-        output: { format: 'es', file: path.join(dir, 'bad.js') },
+        output: { format: 'es', file: path.join(dir, 'bad-1.js') },
         plugins: [
           {
             name: 'throw-null-proto',
             options() {
               throw Object.create(null);
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-2.js') },
+        plugins: [
+          {
+            name: 'throw-to-string-tag',
+            options() {
+              throw throwingTag;
             },
           },
         ],
@@ -2409,8 +2426,8 @@ test.concurrent(
     });
 
     await ended;
-    expect(events).toEqual(['START', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']);
-    expect(errors).toEqual(['[object Object]']);
+    expect(events).toEqual(['START', 'ERROR', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']);
+    expect(errors).toEqual(['[object Object]', '[unprintable object]']);
     expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
   },
 );

@@ -13,11 +13,15 @@ import { arraify } from '../../utils/misc';
 import type { RolldownWatcherEvent, WatcherEmitter } from './watch-emitter';
 
 function toError(err: unknown): Error {
-  if (err instanceof Error) return err;
   try {
+    if (err instanceof Error) return err;
     return new Error(String(err));
   } catch {
-    return new Error(Object.prototype.toString.call(err));
+    try {
+      return new Error(Object.prototype.toString.call(err));
+    } catch {
+      return new Error(`[unprintable ${typeof err}]`);
+    }
   }
 }
 

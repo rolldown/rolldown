@@ -23,10 +23,14 @@ use crate::{
 };
 
 use super::{
-  GenerateStage, chunk_ext::ChunkCreationReason, chunk_ext::ChunkDebugExt,
-  code_splitting::IndexSplittingInfo, compute_cross_chunk_links::chunk_evaluation_order,
+  GenerateStage,
+  chunk_ext::ChunkCreationReason,
+  chunk_ext::ChunkDebugExt,
+  code_splitting::IndexSplittingInfo,
+  compute_cross_chunk_links::chunk_evaluation_order,
   compute_cross_chunk_links::sort_chunk_importees_by,
   dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
+  merge_execution_order::{ChunkMerge, MergeOrderCheck},
   simulated_facade_inclusion::include_simulated_facade_namespace,
 };
 
@@ -68,6 +72,8 @@ struct ChunkCandidate {
   dependencies: FxHashSet<ChunkIdx>,
   /// Whether any module in this chunk has side effects.
   has_side_effects: bool,
+  /// The chunk that a merge moved the modules of this chunk into.
+  merged_into: Option<ChunkIdx>,
 }
 
 type TempIndexChunks = IndexVec<ChunkIdx, ChunkCandidate>;
@@ -131,6 +137,7 @@ impl ChunkOptimizationGraph {
           needs_creation: false,
           dependencies: FxHashSet::default(),
           has_side_effects,
+          merged_into: None,
         }
       })
       .collect();
@@ -164,6 +171,7 @@ impl ChunkOptimizationGraph {
         needs_creation: true,
         dependencies: FxHashSet::default(),
         has_side_effects: module_has_side_effects,
+        merged_into: None,
       };
       let chunk_idx = self.chunks.push(temp_chunk);
       self.bits_to_chunk_idx.insert(bits.clone(), chunk_idx);
@@ -311,9 +319,10 @@ impl ChunkOptimizationGraph {
     target_chunk_idx: ChunkIdx,
     source_chunk_idx: ChunkIdx,
   ) {
-    let source = &self.chunks[source_chunk_idx];
+    let source = &mut self.chunks[source_chunk_idx];
     let source_has_side_effects = source.has_side_effects;
-    let source_dependencies = std::mem::take(&mut self.chunks[source_chunk_idx].dependencies);
+    source.merged_into = Some(target_chunk_idx);
+    let source_dependencies = std::mem::take(&mut source.dependencies);
     for dep_chunk_idx in source_dependencies {
       // Don't add self-reference
       if dep_chunk_idx != target_chunk_idx {
@@ -323,6 +332,51 @@ impl ChunkOptimizationGraph {
     // Remove self-reference if it exists (source might have depended on target)
     self.chunks[target_chunk_idx].dependencies.remove(&target_chunk_idx);
     self.chunks[target_chunk_idx].has_side_effects |= source_has_side_effects;
+  }
+
+  /// The modules that the chunk held before any merge.
+  pub(super) fn modules(&self, chunk_idx: ChunkIdx) -> &[ModuleIdx] {
+    &self.chunks[chunk_idx].modules
+  }
+
+  /// The chunk that held the module before any merge.
+  pub(super) fn chunk_of(&self, module_idx: ModuleIdx) -> Option<ChunkIdx> {
+    self.module_to_chunk[module_idx]
+  }
+
+  /// The chunk that holds the modules of `chunk_idx` now. A dependency keeps the index of a chunk
+  /// after a merge moved its modules.
+  pub(super) fn merged_representative(&self, mut chunk_idx: ChunkIdx) -> ChunkIdx {
+    while let Some(target_chunk_idx) = self.chunks[chunk_idx].merged_into {
+      chunk_idx = target_chunk_idx;
+    }
+    chunk_idx
+  }
+
+  /// The chunks that `target_chunk_idx` imports, directly or not, after a merge of
+  /// `source_chunk_idxs` into it.
+  pub(super) fn imported_after_merge(
+    &self,
+    source_chunk_idxs: &[ChunkIdx],
+    target_chunk_idx: ChunkIdx,
+  ) -> FxHashSet<ChunkIdx> {
+    let mut imported = FxHashSet::default();
+    let mut stack: Vec<ChunkIdx> = source_chunk_idxs
+      .iter()
+      .flat_map(|&source_chunk_idx| &self.chunks[source_chunk_idx].dependencies)
+      .chain(&self.chunks[target_chunk_idx].dependencies)
+      .copied()
+      .collect();
+    while let Some(chunk_idx) = stack.pop() {
+      let chunk_idx = self.merged_representative(chunk_idx);
+      if !source_chunk_idxs.contains(&chunk_idx)
+        && chunk_idx != target_chunk_idx
+        && imported.insert(chunk_idx)
+      {
+        stack.extend(self.chunks[chunk_idx].dependencies.iter().copied());
+      }
+    }
+    imported
   }
 }
 
@@ -474,57 +528,165 @@ impl GenerateStage<'_> {
     } else {
       FxHashSet::default()
     };
-    for (bits, temp_chunk_idx, chunk_idxs, merge_target) in assignments {
-      // Check if merging would create a circular dependency
-      let merge_target = match merge_target {
-        Some(target_chunk_idx)
-          if temp_chunk_graph
-            .would_create_circular_dependency(temp_chunk_idx, target_chunk_idx) =>
+    // Strict execution order keeps the order through its wrappers.
+    let order_inputs = (!self.options.is_strict_execution_order_enabled()
+      && assignments.iter().any(|(_, _, _, target)| target.is_some()))
+    .then(|| self.merge_order_inputs());
+    let mut order_check = order_inputs.as_ref().map(MergeOrderCheck::new);
+    // A dynamic entry that only the target reaches loads after the target has run, so the merged
+    // modules ran before any of its modules.
+    let loads_after = |entry_chunk_idx: ChunkIdx, target_chunk_idx: ChunkIdx| {
+      reached_dynamic_entries
+        .by_host_chunk
+        .get(&target_chunk_idx)
+        .is_some_and(|reached| reached.contains(&entry_chunk_idx))
+        && !reached_dynamic_entries.by_entry_chunk.iter().any(|(other_chunk_idx, reached)| {
+          *other_chunk_idx != target_chunk_idx && reached.contains(&entry_chunk_idx)
+        })
+    };
+    let order_entry_bits = |chunk_idxs: &[ChunkIdx], target_chunk_idx: ChunkIdx| -> Vec<usize> {
+      chunk_idxs
+        .iter()
+        .filter(|&&chunk_idx| !loads_after(chunk_idx, target_chunk_idx))
+        .map(|chunk_idx| chunk_idx.index())
+        .collect()
+    };
+    // A merge that would run a module late waits, because the chunk that it would run after can
+    // merge into the same target later in the round. A merge that would close a cycle waits while a
+    // merge into the same target waits. When a round merges nothing, the merges that
+    // still wait for one target are checked as one merge, since each can wait for another. Those
+    // that keep the order together merge, and the chunks of the others are created.
+    let mut pending = assignments;
+    let mut holds_back_late_merges = true;
+    let mut joint_merges: FxHashSet<ChunkIdx> = FxHashSet::default();
+    loop {
+      let mut merged = false;
+      let mut held_back = vec![];
+      for (bits, temp_chunk_idx, chunk_idxs, merge_target) in pending {
+        // Check if merging would create a circular dependency
+        let mut merge_target = match merge_target {
+          Some(target_chunk_idx)
+            if temp_chunk_graph
+              .would_create_circular_dependency(temp_chunk_idx, target_chunk_idx) =>
+          {
+            // A chunk that waits to merge into the same target can be the one that closes the
+            // cycle, and its merge removes it. So this merge waits too.
+            if holds_back_late_merges
+              && held_back.iter().any(|(_, _, _, held_target)| *held_target == merge_target)
+            {
+              held_back.push((bits, temp_chunk_idx, chunk_idxs, merge_target));
+              continue;
+            }
+            // Skip merge if it would create a circular dependency
+            None
+          }
+          other => other,
+        };
+        if let Some(target_chunk_idx) = merge_target
+          && !joint_merges.contains(&temp_chunk_idx)
+          && let Some(order_check) = &mut order_check
         {
-          // Skip merge if it would create a circular dependency
-          None
-        }
-        other => other,
-      };
-
-      let temp_modules = &temp_chunk_graph.chunks[temp_chunk_idx].modules;
-      if merge_target.is_none()
-        && can_skip_reexport_chunks
-        && let [forwarder_idx] = *temp_modules.as_slice()
-        && let Some(owner) = self.find_redundant_reexport_target(
-          forwarder_idx,
-          &bits,
-          chunk_graph,
-          &pending_entry_merge_targets,
-          used_symbol_refs,
-        )
-        && let Some(owner_temp_idx) = temp_chunk_graph.to_temp_idx(owner)
-        && !temp_chunk_graph.is_reachable(owner_temp_idx, temp_chunk_idx)
-      {
-        continue;
-      }
-      match self.assign_modules_to_chunk(
-        merge_target,
-        &chunk_idxs,
-        temp_modules,
-        &bits,
-        chunk_graph,
-        bits_to_chunk,
-        input_base,
-      ) {
-        ChunkAssignment::Merged(target_chunk_idx) => {
-          // Merge chunk dependencies immediately after successful merge
-          temp_chunk_graph.merge_chunk_dependencies(target_chunk_idx, temp_chunk_idx);
-          // The merged modules can make the chunk of a dynamic entry export bindings that its
-          // entry module does not export. `find_leaking_dynamic_entry_namespaces` checks it.
-          if is_pure_dynamic_entry_chunk(&chunk_graph.chunk_table[target_chunk_idx]) {
-            dynamic_entry_merge_targets.insert(target_chunk_idx);
+          let entry_bits = order_entry_bits(&chunk_idxs, target_chunk_idx);
+          if self.merge_runs_modules_late(
+            order_check,
+            temp_chunk_graph,
+            ChunkMerge {
+              source: temp_chunk_idx,
+              target: target_chunk_idx,
+              entry_bits: &entry_bits,
+              co_merged: &[],
+            },
+          ) {
+            if holds_back_late_merges {
+              held_back.push((bits, temp_chunk_idx, chunk_idxs, merge_target));
+              continue;
+            }
+            merge_target = None;
           }
         }
-        ChunkAssignment::Created(new_chunk_id) => {
-          temp_chunk_graph.register_chunk_graph_index(new_chunk_id, temp_chunk_idx);
+
+        let temp_modules = &temp_chunk_graph.chunks[temp_chunk_idx].modules;
+        if merge_target.is_none()
+          && can_skip_reexport_chunks
+          && let [forwarder_idx] = *temp_modules.as_slice()
+          && let Some(owner) = self.find_redundant_reexport_target(
+            forwarder_idx,
+            &bits,
+            chunk_graph,
+            &pending_entry_merge_targets,
+            used_symbol_refs,
+          )
+          && let Some(owner_temp_idx) = temp_chunk_graph.to_temp_idx(owner)
+          && !temp_chunk_graph.is_reachable(owner_temp_idx, temp_chunk_idx)
+        {
+          continue;
+        }
+        match self.assign_modules_to_chunk(
+          merge_target,
+          &chunk_idxs,
+          temp_modules,
+          &bits,
+          chunk_graph,
+          bits_to_chunk,
+          input_base,
+        ) {
+          ChunkAssignment::Merged(target_chunk_idx) => {
+            // Merge chunk dependencies immediately after successful merge
+            temp_chunk_graph.merge_chunk_dependencies(target_chunk_idx, temp_chunk_idx);
+            merged = true;
+            // The merged modules can make the chunk of a dynamic entry export bindings that its
+            // entry module does not export. `find_leaking_dynamic_entry_namespaces` checks it.
+            if is_pure_dynamic_entry_chunk(&chunk_graph.chunk_table[target_chunk_idx]) {
+              dynamic_entry_merge_targets.insert(target_chunk_idx);
+            }
+          }
+          ChunkAssignment::Created(new_chunk_id) => {
+            temp_chunk_graph.register_chunk_graph_index(new_chunk_id, temp_chunk_idx);
+          }
         }
       }
+      if held_back.is_empty() {
+        break;
+      }
+      if !merged && let Some(order_check) = &mut order_check {
+        let mut by_target: FxIndexMap<ChunkIdx, Vec<(ChunkIdx, Vec<usize>)>> =
+          FxIndexMap::default();
+        for (_, temp_chunk_idx, chunk_idxs, merge_target) in &held_back {
+          if let Some(target_chunk_idx) = *merge_target {
+            let entry_bits = order_entry_bits(chunk_idxs, target_chunk_idx);
+            by_target.entry(target_chunk_idx).or_default().push((*temp_chunk_idx, entry_bits));
+          }
+        }
+        for (target_chunk_idx, mut group) in by_target {
+          // Drop the merges that break the order even with the others, until the rest agree.
+          loop {
+            let sources: Vec<ChunkIdx> = group.iter().map(|(source, _)| *source).collect();
+            let before = group.len();
+            group.retain(|(source, entry_bits)| {
+              let co_merged: Vec<ChunkIdx> =
+                sources.iter().copied().filter(|other| other != source).collect();
+              !self.merge_runs_modules_late(
+                order_check,
+                temp_chunk_graph,
+                ChunkMerge {
+                  source: *source,
+                  target: target_chunk_idx,
+                  entry_bits,
+                  co_merged: &co_merged,
+                },
+              )
+            });
+            if group.len() == before || group.len() < 2 {
+              break;
+            }
+          }
+          if group.len() >= 2 {
+            joint_merges.extend(group.into_iter().map(|(source, _)| source));
+          }
+        }
+      }
+      holds_back_late_merges = merged;
+      pending = held_back;
     }
   }
 

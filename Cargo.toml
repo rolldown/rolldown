@@ -349,5 +349,11 @@ debug = "full"
 strip = "none"
 
 [patch.crates-io]
-napi-async-runtime = { path = "../vendor/napi-async-runtime-prod" }
+# The runtime scheduler changes in napi-rs/napi-rs#3770, until they are released. The napi
+# crates come from the same commit, so the runtime and the binding share one `napi`.
+napi = { git = "https://github.com/shulaoda/napi-rs", rev = "9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002", version = "=3.16.3" }
+napi-build = { git = "https://github.com/shulaoda/napi-rs", rev = "9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002", version = "=2.7.0" }
+napi-async-runtime = { git = "https://github.com/shulaoda/napi-rs", rev = "9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002", version = "=0.2.11" }
+napi-derive = { git = "https://github.com/shulaoda/napi-rs", rev = "9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002", version = "=3.7.2" }
+napi-sys = { git = "https://github.com/shulaoda/napi-rs", rev = "9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002", version = "=3.4.1" }
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }

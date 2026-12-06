@@ -1301,8 +1301,7 @@ dependencies = [
 [[package]]
 name = "napi"
 version = "3.16.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3638796ff28754eaeca96cda32e0c4e2e30b83d0e53f32a4537d6a8bcf15f532"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -1321,7 +1320,8 @@ dependencies = [
 
 [[package]]
 name = "napi-async-runtime"
-version = "0.2.10"
+version = "0.2.11"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "arc-swap",
  "async-task",
@@ -1335,14 +1335,12 @@ dependencies = [
 [[package]]
 name = "napi-build"
 version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 
 [[package]]
 name = "napi-derive"
 version = "3.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3f284288c8a2a4a66519e24dcc0cbfa1b7e0abc37bdd073185c68276f08f3d3"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -1355,8 +1353,7 @@ dependencies = [
 [[package]]
 name = "napi-derive-backend"
 version = "8.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32477ed34450779386e6aaa3b33bcf3916035b7de0fee68b73716f65a3894003"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1368,8 +1365,7 @@ dependencies = [
 [[package]]
 name = "napi-sys"
 version = "3.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d153beb7d5c973f4b9395be8a83054a28968b61188f1dd1a2cc2321af22daea2"
+source = "git+https://github.com/shulaoda/napi-rs?rev=9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002#9d0cb5e3ed9bb12e8ee1a8865551357e2a7b4002"
 dependencies = [
  "libloading",
 ]

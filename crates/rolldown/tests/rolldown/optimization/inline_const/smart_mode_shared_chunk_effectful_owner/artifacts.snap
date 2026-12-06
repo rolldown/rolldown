@@ -1,0 +1,460 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## barrel-effectful.js
+
+```js
+// lib/barrel-effectful.js
+globalThis.barrelEffectLoaded = true;
+const BARREL_VALUE = "barrel-long-string-value";
+
+export { BARREL_VALUE as t };
+```
+
+## barrel-entry.js
+
+```js
+import "./barrel-effectful.js";
+
+// barrel-entry.js
+const readBarrel = (x) => x && "barrel-long-string-value";
+
+export { readBarrel };
+```
+
+## dep-entry.js
+
+```js
+import "./with-dep.js";
+
+// dep-entry.js
+const readDep = (x) => x && "dep-long-string-value";
+
+export { readDep };
+```
+
+## live-entry.js
+
+```js
+import { t as DEP_VALUE } from "./with-dep.js";
+import { t as BARREL_VALUE } from "./barrel-effectful.js";
+import { i as __requireESM, n as init_wrapped, r as wrapped_exports, t as WRAPPED_VALUE } from "./wrapped.js";
+
+// lazy.js
+function loadWrapped() {
+	return init_wrapped(), __requireESM(wrapped_exports);
+}
+
+// live-entry.js
+init_wrapped();
+const live = () => [
+	DEP_VALUE,
+	BARREL_VALUE,
+	WRAPPED_VALUE,
+	loadWrapped().WRAPPED_VALUE
+];
+
+export { live };
+```
+
+## ns-barrel-entry.js
+
+```js
+import "./barrel-effectful.js";
+
+// ns-barrel-entry.js
+const readNsBarrel = (x) => x && "barrel-long-string-value";
+
+export { readNsBarrel };
+```
+
+## with-dep.js
+
+```js
+// lib/style.js
+globalThis.styleLoaded = true;
+
+// lib/with-dep.js
+const DEP_VALUE = "dep-long-string-value";
+const state = globalThis.depState ??= {};
+state.ready = true;
+
+export { DEP_VALUE as t };
+```
+
+## wrapped-entry.js
+
+```js
+import { n as init_wrapped } from "./wrapped.js";
+
+// wrapped-entry.js
+init_wrapped();
+const readWrapped = (x) => x && "wrapped-long-string-value";
+
+export { readWrapped };
+```
+
+## wrapped.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib/wrapped-style.js
+var init_wrapped_style = __esmMin((() => {
+	globalThis.wrappedStyleLoaded = true;
+}));
+
+// lib/wrapped.js
+var wrapped_exports = /* @__PURE__ */ __exportAll({ WRAPPED_VALUE: () => WRAPPED_VALUE });
+var WRAPPED_VALUE;
+var init_wrapped = __esmMin((() => {
+	init_wrapped_style();
+	WRAPPED_VALUE = "wrapped-long-string-value";
+}));
+
+export { __requireESM as i, init_wrapped as n, wrapped_exports as r, WRAPPED_VALUE as t };
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### barrel-effectful.js
+
+```js
+// lib/barrel-effectful.js
+globalThis.barrelEffectLoaded = true;
+const BARREL_VALUE = "barrel-long-string-value";
+
+Object.defineProperty(exports, "BARREL_VALUE", {
+  enumerable: true,
+  get: function () {
+    return BARREL_VALUE;
+  }
+});
+```
+
+### barrel-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./barrel-effectful.js");
+
+// barrel-entry.js
+const readBarrel = (x) => x && "barrel-long-string-value";
+
+exports.readBarrel = readBarrel;
+```
+
+### dep-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./with-dep.js");
+
+// dep-entry.js
+const readDep = (x) => x && "dep-long-string-value";
+
+exports.readDep = readDep;
+```
+
+### live-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_with_dep = require("./with-dep.js");
+const require_barrel_effectful = require("./barrel-effectful.js");
+const require_wrapped = require("./wrapped.js");
+
+// lazy.js
+function loadWrapped() {
+	return require_wrapped.init_wrapped(), require_wrapped.__requireESM(require_wrapped.wrapped_exports);
+}
+
+// live-entry.js
+require_wrapped.init_wrapped();
+const live = () => [
+	require_with_dep.DEP_VALUE,
+	require_barrel_effectful.BARREL_VALUE,
+	require_wrapped.WRAPPED_VALUE,
+	loadWrapped().WRAPPED_VALUE
+];
+
+exports.live = live;
+```
+
+### ns-barrel-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./barrel-effectful.js");
+
+// ns-barrel-entry.js
+const readNsBarrel = (x) => x && "barrel-long-string-value";
+
+exports.readNsBarrel = readNsBarrel;
+```
+
+### with-dep.js
+
+```js
+// lib/style.js
+globalThis.styleLoaded = true;
+
+// lib/with-dep.js
+const DEP_VALUE = "dep-long-string-value";
+const state = globalThis.depState ??= {};
+state.ready = true;
+
+Object.defineProperty(exports, "DEP_VALUE", {
+  enumerable: true,
+  get: function () {
+    return DEP_VALUE;
+  }
+});
+```
+
+### wrapped-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_wrapped = require("./wrapped.js");
+
+// wrapped-entry.js
+require_wrapped.init_wrapped();
+const readWrapped = (x) => x && "wrapped-long-string-value";
+
+exports.readWrapped = readWrapped;
+```
+
+### wrapped.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib/wrapped-style.js
+var init_wrapped_style = __esmMin((() => {
+	globalThis.wrappedStyleLoaded = true;
+}));
+
+// lib/wrapped.js
+var wrapped_exports = /* @__PURE__ */ __exportAll({ WRAPPED_VALUE: () => WRAPPED_VALUE });
+var WRAPPED_VALUE;
+var init_wrapped = __esmMin((() => {
+	init_wrapped_style();
+	WRAPPED_VALUE = "wrapped-long-string-value";
+}));
+
+Object.defineProperty(exports, "WRAPPED_VALUE", {
+  enumerable: true,
+  get: function () {
+    return WRAPPED_VALUE;
+  }
+});
+Object.defineProperty(exports, "__requireESM", {
+  enumerable: true,
+  get: function () {
+    return __requireESM;
+  }
+});
+Object.defineProperty(exports, "init_wrapped", {
+  enumerable: true,
+  get: function () {
+    return init_wrapped;
+  }
+});
+Object.defineProperty(exports, "wrapped_exports", {
+  enumerable: true,
+  get: function () {
+    return wrapped_exports;
+  }
+});
+```
+
+# Variant: strict-execution-order: [strict_execution_order: true]
+
+## Assets
+
+### barrel-effectful.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+
+// lib/barrel-effectful.js
+var BARREL_VALUE;
+function init_barrel_effectful() {
+	return (init_barrel_effectful = __esmMin((() => {
+		globalThis.barrelEffectLoaded = true;
+		BARREL_VALUE = "barrel-long-string-value";
+	})))();
+}
+
+export { init_barrel_effectful as n, BARREL_VALUE as t };
+```
+
+### barrel-entry.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_barrel_effectful } from "./barrel-effectful.js";
+
+// barrel-entry.js
+var readBarrel;
+function init_barrel_entry() {
+	return (init_barrel_entry = __esmMin((() => {
+		init_barrel_effectful();
+		readBarrel = (x) => x && "barrel-long-string-value";
+	})))();
+}
+
+init_barrel_entry();
+export { readBarrel };
+```
+
+### dep-entry.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_with_dep } from "./with-dep.js";
+
+// dep-entry.js
+var readDep;
+function init_dep_entry() {
+	return (init_dep_entry = __esmMin((() => {
+		init_with_dep();
+		readDep = (x) => x && "dep-long-string-value";
+	})))();
+}
+
+init_dep_entry();
+export { readDep };
+```
+
+### live-entry.js
+
+```js
+import { r as __requireESM, t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_with_dep, t as DEP_VALUE } from "./with-dep.js";
+import { n as init_barrel_effectful, t as BARREL_VALUE } from "./barrel-effectful.js";
+import { n as init_wrapped, r as wrapped_exports, t as WRAPPED_VALUE } from "./wrapped.js";
+
+// lazy.js
+function loadWrapped() {
+	return init_wrapped(), __requireESM(wrapped_exports);
+}
+function init_lazy() {
+	return (init_lazy = __esmMin((() => {})))();
+}
+
+// live-entry.js
+var live;
+function init_live_entry() {
+	return (init_live_entry = __esmMin((() => {
+		init_with_dep();
+		init_barrel_effectful();
+		init_wrapped();
+		/* @__PURE__ */ init_lazy();
+		live = () => [
+			DEP_VALUE,
+			BARREL_VALUE,
+			WRAPPED_VALUE,
+			loadWrapped().WRAPPED_VALUE
+		];
+	})))();
+}
+
+init_live_entry();
+export { live };
+```
+
+### ns-barrel-entry.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_barrel_effectful } from "./barrel-effectful.js";
+
+// ns-barrel-entry.js
+var readNsBarrel;
+function init_ns_barrel_entry() {
+	return (init_ns_barrel_entry = __esmMin((() => {
+		init_barrel_effectful();
+		readNsBarrel = (x) => x && "barrel-long-string-value";
+	})))();
+}
+
+init_ns_barrel_entry();
+export { readNsBarrel };
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __requireESM as r, __esmMin as t };
+```
+
+### with-dep.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+
+// lib/style.js
+function init_style() {
+	return (init_style = __esmMin((() => {
+		globalThis.styleLoaded = true;
+	})))();
+}
+
+// lib/with-dep.js
+var DEP_VALUE, state;
+function init_with_dep() {
+	return (init_with_dep = __esmMin((() => {
+		init_style();
+		DEP_VALUE = "dep-long-string-value";
+		state = globalThis.depState ??= {};
+		state.ready = true;
+	})))();
+}
+
+export { init_with_dep as n, DEP_VALUE as t };
+```
+
+### wrapped-entry.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_wrapped } from "./wrapped.js";
+
+// wrapped-entry.js
+var readWrapped;
+function init_wrapped_entry() {
+	return (init_wrapped_entry = __esmMin((() => {
+		init_wrapped();
+		readWrapped = (x) => x && "wrapped-long-string-value";
+	})))();
+}
+
+init_wrapped_entry();
+export { readWrapped };
+```
+
+### wrapped.js
+
+```js
+import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
+
+// lib/wrapped-style.js
+var init_wrapped_style = __esmMin((() => {
+	globalThis.wrappedStyleLoaded = true;
+}));
+
+// lib/wrapped.js
+var wrapped_exports = /* @__PURE__ */ __exportAll({ WRAPPED_VALUE: () => WRAPPED_VALUE });
+var WRAPPED_VALUE;
+var init_wrapped = __esmMin((() => {
+	init_wrapped_style();
+	WRAPPED_VALUE = "wrapped-long-string-value";
+}));
+
+export { init_wrapped as n, wrapped_exports as r, WRAPPED_VALUE as t };
+```

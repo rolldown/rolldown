@@ -1,0 +1,21 @@
+{
+  "config": {
+    "input": [
+      { "name": "alt", "import": "./alt.js" },
+      { "name": "app", "import": "./app.js" },
+      { "name": "other", "import": "./other.js" },
+      { "name": "platform", "import": "./platform.js" }
+    ],
+    "minify": false,
+    "optimization": {
+      "inlineConst": {
+        "mode": "smart",
+        "pass": 2
+      }
+    }
+  },
+  "configVariants": [
+    { "_configName": "cjs", "format": "cjs" },
+    { "_configName": "strict-execution-order", "strictExecutionOrder": true }
+  ]
+}

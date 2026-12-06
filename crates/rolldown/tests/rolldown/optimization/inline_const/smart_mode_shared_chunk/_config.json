@@ -13,6 +13,18 @@
       "_configName": "no-module-side-effects",
       "minify": true,
       "treeshake": { "moduleSideEffects": false }
+    },
+    { "_configName": "cjs", "format": "cjs" },
+    { "_configName": "strict-execution-order", "strictExecutionOrder": true },
+    {
+      "_configName": "strict-execution-order-on-demand",
+      "strictExecutionOrder": true,
+      "onDemandWrapping": true
+    },
+    {
+      "_configName": "cjs-strict-execution-order",
+      "format": "cjs",
+      "strictExecutionOrder": true
     }
   ]
 }

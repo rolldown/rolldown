@@ -1,0 +1,16 @@
+{
+  "config": {
+    "input": [
+      { "name": "dep-entry", "import": "./dep-entry.js" },
+      { "name": "barrel-entry", "import": "./barrel-entry.js" },
+      { "name": "ns-barrel-entry", "import": "./ns-barrel-entry.js" },
+      { "name": "wrapped-entry", "import": "./wrapped-entry.js" },
+      { "name": "live-entry", "import": "./live-entry.js" }
+    ],
+    "minify": false
+  },
+  "configVariants": [
+    { "_configName": "cjs", "format": "cjs" },
+    { "_configName": "strict-execution-order", "strictExecutionOrder": true }
+  ]
+}

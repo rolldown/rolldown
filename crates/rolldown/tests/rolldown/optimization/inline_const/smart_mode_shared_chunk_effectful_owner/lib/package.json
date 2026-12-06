@@ -1,0 +1,7 @@
+{
+  "sideEffects": [
+    "./style.js",
+    "./barrel-effectful.js",
+    "./wrapped-style.js"
+  ]
+}

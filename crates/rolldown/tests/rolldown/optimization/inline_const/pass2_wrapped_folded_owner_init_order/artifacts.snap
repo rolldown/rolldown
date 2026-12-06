@@ -1,0 +1,349 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## alt.js
+
+```js
+import "./derive.js";
+
+// alt.js
+const alt = 3;
+
+export { alt };
+```
+
+## app.js
+
+```js
+import "./setup.js";
+import "./derive.js";
+
+// app.js
+(globalThis.order ??= []).push(`app ${3} ${globalThis.ok}`);
+const result = [3, globalThis.ok];
+
+export { result };
+```
+
+## derive.js
+
+```js
+import { t as init_origin } from "./origin.js";
+
+// derive.js
+init_origin();
+
+```
+
+## origin.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// check.js
+globalThis.ok = !!globalThis.ready;
+(globalThis.order ??= []).push(`check ${globalThis.ok}`);
+
+// origin.js
+var origin_exports = /* @__PURE__ */ __exportAll({ B: () => 2 });
+var B;
+var init_origin = __esmMin((() => {
+	(globalThis.order ??= []).push("origin");
+	B = 2;
+}));
+
+export { origin_exports as n, __requireESM as r, init_origin as t };
+```
+
+## other.js
+
+```js
+import { n as origin_exports, r as __requireESM, t as init_origin } from "./origin.js";
+
+// other.js
+function get() {
+	return init_origin(), __requireESM(origin_exports);
+}
+
+export { get };
+```
+
+## platform.js
+
+```js
+import "./setup.js";
+
+// platform.js
+const platform = true;
+
+export { platform };
+```
+
+## setup.js
+
+```js
+// setup.js
+globalThis.ready = true;
+(globalThis.order ??= []).push("setup");
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### alt.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./derive.js");
+
+// alt.js
+const alt = 3;
+
+exports.alt = alt;
+```
+
+### app.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./setup.js");
+require("./derive.js");
+
+// app.js
+(globalThis.order ??= []).push(`app ${3} ${globalThis.ok}`);
+const result = [3, globalThis.ok];
+
+exports.result = result;
+```
+
+### derive.js
+
+```js
+const require_origin = require("./origin.js");
+
+// derive.js
+require_origin.init_origin();
+
+```
+
+### origin.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// check.js
+globalThis.ok = !!globalThis.ready;
+(globalThis.order ??= []).push(`check ${globalThis.ok}`);
+
+// origin.js
+var origin_exports = /* @__PURE__ */ __exportAll({ B: () => 2 });
+var B;
+var init_origin = __esmMin((() => {
+	(globalThis.order ??= []).push("origin");
+	B = 2;
+}));
+
+Object.defineProperty(exports, "__requireESM", {
+  enumerable: true,
+  get: function () {
+    return __requireESM;
+  }
+});
+Object.defineProperty(exports, "init_origin", {
+  enumerable: true,
+  get: function () {
+    return init_origin;
+  }
+});
+Object.defineProperty(exports, "origin_exports", {
+  enumerable: true,
+  get: function () {
+    return origin_exports;
+  }
+});
+```
+
+### other.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_origin = require("./origin.js");
+
+// other.js
+function get() {
+	return require_origin.init_origin(), require_origin.__requireESM(require_origin.origin_exports);
+}
+
+exports.get = get;
+```
+
+### platform.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./setup.js");
+
+// platform.js
+const platform = true;
+
+exports.platform = platform;
+```
+
+### setup.js
+
+```js
+// setup.js
+globalThis.ready = true;
+(globalThis.order ??= []).push("setup");
+
+```
+
+# Variant: strict-execution-order: [strict_execution_order: true]
+
+## Assets
+
+### alt.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_derive } from "./derive.js";
+
+// alt.js
+var alt;
+function init_alt() {
+	return (init_alt = __esmMin((() => {
+		init_derive();
+		alt = 3;
+	})))();
+}
+
+init_alt();
+export { alt };
+```
+
+### app.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_derive } from "./derive.js";
+import { t as init_setup } from "./setup.js";
+
+// app.js
+var result;
+function init_app() {
+	return (init_app = __esmMin((() => {
+		init_setup();
+		init_derive();
+		(globalThis.order ??= []).push(`app ${3} ${globalThis.ok}`);
+		result = [3, globalThis.ok];
+	})))();
+}
+
+init_app();
+export { result };
+```
+
+### derive.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { r as init_check, t as init_origin } from "./origin.js";
+
+// derive.js
+function init_derive() {
+	return (init_derive = __esmMin((() => {
+		init_check();
+		init_origin();
+	})))();
+}
+
+export { init_derive as t };
+```
+
+### origin.js
+
+```js
+import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
+
+// check.js
+function init_check() {
+	return (init_check = __esmMin((() => {
+		globalThis.ok = !!globalThis.ready;
+		(globalThis.order ??= []).push(`check ${globalThis.ok}`);
+	})))();
+}
+
+// origin.js
+var origin_exports = /* @__PURE__ */ __exportAll({ B: () => 2 });
+var B;
+var init_origin = __esmMin((() => {
+	(globalThis.order ??= []).push("origin");
+	B = 2;
+}));
+
+export { origin_exports as n, init_check as r, init_origin as t };
+```
+
+### other.js
+
+```js
+import { r as __requireESM, t as __esmMin } from "./rolldown-runtime.js";
+import { n as origin_exports, r as init_check, t as init_origin } from "./origin.js";
+
+// other.js
+function get() {
+	return init_origin(), __requireESM(origin_exports);
+}
+function init_other() {
+	return (init_other = __esmMin((() => {
+		init_check();
+	})))();
+}
+
+init_other();
+export { get };
+```
+
+### platform.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_setup } from "./setup.js";
+
+// platform.js
+var platform;
+function init_platform() {
+	return (init_platform = __esmMin((() => {
+		init_setup();
+		platform = true;
+	})))();
+}
+
+init_platform();
+export { platform };
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __requireESM as r, __esmMin as t };
+```
+
+### setup.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+
+// setup.js
+function init_setup() {
+	return (init_setup = __esmMin((() => {
+		globalThis.ready = true;
+		(globalThis.order ??= []).push("setup");
+	})))();
+}
+
+export { init_setup as t };
+```

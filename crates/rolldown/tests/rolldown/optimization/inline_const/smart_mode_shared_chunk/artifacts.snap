@@ -31,7 +31,7 @@ export { b, liveEffectValue };
 ## effect-entry.js
 
 ```js
-import { t as EFFECT_VALUE } from "./effectful-constant.js";
+import "./effectful-constant.js";
 
 // effect-entry.js
 const readWithEffect = (x) => x && "another-long-string";
@@ -88,7 +88,7 @@ export { VALUE };
 ### effect-entry.js
 
 ```js
-import { EFFECT_VALUE } from "./effectful-constant.js";
+import "./effectful-constant.js";
 
 // effect-entry.js
 const readWithEffect = (x) => x && "another-long-string";
@@ -126,4 +126,323 @@ globalThis.effectfulConstantLoaded=!0;const e=e=>e?e&&`some-long-string`:`some-l
 
 ```js
 const e=e=>e&&`another-long-string`;export{e as readWithEffect};
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### a.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+// a.js
+const a = (x) => x && "some-long-string";
+const fromNamespace = (x) => x && "some-long-string";
+
+exports.a = a;
+exports.fromNamespace = fromNamespace;
+```
+
+### b.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_effectful_constant = require("./effectful-constant.js");
+
+// constants.js
+const VALUE = "some-long-string";
+
+// b.js
+const b = (x) => x ? x && "some-long-string" : VALUE;
+const liveEffectValue = () => require_effectful_constant.EFFECT_VALUE;
+
+exports.b = b;
+exports.liveEffectValue = liveEffectValue;
+```
+
+### effect-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+require("./effectful-constant.js");
+
+// effect-entry.js
+const readWithEffect = (x) => x && "another-long-string";
+
+exports.readWithEffect = readWithEffect;
+```
+
+### effectful-constant.js
+
+```js
+// effectful-constant.js
+globalThis.effectfulConstantLoaded = true;
+const EFFECT_VALUE = "another-long-string";
+
+Object.defineProperty(exports, "EFFECT_VALUE", {
+  enumerable: true,
+  get: function () {
+    return EFFECT_VALUE;
+  }
+});
+```
+
+# Variant: strict-execution-order: [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+
+// a.js
+var a, fromNamespace;
+function init_a() {
+	return (init_a = __esmMin((() => {
+		a = (x) => x && "some-long-string";
+		fromNamespace = (x) => x && "some-long-string";
+	})))();
+}
+
+init_a();
+export { a, fromNamespace };
+```
+
+### b.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_effectful_constant, t as EFFECT_VALUE } from "./effectful-constant.js";
+
+// constants.js
+var VALUE;
+function init_constants() {
+	return (init_constants = __esmMin((() => {
+		VALUE = "some-long-string";
+	})))();
+}
+
+// b.js
+var b, liveEffectValue;
+function init_b() {
+	return (init_b = __esmMin((() => {
+		init_constants();
+		init_effectful_constant();
+		b = (x) => x ? x && "some-long-string" : VALUE;
+		liveEffectValue = () => EFFECT_VALUE;
+	})))();
+}
+
+init_b();
+export { b, liveEffectValue };
+```
+
+### effect-entry.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_effectful_constant } from "./effectful-constant.js";
+
+// effect-entry.js
+var readWithEffect;
+function init_effect_entry() {
+	return (init_effect_entry = __esmMin((() => {
+		init_effectful_constant();
+		readWithEffect = (x) => x && "another-long-string";
+	})))();
+}
+
+init_effect_entry();
+export { readWithEffect };
+```
+
+### effectful-constant.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+
+// effectful-constant.js
+var EFFECT_VALUE;
+function init_effectful_constant() {
+	return (init_effectful_constant = __esmMin((() => {
+		globalThis.effectfulConstantLoaded = true;
+		EFFECT_VALUE = "another-long-string";
+	})))();
+}
+
+export { init_effectful_constant as n, EFFECT_VALUE as t };
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+```
+
+# Variant: strict-execution-order-on-demand: [on_demand_wrapping: true] [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+// a.js
+const a = (x) => x && "some-long-string";
+const fromNamespace = (x) => x && "some-long-string";
+
+export { a, fromNamespace };
+```
+
+### b.js
+
+```js
+import { t as EFFECT_VALUE } from "./effectful-constant.js";
+
+// constants.js
+const VALUE = "some-long-string";
+
+// b.js
+const b = (x) => x ? x && "some-long-string" : VALUE;
+const liveEffectValue = () => EFFECT_VALUE;
+
+export { b, liveEffectValue };
+```
+
+### effect-entry.js
+
+```js
+import "./effectful-constant.js";
+
+// effect-entry.js
+const readWithEffect = (x) => x && "another-long-string";
+
+export { readWithEffect };
+```
+
+### effectful-constant.js
+
+```js
+// effectful-constant.js
+globalThis.effectfulConstantLoaded = true;
+const EFFECT_VALUE = "another-long-string";
+
+export { EFFECT_VALUE as t };
+```
+
+# Variant: cjs-strict-execution-order: [format: Cjs] [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+
+// a.js
+var a, fromNamespace;
+function init_a() {
+	return (init_a = require_rolldown_runtime.__esmMin((() => {
+		a = (x) => x && "some-long-string";
+		fromNamespace = (x) => x && "some-long-string";
+	})))();
+}
+
+init_a();
+exports.a = a;
+exports.fromNamespace = fromNamespace;
+```
+
+### b.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_effectful_constant = require("./effectful-constant.js");
+
+// constants.js
+var VALUE;
+function init_constants() {
+	return (init_constants = require_rolldown_runtime.__esmMin((() => {
+		VALUE = "some-long-string";
+	})))();
+}
+
+// b.js
+var b, liveEffectValue;
+function init_b() {
+	return (init_b = require_rolldown_runtime.__esmMin((() => {
+		init_constants();
+		require_effectful_constant.init_effectful_constant();
+		b = (x) => x ? x && "some-long-string" : VALUE;
+		liveEffectValue = () => require_effectful_constant.EFFECT_VALUE;
+	})))();
+}
+
+init_b();
+exports.b = b;
+exports.liveEffectValue = liveEffectValue;
+```
+
+### effect-entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_effectful_constant = require("./effectful-constant.js");
+
+// effect-entry.js
+var readWithEffect;
+function init_effect_entry() {
+	return (init_effect_entry = require_rolldown_runtime.__esmMin((() => {
+		require_effectful_constant.init_effectful_constant();
+		readWithEffect = (x) => x && "another-long-string";
+	})))();
+}
+
+init_effect_entry();
+exports.readWithEffect = readWithEffect;
+```
+
+### effectful-constant.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+
+// effectful-constant.js
+var EFFECT_VALUE;
+function init_effectful_constant() {
+	return (init_effectful_constant = require_rolldown_runtime.__esmMin((() => {
+		globalThis.effectfulConstantLoaded = true;
+		EFFECT_VALUE = "another-long-string";
+	})))();
+}
+
+Object.defineProperty(exports, "EFFECT_VALUE", {
+  enumerable: true,
+  get: function () {
+    return EFFECT_VALUE;
+  }
+});
+Object.defineProperty(exports, "init_effectful_constant", {
+  enumerable: true,
+  get: function () {
+    return init_effectful_constant;
+  }
+});
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmMin", {
+  enumerable: true,
+  get: function () {
+    return __esmMin;
+  }
+});
 ```

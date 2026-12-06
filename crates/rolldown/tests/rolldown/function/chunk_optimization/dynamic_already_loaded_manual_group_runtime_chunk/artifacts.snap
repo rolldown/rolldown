@@ -27,7 +27,6 @@ export { a, flag_default as flag, loadCjs, loadFlag, loadLazy, loadNode };
 
 ```js
 import "./node.js";
-import "./vendor.js";
 // lazy.js
 const lazy = "a";
 export { lazy };
@@ -47,7 +46,6 @@ export { a, flag_default as flag, loadCjs, loadFlag, loadLazy };
 
 ```js
 import { n as __exportAll, r as __toESM } from "./rolldown-runtime.js";
-import "./vendor.js";
 // flag.js
 var flag_exports = /* @__PURE__ */ __exportAll({ default: () => false });
 var flag_default = false;

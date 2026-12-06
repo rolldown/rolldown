@@ -3,8 +3,9 @@ use oxc::{
   allocator::TakeIn as _,
   ast::{
     ast::{
-      ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetRest,
-      BindingPattern, Expression, ObjectPropertyKind,
+      ArrayAssignmentTargetElement, ArrayExpressionElement, AssignmentTarget,
+      AssignmentTargetMaybeDefault, AssignmentTargetRest, BindingPattern, Expression,
+      ObjectPropertyKind,
     },
     builder::GetAstBuilder,
   },
@@ -72,7 +73,12 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
         });
         let mut elements = oxc::allocator::Vec::with_capacity_in(arr_pat.elements.len(), builder);
         arr_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|binding_pat| {
-          elements.push(binding_pat.map(|pat| pat.into_assignment_target_maybe_default(builder)));
+          elements.push(binding_pat.map_or(
+            ArrayAssignmentTargetElement::new_elision(SPAN, builder),
+            |pat| {
+              ArrayAssignmentTargetElement::from(pat.into_assignment_target_maybe_default(builder))
+            },
+          ));
         });
         AssignmentTarget::new_array_assignment_target(arr_pat.span, elements, rest, builder)
       }

@@ -317,7 +317,6 @@ impl<'a> LinkStage<'a> {
     self.prune_constant_branches();
     self.drop_fetched_lazy_routes();
     self.include_statements(&unreachable_import_expression_node_ids);
-    self.compute_tla();
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();

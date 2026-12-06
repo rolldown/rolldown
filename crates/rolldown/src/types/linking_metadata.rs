@@ -155,6 +155,9 @@ pub struct LinkingMetadata {
   pub is_tla_or_contains_tla_dependency: bool,
   /// The place of the module in a deferred group (`GenerateStage::group_deferred_modules`).
   pub concatenated_wrapped_module_kind: ConcatenateWrappedModuleKind,
+  /// The module has a top-level `await` of its own (not only a dependency that has one).
+  pub has_own_tla: bool,
+  pub uses_esm_async: bool,
   /// Used to to track a facade binding referenced cjs module
   /// included reexport symbol from commonjs module
   pub named_import_to_cjs_module: FxHashMap<SymbolRef, ModuleIdx>,

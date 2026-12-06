@@ -494,6 +494,17 @@ impl LinkStage<'_> {
       rec.meta.insert(ImportRecordMeta::DeadDynamicImport);
     }
 
+    // The statements are settled, so the modules that are, or depend on, a top-level `await` are
+    // final. Only runtime statements are included after this point.
+    self.compute_tla(|module, stmt| is_stmt_info_included_vec[module].has_bit(stmt));
+    self.select_async_esm_wrappers(false, |module, record| {
+      !record.meta.contains(ImportRecordMeta::DeadDynamicImport)
+        && record.dynamic_import_expr_info.as_ref().is_none_or(|info| {
+          is_stmt_info_included_vec[module].has_bit(info.stmt_info_idx)
+            && !unreachable_import_expression_node_ids.contains(&(module, info.node_id))
+        })
+    });
+    let profiler_names = self.options.profiler_names;
     self
       .module_table
       .modules
@@ -515,6 +526,20 @@ impl LinkStage<'_> {
           })
           .map(|(helper, _)| helper)
           .collect();
+        // Ordinary wrappers select their runtime helper after tree shaking.
+        if meta.wrap_kind() == WrapKind::Esm
+          && !meta.deferred_self_check
+          && meta.import_defer_tracked_deps.is_none()
+          && meta.wrapper_stmt_info.is_some_and(|stmt| is_stmt_info_included_vec[idx].has_bit(stmt))
+        {
+          meta.depended_runtime_helper.insert(if meta.uses_esm_async {
+            RuntimeHelper::EsmAsync
+          } else if profiler_names {
+            RuntimeHelper::Esm
+          } else {
+            RuntimeHelper::EsmMin
+          });
+        }
         meta.module_namespace_included_reason = module_namespace_included_reason[module.idx];
       });
 

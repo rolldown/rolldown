@@ -1,0 +1,8 @@
+{
+  "config": {
+    "minify": false,
+    "treeshake": {
+      "manualPureFunctions": ["api"]
+    }
+  }
+}

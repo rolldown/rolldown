@@ -19,4 +19,6 @@ function coercible() {
 
 function noop() {}
 
+export function dropCallback() {}
+
 export { coercible, iterable, noop };

@@ -11,11 +11,11 @@ import assert from "node:assert/strict";
 // main.js
 const actual = [];
 if (process.argv.length > 0) {
-	var [Object$1 = /* @__PURE__ */ __name(() => {}, "Object")] = [];
+	var [Object$1 = { Object: () => {} }.Object] = [];
 	actual.push(Object$1.name);
-	var { Object: Object$1 = /* @__PURE__ */ __name(() => {}, "Object") } = {};
+	var { Object: Object$1 = { Object: () => {} }.Object } = {};
 	actual.push(Object$1.name);
-	var { missing: Object$1 = /* @__PURE__ */ __name(function() {}, "Object") } = {};
+	var { missing: Object$1 = { Object: function() {} }.Object } = {};
 	actual.push(Object$1.name);
 }
 assert.deepEqual(actual, [

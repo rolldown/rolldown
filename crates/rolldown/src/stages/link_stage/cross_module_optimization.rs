@@ -16,12 +16,14 @@ use oxc::{
 use oxc_ecmascript::ToBoolean;
 use rolldown_common::{
   AstScopes, ConstExportMeta, EcmaViewMeta, ExportsKind, FlatOptions, GetLocalDb, IndexModules,
-  MemberExprRefResolutionMap, ModuleIdx, SharedNormalizedBundlerOptions, Specifier, StmtEvalFlags,
-  StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
+  MemberExprRefResolutionMap, Module, ModuleIdx, NormalModule, SharedNormalizedBundlerOptions,
+  Specifier, StmtEvalFlags, StmtInfo, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
+  SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
+use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::{
   ast_scanner::{
@@ -54,10 +56,132 @@ impl CrossModuleOptimizationCtx {
   }
 }
 
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Debug)]
 struct CrossModuleOptimizationConfig {
   pass: u32,
   inline_const_optimization: bool,
+  has_side_effect_free_functions: bool,
+  side_effect_free_fn_modules: IndexBitSet<ModuleIdx>,
+}
+
+#[derive(Clone, Copy)]
+struct CandidateStmt {
+  stmt_info_idx: StmtInfoIdx,
+  prev_eval_flags: StmtEvalFlags,
+  has_dyn_import: bool,
+  has_separately_exported_fn: bool,
+}
+
+#[inline]
+fn candidate_side_effect_free_fn_flags(
+  canonical_ref: SymbolRef,
+  side_effect_free_fn_modules: &IndexBitSet<ModuleIdx>,
+  symbols: &SymbolRefDb,
+) -> Option<SymbolRefFlags> {
+  if !side_effect_free_fn_modules.has_bit(canonical_ref.owner) {
+    return None;
+  }
+  let flags = *canonical_ref.flags(symbols)?;
+  (flags.contains(SymbolRefFlags::SideEffectsFreeFunction | SymbolRefFlags::IsNotReassigned)
+    && !flags.contains(SymbolRefFlags::ReadBeforeAssigned))
+  .then_some(flags)
+}
+
+fn module_can_call_pure_fn(
+  module: &NormalModule,
+  config: &CrossModuleOptimizationConfig,
+  resolved_member_expr_refs: &MemberExprRefResolutionMap,
+  symbols: &SymbolRefDb,
+) -> bool {
+  config.has_side_effect_free_functions
+    && (config.side_effect_free_fn_modules.has_bit(module.idx)
+      || module.named_imports.keys().any(|local_ref| {
+        candidate_side_effect_free_fn_flags(
+          symbols.canonical_ref_for(*local_ref),
+          &config.side_effect_free_fn_modules,
+          symbols,
+        )
+        .is_some()
+      })
+      || resolved_member_expr_refs.values().any(|resolution| {
+        resolution.prop_and_related_span_list.is_empty()
+          && resolution.resolved.is_some_and(|resolved| {
+            candidate_side_effect_free_fn_flags(
+              symbols.canonical_ref_for(resolved),
+              &config.side_effect_free_fn_modules,
+              symbols,
+            )
+            .is_some()
+          })
+      }))
+}
+
+fn classify_candidate_stmt(
+  stmt_info_idx: StmtInfoIdx,
+  stmt_info: &StmtInfo,
+  config: &CrossModuleOptimizationConfig,
+  resolved_member_expr_refs: &MemberExprRefResolutionMap,
+  symbols: &SymbolRefDb,
+  stmt_idx_to_dynamic_import_expr_node_ids: Option<&FxHashMap<StmtInfoIdx, FxHashSet<NodeId>>>,
+) -> Option<CandidateStmt> {
+  let has_dyn_import =
+    stmt_idx_to_dynamic_import_expr_node_ids.is_some_and(|map| map.contains_key(&stmt_info_idx));
+  if !has_dyn_import && !stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect) {
+    return None;
+  }
+  let mut matched_any = false;
+  let mut has_separately_exported_fn = false;
+  for referenced in &stmt_info.referenced_symbols {
+    let flags = match referenced {
+      SymbolOrMemberExprRef::Symbol(sym_ref) => candidate_side_effect_free_fn_flags(
+        symbols.canonical_ref_for(*sym_ref),
+        &config.side_effect_free_fn_modules,
+        symbols,
+      ),
+      SymbolOrMemberExprRef::MemberExpr(member_expr) => resolved_member_expr_refs
+        .get(&member_expr.node_id)
+        .filter(|resolution| resolution.prop_and_related_span_list.is_empty())
+        .and_then(|resolution| resolution.resolved)
+        .and_then(|resolved| {
+          candidate_side_effect_free_fn_flags(
+            symbols.canonical_ref_for(resolved),
+            &config.side_effect_free_fn_modules,
+            symbols,
+          )
+        }),
+    };
+    if let Some(flags) = flags {
+      matched_any = true;
+      if flags.contains(SymbolRefFlags::ExportedSeparately) {
+        has_separately_exported_fn = true;
+        break;
+      }
+    }
+  }
+  matched_any.then_some(CandidateStmt {
+    stmt_info_idx,
+    prev_eval_flags: stmt_info.eval_flags,
+    has_dyn_import,
+    has_separately_exported_fn,
+  })
+}
+
+/// Local symbols of `import * as ns` bindings. Property reads on ES module namespace
+/// objects are side-effect-free, so the `StmtEvalAnalyzer` re-run below must know
+/// about them to drop `ns.fn()` calls to `@__NO_SIDE_EFFECTS__` functions. The scanner
+/// builds the same set (see `add_star_import`), but it isn't persisted, so reconstruct
+/// it here from the persisted named imports.
+fn collect_namespace_object_symbol_ids(module: &NormalModule) -> FxHashSet<SymbolId> {
+  module
+    .named_imports
+    .iter()
+    .filter_map(|(local_ref, named_import)| {
+      // A property read on a deferred namespace evaluates the deferred module.
+      (matches!(named_import.imported, Specifier::Star)
+        && !module.import_records[named_import.record_idx].is_defer_phase())
+      .then_some(local_ref.symbol)
+    })
+    .collect()
 }
 
 type ModuleIdxAndStmtIdxToDynamicImportExprNodeIdMap =
@@ -65,10 +189,22 @@ type ModuleIdxAndStmtIdxToDynamicImportExprNodeIdMap =
 
 impl LinkStage<'_> {
   fn prepare_cross_module_optimization(&self) -> CrossModuleOptimizationConfig {
-    let has_side_effect_free_functions = self.module_table.iter().any(|m| {
-      m.as_normal()
-        .is_some_and(|n| n.meta.contains(EcmaViewMeta::TopExportedSideEffectsFreeFunction))
-    });
+    let mut side_effect_free_fn_modules = IndexBitSet::new(self.module_table.modules.len());
+    let mut has_side_effect_free_functions = false;
+    for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      if module.exec_order == u32::MAX {
+        continue;
+      }
+      if module.meta.contains(EcmaViewMeta::TopExportedSideEffectsFreeFunction)
+        && self.symbols.local_db(module.idx).flags.values().any(|flags| {
+          flags.contains(SymbolRefFlags::SideEffectsFreeFunction | SymbolRefFlags::IsNotReassigned)
+            && !flags.contains(SymbolRefFlags::ReadBeforeAssigned)
+        })
+      {
+        side_effect_free_fn_modules.set_bit(module.idx);
+        has_side_effect_free_functions = true;
+      }
+    }
 
     #[expect(clippy::bool_to_int_with_if)]
     let other_optimization_pass = if has_side_effect_free_functions { 1 } else { 0 };
@@ -77,6 +213,8 @@ impl LinkStage<'_> {
     CrossModuleOptimizationConfig {
       pass: cross_module_inline_const_pass.max(other_optimization_pass),
       inline_const_optimization: cross_module_inline_const_pass >= 1,
+      has_side_effect_free_functions,
+      side_effect_free_fn_modules,
     }
   }
 
@@ -104,7 +242,7 @@ impl LinkStage<'_> {
     // collect all modules that has dynamic import record
     // two dimension map module_idx -> stmt_idx -> dynamic_import_expression_node_id
     let mut module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map = FxHashMap::default();
-    if self.options.treeshake.is_some() {
+    if self.options.treeshake.is_some() && ctx.config.has_side_effect_free_functions {
       for entry in self.entries.values().flatten() {
         for &(module_idx, stmt_idx, node_id, _) in &entry.related_stmt_infos {
           module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map
@@ -128,7 +266,7 @@ impl LinkStage<'_> {
         &mut unreachable_node_ids,
         modules_to_process.as_ref(),
       );
-      if !ctx.changed {
+      if !ctx.changed || ctx.config.pass == 0 {
         break;
       }
       modules_to_process = Some(self.find_modules_referencing_constants(&new_constant_refs));
@@ -142,27 +280,61 @@ impl LinkStage<'_> {
   /// A cyclic importer can read an exported `var` while it is still `undefined`.
   /// See internal-docs/inline-const/design.md.
   pub(super) fn exclude_cyclic_vars_from_inline_const(&mut self) {
-    for module in self.module_table.modules.iter().filter_map(|module| module.as_normal()) {
+    for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
       if module.exports_kind != ExportsKind::Esm
+        || module.importers_idx.is_empty()
+        || module.named_exports.is_empty()
+      {
+        continue;
+      }
+      // Re-export facades (`export { a } from './x'`) are not added to `root_scope_id()` bindings
+      // (`ast_scopes.rs:42-49`), so pure explicit barrels exit in O(1).
+      let scoping = self.symbols.local_db(module.idx).scoping();
+      let root_bindings = scoping.get_bindings(scoping.root_scope_id());
+      if root_bindings.is_empty() {
+        continue;
+      }
+      // Iterate whichever table is smaller without canonicalizing re-export chains:
+      // - `IsNotReassigned` is only set on local exported bindings (never unexported local
+      //   `var`s; `ast_scanner/mod.rs:703, 793`; `promote_deferred_write_constants` only sets it
+      //   on `let`), so scanning `root_bindings` directly finds only local exported `var`s.
+      // - In `named_exports`, local `var` exports point directly to the unlinked local symbol
+      //   while re-exports point to facade (`SymbolFlags::empty()`) or import (`SymbolFlags::Import`)
+      //   symbols, avoiding all `canonical_ref_for` walks.
+      let candidate_vars: SmallVec<[SymbolRef; 4]> =
+        if root_bindings.len() <= module.named_exports.len() {
+          root_bindings
+            .values()
+            .filter_map(|&symbol_id| {
+              let symbol_ref: SymbolRef = (module.idx, symbol_id).into();
+              (scoping.symbol_flags(symbol_id).is_function_scoped_declaration()
+                && symbol_ref.is_not_reassigned(&self.symbols))
+              .then_some(symbol_ref)
+            })
+            .collect()
+        } else {
+          module
+            .named_exports
+            .values()
+            .filter_map(|export| {
+              let symbol_ref = export.referenced;
+              (symbol_ref.owner == module.idx
+                && scoping.symbol_flags(symbol_ref.symbol).is_function_scoped_declaration()
+                && symbol_ref.is_not_reassigned(&self.symbols))
+              .then_some(symbol_ref)
+            })
+            .collect()
+        };
+      if candidate_vars.is_empty()
         || !module.importers_idx.iter().any(|&importer| {
           self.import_cycles.same_cycle(&self.module_table.modules, importer, module.idx)
         })
       {
         continue;
       }
-      for export in self.metas[module.idx].resolved_exports.values() {
-        let symbol_ref = self.symbols.canonical_ref_for(export.symbol_ref);
-        if symbol_ref.owner == module.idx
-          && self
-            .symbols
-            .local_db(module.idx)
-            .scoping()
-            .symbol_flags(symbol_ref.symbol)
-            .is_function_scoped_declaration()
-        {
-          symbol_ref.flags_mut(&mut self.symbols).insert(SymbolRefFlags::ReadBeforeAssigned);
-          self.global_constant_symbol_map.remove(&symbol_ref);
-        }
+      for symbol_ref in candidate_vars {
+        symbol_ref.flags_mut(&mut self.symbols).insert(SymbolRefFlags::ReadBeforeAssigned);
+        self.global_constant_symbol_map.remove(&symbol_ref);
       }
     }
   }
@@ -248,6 +420,43 @@ impl LinkStage<'_> {
         if module.exec_order == u32::MAX {
           return None;
         }
+        let config = &cross_module_inline_const_ctx.config;
+        let can_discover_inline_const = config.inline_const_optimization
+          && module.exports_kind == ExportsKind::Esm
+          && !module.named_exports.is_empty();
+        let resolved_member_expr_refs = &self.metas[module_idx].resolved_member_expr_refs;
+        let can_call_pure_fn =
+          module_can_call_pure_fn(module, config, resolved_member_expr_refs, &self.symbols);
+        if !can_call_pure_fn && !can_discover_inline_const {
+          return None;
+        }
+        let stmt_idx_to_dynamic_import_expr_node_ids_opt =
+          module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map.get(&module_idx);
+        let candidate_stmts: SmallVec<[CandidateStmt; 4]> = if can_discover_inline_const {
+          SmallVec::new()
+        } else {
+          let scan_stmt_count = self.scan_time_side_effects[module_idx].stmt_info_count;
+          let candidates: SmallVec<[CandidateStmt; 4]> = self.stmt_infos[module_idx]
+            .infos
+            .iter_enumerated()
+            .take(scan_stmt_count)
+            .skip(1)
+            .filter_map(|(stmt_info_idx, stmt_info)| {
+              classify_candidate_stmt(
+                stmt_info_idx,
+                stmt_info,
+                config,
+                resolved_member_expr_refs,
+                &self.symbols,
+                stmt_idx_to_dynamic_import_expr_node_ids_opt,
+              )
+            })
+            .collect();
+          if candidates.is_empty() {
+            return None;
+          }
+          candidates
+        };
         let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
         ast.program_cell().with_dependent(|owner, dep| {
@@ -281,24 +490,13 @@ impl LinkStage<'_> {
           };
           let default_stmt_idx_to_dynamic_import_expr_node_ids = FxHashMap::default();
           let stmt_idx_to_dynamic_import_expr_node_ids =
-            module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map
-              .get(&module_idx)
+            stmt_idx_to_dynamic_import_expr_node_ids_opt
               .unwrap_or(&default_stmt_idx_to_dynamic_import_expr_node_ids);
-          // Local symbols of `import * as ns` bindings. Property reads on ES module namespace
-          // objects are side-effect-free, so the `StmtEvalAnalyzer` re-run below must know
-          // about them to drop `ns.fn()` calls to `@__NO_SIDE_EFFECTS__` functions. The scanner
-          // builds the same set (see `add_star_import`), but it isn't persisted, so reconstruct
-          // it here from the persisted named imports.
-          let namespace_object_symbol_ids: FxHashSet<SymbolId> = module
-            .named_imports
-            .iter()
-            .filter_map(|(local_ref, named_import)| {
-              // A property read on a deferred namespace evaluates the deferred module.
-              (matches!(named_import.imported, Specifier::Star)
-                && !module.import_records[named_import.record_idx].is_defer_phase())
-              .then_some(local_ref.symbol)
-            })
-            .collect();
+          let namespace_object_symbol_ids = if can_call_pure_fn {
+            collect_namespace_object_symbol_ids(module)
+          } else {
+            FxHashSet::default()
+          };
           let mut ctx = CrossModuleOptimizationRunnerContext {
             local_constant_symbol_map: FxHashMap::default(),
             tree_shaking_flags_mutations: FxHashMap::default(),
@@ -306,11 +504,13 @@ impl LinkStage<'_> {
             pure_callee_node_ids: FxHashSet::default(),
             parameter_return_calls: Vec::new(),
             has_separately_exported_call: false,
+            current_stmt_has_dyn_import: false,
+            current_stmt_has_separately_exported_fn: false,
             immutable_ctx: CrossModuleOptimizationImmutableCtx {
               eval_ctx: &eval_ctx,
               export_default_symbol: module.default_export_ref,
               module_idx,
-              config: &cross_module_inline_const_ctx.config,
+              config,
               modules: &self.module_table.modules,
               import_cycles: &self.import_cycles,
               symbols: &self.symbols,
@@ -318,7 +518,7 @@ impl LinkStage<'_> {
               options: self.options,
               ast_scope: &self.symbols.local_db(module_idx).ast_scopes,
               stmt_idx_to_dynamic_import_expr_node_ids,
-              resolved_member_expr_refs: &self.metas[module_idx].resolved_member_expr_refs,
+              resolved_member_expr_refs,
               namespace_object_symbol_ids: &namespace_object_symbol_ids,
               stmt_infos: &self.stmt_infos,
               constant_symbol_map,
@@ -328,7 +528,43 @@ impl LinkStage<'_> {
             latest_side_effect_free_call_expr_node_id: None,
             unreachable_import_expression_node_ids: FxHashSet::default(),
           };
-          ctx.visit_program(&dep.program);
+          if can_discover_inline_const {
+            for (idx, stmt) in dep.program.body.iter().enumerate() {
+              let stmt_info_idx = StmtInfoIdx::new(idx + 1);
+              match stmt {
+                Statement::ExportDeclaration(decl)
+                  if matches!(decl.declaration, Declaration::VariableDeclaration(_)) =>
+                {
+                  toplevel_stmt_idx.set(stmt_info_idx);
+                  ctx.extract_export_decl_constants(decl);
+                }
+                Statement::ExportDefaultDeclaration(decl) => {
+                  toplevel_stmt_idx.set(stmt_info_idx);
+                  ctx.extract_export_default_constants(decl);
+                }
+                _ => {}
+              }
+              if can_call_pure_fn
+                && let Some(stmt_info) = self.stmt_infos[module_idx].infos.get(stmt_info_idx)
+                && let Some(candidate) = classify_candidate_stmt(
+                  stmt_info_idx,
+                  stmt_info,
+                  config,
+                  resolved_member_expr_refs,
+                  &self.symbols,
+                  stmt_idx_to_dynamic_import_expr_node_ids_opt,
+                )
+              {
+                ctx.visit_candidate_statement(stmt, candidate);
+              }
+            }
+          } else {
+            for candidate in candidate_stmts {
+              if let Some(stmt) = dep.program.body.get(candidate.stmt_info_idx.index() - 1) {
+                ctx.visit_candidate_statement(stmt, candidate);
+              }
+            }
+          }
 
           let tree_shaking_flags_mutations = if ctx.tree_shaking_flags_mutations.is_empty() {
             None
@@ -409,6 +645,8 @@ struct CrossModuleOptimizationRunnerContext<'a, 'ast: 'a> {
   /// The call and callee node IDs of parameter-returning calls in the current top-level statement.
   parameter_return_calls: Vec<(NodeId, NodeId)>,
   has_separately_exported_call: bool,
+  current_stmt_has_dyn_import: bool,
+  current_stmt_has_separately_exported_fn: bool,
   immutable_ctx: CrossModuleOptimizationImmutableCtx<'a, 'ast>,
   /// Shared with the constant lookup of `eval_ctx`.
   toplevel_stmt_idx: &'a Cell<StmtInfoIdx>,
@@ -515,24 +753,69 @@ impl<'ast> CrossModuleOptimizationRunnerContext<'_, 'ast> {
       && canonical_ref.is_declared_in_root_scope(self.symbols))
       || self.binding_is_initialized(canonical_ref)
   }
-}
 
-impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'ast> {
-  fn enter_node(&mut self, kind: AstKind<'ast>) {
-    self.visit_path.push(kind);
+  /// Whether `node_id` is the callee of a directly invoked function expression (`(() => ...)()`).
+  /// Oxc's `iife_call_may_have_side_effects` enters direct IIFE bodies and invokes
+  /// `MayHaveSideEffectsContext::manual_pure_functions`, which can re-enter `StmtEvalAnalyzer`
+  /// for computed keys and chain arguments (`(() => api[makeKey()]())()`).
+  fn is_iife_callee(&self, node_id: NodeId) -> bool {
+    for kind in self.visit_path.iter().rev() {
+      match kind {
+        AstKind::ParenthesizedExpression(_) => {}
+        AstKind::CallExpression(call) => {
+          return call.callee.get_inner_expression().node_id() == node_id;
+        }
+        _ => return false,
+      }
+    }
+    false
   }
 
-  fn leave_node(&mut self, _kind: AstKind<'ast>) {
-    self.visit_path.pop();
+  /// Whether `VisitJs` must descend into a `Function` or `ArrowFunctionExpression` body.
+  fn should_visit_function_body(&self, node_id: NodeId) -> bool {
+    if self.current_stmt_has_dyn_import {
+      return true;
+    }
+    if !self.immutable_ctx.flat_options.is_manual_pure_functions_empty()
+      && self.is_iife_callee(node_id)
+    {
+      return true;
+    }
+    if !self.current_stmt_has_separately_exported_fn {
+      return false;
+    }
+    // Do not skip a direct callback before `has_separately_exported_call` is already armed:
+    // an inner separately exported call (e.g. `dropCallback(() => { sepHelper(); }, cjsGetter)`)
+    // sets `has_separately_exported_call` and triggers `StatementRemovalGuard` on eager sibling
+    // arguments. Once armed (such as for an accepted outer `sepWrap(() => { ... })`), direct
+    // callbacks of proven non-`ReturnsParameter` pure calls are skipped by `StatementRemovalGuard`.
+    if !self.has_separately_exported_call {
+      return true;
+    }
+    for kind in self.visit_path.iter().rev() {
+      match kind {
+        AstKind::ParenthesizedExpression(_) => {}
+        AstKind::CallExpression(call) => {
+          return !self.side_effect_free_call_expr_node_ids.contains(&call.node_id())
+            || self.pure_callee_node_ids.contains(&call.callee.node_id());
+        }
+        _ => return true,
+      }
+    }
+    true
   }
 
-  fn visit_program(&mut self, program: &oxc::ast::ast::Program<'ast>) {
-    // Custom visit
-    for (idx, stmt) in program.body.iter().enumerate() {
-      let pre_node_id_len = self.side_effect_free_call_expr_node_ids.len();
-      self.visit_statement(stmt);
-      let has_separately_exported_call = std::mem::take(&mut self.has_separately_exported_call);
-      let parameter_return_calls = std::mem::take(&mut self.parameter_return_calls);
+  fn visit_candidate_statement(&mut self, stmt: &Statement<'ast>, candidate: CandidateStmt) {
+    let pre_node_id_len = self.side_effect_free_call_expr_node_ids.len();
+    self.toplevel_stmt_idx.set(candidate.stmt_info_idx);
+    self.current_stmt_has_dyn_import = candidate.has_dyn_import;
+    self.current_stmt_has_separately_exported_fn = candidate.has_separately_exported_fn;
+    self.visit_statement(stmt);
+    let has_separately_exported_call = std::mem::take(&mut self.has_separately_exported_call);
+    let parameter_return_calls = std::mem::take(&mut self.parameter_return_calls);
+    if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len()
+      && candidate.prev_eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
+    {
       let mut has_parameter_return = !parameter_return_calls.is_empty();
       if has_parameter_return && !StatementRemovalGuard::can_remove(self, stmt, true) {
         // The parameter-return proof does not cover this statement, so analyze it without the proof.
@@ -543,10 +826,9 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
         has_parameter_return = false;
       }
       if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len() {
-        let stmt_info_idx = StmtInfoIdx::new(idx + 1);
         let constants = LinkedConstantLookup {
           module_idx: self.immutable_ctx.module_idx,
-          stmt_idx: stmt_info_idx,
+          stmt_idx: candidate.stmt_info_idx,
           modules: self.immutable_ctx.modules,
           import_cycles: self.immutable_ctx.import_cycles,
           symbols: self.immutable_ctx.symbols,
@@ -569,21 +851,93 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
         )
         .analyze_stmt(stmt)
         .tree_shaking_flags();
-        // Cross-module optimization only refreshes tree-shaking flags. Module-level
-        // execution-order sensitivity is recorded during AST scanning.
-        let drops_effects = (has_separately_exported_call || has_parameter_return)
-          && !flags.contains(StmtEvalFlags::UnknownSideEffect)
-          && self.stmt_infos[self.immutable_ctx.module_idx][stmt_info_idx]
-            .eval_flags
-            .contains(StmtEvalFlags::UnknownSideEffect);
-        if !drops_effects
-          || has_parameter_return
-          || StatementRemovalGuard::can_remove(self, stmt, false)
-        {
-          self.tree_shaking_flags_mutations.insert(stmt_info_idx, flags);
+        if flags != candidate.prev_eval_flags {
+          // Cross-module optimization only refreshes tree-shaking flags. Module-level
+          // execution-order sensitivity is recorded during AST scanning.
+          let drops_effects = (has_separately_exported_call || has_parameter_return)
+            && !flags.contains(StmtEvalFlags::UnknownSideEffect);
+          if !drops_effects
+            || has_parameter_return
+            || StatementRemovalGuard::can_remove(self, stmt, false)
+          {
+            self.tree_shaking_flags_mutations.insert(candidate.stmt_info_idx, flags);
+          }
         }
       }
-      self.toplevel_stmt_idx.set(self.toplevel_stmt_idx.get() + 1);
+    }
+  }
+
+  fn extract_export_decl_constants(&mut self, it: &ExportDeclaration<'ast>) {
+    if let Declaration::VariableDeclaration(var_decl) = &it.declaration {
+      var_decl.declarations.iter().for_each(|declarator| {
+        if let BindingPattern::BindingIdentifier(ref binding) = declarator.id {
+          let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, binding.symbol_id()).into();
+          let local_db = self.immutable_ctx.symbols.local_db(self.immutable_ctx.module_idx);
+          // `IsNotReassigned` does not see an assignment inside direct `eval`.
+          let is_not_assigned = symbol_ref.is_not_reassigned(self.immutable_ctx.symbols)
+            && !eval_can_assign(local_db.scoping(), symbol_ref.symbol);
+
+          if is_not_assigned
+            && let Some(value) = declarator
+              .init
+              .as_ref()
+              .and_then(|expr| try_extract_const_literal(self.immutable_ctx.eval_ctx, expr))
+          {
+            if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value)
+              != Some(&value)
+            {
+              self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(value, false));
+            }
+          }
+        }
+      });
+    }
+  }
+
+  fn extract_export_default_constants(&mut self, it: &ExportDefaultDeclaration<'ast>) {
+    let Some(expr) = it.declaration.as_expression() else {
+      return;
+    };
+    let local_binding_for_default_export = match &it.declaration {
+      oxc::ast::match_expression!(ExportDefaultDeclarationKind) => None,
+      ExportDefaultDeclarationKind::FunctionDeclaration(fn_decl) => {
+        fn_decl.id.as_ref().map(BindingIdentifier::symbol_id)
+      }
+      ExportDefaultDeclarationKind::ClassDeclaration(cls_decl) => {
+        cls_decl.id.as_ref().map(BindingIdentifier::symbol_id)
+      }
+      ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => unreachable!(),
+    };
+
+    let symbol_id =
+      local_binding_for_default_export.unwrap_or(self.immutable_ctx.export_default_symbol.symbol);
+    let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, symbol_id).into();
+    if let Some(v) = try_extract_const_literal(self.immutable_ctx.eval_ctx, expr) {
+      if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&v) {
+        self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(v, false));
+      }
+    }
+  }
+}
+
+impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'ast> {
+  fn enter_node(&mut self, kind: AstKind<'ast>) {
+    self.visit_path.push(kind);
+  }
+
+  fn leave_node(&mut self, _kind: AstKind<'ast>) {
+    self.visit_path.pop();
+  }
+
+  fn visit_function(&mut self, it: &Function<'ast>, flags: ScopeFlags) {
+    if self.should_visit_function_body(it.node_id()) {
+      walk_js::walk_function(self, it, flags);
+    }
+  }
+
+  fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'ast>) {
+    if self.should_visit_function_body(it.node_id()) {
+      walk_js::walk_arrow_function_expression(self, it);
     }
   }
 
@@ -613,10 +967,12 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
   fn visit_call_expression(&mut self, it: &CallExpression<'ast>) {
     let previous_lazy_call = self.latest_side_effect_free_call_expr_node_id;
     if let Some(symbol_ref) = self.resolve_callee_canonical_symbol(&it.callee)
-      && symbol_ref.is_side_effect_free_function(self.symbols, self.modules)
-      && symbol_ref.is_not_reassigned(self.symbols)
+      && let Some(flags) = candidate_side_effect_free_fn_flags(
+        symbol_ref,
+        &self.config.side_effect_free_fn_modules,
+        self.symbols,
+      )
     {
-      let flags = symbol_ref.flags(self.symbols).copied().unwrap_or_default();
       let exported_separately = flags.contains(SymbolRefFlags::ExportedSeparately);
       let returns_parameter = flags.contains(SymbolRefFlags::ReturnsParameter);
       if (!exported_separately
@@ -636,7 +992,7 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
         }
         // A truly empty function cannot invoke its callback arguments.
         if !flags.intersects(SymbolRefFlags::PureAnnotationOnly | SymbolRefFlags::ReturnsParameter)
-          && !self.stmt_idx_to_dynamic_import_expr_node_ids.is_empty()
+          && self.current_stmt_has_dyn_import
         {
           self.latest_side_effect_free_call_expr_node_id = Some(it.node_id());
         }
@@ -644,36 +1000,6 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     }
     walk_js::walk_call_expression(self, it);
     self.latest_side_effect_free_call_expr_node_id = previous_lazy_call;
-  }
-
-  fn visit_export_declaration(&mut self, it: &ExportDeclaration<'ast>) {
-    if self.immutable_ctx.config.inline_const_optimization
-      && let Declaration::VariableDeclaration(var_decl) = &it.declaration
-    {
-      var_decl.declarations.iter().for_each(|declarator| {
-        if let BindingPattern::BindingIdentifier(ref binding) = declarator.id {
-          let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, binding.symbol_id()).into();
-          let local_db = self.immutable_ctx.symbols.local_db(self.immutable_ctx.module_idx);
-          // `IsNotReassigned` does not see an assignment inside direct `eval`.
-          let is_not_assigned = symbol_ref.is_not_reassigned(self.immutable_ctx.symbols)
-            && !eval_can_assign(local_db.scoping(), symbol_ref.symbol);
-
-          if is_not_assigned
-            && let Some(value) = declarator
-              .init
-              .as_ref()
-              .and_then(|expr| try_extract_const_literal(self.immutable_ctx.eval_ctx, expr))
-          {
-            if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value)
-              != Some(&value)
-            {
-              self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(value, false));
-            }
-          }
-        }
-      });
-    }
-    walk_js::walk_export_declaration(self, it);
   }
 
   fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'ast>) {
@@ -686,31 +1012,6 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
       return;
     }
     walk_js::walk_export_default_declaration(self, it);
-    if !self.immutable_ctx.config.inline_const_optimization {
-      return;
-    }
-    let Some(expr) = it.declaration.as_expression() else {
-      return;
-    };
-    let local_binding_for_default_export = match &it.declaration {
-      oxc::ast::match_expression!(ExportDefaultDeclarationKind) => None,
-      ExportDefaultDeclarationKind::FunctionDeclaration(fn_decl) => {
-        fn_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::ClassDeclaration(cls_decl) => {
-        cls_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => unreachable!(),
-    };
-
-    let symbol_id =
-      local_binding_for_default_export.unwrap_or(self.immutable_ctx.export_default_symbol.symbol);
-    let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, symbol_id).into();
-    if let Some(v) = try_extract_const_literal(self.immutable_ctx.eval_ctx, expr) {
-      if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&v) {
-        self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(v, false));
-      }
-    }
   }
 }
 

@@ -148,6 +148,16 @@ impl LinkedConstantLookup<'_> {
       && !self.import_cycles.same_cycle(self.modules, self.module_idx, exporter)
   }
 
+  /// Returns whether `symbol_ref` imports a constant whose exporter has a lower `exec_order`,
+  /// without triggering `ImportCycles` SCC computation.
+  pub fn has_earlier_imported_constant(&self, symbol_ref: SymbolRef) -> bool {
+    self.canonical_constant(symbol_ref).is_some_and(|(canonical_ref, _)| {
+      canonical_ref.owner != self.module_idx
+        && self.modules[canonical_ref.owner].exec_order()
+          < self.modules[self.module_idx].exec_order()
+    })
+  }
+
   /// Returns whether `symbol_ref` imports a constant whose exporter runs before this module.
   pub fn is_imported_constant(&self, symbol_ref: SymbolRef) -> bool {
     self.canonical_constant(symbol_ref).is_some_and(|(canonical_ref, _)| {
@@ -204,7 +214,11 @@ impl LinkStage<'_> {
         };
         // Most modules import no constant. Skip them without a walk.
         let module_lookup = lookup_for_stmt(StmtInfoIdx::from_raw_unchecked(0));
-        if !module.named_imports.keys().any(|local| module_lookup.is_imported_constant(*local)) {
+        if !module
+          .named_imports
+          .keys()
+          .any(|local| module_lookup.has_earlier_imported_constant(*local))
+        {
           return None;
         }
         let candidates = self.stmt_infos[module.idx]

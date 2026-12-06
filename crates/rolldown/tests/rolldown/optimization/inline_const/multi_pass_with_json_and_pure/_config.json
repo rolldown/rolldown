@@ -1,0 +1,11 @@
+{
+  "config": {
+    "minify": false,
+    "optimization": {
+      "inlineConst": {
+        "mode": "all",
+        "pass": 4
+      }
+    }
+  }
+}

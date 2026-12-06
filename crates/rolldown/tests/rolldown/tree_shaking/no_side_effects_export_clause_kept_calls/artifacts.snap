@@ -23,7 +23,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## early.js
 
 ```js
-import { r as noop } from "./iterable.js";
+import { i as noop } from "./iterable.js";
 
 // early.js
 noop(late);
@@ -35,7 +35,7 @@ const late = 0;
 
 ```js
 import { n as redeclared, r as replaced, t as restDefault } from "./rest-default.js";
-import { n as iterable, r as noop, t as coercible } from "./iterable.js";
+import { i as noop, n as dropCallback, r as iterable, t as coercible } from "./iterable.js";
 
 // HIDDEN [\0rolldown/runtime.js]
 // getter.cjs
@@ -55,6 +55,9 @@ const [first] = iterable("destructuring");
 String(coercible());
 noop(import_getter.value);
 noop(import_getter.value);
+/* @__PURE__ */ dropCallback(() => {
+	noop();
+}, import_getter.value);
 try {
 	early();
 } catch (error) {
@@ -85,14 +88,15 @@ function coercible() {
 	} };
 }
 function noop() {}
+function dropCallback() {}
 
-export { iterable as n, noop as r, coercible as t };
+export { noop as i, dropCallback as n, iterable as r, coercible as t };
 ```
 
 ## loops.js
 
 ```js
-import { r as noop } from "./iterable.js";
+import { i as noop } from "./iterable.js";
 
 // loops.js
 while (true) noop();
@@ -106,9 +110,9 @@ while (true);
 
 ```js
 import { n as redeclared, r as replaced, t as restDefault } from "./rest-default.js";
-import { n as iterable, r as noop, t as coercible } from "./iterable.js";
+import { i as noop, n as dropCallback, r as iterable, t as coercible } from "./iterable.js";
 
-export { coercible, iterable, noop, redeclared, replaced, restDefault };
+export { coercible, dropCallback, iterable, noop, redeclared, replaced, restDefault };
 ```
 
 ## rest-default.js

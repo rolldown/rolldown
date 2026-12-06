@@ -1933,15 +1933,16 @@ export declare class BindingMagicString {
   generateDecodedMap(options?: BindingSourceMapOptions | undefined | null): BindingDecodedMap
 }
 
+/** Each field is built when JS reads it: most plugins read only one or two fields of an info. */
 export declare class BindingModuleInfo {
-  id: string
-  importers: Array<string>
-  dynamicImporters: Array<string>
-  importedIds: Array<string>
-  dynamicallyImportedIds: Array<string>
-  exports: Array<string>
-  isEntry: boolean
-  inputFormat: 'es' | 'cjs' | 'unknown'
+  get id(): string
+  get importers(): Array<string>
+  get dynamicImporters(): Array<string>
+  get importedIds(): Array<string>
+  get dynamicallyImportedIds(): Array<string>
+  get exports(): Array<string>
+  get isEntry(): boolean
+  get inputFormat(): 'es' | 'cjs' | 'unknown'
   get code(): string | null
 }
 

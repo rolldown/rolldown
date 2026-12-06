@@ -363,6 +363,12 @@ set to the same 128 pages (read from `package.json`). Without it the module's
 minimum is only stack plus data (88 pages), and wasi-libc's `malloc` starts its
 heap there and grows past the loader's pages, never using the 2.5 MiB between.
 `createInstance` therefore rejects `initialMemoryPages` below 128.
+`wasm32-wasip1-threads` keeps the linker's minimum (about 117 pages) under the
+loaders' 16384, so `malloc` grows from 1 GiB and can use about 3 of the 4 GiB
+maximum. Linking it with `initialMemory` would give the last GiB back, but the
+`forced-growth` and `handoff` stress lanes start the shared memory at the
+module's minimum to make the heap grow across threads, and at 1 GiB a build
+never grows.
 In workerd 2026-11-23 (V8 15.8.62), V8's external-memory counter rounds grown
 wasm memory up to a power of two: over 32 and up to 64 MiB counts as 64 MiB,
 over 64 and up to 128 MiB as 128 MiB. So this saves counted memory only for a build whose peak was just over

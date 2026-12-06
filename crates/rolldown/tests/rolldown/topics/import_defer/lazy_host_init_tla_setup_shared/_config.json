@@ -1,0 +1,13 @@
+{
+  "_comment": "With default ESM splitting, `eager.js` and `other.js` share async `startup.js` and synchronous `setup.js` in one common chunk, while `eager.js` also imports deferred `feature.js`. `feature.init.js` must not be emitted solely because the shared chunk can suspend, otherwise `feature.js` initializes while `startup.js` is awaited before `setup.js` runs.",
+  "config": {
+    "input": [
+      { "name": "defer", "import": "./defer.js" },
+      { "name": "eager", "import": "./eager.js" },
+      { "name": "other", "import": "./other.js" }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "_comment": "A no-op wrapped module (`pure.js`, containing only a hoisted function) gets no init chunk and does not block coalescing of adjacent side-effecting init calls (`s1`, `s2`) around it.",
+  "config": {
+    "input": [
+      { "name": "entry_defer", "import": "./entry_defer.js" },
+      { "name": "entry_a", "import": "./entry_a.js" },
+      { "name": "entry_b", "import": "./entry_b.js" },
+      { "name": "entry_pure", "import": "./entry_pure.js" }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

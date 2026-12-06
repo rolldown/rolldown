@@ -1,0 +1,116 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmDefer, __esmDepDone, __esmEnd, __esmFail, __esmGather, __esmState, __esmSync };
+
+```
+
+## _virtual/a.init.js
+
+```js
+import { init_a } from "../a.js";
+init_a();
+
+```
+
+## a.js
+
+```js
+import { __esmSync } from "./_virtual/_rolldown/runtime.js";
+function init_a() {
+	return (init_a = __esmSync((() => {
+		globalThis.__initLog.push("a");
+		globalThis.__finishB?.();
+	})))();
+}
+export { init_a };
+
+```
+
+## b.js
+
+```js
+import { __esmEnd, __esmFail, __esmState } from "./_virtual/_rolldown/runtime.js";
+// b.js
+var b;
+function init_b() {
+	return (init_b = __esmState((async () => {
+		try {
+			globalThis.__initLog.push("b-start");
+			if (globalThis.__useGate) await new Promise((resolve) => {
+				globalThis.__finishB = resolve;
+			});
+			else await Promise.resolve();
+			globalThis.__initLog.push("b-end");
+			b = 1;
+		} catch (e) {
+			throw __esmFail(init_b, e);
+		}
+		__esmEnd(init_b);
+	}), () => [], 3))(arguments[0]);
+}
+await init_b();
+export { b, init_b };
+
+```
+
+## defer.js
+
+```js
+import { __esmDefer, __esmGather } from "./_virtual/_rolldown/runtime.js";
+import { init_a } from "./a.js";
+import { init_later, later } from "./later.js";
+// defer.js
+__esmGather(init_later) || await __esmGather();
+const read = () => [(init_a(true), 2), (__esmDefer(init_later), later)()];
+export { read };
+
+```
+
+## eager.js
+
+```js
+import { init_b } from "./b.js";
+import "./a.js";
+import "./_virtual/a.init.js";
+import { init_later, later } from "./later.js";
+// eager.js
+await init_b();
+await init_later();
+const result = [
+	1,
+	2,
+	later()
+];
+export { result };
+
+```
+
+## later.js
+
+```js
+import { __esmDepDone, __esmEnd, __esmFail, __esmState } from "./_virtual/_rolldown/runtime.js";
+import { init_b } from "./b.js";
+// later.js
+function later() {
+	return 1;
+}
+function init_later() {
+	return (init_later = __esmState((async () => {
+		try {
+			__esmDepDone(init_b(init_later), init_b, init_later) || await init_b(init_later);
+		} catch (e) {
+			throw __esmFail(init_later, e);
+		}
+		__esmEnd(init_later);
+	}), () => [init_b], 1))(arguments[0]);
+}
+export { init_later, later };
+
+```

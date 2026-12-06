@@ -1,0 +1,145 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry_a.js
+
+```js
+import "./s2.js";
+import "./s2.init.js";
+import { n as init_pure, t as double } from "./pure.js";
+import "./y.js";
+// entry_a.js
+init_pure();
+globalThis.__initLog.push("entry_a");
+const result = [
+	"s1",
+	double(2),
+	"s2",
+	"y"
+];
+export { result };
+
+```
+
+## entry_b.js
+
+```js
+import "./s2.js";
+import "./s2.init.js";
+import "./y.js";
+// entry_b.js
+globalThis.__initLog.push("entry_b");
+const result = [
+	"s1",
+	"s2",
+	"y"
+];
+export { result };
+
+```
+
+## entry_defer.js
+
+```js
+import { n as __esmState, t as __esmDefer } from "./rolldown-runtime.js";
+import { n as init_pure, t as double } from "./pure.js";
+import { n as init_s1, t as init_s2 } from "./s2.js";
+// deferred.js
+var value;
+function init_deferred() {
+	return (init_deferred = __esmState((() => {
+		init_pure(init_deferred);
+		init_s1(init_deferred);
+		init_s2(init_deferred);
+		globalThis.__initLog.push("deferred");
+		value = [
+			double(3),
+			"s1",
+			"s2"
+		];
+	}), () => [
+		init_pure,
+		init_s1,
+		init_s2
+	]))(arguments[0]);
+}
+// entry_defer.js
+const read = () => (__esmDefer(init_deferred), value);
+export { read };
+
+```
+
+## entry_pure.js
+
+```js
+import { n as init_pure, t as double } from "./pure.js";
+import "./y.js";
+// entry_pure.js
+init_pure();
+globalThis.__initLog.push("entry_pure");
+const result = [double(5), "y"];
+export { result };
+
+```
+
+## pure.js
+
+```js
+import { n as __esmState } from "./rolldown-runtime.js";
+// pure.js
+function double(n) {
+	return n * 2;
+}
+function init_pure() {
+	return (init_pure = __esmState((() => {}), () => []))(arguments[0]);
+}
+export { init_pure as n, double as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmState as n, __esmDefer as t };
+
+```
+
+## s2.init.js
+
+```js
+import { n as init_s1, t as init_s2 } from "./s2.js";
+init_s1();
+init_s2();
+
+```
+
+## s2.js
+
+```js
+import { n as __esmState } from "./rolldown-runtime.js";
+// s1.js
+function init_s1() {
+	return (init_s1 = __esmState((() => {
+		globalThis.__initLog.push("s1");
+	}), () => []))(arguments[0]);
+}
+// s2.js
+function init_s2() {
+	return (init_s2 = __esmState((() => {
+		globalThis.__initLog.push("s2");
+	}), () => []))(arguments[0]);
+}
+export { init_s1 as n, init_s2 as t };
+
+```
+
+## y.js
+
+```js
+// y.js
+globalThis.__initLog.push("y");
+
+```

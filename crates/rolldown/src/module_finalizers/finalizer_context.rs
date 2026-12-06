@@ -133,7 +133,8 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
     unsafe { ast.program_cell_mut() }.with_mut(move |fields| {
       let (oxc_program, alloc) = (fields.program, fields.allocator);
 
-      let module_namespace_included = self.linking_info.namespace_included;
+      let module_namespace_included =
+        self.linking_info.namespace_included && !self.linking_info.native_chunk_namespace;
 
       let need_inline_json_prop = self.linking_info.inlines_json_keys(self.module);
 

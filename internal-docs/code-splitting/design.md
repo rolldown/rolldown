@@ -238,7 +238,9 @@ or binding dependency closure, apart from the inert runtime helpers. Side-effect
 insufficient: a pure initializer can snapshot an imported mutable value, and postponing that read changes the exported value. The
 closure includes excluded forwarding modules and conservatively includes unused static records.
 Interop wrappers, synchronous cycles, require targets, TLA, dynamic exports, missing-export shims,
-and no-treeshake contracts retain their current initialization. Namespace-valued
+and no-treeshake contracts retain their current initialization. So does an `import()` target when
+code splitting is disabled, because the call is inlined as `(init_x(), x_exports)` and runs only
+the target's own initializer. Namespace-valued
 re-exports and mixed modules with an opaque namespace consumer also retain the monolithic path;
 namespace getters have their own static loading dependencies. A statically resolved namespace member
 read can still select an ordinary forwarded binding.

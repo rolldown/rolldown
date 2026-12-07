@@ -2431,3 +2431,92 @@ test.concurrent(
     expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
   },
 );
+
+test.concurrent(
+  'watch emits ERROR and END for object-form output.manualChunks',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-object-manual-chunks',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        // @ts-expect-error object form is not supported
+        manualChunks: { vendor: [input] },
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    let errorMessage: string | undefined;
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errorMessage = event.error.message;
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'END']);
+    expect(errorMessage).toBe(
+      'Invalid value for "output.manualChunks": the object form is not supported. Use "output.codeSplitting.groups" instead. See https://rolldown.rs/in-depth/manual-code-splitting',
+    );
+  },
+);
+
+test.concurrent(
+  'watch preserves codeSplitting precedence when object-form manualChunks is also set',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-code-splitting-overrides-manual-chunks',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        codeSplitting: { groups: [] },
+        // @ts-expect-error object form is not supported
+        manualChunks: { vendor: [input] },
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+          await event.result.close();
+        }
+        if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'BUNDLE_START', 'BUNDLE_END', 'END']);
+  },
+);

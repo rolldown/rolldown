@@ -243,7 +243,17 @@ impl<'a> StmtEvalAnalyzer<'a> {
     let Some(ident) = member_expr.object().get_inner_expression().as_identifier() else {
       return false;
     };
-    let Some(key) = member_expr.static_property_name().and_then(oxc_str::JSStr::as_str) else {
+    // Any other computed key, such as a RegExp literal, converts to a string through code that
+    // another module can patch.
+    let key = match member_expr {
+      ast::MemberExpression::StaticMemberExpression(expr) => Some(expr.property.name.as_str()),
+      ast::MemberExpression::ComputedMemberExpression(expr) => match &expr.expression {
+        Expression::StringLiteral(literal) => literal.value.as_str(),
+        _ => None,
+      },
+      ast::MemberExpression::PrivateFieldExpression(_) => None,
+    };
+    let Some(key) = key else {
       return false;
     };
     ident

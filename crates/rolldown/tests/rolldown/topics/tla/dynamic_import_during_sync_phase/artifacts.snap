@@ -1,0 +1,26 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// b.js
+var b_exports = /* @__PURE__ */ __exportAll({ seen: () => seen });
+var seen;
+var init_b = __esmAsync((() => {
+	seen = message;
+}), () => init_main());
+// main.js
+var message;
+var init_main = __esmAsync((async () => {
+	globalThis.__dynamicSyncPhase = init_b(true).then(() => b_exports);
+	await 0;
+	message = "ready";
+}));
+await init_main();
+export { message };
+
+```

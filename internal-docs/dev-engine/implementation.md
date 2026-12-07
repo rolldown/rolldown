@@ -664,7 +664,7 @@ The same block as the §9b tsconfig check clears the resolver cache when:
    - a changed file is a `Create` or a `Delete`;
    - a watched changed file is named `package.json` (its `exports`,
      `main` and similar fields steer resolution). Core watches only
-     module ids and tsconfigs, so this covers JSON imports and files a
+     module files and tsconfigs, so this covers JSON imports and files a
      plugin adds with `addWatchFile`;
    - `last_task_errored` is set. The failed task may have cached the miss
      that made it fail, and the file can come back without a `Create`.
@@ -1093,7 +1093,10 @@ watcher batch. It runs before `schedule_build_if_stale`, and no other
 task can start while the state is `InProgress`, so the list a task wrote
 to is registered before the next task's build can replace it. A lazy
 compile writes to the list outside any task, so it carries its list in
-`ModuleChanged` instead (§15).
+`ModuleChanged` instead (§15). `update_watch_paths` holds the bundler
+lock only to take the `Arc` of the list. The registration walks every
+watched file, and it runs after the lock is released, so lazy compiles
+do not wait for it.
 
 Key facts:
 
@@ -1399,6 +1402,74 @@ barrel state. Relevant methods:
 `BundledDevHMRClient.applyInvalidate` handles it in the browser from
 the factories the client already holds (see
 [hmr/design.md](../hmr/design.md), principle 1).
+
+### `this.load` in a partial scan
+
+`this.load` does not load the module itself. `NativePluginContextImpl::load`
+(`crates/rolldown_plugin/src/plugin_context/native_plugin_context.rs`) sends a
+`FetchModule` message to the module loader that is fetching now. Then it waits
+until that loader parses the module. The plugin driver keeps the sender of that
+loader (`PluginDriver::set_context_load_modules_tx`).
+
+`ModuleLoader::fetch_modules` sets the sender when it starts. A drop guard
+(`ContextLoadSender`) clears it when the fetch ends, also when it fails, panics
+or is cancelled. All three scans go through it:
+
+- the build scan (`ScanStage::scan`)
+- the HMR stage (`compute_hmr_update_for_file_changes`)
+- a lazy compile (`compile_lazy_entry`)
+
+```mermaid
+sequenceDiagram
+  participant H as transform hook
+  participant D as PluginDriver
+  participant L as ModuleLoader
+  L->>D: fetch_modules starts: set sender
+  H->>D: this.load({ id: dep })
+  D->>L: FetchModule(dep)
+  L-->>H: dep is parsed: the wait ends
+  L->>D: fetch_modules ends: clear sender
+```
+
+Example: an edit adds `LOAD_DEP` to `mid.js`, and only the HMR stage
+transforms it. `dep.js` is not in the graph yet.
+
+```js
+async transform(code, id) {
+  if (id === mid && code.includes('LOAD_DEP')) {
+    const info = await this.load({ id: dep }); // info.code is the code of dep.js
+  }
+}
+```
+
+Rules:
+
+- The sender is not set during `buildStart`. A `this.load` there would wait
+  for a loader that has not started, and the build would hang. The call fails
+  instead. The JS `this.load` catches the error and gives what `getModuleInfo`
+  gives: `null` for a module that is not in the graph.
+- One sender at a time is enough. The dev engine runs the HMR stage, a lazy
+  compile and a rebuild under the one bundler lock.
+- A module that a partial scan reuses from the graph starts no task.
+  `ModuleLoader::fetch_module` ends the wait for it at once.
+- The JS side keeps one promise per loaded id (`loadModulePromiseMap`, and
+  `loadModuleWithDependenciesPromiseMap` for `resolveDependencies: true`, in
+  `packages/rolldown/src/plugin/plugin-context-data.ts`), so two hooks that
+  load the same module in one scan share one fetch. A promise must not outlive
+  its scan. A build clears both maps in `PluginContextData.clear`
+  (`invalidate_js_side_cache`), but an HMR update or a lazy compile does not
+  call it. So `resetModuleOptions` clears them too: `fetch_modules` calls it at
+  the start of every partial scan, before any hook runs.
+
+Example of the last rule: HMR update 1 loads `dep.js`. Update 2 changes
+`dep.js` and `mid.js` together. While update 2 fetches `dep.js` again, its
+module info has no code. The `transform` hook of `mid.js` must send a new
+`FetchModule`, not take the settled promise of update 1, or it gets `null`.
+
+Test: `packages/rolldown/tests/dev/plugin-context-load/dev-watch.test.ts`
+(rolldown#11054) loads a module that is not in the graph from a `transform`
+hook of the HMR stage and of a lazy compile. It also loads a module again in
+a second HMR update that changes it.
 
 ---
 

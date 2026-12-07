@@ -1690,3 +1690,70 @@ test.concurrent(
     expect(seenInBuildStart).toEqual([{ meta: { creator: true }, moduleSideEffects: true }]);
   },
 );
+
+test.concurrent(
+  'an edit of a file loaded via load hook gives an HMR patch and a rebuild',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('dev-load-hook-file', retryCount, {
+      'main.js': `import { value } from './dep.js';\nconsole.log(value);\n`,
+      'dep.js': `export const value = 'before';\nimport.meta.hot.accept();\n`,
+    });
+    const dep = path.join(cwd, 'dep.js');
+
+    const onHmrUpdates = vi.fn();
+    const outputs: RolldownOutput[] = [];
+    const engine = await dev(
+      {
+        cwd,
+        input: './main.js',
+        experimental: { devMode: true },
+        plugins: [
+          {
+            name: 'js-load-hook',
+            load(id) {
+              if (id === dep) return fs.readFileSync(id, 'utf8');
+            },
+          },
+        ],
+      },
+      { dir: path.join(cwd, 'dist') },
+      {
+        rebuildStrategy: 'always',
+        onHmrUpdates,
+        onOutput: (result) => {
+          if (!(result instanceof Error)) outputs.push(result);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await engine.registerClient('client');
+    await expect.poll(() => outputs.length).toBeGreaterThan(0);
+
+    await editFile(dep, `export const value = 'after';\nimport.meta.hot.accept();\n`);
+
+    const findPatch = () =>
+      onHmrUpdates.mock.calls
+        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
+        .find((u) => u.clientId === 'client' && u.update.type === 'Patch');
+    await expect.poll(findPatch, { timeout: 20_000 }).toBeTruthy();
+    const patch = findPatch()!.update as { type: 'Patch'; code: string };
+    expect(patch.code).toMatch(/value = ["']after["']/);
+
+    const chunkCode = (output: RolldownOutput) =>
+      output.output.flatMap((o) => (o.type === 'chunk' ? [o.code] : [])).join('\n');
+    await expect
+      .poll(() => outputs.length > 1 && chunkCode(outputs[outputs.length - 1]), {
+        timeout: 20_000,
+      })
+      .toMatch(/["']after["']/);
+  },
+);

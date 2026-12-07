@@ -199,6 +199,27 @@ pub struct ModuleLoaderOutput {
   pub tla_keyword_span_map: FxHashMap<ModuleIdx, Span>,
 }
 
+/// Gives `this.load` the sender of a loader while the loader fetches. Dropping it clears the
+/// sender, also when the fetch fails, panics or is cancelled.
+struct ContextLoadSender(SharedPluginDriver);
+
+impl ContextLoadSender {
+  fn set(
+    plugin_driver: SharedPluginDriver,
+    tx: futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>,
+  ) -> anyhow::Result<Self> {
+    plugin_driver.set_context_load_modules_tx(Some(tx))?;
+    Ok(Self(plugin_driver))
+  }
+}
+
+impl Drop for ContextLoadSender {
+  fn drop(&mut self) {
+    // It fails only when a panic poisoned the lock, and then no `this.load` can read it either.
+    let _ = self.0.set_context_load_modules_tx(None);
+  }
+}
+
 /// Covers a module task until its first poll. From then on the task's own `TaskMessageGuard`
 /// reports a panic or a cancellation, so the two never report the same task twice.
 struct ModuleTaskSupervisor {
@@ -606,6 +627,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     &mut self,
     fetch_mode: ScanMode<ResolvedId>,
   ) -> BuildResult<ModuleLoaderOutput> {
+    // `this.load` sends its module to the loader that is fetching now. The build scan, the HMR
+    // stage and a lazy compile all fetch here. Do not move this before `buildStart`: a
+    // `this.load` there would wait for a loader that has not started.
+    // See internal-docs/dev-engine/implementation.md ("`this.load` in a partial scan").
+    let _context_load_sender = ContextLoadSender::set(
+      Arc::clone(&self.shared_context.plugin_driver),
+      self.shared_context.tx.clone(),
+    )?;
+
     let mut all_warnings = vec![];
 
     // Barrel state is accumulated demand, not derivable from the snapshot;
@@ -689,7 +719,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // Each changed module starts again from the resolution that created it (`changed_resolved_ids`
     // in `scan_stage.rs`), so drop the module options that its hooks and writes set after that.
     // `ScanStage::scan` reset them before `buildStart` too. This reset also drops what
-    // `buildStart` set.
+    // `buildStart` set, and the JS `this.load` promises of the last scan.
     for resolved_id in &changed_resolved_ids {
       self
         .shared_context

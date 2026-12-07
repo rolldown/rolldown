@@ -368,8 +368,14 @@ export class PluginContextData {
    * created no module: `this.resolve` probes of Rust plugins, and imports of a module that
    * already exists. Without this, an HMR-only session would keep them until the next build ends.
    * The ones saved since then stay, so a module that this scan creates still finds its options.
+   *
+   * Each call also drops the `this.load` promises. A promise of an earlier scan, such as an HMR
+   * update, would give the module info of that scan: the old code, or no code while this scan
+   * fetches the module again.
    */
   resetModuleOptions(ids: string[] | null): void {
+    this.loadModulePromiseMap.clear();
+    this.loadModuleWithDependenciesPromiseMap.clear();
     if (!ids) {
       this.moduleOptionMap.clear();
       this.resolvedModuleOptionMap.clear();

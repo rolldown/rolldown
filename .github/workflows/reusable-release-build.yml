@@ -113,7 +113,7 @@ jobs:
             if: ${{ contains(matrix.target, 'ohos') }}
             uses: Boshen/setup-ohos-sdk@edb865a89a712f1f15dbad932dfa9cfce849d95c # v1.0.0
 
-          - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+          - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
             if: ${{ contains(matrix.target, 'musl') }}
             env:
               GITHUB_TOKEN: ${{ github.token }}

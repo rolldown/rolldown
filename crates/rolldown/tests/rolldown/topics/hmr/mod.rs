@@ -1,6 +1,7 @@
 mod add_watch_dir;
 mod add_watch_file;
 mod failing_patch;
+mod load_hook_file;
 mod no_reload_after_full_build;
 mod recover_after_generate_bundle_error;
 mod reload_after_failed_full_build;

@@ -24,19 +24,29 @@ impl LinkStage<'_> {
       return;
     }
     let smart_inline = self.options.optimization.is_inline_const_smart_mode();
-    let mut pure_constant_owners = FxHashSet::default();
+    let multi_pass_inline = self.options.optimization.inline_const_pass() > 1;
+    let mut contextual_constants: FxHashMap<SymbolRef, InlinedReadKind> = FxHashMap::default();
     if smart_inline {
-      pure_constant_owners.extend(self.global_constant_symbol_map.iter().filter_map(
-        |(symbol, constant)| {
-          (!constant.safe_to_inline && !constant.commonjs_export).then_some(symbol.owner)
-        },
-      ));
-      pure_constant_owners.retain(|&owner| {
-        !self.module_table[owner].side_effects().has_side_effects()
-          && !self.metas[owner].has_side_effectful_dependency(&self.module_table.modules)
-      });
+      let mut owner_is_pure: FxHashMap<ModuleIdx, bool> = FxHashMap::default();
+      for (&symbol, constant) in &self.global_constant_symbol_map {
+        if constant.safe_to_inline
+          || constant.commonjs_export
+          || self.symbols.get(symbol).namespace_alias.is_some()
+        {
+          continue;
+        }
+        let is_pure = *owner_is_pure.entry(symbol.owner).or_insert_with(|| {
+          !self.module_table[symbol.owner].side_effects().has_side_effects()
+            && !self.metas[symbol.owner].has_side_effectful_dependency(&self.module_table.modules)
+        });
+        if is_pure && (!multi_pass_inline || self.is_direct_literal_constant(symbol)) {
+          contextual_constants.insert(symbol, InlinedReadKind::Pure);
+        } else if !is_pure && self.is_direct_literal_constant(symbol) {
+          contextual_constants.insert(symbol, InlinedReadKind::Effectful);
+        }
+      }
     }
-    let track_contextual_reads = !pure_constant_owners.is_empty();
+    let track_contextual_reads = !contextual_constants.is_empty();
     self
       .stmt_infos
       .par_iter_mut()
@@ -69,18 +79,16 @@ impl LinkStage<'_> {
             constant_map: &constants,
             overrode_get_constant_value_from_reference_id: Some(&get_constant),
           };
-          let can_drop_inlined_read = |symbol: SymbolRef| {
+          let classify_inlined_read = |symbol: SymbolRef| -> Option<InlinedReadKind> {
             let canonical_ref = self.symbols.canonical_ref_for(symbol);
-            canonical_ref.owner != module_idx
-              && pure_constant_owners.contains(&canonical_ref.owner)
-              && self.global_constant_symbol_map.get(&canonical_ref).is_some_and(|constant| {
-                !constant.safe_to_inline
-                  && !constant.commonjs_export
-                  && self.symbols.get(canonical_ref).namespace_alias.is_none()
-              })
+            (canonical_ref.owner != module_idx)
+              .then(|| contextual_constants.get(&canonical_ref).copied())
+              .flatten()
           };
           let resolved_members = &meta.resolved_member_expr_refs;
-          for (stmt, info) in dep.program.body.iter().zip(stmt_infos.infos.iter_mut().skip(1)) {
+          for (stmt, (stmt_idx, info)) in
+            dep.program.body.iter().zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
+          {
             // Import lowering adds synthetic references to these statements. Until those
             // references and import records can be pruned together, leave them untouched.
             if !info.import_records.is_empty()
@@ -102,32 +110,74 @@ impl LinkStage<'_> {
               branches: &mut meta.constant_branches,
               module_idx,
               resolved_members,
-              can_drop_inlined_read: track_contextual_reads
-                .then_some(&can_drop_inlined_read as &dyn Fn(SymbolRef) -> bool),
+              classify_inlined_read: track_contextual_reads
+                .then_some(&classify_inlined_read as &dyn Fn(SymbolRef) -> Option<InlinedReadKind>),
               live_symbols: FxHashSet::default(),
               live_references: FxHashSet::default(),
               dead_symbols: FxHashSet::default(),
               dead_references: FxHashSet::default(),
-              inlined_members: FxHashSet::default(),
+              inlined_symbols: FxHashSet::default(),
+              inlined_references: FxHashSet::default(),
+              dropped_inlined_members: FxHashSet::default(),
+              kept_inlined_members: FxHashSet::default(),
               in_dead_branch: false,
               in_smart_inline_context: false,
               changed: false,
             };
             visitor.visit_statement(stmt);
             if visitor.changed {
+              let inlined_reads = &mut meta.inlined_constant_reads;
               // Preserve scan/link dependencies that have no matching AST reference.
               info.referenced_symbols.retain(|reference| match reference {
                 SymbolOrMemberExprRef::Symbol(symbol) => {
-                  symbol.owner != module_idx
-                    || !visitor.dead_symbols.contains(&symbol.symbol)
-                    || visitor.live_symbols.contains(&symbol.symbol)
+                  if symbol.owner != module_idx || visitor.live_symbols.contains(&symbol.symbol) {
+                    return true;
+                  }
+                  if visitor.inlined_symbols.contains(&symbol.symbol) {
+                    let canonical_ref = self.symbols.canonical_ref_for(*symbol);
+                    if contextual_constants.get(&canonical_ref) == Some(&InlinedReadKind::Pure) {
+                      return false;
+                    }
+                    inlined_reads
+                      .get_or_insert_with(Default::default)
+                      .symbols
+                      .insert((stmt_idx, symbol.symbol));
+                    return true;
+                  }
+                  !visitor.dead_symbols.contains(&symbol.symbol)
                 }
                 SymbolOrMemberExprRef::MemberExpr(member) => {
-                  (member.is_write || !visitor.inlined_members.contains(&member.node_id))
-                    && member.reference_id.is_none_or(|id| {
-                      !visitor.dead_references.contains(&id)
-                        || visitor.live_references.contains(&id)
-                    })
+                  if !member.is_write {
+                    if visitor.dropped_inlined_members.contains(&member.node_id) {
+                      return false;
+                    }
+                    if visitor.kept_inlined_members.contains(&member.node_id) {
+                      inlined_reads
+                        .get_or_insert_with(Default::default)
+                        .members
+                        .insert(member.node_id);
+                      return true;
+                    }
+                    if !resolved_members.contains_key(&member.node_id)
+                      && member.reference_id.is_some_and(|id| {
+                        visitor.inlined_references.contains(&id)
+                          && !visitor.live_references.contains(&id)
+                      })
+                    {
+                      let canonical_ref = self.symbols.canonical_ref_for(member.object_ref);
+                      if contextual_constants.get(&canonical_ref) == Some(&InlinedReadKind::Pure) {
+                        return false;
+                      }
+                      inlined_reads
+                        .get_or_insert_with(Default::default)
+                        .members
+                        .insert(member.node_id);
+                      return true;
+                    }
+                  }
+                  member.reference_id.is_none_or(|id| {
+                    !visitor.dead_references.contains(&id) || visitor.live_references.contains(&id)
+                  })
                 }
               });
             }
@@ -135,6 +185,26 @@ impl LinkStage<'_> {
         });
       });
   }
+
+  /// Whether `canonical_ref` is declared directly without referencing other symbols, so it is
+  /// neither an alias nor a value folded from other constants.
+  fn is_direct_literal_constant(&self, canonical_ref: SymbolRef) -> bool {
+    let owner = canonical_ref.owner;
+    if self.module_table[owner].as_normal().is_none() {
+      return false;
+    }
+    let stmts = self.stmt_infos[owner].declared_stmts_by_symbol(&canonical_ref);
+    !stmts.is_empty()
+      && stmts
+        .iter()
+        .all(|&stmt_idx| self.stmt_infos[owner][stmt_idx].referenced_symbols.is_empty())
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InlinedReadKind {
+  Pure,
+  Effectful,
 }
 
 struct BranchVisitor<'a, 'b, 'ast> {
@@ -142,12 +212,15 @@ struct BranchVisitor<'a, 'b, 'ast> {
   branches: &'b mut FxHashMap<NodeId, bool>,
   module_idx: ModuleIdx,
   resolved_members: &'a MemberExprRefResolutionMap,
-  can_drop_inlined_read: Option<&'a dyn Fn(SymbolRef) -> bool>,
+  classify_inlined_read: Option<&'a dyn Fn(SymbolRef) -> Option<InlinedReadKind>>,
   live_symbols: FxHashSet<oxc::semantic::SymbolId>,
   live_references: FxHashSet<ReferenceId>,
   dead_symbols: FxHashSet<oxc::semantic::SymbolId>,
   dead_references: FxHashSet<ReferenceId>,
-  inlined_members: FxHashSet<NodeId>,
+  inlined_symbols: FxHashSet<oxc::semantic::SymbolId>,
+  inlined_references: FxHashSet<ReferenceId>,
+  dropped_inlined_members: FxHashSet<NodeId>,
+  kept_inlined_members: FxHashSet<NodeId>,
   in_dead_branch: bool,
   in_smart_inline_context: bool,
   changed: bool,
@@ -166,14 +239,15 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
     // Match the scope-hoisting finalizer's smart inlining contexts before symbol inclusion.
     if self.in_smart_inline_context
       && !self.in_dead_branch
-      && let Some(can_drop) = self.can_drop_inlined_read
+      && let Some(classify) = self.classify_inlined_read
     {
       if let ast::Expression::Identifier(identifier) = it
         && let Some(id) = identifier.reference_id.get()
         && let Some(symbol) = self.eval_ctx.scope.get_reference(id).symbol_id()
-        && can_drop((self.module_idx, symbol).into())
+        && classify((self.module_idx, symbol).into()).is_some()
       {
-        self.dead_symbols.insert(symbol);
+        self.inlined_symbols.insert(symbol);
+        self.inlined_references.insert(id);
         self.changed = true;
         return;
       }
@@ -181,14 +255,21 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
         && let Some(resolution) = self.resolved_members.get(&member.node_id())
         && resolution.target_commonjs_exported_symbol.is_none()
         && let Some(symbol) = resolution.resolved
-        && can_drop(symbol)
-        && resolution
-          .depended_refs
-          .iter()
-          .all(|dep| [self.module_idx, symbol.owner].contains(&dep.owner))
+        && let Some(kind) = classify(symbol)
       {
-        self.inlined_members.insert(member.node_id());
-        self.changed = true;
+        if kind == InlinedReadKind::Pure {
+          if resolution
+            .depended_refs
+            .iter()
+            .all(|dep| [self.module_idx, symbol.owner].contains(&dep.owner))
+          {
+            self.dropped_inlined_members.insert(member.node_id());
+            self.changed = true;
+          }
+        } else {
+          self.kept_inlined_members.insert(member.node_id());
+          self.changed = true;
+        }
       }
     }
     walk_js::walk_expression(self, it);

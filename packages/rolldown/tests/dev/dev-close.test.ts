@@ -313,3 +313,16 @@ test.skipIf(isSingleThread)(
     expect(closeBundleCalls).toBe(1);
   },
 );
+
+test.skipIf(isSingleThread)(
+  'triggerFullBuild after close throws instead of aborting the process',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const { input, outDir } = createInput('dev-close-trigger', onTestFinished);
+    const engine = await dev({ input, experimental: { devMode: true } }, { dir: outDir }, {});
+    await engine.run();
+    await engine.close();
+
+    expect(() => engine.triggerFullBuild()).toThrow('Failed to trigger full build');
+  },
+);

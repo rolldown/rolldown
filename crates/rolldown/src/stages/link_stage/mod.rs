@@ -305,6 +305,7 @@ impl<'a> LinkStage<'a> {
     let deferred_esm_targets = self.wrap_modules();
     self.generate_lazy_export();
     self.create_deferred_namespaces(&deferred_esm_targets);
+    self.normalize_dynamic_cjs_star_reexports();
     self.determine_side_effects();
     self.bind_imports_and_exports();
     self.create_exports_for_ecma_modules();
@@ -320,7 +321,6 @@ impl<'a> LinkStage<'a> {
     self.prune_constant_branches();
     self.drop_fetched_lazy_routes();
     self.include_statements(&unreachable_import_expression_node_ids);
-    self.compute_tla();
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();

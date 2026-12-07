@@ -22,5 +22,6 @@ export default defineTest({
     const message = stripVTControlCharacters(e.message);
     expect(message).toContain('includeDependenciesRecursively');
     expect(message).toContain('preserveEntrySignatures');
+    expect(message).toContain('or enable `output.strictExecutionOrder`');
   },
 });

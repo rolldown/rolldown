@@ -289,6 +289,71 @@ impl<'a> ResolvedBinding<'a> {
 }
 
 impl LinkStage<'_> {
+  /// Rewrites eligible dynamic ESM barrels (`export * from './cjs.cjs'`) into explicit named
+  /// re-exports before `determine_side_effects` so the first side-effect pass sees `IsExportStar`
+  /// already cleared and `bind_imports_and_exports` sees accurate verdicts without triggering a
+  /// second whole-graph propagation. Runs after `wrap_modules` has recorded `has_dynamic_exports`
+  /// so imports retain the full interface and skip namespace extraction.
+  #[tracing::instrument(level = "debug", skip_all)]
+  pub(super) fn normalize_dynamic_cjs_star_reexports(&mut self) {
+    // These gates keep synthesized exports on the dynamic entry file. Keep dynamic exports
+    // enabled so imports retain the full interface and skip namespace extraction.
+    if !matches!(self.options.format, OutputFormat::Esm)
+      || self.options.code_splitting.is_disabled()
+      || self.options.has_manual_code_splitting_groups()
+      || self.options.preserve_modules
+    {
+      return;
+    }
+
+    for (&idx, entries) in &self.entries {
+      let Some(entry) = self.module_table[idx].as_normal() else { continue };
+      let Ok((rec_idx, importee)) = entry.star_export_records().exactly_one() else { continue };
+      let Some(dependency) = self.module_table[importee].as_normal() else { continue };
+      if entry.exports_kind != ExportsKind::Esm
+        || !entry.importers_idx.is_empty()
+        || entries.iter().any(|entry| !entry.kind.is_dynamic_import())
+        || dependency.exports_kind != ExportsKind::CommonJs
+        // Other code that reaches the CommonJS module, through an entry or another importer, can
+        // change its exports after Node reads them and before the bundle does.
+        || self.entries.contains_key(&importee)
+        || dependency.importers_idx.iter().any(|&importer| importer != idx)
+      {
+        continue;
+      }
+      let names: Vec<_> = dependency
+        .cjs_literal_export_names
+        .iter()
+        .filter(|&name| name != "default" && !entry.named_exports.contains_key(name))
+        .cloned()
+        .collect();
+      if names.is_empty() {
+        continue;
+      }
+      let entry = self.module_table[idx].as_normal_mut().unwrap();
+      let record = &mut entry.import_records[rec_idx];
+      record.meta.toggle(ImportRecordMeta::IsExportStar | ImportRecordMeta::CjsStarNamedExports);
+      for name in names {
+        // Strict mode code cannot declare `eval` or `arguments`.
+        let binding_name = match name.as_str() {
+          "eval" | "arguments" => Cow::Owned(format!("_{name}")),
+          _ => legitimize_identifier_name(&name),
+        };
+        let binding = self.symbols.create_facade_root_symbol_ref(idx, &binding_name);
+        let import = NamedImport {
+          imported: Specifier::Literal(name.clone()),
+          span_imported: oxc::span::SPAN,
+          imported_as: binding,
+          record_idx: rec_idx,
+        };
+        let export =
+          LocalExport { span: oxc::span::SPAN, referenced: binding, came_from_commonjs: false };
+        entry.named_imports.insert(binding, import);
+        entry.named_exports.insert(name, export);
+      }
+    }
+  }
+
   /// Notices:
   /// - For external import like
   /// ```js
@@ -303,61 +368,6 @@ impl LinkStage<'_> {
   /// Unlike import from normal modules, the imported variable deosn't have a place that declared the variable. So we consider `import { a } from 'external'` in `foo.js` as the declaration statement of `a`.
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn bind_imports_and_exports(&mut self) {
-    // These gates keep synthesized exports on the dynamic entry file. Keep dynamic exports
-    // enabled so imports retain the full interface and skip namespace extraction.
-    if matches!(self.options.format, OutputFormat::Esm)
-      && !self.options.code_splitting.is_disabled()
-      && !self.options.has_manual_code_splitting_groups()
-      && !self.options.preserve_modules
-    {
-      for (&idx, entries) in &self.entries {
-        let Some(entry) = self.module_table[idx].as_normal() else { continue };
-        let Ok((rec_idx, importee)) = entry.star_export_records().exactly_one() else { continue };
-        let Some(dependency) = self.module_table[importee].as_normal() else { continue };
-        if entry.exports_kind != ExportsKind::Esm
-          || !entry.importers_idx.is_empty()
-          || entries.iter().any(|entry| !entry.kind.is_dynamic_import())
-          || dependency.exports_kind != ExportsKind::CommonJs
-          // Other code that reaches the CommonJS module, through an entry or another importer, can
-          // change its exports after Node reads them and before the bundle does.
-          || self.entries.contains_key(&importee)
-          || dependency.importers_idx.iter().any(|&importer| importer != idx)
-        {
-          continue;
-        }
-        let names: Vec<_> = dependency
-          .cjs_literal_export_names
-          .iter()
-          .filter(|&name| name != "default" && !entry.named_exports.contains_key(name))
-          .cloned()
-          .collect();
-        if names.is_empty() {
-          continue;
-        }
-        let entry = self.module_table[idx].as_normal_mut().unwrap();
-        let record = &mut entry.import_records[rec_idx];
-        record.meta.toggle(ImportRecordMeta::IsExportStar | ImportRecordMeta::CjsStarNamedExports);
-        for name in names {
-          // Strict mode code cannot declare `eval` or `arguments`.
-          let binding_name = match name.as_str() {
-            "eval" | "arguments" => Cow::Owned(format!("_{name}")),
-            _ => legitimize_identifier_name(&name),
-          };
-          let binding = self.symbols.create_facade_root_symbol_ref(idx, &binding_name);
-          let import = NamedImport {
-            imported: Specifier::Literal(name.clone()),
-            span_imported: oxc::span::SPAN,
-            imported_as: binding,
-            record_idx: rec_idx,
-          };
-          let export =
-            LocalExport { span: oxc::span::SPAN, referenced: binding, came_from_commonjs: false };
-          entry.named_imports.insert(binding, import);
-          entry.named_exports.insert(name, export);
-        }
-      }
-    }
-
     // Initialize `resolved_exports` to prepare for matching imports with exports
     self
       .metas

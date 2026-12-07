@@ -19,6 +19,7 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
 - Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
 - A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
+- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or on `process.nextTick` when all tasks fail), unless `close()` has already been called.
 
 ```typescript
 interface RolldownWatcher {
@@ -77,6 +78,7 @@ Follows the same `new → run → close` pattern as `DevEngine`. `new()` creates
 | `buildStart` calls   | Once per config            | Once per output        | Consequence of one-bundler-per-output                               |
 | Module graph sharing | Shared across outputs      | Separate per output    | May change in the future                                            |
 | `restart` event      | Per config change          | Per rebuild cycle      | Rolldown emits `restart` once per rebuild cycle                     |
+| Module from `load`   | Not watched                | Watched if a file      | See "Which module files are watched" and [design.md](./design.md)   |
 
 ## Architecture
 
@@ -324,6 +326,36 @@ Configured via `WatcherOptions`, fires **immediately** on file change (before de
 
 ## File Watching
 
+### Which module files are watched
+
+`ModuleTask::watch_module_files` (`crates/rolldown/src/module_loader/module_task.rs`) adds the file of a module to `PluginDriver::watch_files` in every build, also a build that nothing watches, so `bundle.watchFiles` is the same in every mode. The `watch()` coordinator and bundled dev read the same set.
+
+| How the module got its code | Watched                                                                 |
+| --------------------------- | ----------------------------------------------------------------------- |
+| Rolldown read the file      | Always, also when the read failed, so that a rebuild can recover        |
+| A `load` hook threw         | Always, the same as a failed read                                       |
+| A `load` hook returned code | Only if the id is an absolute path, has no `?`, and is an existing file |
+
+- The watched path is `raw_id`: the id without Rolldown's import-attributes suffix.
+- Example: a plugin loads `/src/logo.png` and returns `export default "/assets/logo.png"`. The file exists, so it is watched, and an edit runs the `load` hook again. `\0virtual:x`, `/src/logo.png?raw` and `/@react-refresh` (no such file) are not watched.
+- The file check is one `metadata` call. It is skipped when the persistent cache made a module key (the key is made only for a file) or when a plugin already watches the path, as the builtin asset-module plugin does.
+- An id with a `?` is left out without a stat. A query names another module than the file, and whether `/a.svg?raw` should follow `/a.svg` is open in [#10962](https://github.com/rolldown/rolldown/issues/10962).
+- The check runs when the module is loaded. A file that is created later at that id is not seen until the next load.
+- The persistent cache gives the same answer: a reused result runs the same check with the saved `is_read_from_disk`. A changed file changes the module key, because the key hashes the file before any hook runs.
+- In bundled dev, the HMR stage and a rebuild find the changed module by its id (`module_idx_by_abs_path`) and fetch it again, which runs the `load` hook again.
+
+### Files of emitted assets
+
+`NativePluginContext::emit_file` and `emit_file_async` watch the `originalFileName` of an emitted asset, as Rollup does. The name is resolved against `cwd`, like a path passed to `addWatchFile`. An empty name is skipped; it would resolve to `cwd` itself.
+
+- Example: Vite's `vite:asset` loads `/src/logo.png?url` and emits the asset with `originalFileName: 'src/logo.png'`, relative to Vite's root. The module id has a `?`, so it is not watched, but `<cwd>/src/logo.png` is. This is the right file only when Vite's root is `cwd`, the same limit as in Rollup, where chokidar resolves the name against `process.cwd()`.
+- In `watch()`, a change starts a rebuild, and the hook emits the asset again. With `experimental.cache`, a module whose key did not change reuses its saved result instead, and the replay emits the old asset.
+- In bundled dev, a changed path that is not a module and not a transform dependency reaches `watchChange` and `hotUpdate`, but no module is fetched again unless a `hotUpdate` hook names one.
+- So a plugin that reads the file in `load` or `transform` should still call `this.addWatchFile` there. That makes the file a transform dependency of the module: it is part of the saved result's key, and bundled dev fetches the module again when the file changes.
+- A cache replay of a saved result emits the asset again, so the file is watched again without a separate recorded action.
+
+### Registering paths
+
 - After each build, `bundler.watch_files()` returns the current set.
 - `WatchTask::update_watch_files()` hands the set to the per-task `FsWatcher`, which registers the paths it does not watch yet. `FsWatcher::is_watched` answers whether a changed path is one of them, or lies below one.
 - `exclude` becomes `FsWatcherConfig::ignored`, compiled once per watcher into an `IgnoreFilter` (`rolldown_fs_watcher/src/filter.rs`, globs via `globstar`). `FsWatcher::watch_paths` skips ignored paths, and notify gets the same filter through `Config::with_ignored`, so an ignored path is never scanned or reported. `map_notify_event` applies it too when it expands a created directory into its files.
@@ -529,7 +561,7 @@ Tracks progress from old watcher → new `rolldown_watcher`. Items link to [#648
 
 ### NAPI + TypeScript Bridge
 
-- [ ] Surface setup errors (e.g. `options` hook) as `ERROR` events, not unhandled rejections ([#6482](https://github.com/rolldown/rolldown/issues/6482))
+- [x] Surface setup errors (e.g. `options` hook) as `ERROR` events, not unhandled rejections ([#6482](https://github.com/rolldown/rolldown/issues/6482)) — `createWatcher` isolates per-task setup failures via `Promise.allSettled` and interleaves their `ERROR` events into the initial `START` → … → `END` cycle so valid siblings still build
 
 ### Cleanup
 

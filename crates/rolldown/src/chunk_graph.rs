@@ -3,8 +3,8 @@ use itertools::Itertools;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta, ModuleIdx,
-  PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
+  ImportRecordIdx, ModuleIdx, PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -22,7 +22,9 @@ pub struct ChunkGraph {
   pub module_to_chunk: IndexVec<ModuleIdx, Option<ChunkIdx>>,
   pub entry_module_to_entry_chunk: FxHashMap<ModuleIdx, ChunkIdx>,
   /// If the namespace is not merged, `Key` == `Value`.
-  /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the linked namespace symbol.
+  /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the first symbol of the group by
+  /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
+  /// `cjs_namespace_link_root`).
   pub finalized_cjs_ns_map_idx_vec: IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
   /// The `import_x` and `x_deferred` symbols of `import defer * as ns from './x.cjs'` that the
   /// finalizer does not declare. `merge_deferred_cjs_namespaces` puts each symbol of a group here
@@ -67,6 +69,10 @@ pub struct ChunkGraph {
   /// its place. The finalizer of the anchor calls `init_x()` at the end of its code, so that the
   /// module still runs at its place.
   pub run_at_load_anchors: FxHashMap<ModuleIdx, ModuleIdx>,
+  /// The `export * from '<external>'` records that at least one live entry chunk re-exports at
+  /// entry level (see `Chunk::entry_level_external_module_idx`).
+  /// `find_entry_level_external_module` rebuilds this set and those lists together.
+  pub entry_level_star_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -156,7 +162,18 @@ impl ChunkGraph {
       split_async_group_chunks: FxHashSet::default(),
       deferred_modules_run_at_load: FxHashSet::default(),
       run_at_load_anchors: FxHashMap::default(),
+      entry_level_star_records: FxHashSet::default(),
     }
+  }
+
+  /// Returns true if at least one live entry chunk re-exports this `export * from '<external>'`
+  /// record at entry level.
+  pub fn is_entry_level_star_record(
+    &self,
+    module_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+  ) -> bool {
+    self.entry_level_star_records.contains(&(module_idx, rec_idx))
   }
 
   /// This method groups the reference IDs of emitted entries by the index of the output chunk.

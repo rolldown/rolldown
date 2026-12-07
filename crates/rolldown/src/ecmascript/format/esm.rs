@@ -87,18 +87,11 @@ pub fn render_esm<'code>(
   if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
     if matches!(entry_module.exports_kind, ExportsKind::Esm) {
       for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        let importee = &ctx.link_output.module_table[importee_idx];
-        if let Some(m) = importee.as_external() {
-          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // The attributes are part of the external module in both modes, so every import and
-          // re-export of it carries them.
-          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
-          source_joiner.append_source(concat_string!(
-            "export * from ",
-            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
-            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
-            "\n"
-          ));
+        if ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_idx)) {
+          continue;
+        }
+        if let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_idx, false) {
+          source_joiner.append_source(stmt);
         }
       }
     }
@@ -465,7 +458,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       StaticImport::External(importee_id) => {
         let named_imports = direct_external_imports.get(&importee_id);
         let factory = require_import.filter(|&(module, _)| module == importee_id);
-        if named_imports.is_none() && factory.is_none() {
+        let hoisted_star =
+          ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_id));
+        if named_imports.is_none() && factory.is_none() && !hoisted_star {
           continue;
         }
         let importee = &ctx.link_output.module_table[importee_id]
@@ -490,6 +485,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             importee.attributes.to_with_clause(ascii_only),
             ascii_only,
           );
+        }
+        if hoisted_star && let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_id, true) {
+          s += &stmt;
         }
         continue;
       }
@@ -564,6 +562,25 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
     }
   }
   (!s.is_empty()).then_some(s)
+}
+
+fn render_esm_entry_star_reexport(
+  ctx: &GenerateContext<'_>,
+  importee_idx: ModuleIdx,
+  semicolon: bool,
+) -> Option<String> {
+  let m = ctx.link_output.module_table[importee_idx].as_external()?;
+  let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
+  let ascii_only = ctx.options.charset.is_ascii();
+  // The attributes are part of the external module in both modes, so every import and re-export of
+  // it carries them.
+  let with_clause = m.attributes.to_with_clause(ascii_only);
+  Some(concat_string!(
+    "export * from ",
+    to_ecma_string_literal(&ext_name, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    if semicolon { ";\n" } else { "\n" }
+  ))
 }
 
 /// The call in the init chunk of a deferred module (`plan_lazy_host_inits`): `init_x();`, or

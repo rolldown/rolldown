@@ -31,7 +31,10 @@ use crate::{
   chunk_graph::ChunkGraph,
   stages::link_stage::LinkStageOutput,
   type_alias::{AssetVec, IndexChunkToInstance, IndexInstantiatedChunks},
-  utils::process_code_and_sourcemap::{emit_sourcemap, prepare_sourcemap, sourcemap_file_url},
+  utils::{
+    chunk::aggregator_external_import_path,
+    process_code_and_sourcemap::{emit_sourcemap, prepare_sourcemap, sourcemap_file_url},
+  },
 };
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -238,12 +241,16 @@ pub async fn finalize_assets(
               .iter()
               .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone()),
           ),
-          StaticImport::External(module_idx) => Either::Right(std::iter::once(
-            link_output.module_table[module_idx]
-              .as_external()
-              .expect("a static import that is not a chunk should be an external module")
-              .get_file_name(resolved_paths),
-          )),
+          StaticImport::External(module_idx) => {
+            Either::Right(std::iter::once(finalize_external_import_path(
+              chunk_graph,
+              originate_from,
+              link_output,
+              module_idx,
+              resolved_paths,
+              &chunk_hashes_by_placeholder,
+            )))
+          }
         })
         .collect();
 
@@ -265,6 +272,31 @@ pub async fn finalize_assets(
   finalize_sourcemaps(&mut assets, &index_sourcemap_hash_placeholders, options, hash_base)?;
 
   Ok(assets)
+}
+
+fn finalize_external_import_path(
+  chunk_graph: &ChunkGraph,
+  chunk_idx: rolldown_common::ChunkIdx,
+  link_output: &LinkStageOutput,
+  module_idx: rolldown_common::ModuleIdx,
+  resolved_paths: Option<&PathsOutputOption>,
+  chunk_hashes_by_placeholder: &FxHashMap<String, &str>,
+) -> ArcStr {
+  let external = link_output.module_table[module_idx]
+    .as_external()
+    .expect("a static import that is not a chunk should be an external module");
+  aggregator_external_import_path(chunk_graph, chunk_idx, external, resolved_paths)
+    .map(|path| {
+      match replace_placeholder_with_hash(
+        path.as_str(),
+        chunk_hashes_by_placeholder,
+        &HASH_PLACEHOLDER_LEFT_FINDER,
+      ) {
+        Cow::Borrowed(_) => path,
+        Cow::Owned(replaced) => replaced.into(),
+      }
+    })
+    .unwrap_or_else(|| external.get_file_name(resolved_paths))
 }
 
 fn hash_sourcemap_comment(

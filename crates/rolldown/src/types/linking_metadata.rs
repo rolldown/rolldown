@@ -320,9 +320,9 @@ impl LinkingMetadata {
   /// of re-deriving the condition. In ESM output, the entry chunk prints an entry-level star
   /// record as a chunk-level `export * from '<external>'` statement. `is_entry_level` is true for
   /// such a record (see `ChunkGraph::is_entry_level_star_record`). Then the namespace needs no
-  /// runtime call. The exception is a namespace object with the
-  /// [`ModuleNamespaceIncludedReason::Unknown`] reason. Code can observe that object, so it must
-  /// still merge the exports of the external at runtime.
+  /// runtime call unless the namespace is observed directly
+  /// ([`ModuleNamespaceIncludedReason::Unknown`]) or simulates an entry facade
+  /// ([`ModuleNamespaceIncludedReason::SimulateFacadeChunk`]).
   pub fn ns_star_external_re_export_emitted(
     &self,
     is_entry_level: bool,
@@ -331,7 +331,10 @@ impl LinkingMetadata {
     match format {
       OutputFormat::Esm => {
         !is_entry_level
-          || self.module_namespace_included_reason.contains(ModuleNamespaceIncludedReason::Unknown)
+          || self.module_namespace_included_reason.intersects(
+            ModuleNamespaceIncludedReason::Unknown
+              | ModuleNamespaceIncludedReason::SimulateFacadeChunk,
+          )
       }
       OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd => true,
     }

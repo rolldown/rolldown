@@ -533,8 +533,8 @@ test(
         fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n"),
       ),
     ).toBe('Patch');
-    // The update fetches `x.js`, which imports the deleted variant, so it fails. No module imports
-    // the proxy of `x.js` any more, so the failed scan does not queue `x.js`.
+    // The update fetches `x.js`, which imports the deleted variant, so it fails. No entry reaches
+    // `x.js` any more, so the failed scan does not queue it.
     expect(await nextUpdate(updates, () => fs.unlinkSync(path.join(dir, 'dep.js')))).toMatch(
       /^Error: [\s\S]*dep\.js/,
     );

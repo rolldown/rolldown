@@ -833,19 +833,25 @@ Per changed file:
      queues one. A partial scan that retries `pending_rescans` drops a
      deleted module too: a rebuild can queue one from
      `pending_build_rescans`.
-   - A failed scan queues an entry, or a file that a module still
-     imports (`ScanStageCache::still_needed`). A deleted module counts as an
-     importer, so a broken file that only a deleted module imports keeps
-     reporting its error. A restore of the deleted file fetches only that
-     file, not the files it imports. A lazy proxy counts as an importer
-     only while a module imports the proxy, so a lazy route behaves like
-     a plain `import()`.
-   - Example: `main.js` lazily imports `x.js`, `x.js` lazily imports
-     `dep.js?split`, and both routes were visited. One batch removes the
-     import from `main.js` and deletes `dep.js`. The update fetches
-     `x.js`, which imports the deleted variant, so it fails once. No
-     module imports the proxy of `x.js` any more, so the failed scan does
-     not queue `x.js`, and the next update works.
+   - A failed scan queues only the files that an entry still reaches
+     (`ScanStageCache::still_needed`). It marks the other files, and the
+     modules above them, to be fetched again when an import reaches them
+     (`ScanStageCache::fetch_when_reached`, see
+     [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+     "Cache integrity on a failed build"). The walk passes through a
+     deleted module, because an importer that fails to resolve it keeps its
+     old edges. So a broken file that only a deleted module imports stays
+     queued while an entry still imports the deleted file. Otherwise the
+     broken file is marked, and its error comes back when the deleted file
+     comes back and an entry imports it.
+   - The update fetches the live importers of a deleted file also when no
+     entry reaches them. An importer that still imports the file then
+     fails the update once. The failed scan does not queue it, so the next
+     update works. Example: `main.js` lazily imports `x.js`, `x.js` lazily
+     imports `y.js`, `y.js` lazily imports `dep.js?split`, and all routes
+     were visited. A batch deletes `dep.js`, and the same batch or an
+     earlier one removes the import from `main.js`. The update fetches
+     `y.js` and fails once.
    - A partial rebuild does not fetch a deleted file either. It fetches
      the file's live importers in its place, as the HMR stage does
      (`changed_resolved_ids` in `crates/rolldown/src/stages/scan_stage.rs`,
@@ -861,7 +867,9 @@ Per changed file:
      handles the delete.
    - Tests: the `delete_query_variant_*` fixtures in
      `crates/rolldown/tests/rolldown/topics/hmr/`,
-     `lazy_deleted_variant_behind_two_routes` in
+     `lazy_deleted_variant_behind_two_routes`,
+     `lazy_deleted_variant_behind_three_routes` and
+     `deleted_variant_behind_two_unused_modules` in
      `crates/rolldown_dev/src/dev_engine.rs`, and
      `packages/rolldown/tests/dev/dev-delete-query-variant.test.ts`.
 
@@ -880,7 +888,11 @@ Then, across all files of the batch:
    content for them after an HMR update, see §10).
 6. **Refetch and stamp** — one partial scan and cache merge. The
    merge sets `Bundler::lost_hmr_update`, and the update clears it only
-   when it returns its patches (§9b). Then the stamp table starts a
+   when it returns its patches (§9b). A module of
+   `ScanStageCache::fetch_when_reached` that the scan reached comes back
+   with the code of its file, so it counts as changed from here on. Its
+   graph copy is captured before the merge, so step 5 still leaves it
+   out when its output is the same. Then the stamp table starts a
    new rebuild number and stamps every changed or newly added module
    with it. When an edit changes a module's `exports_kind` or lazy
    export, it also stamps and carries every importer of that module,

@@ -1830,9 +1830,9 @@ mod tests {
 
   /// `main.js` lazily imports `x.js`, `x.js` lazily imports `dep.js?split`, and both routes were
   /// visited. One batch removes the import from `main.js` and deletes `dep.js`. The update fetches
-  /// `x.js`, which imports the deleted variant, so it fails. In the same scan, `main.js` drops its
-  /// import of the proxy of `x.js`. So the failed scan does not queue `x.js`, and the next update
-  /// works, as a fresh build of the same files does.
+  /// `x.js`, which imports the deleted variant, so it fails. No entry reaches `x.js` any more, so
+  /// the failed scan does not queue it, and the next update works, as a fresh build of the same
+  /// files does.
   #[cfg(feature = "testing")]
   #[tokio::test]
   async fn lazy_deleted_variant_behind_two_routes() {
@@ -1880,6 +1880,187 @@ mod tests {
     let errors = reported.hmr_errors.lock().unwrap();
     assert_eq!(errors.len(), 1, "a later update must not fail: {errors:#?}");
     assert!(reported.patched("main.js"), "the later update patches main.js");
+  }
+
+  /// Runs one HMR task for `edits`, each a file and its new content, or `None` for a delete.
+  /// Returns the errors of that task.
+  #[cfg(feature = "testing")]
+  async fn edit_and_update(
+    engine: &super::DevEngine,
+    reported: &Reported,
+    dir: &std::path::Path,
+    edits: &[(&str, Option<&str>)],
+  ) -> Vec<String> {
+    use rolldown_common::WatcherChangeKind;
+
+    let errors_before = reported.hmr_errors.lock().unwrap().len();
+    let mut changed_files = rolldown_utils::indexmap::FxIndexMap::default();
+    for (file, content) in edits {
+      let path = dir.join(file);
+      let kind = if let Some(content) = content {
+        let kind =
+          if path.exists() { WatcherChangeKind::Update } else { WatcherChangeKind::Create };
+        std::fs::write(&path, content).unwrap();
+        kind
+      } else {
+        std::fs::remove_file(&path).unwrap();
+        WatcherChangeKind::Delete
+      };
+      changed_files.insert(path, kind);
+    }
+    engine.ensure_task_with_changed_files(changed_files).await;
+    reported.hmr_errors.lock().unwrap()[errors_before..].to_vec()
+  }
+
+  /// `main.js` lazily imports `x.js`, and `x.js` lazily imports `y.js`. `y.js` lazily imports
+  /// `dep.js?split`, and all three routes were visited. One batch removes the import from
+  /// `main.js` and deletes `dep.js`. That update fails, because it fetches `y.js`. No entry
+  /// reaches `y.js` any more, so the failed scan does not queue it, and the next update works.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_deleted_variant_behind_three_routes() {
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "deleted-variant-three-lazy-routes",
+      &[
+        ("main.js", "import('./x.js');\n"),
+        ("x.js", "import('./y.js');\n"),
+        ("y.js", "import('./dep.js?split');\n"),
+        ("dep.js", "export const value = 1;\n"),
+      ],
+      |_| {},
+      vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    for proxy in [
+      format!("{}?rolldown-lazy=1", dir.join("x.js").to_string_lossy()),
+      format!("{}?rolldown-lazy=1", dir.join("y.js").to_string_lossy()),
+      format!("{}?split?rolldown-lazy=1", dir.join("dep.js").to_string_lossy()),
+    ] {
+      engine.compile_lazy_entry(proxy, "rolldown-tests".to_string()).await.unwrap();
+    }
+
+    let delete =
+      edit_and_update(&engine, &reported, &dir, &[("main.js", Some("1;\n")), ("dep.js", None)])
+        .await;
+    let edit = edit_and_update(&engine, &reported, &dir, &[("main.js", Some("2;\n"))]).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(delete.len() == 1 && delete[0].contains("dep.js"), "{delete:#?}");
+    assert!(edit.is_empty(), "a later update must not fail: {edit:#?}");
+  }
+
+  /// Like `lazy_deleted_variant_behind_three_routes`, with static imports:
+  /// `main.js` -> `x.js` -> `y.js` -> `dep.js?split`.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn deleted_variant_behind_two_unused_modules() {
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "deleted-variant-two-unused-modules",
+      &[
+        ("main.js", "import './x.js';\nimport.meta.hot.accept();\n"),
+        ("x.js", "import './y.js';\n"),
+        ("y.js", "import './dep.js?split';\n"),
+        ("dep.js", "export const value = 1;\n"),
+      ],
+      |_| {},
+      vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let main = "import.meta.hot.accept();\n";
+    let delete =
+      edit_and_update(&engine, &reported, &dir, &[("main.js", Some(main)), ("dep.js", None)]).await;
+    let main = "console.log(2);\nimport.meta.hot.accept();\n";
+    let edit = edit_and_update(&engine, &reported, &dir, &[("main.js", Some(main))]).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(delete.len() == 1 && delete[0].contains("dep.js"), "{delete:#?}");
+    assert!(edit.is_empty(), "a later update must not fail: {edit:#?}");
+  }
+
+  /// `main.js` -> `a.js` -> `b.js`. A broken `b.js` stays out of the retry queue once `main.js`
+  /// stops importing `a.js`, so the next edit works. When `main.js` imports `a.js` again, the
+  /// update fetches `a.js` and `b.js` again. So the error of `b.js` comes back, and it stays until
+  /// `b.js` is fixed.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dropped_file_reports_its_error_when_its_import_comes_back() {
+    let with_a = "import './a.js';\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "dropped-file-import-comes-back",
+      &[("main.js", with_a), ("a.js", "import './b.js';\n"), ("b.js", "export const b = 1;\n")],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("export const b = ;\n"))],
+      [("main.js", Some("import.meta.hot.accept();\n"))],
+      [("main.js", Some("console.log(0);\nimport.meta.hot.accept();\n"))],
+      [("main.js", Some(with_a))],
+      [("main.js", Some("import './a.js';\nconsole.log(1);\nimport.meta.hot.accept();\n"))],
+      [("b.js", Some("export const b = 2;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // Only `b.js` has a syntax error.
+    let failed = errors
+      .iter()
+      .map(|errors| errors.iter().any(|error| error.contains("PARSE_ERROR")))
+      .collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false, true, true, false], "{errors:#?}");
+    assert!(reported.patched("b.js"), "the fix of b.js is patched");
+  }
+
+  /// `main.js` -> `a.js` -> `b.js`. An edit makes `b.js` import a missing `c.js`. Once `main.js`
+  /// stops importing `a.js`, `b.js` stays out of the retry queue. Then `c.js` is created, which
+  /// changes no module. When `main.js` imports `a.js` again, the update fetches `b.js` again with
+  /// success, and the patch carries the new `b.js`. `a.js` did not change, so the patch leaves it
+  /// out.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dropped_file_fetched_again_is_patched() {
+    let with_a = "import './a.js';\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "dropped-file-fetched-again",
+      &[("main.js", with_a), ("a.js", "import './b.js';\n"), ("b.js", "export const b = 1;\n")],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("import './c.js';\nexport const b = 2;\n"))],
+      [("main.js", Some("import.meta.hot.accept();\n"))],
+      [("c.js", Some("export const c = 1;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    assert!(!reported.patched("b.js"), "b.js is not patched before its import comes back");
+    errors.push(edit_and_update(&engine, &reported, &dir, &[("main.js", Some(with_a))]).await);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false, false], "{errors:#?}");
+    assert!(reported.patched("b.js"), "the patch carries the new b.js");
+    assert!(!reported.patched("a.js"), "a.js did not change");
   }
 
   /// Native build warnings such as `EVAL` and `UNRESOLVED_IMPORT` must be forwarded

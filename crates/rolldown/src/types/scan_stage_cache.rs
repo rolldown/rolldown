@@ -5,11 +5,14 @@ use itertools::Itertools;
 use oxc_index::IndexVec;
 use rolldown_common::{
   BarrelState, EcmaModuleAstUsage, GetLocalDbMut, ImporterRecord, Module, ModuleId, ModuleIdx,
-  ModuleSideEffectsOverrides, ResolvedId, StableModuleId, is_lazy_proxy,
+  ModuleSideEffectsOverrides, ResolvedId, StableModuleId,
 };
 use rolldown_error::BuildResult;
 use rolldown_plugin::PluginDriver;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_utils::{
+  IndexBitSet,
+  rayon::{IntoParallelRefIterator, ParallelIterator},
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath;
 
@@ -42,6 +45,11 @@ pub struct ScanStageCache {
   /// queued: they do not run `buildEnd`. Only files the graph still needs are queued; see
   /// [`Self::still_needed`].
   pub pending_build_rescans: Vec<ResolvedId>,
+  /// Modules that a scan fetches again when an import reaches them: each file that a failed build
+  /// did not queue because no entry reaches it, and the modules above it (see
+  /// [`Self::still_needed`]). Their code in the graph can be older than their files. They stay
+  /// `VisitState::Invalidate`, and [`Self::merge`] removes the ones that a scan fetched.
+  pub fetch_when_reached: FxHashSet<ModuleIdx>,
   /// Files that a delete removed, as `to_slash` paths, until an event brings them back. Their
   /// modules stay in the graph with their last code, so this set tells which modules are gone.
   /// See [`Self::is_deleted_module`].
@@ -139,12 +147,17 @@ impl ScanStageCache {
     importers
   }
 
-  /// Of `resolved_ids`, the files to fetch again after a failed build: entries, or files something
-  /// still imports on `importers`, the freshest edge state. A broken file whose last import was
-  /// removed must not fail every later build; a fresh build of the same tree would succeed without
-  /// it. A lazy proxy stands for the `import()` of its route, so it counts as an importer only
-  /// while a module imports the proxy. A deleted file is not fetched again either (see
-  /// [`Self::is_deleted_module`]).
+  /// Splits `resolved_ids`, the files of a failed build, by what the next builds do with them.
+  /// The first list holds the files to fetch again: configured entries, and the files that an
+  /// entry still reaches on `importers`, the freshest edge state. A broken file that no entry
+  /// reaches must not fail every later build; a fresh build of the same tree would succeed without
+  /// it. A deleted file is not fetched again either (see [`Self::is_deleted_module`]).
+  ///
+  /// The second list holds the files that no entry reaches, except deleted ones, and every module
+  /// above them on `importers`. None of them is reached. Pass it to
+  /// [`Self::mark_fetch_when_reached`], so that adding an import back fetches the chain down to
+  /// the broken file, and its error comes back.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Files that no entry reaches").
   ///
   /// # Panic
   /// - if the snapshot is unset
@@ -152,8 +165,10 @@ impl ScanStageCache {
     &self,
     importers: &IndexVec<ModuleIdx, Vec<ImporterRecord>>,
     resolved_ids: Vec<ResolvedId>,
-  ) -> Vec<ResolvedId> {
-    resolved_ids
+  ) -> (Vec<ResolvedId>, Vec<ModuleIdx>) {
+    let mut reached = None;
+    let mut dropped = Vec::new();
+    let needed = resolved_ids
       .into_iter()
       .filter(|resolved_id| {
         if self.user_defined_entry.contains(&resolved_id.id) {
@@ -166,15 +181,80 @@ impl ScanStageCache {
           return false;
         };
         let idx = state.idx();
-        self.get_snapshot().user_defined_entry_modules.contains(&idx)
-          || importers.get(idx).is_some_and(|records| {
-            records.iter().any(|record| {
-              !is_lazy_proxy(record.importer_path.as_str())
-                || importers.get(record.importer_idx).is_some_and(|records| !records.is_empty())
-            })
-          })
+        let reached = reached.get_or_insert_with(|| self.reached_from_entries(importers));
+        if idx.index() < importers.len() && reached.has_bit(idx) {
+          return true;
+        }
+        dropped.push(idx);
+        false
       })
-      .collect()
+      .collect();
+    let mut unreached = FxHashSet::default();
+    let mut stack = dropped;
+    while let Some(idx) = stack.pop() {
+      if unreached.insert(idx) {
+        let records = importers.get(idx).into_iter().flatten();
+        stack.extend(records.map(|record| record.importer_idx));
+      }
+    }
+    (needed, unreached.into_iter().collect())
+  }
+
+  /// The modules that an entry, configured or emitted, or the runtime reaches through the imports
+  /// on `importers`.
+  ///
+  /// # Panic
+  /// - if the snapshot is unset
+  fn reached_from_entries(
+    &self,
+    importers: &IndexVec<ModuleIdx, Vec<ImporterRecord>>,
+  ) -> IndexBitSet<ModuleIdx> {
+    let snapshot = self.get_snapshot();
+    let mut imports: IndexVec<ModuleIdx, Vec<ModuleIdx>> =
+      IndexVec::from_vec(vec![Vec::new(); importers.len()]);
+    for (idx, records) in importers.iter_enumerated() {
+      for record in records {
+        if let Some(imports) = imports.get_mut(record.importer_idx) {
+          imports.push(idx);
+        }
+      }
+    }
+    let mut stack = snapshot.user_defined_entry_modules.iter().copied().collect_vec();
+    stack.push(snapshot.runtime.id());
+    let mut reached = IndexBitSet::new(importers.len());
+    while let Some(idx) = stack.pop() {
+      if idx.index() < importers.len() && reached.set_bit(idx) {
+        stack.extend_from_slice(&imports[idx]);
+      }
+    }
+    reached
+  }
+
+  /// Adds `modules` to [`Self::fetch_when_reached`], and marks every module there
+  /// `VisitState::Invalidate`. A failed scan sets the ones it fetched back to `Seen`, so its revert
+  /// calls this too. A deleted module is left out: an event fetches it when its file comes back.
+  ///
+  /// # Panic
+  /// - if the snapshot is unset
+  pub fn mark_fetch_when_reached(&mut self, modules: Vec<ModuleIdx>) {
+    let table = &self.get_snapshot().module_table.modules;
+    let modules = modules
+      .into_iter()
+      .filter(|idx| {
+        table
+          .get(*idx)
+          .and_then(Module::as_normal)
+          .is_some_and(|module| !self.is_deleted_module(&module.id))
+      })
+      .collect_vec();
+    self.fetch_when_reached.extend(modules);
+    // The field, not `get_snapshot`, so that `module_id_to_idx` can be borrowed mutably.
+    let table = &self.snapshot.as_ref().unwrap().module_table.modules;
+    for idx in &self.fetch_when_reached {
+      if let Some(state) = self.module_id_to_idx.get_mut(table[*idx].id()) {
+        *state = VisitState::Invalidate(*idx);
+      }
+    }
   }
 
   /// Whether updates and rebuilds skip the module `id`, because a delete removed its file: the
@@ -264,6 +344,7 @@ impl ScanStageCache {
       cache.symbol_ref_db.set_has_module_preserve_jsx();
     }
     let rescanned_module_idxs = modules.iter().map(|(idx, _)| *idx).collect::<FxHashSet<_>>();
+    self.fetch_when_reached.retain(|idx| !rescanned_module_idxs.contains(idx));
     // merge module_table, index_ast_scope, index_ecma_ast
     for (new_idx, new_module) in modules {
       let idx = self.module_id_to_idx[new_module.id()].idx();

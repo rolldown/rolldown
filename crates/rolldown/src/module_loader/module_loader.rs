@@ -375,7 +375,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
   /// incremental. The snapshot is never touched by a scan; everything else
   /// is re-derived from it or reset. Existing `module_id_to_idx` entries are
   /// self-healing (`Seen` -> `Invalidate` -> `Seen`), so only new keys need
-  /// removal. A failed full scan needs nothing: its cache reset already
+  /// removal, and the modules of `fetch_when_reached` go back to `Invalidate`. A failed full scan needs nothing: its cache reset already
   /// forces a full retry.
   /// See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
   fn revert_partial_scan(
@@ -398,8 +398,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // Retry only files the graph still needs, judged on the freshest edge
     // state, where modules re-scanned by this failed scan already updated
     // their edges.
-    let pending_rescans =
+    let (pending_rescans, unreached) =
       self.cache.still_needed(&self.intermediate_normal_modules.importers, scanned_resolved_ids);
+    self.cache.mark_fetch_when_reached(unreached);
     self.intermediate_normal_modules.importers = self.cache.derive_importers_from_snapshot();
     self.cache.modules_with_changed_importers.clear();
     if let Some(backup) = barrel_state_backup {
@@ -707,6 +708,18 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         // The files were taken from `pending_rescans`, so queue them again.
         self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
         return Err(err.into());
+      }
+    }
+    // A module of `fetch_when_reached` is fetched again when an import reaches it, so it gets the
+    // resets of a changed module too. They run before any task starts: a reset after a
+    // `this.load` call would drop the call's waiter.
+    let fetch_when_reached = self.cache.fetch_when_reached.iter().copied().collect::<Vec<_>>();
+    for idx in fetch_when_reached {
+      self.cache.barrel_state.barrel_infos.remove(&idx);
+      if let Some(module) =
+        self.cache.snapshot().and_then(|cache| cache.module_table.modules.get(idx))
+      {
+        self.shared_context.plugin_driver.invalidate_context_load_module(module.id());
       }
     }
     for resolved_id in changed_resolved_ids.iter().cloned() {

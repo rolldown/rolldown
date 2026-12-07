@@ -130,6 +130,9 @@ jobs:
 
       - run: just lint-rust
 
+      - name: Check that the shipped binding is tokio-free
+        run: just check-no-tokio
+
       - name: Check allocations
         run: |
           cargo allocs
@@ -208,83 +211,6 @@ jobs:
     with:
       changed: ${{ needs.changes.outputs.node-changes == 'true' }}
       webcontainer: ${{ needs.changes.outputs.run-webcontainer == 'true' }}
-
-  native-async-runtime:
-    name: Native Async Runtime
-    needs: changes
-    if: ${{ needs.changes.outputs.node-changes == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Rust
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
-        with:
-          tools: just
-          cache-key: debug-build-async-runtime
-          save-cache: ${{ github.ref_name == 'main' }}
-
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
-        with:
-          version: '1.9.0'
-          cache: true
-
-      - name: Build Rolldown with the shared async runtime
-        run: just build-rolldown-async-runtime
-
-      - name: Scheduler unit tests + teardown probe
-        run: just test-async-runtime
-
-      - name: Prove the production graphs are tokio-free
-        run: just check-no-tokio
-
-  native-async-runtime-check:
-    name: Native Async Runtime Lifecycle (${{ matrix.os }})
-    needs: changes
-    if: ${{ needs.changes.outputs.node-changes == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
-
-      - name: Setup Rust
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
-        with:
-          tools: just
-          cache-key: native-async-runtime-check-${{ matrix.os }}
-          save-cache: ${{ github.ref_name == 'main' }}
-
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
-        with:
-          version: '1.9.0'
-          cache: true
-
-      # Builds the real `.node` addon with the test-only scheduler stop/start probes the
-      # step below needs.
-      - name: Build shared async runtime probe
-        run: just build-rolldown-async-runtime
-
-      - name: Test worker environment teardown
-        run: vp run --filter rolldown-tests test:main async-runtime-worker-teardown.test.ts
-        env:
-          ROLLDOWN_TEST_REQUIRE_SHARED_ASYNC_RUNTIME: '1'
-
-      # tests/dev/*.test.ts import this workspace package at module scope.
-      - name: Build `@rolldown/test-dev-server`
-        run: vp run --filter '@rolldown/test-dev-server' build
-
-      # Per-OS coverage the ubuntu-only PR lanes lack: the runtime's timer/debounce
-      # paths and the watcher/dev-engine lifecycle on a real mac/windows binding.
-      # `&&` (not a multi-line block) so a first-command failure fails the step under pwsh too.
-      - name: Watch & dev-engine suites
-        run: vp run --filter rolldown-tests test:watcher && vp run --filter rolldown-tests test:main dev/
 
   node-dev-server-test-windows:
     needs: [changes, build-rolldown-windows]

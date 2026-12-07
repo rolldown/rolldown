@@ -1,13 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,9 +11,8 @@ const SOURCE_DIR = join(__dirname, 'src');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_SINGLE_TARGET = 'wasm32-wasip1';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
-const PRESERVE_FLAG = '--preserve-generated-sources';
 
-const args = process.argv.slice(2).filter((arg) => arg !== PRESERVE_FLAG);
+const args = process.argv.slice(2);
 
 const napiCli = new NapiCli();
 const buildCommand = createBuildCommand(args);
@@ -50,11 +41,6 @@ const napiArgs = {
 
 console.info('args:', napiArgs);
 
-// A test-feature build (`just build-rolldown-async-runtime`) adds test-only
-// exports to the generated sources; keep the committed ones.
-const restoreGeneratedSources = process.argv.includes(PRESERVE_FLAG)
-  ? snapshotGeneratedSources()
-  : () => {};
 // `napi.targets` lists only the threaded WASI flavor; `@rolldown/workerd` ships
 // the threadless wasm. napi deletes an unlisted flavor's files unless it builds
 // that flavor, and then adds the flavor to the root loader. So the threadless
@@ -81,7 +67,6 @@ for (const [signal, code] of [
 ] as const) {
   process.once(signal, () => {
     restoreSetAside();
-    restoreGeneratedSources();
     process.exit(code);
   });
 }
@@ -103,7 +88,6 @@ try {
   process.exitCode = 1;
 } finally {
   restoreSetAside();
-  restoreGeneratedSources();
 }
 
 function setAside(match: (name: string) => boolean): () => void {
@@ -117,28 +101,6 @@ function setAside(match: (name: string) => boolean): () => void {
     restored = true;
     for (const name of names) renameSync(join(dir, name), join(SOURCE_DIR, name));
     rmSync(dir, { recursive: true, force: true });
-  };
-}
-
-function isGeneratedSource(name: string): boolean {
-  return (
-    name === 'browser.js' ||
-    /^(?:binding(?:\.d)?|rolldown-binding\..+|wasi-worker(?:-browser)?)\.(?:cjs|cts|js|mjs|ts)(?:\.map)?$/.test(
-      name,
-    )
-  );
-}
-
-function snapshotGeneratedSources(): () => void {
-  const list = () => readdirSync(SOURCE_DIR).filter(isGeneratedSource);
-  const sources = new Map(list().map((name) => [name, readFileSync(join(SOURCE_DIR, name))]));
-  return () => {
-    for (const name of list()) {
-      if (!sources.has(name)) rmSync(join(SOURCE_DIR, name), { force: true });
-    }
-    for (const [name, source] of sources) {
-      writeFileSync(join(SOURCE_DIR, name), source);
-    }
   };
 }
 

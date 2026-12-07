@@ -136,16 +136,6 @@ const __wasmResponse = await __browserFetch(__wasmUrl)`,
 }
 
 describe.sequential('managed workerd loader', () => {
-  test('keeps test-only runtime probes out of generated public sources', async () => {
-    const [bindingSource, declarationSource] = await Promise.all([
-      readFile(new URL('../src/binding.cjs', import.meta.url), 'utf8'),
-      readFile(new URL('../src/binding.d.cts', import.meta.url), 'utf8'),
-    ]);
-
-    expect(bindingSource).not.toContain('__rolldownTest');
-    expect(declarationSource).not.toContain('__rolldownTest');
-  });
-
   test('destroys the browser context when top-level instantiation fails', async () => {
     const initializationError = new Error('browser instantiation failed');
     const destroy = vi.fn();

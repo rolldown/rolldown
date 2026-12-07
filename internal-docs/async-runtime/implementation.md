@@ -35,6 +35,12 @@ crate reads no environment variable.
 - `begin_shutdown` / `shutdown_work_pending` / `finish_shutdown` are called only
   from napi's wasm cleanup exports, so a loader can turn the event loop between
   the phases. Native napi calls only `shutdown`.
+- napi stops the runtime when the last env that loaded the addon is torn down
+  and starts it again at the next load (worker pools, Electron reloads).
+  `async-runtime-worker-teardown.test.ts` runs workers one after another in a
+  process whose main thread never loads Rolldown: every build must succeed, and
+  on Linux and macOS the runtime threads must go away after each worker and
+  come back with the next.
 
 ### Process exit
 
@@ -277,16 +283,14 @@ CurrentThread wake (no token crosses JS):
   (which pulls `tokio_rt`).
 - `build.rs` emits `rolldown_wasi_threads` only for `wasm32-wasip1-threads`;
   the two WASI targets share one rustc cfg set.
-- `just check-no-tokio` runs `cargo tree -i tokio -e no-dev` on
+- `just check-no-tokio` (CI: Rust Validation) runs `cargo tree -i tokio -e no-dev` on
   `rolldown_binding` for native and both WASI targets, and `cargo tree -i tokio`
   (dev edges included) on `bench`. tokio stays a dev-dependency of `rolldown`,
   `rolldown_dev`, `rolldown_plugin_replace` and `rolldown_watcher`, and a
   dependency of the test crate `rolldown_testing`.
-- `runtime-submission-failure-test` (`just build-rolldown-async-runtime`, not
-  shipped) exports `__rolldownTestStopAsyncRuntime` and
-  `__rolldownTestStartAsyncRuntime`, which shut the shared runtime down and
-  start it again. `async-runtime-worker-teardown.test.ts` uses them to check
-  that a new bundle builds after the restart.
+- `just test-rust` runs the binding's unit tests (`cargo test -p rolldown_binding --lib`)
+  in a run of their own: the binding turns on napi features of `napi-async-runtime`
+  and `rolldown_error` that the other crates' tests build without.
 
 ## Workflow gating
 
@@ -336,9 +340,7 @@ The short suffix `-wasm32-wasi` is the **threaded** package.
 
 - `build-binding.ts` runs `napi build` (the cli commits its outputs
   atomically) and deletes the `.node` / `.wasm` artifacts on failure.
-  `--preserve-generated-sources` restores the committed text files after a
-  test-feature build (`just build-rolldown-async-runtime`). It also sets files
-  aside so the threadless flavor stays out of the root package
+  It also sets files aside so the threadless flavor stays out of the root package
   ([workerd-managed-instance](../workerd-managed-instance/implementation.md),
   "Package build").
 - `scripts/wasi/stage-wasi-packages.mjs` installs the bundled loaders into the

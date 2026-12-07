@@ -74,6 +74,7 @@ test-update-node:
 # Run Rust tests.
 test-rust:
   cargo test --workspace --exclude rolldown_binding
+  cargo test -p rolldown_binding --lib
 
 # Run Node.js tests for Rolldown.
 test-node-rolldown *args="": build-rolldown
@@ -124,23 +125,6 @@ test-browser:
 test-workerd:
   vp run --filter rolldown-tests test:workerd
   vp run --filter workerd-tests test:suite
-
-# Run the async-runtime unit tests in the N-API binding. This recipe is their
-# CI home: the workspace-wide `test-rust` recipe excludes `rolldown_binding`.
-test-async-runtime-binding:
-  cargo test -p rolldown_binding --lib async_runtime::tests::
-  cargo test -p rolldown_binding --lib classic_bundler::tests::
-
-# Run the binding's async-runtime unit tests and the teardown probe, which needs the
-# test-only runtime hooks. The regular node jobs run the rest of the suite on the same
-# runtime, and `test-rust` runs the `rolldown_utils` tests.
-# Requires `just build-rolldown-async-runtime` first.
-[unix]
-test-async-runtime:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  just test-async-runtime-binding
-  ROLLDOWN_TEST_REQUIRE_SHARED_ASYNC_RUNTIME=1 vp run --filter rolldown-tests test:main async-runtime-worker-teardown.test.ts
 
 # --- `t` series commands provide scenario-specific shortcut commands for testing compared to `test` series commands.
 
@@ -271,14 +255,6 @@ build-rolldown-test-dev-server:
 # Build `rolldown` located in `packages/rolldown` itself and its `.wasm` binding for WASI.
 build-rolldown-wasi:
   vp run --filter rolldown build-wasi:debug
-
-# Build `rolldown` and its native `.node` binding with the lifecycle regression
-# probe (`--features runtime-submission-failure-test`) turned on.
-# Preserve every generated text artifact byte-for-byte while building that test
-# binary, then build the package glue from the restored production sources.
-build-rolldown-async-runtime:
-  vp run --filter rolldown build-binding --preserve-generated-sources --features runtime-submission-failure-test
-  vp run --filter rolldown build-js-glue
 
 # Build `rolldown` with the non-threaded `.wasm` binding
 # (`rolldown-binding.wasm32-wasip1.wasm` + `rolldown-binding.wasip1.*`

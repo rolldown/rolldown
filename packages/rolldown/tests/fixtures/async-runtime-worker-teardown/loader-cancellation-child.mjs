@@ -1,31 +1,10 @@
-import { createRequire } from 'node:module';
-import { readdirSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { fileURLToPath } from 'node:url';
 
 import { rolldown } from 'rolldown';
-
-const require = createRequire(import.meta.url);
-const bindingDir = fileURLToPath(new URL('../../../dist/', import.meta.url));
-const bindingFiles = readdirSync(bindingDir).filter(
-  (name) => name.startsWith('rolldown-binding.') && name.endsWith('.node'),
-);
-if (bindingFiles.length !== 1) {
-  throw new Error(`Expected one native Rolldown binding, found ${bindingFiles.join(', ')}`);
-}
-const binding = require(
-  fileURLToPath(new URL(`../../../dist/${bindingFiles[0]}`, import.meta.url)),
-);
-const stopRuntime = binding.__rolldownTestStopAsyncRuntime;
-const startRuntime = binding.__rolldownTestStartAsyncRuntime;
-if (typeof stopRuntime !== 'function' || typeof startRuntime !== 'function') {
-  throw new Error('The async-runtime binding was built without scheduler lifecycle test probes');
-}
 
 let mainBundle;
 let replacementBundle;
 let worker;
-let runtimeStopped = false;
 let mainBundleGenerations = 0;
 let replacementBundleGenerations = 0;
 let workerExternalSideEffectsEntered = false;
@@ -48,11 +27,6 @@ try {
   await mainBundle.close();
   mainBundle = undefined;
 
-  stopRuntime();
-  runtimeStopped = true;
-  startRuntime();
-  runtimeStopped = false;
-
   replacementBundle = await rolldown(createInputOptions('replacement'));
   await replacementBundle.generate({ format: 'esm' });
   replacementBundleGenerations += 1;
@@ -71,9 +45,6 @@ try {
   await worker?.terminate().catch(() => {});
   await mainBundle?.close().catch(() => {});
   await replacementBundle?.close().catch(() => {});
-  if (runtimeStopped) {
-    startRuntime();
-  }
 }
 
 function createInputOptions(name) {

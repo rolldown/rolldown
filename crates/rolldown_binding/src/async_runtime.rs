@@ -199,21 +199,6 @@ fn install_async_runtime_backend() {
   install_exact(options).expect("Failed to configure the Rolldown async runtime");
 }
 
-/// Stop the real shared scheduler so the next N-API future submission is
-/// rejected. Exported only by the dedicated async-runtime integration build.
-#[cfg(all(feature = "runtime-submission-failure-test", not(target_family = "wasm")))]
-#[napi(js_name = "__rolldownTestStopAsyncRuntime")]
-pub fn stop_async_runtime_for_submission_failure_test() -> napi::Result<()> {
-  napi_async_runtime::shutdown().map_err(|error| napi::Error::from_reason(error.to_string()))
-}
-
-/// Restart the scheduler after `__rolldownTestStopAsyncRuntime`.
-#[cfg(all(feature = "runtime-submission-failure-test", not(target_family = "wasm")))]
-#[napi(js_name = "__rolldownTestStartAsyncRuntime")]
-pub fn start_async_runtime_for_submission_failure_test() -> napi::Result<()> {
-  napi_async_runtime::start().map_err(|error| napi::Error::from_reason(error.to_string()))
-}
-
 /// What this binding is -- flavor, target -- and the capabilities that follow
 /// from it. Frozen at binding load; never re-read from the environment.
 // Independent capability flags on a napi object consumed from JS, not state to model.

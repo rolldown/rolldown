@@ -436,6 +436,9 @@ impl BundlingTask {
       .await;
     self.hmr_stage_watch_files =
       hmr_stage_watch_files.filter(|list| !Arc::ptr_eq(list, bundler.watch_files()));
+    if self.input.require_generate_hmr_update() {
+      bundler.mark_hmr_merged_modules_read_again();
+    }
 
     let top_level_evaluated = match &build_result {
       Ok(output) => {

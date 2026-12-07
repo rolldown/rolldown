@@ -1,5 +1,6 @@
 import { rolldown, VERSION } from 'rolldown';
 import { viteModulePreloadPolyfillPlugin } from 'rolldown/experimental';
+import { replacePlugin } from 'rolldown/plugins';
 
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -216,20 +217,26 @@ test(`emit data for devtool`, async () => {
   expect(metaEvents.length).toBeGreaterThan(0);
   expect(metaEvents.every((event) => event.session_id === requestedSessionId)).toBe(true);
   const sessionMeta = metaEvents.find((event) => event.action === 'SessionMeta');
-  expect(sessionMeta.plugins.find((plugin) => plugin.name === polyfill.name)).toMatchObject({
+  const pluginsByName = new Map(sessionMeta.plugins.map((plugin) => [plugin.name, plugin]));
+  expect(pluginsByName.get(polyfill.name)).toMatchObject({
     package_name: polyfill.meta.packageName,
     version: polyfill.meta.version,
     description: polyfill.meta.description,
   });
-  expect(sessionMeta.plugins.find((plugin) => plugin.name === 'builtin:data-url')).toMatchObject({
+  expect(pluginsByName.get('builtin:data-url')).toMatchObject({
     package_name: 'rolldown',
     version: VERSION,
     description: expect.stringMatching(/data URL/i),
   });
-  expect(sessionMeta.plugins.find((plugin) => plugin.name === 'test')).toMatchObject({
+  expect(pluginsByName.get('test')).toMatchObject({
     package_name: 'example-plugin',
     version: '1.0.0',
   });
+
+  // `is_js` comes from the plugin's implementation, not its name.
+  expect(pluginsByName.get('test')?.is_js).toBe(true);
+  expect(pluginsByName.get('rolldown:js-named-like-builtin')?.is_js).toBe(true);
+  expect(pluginsByName.get('builtin:replace')?.is_js).toBe(false);
 
   async function runBundle() {
     const bundle = await rolldown({
@@ -246,6 +253,10 @@ test(`emit data for devtool`, async () => {
       },
       plugins: [
         polyfill,
+        replacePlugin({ __DEVTOOLS_TEST_UNUSED__: '0' }),
+        {
+          name: 'rolldown:js-named-like-builtin',
+        },
         {
           name: 'test',
           meta: { packageName: 'example-plugin', version: '1.0.0' },

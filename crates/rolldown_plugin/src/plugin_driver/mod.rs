@@ -44,9 +44,9 @@ pub type SharedPluginDriver = Arc<PluginDriver>;
 pub type SharedLogHookTasks =
   Arc<Mutex<Vec<rolldown_utils::futures::JoinHandle<anyhow::Result<()>>>>>;
 
-/// In devtools mode, the driver skips a call that the plugin's own hook filter rejects before it
-/// logs the call, so the hook log holds only calls that ran. The plugin returns `None` for that
-/// call anyway. See internal-docs/devtools/implementation.md.
+/// The driver skips a call that the plugin's own hook filter rejects before it logs the call, so
+/// the hook log holds only calls that ran. JS plugin hooks rely on this and do not check their
+/// filter again. See internal-docs/devtools/implementation.md.
 #[inline]
 fn skipped_by_hook_filter(
   plugin: &Pluginable,

@@ -231,6 +231,12 @@ const createChecksOptionsSchema = () =>
         'Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM',
       ),
     ),
+    ineffectiveChunkOptimization: v.pipe(
+      v.optional(v.boolean()),
+      v.description(
+        'Whether to emit warnings when `experimental.chunkOptimization.avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold',
+      ),
+    ),
   });
 
 function createSchemas() {
@@ -1296,7 +1302,10 @@ const inputHelperMsgRecord: HelperMsgRecord = {
     help: 'Rolldown has no default cache directory, so `true` is not supported.',
   },
 };
-const outputHelperMsgRecord: HelperMsgRecord = {};
+const outputHelperMsgRecord: HelperMsgRecord = {
+  // Validated with a dedicated error in `bindingifyCodeSplitting` so invalid values fail with one clear error.
+  manualChunks: { ignored: true },
+};
 
 export function validateOption<T>(key: 'input' | 'output', options: T): void {
   if (typeof options !== 'object') {

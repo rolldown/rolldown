@@ -13,6 +13,8 @@ pub struct InputItem {
 pub struct PluginItem {
   pub name: String,
   pub plugin_id: u32,
+  /// Whether the plugin's hooks run in JavaScript.
+  pub is_js: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   #[ts(optional)]
   pub package_name: Option<String>,

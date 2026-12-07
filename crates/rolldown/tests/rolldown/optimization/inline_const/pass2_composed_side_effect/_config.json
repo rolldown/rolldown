@@ -1,0 +1,19 @@
+{
+  "config": {
+    "optimization": {
+      "inlineConst": {
+        "mode": "all",
+        "pass": 2
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "pass1",
+      "inlineConst": {
+        "mode": "all",
+        "pass": 1
+      }
+    }
+  ]
+}

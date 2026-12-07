@@ -554,7 +554,8 @@ impl GenerateStage<'_> {
   }
 
   /// The modules that declare the constants that the included statements of a module read, by name
-  /// or as a namespace member such as `ns.SIZE`, in source order.
+  /// or as a namespace member such as `ns.SIZE`, in source order. Each constant is followed by the
+  /// kept modules whose constants a later inline pass folded into it.
   fn read_constant_owners(&self, module_idx: ModuleIdx) -> FxIndexSet<ModuleIdx> {
     if self.link_output.global_constant_symbol_map.is_empty() {
       return FxIndexSet::default();
@@ -576,6 +577,14 @@ impl GenerateStage<'_> {
         let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
         if self.link_output.global_constant_symbol_map.contains_key(&canonical_ref) {
           owners.insert(canonical_ref.owner);
+          // A later inline pass folds constants from further modules into this value. Inclusion
+          // records the modules among them that still have to load. See
+          // internal-docs/inline-const/design.md.
+          if let Some(folded_owners) =
+            self.link_output.inlined_constant_folded_owners.get(&canonical_ref)
+          {
+            owners.extend(folded_owners.iter().copied());
+          }
         }
       }
     }
@@ -2013,6 +2022,25 @@ impl GenerateStage<'_> {
     order_live_symbols: &FxHashSet<SymbolRef>,
     symbol_chunk_table: &SymbolChunkTable,
   ) {
+    // The loop below reads these once per module, and only with more than one chunk. They depend
+    // only on the link output.
+    let constant_owners: IndexVec<ModuleIdx, FxIndexSet<ModuleIdx>> =
+      if chunk_graph.chunk_table.len() > 1 {
+        chunk_graph
+          .module_to_chunk
+          .par_iter_enumerated()
+          .map(|(module_idx, chunk)| {
+            if chunk.is_some() {
+              self.read_constant_owners(module_idx)
+            } else {
+              FxIndexSet::default()
+            }
+          })
+          .collect::<Vec<_>>()
+          .into()
+      } else {
+        IndexVec::new()
+      };
     // For each module that has been absorbed as a facade namespace, we need to know
     // which other modules dynamically import it so we can tell whether the absorbed
     // namespace must be published cross-chunk. `EntryPoint::related_stmt_infos` only
@@ -2387,7 +2415,7 @@ impl GenerateStage<'_> {
           // through a barrel, or read as a namespace member; the module that declares it still has
           // to be loaded when it or a dependency has side effects.
           let mut predicted_targets = None;
-          for owner in self.read_constant_owners(module_idx) {
+          for &owner in &constant_owners[module_idx] {
             // A module behind an order wrapper runs when its init is called, so a bare import of
             // its chunk would only load that chunk earlier.
             if self.options.is_strict_execution_order_enabled()

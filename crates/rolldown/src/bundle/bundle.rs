@@ -700,6 +700,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
             action::PluginItem {
               name: p.call_name().into_owned(),
               plugin_id: idx.try_into().unwrap(),
+              is_js: p.is_js(),
               package_name: meta.package_name.map(str::to_owned),
               version: meta.version.map(str::to_owned),
               description: meta.description.map(str::to_owned),

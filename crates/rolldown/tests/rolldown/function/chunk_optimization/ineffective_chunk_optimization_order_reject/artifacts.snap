@@ -1,0 +1,36 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## barrel.js
+
+```js
+import "./main.js";
+export { t as service } from "./barrel2.js";
+
+```
+
+## barrel2.js
+
+```js
+// barrel.js
+globalThis.orderLog.push("barrel");
+const service = "service";
+export { service as t };
+
+```
+
+## main.js
+
+```js
+import { t as service } from "./barrel2.js";
+import "side-effect";
+// slug.js
+const slug = "slug";
+// main.js
+globalThis.orderLog.push(service, slug);
+const loadBarrel = () => import("./barrel.js").then((m) => m.service);
+export { loadBarrel, slug as t };
+
+```

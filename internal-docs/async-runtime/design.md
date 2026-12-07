@@ -106,15 +106,21 @@ The machinery: [implementation.md](./implementation.md).
 
    A busy drainer also does not hand its Rayon worker back after every 64
    runnables. Leaving made `finish_draining` respawn a drainer through
-   `spawn_fifo`, and each respawn woke Rayon sleepers that found nothing and
-   spun 33 `sched_yield` rounds (about 1,100 respawns per build in a JS-hook
-   microbenchmark; this exit caused about half of them). For 500 us after its
-   first budget exhaustion the outermost frame instead runs one unit of
-   pending Rayon work in place and keeps draining, then leaves as before. The
-   window bounds the extra wait it adds for a Rayon `join` that picked up the
-   drain job: at most 500 us, 64 more runnables and one Rayon job. On Linux
-   lobehub a 10-round run showed the gap to main fall from 3.3% to 1.1%, but a
-   5-round run showed no change (2.9% vs 2.8%); macOS did not change.
+   `spawn_fifo`, and each respawn woke Rayon sleepers that found nothing. It
+   also did not let pending Rayon work run: the respawned drain job goes on
+   top of the worker's own deque, and Rayon takes its own deque first. For
+   500 us after its first budget exhaustion the outermost frame instead asks
+   Rayon for one pending job at each 64-runnable boundary, runs it in place if
+   there is one, and keeps draining, then leaves as before. The window bounds
+   the extra wait it adds for a Rayon `join` that picked up the drain job: at
+   most 500 us, 64 more runnables and one Rayon job. Turned off in the same
+   binary (paired rounds with an A/A control), the JS-hook benchmark used
+   1.0 to 2.5% more CPU on every 4-vCPU CI runner (Linux x64, arm64
+   Neoverse-N2 and V3, Windows) and took 0.3 to 2.0% longer (significant on
+   AMD x64, V3 and Windows); on the M4 Pro async hooks took 1.7% longer with
+   3.3% more CPU. The 15 benchmark cases did not change. A Rayon job injected
+   while every worker drains a steady stream starts after about 25 us with
+   it; without it, only when a worker goes idle.
 
 6. **Configuration is frozen at load.** Flavor and worker count come from
    `ROLLDOWN_RUNTIME` and `ROLLDOWN_WORKER_THREADS` (on native,

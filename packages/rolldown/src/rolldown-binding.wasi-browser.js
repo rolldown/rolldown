@@ -1546,6 +1546,7 @@ export const BindingRenderedChunk = __napiModule.exports.BindingRenderedChunk
 export const BindingRenderedChunkMeta = __napiModule.exports.BindingRenderedChunkMeta
 export const BindingRenderedModule = __napiModule.exports.BindingRenderedModule
 export const BindingSourceMap = __napiModule.exports.BindingSourceMap
+export const BindingTestLockHold = __napiModule.exports.BindingTestLockHold
 export const BindingTransformPluginContext = __napiModule.exports.BindingTransformPluginContext
 export const BindingWatcher = __napiModule.exports.BindingWatcher
 export const BindingWatcherBundler = __napiModule.exports.BindingWatcherBundler

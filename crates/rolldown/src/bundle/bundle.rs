@@ -424,6 +424,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       // Large builds emit tens of thousands of files; writing them one at a time leaves the
       // output stage bound by per-file syscall latency. Distinct paths are independent, so write
       // them in parallel and report the first failure in output order to keep errors stable.
+      rolldown_utils::js_thread::assert_may_block("joining the output writer");
       std::thread::scope(|scope| {
         let odd =
           scope.spawn(|| destinations.iter().skip(1).step_by(2).map(write).collect::<Vec<_>>());

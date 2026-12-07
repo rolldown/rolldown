@@ -885,6 +885,7 @@ module.exports.BindingRenderedChunk = nativeBinding.BindingRenderedChunk
 module.exports.BindingRenderedChunkMeta = nativeBinding.BindingRenderedChunkMeta
 module.exports.BindingRenderedModule = nativeBinding.BindingRenderedModule
 module.exports.BindingSourceMap = nativeBinding.BindingSourceMap
+module.exports.BindingTestLockHold = nativeBinding.BindingTestLockHold
 module.exports.BindingTransformPluginContext = nativeBinding.BindingTransformPluginContext
 module.exports.BindingWatcher = nativeBinding.BindingWatcher
 module.exports.BindingWatcherBundler = nativeBinding.BindingWatcherBundler

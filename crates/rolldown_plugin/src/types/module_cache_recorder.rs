@@ -147,6 +147,15 @@ impl ModuleCacheRecorder {
     self.effects.lock().map_or(0, |effects| effects.actions.len())
   }
 
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds both
+  /// locks.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, then: impl FnOnce()) {
+    let _reason = self.not_cacheable_reason.lock();
+    let _effects = self.effects.lock();
+    then();
+  }
+
   pub fn take_effects(&self) -> RecordedEffects {
     self.effects.lock().map(|mut effects| std::mem::take(&mut *effects)).unwrap_or_default()
   }

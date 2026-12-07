@@ -5,9 +5,15 @@ use futures::Future;
 // runtime's take two (`<F, T>`).
 // See internal-docs/async-runtime/implementation.md, "Rust core: facades, module loader, Rayon".
 pub use crate::async_runtime::{
-  JoinError, JoinHandle, RuntimeConfigError as SpawnError, block_on, spawn_blocking,
-  spawn_detached, try_spawn_blocking,
+  JoinError, JoinHandle, RuntimeConfigError as SpawnError, spawn_blocking, spawn_detached,
+  try_spawn_blocking,
 };
+
+#[track_caller]
+pub fn block_on<F: Future>(future: F) -> F::Output {
+  crate::js_thread::assert_may_block("`block_on`");
+  crate::async_runtime::block_on(future)
+}
 
 /// Submit a fire-and-forget future without consuming it when no executor is
 /// reachable; `Err` hands the future back so the caller decides its fate.

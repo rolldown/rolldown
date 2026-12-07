@@ -226,6 +226,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     if let Some(handler) = handler {
       // The maps already sit in each module's sourcemap chain, in plugin
       // order. Joining only makes sure they are all generated.
+      rolldown_utils::js_thread::assert_may_block("joining the sourcemap worker");
       handler.join().expect("SourceMapGen: sourcemap worker thread panicked");
     }
 

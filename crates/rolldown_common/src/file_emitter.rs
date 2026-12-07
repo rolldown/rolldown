@@ -498,6 +498,21 @@ impl FileEmitter {
     self.module_to_file_ref.get(module_id).map(|v| v.value().clone())
   }
 
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds every
+  /// lock of the emitter, in the order `emit_file` takes them.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, then: impl FnOnce()) {
+    use crate::test_lock_hold::hold_shards;
+    let _tx = self.tx.lock();
+    hold_shards(&self.source_hash_to_reference_id, || {
+      hold_shards(&self.files, || {
+        hold_shards(&self.names, || {
+          hold_shards(&self.chunks, || hold_shards(&self.prebuilt_chunks, then));
+        });
+      });
+    });
+  }
+
   pub fn clear(&self) {
     self.chunks.clear();
     self.files.clear();

@@ -2128,6 +2128,11 @@ export declare class BindingPluginContext {
   setModuleSideEffects(moduleId: string, sideEffects: boolean | 'no-treeshake' | null | undefined, callOption?: (id: string, external: boolean) => boolean | undefined | null): boolean
   getModuleIds(): Array<string>
   addWatchFile(file: string): void
+  /**
+   * @internal A worker takes `lock` and keeps it until `releaseAfter` of the result. The promise
+   * resolves once the worker holds it.
+   */
+  __testHoldLock(lock: string): Promise<BindingTestLockHold>
 }
 
 export declare class BindingRenderedChunk {
@@ -2177,6 +2182,12 @@ export declare class BindingSourceMap {
   toString(): string
   /** Returns the source map as a base64-encoded data URL. */
   toUrl(): string
+}
+
+/** @internal Debug builds only. See `BindingPluginContext.__testHoldLock`. */
+export declare class BindingTestLockHold {
+  /** @internal The worker releases the lock `ms` milliseconds from now. */
+  releaseAfter(ms: number): void
 }
 
 export declare class BindingTransformPluginContext {

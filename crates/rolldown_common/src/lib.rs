@@ -7,6 +7,8 @@ mod inner_bundler_options;
 mod module;
 mod module_loader;
 mod source_map_gen_msg;
+#[cfg(debug_assertions)]
+pub mod test_lock_hold;
 mod type_aliases;
 mod types;
 mod utils;

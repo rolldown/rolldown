@@ -407,6 +407,33 @@ impl NativePluginContextImpl {
     self.module_side_effects_overrides.write(module_id, side_effects)
   }
 
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds `lock`,
+  /// one of the structures that the sync context methods lock.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, lock: &str, then: impl FnOnce()) -> anyhow::Result<()> {
+    use rolldown_common::test_lock_hold::{hold_set_shards, hold_shards};
+    match lock {
+      "moduleInfos" => hold_shards(&self.module_infos, then),
+      "moduleSideEffectsOverrides" => self.module_side_effects_overrides.hold_locks_for_test(then),
+      "watchFiles" => hold_set_shards(&self.watch_files, then),
+      "transformDependencies" => {
+        let plugin_driver =
+          self.plugin_driver.upgrade().context("Plugin driver is already dropped.")?;
+        hold_shards(&plugin_driver.transform_dependencies, then);
+      }
+      "fileEmitter" => self.file_emitter.hold_locks_for_test(then),
+      "cacheRecorder" => {
+        self
+          .cache_recorder
+          .as_ref()
+          .context("This hook call is not recorded.")?
+          .hold_locks_for_test(then);
+      }
+      _ => anyhow::bail!("Unknown lock: {lock}"),
+    }
+    Ok(())
+  }
+
   pub fn get_module_ids(&self) -> Vec<ArcStr> {
     self.module_infos.iter().map(|v| v.key().clone()).collect()
   }

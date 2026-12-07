@@ -67,6 +67,8 @@ pub fn start_async_runtime() {}
 
 #[napi_derive::module_init]
 fn init() {
+  // The binding loads on the JS thread.
+  rolldown_utils::js_thread::mark();
   // Pin the runtime-config snapshot at load; see `resolved_runtime_config`.
   crate::async_runtime::resolved_runtime_config();
   #[cfg(not(target_family = "wasm"))]

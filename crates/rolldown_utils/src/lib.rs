@@ -14,6 +14,7 @@ pub mod ecmascript;
 pub mod futures;
 pub mod index_bitset;
 pub mod indexmap;
+pub mod js_thread;
 pub mod light_guess;
 pub mod mime;
 pub mod percent_encoding;

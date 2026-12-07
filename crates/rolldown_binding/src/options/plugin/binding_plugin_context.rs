@@ -266,6 +266,87 @@ impl BindingPluginContext {
   }
 }
 
+/// Debug builds only. Lets a test make a worker hold the locks that a sync context method takes,
+/// so a call of that method on the JS thread must wait for the worker.
+#[cfg(debug_assertions)]
+#[napi]
+impl BindingPluginContext {
+  /// @internal A worker takes `lock` and keeps it until `releaseAfter` of the result. The promise
+  /// resolves once the worker holds it.
+  #[napi(js_name = "__testHoldLock", ts_return_type = "Promise<BindingTestLockHold>")]
+  pub fn test_hold_lock<'env>(
+    &self,
+    env: &'env Env,
+    lock: String,
+  ) -> napi::Result<PromiseRaw<'env, BindingTestLockHold>> {
+    let inner = Arc::clone(&self.inner);
+    let release =
+      Arc::new(TestLockRelease { release_after_ms: std::sync::atomic::AtomicU64::new(u64::MAX) });
+    let worker_release = Arc::clone(&release);
+    let (held_tx, held_rx) = futures::channel::oneshot::channel();
+    let hold = rolldown_utils::futures::spawn_blocking(move || {
+      inner.hold_locks_for_test(&lock, || {
+        let _ = held_tx.send(());
+        worker_release.wait();
+      })
+    });
+    spawn_boxed_future(env, async move {
+      if held_rx.await.is_err() {
+        let result = hold.await.map_err(|err| napi::Error::from_reason(err.to_string()))?;
+        result.map_err(|err| napi::Error::from_reason(err.to_string()))?;
+      }
+      Ok(BindingTestLockHold { release })
+    })
+  }
+}
+
+#[cfg(debug_assertions)]
+struct TestLockRelease {
+  /// How long the worker keeps the lock after `releaseAfter`, or `u64::MAX` before it.
+  release_after_ms: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(debug_assertions)]
+impl TestLockRelease {
+  /// Spins, so the worker never waits for the JS thread while it holds the lock. Gives up after
+  /// 10 seconds in case the test never releases it. Only the worker reads the clock: the threads
+  /// of a browser page do not share one.
+  fn wait(&self) {
+    let held = std::time::Instant::now();
+    let release_after = loop {
+      let ms = self.release_after_ms.load(std::sync::atomic::Ordering::Acquire);
+      if ms != u64::MAX {
+        break std::time::Duration::from_millis(ms);
+      }
+      if held.elapsed().as_secs() >= 10 {
+        return;
+      }
+      std::hint::spin_loop();
+    };
+    let release = std::time::Instant::now() + release_after;
+    while std::time::Instant::now() < release {
+      std::hint::spin_loop();
+    }
+  }
+}
+
+/// @internal Debug builds only. See `BindingPluginContext.__testHoldLock`.
+#[cfg(debug_assertions)]
+#[napi]
+pub struct BindingTestLockHold {
+  release: Arc<TestLockRelease>,
+}
+
+#[cfg(debug_assertions)]
+#[napi]
+impl BindingTestLockHold {
+  /// @internal The worker releases the lock `ms` milliseconds from now.
+  #[napi]
+  pub fn release_after(&self, ms: u32) {
+    self.release.release_after_ms.store(ms.into(), std::sync::atomic::Ordering::Release);
+  }
+}
+
 impl From<PluginContext> for BindingPluginContext {
   fn from(ctx: PluginContext) -> Self {
     match ctx {

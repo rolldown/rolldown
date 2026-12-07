@@ -16,8 +16,8 @@ export { a };
 ## b.js
 
 ```js
-import { t as Bar } from "./bar.js";
 import { t as foo } from "./foo.js";
+import { t as Bar } from "./bar.js";
 // b.js
 const b = () => new Bar().value() + foo.value;
 export { b };

@@ -14,16 +14,16 @@ export { foo } from "./d.js";
 ## b.js
 
 ```js
-import "./d.js";
 import "./c.js";
+import "./d.js";
 
 ```
 
 ## c.js
 
 ```js
-export { foo } from "./d.js";
 import "./a.js";
+export { foo } from "./d.js";
 
 ```
 
@@ -48,8 +48,8 @@ console.log(zfoo);
 ## z.js
 
 ```js
-import { foo } from "./d.js";
 import "./c.js";
+import { foo } from "./d.js";
 // z.js
 const zfoo = foo;
 export { zfoo };

@@ -27,8 +27,9 @@ use super::{
   chunk_ext::ChunkCreationReason,
   chunk_ext::ChunkDebugExt,
   code_splitting::IndexSplittingInfo,
-  compute_cross_chunk_links::chunk_evaluation_order,
-  compute_cross_chunk_links::sort_chunk_importees_by,
+  compute_cross_chunk_links::{
+    ChunkImportRankCache, chunk_evaluation_order, sort_chunk_importees_by,
+  },
   dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
   merge_execution_order::{ChunkMerge, MergeOrderCheck},
   simulated_facade_inclusion::include_simulated_facade_namespace,
@@ -2031,6 +2032,7 @@ impl GenerateStage<'_> {
     let import_edges = &*import_edges.get_or_insert_with(|| {
       self.predicted_static_import_edges(chunk_graph, used_symbol_refs_builder)
     });
+    let rank_cache = ChunkImportRankCache::new(chunk_graph, import_edges, None);
     let exec_order = |chunk_idx: ChunkIdx| chunk_graph.chunk_table[chunk_idx].exec_order;
     // `chunk_importee_ranks` walks the modules of a chunk, so each chunk gets its ranks only once.
     let mut ranks = FxHashMap::default();
@@ -2046,7 +2048,7 @@ impl GenerateStage<'_> {
       if importees.len() > 1 {
         let ranks = ranks
           .entry(chunk_idx)
-          .or_insert_with(|| self.chunk_importee_ranks(chunk_graph, chunk_idx));
+          .or_insert_with(|| self.chunk_importee_ranks(chunk_graph, chunk_idx, &rank_cache));
         if hosted {
           sort_chunk_importees_by(
             &mut importees,

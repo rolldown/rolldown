@@ -12,9 +12,10 @@ use rolldown_utils::async_runtime::{
   CurrentThreadTaskDelivery, CurrentThreadTaskDriver, CurrentThreadTaskDriverId, RuntimeFlavor,
   RuntimeOptions, acknowledge_current_thread_task_delivery, begin_shutdown, configure,
   drive_current_thread_tasks, fail_current_thread_task_delivery, finish_shutdown,
-  max_async_runtime_worker_threads, register_current_thread_task_driver,
-  request_current_thread_task_drain, runtime_work_pending, set_worker_exit_hook, shutdown, start,
-  try_block_on_dyn, try_spawn, try_spawn_blocking, unregister_current_thread_task_driver,
+  max_async_runtime_worker_threads, parse_thread_count, register_current_thread_task_driver,
+  request_current_thread_task_drain, resolve_thread_count, runtime_work_pending,
+  set_worker_exit_hook, shutdown, start, try_block_on_dyn, try_spawn, try_spawn_blocking,
+  unregister_current_thread_task_driver,
 };
 
 struct RolldownAsyncRuntime;
@@ -226,7 +227,6 @@ fn resolve_runtime_config_for(
   target: ResolvedRuntimeTarget,
   env: &RuntimeEnv,
 ) -> ResolvedRuntimeConfig {
-  use crate::env_config::{parse_thread_count, resolve_thread_count};
   let native = matches!(target, ResolvedRuntimeTarget::Native);
   let threads = matches!(target, ResolvedRuntimeTarget::WasiThreads);
   // Each artifact has one flavor except wasm32-wasip1-threads, where `ROLLDOWN_RUNTIME=single`

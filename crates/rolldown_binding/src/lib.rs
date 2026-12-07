@@ -21,7 +21,6 @@
 use napi_derive::napi;
 
 pub mod async_runtime;
-mod env_config;
 
 // `use_mimalloc` is set by `build.rs`.
 #[cfg(all(use_mimalloc, not(feature = "tracking_allocator")))]

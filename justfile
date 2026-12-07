@@ -130,7 +130,6 @@ test-workerd:
 test-async-runtime-binding:
   cargo test -p rolldown_binding --lib async_runtime::tests::
   cargo test -p rolldown_binding --lib classic_bundler::tests::
-  cargo test -p rolldown_binding --lib env_config::tests::
 
 # Run the binding's async-runtime unit tests and the teardown probe, which needs the
 # test-only runtime hooks. The regular node jobs run the rest of the suite on the same

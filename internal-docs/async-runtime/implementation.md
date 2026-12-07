@@ -494,8 +494,8 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
 - No tokio in the shipped graph: `just check-no-tokio`.
 - One env read, frozen snapshot: `RuntimeEnv::from_process`,
   `resolved_runtime_config()`.
-- 256 ceiling, one lane kept runnable: `resolve_thread_count`
-  (`crates/rolldown_binding/src/env_config.rs`), `shared_blocking_tasks`.
+- 256 ceiling, one lane kept runnable: `napi_async_runtime::resolve_thread_count`,
+  `shared_blocking_tasks`.
 - Native is MultiThread, threadless WASI is CurrentThread:
   `resolve_runtime_config_for`.
 - Host capabilities are single-use and fail closed:

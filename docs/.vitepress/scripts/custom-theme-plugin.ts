@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   Converter,
+  DeclarationReflection,
   ReflectionKind,
   type Application,
   type Comment,
   type Reflection,
+  type SomeType,
 } from 'typedoc';
 import {
   type MarkdownPageEvent,
@@ -16,6 +18,33 @@ import {
 } from 'typedoc-plugin-markdown';
 
 const symbolSubpathMap = new Map<number, string>();
+const optionPaths = new Map<number, Set<string>>();
+
+function collectOptionPaths(model: DeclarationReflection | SomeType | undefined, prefix: string) {
+  if (model instanceof DeclarationReflection) {
+    for (const field of model.children ?? []) {
+      if (field.isDeprecated()) continue;
+      const fieldPath = prefix ? `${prefix}.${field.name}` : field.name;
+      const paths = optionPaths.get(field.id) ?? new Set<string>();
+      paths.add(fieldPath);
+      optionPaths.set(field.id, paths);
+      collectOptionPaths(field.type, fieldPath);
+    }
+    collectOptionPaths(model.type, prefix);
+  } else if (model?.type === 'reflection') {
+    collectOptionPaths(model.declaration, prefix);
+  } else if (model?.type === 'reference') {
+    if (model.reflection instanceof DeclarationReflection) {
+      collectOptionPaths(model.reflection, prefix);
+    } else if (model.name === 'Partial') {
+      collectOptionPaths(model.typeArguments?.[0], prefix);
+    }
+  } else if (model?.type === 'array') {
+    collectOptionPaths(model.elementType, `${prefix}[]`);
+  } else if (model?.type === 'union' || model?.type === 'intersection') {
+    for (const type of model.types) collectOptionPaths(type, prefix);
+  }
+}
 
 export function load(app: Application) {
   const root = path.resolve(import.meta.dirname, '../../..');
@@ -41,6 +70,13 @@ export function load(app: Application) {
       for (const child of mod.children ?? []) {
         symbolSubpathMap.set(child.id, `rolldown/${subpath.slice(2)}`);
       }
+    }
+  });
+
+  app.converter.on(Converter.EVENT_END, ({ project }) => {
+    for (const [name, prefix] of Object.entries({ InputOptions: '', OutputOptions: 'output' })) {
+      const model = project.getChildByName(name);
+      if (model instanceof DeclarationReflection) collectOptionPaths(model, prefix);
     }
   });
 
@@ -113,6 +149,8 @@ class CustomThemeContext extends MarkdownThemeContext {
       declarationTitle: (model) => {
         // https://github.com/typedoc2md/typedoc-plugin-markdown/blob/typedoc-plugin-markdown%404.9.0/packages/typedoc-plugin-markdown/src/theme/context/partials/member.declarationTitle.ts#L6
         const md: string[] = [];
+        const paths = optionPaths.get(model.id);
+        if (paths) md.push(`- **Path**: ${Array.from(paths, (path) => `\`${path}\``).join(', ')}`);
 
         if (model === this.page.model) {
           // skip properties

@@ -554,6 +554,14 @@ impl BuildDiagnostic {
     })
   }
 
+  pub fn ineffective_chunk_optimization(
+    cycles: Vec<Vec<super::events::ineffective_chunk_optimization::ChunkCycleEdge>>,
+  ) -> Self {
+    Self::new_inner(super::events::ineffective_chunk_optimization::IneffectiveChunkOptimization {
+      cycles,
+    })
+  }
+
   pub fn ineffective_dynamic_import(
     module_id: String,
     mut static_importers: Vec<String>,

@@ -1,4 +1,4 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { $, execa } from 'execa';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -609,6 +609,16 @@ describe('diagnostics', () => {
       expect(error.stdout).toContain('[UNRESOLVED_IMPORT]');
       expect(error.stdout).not.toContain('\x1b[');
     }
+  });
+
+  it('should not color the badges when NO_COLOR is set', async () => {
+    const cwd = cliFixturesDir('diagnostic-color');
+    // Only the real logger prints badges, and `ROLLDOWN_TEST` replaces it.
+    const env = { NO_COLOR: '1', FORCE_COLOR: undefined, ROLLDOWN_TEST: undefined };
+    const status = await $({ cwd, env, reject: false })`rolldown index.js --someRandomFlag -d dist`;
+    expect(status.stderr).toContain(' WARN ');
+    expect(status.stderr).toContain(' ERROR ');
+    expect(status.stderr).not.toContain('\x1b[');
   });
 });
 

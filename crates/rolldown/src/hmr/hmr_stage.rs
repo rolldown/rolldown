@@ -14,8 +14,8 @@ use oxc::ast::builder::AstBuilder;
 use oxc_traverse::traverse_mut;
 use rolldown_common::{
   ClientHmrInput, ClientHmrUpdate, ExportsKind, HmrLazyChunkOutput, HmrPatch, HmrStampTable,
-  HmrUpdate, ImportKind, Module, ModuleIdx, ModuleTable, NormalModule, ScanMode, WatcherChangeKind,
-  is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id,
+  HmrUpdate, ImportKind, Module, ModuleId, ModuleIdx, ModuleTable, NormalModule, ScanMode,
+  WatcherChangeKind, is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id,
 };
 use rolldown_ecmascript::{EcmaAst, EcmaCompiler, PrintCommentsOptions, PrintOptions};
 use rolldown_error::BuildResult;
@@ -32,6 +32,7 @@ use sugar_path::SugarPath;
 
 use crate::{
   SharedOptions, SharedResolver,
+  bundler::HmrMergedModule,
   hmr::hmr_ast_finalizer::HmrAstFinalizer,
   module_loader::ModuleLoader,
   persistent_cache::{ScanCacheSession, SharedPersistentScanCache},
@@ -50,6 +51,12 @@ pub struct HmrStageInput<'a, Fs: FileSystem + Clone + 'static> {
   pub plugin_driver: SharedPluginDriver,
   pub cache: &'a mut ScanStageCache,
   pub lost_hmr_update: &'a mut bool,
+  /// `compute_hmr_update_for_file_changes` adds the modules it merged.
+  pub merged_modules: &'a mut FxHashMap<ModuleId, HmrMergedModule>,
+  /// See `Bundler::mark_hmr_merged_modules_read_again`. `compute_hmr_update_for_file_changes`
+  /// ships these modules without the unchanged-output check, compares their interop with the
+  /// one recorded here and with the graph's one, and removes the ones it merged.
+  pub resend_modules: &'a mut FxHashMap<ModuleId, (ExportsKind, bool)>,
   pub next_hmr_patch_id: Arc<AtomicU32>,
   pub persistent_cache: Option<SharedPersistentScanCache>,
 }
@@ -300,6 +307,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // broken edit rebuilds byte-identical output — the graph can't tell "broke,
     // then fixed" from "nothing happened", but clients are stuck on the error
     // (overlay / fallback page) and a suppressed update would leave them there.
+    // The modules in `resend_modules` skip the capture too: no HMR patch carried the content
+    // that the graph holds.
     let pre_rebuild_renders = if last_build_errored {
       FxHashMap::default()
     } else {
@@ -307,7 +316,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         .iter()
         .filter(|module_idx| !hook_selected_modules.contains(*module_idx))
         .filter_map(|module_idx| {
-          self.module_table().modules[*module_idx].as_normal()?;
+          let module = self.module_table().modules[*module_idx].as_normal()?;
+          if self.resend_modules.contains_key(&module.id) {
+            return None;
+          }
           let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
           Some(ModuleRenderInput {
             idx: *module_idx,
@@ -335,10 +347,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         Some((*module_idx, deps.collect::<FxHashSet<_>>()))
       })
       .collect::<FxHashMap<_, _>>();
+    // `(graph, recorded)`. For a module in `resend_modules`, the clients that got the HMR stage's
+    // patch run importers rendered against the recorded interop, and a client that loaded the
+    // page after the rebuild runs importers rendered against the graph's one.
+    // See internal-docs/dev-engine/implementation.md §10.
     let pre_rebuild_interop = changed_modules
       .iter()
       .filter_map(|module_idx| {
-        Some((*module_idx, importee_interop(modules[*module_idx].as_normal()?)))
+        let module = modules[*module_idx].as_normal()?;
+        let graph = importee_interop(module);
+        let recorded = self.resend_modules.get(&module.id).copied().unwrap_or(graph);
+        Some((*module_idx, (graph, recorded)))
       })
       .collect::<FxHashMap<_, _>>();
 
@@ -413,6 +432,23 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       *self.lost_hmr_update = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);
       self.cache.merge(module_loader_output.into(), &plugin_driver)?;
+      // A new module counts too: when its file is in `changed_file_paths`, the rebuild finds it
+      // in the graph now and reads it again.
+      let modules = &self.input.cache.get_snapshot().module_table.modules;
+      for module in changed_modules
+        .iter()
+        .chain(new_added_modules.iter())
+        .filter_map(|module_idx| modules[*module_idx].as_normal())
+      {
+        self.input.resend_modules.remove(&module.id);
+        self.input.merged_modules.insert(
+          module.id.clone(),
+          HmrMergedModule {
+            source: module.ecma_view.source.clone(),
+            interop: importee_interop(module),
+          },
+        );
+      }
 
       let options = Arc::clone(&self.options);
       self
@@ -471,7 +507,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .filter(|module_idx| {
         let before = pre_rebuild_interop.get(module_idx);
         let after = modules[*module_idx].as_normal().map(importee_interop);
-        before.is_some_and(|before| after.is_some_and(|after| *before != after))
+        before.is_some_and(|(graph, recorded)| {
+          after.is_some_and(|after| *graph != after || *recorded != after)
+        })
       })
       .collect::<FxHashSet<_>>();
     // A lazy proxy is left out: it never runs in the client, because `requestLazy` runs the real
@@ -1074,7 +1112,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       self.options.optimization.is_pife_for_module_wrappers_enabled();
     let modules = &self.module_table().modules;
 
-    ast.program.with_mut(|fields| {
+    // SAFETY: The finalizer builds replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       // Re-running semantic re-stamps every NodeId. The NodeId-keyed side-table lookups
       // below still hit only because the clone is unmutated at this point: identical tree
       // shape re-derives exactly the scan-time ids (see internal-docs/ast-mutation/implementation.md).

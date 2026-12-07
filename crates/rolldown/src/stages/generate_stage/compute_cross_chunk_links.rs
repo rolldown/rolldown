@@ -13,10 +13,11 @@ use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
   ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind, ImportKind,
-  ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, NamedImport, NormalModule, OutputFormat,
-  PostChunkOptimizationOperation, PreserveEntrySignatures, RUNTIME_HELPER_NAMES, ResolvedExport,
-  ResolvedImportRecord, RuntimeHelper, StaticImport, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedSymbolRefs, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason, NamedImport,
+  NormalModule, OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures,
+  RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord, RuntimeHelper, StaticImport,
+  StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder,
+  UsedSymbolRefsView, WrapKind,
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -236,6 +237,9 @@ impl GenerateStage<'_> {
       used_symbol_refs,
       &order_live_symbols,
     );
+
+    #[cfg(debug_assertions)]
+    self.debug_assert_native_chunk_namespaces(chunk_graph);
 
     // The strict path keeps the `exec_order` sort of chunk importees: its order analysis models
     // chunk evaluation with that order, and the plan's wrappers fix the module order. The analysis
@@ -554,7 +558,8 @@ impl GenerateStage<'_> {
   }
 
   /// The modules that declare the constants that the included statements of a module read, by name
-  /// or as a namespace member such as `ns.SIZE`, in source order.
+  /// or as a namespace member such as `ns.SIZE`, in source order. Each constant is followed by the
+  /// kept modules whose constants a later inline pass folded into it.
   fn read_constant_owners(&self, module_idx: ModuleIdx) -> FxIndexSet<ModuleIdx> {
     if self.link_output.global_constant_symbol_map.is_empty() {
       return FxIndexSet::default();
@@ -576,6 +581,14 @@ impl GenerateStage<'_> {
         let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
         if self.link_output.global_constant_symbol_map.contains_key(&canonical_ref) {
           owners.insert(canonical_ref.owner);
+          // A later inline pass folds constants from further modules into this value. Inclusion
+          // records the modules among them that still have to load. See
+          // internal-docs/inline-const/design.md.
+          if let Some(folded_owners) =
+            self.link_output.inlined_constant_folded_owners.get(&canonical_ref)
+          {
+            owners.extend(folded_owners.iter().copied());
+          }
         }
       }
     }
@@ -1327,6 +1340,16 @@ impl GenerateStage<'_> {
                 }
               }
 
+              // A module served by its chunk's native ESM namespace never renders
+              // `var x_exports = __exportAll(...)`. Its exports are already registered as entry
+              // export dependencies, so skip the namespace statement's references (notably
+              // `__exportAll`) to avoid spurious runtime chunk imports.
+              if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+                && self.link_output.metas[module.idx].native_chunk_namespace
+              {
+                return;
+              }
+
               stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
                 let resolved = match reference_ref {
                   rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => {
@@ -1496,13 +1519,6 @@ impl GenerateStage<'_> {
                 depended_symbols,
                 entry.idx,
               );
-            }
-
-            if matches!(self.options.format, OutputFormat::Cjs)
-              && matches!(entry.exports_kind, ExportsKind::Esm)
-            {
-              depended_symbols.insert(self.link_output.runtime.resolve_symbol("__toCommonJS"));
-              depended_symbols.insert(entry.namespace_object_ref);
             }
           }
 
@@ -2020,6 +2036,25 @@ impl GenerateStage<'_> {
     order_live_symbols: &FxHashSet<SymbolRef>,
     symbol_chunk_table: &SymbolChunkTable,
   ) {
+    // The loop below reads these once per module, and only with more than one chunk. They depend
+    // only on the link output.
+    let constant_owners: IndexVec<ModuleIdx, FxIndexSet<ModuleIdx>> =
+      if chunk_graph.chunk_table.len() > 1 {
+        chunk_graph
+          .module_to_chunk
+          .par_iter_enumerated()
+          .map(|(module_idx, chunk)| {
+            if chunk.is_some() {
+              self.read_constant_owners(module_idx)
+            } else {
+              FxIndexSet::default()
+            }
+          })
+          .collect::<Vec<_>>()
+          .into()
+      } else {
+        IndexVec::new()
+      };
     // For each module that has been absorbed as a facade namespace, we need to know
     // which other modules dynamically import it so we can tell whether the absorbed
     // namespace must be published cross-chunk. `EntryPoint::related_stmt_infos` only
@@ -2307,13 +2342,20 @@ impl GenerateStage<'_> {
             });
           // Check if the import is from another chunk
           if chunk_id != importee_chunk_idx {
+            let import_chunk_namespace =
+              self.link_output.module_table[import_ref.owner].as_normal().is_some_and(|module| {
+                module.namespace_object_ref == import_ref
+                  && self.link_output.metas[module.idx].native_chunk_namespace
+              });
             index_cross_chunk_imports[chunk_id].insert(importee_chunk_idx);
             let imports_from_other_chunks = &mut index_imports_from_other_chunks[chunk_id];
             imports_from_other_chunks
               .entry(importee_chunk_idx)
               .or_default()
-              .push(CrossChunkImportItem { import_ref });
-            index_chunk_exported_symbols[importee_chunk_idx].entry(import_ref).or_default();
+              .push(CrossChunkImportItem { import_ref, import_chunk_namespace });
+            if !import_chunk_namespace {
+              index_chunk_exported_symbols[importee_chunk_idx].entry(import_ref).or_default();
+            }
           }
         }
 
@@ -2394,7 +2436,7 @@ impl GenerateStage<'_> {
           // through a barrel, or read as a namespace member; the module that declares it still has
           // to be loaded when it or a dependency has side effects.
           let mut predicted_targets = None;
-          for owner in self.read_constant_owners(module_idx) {
+          for &owner in &constant_owners[module_idx] {
             // A module behind an order wrapper runs when its init is called, so a bare import of
             // its chunk would only load that chunk earlier.
             if self.options.is_strict_execution_order_enabled()
@@ -2672,6 +2714,272 @@ impl GenerateStage<'_> {
       // A dynamic-entry facade depends on every export of its entry (#11392).
       (used_symbol_refs.contains(&symbol_ref) || order_live_symbols.contains(&symbol_ref))
         && !self.is_inlined_json_key(symbol_ref)
+    }
+  }
+
+  /// Decide which preserved ESM modules can expose their own chunk's native module namespace
+  /// (`import * as ns from './module.js'`) instead of synthesizing and exporting a
+  /// `var module_exports = __exportAll(...)` object.
+  ///
+  /// Native namespace imports are sound only when the preserved chunk's emitted ESM exports match
+  /// the module's exact static namespace interface:
+  /// - **Completeness**: every canonical export of the module is live and emitted on the chunk
+  ///   (no exports lost to constant inlining, JSON key inlining, or dynamic star re-exports).
+  /// - **Exactness**: the chunk emits no extra internal bindings (such as wrapper `init_*`,
+  ///   deferred namespace refs, or cross-chunk `import_cjs` helpers) and the module does not
+  ///   reference its own namespace object locally (which would require a local binding and risk
+  ///   breaking namespace object identity).
+  #[expect(clippy::too_many_lines)]
+  pub(super) fn finalize_native_chunk_namespaces(
+    &mut self,
+    chunk_graph: &ChunkGraph,
+    used_symbol_refs: UsedSymbolRefsView<'_>,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
+    for meta in &mut self.link_output.metas {
+      meta.native_chunk_namespace = false;
+    }
+    if !self.options.preserve_modules
+      || !matches!(self.options.format, OutputFormat::Esm)
+      || self.options.is_dev_mode_enabled()
+    {
+      return;
+    }
+
+    let runtime_idx = self.link_output.runtime.id();
+    let symbols = &self.link_output.symbol_db;
+    let rendered_modules =
+      order_state.has_import_overlays().then(|| super::rendered_module_set(chunk_graph));
+    let order_live_symbols = order_state.live_symbols(
+      |symbol_ref| symbols.canonical_ref_resolving_namespace(symbol_ref),
+      |helper| {
+        let index = helper.bits().trailing_zeros() as usize;
+        self.link_output.runtime.resolve_symbol(RUNTIME_HELPER_NAMES[index])
+      },
+      |importer_idx| {
+        rendered_modules
+          .as_ref()
+          .is_some_and(|rendered_modules| rendered_modules.contains(&importer_idx))
+      },
+    );
+
+    let resolve_stmt_ref =
+      |reference: &SymbolOrMemberExprRef,
+       meta: &crate::types::linking_metadata::LinkingMetadata| {
+        match reference {
+          SymbolOrMemberExprRef::Symbol(referenced) => {
+            Some(symbols.canonical_ref_resolving_namespace(*referenced))
+          }
+          SymbolOrMemberExprRef::MemberExpr(member_expr) => member_expr
+            .represent_symbol_ref(&meta.resolved_member_expr_refs)
+            .map(|sym_ref| symbols.canonical_ref_resolving_namespace(sym_ref)),
+        }
+      };
+
+    let mut candidates: FxHashSet<ModuleIdx> = FxHashSet::default();
+    for (module_idx, module) in self.link_output.module_table.iter_enumerated() {
+      let Some(module) = module.as_normal() else { continue };
+      let meta = &self.link_output.metas[module_idx];
+      if module_idx == runtime_idx
+        || !meta.is_included
+        || !meta.namespace_included
+        || module.exports_kind != ExportsKind::Esm
+        || meta.wrap_kind() != WrapKind::None
+        || meta.has_dynamic_exports
+        || meta.wrapped_by_import_defer
+        || meta.dynamic_defer_target
+        || meta
+          .module_namespace_included_reason
+          .contains(ModuleNamespaceIncludedReason::SimulateFacadeChunk)
+        || meta
+          .deferred_namespace_stmt_info
+          .is_some_and(|stmt_idx| meta.stmt_info_included.has_bit(stmt_idx))
+        || chunk_graph.lazy_dynamic_defer_host(module_idx, meta).is_some()
+        || order_state.has_order_wrapper(module_idx)
+        || order_state.esm_init_target(module_idx, meta).is_some()
+        || order_state.consumer_local_namespace_targets(module_idx).is_some()
+        || order_state.requires_namespace(module.namespace_object_ref, |importer_idx| {
+          chunk_graph.module_is_in_live_chunk(importer_idx)
+        })
+      {
+        continue;
+      }
+      let Some(chunk_idx) = chunk_graph.module_to_chunk[module_idx] else {
+        continue;
+      };
+      let chunk = &chunk_graph.chunk_table[chunk_idx];
+      if chunk.modules.as_slice() != [module_idx]
+        || !matches!(chunk.kind, ChunkKind::EntryPoint { module, .. } if module == module_idx)
+        || chunk_graph.common_chunk_exported_facade_chunk_namespace.contains_key(&chunk_idx)
+        || order_state.synthetic_statements_for_chunk(chunk_idx).next().is_some()
+      {
+        continue;
+      }
+      // Every canonical export must be live and emitted by this chunk, and must not reference
+      // this module's own namespace object locally.
+      let all_exports_live = meta.canonical_exports(false).all(|(_, export)| {
+        let canonical = symbols.canonical_ref_for(export.symbol_ref);
+        let resolved = symbols.canonical_ref_resolving_namespace(export.symbol_ref);
+        resolved != module.namespace_object_ref
+          && !self.is_inlined_json_key(canonical)
+          && self.cross_chunk_symbol_is_live(
+            used_symbol_refs,
+            &order_live_symbols,
+            export.symbol_ref,
+          )
+      });
+      if !all_exports_live {
+        continue;
+      }
+      // If the module references its own namespace object in its body, keep `var x_exports` so
+      // local and cross-chunk references observe the same namespace object identity.
+      let self_references_ns =
+        self.link_output.stmt_infos[module_idx].iter_enumerated().any(|(stmt_idx, stmt_info)| {
+          stmt_idx != StmtInfos::NAMESPACE_STMT_IDX
+            && meta.stmt_info_included.has_bit(stmt_idx)
+            && stmt_info.referenced_symbols.iter().any(|reference| {
+              resolve_stmt_ref(reference, meta) == Some(module.namespace_object_ref)
+            })
+        });
+      if self_references_ns {
+        continue;
+      }
+      candidates.insert(module_idx);
+    }
+
+    if candidates.is_empty() {
+      return;
+    }
+
+    // Exact export symbol keys inserted into `index_chunk_exported_symbols` for each candidate's
+    // public exports. Any cross-chunk import of another live symbol owned by the candidate would
+    // force the chunk to emit an extra internal export and pollute its native namespace.
+    let candidate_public_exports: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>> = candidates
+      .iter()
+      .map(|&module_idx| {
+        let set = self.link_output.metas[module_idx]
+          .canonical_exports(false)
+          .map(|(_, export)| export.symbol_ref)
+          .collect();
+        (module_idx, set)
+      })
+      .collect();
+
+    let disqualify_if_internal =
+      |candidates: &mut FxHashSet<ModuleIdx>, importer_idx: Option<ModuleIdx>, sym: SymbolRef| {
+        let owner = sym.owner;
+        if importer_idx == Some(owner) || !candidates.contains(&owner) {
+          return;
+        }
+        let owner_module = self.link_output.module_table[owner].as_normal().unwrap();
+        if sym == owner_module.namespace_object_ref {
+          return;
+        }
+        if candidate_public_exports[&owner].contains(&sym) {
+          return;
+        }
+        if self.cross_chunk_symbol_is_live(used_symbol_refs, &order_live_symbols, sym) {
+          candidates.remove(&owner);
+        }
+      };
+
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if chunk_graph
+        .post_chunk_optimization_operations
+        .get(&chunk_idx)
+        .is_some_and(|flag| *flag == PostChunkOptimizationOperation::Removed)
+      {
+        continue;
+      }
+      for &module_idx in &chunk.modules {
+        let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+          continue;
+        };
+        let meta = &self.link_output.metas[module_idx];
+        for (stmt_idx, stmt_info) in self.link_output.stmt_infos[module_idx].iter_enumerated() {
+          let is_order_runtime_stmt =
+            order_state.forces_runtime_stmt(&self.link_output.runtime, module_idx, stmt_info);
+          if !meta.stmt_info_included.has_bit(stmt_idx) && !is_order_runtime_stmt {
+            continue;
+          }
+          if stmt_info.import_records.iter().any(|rec_idx| {
+            order_state.has_order_cjs_carrier(super::order_wrap_state::OrderCjsCarrierKey {
+              importer: module_idx,
+              record: *rec_idx,
+            }) || (order_state.is_consumer_local_reexport_route(module_idx)
+              && module.import_records[*rec_idx].kind == ImportKind::Import)
+          }) {
+            continue;
+          }
+          for reference in &stmt_info.referenced_symbols {
+            if let Some(sym) = resolve_stmt_ref(reference, meta) {
+              disqualify_if_internal(&mut candidates, Some(module_idx), sym);
+            }
+          }
+        }
+        for (_, overlay) in order_state.import_overlays_for_importer(module_idx) {
+          for referenced in &overlay.referenced_symbols {
+            disqualify_if_internal(
+              &mut candidates,
+              Some(module_idx),
+              symbols.canonical_ref_resolving_namespace(*referenced),
+            );
+          }
+        }
+      }
+      if let Some(entry_id) = chunk.entry_module_idx()
+        && self.entry_can_export_bindings(entry_id)
+      {
+        for (_, export) in self.entry_exports_requiring_bindings(entry_id) {
+          disqualify_if_internal(
+            &mut candidates,
+            Some(entry_id),
+            symbols.canonical_ref_resolving_namespace(export.symbol_ref),
+          );
+        }
+      }
+      for synthetic in order_state.synthetic_statements_for_chunk(chunk_idx) {
+        for referenced in &synthetic.referenced_symbols {
+          disqualify_if_internal(
+            &mut candidates,
+            None,
+            symbols.canonical_ref_resolving_namespace(*referenced),
+          );
+        }
+      }
+      if candidates.is_empty() {
+        return;
+      }
+    }
+
+    for module_idx in candidates {
+      self.link_output.metas[module_idx].native_chunk_namespace = true;
+    }
+  }
+
+  #[cfg(debug_assertions)]
+  fn debug_assert_native_chunk_namespaces(&self, chunk_graph: &ChunkGraph) {
+    if !self.options.preserve_modules || !matches!(self.options.format, OutputFormat::Esm) {
+      return;
+    }
+    for chunk in chunk_graph.chunk_table.iter() {
+      let ChunkKind::EntryPoint { module: module_idx, .. } = chunk.kind else {
+        continue;
+      };
+      let meta = &self.link_output.metas[module_idx];
+      if !meta.native_chunk_namespace {
+        continue;
+      }
+      let expected: FxHashSet<&str> =
+        meta.canonical_exports(false).map(|(name, _)| name.as_str()).collect();
+      let actual: FxHashSet<&str> =
+        chunk.exports_to_other_chunks.values().flatten().map(CompactStr::as_str).collect();
+      debug_assert_eq!(
+        actual,
+        expected,
+        "preserved module `{}` using native chunk namespace must export its exact canonical interface",
+        self.link_output.module_table[module_idx].id().as_str(),
+      );
     }
   }
 

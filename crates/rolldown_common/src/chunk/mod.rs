@@ -107,14 +107,13 @@ pub struct Chunk {
   pub chunk_reason_type: Box<ChunkReasonType>,
   pub preserve_entry_signature: Option<PreserveEntrySignatures>,
   pub depended_runtime_helper: RuntimeHelper,
-  /// related to [`crate::types::import_record::ImportRecordMeta::EntryLevelExternal`]
+  /// The externals that this entry chunk re-exports at entry level, sorted by exec order.
+  /// See `internal-docs/external-star-exports/implementation.md`.
   pub entry_level_external_module_idx: Vec<ModuleIdx>,
-  /// The chunks of `cross_chunk_imports` and the external modules of
-  /// `direct_imports_from_external_modules`, `entry_level_external_module_idx`, and the local
-  /// require factory, in the order in which the chunk imports them, which is also the order of
-  /// `chunk.imports`. The renderer writes an entry-level `export *` from an external module after
-  /// the imports.
+  /// Ordered chunk imports and external import candidates for rendering, including direct external
+  /// imports, entry-level external re-exports, and the local require factory.
   pub static_imports: Vec<StaticImport>,
+  pub body_external_imports: Vec<ModuleIdx>,
   pub insert_map: FxHashMap<ModuleIdx, Vec<(ModuleIdx, ImportRecordIdx)>>,
   pub remove_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>>,
   /// The deferred groups of the chunk (`GenerateStage::group_deferred_modules`).
@@ -130,6 +129,10 @@ impl Chunk {
   pub fn node_require_import(&self) -> Option<(ModuleIdx, &str)> {
     let (name, module) = self.node_require_factory.as_ref()?;
     Some((module.get().copied().flatten()?, name.as_str()))
+  }
+
+  pub fn is_entry_level_external(&self, external_idx: ModuleIdx) -> bool {
+    self.entry_level_external_module_idx.contains(&external_idx)
   }
 
   pub fn new(

@@ -135,7 +135,6 @@
     "@oxc-node/cli": "catalog:",
     "@rolldown/notify": "0.2.0",
     "cac": "catalog:",
-    "consola": "catalog:",
     "emnapi": "catalog:",
     "execa": "catalog:",
     "fresh-import": "catalog:",

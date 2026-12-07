@@ -1,0 +1,15 @@
+{
+  "_comment": "`route.js` imports `setup.js` before `shared.js`, and `main.js` imports them the other way round. Only `main.js` loads `route.js`, so both ran before `route.js` loads, and its order does not keep `setup.js` out of the chunk of `main.js`.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "second", "import": "./second.js" }
+    ],
+    "experimental": {
+      "chunkOptimization": {
+        "mergeCommonChunks": true,
+        "avoidRedundantChunkLoads": false
+      }
+    }
+  }
+}

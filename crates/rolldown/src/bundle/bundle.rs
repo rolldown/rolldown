@@ -27,7 +27,10 @@ use rolldown_utils::rustc_hash::FxHashSetExt as _;
 use rustc_hash::FxHashSet;
 use std::{
   path::{Path, PathBuf},
-  sync::Arc,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
 };
 use sugar_path::SugarPath;
 
@@ -45,7 +48,7 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) cache: ScanStageCache,
   pub(crate) bundle_span: tracing::Span,
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
-  pub(crate) close_hooks_completed: bool,
+  pub(crate) close_hooks_completed: Arc<AtomicBool>,
   pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
 }
 
@@ -262,10 +265,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     Ok(())
   }
 
-  async fn handle_build_error(
-    &mut self,
-    mut errors: BatchedBuildDiagnostic,
-  ) -> BatchedBuildDiagnostic {
+  async fn handle_build_error(&self, mut errors: BatchedBuildDiagnostic) -> BatchedBuildDiagnostic {
     debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
     if let Err(error) = self
       .plugin_driver
@@ -279,7 +279,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       .plugin_driver
       .close_bundle(Some(&HookCloseBundleArgs { errors: &errors, cwd: &self.options.cwd }))
       .await
-      .inspect(|()| self.close_hooks_completed = true)
+      .inspect(|()| self.close_hooks_completed.store(true, Ordering::SeqCst))
     {
       Ok(()) => errors,
       Err(error) => error.into(),
@@ -325,6 +325,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       options: Arc::clone(&self.options),
       plugin_driver: Arc::clone(&self.plugin_driver),
       closed: Arc::default(),
+      close_hooks_completed: Arc::clone(&self.close_hooks_completed),
     }
   }
 
@@ -694,7 +695,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .enumerate()
           .map(|(idx, p)| action::PluginItem {
             name: p.call_name().into_owned(),
-            plugin_id: idx.try_into().unwrap()
+            plugin_id: idx.try_into().unwrap(),
+            is_js: p.is_js(),
           })
           .collect(),
         cwd: self.options.cwd.to_string_lossy().to_string(),

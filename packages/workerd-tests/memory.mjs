@@ -33,10 +33,12 @@ if (Number.isNaN(maxRssGrowthMb) || maxRssGrowthMb < 0) {
 
 const loader = await import(pathToFileURL(loaderPath).href);
 const instantiate = loader.createInstance;
-const getStats = loader.getDeferredRuntimeStats ?? loader.getWorkerdRuntimeStats;
-if (typeof instantiate !== 'function' || typeof getStats !== 'function') {
+if (typeof instantiate !== 'function') {
   throw new TypeError(`Unsupported managed workerd loader: ${loaderPath}`);
 }
+// Only the raw deferred loader counts its instances and shows each one's Memory;
+// the package entry (`--loader=packages/workerd/dist/workerd.mjs`) exposes neither.
+const getStats = loader.getDeferredRuntimeStats;
 
 const wasmModule = await WebAssembly.compile(await readFile(wasmPath));
 const samples = [];
@@ -47,8 +49,7 @@ for (let round = 1; round <= rounds; round += 1) {
   const instances = await Promise.all(
     Array.from({ length: concurrency }, () => instantiate(wasmModule)),
   );
-  const memoryObjects = new Set(instances.map((instance) => instance.memory));
-  if (memoryObjects.size !== concurrency) {
+  if (getStats && new Set(instances.map((instance) => instance.memory)).size !== concurrency) {
     throw new Error('Concurrent workerd instances unexpectedly share memory');
   }
 
@@ -58,14 +59,17 @@ for (let round = 1; round <= rounds; round += 1) {
     // Twice: a completed disposal is idempotent.
     await instance.dispose();
     await instance.dispose();
+    if (!instance.disposed || instance.memoryBytes !== 0) {
+      throw new Error(`A workerd instance is not disposed after round ${round}`);
+    }
   }
   const disposed = process.memoryUsage();
   globalThis.gc?.();
   await new Promise((resolve) => setTimeout(resolve, 0));
   globalThis.gc?.();
   const afterGc = process.memoryUsage();
-  const stats = getStats();
-  if (stats.liveInstances !== 0) {
+  const stats = getStats?.();
+  if (stats && stats.liveInstances !== 0) {
     throw new Error(`Managed workerd instances leaked after round ${round}`);
   }
 

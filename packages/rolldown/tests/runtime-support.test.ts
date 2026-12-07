@@ -1,28 +1,12 @@
+import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
 import { rolldown } from 'rolldown';
 import { getRuntimeSupport } from 'rolldown/experimental';
 import { describe, expect, test } from 'vitest';
 
 describe('getRuntimeSupport', () => {
-  test('reports complete public workflow support', () => {
-    const support = getRuntimeSupport();
-    expect(Object.keys(support).sort()).toEqual(['dev', 'threadlessWasi', 'watch']);
-    if (support.watch) {
-      // Native: every workflow.
-      expect(support).toEqual({
-        dev: true,
-        watch: true,
-        threadlessWasi: false,
-      });
-    } else if (support.threadlessWasi) {
-      expect(support).toEqual({
-        dev: false,
-        watch: false,
-        threadlessWasi: true,
-      });
-    } else {
-      // Threaded WASI: `dev` follows the flavor, the rest is fixed.
-      expect(support).toMatchObject({ watch: false, threadlessWasi: false });
-    }
+  test('reports the workflow support of the loaded binding', () => {
+    // `dev` needs MultiThread; `watch` runs only on the native binary.
+    expect(getRuntimeSupport()).toEqual({ dev: !isSingleThread, watch: !isWasiTest });
   });
 
   test('preserves structured plugin error metadata', async () => {

@@ -4,7 +4,7 @@
 import * as workerdApi from './workerd.browser.mjs';
 import wasmModule from './rolldown-binding.wasm32-wasip1.wasm';
 
-const { build, createInstance, getWorkerdRuntimeStats, minify, transform } = workerdApi;
+const { build, createInstance, minify, transform } = workerdApi;
 
 // ---------------------------------------------------------------------------
 // Error reporting helpers. Errors cannot cross the workerd/Node boundary, so
@@ -41,9 +41,18 @@ async function settle(work, describe = () => true) {
 
 const isChunk = (result) => result?.output?.[0]?.type === 'chunk';
 
+// Every instance the cases create, so the report can say whether one was left undisposed.
+const created = [];
+
+async function newInstance() {
+  const instance = await createInstance(wasmModule);
+  created.push(instance);
+  return instance;
+}
+
 /** Run `run` on a new instance, dispose it, and report whether disposal completed. */
 async function withInstance(run) {
-  const instance = await createInstance(wasmModule);
+  const instance = await newInstance();
   let report;
   try {
     report = await run(instance);
@@ -238,8 +247,7 @@ function describeMultiModuleBuild(result, trace) {
 // CASE 2: the error surface of an unresolvable import.
 async function caseErrorSurface() {
   const files = fanFiles();
-  const baseline = getWorkerdRuntimeStats().liveInstances;
-  const instance = await createInstance(wasmModule);
+  const instance = await newInstance();
   let caught = null;
   let reuse = null;
   try {
@@ -271,7 +279,6 @@ async function caseErrorSurface() {
     caught,
     reuse,
     disposed: instance.disposed,
-    liveDelta: getWorkerdRuntimeStats().liveInstances - baseline,
   };
 }
 
@@ -281,9 +288,8 @@ async function caseErrorSurface() {
 // window and succeeds once the build settles.
 async function caseLifecycle() {
   const files = fanFiles();
-  const baseline = getWorkerdRuntimeStats().liveInstances;
-  const instanceA = await createInstance(wasmModule);
-  const instanceB = await createInstance(wasmModule);
+  const instanceA = await newInstance();
+  const instanceB = await newInstance();
   const out = {};
   try {
     let release;
@@ -329,14 +335,13 @@ async function caseLifecycle() {
     out.disposeAfterBuild = await settle(instanceA.dispose());
     await instanceB.dispose();
   }
-  out.memoryAfterDispose = await settle((async () => instanceA.memory)());
+  out.memoryBytesAfterDispose = instanceA.memoryBytes;
   out.buildAfterDispose = await settle(
     build({ instance: instanceA, input: 'fan:entry.js', plugins: [fanPlugin(newTrace(), files)] }),
     isChunk,
   );
   out.instanceADisposed = instanceA.disposed;
   out.instanceBDisposed = instanceB.disposed;
-  out.liveDelta = getWorkerdRuntimeStats().liveInstances - baseline;
   return out;
 }
 
@@ -362,13 +367,12 @@ function describeConcurrent(settled, trace) {
 // CASE 4: concurrency and single-slot admission.
 async function caseConcurrency() {
   const files = fanFiles();
-  const baseline = getWorkerdRuntimeStats().liveInstances;
   const out = {};
 
   // (a) Two concurrent builds on ONE shared instance must both succeed, each
   //     with ITS OWN result -- hence distinct entries with distinct totals.
   {
-    const shared = await createInstance(wasmModule);
+    const shared = await newInstance();
     const traceA = newTrace();
     const traceB = newTrace();
     try {
@@ -399,8 +403,8 @@ async function caseConcurrency() {
   //     The first build is parked inside its own load hook so the window is
   //     deterministic rather than timing-dependent.
   {
-    const instanceA = await createInstance(wasmModule);
-    const instanceB = await createInstance(wasmModule);
+    const instanceA = await newInstance();
+    const instanceB = await newInstance();
     let release;
     const parked = new Promise((resolve) => {
       release = resolve;
@@ -448,7 +452,6 @@ async function caseConcurrency() {
     }
   }
 
-  out.liveDelta = getWorkerdRuntimeStats().liveInstances - baseline;
   return out;
 }
 
@@ -496,7 +499,7 @@ async function caseFireAndForgetLoad() {
 // CASE 7: a caller-owned instance still builds after repeated failed builds.
 async function caseFailedBuildReuse() {
   const rounds = 10;
-  const instance = await createInstance(wasmModule);
+  const instance = await newInstance();
   let failures = 0;
   try {
     for (let i = 0; i < rounds; i++) {
@@ -545,7 +548,7 @@ async function caseFailedBuildReuse() {
 // ---------------------------------------------------------------------------
 // CASE 5: workerd entry surface and instance handle contract.
 async function caseCapabilities() {
-  const instance = await createInstance(wasmModule);
+  const instance = await newInstance();
   try {
     return {
       instanceKeys: Object.keys(instance).sort(),
@@ -561,8 +564,7 @@ async function caseCapabilities() {
 // ---------------------------------------------------------------------------
 // CASE 8: single-file transform and minify, the esbuild-wasm `transform` use.
 async function caseTransformMinify() {
-  const before = getWorkerdRuntimeStats().liveInstances;
-  const instance = await createInstance(wasmModule);
+  const instance = await newInstance();
   let report;
   try {
     const ts = await transform(
@@ -601,7 +603,6 @@ async function caseTransformMinify() {
   } finally {
     await instance.dispose();
   }
-  report.liveDelta = getWorkerdRuntimeStats().liveInstances - before;
   return report;
 }
 
@@ -663,11 +664,7 @@ export default {
           build({ instance, input: 'fan:entry.js', plugins: [fanPlugin(newTrace(), files)] }),
         );
 
-        const report = {
-          ok: true,
-          baselineLiveInstances: getWorkerdRuntimeStats().liveInstances,
-          cases: {},
-        };
+        const report = { ok: true, cases: {} };
         const steps = [
           ['multiModuleBuild', caseMultiModuleBuild],
           ['errorSurface', caseErrorSurface],
@@ -687,7 +684,7 @@ export default {
             report.cases[name] = { unexpected: errInfo(e), stack: String(e?.stack ?? e) };
           }
         }
-        report.finalLiveInstances = getWorkerdRuntimeStats().liveInstances;
+        report.undisposed = created.filter((instance) => !instance.disposed).length;
         payload = report;
       } else {
         payload = { error: `unknown route ${url.pathname}` };

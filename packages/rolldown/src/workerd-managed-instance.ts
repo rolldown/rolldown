@@ -33,8 +33,6 @@ export interface WorkerdInstanceOptions {
 
 /** One independent workerd Rolldown instance. */
 export interface WorkerdRolldownInstance {
-  /** This instance's linear memory. Throws once disposal has completed. */
-  readonly memory: WebAssembly.Memory;
   /** Current linear-memory size; 0 once `dispose()` has completed. */
   readonly memoryBytes: number;
   readonly disposed: boolean;
@@ -132,10 +130,6 @@ export async function createInstance(
     disposing: undefined,
   };
   const instance: WorkerdRolldownInstance = Object.freeze({
-    get memory(): WebAssembly.Memory {
-      if (state.loader === undefined) throw new Error(DISPOSED);
-      return state.loader.memory;
-    },
     get memoryBytes(): number {
       return state.loader === undefined ? 0 : state.loader.memoryBytes;
     },

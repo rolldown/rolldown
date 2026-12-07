@@ -40,6 +40,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { threadId } from 'node:worker_threads';
 
+import { loadedRuntime } from './loaded-runtime.mjs';
+
 const CHILD_FLAG = '--run-worker-crash-latch-case';
 const MODULES = 300;
 const CONCURRENCY = 16;
@@ -283,11 +285,8 @@ async function runCase(mode, fixture) {
   if (mode === 'probe') {
     const facts = {};
     try {
-      const { getRuntimeSupport } = await import('rolldown/experimental');
-      const support = getRuntimeSupport();
-      // Watch mode runs only on the native binary; `dev` needs MultiThread.
-      facts.target = support.watch ? 'native' : support.threadlessWasi ? 'wasi' : 'wasi-threads';
-      facts.flavor = support.dev ? 'MultiThread' : 'CurrentThread';
+      await import('rolldown/experimental');
+      Object.assign(facts, loadedRuntime());
     } catch (error) {
       facts.error = String(error?.message ?? error);
     }

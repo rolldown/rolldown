@@ -1,11 +1,11 @@
+import { isThreadedWasi } from '@tests/runtime-flavor';
 import { rolldown } from 'rolldown';
 import { getRuntimeSupport } from 'rolldown/experimental';
 import { expect, test } from 'vitest';
 
 const support = getRuntimeSupport();
 const expectThreadedWasi = process.env.ROLLDOWN_EXPECT_WASI_THREADS === '1';
-// Threaded WASI is the WASI artifact that is not threadless.
-const threadedWasi = (!support.watch && !support.threadlessWasi) || expectThreadedWasi;
+const threadedWasi = isThreadedWasi || expectThreadedWasi;
 
 // The CurrentThread aliases of `resolve_runtime_flavor`
 // (crates/rolldown_binding/src/async_runtime.rs); read once at binding load.
@@ -16,21 +16,15 @@ const laneIsSingle = ['single', 'single-thread', 'current', 'current-thread'].in
 test.runIf(threadedWasi && !laneIsSingle)('runs MultiThread by default on threaded WASI', () => {
   // MultiThread here relies on napi's heap-sync workaround; see
   // internal-docs/async-runtime/implementation.md, "Threaded WASI heap sync".
-  expect(support).toEqual({
-    dev: true,
-    watch: false,
-    threadlessWasi: false,
-  });
+  expect(isThreadedWasi).toBe(true);
+  expect(support).toEqual({ dev: true, watch: false });
 });
 
 test.runIf(threadedWasi && laneIsSingle)(
   'runs CurrentThread on threaded WASI under ROLLDOWN_RUNTIME=single',
   () => {
-    expect(support).toEqual({
-      dev: false,
-      watch: false,
-      threadlessWasi: false,
-    });
+    expect(isThreadedWasi).toBe(true);
+    expect(support).toEqual({ dev: false, watch: false });
   },
 );
 
@@ -38,7 +32,7 @@ test.runIf(threadedWasi)(
   'executes threaded WASI while overlapping builds survive a concurrent close',
   { timeout: 20_000 },
   async () => {
-    expect(support.threadlessWasi).toBe(false);
+    expect(isThreadedWasi).toBe(true);
 
     let releaseLoad!: () => void;
     const loadGate = new Promise<void>((resolve) => {

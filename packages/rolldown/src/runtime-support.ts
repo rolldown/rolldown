@@ -6,8 +6,6 @@ import type { BindingRuntimeCapabilities } from './binding.cjs';
 export interface RuntimeSupport {
   dev: boolean;
   watch: boolean;
-  /** Whether the loaded binding is the threadless WASI flavor (`wasm32-wasip1`). */
-  threadlessWasi: boolean;
 }
 
 export type RuntimeFeature = keyof RuntimeSupport;
@@ -15,13 +13,11 @@ export type RuntimeFeature = keyof RuntimeSupport;
 const FEATURE_NAMES: Record<RuntimeFeature, string> = {
   dev: 'dev()',
   watch: 'watch()',
-  threadlessWasi: 'threadless WASI compatibility',
 };
 
 const FEATURE_ALTERNATIVES: Record<RuntimeFeature, string> = {
   dev: 'Use a MultiThread runtime.',
   watch: 'Use one-shot builds on WASI or run watch mode with a native binding.',
-  threadlessWasi: 'Use `@rolldown/workerd`.',
 };
 
 export class UnsupportedRuntimeFeatureError extends Error {
@@ -31,13 +27,10 @@ export class UnsupportedRuntimeFeatureError extends Error {
 
   constructor(feature: RuntimeFeature) {
     const runtime = binding.getRuntimeCapabilities();
-    const runtimeDescription = `Rolldown's ${runtime.flavor} runtime on the ${runtime.target} target`;
-    const message = getRuntimeSupport()[feature]
-      ? `${FEATURE_NAMES[feature]} is supported by ${runtimeDescription}. ` +
-        `UnsupportedRuntimeFeatureError was constructed for an available feature.`
-      : `${FEATURE_NAMES[feature]} is not supported by ${runtimeDescription}. ` +
-        FEATURE_ALTERNATIVES[feature];
-    super(message);
+    super(
+      `${FEATURE_NAMES[feature]} is not supported by Rolldown's ${runtime.flavor} runtime ` +
+        `on the ${runtime.target} target. ${FEATURE_ALTERNATIVES[feature]}`,
+    );
     this.name = 'UnsupportedRuntimeFeatureError';
     this.feature = feature;
     this.runtime = runtime;
@@ -54,7 +47,6 @@ export function getRuntimeSupport(): RuntimeSupport {
   return {
     dev: runtime.devSupported,
     watch: runtime.watchSupported,
-    threadlessWasi: runtime.target === 'wasi' && !runtime.threads,
   };
 }
 

@@ -17,14 +17,6 @@ export {
 } from './workerd-build';
 export type { MinifyResult } from './utils/minify';
 export type { TransformResult } from './utils/transform';
-/**
- * Loader-local instance counts and the declared initial Wasm address space.
- * Use platform memory telemetry for committed memory and quota enforcement.
- */
-export {
-  getDeferredRuntimeStats as getWorkerdRuntimeStats,
-  type WasiRuntimeStats as WorkerdRuntimeStats,
-} from './rolldown-binding.wasip1-deferred.js';
 export type { InputOptions } from './options/input-options';
 export type { OutputOptions } from './options/output-options';
 export type { RolldownOutput, OutputChunk, OutputAsset } from './types/rolldown-output';

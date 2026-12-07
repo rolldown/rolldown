@@ -26,6 +26,6 @@ export default {
 
 Create the instance once, at module scope, and pass it to every call. Builds on one instance may overlap. Only one instance can run builds at a time: a build on another instance rejects while one is running. Each instance also has its own Wasm memory, so do not create one per request.
 
-The package exports `build`, `transform`, `minify`, `createInstance` and `getWorkerdRuntimeStats`. It has no file system, dev server or watch mode: modules come from plugins. In a web page without a Wasm-aware bundler, pass `await WebAssembly.compileStreaming(fetch(wasmUrl))` to `createInstance()`.
+The package exports `build`, `transform`, `minify` and `createInstance`. It has no file system, dev server or watch mode: modules come from plugins. In a web page without a Wasm-aware bundler, pass `await WebAssembly.compileStreaming(fetch(wasmUrl))` to `createInstance()`.
 
 [Read the guide](https://rolldown.rs/guide/wasi) for instances, memory and the Wrangler setup.

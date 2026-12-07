@@ -50,11 +50,7 @@ assert.equal(
     ? 'CurrentThread schedules on the calling lane only'
     : 'MultiThread runs the scheduler on its own worker threads',
 );
-assert.deepEqual(getRuntimeSupport(), {
-  dev: !laneIsSingle,
-  watch: false,
-  threadlessWasi: false,
-});
+assert.deepEqual(getRuntimeSupport(), { dev: !laneIsSingle, watch: false });
 
 await check('worker loader retries rejected inherited execArgv', () => {
   const probe = spawnSync(

@@ -286,10 +286,9 @@ assert.match(
 );
 assert.equal(errorSurface.reuse.ok, true, 'the same instance must build after a failed build');
 assert.equal(errorSurface.reuse.loadedCount, 26);
-assert.equal(errorSurface.disposed, true);
 assert.equal(
-  errorSurface.liveDelta,
-  0,
+  errorSurface.disposed,
+  true,
   'a failed build must leave the caller-owned instance disposable',
 );
 console.log(
@@ -311,13 +310,11 @@ for (const [label, refused] of [
 assert.equal(lifecycle.slowBuild.ok, true, 'the refused dispose must not break the build');
 assert.equal(lifecycle.otherInstanceAfterBuild.ok, true, 'a settled build must release the slot');
 assert.equal(lifecycle.disposeAfterBuild.ok, true, 'dispose() must succeed once the build settled');
-assert.equal(lifecycle.memoryAfterDispose.ok, false, '.memory must throw after dispose()');
-assert.match(lifecycle.memoryAfterDispose.error.message, /has been disposed/);
+assert.equal(lifecycle.memoryBytesAfterDispose, 0, 'memoryBytes must read 0 after dispose()');
 assert.equal(lifecycle.buildAfterDispose.ok, false, 'build() must reject after dispose()');
 assert.match(lifecycle.buildAfterDispose.error.message, /has been disposed/);
 assert.equal(lifecycle.instanceADisposed, true);
 assert.equal(lifecycle.instanceBDisposed, true);
-assert.equal(lifecycle.liveDelta, 0, 'the lifecycle case must leak no instance');
 console.log(`  [3/10] lifecycle contracts      ok  ${elapsed()}`);
 
 // --- CASE 4: concurrency and admission -------------------------------------
@@ -371,7 +368,6 @@ assert.equal(
   true,
   'the second instance must be admitted once the slot is free',
 );
-assert.equal(concurrency.liveDelta, 0, 'the concurrency case must leak no instance');
 console.log(
   `  [4/10] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
     `${elapsed()}`,
@@ -380,13 +376,13 @@ console.log(
 // --- CASE 5: workerd entry surface and instance handle contract ------------
 assert.deepEqual(
   capabilities.instanceKeys,
-  ['dispose', 'disposed', 'memory', 'memoryBytes'],
+  ['dispose', 'disposed', 'memoryBytes'],
   'the instance handle must not expose the raw binding exports',
 );
 assert.equal(capabilities.watchExported, false, 'the workerd entry must not export watch()');
 assert.deepEqual(
   capabilities.entryExports,
-  ['build', 'createInstance', 'getWorkerdRuntimeStats', 'minify', 'transform'],
+  ['build', 'createInstance', 'minify', 'transform'],
   'the workerd entry export surface changed',
 );
 assert.ok(capabilities.memoryBytes > 0);
@@ -414,7 +410,7 @@ assert.equal(
   1,
   'the instance must still build successfully after repeated failed builds',
 );
-assert.equal(behavior.finalLiveInstances, behavior.baselineLiveInstances, 'an instance leaked');
+assert.equal(behavior.undisposed, 0, 'every instance the cases create must be disposed');
 console.log(`  [7/10] failed-build reuse       ok  ${elapsed()}`);
 
 // --- CASE 8: single-file transform and minify ---------------------------------
@@ -440,7 +436,6 @@ assert.ok(
   !transformMinify.minCode.includes('first') && transformMinify.minCode.includes('export'),
   `minify did not mangle: ${transformMinify.minCode}`,
 );
-assert.equal(transformMinify.liveDelta, 0, 'the transform case must leak no instance');
 console.log(`  [8/10] transform + minify       ok  ${elapsed()}`);
 
 // --- CASE 9: modules fetched over the network inside hooks ------------------

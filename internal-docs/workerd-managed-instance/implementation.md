@@ -62,14 +62,16 @@ unshared memory. Why it is its own package: [design.md](./design.md).
    loader's `dispose()`; if that rejects, the handle stays undisposed and a
    later call retries.
 5. **No use after disposal starts.** `enterInstance`, `build()` and the
-   internal `instanceExports()` throw once the flag is set; `.memory` throws
-   once disposal completed, and the handle drops the loader instance so it
-   retains no memory. The Memory itself is reclaimed only once nothing
-   references it and the host garbage-collects, which workerd rarely does.
+   internal `instanceExports()` throw once the flag is set. Once disposal
+   completed, the handle drops the loader instance so it retains no memory.
+   The Memory itself is reclaimed only once nothing references it and the
+   host garbage-collects, which workerd rarely does.
 
-The public handle has no raw binding exports: only `build()`, `transform()` and
-`minify()` reach them, and they count every use. Objects taken through the internal `instanceExports()`
-before disposal keep the dead instance's own Memory alive until dropped; emnapi
+The public handle has neither the raw binding exports nor the Memory: only
+`build()`, `transform()` and `minify()` reach the exports, and they count every
+use. A Memory a user kept would stay alive after `dispose()`. Objects taken
+through the internal `instanceExports()` before disposal keep the dead
+instance's own Memory alive until dropped; emnapi
 refuses every `napi_*` call into the destroyed context, so they cannot reach
 any live instance. `build()` copies the
 result into plain data (`toPlainOutput` in `workerd-build.ts`), so a retained
@@ -108,7 +110,9 @@ free-id list). Running those tasks costs about 3 ms per build in workerd
   on it.
 - `memory.mjs`, against the source deferred loader by default: creates
   concurrent instances, checks that each has its own Memory, disposes each
-  twice and checks that no instance stays live. It never runs a build.
+  twice and checks that no instance stays live. Against the package entry it
+  checks only what the handle shows (`disposed`, `memoryBytes`). It never
+  runs a build.
   `--max-rss-growth-mb` adds an RSS limit; no CI step passes it.
 - `packages/rolldown/tests/workerd-loader.test.ts` and `workerd-build.test.ts`
   need no build artifacts and run in `test:main`. `workerd-artifacts.test.ts`

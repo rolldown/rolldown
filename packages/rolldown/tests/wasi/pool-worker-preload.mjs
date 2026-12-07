@@ -37,6 +37,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import workerThreads from 'node:worker_threads';
 
+import { loadedRuntime } from './loaded-runtime.mjs';
+
 const CHILD_FLAG = '--run-pool-worker-preload-case';
 const MODULES = 100;
 const CONCURRENCY = 4;
@@ -296,8 +298,8 @@ async function runCase(mode, fixture) {
   if (mode === 'probe') {
     const facts = {};
     try {
-      const { getRuntimeSupport } = await import('rolldown/experimental');
-      Object.assign(facts, runtimeFacts(getRuntimeSupport()));
+      await import('rolldown/experimental');
+      Object.assign(facts, loadedRuntime());
     } catch (error) {
       facts.error = String(error?.message ?? error);
     }
@@ -307,10 +309,10 @@ async function runCase(mode, fixture) {
 
   // The binding loads while rolldown/experimental evaluates: the loader constructs
   // the preloaded pool Workers right then, synchronously.
-  const { getRuntimeSupport } = await import('rolldown/experimental');
+  await import('rolldown/experimental');
   failPoolWorkers = false;
   const afterImport = poolWorkers.length;
-  const { flavor } = runtimeFacts(getRuntimeSupport());
+  const { flavor } = loadedRuntime();
   const facts = { flavor, afterImport, errors };
   const readCrashFlag = () => (crashFlag instanceof Int32Array ? Atomics.load(crashFlag, 0) : null);
   const { rolldown } = await import('rolldown');
@@ -430,15 +432,6 @@ function findDisposer() {
   );
   assert.equal(found.length, 1, 'expected exactly one loaded WASI binding with a disposer');
   return found[0].exports[DISPOSE_SYMBOL];
-}
-
-// The public API reports workflow support; `dev` needs MultiThread, and watch
-// mode runs only on the native binary.
-function runtimeFacts(support) {
-  return {
-    target: support.watch ? 'native' : support.threadlessWasi ? 'wasi' : 'wasi-threads',
-    flavor: support.dev ? 'MultiThread' : 'CurrentThread',
-  };
 }
 
 async function waitUntil(done) {

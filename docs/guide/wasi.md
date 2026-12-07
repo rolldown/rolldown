@@ -179,8 +179,8 @@ allow compiling Wasm at runtime.
 An instance starts with 8 MiB of Wasm memory (a 4 MiB stack, static data and
 some room) and grows as a build needs it;
 `createInstance(module, { initialMemoryPages, maximumMemoryPages })` sizes it
-in 64 KiB pages; `initialMemoryPages` must be at least 128. `instance.memoryBytes` and
-`getWorkerdRuntimeStats()` report address space, not the memory the platform
+in 64 KiB pages; `initialMemoryPages` must be at least 128.
+`instance.memoryBytes` reports address space, not the memory the platform
 counts.
 
 Native data behind the objects that plugins receive is freed when JavaScript

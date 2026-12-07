@@ -34,6 +34,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { loadedRuntime } from './loaded-runtime.mjs';
 import { readExports, readForwardTarget, readMemoryImport } from './wasm-sections.mjs';
 
 const CHILD_FLAG = '--run-threaded-memory-stress-case';
@@ -294,15 +295,12 @@ async function runCase(mode, fixture) {
 
   const probe = installHeapProbe();
   const { rolldown } = await import('rolldown');
-  const { getRuntimeSupport } = await import('rolldown/experimental');
   const { parse, transform } = await import('rolldown/utils');
 
-  const support = getRuntimeSupport();
-  // Threaded WASI: neither native (`watch`) nor threadless.
-  assert.ok(!support.watch && !support.threadlessWasi, 'needs the threaded WASI build');
+  const { target, flavor } = loadedRuntime();
+  assert.equal(target, 'wasi-threads', 'needs the threaded WASI build');
   // The pool size the loader preloads: the MultiThread worker count, 0 on CurrentThread.
   const workers = probe.exports.napi_wasm_runtime_pool_workers();
-  const flavor = support.dev ? 'MultiThread' : 'CurrentThread';
   if (process.env.ROLLDOWN_RUNTIME === 'single') {
     assert.equal(flavor, 'CurrentThread');
     assert.equal(workers, 0);

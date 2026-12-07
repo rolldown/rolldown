@@ -11,7 +11,7 @@ Rolldown ships two Wasm packages, and the user picks one by memory and speed:
 
 `@rolldown/browser` keeps the full API. `@rolldown/workerd` exports only the
 managed-instance API from its root (`build`, `transform`, `minify`,
-`createInstance`, `getWorkerdRuntimeStats`) and the `.wasm` file from `./wasm`.
+`createInstance`) and the `.wasm` file from `./wasm`.
 It runs in runtimes without WebAssembly threads: workerd (Cloudflare Workers)
 and web pages without cross-origin isolation. The machinery:
 [implementation.md](./implementation.md).
@@ -66,8 +66,6 @@ and web pages without cross-origin isolation. The machinery:
 - No CI lane runs `@rolldown/workerd` in a real browser page. A local
   Chromium check without cross-origin isolation passed (2026-12-06), but the
   browser-tests suite covers only `@rolldown/browser`.
-- `getRuntimeSupport().threadlessWasi` is true only in the repo's threadless
-  Node test lane, since no published package that exports it loads that build.
 
 ## Related
 

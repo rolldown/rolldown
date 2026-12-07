@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { setTimeout } from 'node:timers/promises';
 import { defineConfig, rolldown } from 'rolldown';
-import { getRuntimeSupport } from 'rolldown/experimental';
 
 export default defineConfig(async () => {
   // Check that environment variables are set correctly
@@ -10,14 +10,13 @@ export default defineConfig(async () => {
   assert.strictEqual(process.env.FOO, 'bar');
   assert.strictEqual(process.env.HOST, 'http://localhost:4000');
   // The binding reads `ROLLDOWN_RUNTIME` once at load, so `--environment` must
-  // apply first. Only threaded WASI lets it select CurrentThread (no `dev`);
-  // native ignores it and stays MultiThread.
-  const support = getRuntimeSupport();
-  if (support.watch) {
-    assert.strictEqual(support.dev, true);
-  } else if (!support.threadlessWasi) {
-    assert.strictEqual(support.dev, false);
-  }
+  // apply first. Only threaded WASI lets it select CurrentThread; native ignores
+  // it and stays MultiThread. The report comes from the binding the CLI loaded.
+  const { target, flavor } = Object.values(createRequire(import.meta.url).cache)
+    .find((entry) => typeof entry?.exports?.getRuntimeCapabilities === 'function')
+    .exports.getRuntimeCapabilities();
+  if (target === 'native') assert.strictEqual(flavor, 'MultiThread');
+  if (target === 'wasi-threads') assert.strictEqual(flavor, 'CurrentThread');
   if (process.env.ASSERT_ROLLDOWN_WORKER_THREADS) {
     // The worker pool starts on the first async binding call.
     const bundle = await rolldown({

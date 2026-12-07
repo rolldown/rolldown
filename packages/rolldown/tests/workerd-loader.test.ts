@@ -2,10 +2,9 @@ import { Buffer as NodeBuffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import * as workerd from '../src/workerd';
+import { getDeferredRuntimeStats } from '../src/rolldown-binding.wasip1-deferred.js';
+import { createInstance } from '../src/workerd';
 import { describe, expect, test, vi } from 'vitest';
-
-const { createInstance, getWorkerdRuntimeStats } = workerd;
 
 // Resolved the way the generated loaders resolve it, from the rolldown package.
 const { installCurrentThreadHosts } = createRequire(
@@ -386,12 +385,7 @@ describe.sequential('managed workerd loader', () => {
       const managed = await import('../src/workerd-managed-instance');
       const instance = await managed.createInstance({} as WebAssembly.Module);
       expect('exports' in instance).toBe(false);
-      expect(Object.keys(instance).sort()).toEqual([
-        'dispose',
-        'disposed',
-        'memory',
-        'memoryBytes',
-      ]);
+      expect(Object.keys(instance).sort()).toEqual(['dispose', 'disposed', 'memoryBytes']);
       // Only the internal accessor reaches them, and only until disposal starts.
       expect(managed.instanceExports(instance)).toBe(rawExports);
       await instance.dispose();
@@ -405,14 +399,14 @@ describe.sequential('managed workerd loader', () => {
   });
 
   test('rejects inputs that would require dynamic Wasm compilation', async () => {
-    const beforeStats = getWorkerdRuntimeStats();
+    const beforeStats = getDeferredRuntimeStats();
     const beforeListeners = process.rawListeners('beforeExit').length;
 
     await expect(
       createInstance(new Uint8Array([0, 97, 115, 109]) as unknown as WebAssembly.Module),
     ).rejects.toThrow(/precompiled WebAssembly\.Module/);
 
-    expect(getWorkerdRuntimeStats()).toEqual(beforeStats);
+    expect(getDeferredRuntimeStats()).toEqual(beforeStats);
     expect(process.rawListeners('beforeExit')).toHaveLength(beforeListeners);
   });
 });

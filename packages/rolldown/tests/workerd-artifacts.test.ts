@@ -8,12 +8,12 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, test, vi } from 'vitest';
-import { WASM_MEMORY } from '../src/rolldown-binding.wasip1-deferred.js';
+import { getDeferredRuntimeStats, WASM_MEMORY } from '../src/rolldown-binding.wasip1-deferred.js';
 import type { OutputChunk } from '../src/types/rolldown-output';
 import * as sourceWorkerd from '../src/workerd';
 import { enterInstance, exitInstance, instanceExports } from '../src/workerd-managed-instance';
 
-const { createInstance, getWorkerdRuntimeStats } = sourceWorkerd;
+const { createInstance } = sourceWorkerd;
 
 const wasmPath = fileURLToPath(
   new URL('../src/rolldown-binding.wasm32-wasip1.wasm', import.meta.url),
@@ -34,7 +34,7 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
     { timeout: 60_000 },
     async () => {
       const module = await WebAssembly.compile(await readFile(wasmPath));
-      const before = getWorkerdRuntimeStats();
+      const before = getDeferredRuntimeStats();
       const callerMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
       const [first, second] = await Promise.all([
         createInstance(module),
@@ -42,15 +42,15 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
         createInstance(Promise.resolve(module), { memory: callerMemory } as never),
       ]);
 
-      expect(first.memory).not.toBe(second.memory);
-      expect(second.memory).not.toBe(callerMemory);
       expect(first.memoryBytes).toBeGreaterThanOrEqual(WASM_MEMORY.initialBytes);
+      // The loader allocated it: the 1-page caller Memory is below the module's minimum.
+      expect(second.memoryBytes).toBeGreaterThanOrEqual(WASM_MEMORY.initialBytes);
       expect(instanceExports(first).getRuntimeCapabilities()).toMatchObject({
         target: 'wasi',
         flavor: 'CurrentThread',
         watchSupported: false,
       });
-      expect(getWorkerdRuntimeStats()).toMatchObject({
+      expect(getDeferredRuntimeStats()).toMatchObject({
         createdInstances: before.createdInstances + 2,
         liveInstances: before.liveInstances + 2,
       });
@@ -62,11 +62,10 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
       expect(() => instanceExports(first)).toThrow(
         'This workerd Rolldown instance has been disposed',
       );
-      expect(() => first.memory).toThrow('This workerd Rolldown instance has been disposed');
-      expect(getWorkerdRuntimeStats().liveInstances).toBe(before.liveInstances + 1);
+      expect(getDeferredRuntimeStats().liveInstances).toBe(before.liveInstances + 1);
 
       await second.dispose();
-      expect(getWorkerdRuntimeStats().liveInstances).toBe(before.liveInstances);
+      expect(getDeferredRuntimeStats().liveInstances).toBe(before.liveInstances);
     },
   );
 
@@ -509,7 +508,7 @@ describe('workerd build() against the built dist', () => {
       });
       expect(other.output[0].type).toBe('chunk');
       await instanceA.dispose();
-      expect(() => instanceA.memory).toThrow('This workerd Rolldown instance has been disposed');
+      expect(instanceA.memoryBytes).toBe(0);
       await expect(
         workerd.build({ instance: instanceA, input: 'virt:entry.js', plugins: [graph.plugin()] }),
       ).rejects.toThrow('This workerd Rolldown instance has been disposed');

@@ -50,7 +50,9 @@ impl HmrNumSet {
         fits.then_some(Self { bytes })
       }
       "d" => {
-        if body.len() > base64_len(num_count as usize * MAX_VARINT_LEN) {
+        // A varint of `v` takes at most `max(v, 1)` bytes, and the gaps add up to the last
+        // number. So a valid body holds at most `num_count` bytes.
+        if body.len() > base64_len(num_count as usize) {
           return None;
         }
         let gaps = from_url_safe_base64(body)?;
@@ -263,6 +265,17 @@ mod tests {
     assert_eq!(gaps, bitset);
     // A varint of two bytes: 128 = 80 01.
     assert_eq!(HmrNumSet::decode("dgAE", 129).unwrap().iter().collect::<Vec<_>>(), [128]);
+  }
+
+  #[test]
+  fn decodes_the_longest_gap_set() {
+    // Every number below the count, as gaps 0, 1, 1, ...: one byte per number.
+    for num_count in [1u32, 2, 3, 4, 100, 1000] {
+      let mut gaps = vec![1u8; num_count as usize];
+      gaps[0] = 0;
+      let set = HmrNumSet::decode(&format!("d{}", to_url_safe_base64(&gaps)), num_count).unwrap();
+      assert_eq!(set.iter().collect::<Vec<_>>(), (0..num_count).collect::<Vec<_>>());
+    }
   }
 
   #[test]

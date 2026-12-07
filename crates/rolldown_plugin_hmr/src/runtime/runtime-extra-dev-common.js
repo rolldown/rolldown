@@ -996,6 +996,13 @@ export class DevRuntime {
   /**
    * The URL that stores a long query and answers a token for it. A server with another output
    * base overrides this method, like `patchUrl`.
+   *
+   * The two do not resolve against the same base. `fetch` resolves a path-absolute URL against
+   * the page: the document base URL, which `<base href>` can change. The URLs that go to
+   * `import()` resolve against the URL of the runtime's own script. So when the page and the
+   * scripts come from different origins, the default POST goes to the page's server. A server
+   * for such pages overrides this method to return an absolute URL on the dev server, for example
+   * `new URL(path, import.meta.url).href` from an ES module, as Vite does.
    * @returns {string}
    */
   haveUrl() {

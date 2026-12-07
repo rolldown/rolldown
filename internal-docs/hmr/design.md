@@ -597,7 +597,9 @@ store refuses new queries instead:
 Vite's client resolves `haveUrl()` against its own module URL, the same
 way `import()` resolves the patch URL. With `server.origin` (backend
 integration), the page is on another origin, and the POST still goes to
-Vite.
+Vite. The default `haveUrl()` is path-absolute, and `fetch` resolves it
+against the page. So any other server whose page and scripts can come
+from different origins needs the same override.
 
 The POST keeps data on the server, so other sites must not reach it.
 The body type is not CORS-safelisted, and a plain form or a `no-cors`

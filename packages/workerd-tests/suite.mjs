@@ -243,11 +243,7 @@ assert.deepEqual(
   { entries: [multiModuleBuild.fileName] },
   'the emitted manifest must describe the real bundle',
 );
-assert.equal(
-  multiModuleBuild.liveDelta,
-  0,
-  'build({wasmModule}) must dispose its private instance',
-);
+assert.equal(multiModuleBuild.disposed, true, 'the instance must dispose after the build');
 
 // Prove the OUTPUT is correct, not merely well-shaped: execute the chunk workerd
 // generated and check the value it computes. workerd forbids dynamic code
@@ -296,21 +292,9 @@ assert.equal(
   0,
   'a failed build must leave the caller-owned instance disposable',
 );
-// `build({ wasmModule })` owns a private instance only build() can dispose, so a
-// failed build that forgets strands a whole Wasm instance in the 128 MiB isolate.
-const ownedFailure = errorSurface.ownedFailure;
-assert.ok(ownedFailure.caught, 'the failing build({wasmModule}) must reject');
-assert.equal(ownedFailure.caught.isError, true, 'the rejection must be a real Error');
-assert.match(ownedFailure.caught.message, /definitely-not-resolvable/);
-assert.equal(
-  ownedFailure.liveDelta,
-  0,
-  'a FAILED build({wasmModule}) must still dispose the private instance it created',
-);
 console.log(
   `  [2/10] error surface            ok  (${caught.errorCount} error(s), code frame ` +
-    `inlined in message, ${caught.frameCount} separate .frame, ` +
-    `failed build({wasmModule}) self-disposed) ${elapsed()}`,
+    `inlined in message, ${caught.frameCount} separate .frame) ${elapsed()}`,
 );
 
 // --- CASE 3: lifecycle contracts -------------------------------------------
@@ -419,11 +403,7 @@ assert.equal(
   'string',
   'an awaited this.load() must still deliver the module info',
 );
-assert.equal(
-  fireAndForgetLoad.liveDelta,
-  0,
-  'build({wasmModule}) must dispose its private instance',
-);
+assert.equal(fireAndForgetLoad.disposed, true, 'the instance must dispose after the build');
 console.log(`  [6/10] fire-and-forget load     ok  ${elapsed()}`);
 
 // --- CASE 7: failed-build reuse --------------------------------------------
@@ -460,11 +440,7 @@ assert.ok(
   !transformMinify.minCode.includes('first') && transformMinify.minCode.includes('export'),
   `minify did not mangle: ${transformMinify.minCode}`,
 );
-assert.equal(
-  transformMinify.liveDelta,
-  0,
-  'transform({wasmModule}) must dispose its private instance',
-);
+assert.equal(transformMinify.liveDelta, 0, 'the transform case must leak no instance');
 console.log(`  [8/10] transform + minify       ok  ${elapsed()}`);
 
 // --- CASE 9: modules fetched over the network inside hooks ------------------
@@ -475,7 +451,7 @@ assert.ok(
   `sibling imports must be fetched concurrently, saw at most ${cdnStats.maxInFlight} at once`,
 );
 assert.equal(cdnFetch.moduleCount, 5);
-assert.equal(cdnFetch.liveDelta, 0, 'build({wasmModule}) must dispose its private instance');
+assert.equal(cdnFetch.disposed, true, 'the instance must dispose after the build');
 const cdnModule = await import(
   `data:text/javascript;base64,${Buffer.from(cdnFetch.code).toString('base64')}`
 );

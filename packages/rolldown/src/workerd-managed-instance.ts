@@ -61,12 +61,12 @@ interface InstanceState {
 // Only this module can count operations; the public handle carries no counter.
 const states = new WeakMap<WorkerdRolldownInstance, InstanceState>();
 
-function stateOf(instance: WorkerdRolldownInstance): InstanceState {
-  const state = states.get(instance);
+function stateOf(instance: WorkerdRolldownInstance | undefined): InstanceState {
+  const state = instance === undefined ? undefined : states.get(instance);
   if (state === undefined) {
     throw new TypeError(
       'Expected a workerd Rolldown instance created by createInstance(); ' +
-        'pass it as the `instance` option or pass a compiled `wasmModule` instead',
+        'pass it as the `instance` option',
     );
   }
   return state;
@@ -84,7 +84,7 @@ function usableLoader(state: InstanceState): WasiInstance {
  * past disposal keeps the dead instance's memory alive. Throws once disposal
  * has started.
  */
-export function instanceExports(instance: WorkerdRolldownInstance): WasiBinding {
+export function instanceExports(instance: WorkerdRolldownInstance | undefined): WasiBinding {
   return usableLoader(stateOf(instance)).exports;
 }
 
@@ -93,42 +93,19 @@ export function instanceExports(instance: WorkerdRolldownInstance): WasiBinding 
  * active binding of this module copy, and count it until
  * {@linkcode exitInstance}.
  */
-export function enterInstance(instance: WorkerdRolldownInstance): void {
+export function enterInstance(instance: WorkerdRolldownInstance | undefined): void {
   // Throws while another instance is the active binding.
   __enterWorkerdBinding(instanceExports(instance));
   stateOf(instance).active += 1;
 }
 
 /** @internal End one build started by {@linkcode enterInstance}. */
-export function exitInstance(instance: WorkerdRolldownInstance): void {
+export function exitInstance(instance: WorkerdRolldownInstance | undefined): void {
   const state = stateOf(instance);
   if (state.active === 0) return;
   state.active -= 1;
   // `dispose()` refuses while `active > 0`, so the loader is still present.
   __exitWorkerdBinding(state.loader!.exports);
-}
-
-/**
- * @internal Dispose a private `build({ wasmModule })` instance, retrying the
- * loader's retryable ERR_NAPI_WASI_CLEANUP_PENDING one macrotask apart. A
- * settlement still queued after three drains is stuck: the last error is
- * thrown and the handle is dropped. A completed loader `dispose()` destroys
- * the environment and drops this handle's reference; the Memory itself is
- * reclaimed only when the host garbage-collects it, which workerd rarely does.
- * A dropped stuck instance is reclaimed the same way, so holding it here would
- * not free it sooner; it would only add one more retry.
- */
-export async function disposePrivateInstance(instance: WorkerdRolldownInstance): Promise<void> {
-  let error: unknown;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 0));
-    try {
-      return await instance.dispose();
-    } catch (cause) {
-      error = cause;
-    }
-  }
-  throw error;
 }
 
 /**

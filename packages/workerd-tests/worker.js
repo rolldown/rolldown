@@ -41,6 +41,18 @@ async function settle(work, describe = () => true) {
 
 const isChunk = (result) => result?.output?.[0]?.type === 'chunk';
 
+/** Run `run` on a new instance, dispose it, and report whether disposal completed. */
+async function withInstance(run) {
+  const instance = await createInstance(wasmModule);
+  let report;
+  try {
+    report = await run(instance);
+  } finally {
+    await instance.dispose();
+  }
+  return { ...report, disposed: instance.disposed };
+}
+
 // ---------------------------------------------------------------------------
 // Behaviour graph: a 26-module fan. 1 entry + 4 features * 5 leaves + 1 shared.
 // Every hook is load-bearing by construction:
@@ -188,15 +200,18 @@ function emitManifestPlugin(trace) {
 async function caseMultiModuleBuild() {
   const trace = newTrace();
   const files = fanFiles();
-  const before = getWorkerdRuntimeStats().liveInstances;
-  const result = await build({
-    wasmModule,
-    input: 'fan:entry.js',
-    plugins: [fanPlugin(trace, files), emitManifestPlugin(trace)],
-    output: { format: 'esm' },
+  return withInstance(async (instance) => {
+    const result = await build({
+      instance,
+      input: 'fan:entry.js',
+      plugins: [fanPlugin(trace, files), emitManifestPlugin(trace)],
+      output: { format: 'esm' },
+    });
+    return describeMultiModuleBuild(result, trace);
   });
-  const after = getWorkerdRuntimeStats().liveInstances;
+}
 
+function describeMultiModuleBuild(result, trace) {
   const chunks = result.output.filter((item) => item.type === 'chunk');
   const assets = result.output.filter((item) => item.type === 'asset');
   const chunk = chunks[0];
@@ -216,7 +231,6 @@ async function caseMultiModuleBuild() {
     manifestSource: manifest ? String(manifest.source) : null,
     leftoverLeafToken: chunk?.code?.includes('__LEAF_FACTOR__') ?? null,
     leftoverStampToken: chunk?.code?.includes('__STAMP__') ?? null,
-    liveDelta: after - before,
   };
 }
 
@@ -253,34 +267,11 @@ async function caseErrorSurface() {
   } finally {
     await instance.dispose();
   }
-  // Read before the owned-instance half below, so the two deltas cannot mask
-  // each other.
-  const callerOwnedLiveDelta = getWorkerdRuntimeStats().liveInstances - baseline;
-
-  // The half above disposes explicitly; `build({ wasmModule })` is the path that can
-  // leak, since only build() itself can dispose its private instance.
-  const ownedBaseline = getWorkerdRuntimeStats().liveInstances;
-  let ownedCaught = null;
-  try {
-    await build({
-      wasmModule,
-      input: 'fan:bad-entry.js',
-      plugins: [fanPlugin(newTrace(), files)],
-    });
-  } catch (error) {
-    ownedCaught = errInfo(error);
-  }
-  const ownedFailure = {
-    caught: ownedCaught,
-    liveDelta: getWorkerdRuntimeStats().liveInstances - ownedBaseline,
-  };
-
   return {
     caught,
     reuse,
     disposed: instance.disposed,
-    liveDelta: callerOwnedLiveDelta,
-    ownedFailure,
+    liveDelta: getWorkerdRuntimeStats().liveInstances - baseline,
   };
 }
 
@@ -468,39 +459,38 @@ async function caseConcurrency() {
 // load runs alongside as the control.
 async function caseFireAndForgetLoad() {
   const files = fanFiles();
-  const before = getWorkerdRuntimeStats().liveInstances;
   let awaitedCodeType = null;
-  const result = await build({
-    wasmModule,
-    input: 'fan:entry.js',
-    plugins: [
-      {
-        name: 'fire-and-forget-load',
-        buildStart() {
-          // Documented shape: trigger loading, deliberately no await.
-          this.load({ id: 'fan:shared.js' });
+  return withInstance(async (instance) => {
+    const result = await build({
+      instance,
+      input: 'fan:entry.js',
+      plugins: [
+        {
+          name: 'fire-and-forget-load',
+          buildStart() {
+            // Documented shape: trigger loading, deliberately no await.
+            this.load({ id: 'fan:shared.js' });
+          },
+          async load(id) {
+            // cycle-load-error shape: un-awaited self-load of the module
+            // currently loading (a CYCLE_LOADING warning, never an error).
+            this.load({ id });
+            if (id === 'fan:entry.js') {
+              const info = await this.load({ id: 'fan:leaf-0-0.js' });
+              awaitedCodeType = typeof info?.code;
+            }
+            return null;
+          },
         },
-        async load(id) {
-          // cycle-load-error shape: un-awaited self-load of the module
-          // currently loading (a CYCLE_LOADING warning, never an error).
-          this.load({ id });
-          if (id === 'fan:entry.js') {
-            const info = await this.load({ id: 'fan:leaf-0-0.js' });
-            awaitedCodeType = typeof info?.code;
-          }
-          return null;
-        },
-      },
-      fanPlugin(newTrace(), files),
-    ],
-    output: { format: 'esm' },
+        fanPlugin(newTrace(), files),
+      ],
+      output: { format: 'esm' },
+    });
+    return {
+      chunkCount: result.output.filter((item) => item.type === 'chunk').length,
+      awaitedCodeType,
+    };
   });
-  const after = getWorkerdRuntimeStats().liveInstances;
-  return {
-    chunkCount: result.output.filter((item) => item.type === 'chunk').length,
-    awaitedCodeType,
-    liveDelta: after - before,
-  };
 }
 
 // CASE 7: a caller-owned instance still builds after repeated failed builds.
@@ -572,14 +562,14 @@ async function caseCapabilities() {
 // CASE 8: single-file transform and minify, the esbuild-wasm `transform` use.
 async function caseTransformMinify() {
   const before = getWorkerdRuntimeStats().liveInstances;
-  const ts = await transform(
-    'input.ts',
-    'enum E { A = 1 }\nexport const x: number = E.A as number;\nexport function f<T>(v: T): T { return v; }\n',
-    { wasmModule },
-  );
   const instance = await createInstance(wasmModule);
   let report;
   try {
+    const ts = await transform(
+      'input.ts',
+      'enum E { A = 1 }\nexport const x: number = E.A as number;\nexport function f<T>(v: T): T { return v; }\n',
+      { instance },
+    );
     const jsx = await transform(
       'app.tsx',
       'export const App = () => <div className="a">{1 + 1}</div>;\n',
@@ -642,21 +632,21 @@ function cdnPlugin(stats) {
 }
 
 async function caseCdnFetch() {
-  const before = getWorkerdRuntimeStats().liveInstances;
   const stats = { fetches: 0 };
-  const result = await build({
-    wasmModule,
-    input: 'https://cdn.test/app/main.js',
-    plugins: [cdnPlugin(stats)],
-    output: { format: 'esm', minify: true },
+  return withInstance(async (instance) => {
+    const result = await build({
+      instance,
+      input: 'https://cdn.test/app/main.js',
+      plugins: [cdnPlugin(stats)],
+      output: { format: 'esm', minify: true },
+    });
+    const chunk = result.output.find((item) => item.type === 'chunk');
+    return {
+      fetches: stats.fetches,
+      code: chunk.code,
+      moduleCount: Object.keys(chunk.modules).length,
+    };
   });
-  const chunk = result.output.find((item) => item.type === 'chunk');
-  return {
-    fetches: stats.fetches,
-    code: chunk.code,
-    moduleCount: Object.keys(chunk.modules).length,
-    liveDelta: getWorkerdRuntimeStats().liveInstances - before,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -669,11 +659,9 @@ export default {
         // One warm-up build first, so the cases start from a warm isolate: it
         // pays the first-touch Wasm growth.
         const files = fanFiles();
-        await build({
-          wasmModule,
-          input: 'fan:entry.js',
-          plugins: [fanPlugin(newTrace(), files)],
-        });
+        await withInstance((instance) =>
+          build({ instance, input: 'fan:entry.js', plugins: [fanPlugin(newTrace(), files)] }),
+        );
 
         const report = {
           ok: true,

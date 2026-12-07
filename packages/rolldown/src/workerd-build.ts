@@ -11,34 +11,23 @@ import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minif
 import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
 import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
 import {
-  createInstance,
-  disposePrivateInstance,
   enterInstance,
   exitInstance,
   type WorkerdRolldownInstance,
 } from './workerd-managed-instance';
 
-export interface WorkerdBuildOptions extends InputOptions {
+/** Where a workerd call runs. */
+export interface WorkerdInstanceTarget {
   /**
    * A live instance created by `createInstance()`. The caller keeps ownership
-   * and disposes it. Pass exactly one of `instance` or `wasmModule`.
+   * and disposes it.
    */
-  instance?: WorkerdRolldownInstance;
-  /**
-   * A precompiled threadless Rolldown Wasm module (for workerd: imported under
-   * a `CompiledWasm` rule, e.g. `import mod from '@rolldown/workerd/wasm'`).
-   * `build()` creates a private instance and disposes it before returning.
-   * Pass exactly one of `instance` or `wasmModule`.
-   */
-  wasmModule?: WebAssembly.Module | PromiseLike<WebAssembly.Module>;
-  /** Output options for the in-memory `generate()` pass. */
-  output?: OutputOptions;
+  instance: WorkerdRolldownInstance;
 }
 
-/** Where a workerd call runs: pass exactly one of `instance` or `wasmModule`. */
-export interface WorkerdInstanceTarget {
-  instance?: WorkerdRolldownInstance;
-  wasmModule?: WebAssembly.Module | PromiseLike<WebAssembly.Module>;
+export interface WorkerdBuildOptions extends InputOptions, WorkerdInstanceTarget {
+  /** Output options for the in-memory `generate()` pass. */
+  output?: OutputOptions;
 }
 
 export interface WorkerdTransformOptions extends TransformOptions, WorkerdInstanceTarget {}
@@ -68,62 +57,11 @@ function toPlainOutputItem(item: OutputChunk | OutputAsset): OutputChunk | Outpu
   return plain as unknown as OutputChunk | OutputAsset;
 }
 
-async function runOn<T>(instance: WorkerdRolldownInstance, run: () => T | Promise<T>): Promise<T> {
-  enterInstance(instance);
-  try {
-    return await run();
-  } finally {
-    exitInstance(instance);
-  }
-}
-
-/**
- * Record a failed private dispose on the build error without throwing, so the
- * build error is always what `build()` rejects with. The disposal error becomes
- * `cause`; a cause the error already has is kept beside it in an
- * AggregateError. A thrown value that is not an object, or whose `cause` cannot
- * be read or can be neither assigned nor redefined, drops the disposal error.
- * See internal-docs/workerd-managed-instance/implementation.md (invariant 6).
- */
-function attachDisposeError(error: unknown, disposeError: unknown): void {
-  if (Object(error) !== error) return;
-  const target = error as { cause?: unknown };
-  try {
-    const value =
-      target.cause === undefined
-        ? disposeError
-        : new AggregateError(
-            [target.cause, disposeError],
-            'Disposing the private workerd Rolldown instance also failed',
-          );
-    let assigned = false;
-    try {
-      assigned = Reflect.set(target, 'cause', value);
-    } catch {}
-    if (!assigned) {
-      Object.defineProperty(target, 'cause', {
-        value,
-        writable: true,
-        configurable: true,
-        enumerable: false,
-      });
-    }
-  } catch {}
-}
-
-/**
- * Run `run` on `target.instance`, or on a private instance made from `target.wasmModule` and disposed
- * before returning.
- */
-async function onInstance<T>(
+async function runOn<T>(
   api: string,
-  target: WorkerdInstanceTarget,
+  instance: WorkerdRolldownInstance | undefined,
   run: () => T | Promise<T>,
 ): Promise<T> {
-  const { instance, wasmModule } = target;
-  if ((instance === undefined) === (wasmModule === undefined)) {
-    throw new TypeError(`Pass exactly one of \`instance\` or \`wasmModule\` to ${api}()`);
-  }
   if (
     (bindingNamespace as { __isWorkerdBindingProxy?: unknown }).__isWorkerdBindingProxy !== true
   ) {
@@ -135,19 +73,12 @@ async function onInstance<T>(
   }
   // No await before entering: a `dispose()` made right after this call is
   // refused instead of starting first.
-  if (instance !== undefined) return runOn(instance, run);
-  const owned = await createInstance(wasmModule!);
-  let result: T;
+  enterInstance(instance);
   try {
-    result = await runOn(owned, run);
-  } catch (error) {
-    await disposePrivateInstance(owned).catch((disposeError: unknown) =>
-      attachDisposeError(error, disposeError),
-    );
-    throw error;
+    return await run();
+  } finally {
+    exitInstance(instance);
   }
-  await disposePrivateInstance(owned);
-  return result;
 }
 
 /**
@@ -156,8 +87,8 @@ async function onInstance<T>(
  * instance rejects while one is active, so share one module-scope instance.
  */
 export async function build(options: WorkerdBuildOptions): Promise<RolldownOutput> {
-  const { instance, wasmModule, output = {}, ...inputOptions } = options ?? {};
-  return onInstance('build', { instance, wasmModule }, async () => {
+  const { instance, output = {}, ...inputOptions }: Partial<WorkerdBuildOptions> = options ?? {};
+  return runOn('build', instance, async () => {
     try {
       return toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false }));
     } finally {
@@ -185,10 +116,8 @@ export async function transform(
   sourceText: string,
   options: WorkerdTransformOptions,
 ): Promise<TransformResult> {
-  const { instance, wasmModule, ...transformOptions } = options ?? {};
-  return onInstance('transform', { instance, wasmModule }, () =>
-    transformSync(filename, sourceText, transformOptions),
-  );
+  const { instance, ...transformOptions }: Partial<WorkerdTransformOptions> = options ?? {};
+  return runOn('transform', instance, () => transformSync(filename, sourceText, transformOptions));
 }
 
 /** Minify one file. */
@@ -197,8 +126,6 @@ export async function minify(
   sourceText: string,
   options: WorkerdMinifyOptions,
 ): Promise<MinifyResult> {
-  const { instance, wasmModule, ...minifyOptions } = options ?? {};
-  return onInstance('minify', { instance, wasmModule }, () =>
-    minifySync(filename, sourceText, minifyOptions),
-  );
+  const { instance, ...minifyOptions }: Partial<WorkerdMinifyOptions> = options ?? {};
+  return runOn('minify', instance, () => minifySync(filename, sourceText, minifyOptions));
 }

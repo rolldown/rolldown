@@ -36,6 +36,13 @@ and web pages without cross-origin isolation. The machinery:
 
 ## Rejected alternatives
 
+- **A `wasmModule` option that makes a private instance per call.** Used per
+  request, it breaks: two overlapping requests make two instances, and the
+  second build rejects because only one instance can run builds at a time. Each
+  private instance also keeps its memory until a host GC, which workerd rarely
+  runs. It needed dispose retries and a rule for a dispose that fails after a
+  failed build, which changed the user's `error.cause`. Every call takes a
+  caller-owned `instance` instead.
 - **One package with a `./workerd` subpath** (`@rolldown/browser/workerd`,
   what the PR first shipped). `@rolldown/browser` then had to pick one build
   for its root. With the threadless build, a page that can be isolated lost the

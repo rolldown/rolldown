@@ -574,49 +574,57 @@ describe('workerd build() against the built dist', () => {
     }
   }, 180_000);
 
-  test('build({ wasmModule }) disposes its private instance whether the build succeeds or fails', async () => {
+  test('a failed build rejects and leaves the instance to build again and dispose', async () => {
     const { workerd, wasmModule } = await loadDistWorkerd();
     const graph = makeVirtualGraph(3);
-    const before = workerd.getWorkerdRuntimeStats().liveInstances;
-    const result = await workerd.build({
-      wasmModule,
-      input: 'virt:entry.js',
-      plugins: [graph.plugin()],
-    });
-    expect(result.output[0].type).toBe('chunk');
-    expect(workerd.getWorkerdRuntimeStats().liveInstances).toBe(before);
-
-    await expect(
-      workerd.build({ wasmModule, input: 'virt:missing.js', plugins: [graph.plugin()] }),
-    ).rejects.toThrow(/virt:missing\.js/);
-    expect(workerd.getWorkerdRuntimeStats().liveInstances).toBe(before);
+    const instance = await workerd.createInstance(wasmModule);
+    try {
+      await expect(
+        workerd.build({ instance, input: 'virt:missing.js', plugins: [graph.plugin()] }),
+      ).rejects.toThrow(/virt:missing\.js/);
+      const result = await workerd.build({
+        instance,
+        input: 'virt:entry.js',
+        plugins: [graph.plugin()],
+      });
+      expect(result.output[0].type).toBe('chunk');
+    } finally {
+      await instance.dispose();
+    }
+    expect(instance.disposed).toBe(true);
   }, 180_000);
 
   // The binding wrappers' methods close over their instance's emnapi env, so a
   // result that kept them would keep the disposed instance's Memory alive.
-  test('a retained build({ wasmModule }) result holds no binding wrapper and stays readable', async () => {
+  test('a result kept past dispose() holds no binding wrapper and stays readable', async () => {
     const { workerd, wasmModule } = await loadDistWorkerd();
     const graph = makeVirtualGraph(3);
-    const result = await workerd.build({
-      wasmModule,
-      input: 'virt:entry.js',
-      plugins: [
-        graph.plugin(),
-        {
-          name: 'emit-assets',
-          generateBundle() {
-            const context = this as { emitFile: (file: object) => string };
-            context.emitFile({
-              type: 'asset',
-              fileName: 'bin.dat',
-              source: new Uint8Array([1, 2, 3, 4]),
-            });
-            context.emitFile({ type: 'asset', fileName: 'note.txt', source: 'text asset' });
+    const instance = await workerd.createInstance(wasmModule);
+    let result: Awaited<ReturnType<typeof workerd.build>>;
+    try {
+      result = await workerd.build({
+        instance,
+        input: 'virt:entry.js',
+        plugins: [
+          graph.plugin(),
+          {
+            name: 'emit-assets',
+            generateBundle() {
+              const context = this as { emitFile: (file: object) => string };
+              context.emitFile({
+                type: 'asset',
+                fileName: 'bin.dat',
+                source: new Uint8Array([1, 2, 3, 4]),
+              });
+              context.emitFile({ type: 'asset', fileName: 'note.txt', source: 'text asset' });
+            },
           },
-        },
-      ],
-      output: { sourcemap: true },
-    });
+        ],
+        output: { sourcemap: true },
+      });
+    } finally {
+      await instance.dispose();
+    }
 
     expect((result as unknown as { bindingOutputs?: unknown }).bindingOutputs).toBeUndefined();
     const chunks = result.output.filter((item) => item.type === 'chunk');
@@ -663,20 +671,26 @@ describe('workerd build() against the built dist', () => {
 });
 
 describe('workerd output ownership against the built dist', () => {
-  test('chunk.modules stays fully readable after build({ wasmModule }) disposed its private instance', async () => {
+  test('chunk.modules stays fully readable after its instance is disposed', async () => {
     const { workerd, wasmModule } = await loadDistWorkerd();
     const graph = makeVirtualGraph(10);
-    const result = await workerd.build({
-      wasmModule,
-      input: 'virt:entry.js',
-      plugins: [graph.plugin()],
-      output: { format: 'esm' },
-    });
+    const instance = await workerd.createInstance(wasmModule);
+    let result: Awaited<ReturnType<typeof workerd.build>>;
+    try {
+      result = await workerd.build({
+        instance,
+        input: 'virt:entry.js',
+        plugins: [graph.plugin()],
+        output: { format: 'esm' },
+      });
+    } finally {
+      await instance.dispose();
+    }
 
     const chunk = result.output[0] as OutputChunk;
     expect(chunk.type).toBe('chunk');
-    // The private instance is already disposed; every field of every module
-    // must be JS-owned plain data, not a live call into the native side.
+    // The instance is already disposed; every field of every module must be
+    // JS-owned plain data, not a live call into the native side.
     const ids = Object.keys(chunk.modules);
     expect(ids.length).toBeGreaterThan(0);
     let renderedCode = '';

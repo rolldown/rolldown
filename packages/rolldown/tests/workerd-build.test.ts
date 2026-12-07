@@ -1,9 +1,6 @@
-import vm from 'node:vm';
 import { describe, expect, test, vi } from 'vitest';
-import type { Plugin } from '../src';
 import * as bindingProxy from '../src/binding-workerd-proxy';
 import { RolldownMagicString as stubRolldownMagicString } from '../src/workerd-stubs/binding-magic-string';
-import type * as workerdEntryTypes from '../src/workerd';
 
 // `@napi-rs/cli` reports the loaded flavor's `platformArchABI`; the Rust
 // `get_runtime_capabilities()` report spells the same artifact differently.
@@ -147,21 +144,13 @@ describe('workerd build() source entry', () => {
     await expect(build({ instance: fakeInstance as never, input: 'x' })).rejects.toThrowError(
       /only functional from the bundled @rolldown\/workerd entry/,
     );
-    await expect(build({ input: 'x' } as never)).rejects.toThrowError(
-      /exactly one of `instance` or `wasmModule`/,
-    );
-    await expect(build({ instance: fakeInstance, wasmModule: {} } as never)).rejects.toThrowError(
-      /exactly one of `instance` or `wasmModule`/,
-    );
   }, 60_000);
 });
 
-describe('workerd build() private-instance disposal', () => {
-  test('retries a failed private dispose, then reports one that keeps failing and releases it', async () => {
-    let live = 0;
-    let failDisposals = 0;
-    let disposeCalls = 0;
+describe('workerd build() on a caller-owned instance', () => {
+  test('holds the instance until the build settles and rejects with the build error as thrown', async () => {
     let buildError: Error | undefined;
+    let disposeCalls = 0;
     vi.resetModules();
     vi.doMock('../src/binding.cjs', () => ({ __isWorkerdBindingProxy: true }));
     vi.doMock('../src/api/build', () => ({
@@ -170,218 +159,53 @@ describe('workerd build() private-instance disposal', () => {
         return { output: [] };
       },
     }));
-    // The loader's documented retryable failure: native cleanup still queued.
     vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
-      getDeferredRuntimeStats: () => ({ liveInstances: live }),
-      createInstance: async () => {
-        live += 1;
-        let disposed = false;
-        return {
-          exports: {},
-          memory: new WebAssembly.Memory({ initial: 1, maximum: 1 }),
-          memoryBytes: 65_536,
-          get disposed() {
-            return disposed;
-          },
-          async dispose() {
-            if (disposed) return;
-            disposeCalls += 1;
-            if (failDisposals > 0) {
-              failDisposals -= 1;
-              throw Object.assign(new Error('1 queued settlement(s); retry dispose()'), {
-                code: 'ERR_NAPI_WASI_CLEANUP_PENDING',
-              });
-            }
-            disposed = true;
-            live -= 1;
-          },
-        };
-      },
+      createInstance: async () => ({
+        exports: {},
+        memoryBytes: 65_536,
+        disposed: false,
+        async dispose() {
+          disposeCalls += 1;
+        },
+      }),
     }));
     try {
       const workerd = await import('../src/workerd');
-      const module = {} as WebAssembly.Module;
-      const liveInstances = () => workerd.getWorkerdRuntimeStats().liveInstances;
+      const instance = await workerd.createInstance({} as WebAssembly.Module);
 
-      // The first dispose rejects right after the build; the retry frees it.
-      failDisposals = 1;
-      await expect(workerd.build({ wasmModule: module, input: 'x' })).resolves.toEqual({
-        output: [],
-      });
-      expect(disposeCalls).toBe(2);
-      expect(liveInstances()).toBe(0);
-
-      // Build and every retry fail: the build error stays primary, with the
-      // dispose error as its cause, after exactly three tries.
-      failDisposals = Number.POSITIVE_INFINITY;
-      buildError = new Error('build failed');
-      disposeCalls = 0;
-      const failure = await workerd
-        .build({ wasmModule: module, input: 'x' })
-        .catch((error: unknown) => error);
-      expect(failure).toBe(buildError);
-      expect((failure as Error).cause).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
-      expect(disposeCalls).toBe(3);
-      // The mock counts an instance live until a dispose succeeds.
-      expect(liveInstances()).toBe(1);
-
-      // The handle was released, not kept: nothing retries its dispose.
-      failDisposals = 0;
-      buildError = undefined;
-      const next = await workerd.createInstance(module);
-      expect(disposeCalls).toBe(3);
-      await expect(workerd.build({ instance: next, input: 'x' })).resolves.toEqual({ output: [] });
-      expect(disposeCalls).toBe(3);
-      expect(liveInstances()).toBe(2);
+      const missingInstance = new TypeError(
+        'Expected a workerd Rolldown instance created by createInstance(); ' +
+          'pass it as the `instance` option',
+      );
+      const untyped = workerd as Record<keyof typeof workerd, (...args: unknown[]) => unknown>;
+      await expect(workerd.build({ input: 'x' } as never)).rejects.toThrowError(missingInstance);
+      await expect(untyped.build()).rejects.toThrowError(missingInstance);
+      await expect(untyped.transform('a.ts', 'let x')).rejects.toThrowError(missingInstance);
+      await expect(untyped.minify('a.js', 'let x')).rejects.toThrowError(missingInstance);
 
       // Entry is synchronous: a dispose() made right after build() is refused.
-      const building = workerd.build({ instance: next, input: 'x' });
-      const disposing = next.dispose();
-      await expect(disposing).rejects.toThrow(/with 1 active binding operation/);
+      const building = workerd.build({ instance, input: 'x' });
+      await expect(instance.dispose()).rejects.toThrow(/with 1 active binding operation;/);
       await expect(building).resolves.toEqual({ output: [] });
-      expect(next.disposed).toBe(false);
-      await next.dispose();
-      expect(liveInstances()).toBe(1);
+
+      // The build error itself, with its own `cause`, and the instance is released.
+      const cause = new Error('own cause');
+      buildError = new Error('build failed', { cause });
+      await expect(workerd.build({ instance, input: 'x' })).rejects.toBe(buildError);
+      expect(buildError.cause).toBe(cause);
+      buildError = undefined;
+
+      await instance.dispose();
+      expect(disposeCalls).toBe(1);
+      expect(instance.disposed).toBe(true);
+      await expect(workerd.build({ instance, input: 'x' })).rejects.toThrow(
+        'This workerd Rolldown instance has been disposed',
+      );
     } finally {
       vi.doUnmock('../src/binding.cjs');
       vi.doUnmock('../src/api/build');
       vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
       vi.resetModules();
     }
-  });
-
-  const pluginError = new Error('plugin failed');
-  const ownCause = new Error('own cause');
-
-  // `generate()` reports `pluginError`, and every private dispose rejects with
-  // the loader's retryable error, so `build({ wasmModule })` gives up after three tries.
-  async function withStuckPrivateDispose(
-    body: (workerd: typeof workerdEntryTypes, disposeCalls: () => number) => Promise<void>,
-  ): Promise<void> {
-    let disposeCalls = 0;
-    vi.resetModules();
-    vi.doMock('../src/binding.cjs', () => ({
-      __isWorkerdBindingProxy: true,
-      BindingBundler: class {
-        closed = false;
-        async generate() {
-          return { isBindingErrors: true, errors: [{ type: 'JsError', field0: pluginError }] };
-        }
-        async close() {
-          this.closed = true;
-        }
-      },
-    }));
-    vi.doMock('../src/utils/create-bundler-option', () => ({
-      createBundlerOptions: async () => ({}),
-    }));
-    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
-      getDeferredRuntimeStats: () => ({ liveInstances: 0 }),
-      createInstance: async () => ({
-        exports: {},
-        memory: new WebAssembly.Memory({ initial: 1, maximum: 1 }),
-        memoryBytes: 65_536,
-        disposed: false,
-        async dispose() {
-          disposeCalls += 1;
-          throw Object.assign(new Error('1 queued settlement(s); retry dispose()'), {
-            code: 'ERR_NAPI_WASI_CLEANUP_PENDING',
-          });
-        },
-      }),
-    }));
-    try {
-      await body(await import('../src/workerd'), () => disposeCalls);
-    } finally {
-      vi.doUnmock('../src/binding.cjs');
-      vi.doUnmock('../src/utils/create-bundler-option');
-      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
-      vi.resetModules();
-    }
-  }
-
-  // An `options` hook error reaches the private dispose as thrown.
-  function rejectionFromOptionsHook(
-    workerd: typeof workerdEntryTypes,
-    thrown: unknown,
-  ): Promise<unknown> {
-    const plugin: Plugin = {
-      name: 'throws-from-options',
-      options() {
-        throw thrown;
-      },
-    };
-    return workerd
-      .build({ wasmModule: {} as WebAssembly.Module, input: 'x', plugins: [plugin] })
-      .catch((error: unknown) => error);
-  }
-
-  // Through the real `RolldownBuild` failure path.
-  test('a failed build keeps a stuck private dispose as its `cause`', async () => {
-    await withStuckPrivateDispose(async (workerd, disposeCalls) => {
-      const failure = (await workerd
-        .build({ wasmModule: {} as WebAssembly.Module, input: 'x' })
-        .catch((error: unknown) => error)) as Error & { errors?: unknown[] };
-      expect(failure).toBeInstanceOf(Error);
-      expect(failure.message).toMatch(/^Build failed with 1 error/);
-      expect(failure.errors).toEqual([pluginError]);
-      expect(disposeCalls()).toBe(3);
-      expect(failure.cause).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
-    });
-  });
-
-  test.each<[string, PropertyDescriptor]>([
-    ['read-only', { value: ownCause, writable: false, configurable: true }],
-    ['getter-only', { get: () => ownCause, configurable: true }],
-    [
-      'throwing-setter',
-      {
-        get: () => ownCause,
-        set() {
-          throw new RangeError('cause setter failed');
-        },
-        configurable: true,
-      },
-    ],
-  ])('a stuck private dispose joins a %s `cause` and keeps the build error', async (_, cause) => {
-    await withStuckPrivateDispose(async (workerd, disposeCalls) => {
-      const hookError = new Error('options hook failed');
-      Object.defineProperty(hookError, 'cause', cause);
-      expect(await rejectionFromOptionsHook(workerd, hookError)).toBe(hookError);
-      expect(disposeCalls()).toBe(3);
-      expect(hookError.cause).toBeInstanceOf(AggregateError);
-      const [first, second] = (hookError.cause as AggregateError).errors;
-      expect(first).toBe(ownCause);
-      expect(second).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
-    });
-  });
-
-  test('a stuck private dispose becomes the `cause` of a build error from another realm', async () => {
-    await withStuckPrivateDispose(async (workerd) => {
-      const hookError = vm.runInNewContext('new Error("options hook failed")') as Error;
-      expect(hookError).not.toBeInstanceOf(Error);
-      expect(await rejectionFromOptionsHook(workerd, hookError)).toBe(hookError);
-      expect(hookError.cause).toMatchObject({ code: 'ERR_NAPI_WASI_CLEANUP_PENDING' });
-    });
-  });
-
-  // Nothing else is thrown in place of a build error that cannot carry the
-  // disposal error.
-  test('a frozen build error is rethrown unchanged when the private dispose is stuck', async () => {
-    await withStuckPrivateDispose(async (workerd, disposeCalls) => {
-      const hookError = Object.freeze(new Error('options hook failed', { cause: ownCause }));
-      expect(await rejectionFromOptionsHook(workerd, hookError)).toBe(hookError);
-      expect(disposeCalls()).toBe(3);
-      expect(hookError.cause).toBe(ownCause);
-    });
-  });
-
-  test('a thrown primitive is rethrown unchanged when the private dispose is stuck', async () => {
-    await withStuckPrivateDispose(async (workerd, disposeCalls) => {
-      expect(await rejectionFromOptionsHook(workerd, 'options hook failed')).toBe(
-        'options hook failed',
-      );
-      expect(disposeCalls()).toBe(3);
-    });
   });
 });

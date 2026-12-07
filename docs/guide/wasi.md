@@ -109,11 +109,6 @@ export default {
 - Each `createInstance()` call has its own Wasm memory and runtime, but only one
   instance can run builds at a time: builds on the same instance may overlap,
   and a build on another instance rejects.
-- Passing `wasmModule` instead of `instance` creates a private instance for one
-  call and disposes it before returning. Do not use it per request: two
-  overlapping requests then make two instances, so the second build can
-  reject, and each private instance keeps its memory until the host collects
-  it.
 - To release an instance, wait for its builds to settle, then
   `await instance.dispose()`. It rejects while a build is running; if cleanup
   itself rejects, call it again.
@@ -129,8 +124,8 @@ const wasmModule = await WebAssembly.compileStreaming(fetch(wasmUrl));
 ```
 
 `transform()` and `minify()` work on one file, like esbuild's `transform`.
-They take the same `instance` or `wasmModule` option as `build()`. Nothing is read
-from disk, so pass `tsconfig` as inline options when you need it:
+They take the same `instance` option as `build()`. Nothing is read from disk,
+so pass `tsconfig` as inline options when you need it:
 
 ```js
 import { minify, transform } from '@rolldown/workerd';

@@ -162,6 +162,42 @@ describe('persistent cache', () => {
     expect(out1).toEqual(await cleanBuild(() => [recordingPlugin([], true)]));
   });
 
+  test('a cached transform that reads another module description sees its new value', async () => {
+    const main = path.join(src, 'main.js');
+    const dep = path.join(src, 'dep.js');
+    writeFiles({ 'main.js': '// first', 'dep.js': '' });
+    const loads: string[] = [];
+    const plugin: Plugin = {
+      name: 'module-descriptions',
+      load: {
+        cache: true,
+        handler(id) {
+          if (id !== main) return;
+          const description = fs.readFileSync(id, 'utf8').slice(3);
+          loads.push(description);
+          return { code: "import './dep.js';", description };
+        },
+      },
+      transform: {
+        cache: true,
+        handler(_code, id) {
+          if (id === main) expect(this.getModuleInfo(id)?.description).toBe(loads.at(-1));
+          if (id === dep) {
+            return `console.log(${JSON.stringify(this.getModuleInfo(main)?.description)});`;
+          }
+        },
+      },
+    };
+
+    const run = () => build({ plugins: [plugin] });
+    expect((await run())[0].code).toContain('console.log("first")');
+    writeOld(main, '// second');
+    expect((await run())[0].code).toContain('console.log("second")');
+    expect((await run())[0].code).toContain('console.log("second")');
+    // Reading its own load result still lets the entry reuse it.
+    expect(loads).toEqual(['first', 'second']);
+  });
+
   test('a native MagicString map of a cached `transform` is saved and reused', async () => {
     writeFiles(BASIC_FILES);
     const makePlugins = (calls: string[]): Plugin[] => [

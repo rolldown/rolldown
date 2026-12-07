@@ -41,6 +41,12 @@ Events with no session span in scope fall back to the `unknown-session` id (`DEF
 
 Each line is a self-contained JSON object with an `action` discriminator field. Action events also carry `timestamp`, `session_id`, and `build_id` fields. `StringRef` entries contain only `action`, `id`, and `content` (no timestamp). The consumer reads the file and splits on newlines.
 
+### Descriptive metadata
+
+Each entry in `SessionMeta.plugins` can include `package_name`, `version` and `description`. Built-in plugins declare their default descriptions in Rust. JavaScript builds supply the name and version from the distribution's package manifest, including for automatically registered plugins. For plugins passed in a JavaScript config, the trace uses the instance's `plugin.meta`, including edits to a built-in's metadata.
+
+`ModuleGraphReady.modules[].description` carries the description supplied by the module's `load` hook. Rolldown also describes its own runtime module. Both are available through `getModuleInfo`, and restoring a module from the persistent cache restores its load description.
+
 ### Report mode
 
 With `devtools: { mode: 'report' }` the session writes no JSON-lines files. The writer

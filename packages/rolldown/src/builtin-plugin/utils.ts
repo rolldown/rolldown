@@ -4,8 +4,9 @@ import {
   BindingCallableBuiltinPlugin,
   type BindingViteManifestPluginConfig,
 } from '../binding.cjs';
-import { VERSION } from '../constants';
+import { rolldownPackage, VERSION } from '../constants/version';
 import { error, logPluginError } from '../log/logs';
+import type { PluginMeta } from '../plugin';
 import type { PluginContextData } from '../plugin/plugin-context-data';
 import type { ViteManifestPluginConfig } from './vite-manifest-plugin';
 
@@ -15,6 +16,8 @@ type BindingCallableBuiltinPluginLike = {
 
 // eslint-disable @typescript-eslint/no-unsafe-declaration-merging
 export class BuiltinPlugin {
+  meta: PluginMeta;
+
   /** Vite-specific option to control plugin ordering */
   enforce?: 'pre' | 'post';
 
@@ -22,7 +25,11 @@ export class BuiltinPlugin {
     public name: BindingBuiltinPluginName,
     // NOTE: has `_` to avoid conflict with `options` hook
     public _options?: unknown,
-  ) {}
+  ) {
+    this.meta = BindingCallableBuiltinPlugin.getMeta(name);
+    this.meta.packageName = rolldownPackage.name;
+    this.meta.version = VERSION;
+  }
 }
 
 const BUILTIN_PLUGIN_BRAND: unique symbol = Symbol.for('rolldown.BuiltinPlugin');

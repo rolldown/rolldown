@@ -34,6 +34,7 @@ test('load returns the original ESM and CJS helper code', async () => {
   const resolved = await plugin.resolveId.handler('@oxc-project/runtime/helpers/objectSpread2.js');
   const esmResult = await plugin.load.handler(resolved.id);
   expect(esmResult.code).toBe(await readRuntimeHelper('objectSpread2', true));
+  expect(esmResult.description).toContain('@oxc-project/runtime');
 
   const cjsId = resolved.id.replace('/helpers/esm/', '/helpers/');
   const cjsResult = await plugin.load.handler(cjsId);

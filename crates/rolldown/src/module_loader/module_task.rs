@@ -33,7 +33,7 @@ use crate::{
   },
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
   utils::{
-    load_source::{emit_new_url_asset, load_source},
+    load_source::{LoadMetadata, emit_new_url_asset, load_source},
     transform_source::transform_source,
   },
 };
@@ -75,7 +75,7 @@ struct StateAfterTransform {
   source: StrOrBytes,
   module_type: ModuleType,
   sourcemap_chain: Vec<SourcemapChainElement>,
-  declared_module_size: Option<usize>,
+  metadata: LoadMetadata,
   is_read_from_disk: bool,
   /// The number of actions that `load` and `transform` recorded. The actions after this number
   /// come from the resolve hooks.
@@ -162,14 +162,18 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       declared_side_effects_without_hook(&self.ctx.options, &self.resolved_id);
     // `getModuleInfo` shows the declared value from the start, so `load` already sees it, as in
     // Rollup.
-    self.ctx.set_module_info(ModuleInfo::placeholder(
+    let mut info = ModuleInfo::placeholder(
       id.clone(),
       self.is_user_defined_entry,
       Some(ModuleInfoSideEffects {
         decided: self.resolved_id.side_effects.map(HookSideEffects::declared),
         without_hook: side_effects_without_hook,
       }),
-    ));
+    );
+    if let Some((saved, _)) = &saved_result {
+      info.description = saved.description.clone();
+    }
+    self.ctx.set_module_info(info);
 
     let cache_recorder =
       (cache_key.is_some() && saved_result.is_none()).then(|| self.new_cache_recorder());
@@ -178,7 +182,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     // Do not take the value out: `resolved_id` becomes `originative_resolved_id`, and a refetch
     // (for example in the HMR stage) loads the module from it again.
     let mut hook_side_effects = self.resolved_id.side_effects;
-    let mut declared_module_size = None;
+    let mut metadata = LoadMetadata::default();
     let mut saved_resolves = None;
     let mut saved_resolve_actions = None;
     let (source, module_type, is_read_from_disk) = if let Some((mut saved, resolved)) = saved_result
@@ -186,19 +190,14 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       saved_resolves = Some(resolved);
       saved_resolve_actions = Some(std::mem::take(&mut saved.resolve_actions));
       self
-        .reuse_saved_result(
-          saved,
-          &mut sourcemap_chain,
-          &mut hook_side_effects,
-          &mut declared_module_size,
-        )
+        .reuse_saved_result(saved, &mut sourcemap_chain, &mut hook_side_effects, &mut metadata)
         .await?
     } else {
       self
         .load_source(
           &mut sourcemap_chain,
           &mut hook_side_effects,
-          &mut declared_module_size,
+          &mut metadata,
           self.magic_string_tx.clone(),
           cache_recorder.as_ref(),
           preloaded,
@@ -210,7 +209,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       source: source.clone(),
       module_type: module_type.clone(),
       sourcemap_chain: sourcemap_chain.clone(),
-      declared_module_size,
+      metadata: metadata.clone(),
       is_read_from_disk,
       action_count: recorder.action_count(),
     });
@@ -241,7 +240,12 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           replace_global_define_config: self.ctx.meta.replace_global_define_config.clone(),
           flat_options: self.flat_options,
         },
-        CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects, declared_module_size },
+        CreateModuleViewArgs {
+          source,
+          sourcemap_chain,
+          hook_side_effects,
+          declared_module_size: metadata.declared_module_size,
+        },
       )
       .await?;
 
@@ -250,6 +254,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
 
     let mut module = NormalModule {
       repr_name,
+      description: metadata.description,
       stable_id,
       id,
       debug_id: self.resolved_id.debug_id(&self.ctx.options.cwd),
@@ -490,7 +495,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     saved: SavedResult,
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
     hook_side_effects: &mut Option<HookSideEffects>,
-    declared_module_size: &mut Option<usize>,
+    metadata: &mut LoadMetadata,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     self.ctx.plugin_driver.replay_cache_actions(self.module_idx, saved.actions).await?;
     if let Some(v) = saved.hook_side_effects {
@@ -498,7 +503,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       *hook_side_effects = Some(v);
     }
     *sourcemap_chain = saved.sourcemap_chain;
-    *declared_module_size = saved.declared_module_size;
+    metadata.declared_module_size = saved.declared_module_size;
+    metadata.description = saved.description;
     self.watch_module_files(saved.is_read_from_disk, false);
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
@@ -536,7 +542,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       source,
       module_type,
       sourcemap_chain,
-      declared_module_size,
+      metadata,
       is_read_from_disk,
       action_count,
     } = state;
@@ -561,7 +567,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       hook_side_effects,
       js_meta,
       sourcemap_chain,
-      declared_module_size,
+      declared_module_size: metadata.declared_module_size,
+      description: metadata.description,
       is_read_from_disk,
       resolved,
       actions,
@@ -575,7 +582,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     &self,
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
     hook_side_effects: &mut Option<rolldown_common::side_effects::HookSideEffects>,
-    declared_module_size: &mut Option<usize>,
+    metadata: &mut LoadMetadata,
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
     cache_recorder: Option<&SharedModuleCacheRecorder>,
     preloaded: Option<Vec<u8>>,
@@ -587,7 +594,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       self.ctx.fs.clone(),
       sourcemap_chain,
       hook_side_effects,
-      declared_module_size,
+      metadata,
       &self.ctx.options,
       &mut is_read_from_disk,
       self.module_idx,
@@ -623,7 +630,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
             source,
             sourcemap_chain,
             hook_side_effects,
-            declared_module_size,
+            &mut metadata.declared_module_size,
             &mut module_type,
             magic_string_tx,
             cache_recorder,

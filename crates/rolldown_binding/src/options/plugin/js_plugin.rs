@@ -4,7 +4,7 @@ use anyhow::Context;
 use napi::bindgen_prelude::FnArgs;
 use rolldown_common::NormalModule;
 use rolldown_plugin::{
-  __inner::SharedPluginable, HookFilterArgs, HookUsage, Plugin, typedmap::TypedMapKey,
+  __inner::SharedPluginable, HookFilterArgs, HookUsage, Plugin, Pluginable, typedmap::TypedMapKey,
 };
 use rolldown_utils::filter_expression::filter_exprs_interpreter;
 use tracing::{Instrument, debug_span};
@@ -69,9 +69,14 @@ impl Deref for JsPlugin {
 }
 
 impl JsPlugin {
-  pub(crate) fn new_shared(inner: BindingPluginOptions) -> napi::Result<SharedPluginable> {
+  pub(crate) fn new_shared(mut inner: BindingPluginOptions) -> napi::Result<SharedPluginable> {
     let filter_expr_cache = inner.pre_compile_filter_expr()?;
-    Ok(Plugin::new_shared(Self { inner, filter_expr_cache }))
+    let meta = inner.meta.take();
+    let mut plugin = Pluginable::new(Self { inner, filter_expr_cache });
+    if let Some(meta) = meta {
+      plugin.set_meta(meta.into());
+    }
+    Ok(Arc::new(plugin))
   }
 }
 

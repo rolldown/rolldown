@@ -144,6 +144,7 @@ export function bindingifyPlugin(
   const result: BindingPluginOptions = {
     // The plugin name already normalized at `normalizePlugins`, see `packages/rolldown/src/utils/normalize-plugin-option.ts`
     name: plugin.name!,
+    meta: options.devtools ? plugin.meta : undefined,
     buildStart,
     buildStartMeta,
     resolveId,

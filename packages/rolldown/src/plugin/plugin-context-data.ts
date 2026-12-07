@@ -281,14 +281,17 @@ export class PluginContextData {
       return null;
     }
     const option = this.getModuleOption(id);
+    const recordingContext =
+      this.persistentCache && context.isCacheRecording() ? context : undefined;
     const info = transformModuleInfo(
       bindingInfo,
       option,
       context,
       this.moduleSideEffectsOption,
       warnWriteAfterBuildEnd,
+      recordingContext,
     );
-    if (this.persistentCache && context.isCacheRecording()) {
+    if (recordingContext) {
       // Other hooks can change `meta`, and a change through it is not a hook result. The
       // persistent cache tracks neither. Rust marks the `moduleSideEffects` getter and setter.
       let meta = option.meta;

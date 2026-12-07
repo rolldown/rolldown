@@ -11,6 +11,9 @@ use serde::Deserialize;
 )]
 pub struct DevtoolsOptions {
   pub session_id: Option<String>,
+  /// Package name and version of the JavaScript distribution that provides the built-in plugins.
+  #[cfg_attr(feature = "deserialize_bundler_options", serde(skip))]
+  pub builtin_plugin_package: Option<(String, String)>,
   /// `"full"` (default): write JSON-lines devtools logs to disk.
   /// `"report"`: aggregate the same event stream in-memory and emit an agent-readable
   /// report (`metrics.json` + `module-graph.json` + markdown views + per-build `history.jsonl`) instead of the

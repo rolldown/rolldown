@@ -56,6 +56,10 @@ impl LazyCompilationPlugin {
 }
 
 impl Plugin for LazyCompilationPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Defers compilation of dynamically imported modules until they are requested.",
+  );
+
   fn name(&self) -> std::borrow::Cow<'static, str> {
     "lazy-compilation".into()
   }
@@ -193,7 +197,13 @@ impl Plugin for LazyCompilationPlugin {
     } else {
       include_str!("./proxy-module-template.js").to_string()
     };
-    Ok(Some(rolldown_plugin::HookLoadOutput { code: ArcStr::from(code), ..Default::default() }))
+    Ok(Some(rolldown_plugin::HookLoadOutput {
+      code: ArcStr::from(code),
+      description: Some(arcstr::literal!(
+        "Proxy that requests a dynamically imported module for lazy compilation."
+      )),
+      ..Default::default()
+    }))
   }
 }
 

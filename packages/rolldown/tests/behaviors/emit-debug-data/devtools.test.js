@@ -1,4 +1,5 @@
-import { rolldown } from 'rolldown';
+import { rolldown, VERSION } from 'rolldown';
+import { viteModulePreloadPolyfillPlugin } from 'rolldown/experimental';
 import { replacePlugin } from 'rolldown/plugins';
 
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { expect, test } from 'vitest';
 // The `.rolldown` dir is generated under `InputOptions.cwd`, which `runBundle` sets to this directory.
 const dotRolldownFileName = join(import.meta.dirname, 'node_modules/.rolldown');
 const requestedSessionId = 'requested-devtools-session';
+const polyfillId = '\0vite/modulepreload-polyfill.js';
 
 function normalizePath(path) {
   return path.replaceAll('\\', '/');
@@ -23,6 +25,13 @@ test(`emit data for devtool`, async () => {
     rmSync(dotRolldownFileName, { recursive: true, force: true });
   }
 
+  const polyfill = viteModulePreloadPolyfillPlugin();
+  expect(polyfill.meta).toMatchObject({
+    packageName: 'rolldown',
+    version: VERSION,
+    description: expect.stringMatching(/preload/i),
+  });
+  polyfill.meta = { packageName: 'app-polyfill', description: 'Preloads the app shell.' };
   const renderedModuleSizes = await runBundle();
 
   const dotRolldownDir = readdirSync(dotRolldownFileName);
@@ -52,6 +61,12 @@ test(`emit data for devtool`, async () => {
 
   const moduleGraphReady = logs.find((event) => event.action === 'ModuleGraphReady');
   expect(moduleGraphReady).toBeDefined();
+  expect(moduleGraphReady.modules.find((module) => module.id === polyfillId)?.description).toMatch(
+    /modulepreload/i,
+  );
+  expect(
+    moduleGraphReady.modules.find((module) => module.id === '\0rolldown/runtime.js')?.description,
+  ).toMatch(/runtime/i);
   const entryModule = moduleGraphReady.modules.find((module) => /[\\/]index\.ts$/.test(module.id));
   expect(entryModule).toBeDefined();
   expect(entryModule.imports).toContainEqual(
@@ -202,9 +217,24 @@ test(`emit data for devtool`, async () => {
     .map((line) => JSON.parse(line));
   expect(metaEvents.length).toBeGreaterThan(0);
   expect(metaEvents.every((event) => event.session_id === requestedSessionId)).toBe(true);
+  const sessionMeta = metaEvents.find((event) => event.action === 'SessionMeta');
+  const pluginsByName = new Map(sessionMeta.plugins.map((plugin) => [plugin.name, plugin]));
+  expect(pluginsByName.get(polyfill.name)).toMatchObject({
+    package_name: polyfill.meta.packageName,
+    description: polyfill.meta.description,
+  });
+  expect(pluginsByName.get(polyfill.name)).not.toHaveProperty('version');
+  expect(pluginsByName.get('builtin:data-url')).toMatchObject({
+    package_name: 'rolldown',
+    version: VERSION,
+    description: expect.stringMatching(/data URL/i),
+  });
+  expect(pluginsByName.get('test')).toMatchObject({
+    package_name: 'example-plugin',
+    version: '1.0.0',
+  });
 
   // `is_js` comes from the plugin's implementation, not its name.
-  const pluginsByName = new Map(metaEvents[0].plugins.map((plugin) => [plugin.name, plugin]));
   expect(pluginsByName.get('test')?.is_js).toBe(true);
   expect(pluginsByName.get('rolldown:js-named-like-builtin')?.is_js).toBe(true);
   expect(pluginsByName.get('builtin:replace')?.is_js).toBe(false);
@@ -215,7 +245,7 @@ test(`emit data for devtool`, async () => {
         sessionId: requestedSessionId,
       },
       cwd: import.meta.dirname,
-      input: join(import.meta.dirname, 'index.ts'),
+      input: [join(import.meta.dirname, 'index.ts'), 'vite/modulepreload-polyfill'],
       resolve: {
         // This needs to be explicitly set for now because oxc resolver doesn't
         // assume default exports conditions. Rolldown will ship with a default that
@@ -223,12 +253,24 @@ test(`emit data for devtool`, async () => {
         conditionNames: ['import'],
       },
       plugins: [
+        polyfill,
         replacePlugin({ __DEVTOOLS_TEST_UNUSED__: '0' }),
         {
           name: 'rolldown:js-named-like-builtin',
         },
         {
           name: 'test',
+          meta: { packageName: 'example-plugin', version: '1.0.0' },
+          buildEnd() {
+            const info = this.getModuleInfo(polyfillId);
+            const original = info.description;
+            expect(original).toMatch(/modulepreload/i);
+            info.description = 'Local description';
+            expect(info.description).toBe('Local description');
+            info.description = undefined;
+            expect(info.description).toBeUndefined();
+            expect(this.getModuleInfo(polyfillId).description).toBe(original);
+          },
           renderChunk(code) {
             return code + '\n// test';
           },

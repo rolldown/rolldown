@@ -10,6 +10,9 @@ pub struct ModuleGraphReady {
 #[ts(export)]
 pub struct Module {
   pub id: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  #[ts(optional)]
+  pub description: Option<String>,
   pub is_external: bool,
   pub imports: Option<Vec<ModuleImport>>,
   pub importers: Option<Vec<String>>,

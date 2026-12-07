@@ -46,6 +46,10 @@ impl ViteTransformPlugin {
 
 /// only handle ecma like syntax, `jsx`,`tsx`,`ts`
 impl Plugin for ViteTransformPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Transforms JavaScript, TypeScript and JSX with Oxc for Vite.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-transform")
   }

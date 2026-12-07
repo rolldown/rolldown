@@ -21,6 +21,10 @@ pub struct IsolatedDeclarationPlugin {
 }
 
 impl Plugin for IsolatedDeclarationPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Generates TypeScript declaration files from individual modules.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:isolated-declaration")
   }

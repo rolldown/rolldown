@@ -72,6 +72,11 @@ impl BundleFactory {
     let maybe_guard =
       if opts.disable_tracing_setup { None } else { rolldown_tracing::try_init_tracing() };
 
+    let builtin_plugin_package = opts
+      .bundler_options
+      .devtools
+      .as_mut()
+      .and_then(|options| options.builtin_plugin_package.take());
     let PrepareBuildContext {
       fs,
       resolver,
@@ -83,7 +88,8 @@ impl BundleFactory {
 
     Self::check_prefer_builtin_feature(opts.plugins.as_slice(), &options, &mut warnings);
 
-    let inner_plugins_result = apply_inner_plugins(&options, &mut opts.plugins);
+    let inner_plugins_result =
+      apply_inner_plugins(&options, &mut opts.plugins, builtin_plugin_package);
 
     let file_emitter = Arc::new(FileEmitter::new(Arc::clone(&options)));
 

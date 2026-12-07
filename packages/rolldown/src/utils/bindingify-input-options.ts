@@ -7,7 +7,7 @@ import {
 } from '../binding.cjs';
 import type { BindingExperimentalOptions, BindingInputOptions } from '../binding.cjs';
 import { bindingifyManifestPlugin, isBuiltinPlugin } from '../builtin-plugin/utils';
-import { VERSION } from '../constants/version';
+import { rolldownPackage, VERSION } from '../constants/version';
 import { bindingifyBuiltInPlugin } from '../builtin-plugin/utils';
 import type { LogHandler } from '../log/log-handler';
 import type { LogLevelOption } from '../log/logging';
@@ -42,12 +42,14 @@ export function bindingifyInputOptions(
 ): BindingInputOptions {
   const plugins = rawPlugins.map((plugin) => {
     if (isBuiltinPlugin(plugin)) {
-      switch (plugin.name) {
-        case 'builtin:vite-manifest':
-          return bindingifyManifestPlugin(plugin, pluginContextData);
-        default:
-          return bindingifyBuiltInPlugin(plugin);
+      const binding =
+        plugin.name === 'builtin:vite-manifest'
+          ? bindingifyManifestPlugin(plugin, pluginContextData)
+          : bindingifyBuiltInPlugin(plugin);
+      if (inputOptions.devtools) {
+        binding.meta = plugin.meta ?? {};
       }
+      return binding;
     }
     return bindingifyPlugin(
       plugin as Plugin,
@@ -104,7 +106,10 @@ export function bindingifyInputOptions(
     makeAbsoluteExternalsRelative: bindingifyMakeAbsoluteExternalsRelative(
       inputOptions.makeAbsoluteExternalsRelative,
     ),
-    devtools: inputOptions.devtools,
+    devtools: inputOptions.devtools && {
+      ...inputOptions.devtools,
+      builtinPluginPackage: rolldownPackage,
+    },
     invalidateJsSideCache: pluginContextData.clear.bind(pluginContextData),
     resetJsModuleOptions: pluginContextData.resetModuleOptions.bind(pluginContextData),
     createJsModuleOptions: pluginContextData.createModuleOptions.bind(pluginContextData),

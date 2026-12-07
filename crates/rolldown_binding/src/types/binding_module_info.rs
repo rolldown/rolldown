@@ -66,6 +66,11 @@ impl BindingModuleInfo {
   pub fn code(&self) -> Option<&str> {
     self.inner.code.as_deref()
   }
+
+  #[napi(getter)]
+  pub fn description(&self) -> Option<&str> {
+    self.inner.description.as_deref()
+  }
 }
 
 pub fn to_binding_module_side_effects(

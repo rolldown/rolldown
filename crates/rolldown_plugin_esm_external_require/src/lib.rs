@@ -18,6 +18,10 @@ pub struct EsmExternalRequirePlugin {
 }
 
 impl Plugin for EsmExternalRequirePlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Rewrites require() calls to external dependencies as ES module imports.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:esm-external-require")
   }
@@ -155,7 +159,11 @@ impl Plugin for EsmExternalRequirePlugin {
         },
         ";"
       );
-      HookLoadOutput { code: code.into(), ..Default::default() }
+      HookLoadOutput {
+        code: code.into(),
+        description: Some(format!("Exposes the external module {module_id} to require() in ESM output.").into()),
+        ..Default::default()
+      }
     }))
   }
 

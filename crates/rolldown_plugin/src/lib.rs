@@ -25,7 +25,7 @@ pub use crate::{
   plugin::{
     HookAugmentChunkHashReturn, HookHotUpdateReturn, HookInjectionOutputReturn, HookLoadReturn,
     HookNoopReturn, HookRenderChunkReturn, HookResolveFileUrlReturn, HookResolveIdReturn,
-    HookTransformAstReturn, HookTransformReturn, Plugin,
+    HookTransformAstReturn, HookTransformReturn, OwnedPluginMeta, Plugin, PluginMeta,
   },
   plugin_context::{
     LoadPluginContext, PluginContext, SharedLoadPluginContext, SharedNativePluginContext,

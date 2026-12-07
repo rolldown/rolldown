@@ -30,6 +30,10 @@ pub struct ViteImportGlobPlugin {
 }
 
 impl Plugin for ViteImportGlobPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Expands import.meta.glob() calls into imports of matching files.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-import-glob")
   }

@@ -21,6 +21,10 @@ use generated::embedded_helpers::{
 pub struct OxcRuntimePlugin;
 
 impl Plugin for OxcRuntimePlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Resolves and loads the runtime helpers used by Oxc transforms.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:oxc-runtime")
   }
@@ -91,8 +95,13 @@ impl Plugin for OxcRuntimePlugin {
     args: &rolldown_plugin::HookLoadArgs<'_>,
   ) -> HookLoadReturn {
     Ok(args.id.strip_prefix('\0').and_then(|id| {
-      get_helper_content(id)
-        .map(|code| rolldown_plugin::HookLoadOutput { code, ..Default::default() })
+      get_helper_content(id).map(|code| rolldown_plugin::HookLoadOutput {
+        code,
+        description: Some(arcstr::literal!(
+          "Runtime helper from @oxc-project/runtime used by transformed code."
+        )),
+        ..Default::default()
+      })
     }))
   }
 

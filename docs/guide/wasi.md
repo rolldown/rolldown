@@ -14,7 +14,8 @@ The two Wasm packages trade speed for memory. Pick the one that fits:
   more memory: its Wasm memory starts at 1 GiB. Shared memory needs
   `SharedArrayBuffer`, so serve the page with
   `Cross-Origin-Opener-Policy: same-origin` and
-  `Cross-Origin-Embedder-Policy: require-corp`. It has the full `rolldown` API.
+  `Cross-Origin-Embedder-Policy: require-corp`. It has the `rolldown` API
+  except `watch()` (see the [support matrix](#support-matrix)).
 - `@rolldown/workerd` has no threads and needs no cross-origin isolation. It
   uses less memory (an instance starts at 8 MiB) and builds more slowly. It has
   `build()`, `transform()` and `minify()`, with no file system, dev server or
@@ -22,8 +23,8 @@ The two Wasm packages trade speed for memory. Pick the one that fits:
 
 In Node.js, `rolldown` falls back to the threaded Wasm package
 (`@rolldown/binding-wasm32-wasi`) when no native binary fits. Set
-`NAPI_RS_WASI_FLAVOR=wasm32-wasi` to load exactly that build. Rolldown then
-never falls back to the native binary.
+`NAPI_RS_FORCE_WASI=error` to always load that build. Rolldown then never
+falls back to the native binary.
 
 ## Runtime flavors
 

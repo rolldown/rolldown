@@ -27,10 +27,15 @@ and registers the runtime with napi's `AsyncRuntime` SPI in
 point). The timer host is a record-only stub, not upstream's JS relay (see
 "Timer host").
 
-- Why vendored: the crate's adapter is behind its default `napi` feature, which
-  also exports `configureAsyncRuntime` and the metrics API and defines the same
-  host export names as this binding. So the dependency uses
-  `default-features = false`, and the copy must track upstream `adapter.rs`.
+- Why vendored: when the copy was made, the crate's adapter came only with its
+  default `napi` feature, which also exports `configureAsyncRuntime` and the
+  metrics API. The pinned napi-rs commit splits the adapter into features
+  ([napi-rs/napi-rs#3740](https://github.com/napi-rs/napi-rs/pull/3740)):
+  `napi-task-host` with `napi-timer-host-stub` gives this binding's exports
+  without the config and metrics API. Apart from formatting and names, the
+  copy differs from upstream only in the process-exit check in `shutdown`
+  (see "Process exit"). The dependency still uses `default-features = false`,
+  so the copy must track upstream `adapter.rs` until those features replace it.
 - `begin_shutdown` / `shutdown_work_pending` / `finish_shutdown` are called only
   from napi's wasm cleanup exports, so a loader can turn the event loop between
   the phases. Native napi calls only `shutdown`.
@@ -135,9 +140,9 @@ an already-failed handle, which a caller would not notice.
 - Root `Cargo.toml` `[patch.crates-io]` takes `napi-async-runtime`, with the
   napi crates, from one commit of
   [napi-rs/napi-rs#3770](https://github.com/napi-rs/napi-rs/pull/3770): wake
-  coalescing, idle spin, `async_lanes`, the worker exit hook, a second run
-  queue (one for all workers) for what pool workers schedule, taken before
-  other threads' wakes, and sharded hot-path counters (its default
+  coalescing, idle spin, `async_lanes`, the worker exit hook, a local run
+  queue per pool worker for what that worker schedules, taken before other
+  threads' wakes, and sharded hot-path counters (its default
   `runnable-gauges` feature stays off here) (design.md, "Sizing"). The patch
   goes once that PR ships in a release.
 - `[patch.crates-io]` `parking_lot_core`: on
@@ -268,8 +273,10 @@ CurrentThread wake (no token crosses JS):
   `rolldown_dev`, `rolldown_plugin_replace` and `rolldown_watcher`, and a
   dependency of the test crate `rolldown_testing`.
 - `runtime-submission-failure-test` (`just build-rolldown-async-runtime`, not
-  shipped) exports stop/start probes that make one submission reject;
-  `async-runtime-worker-teardown.test.ts` uses them.
+  shipped) exports `__rolldownTestStopAsyncRuntime` and
+  `__rolldownTestStartAsyncRuntime`, which shut the shared runtime down and
+  start it again. `async-runtime-worker-teardown.test.ts` uses them to check
+  that a new bundle builds after the restart.
 
 ## Workflow gating
 

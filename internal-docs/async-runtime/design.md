@@ -7,9 +7,14 @@ one scheduling domain. On MultiThread, futures are polled on the executor's own
 Rayon workers, so `par_iter` splits stay in that pool.
 
 The scheduler is the external
-[`napi-async-runtime`](https://crates.io/crates/napi-async-runtime) crate; its
-README documents the executor internals. This doc records why rolldown uses it
-the way it does. Heavy post-build destruction runs on a separate serial
+[`napi-async-runtime`](https://crates.io/crates/napi-async-runtime) crate. Its
+README documents the flavors, timers, blocking admission, shutdown and the
+rules for code on MultiThread. It does not yet document the scheduling changes
+rolldown takes from
+[napi-rs/napi-rs#3770](https://github.com/napi-rs/napi-rs/pull/3770) (wake
+coalescing, the idle spin, per-worker local queues, in-place yield); principle
+5 and "Sizing" below describe them. This doc records why rolldown uses the
+crate the way it does. Heavy post-build destruction runs on a separate serial
 maintenance thread, so a rebuild never waits on a drop queued behind itself in
 the shared pool. Every shipped artifact compiles this runtime, so no production
 build contains tokio.
@@ -304,10 +309,14 @@ are not bare-metal Linux evidence; bare-metal Linux is unmeasured.
     overlap with parsing only if that poll comes soon. With one shared FIFO,
     what the workers scheduled waited behind the parse work the readers had
     woken, and reads came in bursts (react-10000: 7 of 25 five-millisecond
-    windows with no read; main had none). The runtime now takes what pool
-    workers scheduled from a second queue first (one queue for all workers),
-    as tokio takes a worker's local queue before its inject queue. Alone, this
-    removed the bursts but not the scan time.
+    windows with no read; main had none). The runtime first took what pool
+    workers scheduled from a second queue (one for all workers) before other
+    threads' wakes. Alone, this removed the bursts but not the scan time. It
+    now gives each worker its own local queue, as tokio does: a worker takes
+    from its own queue first, then other threads' wakes, then other workers'
+    queues, and every 61st take looks at other threads' wakes first. That made
+    the 15-case benchmark about 0.7% faster on the N2 and x64 CI runners and
+    about 0.3% slower on the M4 Pro.
   - Per-runnable shared counters: each update moved one cache line between
     all workers. The event counters are now sharded per thread, and the live
     gauges sit behind a feature that rolldown leaves off. Alone, no measurable

@@ -122,8 +122,10 @@ free-id list). Running those tasks costs about 3 ms per build in workerd
   emnapi, wasm-runtime or Buffer import, both CurrentThread hosts) and packs the
   package to resolve `@rolldown/workerd` and `./wasm` under the `workerd`
   condition.
-- `memory.mjs` (concurrent instances, RSS budget), against the source deferred
-  loader by default.
+- `memory.mjs`, against the source deferred loader by default: creates
+  concurrent instances, checks that each has its own Memory, disposes each
+  twice and checks that no instance stays live. It never runs a build.
+  `--max-rss-growth-mb` adds an RSS limit; no CI step passes it.
 - `packages/rolldown/tests/workerd-loader.test.ts`, `workerd-build.test.ts` and
   `workerd-output-ownership.test.ts` (the last two load the built dist when it
   exists); `exports-consistency.test.ts` pins the export map.

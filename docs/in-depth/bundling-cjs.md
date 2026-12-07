@@ -93,6 +93,35 @@ In the transpiler case, unwrapping requires a truthy `__esModule` and an **own**
 A package that sets only the marker still imports as `module.exports`.
 Dynamic imports from `.cjs`, `.cts`, or a `"type": "commonjs"` package also use the Node interpretation.
 
+esbuild, webpack, and Rollup do not always pick the same value as Rolldown.
+The table shows each tool's value for `dep.cjs`, which is the example above with `exports.default = 'inner'` in place of `'notes'` and an added `exports.named = 'named'`.
+Static rows show the value of `import value from './dep.cjs'`.
+Dynamic rows show `(await import('./dep.cjs')).default`.
+An object in a cell is the dependency's whole `module.exports`, shown without the non-enumerable `__esModule` marker.
+
+| Importing file and import kind           | What `dep.cjs` sets      | Rolldown                               | esbuild                                | webpack                                | Rollup + `@rollup/plugin-commonjs`     |
+| ---------------------------------------- | ------------------------ | -------------------------------------- | -------------------------------------- | -------------------------------------- | -------------------------------------- |
+| `.mjs`, static                           | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `'inner'`                              |
+| `.js` with `"type": "module"`, static    | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `'inner'`                              |
+| `.js` with no package `type`, static     | Marker, own `default`    | `'inner'`                              | `'inner'`                              | `'inner'`                              | `'inner'`                              |
+| `.js` with no package `type`, static     | Marker, no own `default` | `{ named: 'named' }`                   | `undefined`                            | `undefined`                            | `{ named: 'named' }`                   |
+| `.js` with no package `type`, static     | No marker, own `default` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` |
+| `.cjs`, dynamic                          | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `'inner'`                              | `'inner'`                              | `'inner'`                              |
+| `.js` with `"type": "commonjs"`, dynamic | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `'inner'`                              | `'inner'`                              | `'inner'`                              |
+
+Measured in ESM builds with Rolldown 1.4.0, esbuild 0.28.2, webpack 5.113.0, and Rollup 4.70.0 with `@rollup/plugin-commonjs` 29.1.0.
+
+For static imports from `.js` files in packages with no `type` field, all four tools agree when the dependency has its own `default` property.
+Where Rolldown differs, it gives the whole `module.exports`.
+Rollup gives `exports.default` for static imports from explicitly ESM files.
+esbuild and webpack give `undefined` in the row with the marker and no own `default` property.
+esbuild, webpack, and Rollup all give `exports.default` for dynamic imports.
+If your code expects `exports.default`, use the adapter in [Consuming a compiled dependency](#recommendations-for-library-users).
+
+The Rollup column uses the plugin's default, `defaultIsModuleExports: 'auto'`.
+With `true`, every row gives `module.exports`.
+With `false`, every row gives `exports.default`.
+
 ### Publishing a library {#recommendations-for-library-authors}
 
 Publish the ES module directly when possible. If you also ship CommonJS, prefer named exports so consumers can import the same names from either format. Try the `import` and `require` entry points as consumers would. [Building a Library](/guide/libraries)

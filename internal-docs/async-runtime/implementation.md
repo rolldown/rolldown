@@ -140,11 +140,14 @@ an already-failed handle, which a caller would not notice.
 - Root `Cargo.toml` `[patch.crates-io]` takes `napi-async-runtime`, with the
   napi crates, from one commit of
   [napi-rs/napi-rs#3770](https://github.com/napi-rs/napi-rs/pull/3770): wake
-  coalescing, idle spin, `async_lanes`, the worker exit hook, a local run
-  queue per pool worker for what that worker schedules, taken before other
-  threads' wakes, and sharded hot-path counters (its default
-  `runnable-gauges` feature stays off here) (design.md, "Sizing"). The patch
-  goes once that PR ships in a release.
+  coalescing, an adaptive idle spin (one idle drainer spins up to 50 us
+  before it parks, only while recent spins found work), `async_lanes`, the
+  worker exit hook, a local run queue per pool worker for what that worker
+  schedules (a worker takes from its own queue, then other threads' wakes,
+  then other workers' queues), sharded hot-path counters (its default
+  `runnable-gauges` feature stays off here) (design.md, "Wakeups are batched
+  and coalesced" and "Sizing"), and `mark_process_exiting` (see "Process
+  exit"). The patch goes once that PR ships in a release.
 - `[patch.crates-io]` `parking_lot_core`: on
   `wasm32-wasip1-threads` the released crate picks a parker that panics
   (stable rustc never sets `target_feature = "atomics"`); the fork parks on

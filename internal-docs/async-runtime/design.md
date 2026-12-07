@@ -8,12 +8,12 @@ Rayon workers, so `par_iter` splits stay in that pool.
 
 The scheduler is the external
 [`napi-async-runtime`](https://crates.io/crates/napi-async-runtime) crate. Its
-README documents the flavors, timers, blocking admission, shutdown and the
-rules for code on MultiThread. It does not yet document the scheduling changes
-rolldown takes from
+README documents the flavors, timers, blocking admission, the idle spin,
+shutdown and the rules for code on MultiThread. It does not yet document the
+other scheduling changes rolldown takes from
 [napi-rs/napi-rs#3770](https://github.com/napi-rs/napi-rs/pull/3770) (wake
-coalescing, the idle spin, per-worker local queues, in-place yield); principle
-5 and "Sizing" below describe them. This doc records why rolldown uses the
+coalescing, per-worker local queues, in-place yield); principle 5 and "Sizing"
+below describe them. This doc records why rolldown uses the
 crate the way it does. Heavy post-build destruction runs on a separate serial
 maintenance thread, so a rebuild never waits on a drop queued behind itself in
 the shared pool. Every shipped artifact compiles this runtime, so no production
@@ -86,7 +86,12 @@ The machinery: [implementation.md](./implementation.md).
    counted the same way, so pushes from the JS thread and the reader threads need no wake
    syscall while it watches. In a JS-plugin-heavy Vite build (lobehub) the JS
    thread is the bottleneck and spent 2.6x tokio's time in those wakes
-   (+3.7% wall); with the spin it matches main.
+   (+3.7% wall); with the spin it matches main. The spin is adaptive: it runs
+   only while recent spins found work. The runtime keeps the share of spins
+   that found work, weighted toward the last ~8, and below one half an idle
+   drainer parks at once, as it does when another drainer is spinning, so no
+   wake is lost. Every 8th skipped spin runs anyway, so the share can rise
+   again. See "Sizing" for the numbers.
 
    A busy drainer also does not hand its Rayon worker back after every 64
    runnables. Leaving made `finish_draining` respawn a drainer through
@@ -279,10 +284,12 @@ end stacking, but it gives up principle 2.
 
 Measured on an M4 Pro (14 cores), an M5 Ultra (36 cores, macOS) and a 32-vCPU
 Linux VM on the M5 Ultra, against main (tokio plus the global Rayon pool), with
-interleaved runs on the rolldown benchmarks. Every Linux number here comes from
-an OrbStack VM on a Mac: macOS schedules its vCPUs (on performance and
-efficiency cores on the M4 Pro), so the Linux conclusions about thread counts
-are not bare-metal Linux evidence; bare-metal Linux is unmeasured.
+interleaved runs on the rolldown benchmarks. The Linux numbers about thread
+counts come from an OrbStack VM on a Mac: macOS schedules its vCPUs (on
+performance and efficiency cores on the M4 Pro), so those conclusions are not
+bare-metal Linux evidence; bare-metal Linux is unmeasured. The local-queue and
+idle-spin numbers also come from 4-vCPU GitHub Actions Linux runners (x64,
+Neoverse-N2, Neoverse-V3).
 
 - The PR's old default, 1.5 x physical cores, lost up to 40% on the M5 Ultra
   (react-10000 578 vs 414 ms, 2.3x the CPU): idle workers cost CPU and wakeups,
@@ -336,8 +343,39 @@ are not bare-metal Linux evidence; bare-metal Linux is unmeasured.
   round-trip gap from +4.6% to +1.1% (sync) and +5.7% to +2.9% (async), but the
   VM is not Linux evidence, and on macOS (M4 Pro) it gained no wall time, cost
   about 11% more CPU on the hook benchmark and made react-dashboard (a JS plugin
-  per CSS file) 1.4 to 2.3% slower. Every target keeps the plain spin;
-  threadless WASI has no spin at all.
+  per CSS file) 1.4 to 2.3% slower. Every target keeps one spinner without a
+  handoff; threadless WASI has no spin at all.
+- The spin pays only for fast answers. On 4-vCPU GitHub Actions Linux runners,
+  turning it off made the JS-hook benchmark 26 to 30% slower on Neoverse-N2
+  and 3 to 5% on x64; there 99.8 to 99.9% of spins found work, most within
+  5 us. With slow reads (500 us each) only 20 to 38% of spins found work, and
+  the 50 us spin made the build use 4 to 8% more CPU than main, all user time;
+  with the spin off it used 1.6 to 1.9% less than main at the same wall time.
+  Warm builds barely spin on those runners (14 to 220 idle episodes per
+  build). So the spin is adaptive (principle 5). Its cutoff is one half, but
+  the real cutoff is soft, near a 0.7 to 0.8 hit rate: a few misses in a row
+  turn the spin off, and then only the probes (every 8th skipped spin) can
+  raise the share. Hooks and slow reads are far from it on both sides.
+- With the adaptive spin, slow reads use 4.6 to 5.9% less CPU at the same wall
+  time (+0.8 to +1.9% against main), and warm builds and the hook benchmark
+  did not change (x64, Neoverse-V3, M4 Pro). On the M4 Pro with slow reads it
+  spun half as often, and 58 to 71% of its spins found work, against 31 to 51%
+  before. With the rule switched on and off in one binary on Neoverse-N2, warm
+  builds and hooks moved less than 0.5% (not significant), slow reads used 5
+  to 6.4% less CPU, and slow reads with a JS transform hook on every module kept
+  the same wall time with 4% less CPU (7.5% on Neoverse-V3).
+- Rejected: stop spinning after K misses in a row, until a park ends within
+  the spin window. Slow-read misses come in short runs, so with K = 2 the
+  spin still ran 36 to 58% of its misses and lost 34 to 66% of its hits.
+  Also rejected: spin only while JS calls are pending. The runtime cannot see
+  napi's calls without a new link between the crates, a pending call can be a
+  slow async hook, and warm file reads are fast answers too.
+- Not taken: a fixed 10 us spin with no hit rate. It came within about 1% of
+  the adaptive spin everywhere measured: more CPU saved with slow reads plus a
+  JS hook, less with plain slow reads. On the Neoverse-N2 hook benchmark it was about
+  1% slower than the 50 us spin (the adaptive spin: 0.4%, not significant),
+  because 2 to 3.5% of the hits came after 10 us and became a park and a wake,
+  which is expensive there.
 
 ## Unresolved Questions
 

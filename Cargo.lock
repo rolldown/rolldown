@@ -1301,7 +1301,7 @@ dependencies = [
 [[package]]
 name = "napi"
 version = "3.16.3"
-source = "git+https://github.com/shulaoda/napi-rs?rev=ad003ec063aaab8a2df71c3dce3889e7bce0a79f#ad003ec063aaab8a2df71c3dce3889e7bce0a79f"
+source = "git+https://github.com/shulaoda/napi-rs?rev=ed5b1bd455574347e81045e7877991b3f5644268#ed5b1bd455574347e81045e7877991b3f5644268"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -1321,7 +1321,7 @@ dependencies = [
 [[package]]
 name = "napi-async-runtime"
 version = "0.2.11"
-source = "git+https://github.com/shulaoda/napi-rs?rev=ad003ec063aaab8a2df71c3dce3889e7bce0a79f#ad003ec063aaab8a2df71c3dce3889e7bce0a79f"
+source = "git+https://github.com/shulaoda/napi-rs?rev=ed5b1bd455574347e81045e7877991b3f5644268#ed5b1bd455574347e81045e7877991b3f5644268"
 dependencies = [
  "arc-swap",
  "async-task",
@@ -1335,12 +1335,12 @@ dependencies = [
 [[package]]
 name = "napi-build"
 version = "2.7.0"
-source = "git+https://github.com/shulaoda/napi-rs?rev=ad003ec063aaab8a2df71c3dce3889e7bce0a79f#ad003ec063aaab8a2df71c3dce3889e7bce0a79f"
+source = "git+https://github.com/shulaoda/napi-rs?rev=ed5b1bd455574347e81045e7877991b3f5644268#ed5b1bd455574347e81045e7877991b3f5644268"
 
 [[package]]
 name = "napi-derive"
 version = "3.7.2"
-source = "git+https://github.com/shulaoda/napi-rs?rev=ad003ec063aaab8a2df71c3dce3889e7bce0a79f#ad003ec063aaab8a2df71c3dce3889e7bce0a79f"
+source = "git+https://github.com/shulaoda/napi-rs?rev=ed5b1bd455574347e81045e7877991b3f5644268#ed5b1bd455574347e81045e7877991b3f5644268"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -1353,7 +1353,7 @@ dependencies = [
 [[package]]
 name = "napi-derive-backend"
 version = "8.0.0"
-source = "git+https://github.com/shulaoda/napi-rs?rev=ad003ec063aaab8a2df71c3dce3889e7bce0a79f#ad003ec063aaab8a2df71c3dce3889e7bce0a79f"
+source = "git+https://github.com/shulaoda/napi-rs?rev=ed5b1bd455574347e81045e7877991b3f5644268#ed5b1bd455574347e81045e7877991b3f5644268"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1365,7 +1365,7 @@ dependencies = [
 [[package]]
 name = "napi-sys"
 version = "3.4.1"
-source = "git+https://github.com/shulaoda/napi-rs?rev=ad003ec063aaab8a2df71c3dce3889e7bce0a79f#ad003ec063aaab8a2df71c3dce3889e7bce0a79f"
+source = "git+https://github.com/shulaoda/napi-rs?rev=ed5b1bd455574347e81045e7877991b3f5644268#ed5b1bd455574347e81045e7877991b3f5644268"
 dependencies = [
  "libloading",
 ]

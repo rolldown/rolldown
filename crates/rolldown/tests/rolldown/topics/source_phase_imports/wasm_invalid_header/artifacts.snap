@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Errors
+
+## UNLOADABLE_DEPENDENCY
+
+```text
+[UNLOADABLE_DEPENDENCY] Could not load not-wasm.wasm?rolldown-source
+   ╭─[ main.js:1:27 ]
+   │
+ 1 │ import source unused from './not-wasm.wasm';
+   │                           ────────┬────────  
+   │                                   ╰────────── The file is not a WebAssembly module: it does not start with the magic number `\0asm` and the version 1 (`00 61 73 6d 01 00 00 00`).
+───╯
+
+```

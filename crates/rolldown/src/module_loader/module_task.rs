@@ -4,10 +4,10 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, ModuleId, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
-  ModuleType, NormalModule, NormalModuleTaskResult, ResolvedId, SourceMapGenMsg,
-  SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase, WatchPath,
-  side_effects::HookSideEffects, try_extract_lazy_barrel_info,
+  FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
+  ModuleInfoSideEffects, ModuleLoaderMsg, ModuleType, NormalModule, NormalModuleTaskResult,
+  ResolvedId, SourceMapGenMsg, SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase,
+  WatchPath, side_effects::HookSideEffects, try_extract_lazy_barrel_info,
 };
 use rolldown_error::{
   BuildDiagnostic, BuildResult, DiagnosticOptions, EventKindSwitcher,
@@ -664,7 +664,11 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
             }
             unsupported.to_string()
           }
-          None => e.to_string(),
+          // `to_string()` shows only the `CausedPlugin` context, so take the message of the type.
+          None => match e.downcast_ref::<InvalidWasmModule>() {
+            Some(invalid) => invalid.to_string(),
+            None => e.to_string(),
+          },
         };
         BuildDiagnostic::unloadable_dependency(
           self.resolved_id.debug_id(self.ctx.options.cwd.as_path()).into(),

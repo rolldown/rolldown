@@ -98,6 +98,21 @@ impl Display for UnsupportedWasmSourcePhase {
 
 impl std::error::Error for UnsupportedWasmSourcePhase {}
 
+/// The error of the builtin source phase loader when a bundled `.wasm` file does not start with the
+/// header of a WebAssembly module. The module loader reports it as `UNLOADABLE_DEPENDENCY` at the
+/// import, with this message.
+/// See internal-docs/source-phase-imports/implementation.md.
+#[derive(Debug)]
+pub struct InvalidWasmModule(pub String);
+
+impl Display for InvalidWasmModule {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(&self.0)
+  }
+}
+
+impl std::error::Error for InvalidWasmModule {}
+
 impl TryFrom<&str> for WasmSourcePhase {
   type Error = String;
 

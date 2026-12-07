@@ -102,7 +102,7 @@ pub mod bundler_options {
       },
       tsconfig::TsConfig,
       tsconfig_merge::merge_transform_options_with_tsconfig as merge_tsconfig,
-      wasm_source_phase::{UnsupportedWasmSourcePhase, WasmSourcePhase},
+      wasm_source_phase::{InvalidWasmModule, UnsupportedWasmSourcePhase, WasmSourcePhase},
       watch_option::{OnInvalidate, WatchOption, WatcherFileWatcherOptions},
     },
   };

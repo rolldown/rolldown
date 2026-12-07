@@ -12,7 +12,7 @@ use std::borrow::Cow;
 
 use arcstr::ArcStr;
 use rolldown_common::{
-  ModuleType, OutputFormat, Platform, ResolvedExternal, WasmSourcePhase,
+  InvalidWasmModule, ModuleType, OutputFormat, Platform, ResolvedExternal, WasmSourcePhase,
   side_effects::HookSideEffects,
 };
 use rolldown_plugin::{
@@ -20,12 +20,28 @@ use rolldown_plugin::{
   HookResolveIdArgs, HookResolveIdOutput, HookResolveIdReturn, HookUsage, Plugin, PluginContext,
   PluginHookMeta, PluginOrder, SharedLoadPluginContext,
 };
-use rolldown_plugin_utils::{emit_asset, rewrite_emitted_asset_references};
+use rolldown_plugin_utils::{emit_asset_bytes, read_asset, rewrite_emitted_asset_references};
 use rolldown_utils::url::clean_url;
 
 /// The external id of the emitted `.wasm` asset. `render_chunk` replaces it with the path of the
 /// asset, relative to the chunk.
 const PREFIX: &str = "__ROLLDOWN_SOURCE_PHASE_WASM__#";
+
+/// The magic number `\0asm` and the version 1, the first 8 bytes of a WebAssembly module.
+const WASM_HEADER: &[u8; 8] = b"\0asm\x01\0\0\0";
+
+/// The specification compiles the file of a source phase import at link time, also when no code
+/// reads the source, so an invalid file stops the program. Tree shaking can remove an unused
+/// import, so check the header at build time. The rest of the file is not validated.
+/// See internal-docs/source-phase-imports/design.md, principle 6.
+fn check_wasm_header(bytes: &[u8]) -> Result<(), InvalidWasmModule> {
+  if bytes.starts_with(WASM_HEADER) {
+    return Ok(());
+  }
+  Err(InvalidWasmModule(
+    "The file is not a WebAssembly module: it does not start with the magic number `\\0asm` and the version 1 (`00 61 73 6d 01 00 00 00`).".to_string(),
+  ))
+}
 
 #[derive(Debug)]
 pub struct SourcePhaseWasmPlugin {
@@ -102,10 +118,12 @@ impl Plugin for SourcePhaseWasmPlugin {
     // error at the `import source` of the user.
     self.strategy.check_output(self.format, self.platform)?;
 
-    let reference_id = emit_asset(&ctx, clean_id, |e| {
+    let bytes = read_asset(clean_id, |e| {
       anyhow::anyhow!("Failed to read WebAssembly module {clean_id}: {e}")
     })
     .await?;
+    check_wasm_header(&bytes)?;
+    let reference_id = emit_asset_bytes(&ctx, clean_id, bytes).await?;
     ctx.associate_module_with_file_ref(args.id, &reference_id);
     ctx.add_watch_file(clean_id);
 

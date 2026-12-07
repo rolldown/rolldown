@@ -802,7 +802,9 @@ number. So the keys are:
   used entries go first.
 - **Payload key:** `PayloadKey { generation, catch-up text, rows text,
   the factory keys in payload order }`. The cache keeps at most 8
-  payloads and 32 MiB. `G` is in the key because the prelude prints it:
+  payloads and 32 MiB of their code and maps. The keys are not counted:
+  their rows and catch-up text are also in the code, so a key is smaller
+  than its payload. `G` is in the key because the prelude prints it:
   two pulls with the same rows and factories at another generation get
   different code. Every payload prepares its sourcemap for the one name
   `__rolldown_hmr_patch.js`, so the key has no file name.

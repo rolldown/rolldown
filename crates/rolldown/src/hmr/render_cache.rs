@@ -15,7 +15,8 @@ use crate::types::scan_stage_cache::ScanStageCache;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// About the size of one sourcemap token in memory.
 const TOKEN_BYTES: usize = 32;
-/// The cache keeps at most this many finished payloads, and at most `MAX_PAYLOAD_BYTES` of them.
+/// The cache keeps at most this many finished payloads, and at most `MAX_PAYLOAD_BYTES` of their
+/// code and maps. The keys are not counted.
 const MAX_PAYLOADS: usize = 8;
 const MAX_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 

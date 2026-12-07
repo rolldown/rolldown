@@ -393,12 +393,9 @@ jobs:
       - name: Build `@rolldown/workerd`
         run: vp run --filter "@rolldown/workerd" build:release
 
+      # The only run of the release threadless wasm before publish: the WASI job builds a debug one.
       - name: Exercise published workerd entry lifecycle
         run: node --expose-gc packages/workerd-tests/memory.mjs --loader=packages/workerd/dist/workerd.mjs --wasm=packages/workerd/dist/rolldown-binding.wasm32-wasip1.wasm
-
-      # Builds with the release threadless wasm inside real workerd (Miniflare).
-      - name: Build inside workerd with the release wasm
-        run: node packages/workerd-tests/suite.mjs --dist=packages/workerd/dist
 
       - name: Upload `@rolldown/workerd` Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

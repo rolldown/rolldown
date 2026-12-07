@@ -480,8 +480,9 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
 - Packed packages are tested in Chrome (`packages/browser-tests`, the threaded
   `@rolldown/browser` with COOP and COEP), in the WebContainer fallback test,
   and for the `workerd` export condition of `@rolldown/workerd` (`suite.mjs`).
-- Real workerd: `reusable-wasi.yml` and `reusable-release-build.yml` run
-  `packages/workerd-tests/suite.mjs` and `memory.mjs`.
+- Real workerd: `reusable-wasi.yml` runs `packages/workerd-tests/suite.mjs`
+  and `memory.mjs`; `reusable-release-build.yml` runs `memory.mjs` against
+  the release package.
 - The managed workerd instance:
   [workerd-managed-instance](../workerd-managed-instance/implementation.md).
 

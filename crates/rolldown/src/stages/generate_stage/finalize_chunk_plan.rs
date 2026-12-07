@@ -77,6 +77,14 @@ impl GenerateStage<'_> {
       self.renumber_live_chunks(chunk_graph);
     }
 
+    // Decide which preserved ESM modules can expose their native chunk namespace instead of
+    // synthesizing `__exportAll` objects, before the unused-runtime sweep checks helper demand.
+    self.finalize_native_chunk_namespaces(
+      chunk_graph,
+      used_symbol_refs_builder.view(),
+      &order_state,
+    );
+
     // The runtime sweep must observe the final namespace/external facts above. Order wrappers
     // carry their runtime demand in `OrderWrapState`, outside the link-stage metadata inspected
     // by the sweep, so conservatively keep the runtime whenever that synthetic demand exists.

@@ -2263,11 +2263,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let re_export_name = self.canonical_name_for_runtime("__reExport");
           let stmts = export_all_externals_rec_ids.iter().copied().flat_map(|idx| {
             let rec = &self.ctx.module.import_records[idx];
-            if !self
-              .ctx
-              .linking_info
-              .ns_star_external_re_export_emitted(rec.meta, self.ctx.options.format)
-            {
+            if !self.ctx.linking_info.ns_star_external_re_export_emitted(
+              self.ctx.chunk_graph.is_entry_level_star_record(self.ctx.module.idx, idx),
+              self.ctx.options.format,
+            ) {
               return vec![];
             }
             // importee_exports
@@ -3019,9 +3018,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   ///   of that module. These passes are `determine_has_dynamic_exports` in the link stage and
   ///   `find_entry_level_external_module` in the generate stage.
   /// - `star_exports_from_external_modules` covers writer 1, which reads this list.
-  ///   `find_entry_level_external_module` ignores the records that it marks with
-  ///   `EntryLevelExternal`. So it can set `has_dynamic_exports` to `false`, but writer 1 can
-  ///   still emit `__reExport(ns, <external>)`.
+  ///   `find_entry_level_external_module` ignores the records in
+  ///   `ChunkGraph::entry_level_star_records`. So it can set `has_dynamic_exports` to `false`,
+  ///   but writer 1 can still emit `__reExport(ns, <external>)`.
   /// - The overlay condition covers writer 2. Writer 2 reads `reexports_dynamic_exports`, a copy
   ///   that `apply_order_wraps` makes of the `has_dynamic_exports` flag of the importee. Today two
   ///   facts make this condition not necessary:

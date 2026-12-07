@@ -1,0 +1,174 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_grp = require("./grp.js");
+// e0.js
+const fromE0 = () => "e0";
+globalThis.trace.push("e0:" + require_grp.g());
+exports.fromE0 = fromE0;
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+## e2.js
+
+```js
+require("./grp.js");
+// e2.js
+globalThis.trace.push("e2:1");
+
+```
+
+## grp.js
+
+```js
+const require_e0 = require("./e0.js");
+// g.js
+globalThis.trace.push("g");
+const g = () => require_e0.fromE0();
+// h.js
+globalThis.trace.push("h");
+Object.defineProperty(exports, "g", {
+	enumerable: true,
+	get: function() {
+		return g;
+	}
+});
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### e0.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_e0 = require("./e02.js");
+require_e0.init_e0();
+exports.fromE0 = require_e0.fromE0;
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+### e02.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_grp = require("./grp.js");
+// e0.js
+var fromE0;
+function init_e0() {
+	return (init_e0 = require_rolldown_runtime.__esmMin((() => {
+		require_grp.init_g();
+		fromE0 = () => "e0";
+		globalThis.trace.push("e0:" + require_grp.g());
+	})))();
+}
+Object.defineProperty(exports, "fromE0", {
+	enumerable: true,
+	get: function() {
+		return fromE0;
+	}
+});
+Object.defineProperty(exports, "init_e0", {
+	enumerable: true,
+	get: function() {
+		return init_e0;
+	}
+});
+
+```
+
+### e2.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_grp = require("./grp.js");
+// e2.js
+function init_e2() {
+	return (init_e2 = require_rolldown_runtime.__esmMin((() => {
+		require_grp.init_h();
+		globalThis.trace.push("e2:1");
+	})))();
+}
+init_e2();
+
+```
+
+### grp.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_e0 = require("./e02.js");
+// g.js
+var g;
+function init_g() {
+	return (init_g = require_rolldown_runtime.__esmMin((() => {
+		require_e0.init_e0();
+		globalThis.trace.push("g");
+		g = () => require_e0.fromE0();
+	})))();
+}
+// h.js
+function init_h() {
+	return (init_h = require_rolldown_runtime.__esmMin((() => {
+		globalThis.trace.push("h");
+	})))();
+}
+Object.defineProperty(exports, "g", {
+	enumerable: true,
+	get: function() {
+		return g;
+	}
+});
+Object.defineProperty(exports, "init_g", {
+	enumerable: true,
+	get: function() {
+		return init_g;
+	}
+});
+Object.defineProperty(exports, "init_h", {
+	enumerable: true,
+	get: function() {
+		return init_h;
+	}
+});
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+
+```

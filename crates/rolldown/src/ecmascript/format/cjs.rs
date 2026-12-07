@@ -292,6 +292,8 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             );
             s.push_str(&require_external);
           }
+        } else if ctx.chunk.is_entry_level_external(importee_idx) {
+          render_cjs_entry_star_require(ctx, importee, &require_path_str, ascii_only, &mut s);
         } else {
           s.push_str(&require_path_str);
           s.push_str(";\n");
@@ -301,4 +303,25 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
 
   s.push_str(&conversions);
   s
+}
+
+fn render_cjs_entry_star_require(
+  ctx: &GenerateContext<'_>,
+  importee: &rolldown_common::ExternalModule,
+  require_path_str: &str,
+  ascii_only: bool,
+  out: &mut String,
+) {
+  let external_module_symbol_name = ctx
+    .link_output
+    .symbol_db
+    .canonical_name_for_or_original(importee.namespace_ref, &ctx.chunk.canonical_names);
+  let external_module_symbol_name = escape_non_ascii(external_module_symbol_name, ascii_only);
+  out.push_str(&concat_string!(
+    "var ",
+    external_module_symbol_name.as_ref(),
+    " = ",
+    require_path_str,
+    ";\n"
+  ));
 }

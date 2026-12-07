@@ -685,6 +685,11 @@ pub struct ChunkGraph {
   - If `apply_common_chunk_merges` merges that chunk into another chunk, it stores the index of the destination chunk.
   - `restore_order_wrap_entry_facades` stores the index of a restored facade.
 
+  The optimizer keeps the facade of an emitted entry with an explicit `fileName`.
+  `getFileName()` returns that filename, so the facade must write the file.
+  The facade re-exports from the group chunk, so the output has one more file than Rollup's output.
+  See the `plugin/context/emit-chunk-with-filename-in-code-splitting-group` test.
+
   `set_emitted_chunk_preliminary_filenames` and `set_emitted_chunk_filenames` use `emitted_chunk_reference_ids_by_file`.
   The preliminary and final filenames from `getFileName()` identify the same output chunk, even when the filename pattern contains `[hash]`.
   See the `plugin/context/emit-chunk-in-code-splitting-group` test.

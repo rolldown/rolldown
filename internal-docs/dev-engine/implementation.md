@@ -662,7 +662,7 @@ The same block as the §9b tsconfig check clears the resolver cache when:
    - a changed file is a `Create` or a `Delete`;
    - a watched changed file is named `package.json` (its `exports`,
      `main` and similar fields steer resolution). Core watches only
-     module ids and tsconfigs, so this covers JSON imports and files a
+     module files and tsconfigs, so this covers JSON imports and files a
      plugin adds with `addWatchFile`;
    - `last_task_errored` is set. The failed task may have cached the miss
      that made it fail, and the file can come back without a `Create`.

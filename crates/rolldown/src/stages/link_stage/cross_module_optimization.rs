@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::{cell::Cell, ops::ControlFlow};
 
 use oxc::{
   ast::{
@@ -18,7 +18,7 @@ use rolldown_common::{
   AstScopes, ConstExportMeta, EcmaViewMeta, ExportsKind, FlatOptions, GetLocalDb, IndexModules,
   MemberExprRefResolutionMap, Module, ModuleIdx, NormalModule, SharedNormalizedBundlerOptions,
   Specifier, StmtEvalFlags, StmtInfo, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  SymbolRefFlags,
+  SymbolRefFlags, side_effects::DeterminedSideEffects,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
@@ -69,7 +69,6 @@ struct CandidateStmt {
   stmt_info_idx: StmtInfoIdx,
   prev_eval_flags: StmtEvalFlags,
   has_dyn_import: bool,
-  has_separately_exported_fn: bool,
 }
 
 #[inline]
@@ -116,6 +115,7 @@ fn module_can_call_pure_fn(
       }))
 }
 
+// Keep in sync with `resolve_callee_canonical_symbol`.
 fn classify_candidate_stmt(
   stmt_info_idx: StmtInfoIdx,
   stmt_info: &StmtInfo,
@@ -126,44 +126,84 @@ fn classify_candidate_stmt(
 ) -> Option<CandidateStmt> {
   let has_dyn_import =
     stmt_idx_to_dynamic_import_expr_node_ids.is_some_and(|map| map.contains_key(&stmt_info_idx));
-  if !has_dyn_import && !stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect) {
+  if !has_dyn_import && !stmt_info.eval_flags.has_side_effect_for_tree_shaking() {
     return None;
   }
-  let mut matched_any = false;
-  let mut has_separately_exported_fn = false;
-  for referenced in &stmt_info.referenced_symbols {
-    let flags = match referenced {
-      SymbolOrMemberExprRef::Symbol(sym_ref) => candidate_side_effect_free_fn_flags(
-        symbols.canonical_ref_for(*sym_ref),
-        &config.side_effect_free_fn_modules,
-        symbols,
-      ),
-      SymbolOrMemberExprRef::MemberExpr(member_expr) => resolved_member_expr_refs
-        .get(&member_expr.node_id)
-        .filter(|resolution| resolution.prop_and_related_span_list.is_empty())
-        .and_then(|resolution| resolution.resolved)
-        .and_then(|resolved| {
-          candidate_side_effect_free_fn_flags(
-            symbols.canonical_ref_for(resolved),
-            &config.side_effect_free_fn_modules,
-            symbols,
-          )
-        }),
-    };
-    if let Some(flags) = flags {
-      matched_any = true;
-      if flags.contains(SymbolRefFlags::ExportedSeparately) {
-        has_separately_exported_fn = true;
-        break;
+  let matches_pure_function = |symbol_ref| {
+    candidate_side_effect_free_fn_flags(
+      symbols.canonical_ref_for(symbol_ref),
+      &config.side_effect_free_fn_modules,
+      symbols,
+    )
+    .is_some()
+  };
+  stmt_info
+    .referenced_symbols
+    .iter()
+    .any(|referenced| match referenced {
+      SymbolOrMemberExprRef::Symbol(sym_ref) => matches_pure_function(*sym_ref),
+      SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+        resolved_member_expr_refs.get(&member_expr.node_id).is_some_and(|resolution| {
+          resolution.prop_and_related_span_list.is_empty()
+            && resolution.resolved.is_some_and(matches_pure_function)
+        })
       }
-    }
+    })
+    .then_some(CandidateStmt {
+      stmt_info_idx,
+      prev_eval_flags: stmt_info.eval_flags,
+      has_dyn_import,
+    })
+}
+
+fn visit_exported_var_candidates(
+  module: &NormalModule,
+  symbols: &SymbolRefDb,
+  mut visit: impl FnMut(SymbolRef) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+  let local_db = symbols.local_db(module.idx);
+  let scoping = local_db.scoping();
+  // Re-export facades are not root bindings, so pure explicit barrels exit without a scan.
+  let root_bindings = scoping.get_bindings(scoping.root_scope_id());
+  if root_bindings.is_empty() || local_db.flags.is_empty() {
+    return ControlFlow::Continue(());
   }
-  matched_any.then_some(CandidateStmt {
-    stmt_info_idx,
-    prev_eval_flags: stmt_info.eval_flags,
-    has_dyn_import,
-    has_separately_exported_fn,
-  })
+
+  // An unreassigned local exported `var` is present in all three tables. Unexported
+  // `var`s and import facades do not carry `IsNotReassigned`, so no canonicalization
+  // is needed and the smallest table suffices.
+  let mut visit_if_candidate = |id, flags: SymbolRefFlags| {
+    if flags.contains(SymbolRefFlags::IsNotReassigned)
+      && !flags.contains(SymbolRefFlags::ReadBeforeAssigned)
+      && scoping.symbol_flags(id).is_function_scoped_declaration()
+    {
+      return visit((module.idx, id).into());
+    }
+    ControlFlow::Continue(())
+  };
+  let flags_len = local_db.flags.len();
+  let root_len = root_bindings.len();
+  let exports_len = module.named_exports.len();
+  if flags_len <= root_len && flags_len <= exports_len {
+    local_db.flags.iter().try_for_each(|(&id, &flags)| visit_if_candidate(id, flags))
+  } else if root_len <= exports_len {
+    root_bindings.values().try_for_each(|&id| {
+      local_db
+        .flags
+        .get(&id)
+        .map_or(ControlFlow::Continue(()), |&flags| visit_if_candidate(id, flags))
+    })
+  } else {
+    module.named_exports.values().try_for_each(|export| {
+      let symbol_ref = export.referenced;
+      if symbol_ref.owner == module.idx
+        && let Some(&flags) = local_db.flags.get(&symbol_ref.symbol)
+      {
+        return visit_if_candidate(symbol_ref.symbol, flags);
+      }
+      ControlFlow::Continue(())
+    })
+  }
 }
 
 /// Local symbols of `import * as ns` bindings. Property reads on ES module namespace
@@ -284,54 +324,39 @@ impl LinkStage<'_> {
       if module.exports_kind != ExportsKind::Esm
         || module.importers_idx.is_empty()
         || module.named_exports.is_empty()
+        || module.meta.has_lazy_export()
+        || module.import_records.is_empty()
       {
         continue;
       }
-      // Re-export facades (`export { a } from './x'`) are not added to `root_scope_id()` bindings
-      // (`ast_scopes.rs:42-49`), so pure explicit barrels exit in O(1).
-      let scoping = self.symbols.local_db(module.idx).scoping();
-      let root_bindings = scoping.get_bindings(scoping.root_scope_id());
-      if root_bindings.is_empty() {
-        continue;
-      }
-      // Iterate whichever table is smaller without canonicalizing re-export chains:
-      // - `IsNotReassigned` is only set on local exported bindings (never unexported local
-      //   `var`s; `ast_scanner/mod.rs:703, 793`; `promote_deferred_write_constants` only sets it
-      //   on `let`), so scanning `root_bindings` directly finds only local exported `var`s.
-      // - In `named_exports`, local `var` exports point directly to the unlinked local symbol
-      //   while re-exports point to facade (`SymbolFlags::empty()`) or import (`SymbolFlags::Import`)
-      //   symbols, avoiding all `canonical_ref_for` walks.
-      let candidate_vars: SmallVec<[SymbolRef; 4]> =
-        if root_bindings.len() <= module.named_exports.len() {
-          root_bindings
-            .values()
-            .filter_map(|&symbol_id| {
-              let symbol_ref: SymbolRef = (module.idx, symbol_id).into();
-              (scoping.symbol_flags(symbol_id).is_function_scoped_declaration()
-                && symbol_ref.is_not_reassigned(&self.symbols))
-              .then_some(symbol_ref)
-            })
-            .collect()
-        } else {
-          module
-            .named_exports
-            .values()
-            .filter_map(|export| {
-              let symbol_ref = export.referenced;
-              (symbol_ref.owner == module.idx
-                && scoping.symbol_flags(symbol_ref.symbol).is_function_scoped_declaration()
-                && symbol_ref.is_not_reassigned(&self.symbols))
-              .then_some(symbol_ref)
-            })
-            .collect()
-        };
-      if candidate_vars.is_empty()
-        || !module.importers_idx.iter().any(|&importer| {
+      let is_cyclic = || {
+        module.importers_idx.iter().any(|&importer| {
           self.import_cycles.same_cycle(&self.module_table.modules, importer, module.idx)
         })
+      };
+      // When the graph is cached, rule out acyclic modules before scanning any local tables.
+      let cycles_initialized = self.import_cycles.is_initialized();
+      if cycles_initialized && !is_cyclic() {
+        continue;
+      }
+
+      // Without a candidate or an outgoing static edge, there is no need to build the graph.
+      if !cycles_initialized
+        && (visit_exported_var_candidates(module, &self.symbols, |_| ControlFlow::Break(()))
+          .is_continue()
+          || !module
+            .import_records
+            .iter()
+            .any(|record| record.kind.is_static() && record.resolved_module.is_some())
+          || !is_cyclic())
       {
         continue;
       }
+      let mut candidate_vars = SmallVec::<[SymbolRef; 4]>::new();
+      let _ = visit_exported_var_candidates(module, &self.symbols, |symbol_ref| {
+        candidate_vars.push(symbol_ref);
+        ControlFlow::Continue(())
+      });
       for symbol_ref in candidate_vars {
         symbol_ref.flags_mut(&mut self.symbols).insert(SymbolRefFlags::ReadBeforeAssigned);
         self.global_constant_symbol_map.remove(&symbol_ref);
@@ -432,31 +457,28 @@ impl LinkStage<'_> {
         }
         let stmt_idx_to_dynamic_import_expr_node_ids_opt =
           module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map.get(&module_idx);
-        let candidate_stmts: SmallVec<[CandidateStmt; 4]> = if can_discover_inline_const {
-          SmallVec::new()
-        } else {
-          let scan_stmt_count = self.scan_time_side_effects[module_idx].stmt_info_count;
-          let candidates: SmallVec<[CandidateStmt; 4]> = self.stmt_infos[module_idx]
+        let classify = |stmt_info_idx, stmt_info: &StmtInfo| {
+          classify_candidate_stmt(
+            stmt_info_idx,
+            stmt_info,
+            config,
+            resolved_member_expr_refs,
+            &self.symbols,
+            stmt_idx_to_dynamic_import_expr_node_ids_opt,
+          )
+        };
+        let mut candidate_stmts = (!can_discover_inline_const).then(|| {
+          self.stmt_infos[module_idx]
             .infos
             .iter_enumerated()
-            .take(scan_stmt_count)
+            .take(self.scan_time_side_effects[module_idx].stmt_info_count)
             .skip(1)
-            .filter_map(|(stmt_info_idx, stmt_info)| {
-              classify_candidate_stmt(
-                stmt_info_idx,
-                stmt_info,
-                config,
-                resolved_member_expr_refs,
-                &self.symbols,
-                stmt_idx_to_dynamic_import_expr_node_ids_opt,
-              )
-            })
-            .collect();
-          if candidates.is_empty() {
-            return None;
-          }
-          candidates
-        };
+            .filter_map(|(idx, info)| classify(idx, info))
+            .peekable()
+        });
+        if candidate_stmts.as_mut().is_some_and(|stmts| stmts.peek().is_none()) {
+          return None;
+        }
         let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
         ast.program_cell().with_dependent(|owner, dep| {
@@ -505,7 +527,7 @@ impl LinkStage<'_> {
             parameter_return_calls: Vec::new(),
             has_separately_exported_call: false,
             current_stmt_has_dyn_import: false,
-            current_stmt_has_separately_exported_fn: false,
+            guard_walk: GuardWalk::Initial,
             immutable_ctx: CrossModuleOptimizationImmutableCtx {
               eval_ctx: &eval_ctx,
               export_default_symbol: module.default_export_ref,
@@ -528,7 +550,13 @@ impl LinkStage<'_> {
             latest_side_effect_free_call_expr_node_id: None,
             unreachable_import_expression_node_ids: FxHashSet::default(),
           };
-          if can_discover_inline_const {
+          if let Some(candidate_stmts) = candidate_stmts {
+            for candidate in candidate_stmts {
+              if let Some(stmt) = dep.program.body.get(candidate.stmt_info_idx.index() - 1) {
+                ctx.visit_candidate_statement(stmt, candidate);
+              }
+            }
+          } else {
             for (idx, stmt) in dep.program.body.iter().enumerate() {
               let stmt_info_idx = StmtInfoIdx::new(idx + 1);
               match stmt {
@@ -546,21 +574,8 @@ impl LinkStage<'_> {
               }
               if can_call_pure_fn
                 && let Some(stmt_info) = self.stmt_infos[module_idx].infos.get(stmt_info_idx)
-                && let Some(candidate) = classify_candidate_stmt(
-                  stmt_info_idx,
-                  stmt_info,
-                  config,
-                  resolved_member_expr_refs,
-                  &self.symbols,
-                  stmt_idx_to_dynamic_import_expr_node_ids_opt,
-                )
+                && let Some(candidate) = classify(stmt_info_idx, stmt_info)
               {
-                ctx.visit_candidate_statement(stmt, candidate);
-              }
-            }
-          } else {
-            for candidate in candidate_stmts {
-              if let Some(stmt) = dep.program.body.get(candidate.stmt_info_idx.index() - 1) {
                 ctx.visit_candidate_statement(stmt, candidate);
               }
             }
@@ -592,13 +607,21 @@ impl LinkStage<'_> {
 
     let mut new_constant_refs = FxHashSet::default();
     for (tree_shaking_flags_mutations, local_constants, unreachable_node_ids) in mutation_result {
-      if let Some((module_idx, mutations)) = tree_shaking_flags_mutations
-        && self.module_table[module_idx].as_normal().is_some()
-      {
-        for (stmt_info_idx, tree_shaking_flags) in mutations {
-          self.stmt_infos[module_idx][stmt_info_idx].eval_flags = tree_shaking_flags;
+      if let Some((module_idx, mutations)) = tree_shaking_flags_mutations {
+        let scan_time = self.scan_time_side_effects[module_idx];
+        let was_effectful = matches!(scan_time.side_effects, DeterminedSideEffects::Analyzed(true));
+        let mut relaxed = false;
+        for (stmt_info_idx, flags) in mutations {
+          let previous = &mut self.stmt_infos[module_idx][stmt_info_idx].eval_flags;
+          relaxed |= was_effectful
+            && stmt_info_idx.index() < scan_time.stmt_info_count
+            && previous.contains(StmtEvalFlags::UnknownSideEffect)
+            && !flags.contains(StmtEvalFlags::UnknownSideEffect);
+          *previous = flags;
         }
-        self.relaxed_side_effect_modules.insert(module_idx);
+        if relaxed {
+          self.relaxed_side_effect_modules.insert(module_idx);
+        }
       }
 
       if !local_constants.is_empty() {
@@ -637,6 +660,13 @@ struct CrossModuleOptimizationImmutableCtx<'a, 'ast: 'a> {
   constant_symbol_map: &'a FxHashMap<SymbolRef, ConstExportMeta>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GuardWalk {
+  Initial,
+  SkippedFunction,
+  Retrying,
+}
+
 struct CrossModuleOptimizationRunnerContext<'a, 'ast: 'a> {
   local_constant_symbol_map: FxHashMap<SymbolRef, ConstExportMeta>,
   tree_shaking_flags_mutations: FxHashMap<StmtInfoIdx, StmtEvalFlags>,
@@ -646,7 +676,7 @@ struct CrossModuleOptimizationRunnerContext<'a, 'ast: 'a> {
   parameter_return_calls: Vec<(NodeId, NodeId)>,
   has_separately_exported_call: bool,
   current_stmt_has_dyn_import: bool,
-  current_stmt_has_separately_exported_fn: bool,
+  guard_walk: GuardWalk,
   immutable_ctx: CrossModuleOptimizationImmutableCtx<'a, 'ast>,
   /// Shared with the constant lookup of `eval_ctx`.
   toplevel_stmt_idx: &'a Cell<StmtInfoIdx>,
@@ -691,6 +721,7 @@ impl<'ast> CrossModuleOptimizationRunnerContext<'_, 'ast> {
   /// Handling the member-access form is what makes `@__NO_SIDE_EFFECTS__` apply to namespace
   /// imports across chunk boundaries (the call stays as `ns.fn()` until finalization, long after
   /// side-effect detection has run).
+  // Keep in sync with `classify_candidate_stmt`.
   fn resolve_callee_canonical_symbol(&self, callee: &Expression<'ast>) -> Option<SymbolRef> {
     if let Some(ident) = callee.as_identifier() {
       return Some(self.symbols.canonical_ref_for(self.local_symbol(ident)?));
@@ -755,9 +786,9 @@ impl<'ast> CrossModuleOptimizationRunnerContext<'_, 'ast> {
   }
 
   /// Whether `node_id` is the callee of a directly invoked function expression (`(() => ...)()`).
-  /// Oxc's `iife_call_may_have_side_effects` enters direct IIFE bodies and invokes
-  /// `MayHaveSideEffectsContext::manual_pure_functions`, which can re-enter `StmtEvalAnalyzer`
-  /// for computed keys and chain arguments (`(() => api[makeKey()]())()`).
+  /// Oxc's `iife_call_may_have_side_effects` enters synchronous, non-generator IIFE bodies.
+  /// It can re-enter `StmtEvalAnalyzer` via manual pure functions for computed keys and chain
+  /// arguments (`(() => api[makeKey()]())()`).
   fn is_iife_callee(&self, node_id: NodeId) -> bool {
     for kind in self.visit_path.iter().rev() {
       match kind {
@@ -772,26 +803,16 @@ impl<'ast> CrossModuleOptimizationRunnerContext<'_, 'ast> {
   }
 
   /// Whether `VisitJs` must descend into a `Function` or `ArrowFunctionExpression` body.
-  fn should_visit_function_body(&self, node_id: NodeId) -> bool {
-    if self.current_stmt_has_dyn_import {
+  fn should_visit_function_body(&mut self, is_eager_iife: bool) -> bool {
+    if self.current_stmt_has_dyn_import || is_eager_iife {
       return true;
     }
-    if !self.immutable_ctx.flat_options.is_manual_pure_functions_empty()
-      && self.is_iife_callee(node_id)
-    {
-      return true;
-    }
-    if !self.current_stmt_has_separately_exported_fn {
+    if !self.has_separately_exported_call {
+      self.guard_walk = GuardWalk::SkippedFunction;
       return false;
     }
-    // Do not skip a direct callback before `has_separately_exported_call` is already armed:
-    // an inner separately exported call (e.g. `dropCallback(() => { sepHelper(); }, cjsGetter)`)
-    // sets `has_separately_exported_call` and triggers `StatementRemovalGuard` on eager sibling
-    // arguments. Once armed (such as for an accepted outer `sepWrap(() => { ... })`), direct
-    // callbacks of proven non-`ReturnsParameter` pure calls are skipped by `StatementRemovalGuard`.
-    if !self.has_separately_exported_call {
-      return true;
-    }
+    // The guard skips direct callbacks of proven pure calls. Other nested functions can
+    // contain calls that the guard needs to recognize, so still visit them.
     for kind in self.visit_path.iter().rev() {
       match kind {
         AstKind::ParenthesizedExpression(_) => {}
@@ -809,62 +830,82 @@ impl<'ast> CrossModuleOptimizationRunnerContext<'_, 'ast> {
     let pre_node_id_len = self.side_effect_free_call_expr_node_ids.len();
     self.toplevel_stmt_idx.set(candidate.stmt_info_idx);
     self.current_stmt_has_dyn_import = candidate.has_dyn_import;
-    self.current_stmt_has_separately_exported_fn = candidate.has_separately_exported_fn;
+    self.guard_walk = GuardWalk::Initial;
     self.visit_statement(stmt);
     let has_separately_exported_call = std::mem::take(&mut self.has_separately_exported_call);
     let parameter_return_calls = std::mem::take(&mut self.parameter_return_calls);
-    if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len()
-      && candidate.prev_eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
+    if pre_node_id_len == self.side_effect_free_call_expr_node_ids.len()
+      || !candidate.prev_eval_flags.has_side_effect_for_tree_shaking()
     {
-      let mut has_parameter_return = !parameter_return_calls.is_empty();
-      if has_parameter_return && !StatementRemovalGuard::can_remove(self, stmt, true) {
-        // The parameter-return proof does not cover this statement, so analyze it without the proof.
-        for (call, callee) in &parameter_return_calls {
-          self.side_effect_free_call_expr_node_ids.remove(call);
-          self.pure_callee_node_ids.remove(callee);
-        }
-        has_parameter_return = false;
+      return;
+    }
+
+    let mut has_parameter_return = !parameter_return_calls.is_empty();
+    if has_parameter_return && !StatementRemovalGuard::can_remove(self, stmt, true) {
+      // The parameter-return proof does not cover this statement, so analyze it without the proof.
+      for (call, callee) in parameter_return_calls {
+        self.side_effect_free_call_expr_node_ids.remove(&call);
+        self.pure_callee_node_ids.remove(&callee);
       }
-      if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len() {
-        let constants = LinkedConstantLookup {
-          module_idx: self.immutable_ctx.module_idx,
-          stmt_idx: candidate.stmt_info_idx,
-          modules: self.immutable_ctx.modules,
-          import_cycles: self.immutable_ctx.import_cycles,
-          symbols: self.immutable_ctx.symbols,
-          stmt_infos: self.immutable_ctx.stmt_infos,
-          constants: self.immutable_ctx.constant_symbol_map,
-        };
-        let flags = StmtEvalAnalyzer::new(
-          self.immutable_ctx.ast_scope,
-          self.immutable_ctx.flat_options,
-          self.immutable_ctx.options,
-          Some(&self.side_effect_free_call_expr_node_ids),
-          Some(self.immutable_ctx.namespace_object_symbol_ids),
-          Some(&constants),
-        )
-        .with_pure_callees(&self.pure_callee_node_ids)
-        .with_top_level_return_ends_module(
-          !self.immutable_ctx.modules[self.immutable_ctx.module_idx]
-            .as_normal()
-            .is_some_and(|module| matches!(module.exports_kind, ExportsKind::Esm)),
-        )
-        .analyze_stmt(stmt)
-        .tree_shaking_flags();
-        if flags != candidate.prev_eval_flags {
-          // Cross-module optimization only refreshes tree-shaking flags. Module-level
-          // execution-order sensitivity is recorded during AST scanning.
-          let drops_effects = (has_separately_exported_call || has_parameter_return)
-            && !flags.contains(StmtEvalFlags::UnknownSideEffect);
-          if !drops_effects
-            || has_parameter_return
-            || StatementRemovalGuard::can_remove(self, stmt, false)
-          {
-            self.tree_shaking_flags_mutations.insert(candidate.stmt_info_idx, flags);
-          }
-        }
+      has_parameter_return = false;
+    }
+    if pre_node_id_len == self.side_effect_free_call_expr_node_ids.len() {
+      return;
+    }
+
+    let constants = LinkedConstantLookup {
+      module_idx: self.immutable_ctx.module_idx,
+      stmt_idx: candidate.stmt_info_idx,
+      modules: self.immutable_ctx.modules,
+      import_cycles: self.immutable_ctx.import_cycles,
+      symbols: self.immutable_ctx.symbols,
+      stmt_infos: self.immutable_ctx.stmt_infos,
+      constants: self.immutable_ctx.constant_symbol_map,
+    };
+    let flags = StmtEvalAnalyzer::new(
+      self.immutable_ctx.ast_scope,
+      self.immutable_ctx.flat_options,
+      self.immutable_ctx.options,
+      Some(&self.side_effect_free_call_expr_node_ids),
+      Some(self.immutable_ctx.namespace_object_symbol_ids),
+      Some(&constants),
+    )
+    .with_pure_callees(&self.pure_callee_node_ids)
+    .with_top_level_return_ends_module(
+      !self.immutable_ctx.modules[self.immutable_ctx.module_idx]
+        .as_normal()
+        .is_some_and(|module| matches!(module.exports_kind, ExportsKind::Esm)),
+    )
+    .analyze_stmt(stmt)
+    .tree_shaking_flags();
+    if flags == candidate.prev_eval_flags {
+      return;
+    }
+
+    let drops_effects = candidate.prev_eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
+      && !flags.contains(StmtEvalFlags::UnknownSideEffect);
+    if drops_effects
+      && !has_parameter_return
+      && has_separately_exported_call
+      && !StatementRemovalGuard::can_remove(self, stmt, false)
+    {
+      // A function skipped before a later call armed the guard can hide a pure callback
+      // that the guard would otherwise skip. Give those functions one chance to supply it.
+      if self.guard_walk != GuardWalk::SkippedFunction {
+        return;
+      }
+      let pre_retry_len = self.side_effect_free_call_expr_node_ids.len();
+      self.has_separately_exported_call = true;
+      self.guard_walk = GuardWalk::Retrying;
+      self.visit_statement(stmt);
+      self.has_separately_exported_call = false;
+      if pre_retry_len == self.side_effect_free_call_expr_node_ids.len()
+        || !StatementRemovalGuard::can_remove(self, stmt, false)
+      {
+        return;
       }
     }
+    self.tree_shaking_flags_mutations.insert(candidate.stmt_info_idx, flags);
   }
 
   fn extract_export_decl_constants(&mut self, it: &ExportDeclaration<'ast>) {
@@ -930,13 +971,15 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
   }
 
   fn visit_function(&mut self, it: &Function<'ast>, flags: ScopeFlags) {
-    if self.should_visit_function_body(it.node_id()) {
+    let is_eager_iife = !it.r#async && !it.generator && self.is_iife_callee(it.node_id());
+    if self.should_visit_function_body(is_eager_iife) {
       walk_js::walk_function(self, it, flags);
     }
   }
 
   fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'ast>) {
-    if self.should_visit_function_body(it.node_id()) {
+    let is_eager_iife = !it.r#async && self.is_iife_callee(it.node_id());
+    if self.should_visit_function_body(is_eager_iife) {
       walk_js::walk_arrow_function_expression(self, it);
     }
   }
@@ -975,14 +1018,16 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     {
       let exported_separately = flags.contains(SymbolRefFlags::ExportedSeparately);
       let returns_parameter = flags.contains(SymbolRefFlags::ReturnsParameter);
-      if (!exported_separately
-        || (self.binding_is_initialized(symbol_ref) && call_result_runs_no_code(&self.visit_path)))
+      if !(self.guard_walk == GuardWalk::Retrying && returns_parameter)
         && (!returns_parameter
           || (it.callee.as_identifier().is_some()
             && !it.arguments.iter().any(Argument::is_spread)
-            && !self.arguments_read_global(it)
+            && !has_function_or_class_ancestor(&self.visit_path)
             && !self.call_is_already_pure(it)
-            && !has_function_or_class_ancestor(&self.visit_path)))
+            && !self.arguments_read_global(it)))
+        && (!exported_separately
+          || (call_result_runs_no_code(&self.visit_path)
+            && self.binding_is_initialized(symbol_ref)))
       {
         self.side_effect_free_call_expr_node_ids.insert(it.node_id());
         self.has_separately_exported_call |= exported_separately;
@@ -1003,9 +1048,8 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
   }
 
   fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'ast>) {
-    // Only walk child nodes if we need to track import expressions (when
-    // `stmt_idx_to_dynamic_import_expr_node_ids` is not empty) or if `inline_const_optimization` is enabled.
-    // This placement ensures we skip walking when neither is needed.
+    // Keep the legacy gate for pure-call and dynamic-import traversal of default exports.
+    // Constant extraction runs separately.
     if !self.immutable_ctx.config.inline_const_optimization
       && self.immutable_ctx.stmt_idx_to_dynamic_import_expr_node_ids.is_empty()
     {

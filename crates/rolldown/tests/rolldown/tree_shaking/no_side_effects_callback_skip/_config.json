@@ -2,6 +2,7 @@
   "config": {
     "minify": false,
     "treeshake": {
+      "commonjs": false,
       "manualPureFunctions": ["api"]
     }
   }

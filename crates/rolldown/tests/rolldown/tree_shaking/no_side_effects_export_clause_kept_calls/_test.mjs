@@ -10,7 +10,6 @@ assert.deepEqual(globalThis.calls, [
   'coercion',
   'getter',
   'getter',
-  'getter',
   'ReferenceError',
 ]);
 await assert.rejects(import('./dist/early.js'), ReferenceError);

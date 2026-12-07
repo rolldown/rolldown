@@ -9,3 +9,8 @@ export { sepWrap };
 export function makeKey() {
   return 'k';
 }
+export function identity(x) {
+  return x;
+}
+export function dropCallback() {}
+export const DEBUG = false;

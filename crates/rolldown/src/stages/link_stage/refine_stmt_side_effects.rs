@@ -9,6 +9,7 @@ use petgraph::{
 use rolldown_common::{
   ConstExportMeta, ConstantValue, ExportsKind, GetLocalDb, IndexModules, ModuleIdx, Specifier,
   StmtEvalFlags, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -36,6 +37,10 @@ struct Components {
 }
 
 impl ImportCycles {
+  pub(super) fn is_initialized(&self) -> bool {
+    self.components.get().is_some()
+  }
+
   fn components(&self, modules: &IndexModules) -> &Components {
     self.components.get_or_init(|| {
       let mut graph = DiGraph::<(), ()>::with_capacity(modules.len(), 0);
@@ -212,13 +217,17 @@ impl LinkStage<'_> {
           stmt_infos: &self.stmt_infos,
           constants: &self.global_constant_symbol_map,
         };
-        // Most modules import no constant. Skip them without a walk.
+        // Most modules import no constant. While the cycle graph is cold, defer exact cycle
+        // checks until a statement needing re-analysis actually references an imported constant.
         let module_lookup = lookup_for_stmt(StmtInfoIdx::from_raw_unchecked(0));
-        if !module
-          .named_imports
-          .keys()
-          .any(|local| module_lookup.has_earlier_imported_constant(*local))
-        {
+        let cycles_initialized = self.import_cycles.is_initialized();
+        if !module.named_imports.keys().any(|&local| {
+          if cycles_initialized {
+            module_lookup.is_imported_constant(local)
+          } else {
+            module_lookup.has_earlier_imported_constant(local)
+          }
+        }) {
           return None;
         }
         let candidates = self.stmt_infos[module.idx]
@@ -276,10 +285,15 @@ impl LinkStage<'_> {
       .collect();
 
     for (module_idx, refined) in refined_flags {
+      let scan_time = self.scan_time_side_effects[module_idx];
+      if matches!(scan_time.side_effects, DeterminedSideEffects::Analyzed(true))
+        && refined.iter().any(|(stmt_idx, _)| stmt_idx.index() < scan_time.stmt_info_count)
+      {
+        self.relaxed_side_effect_modules.insert(module_idx);
+      }
       for (stmt_idx, flags) in refined {
         self.stmt_infos[module_idx][stmt_idx].eval_flags = flags;
       }
-      self.relaxed_side_effect_modules.insert(module_idx);
     }
   }
 }

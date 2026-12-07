@@ -1,10 +1,8 @@
-import { wrap, sepWrap, makeKey } from './pure.js';
+import './pure-cjs-branch.js';
+import { wrap, sepWrap, makeKey, identity, dropCallback } from './pure.js';
 
 const Comp = wrap(() => {
   console.log('arrow');
-});
-const FnComp = wrap(function () {
-  console.log('fn');
 });
 const SepComp = sepWrap(() => {
   console.log('sep');
@@ -14,6 +12,33 @@ const NestedSep = sepWrap({
     wrap(() => lateBinding);
   },
 });
+try {
+  wrap({
+    cb() {
+      wrap(() => lateBinding);
+    },
+  });
+} finally {
+  sepWrap(0);
+}
+try {
+  dropCallback(() => {
+    sepWrap();
+  });
+} finally {
+  wrap({
+    cb: () => lateBinding,
+  });
+}
+identity({
+  load() {
+    sepWrap();
+    return [lateBinding, import('./lazy.js')];
+  },
+});
 (() => api[makeKey()]())();
-let lateBinding = 'kept';
+(function () {
+  api[makeKey()]();
+})();
+let lateBinding = globalThis.late;
 console.log(lateBinding);

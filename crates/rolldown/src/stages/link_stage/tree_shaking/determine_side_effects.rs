@@ -87,26 +87,25 @@ impl LinkStage<'_> {
   /// flags later. Without this step, a module whose only side effect was such a statement keeps its
   /// side-effect-only imports, and `include_statements` emits it empty.
   ///
-  /// Every `Analyzed` verdict resets to its scan-time value. A relaxed module recomputes it from
-  /// its scan-time statements only, as `lazy_check_side_effects` did, so appended bundler
-  /// statements do not count.
+  /// Re-run propagation only if a module lost all of its scan-time statement effects.
+  /// Appended bundler statements do not count.
   pub fn recompute_analyzed_side_effects(&mut self) {
+    self.relaxed_side_effect_modules.retain(|&module_idx| {
+      let scan_time = self.scan_time_side_effects[module_idx];
+      matches!(scan_time.side_effects, DeterminedSideEffects::Analyzed(true))
+        && !self.stmt_infos[module_idx]
+          .iter()
+          .take(scan_time.stmt_info_count)
+          .any(|stmt_info| stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect))
+    });
     if self.relaxed_side_effect_modules.is_empty() {
       return;
     }
     for module in self.module_table.modules.iter_mut().filter_map(Module::as_normal_mut) {
-      let scan_time = self.scan_time_side_effects[module.idx];
-      module.side_effects = match scan_time.side_effects {
-        DeterminedSideEffects::Analyzed(true)
-          if self.relaxed_side_effect_modules.contains(&module.idx) =>
-        {
-          let has_side_effects = self.stmt_infos[module.idx]
-            .iter()
-            .take(scan_time.stmt_info_count)
-            .any(|stmt_info| stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect));
-          DeterminedSideEffects::Analyzed(has_side_effects)
-        }
-        side_effects => side_effects,
+      module.side_effects = if self.relaxed_side_effect_modules.contains(&module.idx) {
+        DeterminedSideEffects::Analyzed(false)
+      } else {
+        self.scan_time_side_effects[module.idx].side_effects
       };
     }
     self.determine_side_effects();

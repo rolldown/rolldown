@@ -1,10 +1,11 @@
 # Code Splitting
 
-Code splitting divides the output into several files, called chunks, so a page can download code when it needs it instead of all at once.
-A bundled `import()` can start a separate chunk that loads when the call runs.
-Modules that several entries need can go into a shared chunk.
-Read this page when you want to load a feature only when it is used, choose which modules share a file, produce a single script, or control when loaded code runs.
-[Core Concepts](./core-concepts) introduces entries and chunks, and [How Rolldown Splits Code](/in-depth/automatic-code-splitting) explains the default splitting.
+Code splitting divides the output into several files, called chunks, so a page can download each part of its code when that part is needed instead of all at once.
+Rolldown can put a module loaded with `import()` in a separate chunk that loads when the call runs.
+Rolldown can also put modules that several entries need into a shared chunk.
+Read this page when you want to load a feature on demand, produce a single script, choose which chunk holds a module, control when loaded code runs, or compile a web worker.
+[Core Concepts](./core-concepts) introduces entries and chunks.
+[How Rolldown Splits Code](/in-depth/automatic-code-splitting) explains which chunks Rolldown creates by default.
 
 Use `import()` when a feature can load after the rest of the app. A notes app can show a list immediately and load its editor when the user opens a note.
 
@@ -36,14 +37,13 @@ npx rolldown src/main.ts --dir dist
 <script type="module" src="./main.js"></script>
 ```
 
-Serve `dist` over HTTP and open the page. In the browser’s Network panel, click **Edit note**. The browser requests the editor chunk, then the textarea appears.
+Serve `dist` over HTTP and open the page. Open the browser’s Network panel, then click **Edit note** on the page. The browser requests the editor chunk, then the textarea appears.
 
 When several entries use the same modules, Rolldown [shares chunks between entries](/in-depth/automatic-code-splitting).
 
 ## Produce a single script
 
-A script that you embed in someone else's page is easier to ship as one file.
-
+If you need one output file instead of several, turn code splitting off.
 With one input, set [`output.codeSplitting: false`](/reference/OutputOptions.codeSplitting) to bundle the editor into the entry.
 Clicking **Edit note** still opens the editor asynchronously. The browser already has its code.
 External imports still load at runtime.
@@ -51,9 +51,8 @@ External imports still load at runtime.
 ## Put a dependency in its own chunk
 
 By default, Rolldown decides which modules go into each chunk.
-To choose them yourself, use chunk groups.
-
-If the editor uses `marked`, put the parser in its own [chunk group](/in-depth/manual-code-splitting) so browsers can reuse the cached file when only the editor changes.
+[Chunk groups](/in-depth/manual-code-splitting) let you choose.
+For example, if the editor uses `marked`, put the parser in its own group so browsers can reuse the cached file when only the editor changes.
 
 ```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
@@ -83,6 +82,7 @@ Rolldown splits modules left out of all groups automatically.
 
 ### Set sharing and size thresholds
 
+Besides matching module IDs, a group can check how many entries share a module and how large the matched modules are in total.
 Add this group under [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups). It selects dependencies used by at least two entries and needs at least 20,000 bytes of matching modules.
 
 ```ts
@@ -115,8 +115,8 @@ See [how chunk groups pull in dependencies](/in-depth/manual-code-splitting#why-
 
 ## Run a module on first use {#load-code-before-evaluating-it}
 
-The options above choose which files the browser downloads.
-`import defer` controls when downloaded code runs.
+The sections above decide which chunk holds each module and when the browser downloads that chunk.
+Normally, a module runs before any code can read its exports.
 
 Use `import defer` to load a module and delay its evaluation until code reads one of its exports.
 Turn on [`experimental.importDefer`](/reference/InputOptions.experimental#importdefer) in Rolldown 1.4 or later.
@@ -169,6 +169,7 @@ See [when deferral is available](/in-depth/deferred-imports).
 
 ## Start independent requests together
 
+Bundling can also change when code runs.
 When Rolldown combines separate modules into one chunk, their top-level `await`s can run in sequence. To overlap independent requests, start them in one module and await them together.
 
 ```js
@@ -197,6 +198,7 @@ Call `require('./dist/settings.cjs').loadSettings(url)` and await the result.
 
 ## Compile a worker as a second entry
 
+A web worker loads its script from its own URL instead of through `import`.
 Give the worker its own entry so Rolldown compiles its TypeScript and bundles its imports.
 
 ```ts [rolldown.config.ts]

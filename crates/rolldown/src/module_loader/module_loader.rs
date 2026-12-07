@@ -600,8 +600,23 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
   /// time build in watch mode or edgecase in HMR(User update `node_modules` too much modules are
   /// updated at same time, patch them one by one is not efficient, so we do full scan directly)
   #[tracing::instrument(level = "debug", skip_all)]
-  #[expect(clippy::too_many_lines)]
   pub async fn fetch_modules(
+    &mut self,
+    fetch_mode: ScanMode<ResolvedId>,
+  ) -> BuildResult<ModuleLoaderOutput> {
+    // `this.load` sends its module to the loader that is fetching now. The build scan, the HMR
+    // stage and a lazy compile all fetch here. Do not move this before `buildStart`: a
+    // `this.load` there would wait for a loader that has not started.
+    // See internal-docs/dev-engine/implementation.md ("`this.load` in a partial scan").
+    let plugin_driver = Arc::clone(&self.shared_context.plugin_driver);
+    plugin_driver.set_context_load_modules_tx(Some(self.shared_context.tx.clone()))?;
+    let result = self.fetch_modules_inner(fetch_mode).await;
+    plugin_driver.set_context_load_modules_tx(None)?;
+    result
+  }
+
+  #[expect(clippy::too_many_lines)]
+  async fn fetch_modules_inner(
     &mut self,
     fetch_mode: ScanMode<ResolvedId>,
   ) -> BuildResult<ModuleLoaderOutput> {

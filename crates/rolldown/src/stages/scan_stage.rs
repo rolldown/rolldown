@@ -216,11 +216,6 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
 
     self.plugin_driver.build_start(&self.options).await?;
 
-    // For `await pluginContext.load`, if support it at buildStart hook, it could be caused stuck.
-    self
-      .plugin_driver
-      .set_context_load_modules_tx(Some(module_loader.shared_context.tx.clone()))?;
-
     let fetch_result = module_loader.fetch_modules(fetch_mode).await;
     // The results saved by modules that finished are valid also when the scan failed.
     if let Some(cache_session) = &cache_session {
@@ -235,8 +230,6 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     }
 
     self.plugin_driver.file_emitter.set_context_load_modules_tx(None)?;
-
-    self.plugin_driver.set_context_load_modules_tx(None)?;
 
     Ok(module_loader_output.into())
   }

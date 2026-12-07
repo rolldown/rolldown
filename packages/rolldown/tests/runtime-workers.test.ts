@@ -25,9 +25,8 @@ describe.skipIf(process.platform !== 'linux' || isWasiTest)('native runtime work
       await setTimeout(100);
       const workers = readdirSync('/proc/self/task').filter(tid => {
         try {
-          // Linux keeps 15 bytes of a thread name: 'rolldown-runtime-N' reads as 'rolldown-runtim'.
-          // The timer thread shares that prefix but starts only for watch mode.
-          return readFileSync('/proc/self/task/' + tid + '/comm', 'utf8').trim() === 'rolldown-runtim';
+          // Workers are 'rolldown-rt-N'; the runtime's wake and timer threads share the prefix.
+          return /^rolldown-rt-\\d+$/.test(readFileSync('/proc/self/task/' + tid + '/comm', 'utf8').trim());
         } catch (error) {
           // Other threads can exit between listing tasks and reading their names.
           if (error.code === 'ENOENT') return false;

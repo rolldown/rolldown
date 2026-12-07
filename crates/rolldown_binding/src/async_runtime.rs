@@ -193,8 +193,8 @@ fn install_async_runtime_backend() {
     async_lanes: resolved.async_lanes,
     park_deadline: None,
     drain_linger: std::time::Duration::from_micros(napi_async_runtime::DEFAULT_DRAIN_LINGER_MICROS),
-    // The shared crate defaults to a neutral prefix; pin Rolldown's thread names.
-    thread_name_prefix: "rolldown-runtime".to_string(),
+    // Linux keeps 15 bytes of a thread name; see internal-docs/async-runtime/implementation.md.
+    thread_name_prefix: "rolldown-rt".to_string(),
   };
   install_exact(options).expect("Failed to configure the Rolldown async runtime");
 }

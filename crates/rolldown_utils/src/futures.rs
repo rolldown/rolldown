@@ -174,7 +174,9 @@ mod io_pool {
     readers: Vec<Reader>,
     /// Sleeping readers; the last one ran most recently.
     idle: Vec<u64>,
-    next_id: u64,
+    /// Readers started so far.
+    #[cfg(test)]
+    started: u64,
   }
 
   struct Reader {
@@ -242,7 +244,12 @@ mod io_pool {
         limit: AtomicUsize::new(limits.start),
         last_take: AtomicU64::new(0),
         epoch: Instant::now(),
-        state: Mutex::new(State { readers: Vec::new(), idle: Vec::new(), next_id: 0 }),
+        state: Mutex::new(State {
+          readers: Vec::new(),
+          idle: Vec::new(),
+          #[cfg(test)]
+          started: 0,
+        }),
         #[cfg(test)]
         fail_starts: AtomicUsize::new(0),
       }
@@ -294,8 +301,15 @@ mod io_pool {
         if state.readers.len() >= self.limit.load(Ordering::SeqCst) {
           return None;
         }
-        let id = state.next_id;
-        state.next_id += 1;
+        // The lowest free id keeps `rolldown-io-<id>` within the 15 bytes of a Linux thread name.
+        let mut id = 0;
+        while state.readers.iter().any(|reader| reader.id == id) {
+          id += 1;
+        }
+        #[cfg(test)]
+        {
+          state.started += 1;
+        }
         state.readers.push(Reader {
           id,
           thread: None,
@@ -761,7 +775,7 @@ mod io_pool {
         }
       });
       wait_until("every read ran", || ran.load(Ordering::Relaxed) == 12_000);
-      assert!(pool.lock().next_id >= 2);
+      assert!(pool.lock().started >= 2);
     }
 
     #[test]
@@ -874,15 +888,16 @@ mod io_pool {
         EXITS.fetch_add(1, Ordering::SeqCst);
       });
       timed_reads(&pool, 10, 2);
-      let started = usize::try_from(pool.lock().next_id).unwrap();
+      let started = usize::try_from(pool.lock().started).unwrap();
       assert!(started >= 1);
       wait_until("idle readers exit", || live(&pool) == 0);
       wait_until("every exit hook ran", || EXITS.load(Ordering::SeqCst) == started);
       assert_eq!(pool.lock().idle, Vec::<u64>::new());
       let (tx, rx) = mpsc::channel();
-      pool.submit(Box::new(move || tx.send(on_reader()).unwrap()));
-      assert!(rx.recv_timeout(WAIT).unwrap());
-      assert_eq!(usize::try_from(pool.lock().next_id).unwrap(), started + 1);
+      pool.submit(Box::new(move || tx.send(thread::current().name().map(str::to_owned)).unwrap()));
+      // The new reader takes the lowest free id again.
+      assert_eq!(rx.recv_timeout(WAIT).unwrap().as_deref(), Some("rolldown-io-0"));
+      assert_eq!(usize::try_from(pool.lock().started).unwrap(), started + 1);
     }
 
     #[test]
@@ -973,11 +988,11 @@ mod io_pool {
       };
       assert!(pool.visit(visit, Instant::now() + WAIT));
       assert_eq!(VISITS.load(Ordering::SeqCst), 2);
-      assert_eq!(pool.lock().next_id, 2);
+      assert_eq!(pool.lock().started, 2);
       wait_until("idle readers exit", || live(&pool) == 0);
       assert!(pool.visit(visit, Instant::now() + WAIT));
       assert_eq!(VISITS.load(Ordering::SeqCst), 2);
-      assert_eq!(pool.lock().next_id, 2);
+      assert_eq!(pool.lock().started, 2);
     }
 
     #[test]

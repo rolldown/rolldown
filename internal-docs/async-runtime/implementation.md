@@ -134,6 +134,13 @@ an already-failed handle, which a caller would not notice.
 
 - `resolved_runtime_config()` is a `OnceLock` forced by `lib.rs` `init()`, so
   a later `process.env` change cannot make the report differ from the runtime.
+- Thread names come from the `rolldown-rt` prefix: workers `rolldown-rt-<n>`,
+  the wake helper `rolldown-rt-wake` and the timer `rolldown-rt-timer`. Linux
+  keeps 15 bytes of a thread name, so workers (at most 256) keep their full
+  names and the helpers read as `rolldown-rt-wak` / `rolldown-rt-tim`. With a
+  longer prefix every runtime thread read the same in `top -H`, `perf` and
+  `/proc/<pid>/task/<tid>/comm`, and the Linux tests that count workers there
+  counted the helpers too.
 - Root `Cargo.toml` `[patch.crates-io]` takes `napi-async-runtime`, with the
   napi crates, from one commit of
   [napi-rs/napi-rs#3770](https://github.com/napi-rs/napi-rs/pull/3770): wake

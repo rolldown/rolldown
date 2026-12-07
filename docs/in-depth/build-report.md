@@ -23,7 +23,7 @@ Enable reports only while investigating a build.
 | Did two versions of the same package ship?      | `packages.md`                |
 
 Start with the slowest plugins you can change. Fast no-op rows named `builtin:*` come from Rolldown itself.
-If `timing.md` shows a Markdown plugin doing no work on most calls, [filter its hooks](/apis/plugin-api/hook-filters), rebuild, and compare the call counts.
+If `timing.md` shows a Markdown plugin returning nothing on most calls, check that those calls do nothing else, then [filter its hooks](/apis/plugin-api/hook-filters), rebuild, and compare the call counts.
 
 The complete graphs are in `module-graph.json` and `chunk-graph.json`.
 

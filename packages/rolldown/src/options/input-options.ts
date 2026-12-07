@@ -548,6 +548,9 @@ export interface InputOptions {
      * contents and imports. To compile a worker, make it an entry and point the URL at its
      * output filename. See [Compile a worker](https://rolldown.rs/in-depth/module-types#compile-a-worker).
      *
+     * :::warning
+     * In watch mode, if a plugin's `resolveId` returns a relative id for a file referenced by `new URL()`, changing that file does not trigger a rebuild unless `watch.watcher.usePolling` is `true`. Return an absolute id to avoid this.
+     * :::
      * @example
      * ```js
      * // main.js

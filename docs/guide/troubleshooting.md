@@ -43,7 +43,7 @@ Choose a successful commit build from [the preview registry](https://pkg.pr.new/
 
 ## A build is slow
 
-Open `timing.md` in a [build report](/in-depth/build-report). For plugins with many no-op calls, [filter the hook](/in-depth/why-plugin-hook-filter).
+Open `timing.md` in a [build report](/in-depth/build-report). For plugins whose hooks return nothing on most calls, check that those calls do nothing else, then [filter the hook](/in-depth/why-plugin-hook-filter).
 
 If file access dominates the build, keep the checkout on the Linux filesystem under WSL, or on a [Dev Drive](https://learn.microsoft.com/en-us/windows/dev-drive/) on Windows 11.
 

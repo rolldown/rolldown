@@ -137,6 +137,7 @@ mod fold_execution_order;
 mod inline_common_chunks;
 mod lazy_host_inits;
 mod manual_code_splitting;
+mod merge_execution_order;
 pub mod minify_chunks;
 mod order_analysis;
 pub mod order_wrap_state;

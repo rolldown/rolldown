@@ -290,23 +290,12 @@ impl<'a> ResolvedBinding<'a> {
 }
 
 impl LinkStage<'_> {
-  /// Notices:
-  /// - For external import like
-  /// ```js
-  /// // main.js
-  /// import { a } from 'external';
-  ///
-  /// // foo.js
-  /// import { a } from 'external';
-  /// export { a }
-  /// ```
-  ///
-  /// Unlike import from normal modules, the imported variable deosn't have a place that declared the variable. So we consider `import { a } from 'external'` in `foo.js` as the declaration statement of `a`.
   /// Rewrites eligible dynamic ESM barrels (`export * from './cjs.cjs'`) into explicit named
   /// re-exports before `determine_side_effects` so the first side-effect pass sees `IsExportStar`
   /// already cleared and `bind_imports_and_exports` sees accurate verdicts without triggering a
   /// second whole-graph propagation. Runs after `wrap_modules` has recorded `has_dynamic_exports`
   /// so imports retain the full interface and skip namespace extraction.
+  #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn normalize_dynamic_cjs_star_reexports(&mut self) {
     // These gates keep synthesized exports on the dynamic entry file. Keep dynamic exports
     // enabled so imports retain the full interface and skip namespace extraction.
@@ -366,6 +355,18 @@ impl LinkStage<'_> {
     }
   }
 
+  /// Notices:
+  /// - For external import like
+  /// ```js
+  /// // main.js
+  /// import { a } from 'external';
+  ///
+  /// // foo.js
+  /// import { a } from 'external';
+  /// export { a }
+  /// ```
+  ///
+  /// Unlike import from normal modules, the imported variable deosn't have a place that declared the variable. So we consider `import { a } from 'external'` in `foo.js` as the declaration statement of `a`.
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn bind_imports_and_exports(&mut self) {
     // Initialize `resolved_exports` to prepare for matching imports with exports

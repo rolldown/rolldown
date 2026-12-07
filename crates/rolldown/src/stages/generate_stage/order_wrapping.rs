@@ -1600,6 +1600,11 @@ fn lower_order_state(
     let wrapper_ref = output
       .symbols
       .create_facade_root_symbol_ref(module_idx, &concat_string!("init_", module.repr_name));
+    let runtime_helper = if input.linking[module_idx].uses_esm_async {
+      RuntimeHelper::EsmAsync
+    } else {
+      runtime_helper
+    };
     output.state.insert_order_wrapper(module_idx, wrapper_ref, runtime_helper);
     if order_wrapper_is_reexport_transparent(
       &input.linking[module_idx],

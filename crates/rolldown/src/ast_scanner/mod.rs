@@ -432,7 +432,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           exports_kind = ExportsKind::Esm;
         }
         ModuleDefFormat::Unknown => {
-          if self.esm_import_keyword.is_some() {
+          if self.esm_import_keyword.is_some() || self.result.tla_keyword_span.is_some() {
             exports_kind = ExportsKind::Esm;
           }
         }

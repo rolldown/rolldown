@@ -179,3 +179,43 @@ test('manualChunks without codeSplitting works', async () => {
   // Should produce multiple chunks with manualChunks
   expect(result.output.length).toEqual(1);
 });
+
+test('codeSplitting: object with object-form manualChunks warns and succeeds', async () => {
+  const bundle = await rolldown({
+    input: './fixtures/tree-shake/inline-dynamic-imports/main.js',
+    cwd: import.meta.dirname + '/..',
+  });
+  try {
+    const result = await bundle.generate({
+      codeSplitting: { groups: [] },
+      // @ts-expect-error object form is not supported
+      manualChunks: { vendor: ['x'] },
+    });
+    expect(result.output.length).toBeGreaterThan(0);
+    expect(consoleSpy).toHaveBeenCalledWith(
+      '`manualChunks` option is ignored because the `codeSplitting` option is specified.',
+    );
+  } finally {
+    await bundle.close();
+  }
+});
+
+test('codeSplitting: true with object-form manualChunks rejects with migration error', async () => {
+  const bundle = await rolldown({
+    input: './fixtures/tree-shake/inline-dynamic-imports/main.js',
+    cwd: import.meta.dirname + '/..',
+  });
+  try {
+    await expect(
+      bundle.generate({
+        codeSplitting: true,
+        // @ts-expect-error object form is not supported
+        manualChunks: { vendor: ['x'] },
+      }),
+    ).rejects.toThrow(
+      'Invalid value for "output.manualChunks": the object form is not supported. Use "output.codeSplitting.groups" instead. See https://rolldown.rs/in-depth/manual-code-splitting',
+    );
+  } finally {
+    await bundle.close();
+  }
+});

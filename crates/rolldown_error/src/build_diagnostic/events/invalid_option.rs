@@ -13,6 +13,7 @@ pub enum InvalidOptionType {
   InvalidContext(String),
   IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(String),
   IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures,
+  OnDemandWrappingWithoutStrictExecutionOrder,
   InvalidFilenamePattern { pattern: String, pattern_name: String },
   InvalidFilenameSubstitution { name: String, pattern_name: String },
   CodeSplittingDisabledWithMultipleInputs,
@@ -60,6 +61,11 @@ impl BuildEvent for InvalidOption {
             format!("\"{options}\" is an illegitimate identifier for option \"context\". You may use a legitimate context identifier instead.")
         }
         InvalidOptionType::IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(value) => {
+          let fix = if value == "strict" {
+            "- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`"
+          } else {
+            "- Set `preserveEntrySignatures` either to false or 'allow-extension'"
+          };
           [
             "Invalid option combination detected:",
             "",
@@ -68,19 +74,22 @@ impl BuildEvent for InvalidOption {
             "",
             "To fix:",
             "",
-            "- Set `preserveEntrySignatures` either to false or 'allow-extension'",
+            fix,
           ].join("\n")
         }
         InvalidOptionType::IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures => {
           [
             "`preserveEntrySignatures: 'allow-extension'` is set implicitly by Rolldown",
             "",
-            "- `codeSplitting.includeDependenciesRecursively = false` requires `preserveEntrySignatures` to be either `false` or 'allow-extension'",
+            "- With `codeSplitting.includeDependenciesRecursively = false`, set `preserveEntrySignatures` to `false` or `'allow-extension'`, or use `'strict'` with `output.strictExecutionOrder` enabled",
             "",
             "To fix:",
             "",
             "- Set `preserveEntrySignatures` either to `false` or 'allow-extension' in your config",
           ].join("\n")
+        }
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder => {
+          "`experimental.onDemandWrapping` has no effect because `output.strictExecutionOrder` is disabled. Enable `output.strictExecutionOrder` or remove `experimental.onDemandWrapping`.".to_string()
         }
         InvalidOptionType::InvalidFilenamePattern { pattern, pattern_name } => {
           format!(

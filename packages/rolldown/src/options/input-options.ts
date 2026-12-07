@@ -668,10 +668,21 @@ export interface InputOptions {
       | { baseUrl?: string; fileName?: string; include?: StringOrRegExp | StringOrRegExp[] };
 
     /**
-     * Under `output.strictExecutionOrder`, derive a conservative wrapping plan from predicted
-     * chunk execution hazards instead of wrapping every eligible module.
+     * Selects which eligible ESM modules to wrap based on the predicted evaluation order of chunks.
+     * This option takes effect only when [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder)
+     * is enabled. Setting `onDemandWrapping: true` with strict execution order disabled emits an
+     * `INVALID_OPTION` warning.
+     *
+     * Combining `onDemandWrapping: true` with a positive
+     * `output.codeSplitting.experimentalInlineCommonChunks.maxSize`, including `Infinity`, is an
+     * error. A `maxSize` of `0` disables inline common chunks.
+     *
+     * If the predicted static chunk graph has a cycle reachable from an entry, Rolldown wraps all
+     * eligible modules in that entry's expected execution order. If generated initializer imports
+     * create a cycle, Rolldown also wraps eligible modules in the cyclic chunks and repeats the
+     * check until the wrap plan stops growing.
+     *
      * @default false
-     * @hidden not ready for public usage yet
      */
     onDemandWrapping?: boolean;
     /**

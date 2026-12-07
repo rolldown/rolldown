@@ -207,26 +207,34 @@ fn normalize_paths_option(
 }
 
 fn napi_compress_options_to_raw_compress_options(
-  o: &oxc_minify_napi::CompressOptions,
+  options: oxc_minify_napi::CompressOptions,
 ) -> Result<RawCompressOptions, String> {
+  let oxc_minify_napi::CompressOptions {
+    target,
+    drop_console,
+    drop_debugger,
+    unused,
+    keep_names,
+    join_vars,
+    sequences,
+    drop_labels,
+    max_iterations,
+    treeshake,
+  } = options;
   Ok(RawCompressOptions {
-    target: o
-      .target
-      .as_ref()
+    target: target
       .map(|t| -> Result<EngineTargets, String> {
         match t {
-          Either::A(s) => Ok(EngineTargets::from_target(s)?),
-          Either::B(list) => Ok(EngineTargets::from_target_list(list)?),
+          Either::A(s) => Ok(EngineTargets::from_target(&s)?),
+          Either::B(list) => Ok(EngineTargets::from_target_list(&list)?),
         }
       })
       .transpose()?,
-    drop_console: o.drop_console,
-    drop_debugger: o.drop_debugger,
-    join_vars: o.join_vars,
-    sequences: o.sequences,
-    unused: o
-      .unused
-      .as_ref()
+    drop_console,
+    drop_debugger,
+    join_vars,
+    sequences,
+    unused: unused
       .map(|u| {
         Ok(match u {
           Either::A(true) => oxc::minifier::CompressOptionsUnused::Remove,
@@ -238,10 +246,10 @@ fn napi_compress_options_to_raw_compress_options(
         })
       })
       .transpose()?,
-    keep_names: o.keep_names.as_ref().map(Into::into),
-    treeshake: o.treeshake.as_ref().map(TryFrom::try_from).transpose()?,
-    drop_labels: o.drop_labels.as_ref().map(|labels| labels.iter().cloned().collect()),
-    max_iterations: o.max_iterations,
+    keep_names: keep_names.as_ref().map(Into::into),
+    treeshake: treeshake.as_ref().map(TryFrom::try_from).transpose()?,
+    drop_labels: drop_labels.map(|labels| labels.into_iter().collect()),
+    max_iterations,
   })
 }
 
@@ -779,75 +787,87 @@ pub fn normalize_binding_options(
             Err(napi::Error::new(napi::Status::InvalidArg, "Invalid minify option"))
           }
         }
-        napi::bindgen_prelude::Either3::C(mut opts) => {
-          {
-            let mangle_properties = opts
-              .mangle_props
-              .take()
-              .map(|options| -> Result<RawManglePropertiesOptions, String> {
-                let compiled = oxc::minifier::ManglePropertiesOptions::try_from(&options)?;
-                let patterns = ManglePropertiesPatterns {
-                  include: ManglePropertiesPattern {
-                    source: options.include.source,
-                    flags: options.include.flags,
-                  },
-                  exclude: options.exclude.map(|exclude| ManglePropertiesPattern {
-                    source: exclude.source,
-                    flags: exclude.flags,
-                  }),
-                };
-                Ok(RawManglePropertiesOptions { options: compiled, patterns })
-              })
-              .transpose()
-              .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?;
-            let mangle = match &opts.mangle {
-              Some(Either::A(false)) => None,
-              None | Some(Either::A(true)) => Some(RawMangleOptions::default()),
-              Some(Either::B(o)) => Some(RawMangleOptions {
-                top_level: o.toplevel,
-                keep_names: o.keep_names.as_ref().map(|k| match k {
-                    Either::A(false) => oxc::mangler::MangleOptionsKeepNames::all_false(),
-                    Either::A(true) => oxc::mangler::MangleOptionsKeepNames::all_true(),
-                    Either::B(o) => oxc::mangler::MangleOptionsKeepNames {
-                      function: o.function,
-                      class: o.class,
-                    },
+        napi::bindgen_prelude::Either3::C(opts) => {
+          let oxc_minify_napi::MinifyOptions {
+            compress,
+            mangle,
+            mangle_props,
+            codegen,
+            // Derived from `output.format` and `output.sourcemap`.
+            module: _,
+            sourcemap: _,
+          } = opts;
+          let mangle_properties = mangle_props
+            .map(|options| -> Result<RawManglePropertiesOptions, String> {
+              let compiled = oxc::minifier::ManglePropertiesOptions::try_from(&options)?;
+              let patterns = ManglePropertiesPatterns {
+                include: ManglePropertiesPattern {
+                  source: options.include.source,
+                  flags: options.include.flags,
+                },
+                exclude: options.exclude.map(|exclude| ManglePropertiesPattern {
+                  source: exclude.source,
+                  flags: exclude.flags,
                 }),
-                reserved: o
-                  .reserved
-                  .as_ref()
-                  .map(|names| names.iter().map(|name| name.as_str().into()).collect()),
+              };
+              Ok(RawManglePropertiesOptions { options: compiled, patterns })
+            })
+            .transpose()
+            .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?;
+          let mangle = match mangle {
+            Some(Either::A(false)) => None,
+            None | Some(Either::A(true)) => Some(RawMangleOptions::default()),
+            Some(Either::B(oxc_minify_napi::MangleOptions {
+              toplevel,
+              keep_names,
+              reserved,
+              debug,
+            })) => Some(RawMangleOptions {
+              top_level: toplevel,
+              keep_names: keep_names.map(|keep_names| match keep_names {
+                Either::A(false) => oxc::mangler::MangleOptionsKeepNames::all_false(),
+                Either::A(true) => oxc::mangler::MangleOptionsKeepNames::all_true(),
+                Either::B(keep_names) => oxc::mangler::MangleOptionsKeepNames::from(&keep_names),
               }),
-            };
-            let compress = match &opts.compress {
-              Some(Either::A(false)) => None,
-              None | Some(Either::A(true)) => Some(RawCompressOptions::default()),
-              Some(Either::B(o)) => Some(napi_compress_options_to_raw_compress_options(o).map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?),
-            };
-            let (remove_whitespace, ascii_only, legal_comments) = match opts.codegen {
-              None => (true, false, None),
-              Some(Either::A(remove_whitespace)) => (remove_whitespace, false, None),
-              Some(Either::B(codegen)) => (
-                codegen.remove_whitespace.unwrap_or(true),
-                codegen.ascii_only.unwrap_or(false),
-                codegen.legal_comments.map(|legal| match legal {
-                  Either::A(LegalCommentsMode::None) => LegalComment::None,
-                  Either::A(LegalCommentsMode::Inline) => LegalComment::Inline,
-                  Either::A(LegalCommentsMode::Eof) => LegalComment::Eof,
-                  Either::A(LegalCommentsMode::External) => LegalComment::External,
-                  Either::B(linked) => LegalComment::Linked(linked.linked),
-                }),
-              ),
-            };
-            Ok(RawMinifyOptions::Object(RawMinifyOptionsDetailed {
-              mangle,
-              mangle_properties: mangle_properties.map(Box::new),
-              compress,
+              reserved: reserved.map(|names| names.into_iter().map(Into::into).collect()),
+              debug,
+            }),
+          };
+          let compress = match compress {
+            Some(Either::A(false)) => None,
+            None | Some(Either::A(true)) => Some(RawCompressOptions::default()),
+            Some(Either::B(o)) => Some(
+              napi_compress_options_to_raw_compress_options(o)
+                .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?,
+            ),
+          };
+          let (remove_whitespace, ascii_only, legal_comments) = match codegen {
+            None => (true, false, None),
+            Some(Either::A(remove_whitespace)) => (remove_whitespace, false, None),
+            Some(Either::B(oxc_minify_napi::CodegenOptions {
               remove_whitespace,
               ascii_only,
               legal_comments,
-            }))
-          }
+            })) => (
+              remove_whitespace.unwrap_or(true),
+              ascii_only.unwrap_or(false),
+              legal_comments.map(|legal| match legal {
+                Either::A(LegalCommentsMode::None) => LegalComment::None,
+                Either::A(LegalCommentsMode::Inline) => LegalComment::Inline,
+                Either::A(LegalCommentsMode::Eof) => LegalComment::Eof,
+                Either::A(LegalCommentsMode::External) => LegalComment::External,
+                Either::B(linked) => LegalComment::Linked(linked.linked),
+              }),
+            ),
+          };
+          Ok(RawMinifyOptions::Object(RawMinifyOptionsDetailed {
+            mangle,
+            mangle_properties: mangle_properties.map(Box::new),
+            compress,
+            remove_whitespace,
+            ascii_only,
+            legal_comments,
+          }))
         }
       })
       .transpose()?,

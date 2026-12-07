@@ -939,6 +939,28 @@ mod tests {
     rebuild_strategy: crate::RebuildStrategy,
     lazy: bool,
   ) -> (std::path::PathBuf, super::DevEngine) {
+    rebuild_fixture_with_plugins(
+      name,
+      files,
+      vec![],
+      on_hmr_updates,
+      on_output,
+      rebuild_strategy,
+      lazy,
+    )
+  }
+
+  /// `rebuild_fixture_with_files` with `plugins`.
+  #[cfg(feature = "testing")]
+  fn rebuild_fixture_with_plugins(
+    name: &str,
+    files: &[(&str, &str)],
+    plugins: Vec<Arc<rolldown::plugin::Pluginable>>,
+    on_hmr_updates: Option<crate::OnHmrUpdatesCallback>,
+    on_output: Option<crate::OnOutputCallback>,
+    rebuild_strategy: crate::RebuildStrategy,
+    lazy: bool,
+  ) -> (std::path::PathBuf, super::DevEngine) {
     use rolldown::{DevModeOptions, ExperimentalOptions};
 
     let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
@@ -959,7 +981,7 @@ mod tests {
       ..Default::default()
     };
     let engine = super::DevEngine::new(
-      BundlerConfig::new(options, vec![]),
+      BundlerConfig::new(options, plugins),
       crate::DevOptions {
         on_hmr_updates,
         on_output,
@@ -1652,6 +1674,212 @@ mod tests {
       second_patch: &[],
     })
     .await;
+  }
+
+  /// A build that transforms a module with `FAIL_BUILD_END` in its code fails in `buildEnd`. The
+  /// flag is reset on every `buildStart`, so a build fails only while it reads such a module.
+  #[cfg(feature = "testing")]
+  #[derive(Debug, Default)]
+  struct FailBuildEndOnMarker(std::sync::atomic::AtomicBool);
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for FailBuildEndOnMarker {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "fail-build-end-on-marker".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::BuildStart
+        | rolldown::plugin::HookUsage::Transform
+        | rolldown::plugin::HookUsage::BuildEnd
+    }
+
+    async fn build_start(
+      &self,
+      _ctx: &rolldown::plugin::PluginContext,
+      _args: &rolldown::plugin::HookBuildStartArgs<'_>,
+    ) -> rolldown::plugin::HookNoopReturn {
+      self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+      Ok(())
+    }
+
+    async fn transform(
+      &self,
+      _ctx: rolldown::plugin::SharedTransformPluginContext,
+      args: &rolldown::plugin::HookTransformArgs<'_>,
+    ) -> rolldown::plugin::HookTransformReturn {
+      if args.code.contains("FAIL_BUILD_END") {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+      }
+      Ok(None)
+    }
+
+    async fn build_end(
+      &self,
+      _ctx: &rolldown::plugin::PluginContext,
+      _args: Option<&rolldown::plugin::HookBuildEndArgs<'_>>,
+    ) -> rolldown::plugin::HookNoopReturn {
+      if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+        anyhow::bail!("buildEnd failed");
+      }
+      Ok(())
+    }
+  }
+
+  /// A rebuild that fails in `buildEnd` queues the files it read (`pending_build_rescans`). The
+  /// next rebuild reads them again, but the HMR stage before it does not merge them. A save in the
+  /// `on_hmr_updates` callback lands between the two, as a save during the pull wait does. It
+  /// reaches the graph only through the rebuild, so the next task must still make it stale.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_save_to_a_file_that_a_failed_build_queued_is_the_next_update() {
+    save_to_a_queued_file(SaveToAQueuedFile {
+      name: "changed-module",
+      main: "import './a.js';\nimport './b.js';\n",
+      a: [
+        "export const a = 1;\nimport.meta.hot.accept();\n",
+        "export const a = 'FAIL_BUILD_END';\nimport.meta.hot.accept();\n",
+      ],
+      saves: [None, Some("export const a = 3;\nimport.meta.hot.accept();\n")],
+      stale_ids: [&["a.js"], &["b.js"], &["a.js"]],
+      third_patch: &["a = 3"],
+    })
+    .await;
+    // The clients that pulled the first update hold a `main.js` rendered against an ESM `a.js`.
+    // The save in the first callback turns `a.js` into CommonJS, and the failed rebuild reads it.
+    // The second rebuild reads the save in the second callback, which keeps CommonJS. The third
+    // update must still make `main.js` stale.
+    save_to_a_queued_file(SaveToAQueuedFile {
+      name: "interop",
+      main: "import a from './a.js';\nimport './b.js';\nexport const value = a;\n\
+        import.meta.hot.accept('./a.js', () => {});\n",
+      a: ["export default 1;\n", "export default 'FAIL_BUILD_END';\n"],
+      saves: [Some("module.exports = 'FAIL_BUILD_END';\n"), Some("module.exports = 3;\n")],
+      stale_ids: [&["a.js"], &["b.js"], &["a.js", "main.js"]],
+      third_patch: &[
+        "__rolldown_module__.exports = 3",
+        "__toESM(__rolldown_runtime__.loadExports(\"a.js\"))",
+      ],
+    })
+    .await;
+  }
+
+  #[cfg(feature = "testing")]
+  struct SaveToAQueuedFile<'a> {
+    name: &'a str,
+    /// `main.js`, the entry. It imports `a.js` and the self-accepting `b.js`.
+    main: &'a str,
+    /// `a.js` before the first build, and the edit of the first task, whose rebuild fails in
+    /// `buildEnd`.
+    a: [&'a str; 2],
+    /// The content of `a.js` that the `on_hmr_updates` callback of the first and the second task
+    /// write.
+    saves: [Option<&'static str>; 2],
+    /// Per task: the sorted stale ids of its update.
+    stale_ids: [&'a [&'a str]; 3],
+    /// The strings that a patch pulled for the third update must contain.
+    third_patch: &'a [&'a str],
+  }
+
+  /// Runs three tasks: an edit of `a.js` whose rebuild fails, an edit of `b.js`, and the task of
+  /// the last save of `a.js`. Checks the update of each task against `stale_ids`. Then pulls the
+  /// third update as a client that holds no factory of its stale modules.
+  #[cfg(feature = "testing")]
+  async fn save_to_a_queued_file(case: SaveToAQueuedFile<'_>) {
+    use std::sync::Mutex;
+
+    use rolldown_common::{ClientHave, HmrNumSet, HmrPatch, WatcherChangeKind};
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let updates = Arc::new(Mutex::new(Vec::<HmrUpdate>::new()));
+    // Set once the fixture has made the dir.
+    let a_path = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+    let on_hmr_updates = {
+      let updates = Arc::clone(&updates);
+      let a_path = Arc::clone(&a_path);
+      let saves = case.saves;
+      Arc::new(move |result: BuildResult<(HmrUpdate, Vec<String>)>| {
+        let mut updates = updates.lock().unwrap();
+        updates.push(result.unwrap().0);
+        if let Some(Some(content)) = saves.get(updates.len() - 1) {
+          std::fs::write(a_path.lock().unwrap().as_ref().unwrap(), content).unwrap();
+        }
+        Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
+      }) as crate::OnHmrUpdatesCallback
+    };
+    let outputs = Arc::new(Mutex::new(Vec::new()));
+    let on_output = {
+      let outputs = Arc::clone(&outputs);
+      Arc::new(move |result: BuildResult<BundleOutput>| {
+        outputs.lock().unwrap().push(result.is_ok());
+      }) as crate::OnOutputCallback
+    };
+    let (dir, engine) = rebuild_fixture_with_plugins(
+      &format!("save-to-a-queued-file-{}", case.name),
+      &[
+        ("main.js", case.main),
+        ("a.js", case.a[0]),
+        ("b.js", "export const b = 1;\nimport.meta.hot.accept();\n"),
+      ],
+      vec![rolldown::plugin::Plugin::new_shared(FailBuildEndOnMarker::default())],
+      Some(on_hmr_updates),
+      Some(on_output),
+      crate::RebuildStrategy::Always,
+      false,
+    );
+    *a_path.lock().unwrap() = Some(dir.join("a.js"));
+    engine.set_hmr_epoch_for_testing(7).await;
+    engine.run().await.unwrap();
+
+    let edit = async |file: &str, content: Option<&str>| {
+      if let Some(content) = content {
+        std::fs::write(dir.join(file), content).unwrap();
+      }
+      engine
+        .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+          dir.join(file),
+          WatcherChangeKind::Update,
+        )]))
+        .await;
+    };
+    edit("a.js", Some(case.a[1])).await;
+    edit("b.js", Some("export const b = 2;\nimport.meta.hot.accept();\n")).await;
+    edit("a.js", None).await;
+
+    assert_eq!(*outputs.lock().unwrap(), [true, false, true, true], "{}", case.name);
+    let updates = std::mem::take(&mut *updates.lock().unwrap());
+    let stale_ids = updates
+      .iter()
+      .map(|update| match update {
+        HmrUpdate::Changed { stale_ids, .. } => {
+          let mut ids = stale_ids.clone();
+          ids.sort();
+          ids
+        }
+        other => panic!("{}: expected a changed update, got {other:?}", case.name),
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(stale_ids, case.stale_ids, "{}", case.name);
+
+    let HmrUpdate::Changed { stale_ids, generation, .. } = &updates[2] else { unreachable!() };
+    let have = {
+      let bundler = engine.bundler.lock().await;
+      let session = bundler.hmr_session().lock();
+      ClientHave {
+        epoch: 7,
+        generation: *generation,
+        update: HmrNumSet::from_nums(stale_ids.iter().map(|id| session.num_of(id).unwrap())),
+        ..ClientHave::default()
+      }
+    };
+    let code = match engine.render_patch(&have.to_query()).await.unwrap() {
+      HmrPullResponse::Payload(HmrPatch { code, .. }) => code,
+      HmrPullResponse::Reload { reason } => panic!("{}: unexpected reload: {reason}", case.name),
+    };
+    assert!(case.third_patch.iter().all(|part| code.contains(part)), "{}: {code}", case.name);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 
   #[cfg(feature = "testing")]

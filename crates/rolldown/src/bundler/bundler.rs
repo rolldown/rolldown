@@ -30,13 +30,15 @@ pub struct Bundler {
   /// full build. A successful full build clears it. It lives outside `cache` because a full scan
   /// drops `cache`, even when the scan fails.
   pub(super) lost_hmr_update: bool,
-  /// The modules that the last successful `compute_hmr_update_for_file_changes` merged, by
-  /// module id. See `mark_hmr_merged_modules_read_again`.
+  /// The modules that the last successful `compute_hmr_update_for_file_changes` merged, and the
+  /// ones that `record_pending_build_rescans` recorded, by module id. See
+  /// `mark_hmr_merged_modules_read_again`.
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
   pub(super) hmr_merged_modules: rustc_hash::FxHashMap<rolldown_common::ModuleId, HmrMergedModule>,
-  /// The modules that a rebuild read again with other content after an HMR update merged them,
-  /// by module id. No update made that content stale. The value is the interop of the merged
-  /// content, which the importers of the clients that ran the HMR update were rendered against.
+  /// The modules that a rebuild read again with other content than the one in
+  /// `hmr_merged_modules`, by module id. No update made that content stale. The value is the
+  /// recorded interop: the clients that ran the last update of the module hold importers rendered
+  /// against it.
   /// The next HMR update that changes one of them stamps it, even when its output looks
   /// unchanged, and compares its interop with this value and with the graph's one. See
   /// `mark_hmr_merged_modules_read_again`.
@@ -46,7 +48,8 @@ pub struct Bundler {
   pub(super) closed: bool,
 }
 
-/// What an HMR stage merged for one module.
+/// What an HMR stage merged for one module, or what the graph held for a module that a failed
+/// build queued.
 #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
 pub struct HmrMergedModule {
   pub source: arcstr::ArcStr,

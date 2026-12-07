@@ -1099,9 +1099,10 @@ reloads (see [hmr/design.md](../hmr/design.md), principle 6).
 - If the task ran the HMR stage (`HmrRebuild`: `RebuildStrategy::Always`,
   or the recovery from a `Rebuild`-stage failure, §7), keeps an `Arc` of
   the latest build's watch list. If the build below replaces that list,
-  the task sends it as `hmr_stage_watch_files`. After the build it
-  calls `Bundler::mark_hmr_merged_modules_read_again` (see "Why the next
-  HMR update ships the modules this rebuild read again" below).
+  the task sends it as `hmr_stage_watch_files`. Before the build it
+  calls `Bundler::record_pending_build_rescans`, and after the build
+  `Bundler::mark_hmr_merged_modules_read_again` (see "Why the next HMR
+  update ships the modules this rebuild read again" below).
 - Picks the scan mode:
   ```rust
   let scan_mode = if self.input.requires_full_rebuild() {
@@ -1171,6 +1172,34 @@ is not a changed module. The HMR stage adds it, so the rebuild finds
 `Bundler::compute_hmr_update_for_file_changes` (`impl_bundler_hmr.rs`)
 clears that record when it starts and when it fails.
 
+The rebuild also reads again the files that a failed build queued
+(`pending_build_rescans`, see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+"Cache integrity on a failed build"). The HMR stage does not merge them,
+so a save to one of them has the same problem:
+
+```
+                                         file a.js   graph a.js
+task 1: HMR stage merges a.js, stamps 1  1           1
+task 1: rebuild fails in buildEnd        1           1   -> queues a.js
+task 2: HMR stage merges b.js only       1           1
+save                                     3
+task 2: records a.js = 1, rebuild reads  3           3   <- no update named 3
+task 3: 3 vs 3                           3           3   -> must still stamp 3
+```
+
+So `rebuild` first calls `Bundler::record_pending_build_rescans`, under
+the same lock as the build. It records the graph's source and interop of
+each queued module. It must run before the scan, because the scan
+replaces the graph's content with what it reads. It skips:
+
+- a module that left the graph
+- a module that the HMR stage recorded: that record is what the push named
+- a module that is already in `hmr_resend_modules`. The next update
+  stamps it anyway. Its stored interop is the one that the clients'
+  importers were rendered against. A new record would hold the graph's
+  interop, and the step below would replace the stored one with it.
+
 After the build, `rebuild` calls
 `Bundler::mark_hmr_merged_modules_read_again`. It compares each recorded
 source with the source in the graph. Only a module whose source differs
@@ -1214,12 +1243,18 @@ runs the graph's content, and the comparison with the graph's interop
 covers that. The only cost is that the next update of the module skips
 its unchanged-output check once.
 
-The tests are `a_save_after_the_hmr_stage_is_the_next_update`
-(`dev_engine.rs`), with cases for a changed module, a new module, an
-interop change that the next edit keeps and one that the next edit turns
-back, and `a_rebuild_without_a_save_keeps_the_unchanged_output_check`.
+The tests are in `dev_engine.rs`:
+
+- `a_save_after_the_hmr_stage_is_the_next_update`, with cases for a
+  changed module, a new module, an interop change that the next edit
+  keeps and one that the next edit turns back
+- `a_rebuild_without_a_save_keeps_the_unchanged_output_check`
+- `a_save_to_a_file_that_a_failed_build_queued_is_the_next_update`, with
+  a case for a changed module and one for a module that is already in
+  `hmr_resend_modules` when the next rebuild reads a save of it
+
 They check the stale ids of each update and the code a client pulls for
-the second one.
+the last one.
 
 #### Pulls before the rebuild
 
@@ -1238,20 +1273,29 @@ So when the task pushed a `Changed` update, `run_inner` waits before
    `HmrUpdatesHandled`, and the binding ends it when the JS callback
    returned, or when the promise it returned settled
    (`await_call_eager_on` in `rolldown_binding/src/types/js_callback.rs`).
-   The binding queues the JS call before the HMR stage releases the
-   lock, so the push still goes out before any later output. Because
-   the binding waits for the promise, a rejection would be handled and
-   lost there. So the TS wrapper in `packages/rolldown/src/api/dev/dev-engine.ts`
-   catches it and reports it again as an unhandled rejection. A throw
-   goes to Node as an uncaught exception.
+   Because the binding waits for the promise, a rejection would be
+   handled and lost there. So the TS wrapper in
+   `packages/rolldown/src/api/dev/dev-engine.ts` catches it and reports
+   it again as an unhandled rejection. A throw goes to Node as an
+   uncaught exception.
 2. `wait_for_pulls` waits until `DevContext::pull_requests` did not
    change for `PULL_QUIET_PERIOD` (50 ms), and at most `PULL_WAIT_LIMIT`
    (500 ms).
 
 ```
-task:    [lock: HMR stage + push] [consumer] [wait ......] [lock: rebuild]
-client:                    push --> GET --> [lock: render_patch]
+task:    [lock: HMR stage] [push] [consumer] [wait ......] [lock: rebuild]
+client:                      push --> GET --> [lock: render_patch]
 ```
+
+The push goes out after the lock is released. `generate_hmr_updates`
+releases it after the HMR stage, awaits `emit_warnings` for the emitted
+assets, and only then calls `on_hmr_updates`. A pull or a lazy compile
+can take the lock in between and already get the new update. The client
+treats that as a catch-up (see [hmr/design.md](../hmr/design.md),
+principle 6). No later output goes out before the push: the task calls
+`on_output` only after the wait, and the wait ends only after the
+consumer handled the push. The coordinator runs one task at a time, so
+the output of a later task also comes after it.
 
 The wait starts only after step 1, so a JS thread that is busy when the
 push is queued (a GC, serving a large chunk, or async work of the
@@ -1278,15 +1322,14 @@ Costs and gaps:
   every task after it, until the engine closes.
 - A `Rebuild` task that a lazy compile queued has no push and does not
   wait, so a pull during that build still waits for it.
-- A save during the wait reaches the graph through the rebuild, which
-  reads the changed files again, and no update makes it stale. The
-  clients pulled during the wait, so they hold the content of the HMR
-  stage. When the HMR stage merged that module, the task of the save
-  stamps it anyway (see "Why the next HMR update ships the modules this
-  rebuild read again" above). The rebuild also reads again the files
-  that a failed build queued (`pending_build_rescans`), which the HMR
-  stage does not merge. A save to one of them during the wait is still
-  lost. The wait makes this window at least 50 ms long.
+- A save during the wait reaches the graph only through the rebuild. The
+  rebuild reads the changed files again, and also the files that a
+  failed build queued (`pending_build_rescans`). No update makes that
+  save stale, and the clients that pulled during the wait hold the
+  content that the last update named. The task of the save stamps the
+  module anyway (see "Why the next HMR update ships the modules this
+  rebuild read again" above), so no save is lost. The wait makes this
+  window at least 50 ms long.
 
 Pinned by these tests:
 

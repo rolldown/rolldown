@@ -1,7 +1,7 @@
 #[cfg(feature = "experimental")]
-use super::Bundler;
+use super::{Bundler, HmrMergedModule};
 #[cfg(feature = "experimental")]
-use crate::hmr::hmr_stage::{HmrStage, HmrStageInput};
+use crate::hmr::hmr_stage::{HmrStage, HmrStageInput, importee_interop};
 #[cfg(feature = "experimental")]
 use rolldown_common::{
   ClientHave, HmrLazyChunkOutput, HmrPatch, HmrPullResponse, HmrSession, HmrUpdate,
@@ -66,11 +66,51 @@ impl Bundler {
     result
   }
 
+  /// Call right before the scan of the rebuild that follows
+  /// `compute_hmr_update_for_file_changes`, in the same hold of the bundler lock. The rebuild also
+  /// reads again the files that a failed build queued (`ScanStageCache::pending_build_rescans`).
+  /// The HMR update did not merge them, so this records the source and interop that the graph
+  /// holds for them now. Then `mark_hmr_merged_modules_read_again` also finds a save to one of
+  /// them that no update named.
+  ///
+  /// It skips a module that is already recorded or in `hmr_resend_modules`:
+  /// - The record of the HMR update is what its push named.
+  /// - The next update stamps a module in `hmr_resend_modules` anyway. Its interop there is the
+  ///   one that the clients' importers were rendered against, and a new record would replace it.
+  ///
+  /// See internal-docs/dev-engine/implementation.md §10.
+  pub fn record_pending_build_rescans(&mut self) {
+    let Some(snapshot) = self.cache.snapshot() else { return };
+    for resolved_id in &self.cache.pending_build_rescans {
+      if self.hmr_merged_modules.contains_key(&resolved_id.id)
+        || self.hmr_resend_modules.contains_key(&resolved_id.id)
+      {
+        continue;
+      }
+      let Some(module) = self
+        .cache
+        .module_id_to_idx
+        .get(&resolved_id.id)
+        .and_then(|state| snapshot.module_table.modules[state.idx()].as_normal())
+      else {
+        continue;
+      };
+      self.hmr_merged_modules.insert(
+        module.id.clone(),
+        HmrMergedModule {
+          source: module.ecma_view.source.clone(),
+          interop: importee_interop(module),
+        },
+      );
+    }
+  }
+
   /// Call after a rebuild that read again the files of the last successful
-  /// `compute_hmr_update_for_file_changes`. A save that lands between the two reaches the graph
-  /// only through the rebuild, so no update made it stale. The modules whose source the rebuild
-  /// changed go to `hmr_resend_modules`: the next HMR update that changes one of them stamps it
-  /// even when its output equals the graph's. See internal-docs/dev-engine/implementation.md §10.
+  /// `compute_hmr_update_for_file_changes`, and the files `record_pending_build_rescans` recorded.
+  /// A save that lands between the two reads reaches the graph only through the rebuild, so no
+  /// update made it stale. The modules whose source the rebuild changed go to
+  /// `hmr_resend_modules`: the next HMR update that changes one of them stamps it even when its
+  /// output equals the graph's. See internal-docs/dev-engine/implementation.md §10.
   pub fn mark_hmr_merged_modules_read_again(&mut self) {
     let merged = std::mem::take(&mut self.hmr_merged_modules);
     let Some(snapshot) = self.cache.snapshot() else { return };

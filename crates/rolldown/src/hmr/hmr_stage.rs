@@ -1105,11 +1105,11 @@ impl ClientView<'_> {
   }
 }
 
-type ImporteeInterop = (ExportsKind, bool);
+pub type ImporteeInterop = (ExportsKind, bool);
 
 /// What an importer's render reads from a normal importee (`HmrAstFinalizer`), apart from
 /// `def_format`, which comes from the path and `package.json`, not from the module's source.
-fn importee_interop(module: &NormalModule) -> ImporteeInterop {
+pub fn importee_interop(module: &NormalModule) -> ImporteeInterop {
   (module.exports_kind, module.meta.has_lazy_export())
 }
 

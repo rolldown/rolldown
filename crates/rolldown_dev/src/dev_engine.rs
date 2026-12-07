@@ -659,9 +659,9 @@ impl From<CoordinatorStateSnapshot> for BundleState {
 
 #[cfg(test)]
 mod tests {
-  #[cfg(feature = "testing")]
   use std::sync::Arc;
 
+  use arcstr::ArcStr;
   use rolldown::{BundlerConfig, BundlerOptions};
 
   #[test]
@@ -751,27 +751,120 @@ mod tests {
     });
   }
 
+  /// Runs `future` while it polls `coordinator`, which must not stop first.
+  async fn with_coordinator<T>(
+    coordinator: std::pin::Pin<&mut impl Future<Output = ()>>,
+    future: impl Future<Output = T>,
+  ) -> T {
+    match futures::future::select(coordinator, std::pin::pin!(future)).await {
+      futures::future::Either::Left(_) => panic!("the coordinator stopped"),
+      futures::future::Either::Right((output, _)) => output,
+    }
+  }
+
   /// The page runs a lazy route as soon as it gets the code, and an edit made before the
   /// coordinator watches the route's files is never seen. So the compile returns only once
   /// they are watched.
-  #[tokio::test]
-  async fn lazy_compile_returns_after_its_files_are_watched() {
-    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
-    engine.run().await.unwrap();
+  ///
+  /// The test polls the coordinator itself. First it polls the compile alone for 500 ms: a
+  /// compile that does not wait for the coordinator's reply returns in that time, even if it
+  /// awaits a yield or a timer after the send. `coordinator_watches_lazy_files_before_it_replies`
+  /// checks that the reply comes after the watch.
+  #[test]
+  fn lazy_compile_returns_after_its_files_are_watched() {
+    rolldown_utils::futures::block_on(async {
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
+      let coordinator = engine.coordinator_state.lock().await.coordinator.take().unwrap();
+      let mut coordinator = std::pin::pin!(coordinator.run());
+      with_coordinator(coordinator.as_mut(), engine.ensure_latest_bundle_output()).await.unwrap();
 
-    engine
-      .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
-      .await
-      .unwrap();
-    // Read the watcher itself: a coordinator message would wait behind `ModuleChanged`.
-    let watched = {
-      let watcher = engine.watcher.lock().unwrap();
-      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
-    };
+      let mut compile = std::pin::pin!(
+        engine.compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
+      );
+      let alone = rolldown_utils::time::sleep_until(
+        std::time::Instant::now() + std::time::Duration::from_millis(500),
+      );
+      let (returned_alone, compiled) = match futures::future::select(compile.as_mut(), alone).await
+      {
+        futures::future::Either::Left((compiled, _)) => (true, compiled),
+        futures::future::Either::Right(_) => {
+          (false, with_coordinator(coordinator.as_mut(), compile).await)
+        }
+      };
+      compiled.unwrap();
+      let watched = {
+        let watcher = engine.watcher.lock().unwrap();
+        [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+      };
 
-    engine.close().await.unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(watched, [true, true]);
+      let ((), closed) = futures::future::join(coordinator, engine.close()).await;
+      closed.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert!(!returned_alone, "the compile returned without the coordinator");
+      assert_eq!(watched, [true, true]);
+    });
+  }
+
+  /// The compile returns the code as soon as the coordinator replies to `ModuleChanged`, so the
+  /// coordinator watches the files before it replies. The reply wakes a waker that reads the
+  /// watcher, so the test sees the watcher at the moment of the reply.
+  #[test]
+  fn coordinator_watches_lazy_files_before_it_replies() {
+    struct ReadWatcherOnWake {
+      watcher: Arc<std::sync::Mutex<super::FsWatcher>>,
+      files: [std::path::PathBuf; 2],
+      watched: std::sync::Mutex<Option<[bool; 2]>>,
+    }
+    impl std::task::Wake for ReadWatcherOnWake {
+      fn wake(self: Arc<Self>) {
+        let watcher = self.watcher.lock().unwrap();
+        *self.watched.lock().unwrap() = Some(self.files.each_ref().map(|f| watcher.is_watched(f)));
+      }
+    }
+
+    rolldown_utils::futures::block_on(async {
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-reply");
+      let coordinator = engine.coordinator_state.lock().await.coordinator.take().unwrap();
+      let mut coordinator = std::pin::pin!(coordinator.run());
+      with_coordinator(coordinator.as_mut(), engine.ensure_latest_bundle_output()).await.unwrap();
+
+      let probe = Arc::new(ReadWatcherOnWake {
+        watcher: Arc::clone(&engine.watcher),
+        files: [lazy.clone().into(), dep.clone().into()],
+        watched: std::sync::Mutex::default(),
+      });
+      let (reply, mut replied) = futures::channel::oneshot::channel();
+      // Nothing polls `replied` again before the reply, so it keeps this waker.
+      let waker = std::task::Waker::from(Arc::clone(&probe));
+      let mut cx = std::task::Context::from_waker(&waker);
+      assert!(std::pin::Pin::new(&mut replied).poll(&mut cx).is_pending());
+      let watch_files = Arc::new([&lazy, &dep].into_iter().map(ArcStr::from).collect());
+      engine
+        .coordinator_sender
+        .unbounded_send(super::CoordinatorMsg::ModuleChanged {
+          module_id: lazy.clone(),
+          watch_files,
+          rebuild: false,
+          reply,
+        })
+        .unwrap();
+      // Only the coordinator's poll can run the probe, and `with_coordinator` polls it first.
+      let reply_seen = futures::future::poll_fn(|_| {
+        if probe.watched.lock().unwrap().is_some() {
+          std::task::Poll::Ready(())
+        } else {
+          std::task::Poll::Pending
+        }
+      });
+      with_coordinator(coordinator.as_mut(), reply_seen).await;
+      let replied = replied.try_recv();
+
+      let ((), closed) = futures::future::join(coordinator, engine.close()).await;
+      closed.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert_eq!(replied, Ok(Some(())));
+      assert_eq!(*probe.watched.lock().unwrap(), Some([true, true]));
+    });
   }
 
   /// The modules of a lazy entry are not in memory before the entry is compiled, so the compile

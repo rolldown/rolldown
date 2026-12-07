@@ -137,6 +137,12 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         self.linking_info.namespace_included && !self.linking_info.native_chunk_namespace;
 
       let need_inline_json_prop = self.linking_info.inlines_json_keys(self.module);
+      let async_dep_inits = (self.linking_info.uses_esm_async
+        && matches!(
+          self.wrapper_mode(),
+          ModuleWrapperMode::InteropEsm(_) | ModuleWrapperMode::ExecutionOrder(_)
+        ))
+      .then(|| oxc::allocator::Vec::new_in(&alloc));
 
       let mut finalizer = ScopeHoistingFinalizer {
         ctx: self,
@@ -145,6 +151,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),
+        async_dep_inits,
         scope_stack: vec![],
         top_level_var_bindings: FxIndexSet::default(),
         state: TraverseState::empty(),

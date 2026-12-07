@@ -38,7 +38,7 @@ var init_a = __esmMin((async () => {
 }));
 // main.js
 var main_default = async () => {
-	return await init_a().then(() => a_exports).then(({ buildDevConfig }) => buildDevConfig());
+	return await Promise.resolve().then(() => init_a()).then(() => a_exports).then(({ buildDevConfig }) => buildDevConfig());
 };
 export { main_default as default };
 

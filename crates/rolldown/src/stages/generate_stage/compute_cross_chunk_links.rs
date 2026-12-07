@@ -264,7 +264,7 @@ impl GenerateStage<'_> {
 
     let index_sorted_cross_chunk_imports = index_cross_chunk_imports
       .par_iter_enumerated()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .map(|(chunk_idx, cross_chunk_imports)| {
         // Include imports from `imports_from_other_chunks` which may have been
         // added during chunk merging optimization (PR #7194).
@@ -1696,7 +1696,7 @@ impl GenerateStage<'_> {
       .symbol_db
       .inner_mut()
       .par_iter_mut()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .enumerate()
       .for_each(|(raw_idx, local_db)| {
         let module_idx = ModuleIdx::from_usize(raw_idx);

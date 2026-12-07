@@ -223,45 +223,43 @@ pub async fn finalize_assets(
   let index_ins_chunk_to_filename: IndexVec<InsChunkIdx, ArcStr> =
     assets.iter().map(|ins_chunk| ins_chunk.filename.clone()).collect::<Vec<_>>().into();
 
-  assets.par_iter_mut().with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL).for_each(
-    |ins_chunk| {
-      if let (InstantiationKind::Ecma(ecma_meta), Some(originate_from)) =
-        (&mut ins_chunk.meta, ins_chunk.originate_from)
-      {
-        let chunk = &chunk_graph.chunk_table[originate_from];
-        ecma_meta.imports = ecma_meta
-          .static_imports
-          .iter()
-          .flat_map(|static_import| match *static_import {
-            StaticImport::Chunk(importee_idx) => Either::Left(
-              index_chunk_to_instance[importee_idx]
-                .iter()
-                .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone()),
-            ),
-            StaticImport::External(module_idx) => Either::Right(std::iter::once(
-              link_output.module_table[module_idx]
-                .as_external()
-                .expect("a static import that is not a chunk should be an external module")
-                .get_file_name(resolved_paths),
-            )),
-          })
-          .collect();
-
-        ecma_meta.dynamic_imports = chunk
-          .cross_chunk_dynamic_imports
-          .iter()
-          .flat_map(|importee_idx| &index_chunk_to_instance[*importee_idx])
-          .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone())
-          .chain(chunk.dynamic_imports_from_external_modules.iter().map(|idx| {
-            link_output.module_table[*idx]
+  assets.par_iter_mut().with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT).for_each(|ins_chunk| {
+    if let (InstantiationKind::Ecma(ecma_meta), Some(originate_from)) =
+      (&mut ins_chunk.meta, ins_chunk.originate_from)
+    {
+      let chunk = &chunk_graph.chunk_table[originate_from];
+      ecma_meta.imports = ecma_meta
+        .static_imports
+        .iter()
+        .flat_map(|static_import| match *static_import {
+          StaticImport::Chunk(importee_idx) => Either::Left(
+            index_chunk_to_instance[importee_idx]
+              .iter()
+              .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone()),
+          ),
+          StaticImport::External(module_idx) => Either::Right(std::iter::once(
+            link_output.module_table[module_idx]
               .as_external()
-              .expect("dynamic_imports_from_external_modules should only contain external modules")
-              .get_file_name(resolved_paths)
-          }))
-          .collect();
-      }
-    },
-  );
+              .expect("a static import that is not a chunk should be an external module")
+              .get_file_name(resolved_paths),
+          )),
+        })
+        .collect();
+
+      ecma_meta.dynamic_imports = chunk
+        .cross_chunk_dynamic_imports
+        .iter()
+        .flat_map(|importee_idx| &index_chunk_to_instance[*importee_idx])
+        .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone())
+        .chain(chunk.dynamic_imports_from_external_modules.iter().map(|idx| {
+          link_output.module_table[*idx]
+            .as_external()
+            .expect("dynamic_imports_from_external_modules should only contain external modules")
+            .get_file_name(resolved_paths)
+        }))
+        .collect();
+    }
+  });
 
   finalize_sourcemaps(&mut assets, &index_sourcemap_hash_placeholders, options, hash_base)?;
 

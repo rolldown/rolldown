@@ -103,7 +103,7 @@ impl GenerateStage<'_> {
     let module_to_chunk = &chunk_graph.module_to_chunk;
     let results = metas
       .par_iter_enumerated()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .filter_map(|(module_idx, meta)| {
         if !meta.is_included {
           return None;

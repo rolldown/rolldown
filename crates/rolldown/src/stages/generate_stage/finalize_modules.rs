@@ -215,7 +215,6 @@ impl GenerateStage<'_> {
     // never meet recipient side tables. See internal-docs/ast-mutation/implementation.md.
     let printed_recipients = ast_table
       .par_iter_mut_enumerated()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
       .filter_map(|(idx, ast_slot)| {
         let recs = transfer_recipients.get(&idx)?;
         let mut ast = ast_slot.take()?;

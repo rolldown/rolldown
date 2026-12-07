@@ -70,7 +70,7 @@ impl LinkStage<'_> {
     // Read each importer one time, also when it imports many modules with candidates.
     let import_uses = importers
       .par_iter()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .map(|importer_idx| self.import_uses(*importer_idx, &has_candidates))
       .flatten_iter()
       .collect::<Vec<_>>();
@@ -90,7 +90,7 @@ impl LinkStage<'_> {
 
     let promoted = candidate_modules
       .par_iter()
-      .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .filter_map(|module_idx| {
         let used = match used_symbols.get(module_idx) {
           Some(None) => return None,

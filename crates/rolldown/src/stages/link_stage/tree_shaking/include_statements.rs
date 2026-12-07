@@ -1257,6 +1257,15 @@ fn handle_include_statement(
   scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
+  } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.options.preserve_modules
+    && matches!(ctx.options.format, rolldown_common::OutputFormat::Esm)
+  {
+    // Under `preserveModules` + ESM, another chunk may import this module's native ESM namespace
+    // (`import * as ns from './M.js'`) instead of a synthesized `__exportAll` object. Keep every
+    // exported binding — including inlinable constants — materialized as a live export rather
+    // than letting `is_bypassed_inlined_constant` drop it.
+    SymbolIncludeReason::EntryExport
   } else {
     SymbolIncludeReason::Normal
   };
@@ -1264,7 +1273,10 @@ fn handle_include_statement(
   let is_json_module = module.module_type == ModuleType::Json;
 
   // For a transformed json module
-  if is_json_module && !stmt_info.referenced_symbols.is_empty() {
+  if is_json_module
+    && stmt_info_idx != StmtInfos::NAMESPACE_STMT_IDX
+    && !stmt_info.referenced_symbols.is_empty()
+  {
     include_kind |= SymbolIncludeReason::JsonDefaultExportSelfReference;
   }
 

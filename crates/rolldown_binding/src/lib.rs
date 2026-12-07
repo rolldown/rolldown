@@ -18,8 +18,6 @@
 // already `FxBuildHasher` at every use site).
 #![allow(clippy::disallowed_types)]
 
-use napi_derive::napi;
-
 pub mod async_runtime;
 
 // `use_mimalloc` is set by `build.rs`.
@@ -54,16 +52,6 @@ pub mod watcher;
 pub use notify_napi;
 pub use oxc_parser_napi;
 pub use oxc_resolver_napi;
-
-#[napi]
-/// A no-op kept for compatibility; the async runtime follows the N-API
-/// environment lifecycle.
-pub fn shutdown_async_runtime() {}
-
-#[napi]
-/// A no-op kept for compatibility; the async runtime follows the N-API
-/// environment lifecycle.
-pub fn start_async_runtime() {}
 
 #[napi_derive::module_init]
 fn init() {

@@ -1573,6 +1573,4 @@ export const initTraceSubscriber = __napiModule.exports.initTraceSubscriber
 export const markProcessExiting = __napiModule.exports.markProcessExiting
 export const resetNativeMemoryStats = __napiModule.exports.resetNativeMemoryStats
 export const resolveTsconfig = __napiModule.exports.resolveTsconfig
-export const shutdownAsyncRuntime = __napiModule.exports.shutdownAsyncRuntime
-export const startAsyncRuntime = __napiModule.exports.startAsyncRuntime
 export const trackOutputExternalMemory = __napiModule.exports.trackOutputExternalMemory

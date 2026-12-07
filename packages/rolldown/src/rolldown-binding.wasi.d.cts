@@ -3671,18 +3671,6 @@ export declare function resetNativeMemoryStats(): void
 export declare function resolveTsconfig(filename: string, cache: TsconfigCache | undefined | null, yarnPnp: boolean): BindingTsconfigResult | null
 
 /**
- * A no-op kept for compatibility; the async runtime follows the N-API
- * environment lifecycle.
- */
-export declare function shutdownAsyncRuntime(): void
-
-/**
- * A no-op kept for compatibility; the async runtime follows the N-API
- * environment lifecycle.
- */
-export declare function startAsyncRuntime(): void
-
-/**
  * Tells V8 how much native memory these output objects keep alive. V8 cannot see it, so
  * without this a small JS heap gives it no reason to collect them. Each object gives its share
  * back when it is finalized.

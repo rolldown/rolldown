@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../src/binding.cjs';
+import { BindingBundler } from '../src/binding.cjs';
 import type { InputOptions } from '../src/options/input-options';
 import { createBundlerOptions } from '../src/utils/create-bundler-option';
 import { unwrapBindingResult } from '../src/utils/error';
@@ -77,15 +77,10 @@ describe('checks.bundlerTimings alias', () => {
       bundlerOptions.inputOptions.pluginTimings = getTimings;
 
       const bundler = new BindingBundler();
-      startAsyncRuntime();
       try {
         unwrapBindingResult(await bundler.generate(bundlerOptions));
       } finally {
-        try {
-          await bundler.close();
-        } finally {
-          shutdownAsyncRuntime();
-        }
+        await bundler.close();
       }
 
       expect(getTimings).toHaveBeenCalledOnce();

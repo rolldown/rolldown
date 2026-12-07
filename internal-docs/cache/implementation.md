@@ -100,6 +100,9 @@ Rust keeps it (see below).
   compilation reset only here.
 - JS keeps a shallow copy of the start `meta`, as Rollup copies `meta`. A hook that changes a
   nested object of `meta` in place also changes the start options, so a reset keeps that change.
+- Each reset also drops the JS `this.load` promises, so a scan never reuses the result of an
+  earlier scan. See
+  [`../dev-engine/implementation.md`](../dev-engine/implementation.md#thisload-in-a-partial-scan).
 
 As in Rollup, only the resolution that creates a module sets its start options. Later
 resolutions of the same id, `this.resolve`, and `this.load` options for a module that exists do

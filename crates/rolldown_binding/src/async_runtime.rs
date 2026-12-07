@@ -178,8 +178,7 @@ pub fn resolved_runtime_config() -> &'static ResolvedRuntimeConfig {
     .get_or_init(|| resolve_runtime_config_for(compiled_target(), &RuntimeEnv::from_process()))
 }
 
-#[napi_derive::module_init]
-fn install_async_runtime_backend() {
+pub(crate) fn install_async_runtime_backend() {
   // The same resolved snapshot `get_runtime_capabilities` reports from.
   let resolved = resolved_runtime_config();
   // Workers exit together at shutdown; see `collect_exiting_thread`.
@@ -191,10 +190,9 @@ fn install_async_runtime_backend() {
     worker_threads: resolved.worker_threads,
     max_blocking_tasks: resolved.max_blocking_tasks,
     async_lanes: resolved.async_lanes,
-    park_deadline: None,
-    drain_linger: std::time::Duration::from_micros(napi_async_runtime::DEFAULT_DRAIN_LINGER_MICROS),
     // Linux keeps 15 bytes of a thread name; see internal-docs/async-runtime/implementation.md.
     thread_name_prefix: "rolldown-rt".to_string(),
+    ..Default::default()
   };
   install_exact(options).expect("Failed to configure the Rolldown async runtime");
 }

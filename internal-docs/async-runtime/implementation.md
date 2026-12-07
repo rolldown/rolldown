@@ -28,9 +28,10 @@ two features of the binding's `napi-async-runtime` dependency:
 - `napi-timer-host-stub`: a record-only `registerTimerHost` (see "Timer host").
 
 `napi-js-config` stays off, so the binding exports no `configureAsyncRuntime`
-or metrics API. `install_async_runtime_backend()` (`#[module_init]`, the one
-registration point) calls `install_exact` with the resolved options, so the
-crate reads no environment variable.
+or metrics API. `install_async_runtime_backend()`, called from the binding's one
+`#[module_init]` (`lib.rs` `init()`, after the panic hook and
+`memory_reclaim::init()`), calls `install_exact` with the resolved options, so
+the crate reads no environment variable.
 
 - `begin_shutdown` / `shutdown_work_pending` / `finish_shutdown` are called only
   from napi's wasm cleanup exports, so a loader can turn the event loop between

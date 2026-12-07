@@ -55,13 +55,7 @@ pub use oxc_resolver_napi;
 
 #[napi_derive::module_init]
 fn init() {
-  // The binding loads on the JS thread.
-  rolldown_utils::js_thread::mark();
-  // Pin the runtime-config snapshot at load; see `resolved_runtime_config`.
-  crate::async_runtime::resolved_runtime_config();
-  #[cfg(not(target_family = "wasm"))]
-  crate::memory_reclaim::init();
-
+  // First, so a panic in the steps below also prints the banner.
   // The published binding is stripped; its debug info ships separately.
   // See internal-docs/panic-symbolication/implementation.md
   #[cfg(not(feature = "disable_panic_hook"))]
@@ -75,4 +69,10 @@ fn init() {
       );
     }));
   }
+
+  // The binding loads on the JS thread.
+  rolldown_utils::js_thread::mark();
+  #[cfg(not(target_family = "wasm"))]
+  crate::memory_reclaim::init();
+  crate::async_runtime::install_async_runtime_backend();
 }

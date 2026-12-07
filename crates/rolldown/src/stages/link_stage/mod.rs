@@ -91,6 +91,8 @@ pub struct LinkStageOutput {
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   /// See `IncludeContext::kept_inlined_constant_reads`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// See `IncludeContext::inlined_constant_folded_owners`.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
   /// True if any module has enum member values to inline. Computed once to avoid
   /// repeated full module table scans.
@@ -128,6 +130,8 @@ pub struct LinkStage<'a> {
     FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// See `IncludeContext::inlined_constant_folded_owners`.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
   pub async_fallback_importers: Vec<ModuleIdx>,
@@ -271,6 +275,7 @@ impl<'a> LinkStage<'a> {
       star_reexport_records_by_imported_symbol: FxHashMap::default(),
       member_read_star_reexport_paths: Vec::new(),
       kept_inlined_constant_reads: FxHashSet::default(),
+      inlined_constant_folded_owners: FxHashMap::default(),
       lazy_barrel_uncertain_bindings: Vec::new(),
       external_import_namespace_merger: FxHashMap::default(),
       overrode_preserve_entry_signature_map: scan_stage_output
@@ -297,6 +302,7 @@ impl<'a> LinkStage<'a> {
     let deferred_esm_targets = self.wrap_modules();
     self.generate_lazy_export();
     self.create_deferred_namespaces(&deferred_esm_targets);
+    self.normalize_dynamic_cjs_star_reexports();
     self.determine_side_effects();
     self.bind_imports_and_exports();
     self.create_exports_for_ecma_modules();
@@ -348,6 +354,7 @@ impl<'a> LinkStage<'a> {
         star_reexport_records_by_imported_symbol: self.star_reexport_records_by_imported_symbol,
         member_read_star_reexport_paths: self.member_read_star_reexport_paths,
         kept_inlined_constant_reads: self.kept_inlined_constant_reads,
+        inlined_constant_folded_owners: self.inlined_constant_folded_owners,
         user_defined_entry_modules: self.user_defined_entry_modules,
         has_enum_inlining: self.has_enum_inlining,
       },

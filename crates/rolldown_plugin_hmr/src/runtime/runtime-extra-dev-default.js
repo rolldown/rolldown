@@ -72,7 +72,7 @@ function loadScript(url) {
   var script = document.createElement('script');
   script.src = url;
   script.type = 'module';
-  script.onerror = function() {
+  script.onerror = () => {
     console.error('Failed to load script: ' + url);
   };
   document.body.appendChild(script);
@@ -91,7 +91,7 @@ const socket = new WebSocket(addr);
   new DefaultDevRuntime(clientId);
 
 /** @param {MessageEvent} event */
-socket.onmessage = function(event) {
+socket.onmessage = (event) => {
   const data = JSON.parse(event.data);
   console.debug('Received message:', data);
   if (data.type === 'connected') {

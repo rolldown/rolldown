@@ -21,6 +21,7 @@ use rolldown_common::{
   SharedModuleSideEffectsOverrides, WatchPath,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
+use rolldown_resolver::Resolver;
 use rolldown_utils::{IndexBitSet, dashmap::FxDashSet};
 use rustc_hash::FxHashSet;
 
@@ -43,9 +44,9 @@ pub type SharedPluginDriver = Arc<PluginDriver>;
 pub type SharedLogHookTasks =
   Arc<Mutex<Vec<rolldown_utils::futures::JoinHandle<anyhow::Result<()>>>>>;
 
-/// In devtools mode, the driver skips a call that the plugin's own hook filter rejects before it
-/// logs the call, so the hook log holds only calls that ran. The plugin returns `None` for that
-/// call anyway. See internal-docs/devtools/implementation.md.
+/// The driver skips a call that the plugin's own hook filter rejects before it logs the call, so
+/// the hook log holds only calls that ran. JS plugin hooks rely on this and do not check their
+/// filter again. See internal-docs/devtools/implementation.md.
 #[inline]
 fn skipped_by_hook_filter(
   plugin: &Pluginable,
@@ -62,6 +63,8 @@ pub struct PluginDriver {
   pub(crate) should_skip_user_plugins_for_lazy_proxy_modules: bool,
   pub(crate) lazy_compilation_plugin_idx: Option<PluginIdx>,
   pub file_emitter: SharedFileEmitter,
+  /// The resolver that the plugin contexts share.
+  pub resolver: Arc<Resolver>,
   pub watch_files: Arc<FxDashSet<ArcStr>>,
   pub module_infos: SharedModuleInfoDashMap,
   pub module_side_effects_overrides: SharedModuleSideEffectsOverrides,

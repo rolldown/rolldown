@@ -71,6 +71,20 @@ app get two folders. `report_dir_is_one_folder_per_output` in
 `crates/rolldown_devtools_metrics/src/tests.rs` pins the mapping. The two modes are
 exclusive today: a report build writes no event log.
 
+`metrics.json` → `noopHooks` ranks JavaScript plugin hooks before Rust plugin hooks, and
+each group by no-op calls, not by no-op share. Only a JavaScript call pays the Rust→JavaScript
+crossing, and the wasted calls are what a hook filter saves. Ranked by share, 100% no-op
+builtin hooks filled the top-N list and pushed a 99.8% no-op JavaScript `resolveId` on a hot
+path off it. For the same reason the `entry.md` headline reads
+`plugins.js_noop_hook_count` (JavaScript hooks with at least 9 in 10 no-op calls, the timing
+view's "most"), while `plugins.noop_hook_count` (every call a no-op, builtin included) stays
+for existing readers. The two groups come from `SessionMeta`'s per-plugin `is_js`, looked up
+by the `plugin_id` on each hook start event, never from the name: a JavaScript plugin may be
+called `rolldown:my-loader`. A plugin without the flag counts as JavaScript, since ranking a
+Rust hook too high costs a look while hiding a JavaScript hook loses the finding. Two plugins
+with one name share a row, which is JavaScript if either is. `noopHooks` rows carry the flag
+as `isJs`.
+
 In `module-graph.json`, `entryModuleIndices`, import targets, and `idom` refer to
 positions in the `modules` array. `entryModules` and each module's `id` are display
 labels. A project file and a dependency file can have the same label after path
@@ -137,7 +151,7 @@ Top-level string fields larger than 10 KB are additionally replaced with a `$ref
 
 ### Key Types
 
-- **`DebugTracer`** — Initializes a `tracing_subscriber` registry with the devtools-specific layer and formatter. Singleton init via `AtomicBool`, but the session `cwd` it takes is registered with the writer thread on every call, once per session. On drop, sends a best-effort (no-ack) `CloseSession` to the writer thread as a cleanup fallback; the authoritative flush path is `ClassicBundler::close()`, which uses `rolldown_devtools::flush_session(session_id)` and awaits an ack before resolving.
+- **`DebugTracer`** — Turns on the devtools layer and formatter in the global subscriber of `rolldown_tracing`, which also carries the `RD_LOG` output. Singleton init via `AtomicBool`, but the session `cwd` it takes is registered with the writer thread on every call, once per session. On drop, sends a best-effort (no-ack) `CloseSession` to the writer thread as a cleanup fallback; the authoritative flush path is `ClassicBundler::close()`, which uses `rolldown_devtools::flush_session(session_id)` and awaits an ack before resolving.
 - **`Session`** — Holds a session `id` (e.g. `sid_0_1710000000000`) and a parent `tracing::Span`. All build spans are children of the session span. A `Session::dummy()` is used when devtools is disabled (no-op span).
 - **`DevtoolsLayer`** — A `tracing_subscriber::Layer` that extracts `CONTEXT_*` prefixed fields from spans and stores them as `ContextData` in span extensions.
 - **`DevtoolsFormatter`** — A `FormatEvent` impl that serializes `devtoolsAction`-tagged events to JSON lines, injects context variables, and writes to the appropriate file.
@@ -205,7 +219,7 @@ The system is built on the `tracing` crate. The core idea: **spans carry context
 
 Each hook call pair gets a unique `call_id` (UUID v4) via its enclosing span.
 
-A call that the plugin's own hook filter skips logs no events. In devtools mode the driver asks `Pluginable::call_hook_filter_matches` and skips the call, so the log and the report hold only calls whose handler ran. Every `transform` call emits a `HookTransformCallEnd`; a result without `code` ends with the unchanged code.
+A call that the plugin's own hook filter skips logs no events. Before every call the driver asks `Pluginable::call_hook_filter_matches` and skips the call, so the log and the report hold only calls whose handler ran. Every `transform` call emits a `HookTransformCallEnd`; a result without `code` ends with the unchanged code.
 
 ## Action Catalog
 
@@ -229,6 +243,8 @@ A call that the plugin's own hook filter skips logs no events. In devtools mode 
 All actions except `StringRef` carry injected `session_id`, `build_id`, and `timestamp` fields. `StringRef` entries contain only `action`, `id`, and `content`.
 
 `PackageGraphReady.packages` contains packages discovered from resolved module `package.json` files. `is_used` is true when at least one module for that package appears in a generated chunk, and false when all resolved modules for that package are tree-shaken. `dependency_type` is `direct` when any module in the package is imported by a source module under the build `cwd` and outside `node_modules`; otherwise it is `transitive`. This uses the importer graph and does not inspect `package.json` dependency fields. `size` is the sum of the package's rendered module code bytes after tree-shaking/codegen and before chunk-level `renderChunk`, minification, banners, and final asset emission. `modules` contains the package's generated chunk module IDs, and `chunk_ids` contains the matching `ChunkGraphReady` chunk IDs; both arrays are empty for unused packages. The packages are sorted by package name, version, package root, and package id. Rolldown does not emit a duplicate flag; consumers can identify duplicate packages by grouping non-null package names and checking whether a group contains multiple versions or package roots.
+
+`SessionMeta.plugins` lists each plugin's `name`, `plugin_id` (its index in the plugin driver, the same ID the hook events carry), and `is_js`: whether its hooks run in JavaScript (`Plugin::is_js`, true only for the binding's `JsPlugin`). Plugin names are free-form, so consumers look up `is_js` by `plugin_id` instead of guessing from a `builtin:` or `rolldown:` prefix.
 
 ## TypeScript Codegen
 

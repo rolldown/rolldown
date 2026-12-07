@@ -38,7 +38,7 @@ pub struct BundleCoordinator {
   /// field doc on `DevEngine::next_hmr_patch_id`.
   next_hmr_patch_id: Arc<AtomicU32>,
   rx: CoordinatorReceiver,
-  watcher: StdMutex<FsWatcher>,
+  watcher: Arc<StdMutex<FsWatcher>>,
   /// The bundler's `cwd`, which the `watch.include` / `watch.exclude` patterns are
   /// relative to.
   cwd: PathBuf,
@@ -57,7 +57,7 @@ impl BundleCoordinator {
     bundler: Arc<Mutex<Bundler>>,
     ctx: SharedDevContext,
     rx: CoordinatorReceiver,
-    watcher: FsWatcher,
+    watcher: Arc<StdMutex<FsWatcher>>,
     cwd: PathBuf,
     next_hmr_patch_id: Arc<AtomicU32>,
   ) -> Self {
@@ -66,7 +66,7 @@ impl BundleCoordinator {
       ctx,
       next_hmr_patch_id,
       rx,
-      watcher: StdMutex::new(watcher),
+      watcher,
       cwd,
       state: CoordinatorState::Initialized,
       queued_file_changes_waited_for_full_build: FxIndexMap::default(),
@@ -147,7 +147,7 @@ impl BundleCoordinator {
             .unwrap_or_default();
           let _ = reply.send(result);
         }
-        CoordinatorMsg::ModuleChanged { module_id, watch_files, rebuild } => {
+        CoordinatorMsg::ModuleChanged { module_id, watch_files, rebuild, reply } => {
           // Handle programmatic module change (e.g., lazy compilation executed)
 
           // Watch the files the lazy compile loaded, so later edits to them trigger
@@ -155,6 +155,9 @@ impl BundleCoordinator {
           // build: a build that started after the compile has a new list without them,
           // and no later build loads these cached modules again.
           let _ = self.register_watch_files([&*watch_files]);
+          // The compile returns its code only after this reply.
+          // See internal-docs/dev-engine/implementation.md §15.
+          let _ = reply.send(());
 
           // Only a lost HMR update asks for a build: the task upgrades it to the full build
           // that reloads every client. A lazy route needs none, because no page loads it
@@ -477,12 +480,15 @@ impl BundleCoordinator {
   /// Watch the files a finished task loaded: the latest build's list, and the list its HMR
   /// stage wrote to when its rebuild replaced that list. The rebuild does not load again the
   /// modules the HMR stage cached, so the latest list can miss them.
+  ///
+  /// The bundler lock is held only to take the list. Registering walks every watched file
+  /// (several ms in a large app), and lazy compiles wait for the same lock.
   async fn update_watch_paths(
     &self,
     hmr_stage_watch_files: Option<&FxDashSet<ArcStr>>,
   ) -> BuildResult<()> {
-    let bundler = self.bundler.lock().await;
-    self.register_watch_files(hmr_stage_watch_files.into_iter().chain([&**bundler.watch_files()]))
+    let latest = Arc::clone(self.bundler.lock().await.watch_files());
+    self.register_watch_files(hmr_stage_watch_files.into_iter().chain([&*latest]))
   }
 
   /// Add the files of `watch_files` lists to the watcher in one batch, filtered by

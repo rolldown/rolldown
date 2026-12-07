@@ -1,5 +1,11 @@
 # Code Splitting
 
+Code splitting divides the output into several files, called chunks, so a page can download code when it needs it instead of all at once.
+A bundled `import()` can start a separate chunk that loads when the call runs.
+Modules that several entries need can go into a shared chunk.
+Read this page when you want to load a feature only when it is used, choose which modules share a file, produce a single script, or control when loaded code runs.
+[Core Concepts](./core-concepts) introduces entries and chunks, and [How Rolldown Splits Code](/in-depth/automatic-code-splitting) explains the default splitting.
+
 Use `import()` when a feature can load after the rest of the app. A notes app can show a list immediately and load its editor when the user opens a note.
 
 ```ts [src/main.ts]
@@ -36,11 +42,16 @@ When several entries use the same modules, Rolldown [shares chunks between entri
 
 ## Produce a single script
 
+A script that you embed in someone else's page is easier to ship as one file.
+
 With one input, set [`output.codeSplitting: false`](/reference/OutputOptions.codeSplitting) to bundle the editor into the entry.
 Clicking **Edit note** still opens the editor asynchronously. The browser already has its code.
 External imports still load at runtime.
 
 ## Put a dependency in its own chunk
+
+By default, Rolldown decides which modules go into each chunk.
+To choose them yourself, use chunk groups.
 
 If the editor uses `marked`, put the parser in its own [chunk group](/in-depth/manual-code-splitting) so browsers can reuse the cached file when only the editor changes.
 
@@ -103,6 +114,9 @@ A dependency used by both the list and the editor still qualifies.
 See [how chunk groups pull in dependencies](/in-depth/manual-code-splitting#why-is-an-unmatched-module-in-the-group) before changing which modules can join the group.
 
 ## Run a module on first use {#load-code-before-evaluating-it}
+
+The options above choose which files the browser downloads.
+`import defer` controls when downloaded code runs.
 
 Use `import defer` to load a module and delay its evaluation until code reads one of its exports.
 Turn on [`experimental.importDefer`](/reference/InputOptions.experimental#importdefer) in Rolldown 1.4 or later.

@@ -1,5 +1,10 @@
 # Tree Shaking
 
+Tree shaking leaves out code your app never uses, if removing it does not change what the app does.
+Rolldown does this by default, so you don't need to turn it on.
+Read this page when the output still contains code you expected Rolldown to drop, or when you [publish a package](./libraries) and want its consumers to drop the parts they don't use.
+[How Tree Shaking Works](/in-depth/dead-code-elimination) explains how Rolldown decides what is safe to remove.
+
 Suppose a package exports two formatters and your app only uses one. Build the app and inspect the JavaScript it ships.
 
 ```ts [src/format.ts]
@@ -24,9 +29,14 @@ The bundle prints `First note`. Open `dist/main.mjs` and look for `toISOString`.
 
 ## Rolldown keeps side effects on import {#code-that-runs-on-import-stays}
 
+Unless an annotation or `sideEffects` says otherwise, Rolldown keeps code that could change what the program does.
 Add `console.log('Formatters loaded')` at the top of `src/format.ts` and build `src/main.ts` again. This time the bundle prints the new message before the title. The log runs when the module loads, even though `formatDate` is still unused.
 
 ## Mark a call as pure
+
+Rolldown also keeps code when it cannot tell whether running it has side effects.
+Calling a function or a constructor is the usual case, because the call could do anything.
+A `/* @__PURE__ */` comment tells Rolldown that the call is safe to drop when its result is unused.
 
 Add another formatter to `src/format.ts`.
 
@@ -47,6 +57,8 @@ The `/* #__PURE__ */` spelling also works.
 
 ## Mark a function's calls as pure {#mark-a-functions-calls-as-pure}
 
+If you call the same function in many places, annotate the function once instead of each call.
+
 ```js
 /* @__NO_SIDE_EFFECTS__ */
 function makeTag(label) {
@@ -62,6 +74,8 @@ For example, leave it off functions that record metrics.
 Set [`treeshake.annotations: false`](/reference/InputOptions.treeshake#annotations) to ignore annotations.
 
 ## Describe a package's side effects {#describe-a-packages-side-effects}
+
+A package can also tell bundlers which of its files run code on import, so consumers can skip the other files when they don't use them.
 
 Suppose a component library registers custom elements and uses a CSS plugin for styles imported by `Button` and `Modal`. List the registration module and stylesheets under `sideEffects` in the published `package.json`.
 

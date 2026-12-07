@@ -31,6 +31,7 @@ test(`emit data for devtool`, async () => {
     version: VERSION,
     description: expect.stringMatching(/preload/i),
   });
+  polyfill.meta = { packageName: 'app-polyfill', description: 'Preloads the app shell.' };
   const renderedModuleSizes = await runBundle();
 
   const dotRolldownDir = readdirSync(dotRolldownFileName);
@@ -220,9 +221,9 @@ test(`emit data for devtool`, async () => {
   const pluginsByName = new Map(sessionMeta.plugins.map((plugin) => [plugin.name, plugin]));
   expect(pluginsByName.get(polyfill.name)).toMatchObject({
     package_name: polyfill.meta.packageName,
-    version: polyfill.meta.version,
     description: polyfill.meta.description,
   });
+  expect(pluginsByName.get(polyfill.name)).not.toHaveProperty('version');
   expect(pluginsByName.get('builtin:data-url')).toMatchObject({
     package_name: 'rolldown',
     version: VERSION,

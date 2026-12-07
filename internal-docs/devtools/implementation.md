@@ -43,7 +43,7 @@ Each line is a self-contained JSON object with an `action` discriminator field. 
 
 ### Descriptive metadata
 
-Each entry in `SessionMeta.plugins` can include `package_name`, `version` and `description`. JavaScript plugins supply these through `plugin.meta`. Built-ins declare their metadata on the Rust plugin type so that a JavaScript factory and an automatically registered instance report the same information.
+Each entry in `SessionMeta.plugins` can include `package_name`, `version` and `description`. Built-in plugins declare their default descriptions in Rust. JavaScript builds supply the name and version from the distribution's package manifest, including for automatically registered plugins. For plugins passed in a JavaScript config, the trace uses the instance's `plugin.meta`, including edits to a built-in's metadata.
 
 `ModuleGraphReady.modules[].description` carries the description supplied by the module's `load` hook. Rolldown also describes its own runtime module. Both are available through `getModuleInfo`, and restoring a module from the persistent cache restores its load description.
 

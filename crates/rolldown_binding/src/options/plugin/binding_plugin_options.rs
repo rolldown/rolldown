@@ -54,13 +54,9 @@ impl From<rolldown_plugin::PluginMeta<'_>> for BindingPluginMeta {
   }
 }
 
-impl BindingPluginMeta {
-  pub fn as_meta(&self) -> rolldown_plugin::PluginMeta<'_> {
-    rolldown_plugin::PluginMeta {
-      package_name: self.package_name.as_deref(),
-      version: self.version.as_deref(),
-      description: self.description.as_deref(),
-    }
+impl From<BindingPluginMeta> for rolldown_plugin::OwnedPluginMeta {
+  fn from(meta: BindingPluginMeta) -> Self {
+    Self { package_name: meta.package_name, version: meta.version, description: meta.description }
   }
 }
 

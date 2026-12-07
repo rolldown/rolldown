@@ -87,7 +87,7 @@ JavaScript side reports with these methods of `BindingPluginContext`:
 | `recordLog`        | A log sent to `onLog`                                                                                                               |
 | `recordModuleMeta` | The `meta` that a `load` or `transform` hook returned                                                                               |
 | `isCacheRecording` | Whether the cache records this hook call. Without it, the JavaScript side does no work for the cache                                |
-| `cacheModuleId`    | The module of the task, for the warning. A hook inside `this.resolve` can get another module as its importer                        |
+| `cacheModuleId`    | The module of the task, for cache warnings and checking cross-module description reads. It can differ from a nested call's importer |
 
 The `meta` that a `resolveId` or `resolveDynamicImport` hook returned goes to
 Rust with the result itself (`BindingHookResolveIdOutput::meta_entries`). See
@@ -325,6 +325,11 @@ time.
   `this.getModuleInfo(id)` alone is not a use.
 - `moduleSideEffects`: the getter and the setter are binding calls, so Rust
   marks them (see [Recording](#recording)).
+- `description`: reading the description of another module gives the task no
+  saved result. Its cache key does not track that module's load result. Reading
+  the task's own description can reuse the load result saved with the task.
+  A Rust plugin receives the whole `ModuleInfo` snapshot, so requesting another
+  module's info marks the task at the call to `get_module_info`.
 - A use after the module task saved its result changes nothing: the recorder
   is not read again.
 - An info object made in a hook call that is not recorded, for example in

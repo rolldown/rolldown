@@ -22,6 +22,7 @@ export function transformModuleInfo(
   access: ModuleSideEffectsAccess,
   callOption: ModuleSideEffectsOptionFn | undefined,
   warnWriteAfterBuildEnd: (moduleId: string) => void,
+  recordingContext?: BindingPluginContext,
 ): ModuleInfo {
   const id = info.id;
   return {
@@ -32,6 +33,12 @@ export function transformModuleInfo(
       return info.code;
     },
     get description() {
+      // The cache records the load result of this module only. See internal-docs/persistent-cache/implementation.md.
+      if (recordingContext && recordingContext.cacheModuleId() !== id) {
+        recordingContext.markNotCacheable(
+          `\`description\` of \`${id}\` was read through \`this.getModuleInfo\``,
+        );
+      }
       return info.description ?? undefined;
     },
     set description(value: ModuleInfo['description']) {

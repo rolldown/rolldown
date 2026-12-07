@@ -4,7 +4,7 @@ import {
   BindingCallableBuiltinPlugin,
   type BindingViteManifestPluginConfig,
 } from '../binding.cjs';
-import { VERSION } from '../constants';
+import { rolldownPackage, VERSION } from '../constants/version';
 import { error, logPluginError } from '../log/logs';
 import type { PluginMeta } from '../plugin';
 import type { PluginContextData } from '../plugin/plugin-context-data';
@@ -27,6 +27,8 @@ export class BuiltinPlugin {
     public _options?: unknown,
   ) {
     this.meta = BindingCallableBuiltinPlugin.getMeta(name);
+    this.meta.packageName = rolldownPackage.name;
+    this.meta.version = VERSION;
   }
 }
 

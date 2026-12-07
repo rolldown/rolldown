@@ -33,10 +33,23 @@ pub type HookHotUpdateReturn = Result<Option<Vec<ArcStr>>>;
 /// Informational metadata exposed to tools inspecting the build.
 /// See internal-docs/devtools/implementation.md.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PluginMeta<'a> {
-  pub package_name: Option<&'a str>,
-  pub version: Option<&'a str>,
-  pub description: Option<&'a str>,
+pub struct PluginMetadata<S> {
+  pub package_name: Option<S>,
+  pub version: Option<S>,
+  pub description: Option<S>,
+}
+
+pub type PluginMeta<'a> = PluginMetadata<&'a str>;
+pub type OwnedPluginMeta = PluginMetadata<String>;
+
+impl OwnedPluginMeta {
+  pub fn as_meta(&self) -> PluginMeta<'_> {
+    PluginMeta {
+      package_name: self.package_name.as_deref(),
+      version: self.version.as_deref(),
+      description: self.description.as_deref(),
+    }
+  }
 }
 
 impl PluginMeta<'static> {
@@ -52,10 +65,6 @@ impl PluginMeta<'static> {
 pub trait Plugin: Any + Debug + Send + Sync + 'static {
   const META: PluginMeta<'static> =
     PluginMeta { package_name: None, version: None, description: None };
-
-  fn meta(&self) -> PluginMeta<'_> {
-    Self::META
-  }
 
   fn new_shared(plugin: Self) -> SharedPluginable
   where

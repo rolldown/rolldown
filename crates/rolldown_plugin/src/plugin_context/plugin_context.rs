@@ -157,6 +157,13 @@ impl PluginContext {
   }
 
   pub fn get_module_info(&self, module_id: &str) -> Option<Arc<rolldown_common::ModuleInfo>> {
+    // Native plugins receive the whole snapshot, so a read of its description cannot be
+    // tracked separately. See internal-docs/persistent-cache/implementation.md.
+    if let Some(recorder) = self.cache_recorder()
+      && recorder.module_id().as_str() != module_id
+    {
+      recorder.mark_not_cacheable(|| format!("module info of `{module_id}` was read"));
+    }
     call_native_only!(self, "get_module_info", ctx => ctx.get_module_info(module_id))
   }
 

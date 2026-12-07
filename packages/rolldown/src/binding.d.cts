@@ -2206,10 +2206,16 @@ export declare enum BindingAttachDebugInfo {
 
 export interface BindingBuiltinPlugin {
   __name: BindingBuiltinPluginName
+  meta?: BindingPluginMeta
   options?: unknown
 }
 
 export type BindingBuiltinPluginName = 'builtin:bundle-analyzer' | 'builtin:esm-external-require' | 'builtin:inject' | 'builtin:isolated-declaration' | 'builtin:replace' | 'builtin:vite-alias' | 'builtin:vite-build-import-analysis' | 'builtin:vite-dynamic-import-vars' | 'builtin:vite-import-glob' | 'builtin:vite-json' | 'builtin:vite-load-fallback' | 'builtin:vite-manifest' | 'builtin:vite-module-preload-polyfill' | 'builtin:vite-react-refresh-wrapper' | 'builtin:vite-reporter' | 'builtin:vite-resolve' | 'builtin:vite-transform' | 'builtin:vite-web-worker-post' | 'builtin:oxc-runtime'
+
+export interface BindingBuiltinPluginPackage {
+  name: string
+  version: string
+}
 
 export interface BindingBundleAnalyzerPluginConfig {
   /** Output filename for the bundle analysis data (default: "analyze-data.json") */
@@ -2335,6 +2341,7 @@ export interface BindingDevOptions {
 
 export interface BindingDevtoolsOptions {
   sessionId?: string
+  builtinPluginPackage?: BindingBuiltinPluginPackage
   /**
    * `"full"` (default): write JSON-lines devtools logs. `"report"`: aggregate the same
    * event stream in-memory and emit an agent-readable report (`metrics.json` + markdown)

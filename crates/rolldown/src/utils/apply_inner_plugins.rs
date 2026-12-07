@@ -1,5 +1,8 @@
 use rolldown_common::NormalizedBundlerOptions;
-use rolldown_plugin::{__inner::SharedPluginable, Plugin};
+use rolldown_plugin::{
+  __inner::{Pluginable, SharedPluginable},
+  OwnedPluginMeta,
+};
 use rolldown_plugin_lazy_compilation::LazyCompilationContext;
 
 /// Result of applying inner plugins, containing optional contexts for features
@@ -18,16 +21,17 @@ pub struct ApplyInnerPluginsReturn {
 pub fn apply_inner_plugins(
   options: &NormalizedBundlerOptions,
   user_plugins: &mut Vec<SharedPluginable>,
+  builtin_plugin_package: Option<(String, String)>,
 ) -> ApplyInnerPluginsReturn {
-  let mut before_user_plugins: Vec<SharedPluginable> = vec![
-    Plugin::new_shared(rolldown_plugin_copy_module::CopyModulePlugin::new(&options.module_types)),
-    Plugin::new_shared(rolldown_plugin_asset_module::AssetModulePlugin::new(&options.module_types)),
-    Plugin::new_shared(rolldown_plugin_data_url::DataUrlPlugin::default()),
-    Plugin::new_shared(rolldown_plugin_oxc_runtime::OxcRuntimePlugin),
+  let mut before_user_plugins = vec![
+    Pluginable::new(rolldown_plugin_copy_module::CopyModulePlugin::new(&options.module_types)),
+    Pluginable::new(rolldown_plugin_asset_module::AssetModulePlugin::new(&options.module_types)),
+    Pluginable::new(rolldown_plugin_data_url::DataUrlPlugin::default()),
+    Pluginable::new(rolldown_plugin_oxc_runtime::OxcRuntimePlugin),
   ];
 
   if let Some(config) = &options.experimental.chunk_import_map {
-    before_user_plugins.push(Plugin::new_shared(
+    before_user_plugins.push(Pluginable::new(
       rolldown_plugin_chunk_import_map::ChunkImportMapPlugin {
         base_url: config.base_url.clone(),
         file_name: config.file_name.clone(),
@@ -40,17 +44,24 @@ pub fn apply_inner_plugins(
   let mut lazy_compilation_context = None;
 
   if let Some(dev_mode) = &options.experimental.dev_mode {
-    before_user_plugins.push(Plugin::new_shared(rolldown_plugin_hmr::HmrPlugin));
+    before_user_plugins.push(Pluginable::new(rolldown_plugin_hmr::HmrPlugin));
     if dev_mode.lazy == Some(true) {
       let plugin = rolldown_plugin_lazy_compilation::LazyCompilationPlugin::new();
       lazy_compilation_context = Some(plugin.context());
-      before_user_plugins.push(Plugin::new_shared(plugin));
+      before_user_plugins.push(Pluginable::new(plugin));
     }
   }
 
-  if !before_user_plugins.is_empty() {
-    user_plugins.splice(0..0, before_user_plugins);
+  if let Some((name, version)) = builtin_plugin_package {
+    for plugin in &mut before_user_plugins {
+      plugin.set_meta(OwnedPluginMeta {
+        description: plugin.call_meta().description.map(str::to_owned),
+        package_name: Some(name.clone()),
+        version: Some(version.clone()),
+      });
+    }
   }
+  user_plugins.splice(0..0, before_user_plugins.into_iter().map(SharedPluginable::new));
 
   ApplyInnerPluginsReturn { lazy_compilation_context }
 }

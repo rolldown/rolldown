@@ -13,7 +13,8 @@ use crate::{
   HookAddonArgs, HookBuildEndArgs, HookBuildStartArgs, HookCloseBundleArgs, HookFilterArgs,
   HookGenerateBundleArgs, HookInjectionOutputReturn, HookLoadArgs, HookRenderChunkArgs,
   HookRenderStartArgs, HookResolveFileUrlArgs, HookResolveIdArgs, HookTransformArgs, HookUsage,
-  Plugin, PluginHookMeta, PluginMeta, SharedLoadPluginContext, SharedTransformPluginContext,
+  OwnedPluginMeta, Plugin, PluginHookMeta, PluginMeta, SharedLoadPluginContext,
+  SharedTransformPluginContext,
   types::{
     hook_hot_update_args::HookHotUpdateArgs, hook_render_error::HookRenderErrorArgs,
     hook_transform_ast_args::HookTransformAstArgs, hook_write_bundle_args::HookWriteBundleArgs,
@@ -24,6 +25,11 @@ pub type SharedPluginable = Arc<Pluginable>;
 type HookFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 type ErasedPlugin = dyn Any + Send + Sync;
 type HookMetaFn = fn(&ErasedPlugin) -> Option<PluginHookMeta>;
+
+enum PluginMetadata {
+  Declared(&'static PluginMeta<'static>),
+  Instance(Box<OwnedPluginMeta>),
+}
 
 #[derive(Clone, Copy)]
 struct HookFns<F> {
@@ -114,7 +120,7 @@ macro_rules! define_hooks {
 pub struct Pluginable {
   plugin: Box<ErasedPlugin>,
   name: fn(&ErasedPlugin) -> Cow<'static, str>,
-  meta: fn(&ErasedPlugin) -> PluginMeta<'_>,
+  meta: PluginMetadata,
   hook_filter_matches: fn(&ErasedPlugin, &PluginContext, HookFilterArgs<'_>) -> bool,
   hook_usage: HookUsage,
   is_js: bool,
@@ -353,7 +359,7 @@ impl Pluginable {
     Self {
       plugin: Box::new(plugin),
       name: name::<T>,
-      meta: meta::<T>,
+      meta: PluginMetadata::Declared(&T::META),
       hook_filter_matches: hook_filter_matches::<T>,
       hook_usage,
       is_js,
@@ -370,8 +376,15 @@ impl Pluginable {
     (self.name)(self.plugin.as_ref())
   }
 
+  pub fn set_meta(&mut self, meta: OwnedPluginMeta) {
+    self.meta = PluginMetadata::Instance(Box::new(meta));
+  }
+
   pub fn call_meta(&self) -> PluginMeta<'_> {
-    (self.meta)(self.plugin.as_ref())
+    match &self.meta {
+      PluginMetadata::Declared(meta) => **meta,
+      PluginMetadata::Instance(meta) => meta.as_meta(),
+    }
   }
 
   pub fn call_hook_filter_matches(&self, ctx: &PluginContext, args: HookFilterArgs<'_>) -> bool {
@@ -403,10 +416,6 @@ fn plugin_ref<T: Plugin>(plugin: &ErasedPlugin) -> &T {
 
 fn name<T: Plugin>(plugin: &ErasedPlugin) -> Cow<'static, str> {
   Plugin::name(plugin_ref::<T>(plugin))
-}
-
-fn meta<T: Plugin>(plugin: &ErasedPlugin) -> PluginMeta<'_> {
-  Plugin::meta(plugin_ref::<T>(plugin))
 }
 
 fn hook_filter_matches<T: Plugin>(

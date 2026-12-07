@@ -916,6 +916,7 @@ pub fn normalize_binding_options(
     devtools: input_options.devtools.map(|inner| rolldown::DevtoolsOptions {
       session_id: inner.session_id,
       mode: inner.mode,
+      builtin_plugin_package: inner.builtin_plugin_package.map(|pkg| (pkg.name, pkg.version)),
     }),
     invalidate_js_side_cache,
     reset_js_module_options,

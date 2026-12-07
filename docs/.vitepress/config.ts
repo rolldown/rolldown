@@ -407,6 +407,10 @@ const config = defineConfig({
         customIcon: {
           homebrew: 'logos:homebrew',
           cargo: 'vscode-icons:file-type-cargo',
+          vlt: {
+            dark: 'vscode-icons:file-type-vlt',
+            light: 'vscode-icons:file-type-light-vlt',
+          },
         },
       }) as any,
       llmstxt({

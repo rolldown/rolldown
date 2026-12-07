@@ -61,7 +61,7 @@ The machinery: [implementation.md](./implementation.md).
 3. **Async work may use fewer lanes than the pool.** `async_lanes` caps how
    many workers run futures and blocking closures at once; the other workers
    still run Rayon work those futures start. Native macOS uses
-   `min(workers, 2 x readers)` = 8, every other target uses the whole pool.
+   `min(workers, 8)`, every other target uses the whole pool.
    See "Sizing" below.
 
 4. **Blocking work cannot take every lane.** The blocking cap is
@@ -98,8 +98,7 @@ The machinery: [implementation.md](./implementation.md).
 6. **Configuration is frozen at load.** Flavor and worker count come from
    `ROLLDOWN_RUNTIME` and `ROLLDOWN_WORKER_THREADS` (on native,
    `TOKIO_WORKER_THREADS` is the fallback worker count); the async lanes and
-   the blocking cap follow from them and, on macOS, from the reader count
-   (`ROLLDOWN_MAX_BLOCKING_THREADS`). They are read once when the binding
+   the blocking cap follow from them. They are read once when the binding
    loads, so the threaded WASI loader can size its Worker pool from the same
    snapshot. There is no JS configuration API.
 
@@ -191,14 +190,14 @@ cross-origin isolation have none, so the one binary would fail with
 
 How the design answers each pressure:
 
-| Pressure                                             | Answer                                                                                                                                               |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Filesystem reads block                               | Source reads go to a few native reader threads (`read_on_io_pool`: 4 on macOS, `available_parallelism().clamp(4, 32)` elsewhere); wasm reads inline. |
-| CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                         |
-| Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads.          |
-| A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; deferred drops run inline on wasm.                                          |
+| Pressure                                             | Answer                                                                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Filesystem reads block                               | Source reads go to a small native reader pool that grows when reads are slow (`read_on_io_pool`); wasm reads inline.                        |
+| CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                |
+| Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads. |
+| A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; deferred drops run inline on wasm.                                 |
 
-**A dedicated read pool, kept from main.** Reads first ran on the blocking
+**A dedicated read pool.** Reads first ran on the blocking
 lane, to avoid a second pool. The readers wait in `open` and `read`, not on the
 CPU, so they do not compete with the workers, and macOS gets slower past about
 4 concurrent opens. See [fs-and-io-scaling](../fs-and-io-scaling/design.md).
@@ -294,9 +293,8 @@ are not bare-metal Linux evidence; bare-metal Linux is unmeasured.
   react-dashboard -13%, three -6% against main. On the M4 Pro 7 lanes is best
   and 8 is within noise. On the Linux VM any cap was slower (8 lanes +10 to
   +17%), so the cap is macOS only.
-- That matches the readers: on Linux main sizes the reader pool by the cores
-  because Linux reads scale with them, and nothing in the kernel makes fewer
-  lanes cheaper. The reader count is main's rule and this PR keeps it.
+- On Linux nothing in the kernel makes fewer lanes cheaper. The lane cap does
+  not follow the reader count, which grows when reads are slow.
 - On a 13-vCPU Linux VM the scan was slower than main's. That VM is OrbStack on
   the M4 Pro: macOS schedules its vCPUs on performance and efficiency cores, so
   its numbers are not bare-metal Linux numbers, and nothing that depends on

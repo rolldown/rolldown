@@ -141,8 +141,6 @@ pub struct RuntimeEnv {
   /// `TOKIO_WORKER_THREADS`: the native fallback when `worker_threads` is not a
   /// positive integer.
   pub tokio_worker_threads: Option<String>,
-  /// Native reader threads, which `ROLLDOWN_MAX_BLOCKING_THREADS` sizes; `None` on wasm.
-  pub io_readers: Option<usize>,
 }
 
 impl RuntimeEnv {
@@ -151,10 +149,6 @@ impl RuntimeEnv {
       runtime: std::env::var("ROLLDOWN_RUNTIME").ok(),
       worker_threads: std::env::var("ROLLDOWN_WORKER_THREADS").ok(),
       tokio_worker_threads: std::env::var("TOKIO_WORKER_THREADS").ok(),
-      #[cfg(not(target_family = "wasm"))]
-      io_readers: Some(rolldown_utils::futures::io_reader_count()),
-      #[cfg(target_family = "wasm")]
-      io_readers: None,
     }
   }
 }
@@ -198,18 +192,20 @@ fn detected_native_parallelism() -> usize {
   std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
 }
 
+const MACOS_ASYNC_LANES: usize = 8;
+
 /// How many workers run module tasks on native. On macOS, module tasks make the
 /// resolver's `lstat` calls, and those contend in the kernel with the readers' `open`
-/// calls, the reason macOS keeps 4 readers. Two lanes per reader keep the reads, the
-/// scan's critical path, fast while the Rayon stages still use every worker. Linux
-/// builds got slower with any cap. See internal-docs/async-runtime/design.md.
-fn native_async_lanes(worker_threads: usize, io_readers: usize, is_macos: bool) -> Option<usize> {
-  (is_macos && worker_threads > 2 * io_readers).then_some(2 * io_readers)
+/// calls. Eight lanes keep the reads, the scan's critical path, fast while the Rayon
+/// stages still use every worker. Linux builds got slower with any cap. The reader
+/// count does not change it. See internal-docs/async-runtime/design.md.
+fn native_async_lanes(worker_threads: usize, is_macos: bool) -> Option<usize> {
+  (is_macos && worker_threads > MACOS_ASYNC_LANES).then_some(MACOS_ASYNC_LANES)
 }
 
 /// Blocking closures may take every async lane but one, which stays free for futures.
 /// Source reads do not use them: they run on the reader threads that
-/// `ROLLDOWN_MAX_BLOCKING_THREADS` sizes.
+/// `ROLLDOWN_MAX_BLOCKING_THREADS` caps.
 fn shared_blocking_tasks(
   flavor: RuntimeFlavor,
   worker_threads: usize,
@@ -271,10 +267,8 @@ fn resolve_runtime_config_for(
     RuntimeFlavor::CurrentThread => 1,
     RuntimeFlavor::MultiThread => requested_worker_threads.max(2),
   };
-  let async_lanes = env
-    .io_readers
-    .filter(|_| native)
-    .and_then(|readers| native_async_lanes(worker_threads, readers, cfg!(target_os = "macos")));
+  let async_lanes =
+    if native { native_async_lanes(worker_threads, cfg!(target_os = "macos")) } else { None };
   let max_blocking_tasks = shared_blocking_tasks(flavor, worker_threads, async_lanes);
   ResolvedRuntimeConfig { target, flavor, worker_threads, max_blocking_tasks, async_lanes }
 }
@@ -882,6 +876,8 @@ fn install_async_runtime_backend() {
   let resolved = resolved_runtime_config();
   // Workers exit together at shutdown; see `collect_exiting_thread`.
   set_worker_exit_hook(crate::memory_reclaim::collect_exiting_thread);
+  #[cfg(not(target_family = "wasm"))]
+  rolldown_utils::futures::init_io_pool(crate::memory_reclaim::collect_exiting_thread);
   let options = RuntimeOptions {
     flavor: resolved.flavor,
     worker_threads: resolved.worker_threads,
@@ -1467,14 +1463,14 @@ mod tests {
 
   #[test]
   fn native_async_lanes_cap_only_macos() {
-    // macOS: two lanes per reader, only when that is below the pool size.
-    assert_eq!(native_async_lanes(36, 4, true), Some(8));
-    assert_eq!(native_async_lanes(14, 4, true), Some(8));
-    assert_eq!(native_async_lanes(8, 4, true), None);
-    assert_eq!(native_async_lanes(4, 4, true), None);
+    // macOS: eight lanes, only when that is below the pool size.
+    assert_eq!(native_async_lanes(36, true), Some(8));
+    assert_eq!(native_async_lanes(14, true), Some(8));
+    assert_eq!(native_async_lanes(8, true), None);
+    assert_eq!(native_async_lanes(4, true), None);
     // Elsewhere every worker runs module tasks.
-    assert_eq!(native_async_lanes(32, 32, false), None);
-    assert_eq!(native_async_lanes(64, 4, false), None);
+    assert_eq!(native_async_lanes(32, false), None);
+    assert_eq!(native_async_lanes(64, false), None);
   }
 
   #[test]
@@ -1495,14 +1491,10 @@ mod tests {
   }
 
   #[test]
-  fn native_reader_count_sets_macos_lanes_only() {
+  fn native_macos_caps_lanes_only() {
     let resolved = resolve(
       ResolvedRuntimeTarget::Native,
-      &RuntimeEnv {
-        worker_threads: Some("16".to_string()),
-        io_readers: Some(4),
-        ..RuntimeEnv::default()
-      },
+      &RuntimeEnv { worker_threads: Some("16".to_string()), ..RuntimeEnv::default() },
     );
     let (lanes, blocking) = if cfg!(target_os = "macos") { (Some(8), 7) } else { (None, 15) };
     assert_eq!(
@@ -1512,11 +1504,7 @@ mod tests {
     // The WASI artifacts never cap their lanes.
     let threaded = resolve(
       ResolvedRuntimeTarget::WasiThreads,
-      &RuntimeEnv {
-        worker_threads: Some("4".to_string()),
-        io_readers: Some(1),
-        ..RuntimeEnv::default()
-      },
+      &RuntimeEnv { worker_threads: Some("4".to_string()), ..RuntimeEnv::default() },
     );
     assert_eq!((threaded.worker_threads, threaded.async_lanes), (4, None));
   }
@@ -1654,7 +1642,6 @@ mod tests {
         runtime: Some("multi".to_string()),
         worker_threads: Some("9".to_string()),
         tokio_worker_threads: None,
-        io_readers: None,
       },
     );
     assert_eq!(overridden.flavor, RuntimeFlavor::CurrentThread);
@@ -1673,7 +1660,6 @@ mod tests {
             runtime: runtime.map(str::to_string),
             worker_threads: worker_threads.map(str::to_string),
             tokio_worker_threads: None,
-            io_readers: None,
           },
         )
       };

@@ -112,7 +112,8 @@ an already-failed handle, which a caller would not notice.
 - `RuntimeEnv::from_process()` is the only runtime env read: `ROLLDOWN_RUNTIME`,
   `ROLLDOWN_WORKER_THREADS` and `TOKIO_WORKER_THREADS` (native fallback when the
   Rolldown value is missing, zero or malformed). `ROLLDOWN_MAX_BLOCKING_THREADS`
-  sizes the native reader pool instead (`rolldown_utils::futures`). The park
+  caps the native reader pool instead; `install_async_runtime_backend()` reads
+  it at load through `rolldown_utils::futures::init_io_pool`. The park
   deadline and the drainer linger stay at the crate defaults.
 - `resolve_runtime_config_for(target, env)` is the pure table:
 
@@ -125,8 +126,8 @@ an already-failed handle, which a caller would not notice.
   `available` is `std::thread::available_parallelism()`, the smaller of the
   affinity mask and the cgroup quota. Source reads run on their own reader
   threads, not on these workers. MultiThread runs at least 2 workers,
-  CurrentThread 1. `async_lanes` is `2 x readers` (8) on native macOS when that
-  is below the worker count, else unset (every worker). The blocking cap is 1
+  CurrentThread 1. `async_lanes` is 8 on native macOS when that is below the
+  worker count, else unset (every worker). The blocking cap is 1
   on CurrentThread and `lanes - 1` on MultiThread. Why: design.md, "Sizing".
 
 - `resolved_runtime_config()` is a `OnceLock` forced by `lib.rs` `init()`, so

@@ -194,7 +194,7 @@ mod imp {
 
   fn reclaim() -> bool {
     let workers_reached = reclaim_runtime_workers(THREAD_DEADLINE);
-    // The native file readers persist between builds.
+    // Native file readers live between builds until they idle out.
     let readers_reached = rolldown_utils::futures::visit_io_workers(
       release_thread_pages,
       Instant::now() + THREAD_DEADLINE,
@@ -219,9 +219,10 @@ mod imp {
     unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
   }
 
-  /// Runs on a runtime worker right before it exits. At thread exit mimalloc collects the thread's
-  /// pages again while it holds a lock every thread shares, so workers that exit together would
-  /// collect one at a time. Collecting here first leaves that locked step little to do.
+  /// Runs on a runtime worker or a native reader right before it exits. At thread exit mimalloc
+  /// collects the thread's pages again while it holds a lock every thread shares, so workers that
+  /// exit together would collect one at a time. Collecting here first leaves that locked step
+  /// little to do.
   pub fn collect_exiting_thread() {
     // SAFETY: called on the owner thread, outside any other mimalloc call.
     unsafe { mi_collect(false) };

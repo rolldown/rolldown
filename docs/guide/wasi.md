@@ -46,18 +46,19 @@ The binding reads these once, when it loads. Later changes have no effect.
   memory.
 - `TOKIO_WORKER_THREADS` (native only): used when `ROLLDOWN_WORKER_THREADS` is
   unset, `0` or not a positive integer.
-- `ROLLDOWN_MAX_BLOCKING_THREADS` (native only): how many threads read source
-  files. The default is 4 on macOS and the CPU count, from 4 to 32, elsewhere.
-  On macOS it also sets the async lanes: twice this number.
+- `ROLLDOWN_MAX_BLOCKING_THREADS` (native only): the most threads that read
+  source files. The pool starts with `min(4, CPUs / 2)` threads, at least 1,
+  and adds threads only when reads are slow, up to this number (default: 4 on
+  macOS, and the CPU count, from 4 to 32, elsewhere).
 
-| Setting                    | Value                                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------ |
-| Native default workers     | One per available CPU (affinity, cgroup quota)                                       |
-| Native async lanes         | 8 on macOS (twice the reader threads) when there are more workers, else every worker |
-| Threaded WASI workers      | 2 by default; `ROLLDOWN_WORKER_THREADS` is clamped to 2 to 4                         |
-| `MultiThread`              | At least 2 workers; blocking tasks are limited to one less than the async lanes      |
-| `CurrentThread`            | 1 worker and 1 blocking task                                                         |
-| `ROLLDOWN_*` thread counts | `0` or a non-number keeps the default; worker counts are capped at 256               |
+| Setting                    | Value                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| Native default workers     | One per available CPU (affinity, cgroup quota)                                  |
+| Native async lanes         | 8 on macOS when there are more workers, else every worker                       |
+| Threaded WASI workers      | 2 by default; `ROLLDOWN_WORKER_THREADS` is clamped to 2 to 4                    |
+| `MultiThread`              | At least 2 workers; blocking tasks are limited to one less than the async lanes |
+| `CurrentThread`            | 1 worker and 1 blocking task                                                    |
+| `ROLLDOWN_*` thread counts | `0` or a non-number keeps the default; worker counts are capped at 256          |
 
 ## Support matrix
 

@@ -3384,6 +3384,7 @@ dependencies = [
  "base64-simd",
  "cow-utils",
  "criterion2",
+ "crossbeam-deque",
  "dashmap",
  "fast-glob",
  "form_urlencoded",

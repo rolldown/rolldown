@@ -494,6 +494,17 @@ impl LinkStage<'_> {
       rec.meta.insert(ImportRecordMeta::DeadDynamicImport);
     }
 
+    // The statements are settled, so the modules that are, or depend on, a top-level `await` are
+    // final. Only runtime statements are included after this point.
+    self.compute_tla(|module, stmt| is_stmt_info_included_vec[module].has_bit(stmt));
+    self.select_async_esm_wrappers(false, |module, record| {
+      !record.meta.contains(ImportRecordMeta::DeadDynamicImport)
+        && record.dynamic_import_expr_info.as_ref().is_none_or(|info| {
+          is_stmt_info_included_vec[module].has_bit(info.stmt_info_idx)
+            && !unreachable_import_expression_node_ids.contains(&(module, info.node_id))
+        })
+    });
+    let profiler_names = self.options.profiler_names;
     self
       .module_table
       .modules
@@ -515,6 +526,20 @@ impl LinkStage<'_> {
           })
           .map(|(helper, _)| helper)
           .collect();
+        // Ordinary wrappers select their runtime helper after tree shaking.
+        if meta.wrap_kind() == WrapKind::Esm
+          && !meta.deferred_self_check
+          && meta.import_defer_tracked_deps.is_none()
+          && meta.wrapper_stmt_info.is_some_and(|stmt| is_stmt_info_included_vec[idx].has_bit(stmt))
+        {
+          meta.depended_runtime_helper.insert(if meta.uses_esm_async {
+            RuntimeHelper::EsmAsync
+          } else if profiler_names {
+            RuntimeHelper::Esm
+          } else {
+            RuntimeHelper::EsmMin
+          });
+        }
         meta.module_namespace_included_reason = module_namespace_included_reason[module.idx];
       });
 
@@ -1257,6 +1282,15 @@ fn handle_include_statement(
   scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
+  } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.options.preserve_modules
+    && matches!(ctx.options.format, rolldown_common::OutputFormat::Esm)
+  {
+    // Under `preserveModules` + ESM, another chunk may import this module's native ESM namespace
+    // (`import * as ns from './M.js'`) instead of a synthesized `__exportAll` object. Keep every
+    // exported binding — including inlinable constants — materialized as a live export rather
+    // than letting `is_bypassed_inlined_constant` drop it.
+    SymbolIncludeReason::EntryExport
   } else {
     SymbolIncludeReason::Normal
   };
@@ -1264,11 +1298,16 @@ fn handle_include_statement(
   let is_json_module = module.module_type == ModuleType::Json;
 
   // For a transformed json module
-  if is_json_module && !stmt_info.referenced_symbols.is_empty() {
+  if is_json_module
+    && stmt_info_idx != StmtInfos::NAMESPACE_STMT_IDX
+    && !stmt_info.referenced_symbols.is_empty()
+  {
     include_kind |= SymbolIncludeReason::JsonDefaultExportSelfReference;
   }
 
   stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
+    let is_inlined_read =
+      ctx.metas[module.idx].is_inlined_constant_read(module.idx, stmt_info_idx, reference_ref);
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
       SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
@@ -1281,13 +1320,18 @@ fn handle_include_statement(
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
         });
-        push_symbol_work_item(ctx, resolved_ref, include_kind);
-        // When the member expression resolves to a specific CJS export property
-        // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
-        // and CJS tree-shaking can work. Otherwise, the full namespace may be used
-        // opaquely, so we check for bailout.
-        if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
-          check_cjs_bailout(ctx, resolved_ref);
+        if is_inlined_read {
+          let canonical_ref = ctx.symbols.canonical_ref_for(resolved_ref);
+          retain_inlined_constant_side_effects(ctx, resolved_ref, canonical_ref);
+        } else {
+          push_symbol_work_item(ctx, resolved_ref, include_kind);
+          // When the member expression resolves to a specific CJS export property
+          // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
+          // and CJS tree-shaking can work. Otherwise, the full namespace may be used
+          // opaquely, so we check for bailout.
+          if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
+            check_cjs_bailout(ctx, resolved_ref);
+          }
         }
       } else {
         // If it points to nothing, the expression will be rewritten as `void 0` and there's nothing we need to include
@@ -1304,7 +1348,12 @@ fn handle_include_statement(
       }
       let original_ref = *reference_ref.symbol_ref();
       retain_forwarding_declarations(ctx, original_ref);
-      push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
+      if is_inlined_read {
+        let canonical_ref = ctx.symbols.canonical_ref_for(original_ref);
+        retain_inlined_constant_side_effects(ctx, original_ref, canonical_ref);
+      } else {
+        push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
+      }
     }
   });
 }

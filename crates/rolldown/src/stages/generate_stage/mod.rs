@@ -284,8 +284,13 @@ impl<'a> GenerateStage<'a> {
     debug_span!("deconflict_chunk_symbols").in_scope(|| {
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
       // deconflicting can attribute recorded external interop to the chunk it belongs to.
-      let ChunkGraph { chunk_table, module_to_chunk, post_chunk_optimization_operations, .. } =
-        &mut chunk_graph;
+      let ChunkGraph {
+        chunk_table,
+        module_to_chunk,
+        post_chunk_optimization_operations,
+        finalized_cjs_ns_map_idx_vec,
+        ..
+      } = &mut chunk_graph;
       let chunk_assignments =
         ChunkAssignments::new(&*module_to_chunk, &*post_chunk_optimization_operations);
       let inline_names = chunk_table
@@ -302,6 +307,7 @@ impl<'a> GenerateStage<'a> {
             node_require_ref,
             &index_chunk_id_to_name,
             chunk_assignments,
+            finalized_cjs_ns_map_idx_vec,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))

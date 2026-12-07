@@ -1,0 +1,58 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// pause.js
+var init_pause = __esmAsync((async () => {
+	await Promise.resolve();
+}));
+// b.js
+var b_exports = /* @__PURE__ */ __exportAll({ message: () => message });
+var message;
+var init_b = __esmAsync((() => {
+	message = "ready";
+}), () => init_main());
+// main.js
+var init_main = __esmAsync((() => {
+	globalThis.__cycleTlaBackEdge = {
+		message,
+		lazy: init_b(true).then(() => b_exports)
+	};
+}), () => (init_pause(), init_b()));
+await init_main();
+
+```
+
+# Variant: profiler-names: [profiler_names: true]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// pause.js
+var init_pause = __esmAsync({ "pause.js": (async () => {
+	await Promise.resolve();
+}) });
+// b.js
+var b_exports = /* @__PURE__ */ __exportAll({ message: () => message });
+var message;
+var init_b = __esmAsync({ "b.js": (() => {
+	message = "ready";
+}) }, () => init_main());
+// main.js
+var init_main = __esmAsync({ "main.js": (() => {
+	globalThis.__cycleTlaBackEdge = {
+		message,
+		lazy: init_b(true).then(() => b_exports)
+	};
+}) }, () => (init_pause(), init_b()));
+await init_main();
+
+```

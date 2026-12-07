@@ -22,7 +22,9 @@ pub struct ChunkGraph {
   pub module_to_chunk: IndexVec<ModuleIdx, Option<ChunkIdx>>,
   pub entry_module_to_entry_chunk: FxHashMap<ModuleIdx, ChunkIdx>,
   /// If the namespace is not merged, `Key` == `Value`.
-  /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the linked namespace symbol.
+  /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the first symbol of the group by
+  /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
+  /// `cjs_namespace_link_root`).
   pub finalized_cjs_ns_map_idx_vec: IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
   /// The `import_x` and `x_deferred` symbols of `import defer * as ns from './x.cjs'` that the
   /// finalizer does not declare. `merge_deferred_cjs_namespaces` puts each symbol of a group here

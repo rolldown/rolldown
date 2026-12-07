@@ -1,22 +1,16 @@
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
 import v8 from 'node:v8';
 import { rolldown, type Plugin } from 'rolldown';
-import { isWasiTest } from 'rolldown-tests/utils';
 import { expect, test } from 'vitest';
-import { getBindingPath, loadBinding } from '../src/load-binding';
+import { importRolldownBinding } from '../src/load-binding';
 
 // See internal-docs/bundler-data-lifecycle/implementation.md ("Normalized options objects").
 
 const input = path.join(import.meta.dirname, 'main.js');
 
-// The class must come from the binding instance that `rolldown` uses. The native glue loads the
-// `.node` file with `require`, so `loadBinding()` gets that instance. The WASI glue imports its
-// `.cjs` file and vitest runs that import itself, so `require` would load a second instance there.
-const { BindingNormalizedOptions }: ReturnType<typeof loadBinding> = isWasiTest
-  ? await import(pathToFileURL(getBindingPath()).href)
-  : loadBinding();
+// The class must come from the binding instance that `rolldown` uses.
+const { BindingNormalizedOptions } = await importRolldownBinding();
 
 function reachableNativeOptions(): number {
   return v8.queryObjects(BindingNormalizedOptions, { format: 'count' });

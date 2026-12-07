@@ -119,8 +119,10 @@ test-webcontainer-fallback:
 test-browser:
   vp run --filter browser-tests test:browser
 
-# Run the built `@rolldown/workerd` inside real workerd. Requires `just build-workerd` first.
+# Test `@rolldown/workerd` against its built artifacts, then inside real workerd.
+# Requires `just build-workerd` first.
 test-workerd:
+  vp run --filter rolldown-tests test:workerd
   vp run --filter workerd-tests test:suite
 
 # Run the async-runtime unit tests in the N-API binding. This recipe is their

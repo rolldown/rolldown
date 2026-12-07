@@ -8,9 +8,8 @@ import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev } from 'rolldown/experimental';
 import { parseSync } from 'rolldown/utils';
 import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
-import { isWasiTest } from 'rolldown-tests/utils';
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
-import { isSingleThread } from '@tests/runtime-flavor';
+import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
 import { expect, test as vitestTest } from 'vitest';
 
 // `dev()` needs MultiThread (`devSupported`).

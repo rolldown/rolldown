@@ -401,7 +401,7 @@ instead of overwriting data.
 
 For `initialMemoryPages`, the cli checks the page range and that it stays below
 `maximumMemory`; a value below the wasm's `env.memory` minimum fails at the
-first instantiate. `workerd-loader.test.ts` fails above 128 MiB. Production
+first instantiate. `workerd-artifacts.test.ts` fails above 128 MiB. Production
 committed memory needs Workers telemetry.
 
 ### Pool worker preload

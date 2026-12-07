@@ -2,9 +2,6 @@ import { rolldown } from 'rolldown';
 import { getRuntimeSupport } from 'rolldown/experimental';
 import { describe, expect, test } from 'vitest';
 
-// The `isWasiTest` / `isSingleThread` skips in tests/src/runtime-flavor.ts derive
-// from this report, so a wrong one shifts pass/skip counts.
-
 describe('getRuntimeSupport', () => {
   test('reports complete public workflow support', () => {
     const support = getRuntimeSupport();

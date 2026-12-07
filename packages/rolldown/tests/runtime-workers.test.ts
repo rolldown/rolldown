@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { isWasiTest, testsDir } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
+import { testsDir } from 'rolldown-tests/utils';
 import { describe, expect, test } from 'vitest';
 
 // Native runtime workers have Linux thread names; WASI uses a different runtime.

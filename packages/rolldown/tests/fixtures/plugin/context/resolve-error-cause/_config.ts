@@ -1,5 +1,5 @@
 import { defineTest } from 'rolldown-tests';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { expect, vi } from 'vitest';
 
 const fn = vi.fn();

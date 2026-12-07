@@ -167,6 +167,10 @@ jobs:
       - name: Lint `@rolldown/workerd` with publint
         run: vp run --filter '@rolldown/workerd' publint
 
+      # `workerd-artifacts.test.ts` needs the single-thread binding and the dist built above.
+      - name: Test `@rolldown/workerd` against its built artifacts
+        run: vp run --filter rolldown-tests test:workerd
+
       - name: Test `@rolldown/workerd` end-to-end in real workerd
         run: node packages/workerd-tests/suite.mjs
 
@@ -174,8 +178,8 @@ jobs:
         run: node --expose-gc packages/workerd-tests/memory.mjs
 
       # Both skip families apply on this lane: the binding reports the CurrentThread
-      # flavor and the wasi target, so `isSingleThread` and `isWasiTest` skips both hold
-      # — see tests/src/runtime-flavor.ts.
+      # flavor and the wasi target, so `isSingleThread` and `isWasiTest` skips both hold.
+      # See tests/src/runtime-flavor.ts.
       - name: Node Test (single-thread WASI)
         run: vp run --filter rolldown-tests test:wasi
 

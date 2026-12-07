@@ -129,14 +129,17 @@ free-id list). Running those tasks costs about 3 ms per build in workerd
   concurrent instances, checks that each has its own Memory, disposes each
   twice and checks that no instance stays live. It never runs a build.
   `--max-rss-growth-mb` adds an RSS limit; no CI step passes it.
-- `packages/rolldown/tests/workerd-loader.test.ts`, `workerd-build.test.ts` and
-  `workerd-output-ownership.test.ts` (the last two load the built dist when it
-  exists); `exports-consistency.test.ts` pins the export map.
+- `packages/rolldown/tests/workerd-loader.test.ts` and `workerd-build.test.ts`
+  need no build artifacts and run in `test:main`. `workerd-artifacts.test.ts`
+  needs the single-thread `.wasm` and the built dist, and fails when either is
+  missing, so `test:main` leaves it out and `test:workerd` runs it;
+  `just test-workerd` runs it before `suite.mjs`. `exports-consistency.test.ts`
+  pins the export map.
 - CI: `reusable-wasi.yml` builds the glue after `just build-rolldown-wasi-single`
-  and runs `suite.mjs` and `memory.mjs`. The `build-rolldown-workerd` job of
-  `reusable-release-build.yml` builds the release package, runs `memory.mjs`
-  against it and uploads `workerd-artifact`, which `publish-to-npm.yml` and
-  `publish-to-pkg.pr.new.yml` publish.
+  and runs `test:workerd`, `suite.mjs` and `memory.mjs`. The
+  `build-rolldown-workerd` job of `reusable-release-build.yml` builds the
+  release package, runs `memory.mjs` against it and uploads `workerd-artifact`,
+  which `publish-to-npm.yml` and `publish-to-pkg.pr.new.yml` publish.
 
 Related: [async-runtime/implementation.md](../async-runtime/implementation.md)
 (WASI artifacts and loaders), [async-runtime/design.md](../async-runtime/design.md)

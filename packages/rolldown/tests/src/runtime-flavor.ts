@@ -1,12 +1,11 @@
-import { getRuntimeSupport } from 'rolldown/experimental';
+import { importRolldownBinding } from './load-binding';
 
-const support = getRuntimeSupport();
+const runtime = (await importRolldownBinding()).getRuntimeCapabilities();
 
 // Everything runs on the calling thread: `dev()` needs MultiThread, so it is
 // unsupported exactly on the CurrentThread flavor.
-export const isSingleThread: boolean = !support.dev;
+export const isSingleThread: boolean = runtime.flavor === 'CurrentThread';
 
-// Any WASI artifact (`watch` is false exactly there). Watch and symlink
-// traversal are off on every WASI artifact, even threaded MultiThread, so gate
-// those on this.
-export const isWasiTest: boolean = !support.watch;
+// Any WASI artifact. Watch and symlink traversal are off on every WASI artifact,
+// even threaded MultiThread, so gate those on this.
+export const isWasiTest: boolean = runtime.target !== 'native';

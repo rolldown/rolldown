@@ -1,6 +1,6 @@
 import { RolldownMagicString } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { expect } from 'vitest';
 
 // `sendMagicString` is public on the context impl but not on the declared interface.

@@ -4,18 +4,21 @@
  * The `@napi-rs/cli` deferred loader owns everything below the N-API boundary:
  * module validation, a fresh claimed Memory per instance, per-instance
  * CurrentThread hosts, the settlement barrier and a retryable `dispose()`.
- * This layer adds only what the loader cannot know: whether a build is using
- * the instance.
+ * This layer adds only what the loader cannot know: which operations are
+ * using the instance, and that a trap in its wasm code broke it.
  *
  * See internal-docs/workerd-managed-instance/implementation.md.
  */
 import {
   createInstance as createDeferredInstance,
+  WASM_MEMORY,
   type WasiBinding,
   type WasiInstance,
   type WasiModuleInput,
 } from './rolldown-binding.wasip1-deferred.js';
+import * as bindingNamespace from './binding.cjs';
 import { __enterWorkerdBinding, __exitWorkerdBinding } from './binding-workerd-proxy';
+import { wasmTrapGuardOf, type WasmTrap } from './workerd-wasm-trap-guard';
 
 /** A precompiled threadless Rolldown Wasm module, or a promise for one. */
 export type WorkerdModuleInput = WasiModuleInput;
@@ -37,9 +40,17 @@ export interface WorkerdRolldownInstance {
   readonly memoryBytes: number;
   readonly disposed: boolean;
   /**
+   * Whether the instance's Wasm code trapped, for example because it ran out
+   * of memory. A broken instance is never used again: the builds running on it
+   * and every later call reject with the error of the trap. Dispose it and
+   * create a new instance.
+   */
+  readonly broken: boolean;
+  /**
    * Destroy this instance's N-API environment. Rejects while a build uses the
-   * instance. If cleanup rejects, the handle stays undisposed and a later call
-   * retries it.
+   * instance, unless the instance is broken. If cleanup rejects, a healthy
+   * instance stays undisposed and a later call retries it; a broken instance
+   * is disposed anyway.
    */
   dispose(): Promise<void>;
 }
@@ -47,11 +58,18 @@ export interface WorkerdRolldownInstance {
 const DISPOSED = 'This workerd Rolldown instance has been disposed';
 const DISPOSING = 'This workerd Rolldown instance is unavailable because disposal has started';
 
+/** One call (`build()`, `transform()`, `minify()`) using the instance. */
+interface Operation {
+  /** Rejects the operation's result; set before the operation runs. */
+  fail: (error: Error) => void;
+}
+
 interface InstanceState {
   // Dropped once disposal completes, so a retained handle keeps neither the
   // exports nor the linear memory alive.
   loader: WasiInstance | undefined;
-  active: number;
+  operations: Set<Operation>;
+  broken: Error | undefined;
   disposalStarted: boolean;
   disposing: Promise<void> | undefined;
 }
@@ -72,6 +90,7 @@ function stateOf(instance: WorkerdRolldownInstance | undefined): InstanceState {
 
 function usableLoader(state: InstanceState): WasiInstance {
   if (state.loader === undefined) throw new Error(DISPOSED);
+  if (state.broken !== undefined) throw state.broken;
   if (state.disposalStarted) throw new Error(DISPOSING);
   return state.loader;
 }
@@ -80,30 +99,74 @@ function usableLoader(state: InstanceState): WasiInstance {
  * @internal The raw binding exports, kept off the public handle: anything
  * taken from them outside a build is not counted by `dispose()`, and once held
  * past disposal keeps the dead instance's memory alive. Throws once disposal
- * has started.
+ * has started or the instance broke.
  */
 export function instanceExports(instance: WorkerdRolldownInstance | undefined): WasiBinding {
   return usableLoader(stateOf(instance)).exports;
 }
 
-/**
- * @internal Start one build on `instance`: refuse a disposed one, make it the
- * active binding of this module copy, and count it until
- * {@linkcode exitInstance}.
- */
-export function enterInstance(instance: WorkerdRolldownInstance | undefined): void {
-  // Throws while another instance is the active binding.
-  __enterWorkerdBinding(instanceExports(instance));
-  stateOf(instance).active += 1;
+/** Release what `operation` holds; a no-op once released. */
+function releaseOperation(state: InstanceState, operation: Operation): void {
+  if (!state.operations.delete(operation)) return;
+  // `dispose()` releases every operation before it drops the loader.
+  __exitWorkerdBinding(state.loader!.exports);
 }
 
-/** @internal End one build started by {@linkcode enterInstance}. */
-export function exitInstance(instance: WorkerdRolldownInstance | undefined): void {
+/**
+ * @internal Run `run` as one operation on `instance`: refuse a disposed or
+ * broken instance, make it the active binding of this module copy, and hold it
+ * until the result settles. If the instance traps meanwhile, the result
+ * rejects with the trap's error. `run` starts synchronously, so a `dispose()`
+ * made right after this call is refused instead of starting first.
+ */
+export function runOperation<T>(
+  instance: WorkerdRolldownInstance | undefined,
+  run: () => T | Promise<T>,
+): Promise<T> {
   const state = stateOf(instance);
-  if (state.active === 0) return;
-  state.active -= 1;
-  // `dispose()` refuses while `active > 0`, so the loader is still present.
-  __exitWorkerdBinding(state.loader!.exports);
+  // Throws while another instance is the active binding.
+  __enterWorkerdBinding(usableLoader(state).exports);
+  const operation: Operation = { fail: () => {} };
+  state.operations.add(operation);
+  const result = new Promise<T>((resolve, reject) => {
+    // A trap inside `run` breaks the instance, and so rejects this, before
+    // `run` returns.
+    operation.fail = reject;
+    let value: T | Promise<T>;
+    try {
+      value = run();
+    } catch (error) {
+      reject(state.broken ?? error);
+      return;
+    }
+    Promise.resolve(value).then(resolve, (error: unknown) => reject(state.broken ?? error));
+  });
+  return result.finally(() => releaseOperation(state, operation));
+}
+
+const MIB = 1024 * 1024;
+
+function mib(bytes: number): string {
+  return `${Number((bytes / MIB).toFixed(1))} MiB`;
+}
+
+function trapError(trap: WasmTrap, maximumBytes: number): Error {
+  const memory = `${mib(trap.memoryBytes)} of Wasm memory in use (maximum ${mib(maximumBytes)})`;
+  const cause = trap.error;
+  const what =
+    trap.failedAllocationBytes === undefined
+      ? `crashed (${cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)}) with ${memory}`
+      : `ran out of memory: allocating ${trap.failedAllocationBytes} bytes failed with ${memory}`;
+  const error = new Error(
+    `The workerd Rolldown instance ${what}. It cannot be used again: ` +
+      'dispose() it and create a new instance.',
+    { cause },
+  );
+  // Reading a stack formats it. Until then V8 keeps its frames, which reach
+  // the dead instance's memory, alive with the error.
+  Reflect.get(error, 'stack');
+  if (cause instanceof Error) Reflect.get(cause, 'stack');
+  return error;
 }
 
 /**
@@ -123,9 +186,23 @@ export async function createInstance(
     initialMemoryPages: options?.initialMemoryPages,
     maximumMemoryPages: options?.maximumMemoryPages,
   });
+  // Only the workerd bundles install the guard (see `guardWorkerdWasmBoundary`
+  // in `build.ts`); the source entry the tests import runs without one.
+  const guard = wasmTrapGuardOf(loader.exports);
+  if (
+    guard === undefined &&
+    (bindingNamespace as { __isWorkerdBindingProxy?: unknown }).__isWorkerdBindingProxy === true
+  ) {
+    await loader.dispose();
+    throw new Error(
+      'This @rolldown/workerd bundle creates instances without the Wasm trap guard; ' +
+        'see guardWorkerdWasmBoundary in packages/rolldown/build.ts',
+    );
+  }
   const state: InstanceState = {
     loader,
-    active: 0,
+    operations: new Set(),
+    broken: undefined,
     disposalStarted: false,
     disposing: undefined,
   };
@@ -136,11 +213,14 @@ export async function createInstance(
     get disposed(): boolean {
       return state.loader === undefined;
     },
+    get broken(): boolean {
+      return state.broken !== undefined;
+    },
     dispose(): Promise<void> {
       if (state.loader === undefined) return Promise.resolve();
       if (state.disposing !== undefined) return state.disposing;
-      if (state.active > 0) {
-        const n = state.active;
+      if (state.broken === undefined && state.operations.size > 0) {
+        const n = state.operations.size;
         return Promise.reject(
           new Error(
             `Cannot dispose this workerd Rolldown instance with ${n} active binding ` +
@@ -152,11 +232,19 @@ export async function createInstance(
       // Set before the loader tears the environment down, so no new build can
       // enter a half-destroyed instance.
       state.disposalStarted = true;
+      // A broken instance's operations have already failed; release what they hold.
+      for (const operation of state.operations) releaseOperation(state, operation);
       const disposing = state.loader.dispose().then(
         () => {
           state.loader = undefined;
         },
         (error: unknown) => {
+          // A broken instance has nothing left to retry: its wasm never runs
+          // again, so dropping it is all disposal can still do.
+          if (state.broken !== undefined) {
+            state.loader = undefined;
+            return;
+          }
           // The loader keeps a failed disposal retryable; so does this handle.
           state.disposing = undefined;
           throw error;
@@ -167,5 +255,15 @@ export async function createInstance(
     },
   });
   states.set(instance, state);
+  guard?.onTrap((trap) => {
+    const maximumPages = options?.maximumMemoryPages ?? WASM_MEMORY.maximumPages;
+    const error = trapError(trap, maximumPages * WASM_MEMORY.pageBytes);
+    state.broken = error;
+    for (const operation of state.operations) operation.fail(error);
+  });
+  if (state.broken !== undefined) {
+    await instance.dispose();
+    throw state.broken;
+  }
   return instance;
 }

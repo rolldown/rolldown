@@ -120,6 +120,8 @@ export default {
 - To release an instance, wait for its builds to settle, then
   `await instance.dispose()`. It rejects while a build is running; if cleanup
   itself rejects, call it again.
+- If an instance runs out of memory or crashes, it is broken and you need a
+  new one. See [When an instance breaks](#when-an-instance-breaks).
 - `meta.magicString` is not available on this build. Reading it in `transform`
   or `renderChunk` throws. Return `{ code }` from the hook instead.
 
@@ -191,6 +193,17 @@ in 64 KiB pages; `initialMemoryPages` must be at least 128.
 `instance.memoryBytes` reports address space, not the memory the platform
 counts.
 
+By default the memory can grow to 4 GiB (65536 pages), more than a Worker can
+use. Set `maximumMemoryPages` below your platform's limit, with room left for
+the JavaScript heap. A build that needs more memory then fails and breaks only
+its instance (see [below](#when-an-instance-breaks)), instead of running into
+the platform's limit. To choose the value, run several builds of your largest
+expected input on one instance, read `instance.memoryBytes` after them, and add
+about 25%. One build is not enough, because memory keeps growing over the first
+builds. In one test, a large module needed 115 MiB after one build and
+131.5 MiB after ten. A maximum 10% above the one-build size failed after four
+builds; 25% above passed 20 builds out of 20. For example, 1024 pages is 64 MiB.
+
 Native data behind the objects that plugins receive is freed when JavaScript
 collects those objects. Wasm memory does not make the host collect sooner, so
 many builds on one instance can grow its memory. Dispose the instance and create
@@ -203,3 +216,52 @@ watch the memory metrics after you deploy. See the Cloudflare documentation for
 [memory profiling](https://developers.cloudflare.com/workers/observability/dev-tools/memory-usage/),
 [memory metrics](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/#memory-usage),
 and [platform limits](https://developers.cloudflare.com/workers/platform/limits/#memory).
+
+### When an instance breaks
+
+If an instance runs out of Wasm memory, or its Wasm code crashes, the instance
+is broken. Its memory may be in a bad state, so Rolldown does not use it again:
+
+- Every build running on it rejects with the same error, for example:
+  `The workerd Rolldown instance ran out of memory: allocating 1717787 bytes failed with 9.3 MiB of Wasm memory in use (maximum 10 MiB). It cannot be used again: dispose() it and create a new instance.`
+  The error's `cause` is the Wasm error.
+- `instance.broken` is `true`. Every later `build()`, `transform()` and
+  `minify()` call on it rejects with the same error.
+- `instance.dispose()` works right away, and a new instance can run builds.
+
+With one shared instance, replace it once, even when several requests see the
+error:
+
+```js
+// 64 MiB, sized as described in Memory above.
+const instanceOptions = { maximumMemoryPages: 1024 };
+let instance = await createInstance(wasmModule, instanceOptions);
+let replacing;
+
+async function liveInstance() {
+  if (instance.broken) {
+    replacing ??= instance
+      .dispose()
+      .then(() => createInstance(wasmModule, instanceOptions))
+      .then((fresh) => {
+        instance = fresh;
+      })
+      .finally(() => {
+        replacing = undefined;
+      });
+    await replacing;
+  }
+  return instance;
+}
+
+export default {
+  async fetch() {
+    const { output } = await build({
+      instance: await liveInstance(),
+      input: 'virtual:entry',
+      plugins: [myVirtualFilesPlugin],
+    });
+    return new Response(output[0].code);
+  },
+};
+```

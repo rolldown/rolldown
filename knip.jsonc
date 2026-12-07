@@ -41,6 +41,7 @@
         "src/rolldown-binding.wasip1-browser.js",
         "src/rolldown-binding.wasip1-deferred.js",
         "src/workerd.ts",
+        "src/workerd-wasm-runtime.js", // build.ts resolves the deferred loader's wasm runtime import to it
         "src/{wasi,webcontainer}-*.*",
         "src/api/experimental.ts",
       ],

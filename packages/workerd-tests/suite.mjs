@@ -216,6 +216,7 @@ const {
   failedBuildReuse,
   transformMinify,
   cdnFetch,
+  trap,
 } = behavior.cases;
 
 // --- CASE 1: multi-module build through the high-level API -----------------
@@ -259,7 +260,7 @@ assert.equal(
 assert.equal(generated.stamp, '-transformed-by-workerd-suite');
 assert.equal(generated.moduleTag, '390-transformed-by-workerd-suite');
 console.log(
-  `  [1/10] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
+  `  [1/11] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
     `total=${generated.total}) ${elapsed()}`,
 );
 
@@ -292,7 +293,7 @@ assert.equal(
   'a failed build must leave the caller-owned instance disposable',
 );
 console.log(
-  `  [2/10] error surface            ok  (${caught.errorCount} error(s), code frame ` +
+  `  [2/11] error surface            ok  (${caught.errorCount} error(s), code frame ` +
     `inlined in message, ${caught.frameCount} separate .frame) ${elapsed()}`,
 );
 
@@ -315,7 +316,7 @@ assert.equal(lifecycle.buildAfterDispose.ok, false, 'build() must reject after d
 assert.match(lifecycle.buildAfterDispose.error.message, /has been disposed/);
 assert.equal(lifecycle.instanceADisposed, true);
 assert.equal(lifecycle.instanceBDisposed, true);
-console.log(`  [3/10] lifecycle contracts      ok  ${elapsed()}`);
+console.log(`  [3/11] lifecycle contracts      ok  ${elapsed()}`);
 
 // --- CASE 4: concurrency and admission -------------------------------------
 // Both promises fulfilling is not success: each build runs a distinct entry with
@@ -369,14 +370,14 @@ assert.equal(
   'the second instance must be admitted once the slot is free',
 );
 console.log(
-  `  [4/10] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
+  `  [4/11] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
     `${elapsed()}`,
 );
 
 // --- CASE 5: workerd entry surface and instance handle contract ------------
 assert.deepEqual(
   capabilities.instanceKeys,
-  ['dispose', 'disposed', 'memoryBytes'],
+  ['broken', 'dispose', 'disposed', 'memoryBytes'],
   'the instance handle must not expose the raw binding exports',
 );
 assert.equal(capabilities.watchExported, false, 'the workerd entry must not export watch()');
@@ -387,7 +388,7 @@ assert.deepEqual(
 );
 assert.ok(capabilities.memoryBytes > 0);
 console.log(
-  `  [5/10] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
+  `  [5/11] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
     `memory=${(capabilities.memoryBytes / (1024 * 1024)).toFixed(1)}MiB) ${elapsed()}`,
 );
 
@@ -400,7 +401,7 @@ assert.equal(
   'an awaited this.load() must still deliver the module info',
 );
 assert.equal(fireAndForgetLoad.disposed, true, 'the instance must dispose after the build');
-console.log(`  [6/10] fire-and-forget load     ok  ${elapsed()}`);
+console.log(`  [6/11] fire-and-forget load     ok  ${elapsed()}`);
 
 // --- CASE 7: failed-build reuse --------------------------------------------
 assert.equal(failedBuildReuse.unexpectedSuccess, undefined, 'the failing builds must fail');
@@ -411,7 +412,7 @@ assert.equal(
   'the instance must still build successfully after repeated failed builds',
 );
 assert.equal(behavior.undisposed, 0, 'every instance the cases create must be disposed');
-console.log(`  [7/10] failed-build reuse       ok  ${elapsed()}`);
+console.log(`  [7/11] failed-build reuse       ok  ${elapsed()}`);
 
 // --- CASE 8: single-file transform and minify ---------------------------------
 assert.equal(transformMinify.tsErrors, 0, 'the TypeScript transform must succeed');
@@ -436,7 +437,7 @@ assert.ok(
   !transformMinify.minCode.includes('first') && transformMinify.minCode.includes('export'),
   `minify did not mangle: ${transformMinify.minCode}`,
 );
-console.log(`  [8/10] transform + minify       ok  ${elapsed()}`);
+console.log(`  [8/11] transform + minify       ok  ${elapsed()}`);
 
 // --- CASE 9: modules fetched over the network inside hooks ------------------
 assert.equal(cdnFetch.fetches, 5, 'each CDN module must be fetched exactly once');
@@ -453,10 +454,32 @@ const cdnModule = await import(
 assert.equal(cdnModule.answer, 70, `CDN bundle computed answer=${cdnModule.answer}`);
 assert.equal(cdnModule.text, 'answer=70');
 console.log(
-  `  [9/10] modules fetched by hooks ok  (${cdnFetch.fetches} fetches, up to ${cdnStats.maxInFlight} at once, ${cdnFetch.code.length} bytes minified) ${elapsed()}`,
+  `  [9/11] modules fetched by hooks ok  (${cdnFetch.fetches} fetches, up to ${cdnStats.maxInFlight} at once, ${cdnFetch.code.length} bytes minified) ${elapsed()}`,
 );
 
-// --- CASE 10: one module-scope instance serves two overlapping requests -------
+// --- CASE 10: a trap breaks only its instance ---------------------------------
+// Before the trap guard the oversized build never settled: workerd cancelled
+// the whole request as hung.
+assert.ok(trap.oversized, 'the oversized build must reject');
+assert.match(
+  trap.oversized.message,
+  /^The workerd Rolldown instance ran out of memory: allocating \d+ bytes failed with [\d.]+ MiB of Wasm memory in use \(maximum 10 MiB\)\. It cannot be used again: dispose\(\) it and create a new instance\.$/,
+);
+assert.equal(trap.causeName, 'RuntimeError');
+assert.equal(trap.broken, true, 'the instance must be marked broken');
+assert.equal(
+  trap.waitingSameError,
+  true,
+  'the build waiting on it must reject with the same error',
+);
+assert.equal(trap.laterBuildSameError, true, 'a later build must reject with the same error');
+assert.equal(trap.disposed, true, 'a broken instance must dispose');
+assert.equal(trap.memoryBytesAfterDispose, 0);
+assert.equal(trap.fresh.built, true, 'a new instance must build after the trap');
+assert.equal(trap.fresh.disposed, true);
+console.log(`  [10/11] trap breaks one instance ok ${elapsed()}`);
+
+// --- CASE 11: one module-scope instance serves two overlapping requests -------
 // The README pattern: `createInstance()` runs while the module loads, where
 // workerd allows no timers, random values or I/O.
 {
@@ -478,7 +501,7 @@ console.log(
     await miniflare.dispose();
   }
 }
-console.log(`  [10/10] module-scope instance  ok  (two overlapping requests) ${elapsed()}`);
+console.log(`  [11/11] module-scope instance  ok  (two overlapping requests) ${elapsed()}`);
 
 console.log(
   `\nOK: @rolldown/workerd builds, fails, disposes and admits as expected ` +

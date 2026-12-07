@@ -10,11 +10,7 @@ import { getLazyFields } from './types/plain-object-like';
 import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minify';
 import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
 import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
-import {
-  enterInstance,
-  exitInstance,
-  type WorkerdRolldownInstance,
-} from './workerd-managed-instance';
+import { runOperation, type WorkerdRolldownInstance } from './workerd-managed-instance';
 
 /** Where a workerd call runs. */
 export interface WorkerdInstanceTarget {
@@ -71,14 +67,7 @@ async function runOn<T>(
         'rolldown package instead.',
     );
   }
-  // No await before entering: a `dispose()` made right after this call is
-  // refused instead of starting first.
-  enterInstance(instance);
-  try {
-    return await run();
-  } finally {
-    exitInstance(instance);
-  }
+  return runOperation(instance, run);
 }
 
 /**

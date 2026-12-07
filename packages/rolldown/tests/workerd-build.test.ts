@@ -169,6 +169,9 @@ describe('workerd build() on a caller-owned instance', () => {
         },
       }),
     }));
+    vi.doMock('../src/workerd-wasm-trap-guard', () => ({
+      wasmTrapGuardOf: () => ({ onTrap() {} }),
+    }));
     try {
       const workerd = await import('../src/workerd');
       const instance = await workerd.createInstance({} as WebAssembly.Module);
@@ -204,6 +207,149 @@ describe('workerd build() on a caller-owned instance', () => {
     } finally {
       vi.doUnmock('../src/binding.cjs');
       vi.doUnmock('../src/api/build');
+      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/workerd-wasm-trap-guard');
+      vi.resetModules();
+    }
+  });
+});
+
+describe('workerd operations when the instance traps', () => {
+  test('fail with the trap, break the instance and release it for dispose() and a new instance', async () => {
+    type Trap = { error: unknown; failedAllocationBytes: number | undefined; memoryBytes: number };
+    const listeners = new Map<object, (trap: Trap) => void>();
+    const loaderDisposals: string[] = [];
+    let loaders = 0;
+    let buildImpl: () => Promise<unknown> = () => new Promise(() => {});
+    let transformImpl: () => unknown = () => ({ code: 'ok' });
+    const fireTrap = (instanceNumber: number, trap: Trap) => {
+      [...listeners.values()][instanceNumber](trap);
+    };
+    vi.resetModules();
+    vi.doMock('../src/binding.cjs', () => ({ __isWorkerdBindingProxy: true }));
+    vi.doMock('../src/api/build', () => ({ build: () => buildImpl() }));
+    vi.doMock('../src/utils/transform', () => ({ transformSync: () => transformImpl() }));
+    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+      WASM_MEMORY: { maximumPages: 65_536, pageBytes: 65_536 },
+      createInstance: async () => {
+        const name = `loader ${loaders++}`;
+        return {
+          exports: { name },
+          memoryBytes: 9_764_864,
+          disposed: false,
+          async dispose() {
+            loaderDisposals.push(name);
+            if (name === 'loader 2') throw new Error('teardown of a dead instance failed');
+          },
+        };
+      },
+    }));
+    vi.doMock('../src/workerd-wasm-trap-guard', () => ({
+      wasmTrapGuardOf: (exports: object) => ({
+        onTrap: (listener: (trap: Trap) => void) => listeners.set(exports, listener),
+      }),
+    }));
+    try {
+      const workerd = await import('../src/workerd');
+      const instance = await workerd.createInstance({} as WebAssembly.Module, {
+        maximumMemoryPages: 160,
+      });
+      expect(instance.broken).toBe(false);
+
+      // Two overlapping builds; a healthy instance refuses dispose() while they run.
+      const first = workerd.build({ instance, input: 'a' });
+      const second = workerd.build({ instance, input: 'b' });
+      await expect(instance.dispose()).rejects.toThrow(/with 2 active binding operations;/);
+
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      fireTrap(0, { error: trap, failedAllocationBytes: 1_717_787, memoryBytes: 9_764_864 });
+      const error = await first.then(
+        () => undefined,
+        (reason: unknown) => reason as Error,
+      );
+      expect(error?.message).toBe(
+        'The workerd Rolldown instance ran out of memory: allocating 1717787 bytes failed ' +
+          'with 9.3 MiB of Wasm memory in use (maximum 10 MiB). It cannot be used again: ' +
+          'dispose() it and create a new instance.',
+      );
+      expect(error?.cause).toBe(trap);
+      await expect(second).rejects.toBe(error);
+      expect(instance.broken).toBe(true);
+      await expect(workerd.build({ instance, input: 'c' })).rejects.toBe(error);
+      await expect(workerd.transform('a.ts', 'let a', { instance })).rejects.toBe(error);
+      await expect(workerd.minify('a.js', 'let a', { instance })).rejects.toBe(error);
+
+      // The builds never settle on their own, and dispose() no longer waits for them.
+      await instance.dispose();
+      expect(instance.disposed).toBe(true);
+      expect(loaderDisposals).toEqual(['loader 0']);
+      await expect(workerd.build({ instance, input: 'c' })).rejects.toThrow(
+        'This workerd Rolldown instance has been disposed',
+      );
+
+      // The binding proxy no longer holds the broken instance.
+      buildImpl = async () => ({ output: [] });
+      const fresh = await workerd.createInstance({} as WebAssembly.Module);
+      await expect(workerd.build({ instance: fresh, input: 'a' })).resolves.toEqual({ output: [] });
+
+      // A trap inside a synchronous call rejects that call, whatever the call returned.
+      transformImpl = () => {
+        fireTrap(1, { error: trap, failedAllocationBytes: undefined, memoryBytes: 8_388_608 });
+        return undefined;
+      };
+      await expect(workerd.transform('a.ts', 'let a', { instance: fresh })).rejects.toThrow(
+        'The workerd Rolldown instance crashed (RuntimeError: unreachable) with 8 MiB of ' +
+          'Wasm memory in use (maximum 4096 MiB). It cannot be used again: dispose() it and ' +
+          'create a new instance.',
+      );
+      expect(fresh.broken).toBe(true);
+      await fresh.dispose();
+
+      // A broken instance whose teardown fails is still dropped.
+      transformImpl = () => ({ code: 'ok' });
+      const third = await workerd.createInstance({} as WebAssembly.Module);
+      fireTrap(2, { error: trap, failedAllocationBytes: undefined, memoryBytes: 8_388_608 });
+      await expect(third.dispose()).resolves.toBeUndefined();
+      expect(third.disposed).toBe(true);
+      expect(loaderDisposals).toEqual(['loader 0', 'loader 1', 'loader 2']);
+      const last = await workerd.createInstance({} as WebAssembly.Module);
+      await expect(workerd.transform('a.ts', 'let a', { instance: last })).resolves.toEqual({
+        code: 'ok',
+      });
+      await last.dispose();
+    } finally {
+      vi.doUnmock('../src/binding.cjs');
+      vi.doUnmock('../src/api/build');
+      vi.doUnmock('../src/utils/transform');
+      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/workerd-wasm-trap-guard');
+      vi.resetModules();
+    }
+  });
+
+  test('a workerd bundle refuses an instance its loader created without the guard', async () => {
+    let disposeCalls = 0;
+    vi.resetModules();
+    vi.doMock('../src/binding.cjs', () => ({ __isWorkerdBindingProxy: true }));
+    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+      createInstance: async () => ({
+        exports: {},
+        memoryBytes: 65_536,
+        disposed: false,
+        async dispose() {
+          disposeCalls += 1;
+        },
+      }),
+    }));
+    try {
+      const managed = await import('../src/workerd-managed-instance');
+      await expect(managed.createInstance({} as WebAssembly.Module)).rejects.toThrow(
+        'This @rolldown/workerd bundle creates instances without the Wasm trap guard; ' +
+          'see guardWorkerdWasmBoundary in packages/rolldown/build.ts',
+      );
+      expect(disposeCalls).toBe(1);
+    } finally {
+      vi.doUnmock('../src/binding.cjs');
       vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
       vi.resetModules();
     }

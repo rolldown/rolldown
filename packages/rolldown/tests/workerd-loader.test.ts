@@ -352,7 +352,7 @@ describe.sequential('managed workerd loader', () => {
       expect(instance.disposed).toBe(false);
       expect(instance.memoryBytes).toBeGreaterThan(0);
       expect(() => managed.instanceExports(instance)).toThrow(/disposal has started/);
-      expect(() => managed.enterInstance(instance)).toThrow(/disposal has started/);
+      expect(() => managed.runOperation(instance, () => {})).toThrow(/disposal has started/);
 
       await expect(instance.dispose()).resolves.toBeUndefined();
       expect(disposeCalls).toBe(2);
@@ -385,7 +385,12 @@ describe.sequential('managed workerd loader', () => {
       const managed = await import('../src/workerd-managed-instance');
       const instance = await managed.createInstance({} as WebAssembly.Module);
       expect('exports' in instance).toBe(false);
-      expect(Object.keys(instance).sort()).toEqual(['dispose', 'disposed', 'memoryBytes']);
+      expect(Object.keys(instance).sort()).toEqual([
+        'broken',
+        'dispose',
+        'disposed',
+        'memoryBytes',
+      ]);
       // Only the internal accessor reaches them, and only until disposal starts.
       expect(managed.instanceExports(instance)).toBe(rawExports);
       await instance.dispose();

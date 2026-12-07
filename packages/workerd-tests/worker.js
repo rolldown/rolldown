@@ -651,6 +651,86 @@ async function caseCdnFetch() {
 }
 
 // ---------------------------------------------------------------------------
+// CASE 10: a trap breaks only its instance. An oversized module runs a 10 MiB
+// instance out of Wasm memory while another build on it waits in `load`.
+async function caseTrap() {
+  const files = fanFiles();
+  const instance = await createInstance(wasmModule, { maximumMemoryPages: 160 });
+  created.push(instance);
+  let release;
+  const parked = new Promise((resolve) => {
+    release = resolve;
+  });
+  let entered;
+  const enteredHook = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const holdPlugin = { ...fanPlugin(newTrace(), files), name: 'workerd-suite-hold' };
+  holdPlugin.load = async (id) => {
+    if (!files.has(id)) return null;
+    if (id === 'fan:shared.js') {
+      entered();
+      await parked;
+    }
+    return files.get(id);
+  };
+  const oversized = Array.from({ length: 100_000 }, (_, i) => `export const v${i} = ${i};`);
+  const out = {};
+  try {
+    const waiting = build({ instance, input: 'fan:entry.js', plugins: [holdPlugin] });
+    waiting.catch(() => {});
+    await enteredHook;
+    let error;
+    try {
+      await build({
+        instance,
+        input: 'virt:big.js',
+        plugins: [
+          {
+            name: 'oversized',
+            resolveId: (id) => (id === 'virt:big.js' ? id : null),
+            load: (id) => (id === 'virt:big.js' ? oversized.join('\n') : null),
+          },
+        ],
+      });
+    } catch (e) {
+      error = e;
+    }
+    out.oversized = error ? errInfo(error) : null;
+    out.causeName = error?.cause?.name ?? null;
+    out.broken = instance.broken;
+    out.waitingSameError = await waiting.then(
+      () => false,
+      (e) => e === error,
+    );
+    release();
+    out.laterBuildSameError = await build({
+      instance,
+      input: 'fan:entry.js',
+      plugins: [fanPlugin(newTrace(), files)],
+    }).then(
+      () => false,
+      (e) => e === error,
+    );
+    await instance.dispose();
+    out.disposed = instance.disposed;
+    out.memoryBytesAfterDispose = instance.memoryBytes;
+  } finally {
+    release();
+  }
+  out.fresh = await withInstance(async (fresh) => ({
+    built: isChunk(
+      await build({
+        instance: fresh,
+        input: 'fan:entry.js',
+        plugins: [fanPlugin(newTrace(), files)],
+      }),
+    ),
+  }));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -675,6 +755,7 @@ export default {
           ['failedBuildReuse', caseFailedBuildReuse],
           ['transformMinify', caseTransformMinify],
           ['cdnFetch', caseCdnFetch],
+          ['trap', caseTrap],
         ];
         for (const [name, fn] of steps) {
           try {

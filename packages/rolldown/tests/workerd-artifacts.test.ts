@@ -11,7 +11,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { getDeferredRuntimeStats, WASM_MEMORY } from '../src/rolldown-binding.wasip1-deferred.js';
 import type { OutputChunk } from '../src/types/rolldown-output';
 import * as sourceWorkerd from '../src/workerd';
-import { enterInstance, exitInstance, instanceExports } from '../src/workerd-managed-instance';
+import { instanceExports, runOperation } from '../src/workerd-managed-instance';
 
 const { createInstance } = sourceWorkerd;
 
@@ -70,37 +70,37 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
   );
 
   test(
-    'counts each entered build and refuses dispose until every one exits',
+    'counts each running operation and refuses dispose until every one settles',
     { timeout: 60_000 },
     async () => {
       const module = await WebAssembly.compile(await readFile(wasmPath));
       const [first, second] = await Promise.all([createInstance(module), createInstance(module)]);
+      const finish: Array<() => void> = [];
+      const pending = () => new Promise<void>((resolve) => finish.push(resolve));
       try {
-        enterInstance(first);
-        enterInstance(first);
+        const running = [runOperation(first, pending), runOperation(first, pending)];
         await expect(first.dispose()).rejects.toThrow(
           'Cannot dispose this workerd Rolldown instance with 2 active binding operations; ' +
             'await active operations and close every binding object first',
         );
         expect(first.disposed).toBe(false);
         // One active instance per module copy.
-        expect(() => enterInstance(second)).toThrow(
+        expect(() => runOperation(second, () => {})).toThrow(
           /Another workerd Rolldown instance is currently active/,
         );
 
-        exitInstance(first);
+        finish[0]();
+        await running[0];
         await expect(first.dispose()).rejects.toThrow(/with 1 active binding operation;/);
-        exitInstance(first);
-        // An exit without a matching enter changes nothing.
-        exitInstance(first);
+        finish[1]();
+        await running[1];
 
-        enterInstance(second);
-        exitInstance(second);
+        await runOperation(second, () => {});
         await first.dispose();
-        expect(() => enterInstance(first)).toThrow(
+        expect(() => runOperation(first, () => {})).toThrow(
           'This workerd Rolldown instance has been disposed',
         );
-        expect(() => enterInstance({} as never)).toThrow(TypeError);
+        expect(() => runOperation({} as never, () => {})).toThrow(TypeError);
       } finally {
         await first.dispose();
         await second.dispose();
@@ -587,6 +587,120 @@ describe('workerd build() against the built dist', () => {
         plugins: [graph.plugin()],
       });
       expect(result.output[0].type).toBe('chunk');
+    } finally {
+      await instance.dispose();
+    }
+    expect(instance.disposed).toBe(true);
+  }, 180_000);
+
+  // Before the trap guard such a build never settled and pinned its instance.
+  test('a trap fails every build on its instance, which is never used again but disposes', async () => {
+    const { workerd, wasmModule } = await loadDistWorkerd();
+    const graph = makeVirtualGraph(3);
+    // 2 MiB above the initial 8 MiB: the oversized module cannot fit, so Rust
+    // aborts on out-of-memory, a wasm trap.
+    const instance = await workerd.createInstance(wasmModule, { maximumMemoryPages: 160 });
+    const oversized = Array.from({ length: 100_000 }, (_, i) => `export const v${i} = ${i};`);
+    let release!: () => void;
+    const parked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const enteredLoad = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    try {
+      const parkedBuild = workerd.build({
+        instance,
+        input: 'virt:entry.js',
+        plugins: [
+          {
+            name: 'hold-load',
+            load: async (id: string) => {
+              if (id !== 'virt:util.js') return undefined;
+              entered();
+              await parked;
+              return graph.files.get(id);
+            },
+          },
+          graph.plugin(),
+        ],
+      });
+      parkedBuild.catch(() => {});
+      await enteredLoad;
+      const oversizedBuild = workerd.build({
+        instance,
+        input: 'virt:big.js',
+        plugins: [
+          {
+            name: 'oversized',
+            resolveId: (id: string) => (id === 'virt:big.js' ? id : undefined),
+            load: (id: string) => (id === 'virt:big.js' ? oversized.join('\n') : undefined),
+          },
+        ],
+      });
+      const outcome = await Promise.race([
+        oversizedBuild.then(
+          () => 'fulfilled',
+          (error: unknown) => error,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve('still pending after 30 s'), 30_000)),
+      ]);
+      expect(outcome).toBeInstanceOf(Error);
+      const error = outcome as Error;
+      expect(error.message).toMatch(
+        /^The workerd Rolldown instance ran out of memory: allocating \d+ bytes failed with [\d.]+ MiB of Wasm memory in use \(maximum 10 MiB\)\. It cannot be used again: dispose\(\) it and create a new instance\.$/,
+      );
+      expect(error.cause).toBeInstanceOf(WebAssembly.RuntimeError);
+      expect(instance.broken).toBe(true);
+      // The other build was running on the same instance.
+      await expect(parkedBuild).rejects.toBe(error);
+      release();
+      await expect(
+        workerd.build({ instance, input: 'virt:entry.js', plugins: [graph.plugin()] }),
+      ).rejects.toBe(error);
+      await expect(workerd.transform('a.ts', 'let a: number = 1', { instance })).rejects.toBe(
+        error,
+      );
+      await instance.dispose();
+      expect(instance.disposed).toBe(true);
+      expect(instance.memoryBytes).toBe(0);
+    } finally {
+      release();
+      await instance.dispose().catch(() => {});
+    }
+    const fresh = await workerd.createInstance(wasmModule);
+    try {
+      const result = await workerd.build({
+        instance: fresh,
+        input: 'virt:entry.js',
+        plugins: [graph.plugin()],
+      });
+      expect(result.output[0].type).toBe('chunk');
+    } finally {
+      await fresh.dispose();
+    }
+  }, 180_000);
+
+  test('a trap inside a synchronous call rejects that call and breaks the instance', async () => {
+    const { workerd, wasmModule } = await loadDistWorkerd();
+    const instance = await workerd.createInstance(wasmModule);
+    // Deep enough to overflow the stack while parsing.
+    const depth = 200_000;
+    try {
+      const error = await workerd
+        .transform('deep.js', `export const x = ${'['.repeat(depth)}${']'.repeat(depth)};\n`, {
+          instance,
+        })
+        .then(
+          () => undefined,
+          (reason: unknown) => reason as Error,
+        );
+      expect(error?.message).toMatch(
+        /^The workerd Rolldown instance crashed \((RangeError|RuntimeError): [^)]+\) with [\d.]+ MiB of Wasm memory in use \(maximum 4096 MiB\)\. It cannot be used again: dispose\(\) it and create a new instance\.$/,
+      );
+      expect(instance.broken).toBe(true);
+      await expect(workerd.minify('a.js', 'let a', { instance })).rejects.toBe(error);
     } finally {
       await instance.dispose();
     }

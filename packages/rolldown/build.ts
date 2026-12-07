@@ -248,7 +248,7 @@ async function bundleManagedWorkerdLoaders() {
       format: 'esm',
       codeSplitting: false,
     },
-    plugins: [aliasWorkerdPipelineModules()],
+    plugins: [aliasWorkerdPipelineModules(), guardWorkerdWasmBoundary()],
     transform: {
       target: 'node22',
       define: workerdDefine,
@@ -268,7 +268,7 @@ async function bundleManagedWorkerdLoaders() {
       format: 'esm',
       codeSplitting: false,
     },
-    plugins: [aliasWorkerdPipelineModules(), removeBuiltModules()],
+    plugins: [aliasWorkerdPipelineModules(), guardWorkerdWasmBoundary(), removeBuiltModules()],
     transform: {
       target: 'node22',
       define: workerdDefine,
@@ -486,6 +486,36 @@ function aliasWorkerdPipelineModules(): Plugin {
           );
         return `${code}\n${lazyExports.join('\n')}\n`;
       },
+    },
+  };
+}
+
+// The deferred loader instantiates through `@napi-rs/wasm-runtime`; inside the
+// workerd bundles that import resolves to `src/workerd-wasm-runtime.js`, which
+// guards every call into each instance's wasm. Fails the build when the loader
+// no longer imports it, since the instances would then run unguarded.
+// See internal-docs/workerd-managed-instance/implementation.md.
+function guardWorkerdWasmBoundary(): Plugin {
+  const deferredLoader = nodePath.resolve('src/rolldown-binding.wasip1-deferred.js');
+  const guardedRuntime = nodePath.resolve('src/workerd-wasm-runtime.js');
+  let guarded = false;
+  return {
+    name: 'guard-workerd-wasm-boundary',
+    resolveId: {
+      filter: { id: /^@napi-rs\/wasm-runtime$/ },
+      handler(_id, importer) {
+        if (importer !== deferredLoader) return;
+        guarded = true;
+        return { id: guardedRuntime };
+      },
+    },
+    buildEnd(error) {
+      if (!error && !guarded) {
+        throw new Error(
+          `${deferredLoader} no longer imports @napi-rs/wasm-runtime; ` +
+            'the workerd trap guard in src/workerd-wasm-runtime.js would not apply',
+        );
+      }
     },
   };
 }

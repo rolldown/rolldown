@@ -1165,7 +1165,18 @@ impl LinkStage<'_> {
   /// restoring an eager initializer or a completion state for the removed module.
   /// See internal-docs/import-defer/design.md ("Cycles").
   pub(super) fn contract_tracked_dependencies(&mut self) {
-    for idx in self.shared_deferred_lists() {
+    let shared_eager_inits = self.shared_deferred_eager_inits();
+    let mut shared_lists = self.shared_deferred_lists();
+    let mut shared_list_set: FxHashSet<_> = shared_lists.iter().copied().collect();
+    // An async `eager_*` helper can remain in state `4` (`evaluating-async`) after its TLA leaves
+    // complete. Ensure every async `eager_*` barrel hosts a `deps_*` lookup so readiness and
+    // preparation walks observe `eager_*` through `deps_*`.
+    for &(idx, _) in &shared_eager_inits {
+      if self.metas[idx].is_tla_or_contains_tla_dependency && shared_list_set.insert(idx) {
+        shared_lists.push(idx);
+      }
+    }
+    for idx in shared_lists {
       let module = self.module_table[idx].as_normal().unwrap();
       let symbol =
         self.symbols.create_facade_root_symbol_ref(idx, &format!("deps_{}", module.repr_name));
@@ -1238,17 +1249,21 @@ impl LinkStage<'_> {
       }
       self.metas[idx].import_defer_tracked_deps = Some(list);
     }
-    self.forward_removed_tracked_eager_inits();
+    self.forward_removed_tracked_eager_inits(shared_eager_inits);
   }
 
   /// `collect_legacy_esm_init_targets` forwards excluded eager re-exports across chunks when
   /// walking through a removed tracked module. Materialize a shared eager initializer on wide
   /// removed tracked barrels first so `N` requesters reaching `M` leaves emit `N + M` calls
-  /// instead of `N * M`, while keeping `deps_*` readiness lookups independent. Then record each
-  /// forwarded wrapper (or shared eager initializer) on the live requester's wrapper statement
-  /// and in `used_symbol_refs_builder` so `patch_module_dependencies`, static import prediction,
-  /// and cross-chunk linking all see the edge.
-  fn forward_removed_tracked_eager_inits(&mut self) {
+  /// instead of `N * M`, while keeping `deps_*` readiness lookups independent (and referencing
+  /// async `eager_*` helpers from `deps_*` so `__esmPrepare`/`__esmDefer` observe their state `4`).
+  /// Then record each forwarded wrapper (or shared eager initializer) on the live requester's
+  /// wrapper statement and in `used_symbol_refs_builder` so `patch_module_dependencies`, static
+  /// import prediction, and cross-chunk linking all see the edge.
+  fn forward_removed_tracked_eager_inits(
+    &mut self,
+    shared_eager_inits: Vec<(ModuleIdx, Vec<ModuleIdx>)>,
+  ) {
     let has_removed_tracked = self
       .metas
       .iter()
@@ -1256,7 +1271,6 @@ impl LinkStage<'_> {
     if !has_removed_tracked {
       return;
     }
-    let shared_eager_inits = self.shared_deferred_eager_inits();
     if !shared_eager_inits.is_empty() {
       let mut shared_symbols = FxHashMap::default();
       let mut prepared = Vec::with_capacity(shared_eager_inits.len());
@@ -1308,6 +1322,12 @@ impl LinkStage<'_> {
           referenced_symbols,
           ..Default::default()
         });
+        if is_tla {
+          let lookup = self.metas[idx]
+            .shared_deferred_deps
+            .expect("async shared eager init barrel should have a `deps_*` lookup");
+          self.stmt_infos[idx][lookup.stmt].referenced_symbols.push(symbol.into());
+        }
         let meta = &mut self.metas[idx];
         let synthetic_only =
           meta.shared_deferred_deps.map_or(!meta.is_included, |lookup| lookup.lookup_only);

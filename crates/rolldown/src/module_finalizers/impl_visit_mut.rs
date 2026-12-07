@@ -1153,8 +1153,17 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   /// The readiness walk asks this hoisted function for its record. Eager initialization uses
-  /// only real module wrappers, so the record always leads to its dependencies, even in a cycle.
+  /// only real module wrappers or separate `eager_*` helpers, so this record stays unevaluated
+  /// and always leads to its dependencies. When the barrel also owns an async `eager_*` helper,
+  /// prepend it so `__esmPrepare` and `__esmDefer` observe state `4` (`evaluating-async`) while
+  /// the helper is still settling after its TLA leaves complete.
   pub(super) fn shared_deferred_deps_stmt(&self, symbol: SymbolRef) -> Statement<'ast> {
+    let async_eager_init = self
+      .ctx
+      .linking_info
+      .is_tla_or_contains_tla_dependency
+      .then(|| self.ctx.linking_info.shared_deferred_eager_init.as_ref().map(|eager| eager.symbol))
+      .flatten();
     Statement::new_esm_wrapper_stmt(
       EsmWrapperStmtOptions {
         binding_name: self.canonical_name_for(symbol),
@@ -1165,7 +1174,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         body_kind: EsmWrapperBodyKind::Sync,
         decl_kind: EsmWrapperDeclKind::HoistedFunction,
         state: Some(EsmWrapperState {
-          deps: self.deferred_deps_callback(
+          deps: self.deferred_deps_callback_with_leading(
+            async_eager_init,
             self.ctx.linking_info.import_defer_tracked_deps.as_ref().unwrap(),
           ),
           dependency_count: 0,
@@ -1239,10 +1249,18 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn deferred_deps_callback(&self, deps: &[rolldown_common::ModuleIdx]) -> Expression<'ast> {
-    let elements = deps.iter().filter_map(|&dep| {
-      let wrapper_ref = self.ctx.linking_infos[dep].deferred_readiness_ref()?;
-      Some(self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into())
-    });
+    self.deferred_deps_callback_with_leading(None, deps)
+  }
+
+  fn deferred_deps_callback_with_leading(
+    &self,
+    leading: Option<SymbolRef>,
+    deps: &[rolldown_common::ModuleIdx],
+  ) -> Expression<'ast> {
+    let elements = leading
+      .into_iter()
+      .chain(deps.iter().filter_map(|&dep| self.ctx.linking_infos[dep].deferred_readiness_ref()))
+      .map(|wrapper_ref| self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into());
     let array =
       Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
     Expression::new_arrow_returning(array, self)

@@ -50,6 +50,7 @@ import { i as init_f0, n as init_f2, r as init_f1, t as init_f3 } from "./f3.js"
 // lib/b.js
 function deps_b() {
 	return (deps_b = __esmState(() => {}, () => [
+		eager_b,
 		init_f0,
 		init_f1,
 		init_f2,

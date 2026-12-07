@@ -78,6 +78,7 @@ Follows the same `new → run → close` pattern as `DevEngine`. `new()` creates
 | `buildStart` calls   | Once per config            | Once per output        | Consequence of one-bundler-per-output                               |
 | Module graph sharing | Shared across outputs      | Separate per output    | May change in the future                                            |
 | `restart` event      | Per config change          | Per rebuild cycle      | Rolldown emits `restart` once per rebuild cycle                     |
+| Module from `load`   | Not watched                | Watched if a file      | See "Which module files are watched" and [design.md](./design.md)   |
 
 ## Architecture
 
@@ -321,6 +322,25 @@ Plugin context additions in watch mode:
 Configured via `WatcherOptions`, fires **immediately** on file change (before debounce completes). Unlike `watchChange`, this fires per-event, not per-build-cycle.
 
 ## File Watching
+
+### Which module files are watched
+
+`ModuleTask::watch_module_files` (`crates/rolldown/src/module_loader/module_task.rs`) adds the file of a module to `PluginDriver::watch_files` in every build, also a build that nothing watches, so `bundle.watchFiles` is the same in every mode. The `watch()` coordinator and bundled dev read the same set.
+
+| How the module got its code | Watched                                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| Rolldown read the file      | Always, also when the read failed, so that a rebuild can recover                         |
+| A `load` hook threw         | Always, the same as a failed read                                                        |
+| A `load` hook returned code | Only if the id is an absolute path, has no `?`, and is an existing file (one `metadata`) |
+
+- The watched path is `raw_id`: the id without Rolldown's import-attributes suffix.
+- Example: a plugin loads `/src/logo.png` and returns `export default "/assets/logo.png"`. The file exists, so it is watched, and an edit runs the `load` hook again. `\0virtual:x`, `/src/logo.png?raw` and `/@react-refresh` (no such file) are not watched.
+- An id with a `?` is left out without a stat. A query names another module than the file, and whether `/a.svg?raw` should follow `/a.svg` is open in [#10962](https://github.com/rolldown/rolldown/issues/10962).
+- The check runs when the module is loaded. A file that is created later at that id is not seen until the next load.
+- The persistent cache gives the same answer: a reused result runs the same check with the saved `is_read_from_disk`. A changed file changes the module key, because the key hashes the file before any hook runs.
+- In bundled dev, the HMR stage and a rebuild find the changed module by its id (`module_idx_by_abs_path`) and fetch it again, which runs the `load` hook again.
+
+### Registering paths
 
 - After each build, `bundler.watch_files()` returns the current set.
 - `WatchTask::update_watch_files()` hands the set to the per-task `FsWatcher`, which registers the paths it does not watch yet. `FsWatcher::is_watched` answers whether a changed path is one of them, or lies below one.

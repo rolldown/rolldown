@@ -292,6 +292,54 @@ describe('persistent cache', () => {
     expect(out2).toEqual(await cleanBuild(() => [recordingPlugin([], true)]));
   });
 
+  test('the file of a module from a cached `load` hook is watched, also when the result is reused', async () => {
+    writeFiles({
+      'main.js': `import note from './note.txt';\nconsole.log(note);\n`,
+      'note.txt': 'NOTE-v1',
+    });
+    const note = path.join(src, 'note.txt');
+    async function buildNote(calls: string[]) {
+      const bundle = await rolldown({
+        input: path.join(src, 'main.js'),
+        cwd: root,
+        plugins: [
+          {
+            name: 'txt',
+            load: {
+              cache: true,
+              handler(id) {
+                if (!id.endsWith('.txt')) return null;
+                calls.push(rel(id));
+                return `export default ${JSON.stringify(fs.readFileSync(id, 'utf8'))};`;
+              },
+            },
+          },
+        ],
+        experimental: { cache: { dir: cacheDir } },
+      });
+      try {
+        const { output } = await bundle.generate({ format: 'esm' });
+        return { code: output[0].code, watchFiles: await bundle.watchFiles };
+      } finally {
+        await bundle.close();
+      }
+    }
+
+    const first: string[] = [];
+    expect((await buildNote(first)).watchFiles).toContain(note);
+    expect(first).toEqual(['note.txt']);
+
+    const second: string[] = [];
+    expect((await buildNote(second)).watchFiles).toContain(note);
+    expect(second).toEqual([]);
+
+    writeOld(note, 'NOTE-v2');
+    const third: string[] = [];
+    const out3 = await buildNote(third);
+    expect(third).toEqual(['note.txt']);
+    expect(out3.code).toContain('NOTE-v2');
+  });
+
   test('`this.markNotCacheable` gives the module of the hook call no saved result', async () => {
     writeFiles(BASIC_FILES);
     const makePlugins = (calls: string[]): Plugin[] => [

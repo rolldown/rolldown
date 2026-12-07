@@ -1307,7 +1307,7 @@ test.concurrent(
 );
 
 test.concurrent(
-  'ids loaded via load hook should not be watched',
+  'ids of existing files loaded via load hook should be watched',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
@@ -1339,9 +1339,103 @@ test.concurrent(
     const watchFiles = await bundle.watchFiles;
     await bundle.close();
 
-    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
-    expect(normalized).toContainEqual(expect.stringContaining('main.js'));
-    expect(normalized).not.toContainEqual(expect.stringContaining('loaded.js'));
+    expect(watchFiles).toContain(path.join(cwd, 'main.js'));
+    expect(watchFiles).toContain(path.join(cwd, 'loaded.js'));
+  },
+);
+
+test.concurrent(
+  'virtual, query and missing ids loaded via load hook should not be watched',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watchFiles-load-hook-not-file', retryCount, {
+      'main.js': `import 'virtual:mod'; import './note.txt?raw'; import './missing.js';`,
+      // Exists, so the test also shows that the query is not cut off to watch `note.txt`.
+      'note.txt': 'note',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    const ids: Record<string, string> = {
+      'virtual:mod': '\0virtual:mod',
+      './note.txt?raw': `${path.join(cwd, 'note.txt')}?raw`,
+      './missing.js': path.join(cwd, 'missing.js'),
+    };
+    const loaded: string[] = [];
+    const bundle = await rolldown({
+      cwd,
+      input: 'main.js',
+      plugins: [
+        {
+          name: 'test-load',
+          resolveId(source) {
+            return ids[source];
+          },
+          load(id) {
+            if (Object.values(ids).includes(id)) {
+              loaded.push(id);
+              return `console.log(${JSON.stringify(id)})`;
+            }
+          },
+        },
+      ],
+    });
+    await bundle.generate();
+    const watchFiles = await bundle.watchFiles;
+    await bundle.close();
+
+    expect(loaded.sort()).toEqual(Object.values(ids).sort());
+    expect(watchFiles).toEqual([path.join(cwd, 'main.js')]);
+  },
+);
+
+test.concurrent(
+  'watch rebuilds when a file loaded via load hook changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watch-load-hook-file', retryCount, {
+      'main.js': `import note from './note.txt';\nconsole.log(note);\n`,
+      'note.txt': 'NOTE-v1',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+    const note = path.join(cwd, 'note.txt');
+    const output = path.join(cwd, 'dist/main.js');
+
+    const watcher = watch({
+      cwd,
+      input: 'main.js',
+      output: { file: output },
+      plugins: [
+        {
+          name: 'txt',
+          load(id) {
+            if (id.endsWith('.txt')) {
+              return `export default ${JSON.stringify(fs.readFileSync(id, 'utf8'))};`;
+            }
+          },
+        },
+      ],
+    });
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('NOTE-v1');
+
+      await editFile(note, 'NOTE-v2');
+      await expect
+        .poll(() => fs.readFileSync(output, 'utf-8'), { timeout: 10_000 })
+        .toContain('NOTE-v2');
+    } finally {
+      await watcher.close();
+    }
   },
 );
 

@@ -432,14 +432,17 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Ok(())
   }
 
-  /// Watches the module file when Rolldown read it from disk, and the tsconfig that governs the
-  /// module. The tsconfig is also a transform dependency: it affects `resolveId` and the
+  /// Watches the module file and the tsconfig that governs the module. The module file is watched
+  /// when Rolldown read it from disk, or when a `load` hook gave the code and the module id is the
+  /// path of a file: the hook result goes stale when the file changes.
+  /// The tsconfig is also a transform dependency: it affects `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
   /// `records` is true when the task records its hooks to save a result.
-  fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
+  /// See internal-docs/watch-mode/implementation.md.
+  async fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
     let raw_id = self.resolved_id.id.raw_id();
-    if is_read_from_disk {
+    if is_read_from_disk || self.is_existing_file_id().await {
       let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
         self.resolved_id.id.as_arc_str().clone()
       } else {
@@ -458,6 +461,28 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         self.module_idx,
         WatchPath::new(tsconfig_path.as_str(), &self.ctx.options.cwd),
       );
+    }
+  }
+
+  /// Whether the module id, without import attributes, is the absolute path of an existing file.
+  /// An id with a `?` is not checked: a query names another module than the file, and whether
+  /// `a.svg?raw` follows `a.svg` is the open question in
+  /// https://github.com/rolldown/rolldown/issues/10962.
+  async fn is_existing_file_id(&self) -> bool {
+    let Some(path) = self.resolved_id.id.as_path() else { return false };
+    if self.resolved_id.id.raw_id().contains('?') {
+      return false;
+    }
+    let fs = self.ctx.fs.clone();
+    let path = path.to_path_buf();
+    let is_file = move || matches!(fs.metadata(&path), Ok(m) if m.is_file());
+    #[cfg(not(target_family = "wasm"))]
+    {
+      rolldown_utils::futures::read_on_io_pool(is_file).await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+      is_file()
     }
   }
 
@@ -499,7 +524,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false);
+    self.watch_module_files(saved.is_read_from_disk, false).await;
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -596,7 +621,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     )
     .await;
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
-    self.watch_module_files(is_read_from_disk, cache_recorder.is_some());
+    self.watch_module_files(is_read_from_disk, cache_recorder.is_some()).await;
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
         BuildDiagnostic::unloadable_dependency(

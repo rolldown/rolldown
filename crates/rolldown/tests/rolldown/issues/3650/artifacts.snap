@@ -8,7 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```text
 [INVALID_OPTION] `preserveEntrySignatures: 'allow-extension'` is set implicitly by Rolldown
 
-- `codeSplitting.includeDependenciesRecursively = false` requires `preserveEntrySignatures` to be either `false` or 'allow-extension'
+- With `codeSplitting.includeDependenciesRecursively = false`, set `preserveEntrySignatures` to `false` or `'allow-extension'`, or use `'strict'` with `output.strictExecutionOrder` enabled
 
 To fix:
 
@@ -89,7 +89,7 @@ export { second_exports as n, value as r, init_second as t };
 ```text
 [INVALID_OPTION] `preserveEntrySignatures: 'allow-extension'` is set implicitly by Rolldown
 
-- `codeSplitting.includeDependenciesRecursively = false` requires `preserveEntrySignatures` to be either `false` or 'allow-extension'
+- With `codeSplitting.includeDependenciesRecursively = false`, set `preserveEntrySignatures` to `false` or `'allow-extension'`, or use `'strict'` with `output.strictExecutionOrder` enabled
 
 To fix:
 

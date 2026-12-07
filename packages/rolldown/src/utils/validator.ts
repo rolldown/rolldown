@@ -1302,7 +1302,10 @@ const inputHelperMsgRecord: HelperMsgRecord = {
     help: 'Rolldown has no default cache directory, so `true` is not supported.',
   },
 };
-const outputHelperMsgRecord: HelperMsgRecord = {};
+const outputHelperMsgRecord: HelperMsgRecord = {
+  // Validated with a dedicated error in `bindingifyCodeSplitting` so invalid values fail with one clear error.
+  manualChunks: { ignored: true },
+};
 
 export function validateOption<T>(key: 'input' | 'output', options: T): void {
   if (typeof options !== 'object') {

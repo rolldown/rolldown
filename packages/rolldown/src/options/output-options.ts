@@ -1001,11 +1001,14 @@ export type CodeSplittingGroup = {
    *
    * Enabling this option reduces the chance of generating circular chunks.
    *
-   * If you want to disable this behavior, it's recommended to both set
-   * - {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures}: `false | 'allow-extension'`
-   * - {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder}: `true`
+   * If you want to disable this behavior, it's recommended to enable
+   * {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder} to avoid generating invalid chunks.
    *
-   * to avoid generating invalid chunks.
+   * When a group sets this to `false`, it supports setting
+   * {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures} to `false` or `'allow-extension'`.
+   * `'strict'` requires `strictExecutionOrder`.
+   * Rolldown rejects `'exports-only'` for these groups.
+   * If the signature is omitted, Rolldown warns and uses `'allow-extension'`.
    *
    * @default true
    */

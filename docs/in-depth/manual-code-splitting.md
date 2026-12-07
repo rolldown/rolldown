@@ -15,8 +15,8 @@ If a group matches `marked` and `marked` imports a helper from another package, 
 
 Set [`includeDependenciesRecursively: false`](/reference/TypeAlias.CodeSplittingGroup#includedependenciesrecursively) to capture only matching modules.
 A dependency left in an entry chunk may need an extra export so the manual chunk can import it.
-Adding an export to an entry requires [`preserveEntrySignatures: 'allow-extension'`](/reference/InputOptions.preserveEntrySignatures) or `false`.
-Rolldown selects `'allow-extension'` if you leave the setting unspecified.
+Non-recursive groups support [`preserveEntrySignatures`](/reference/InputOptions.preserveEntrySignatures) `false` and `'allow-extension'`. If you omit it, Rolldown warns and uses `'allow-extension'`.
+To use `'strict'`, enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder). Rolldown rejects `'exports-only'` with non-recursive groups.
 Check the generated exports before using this in a published library.
 
 ## Why is there a runtime chunk?

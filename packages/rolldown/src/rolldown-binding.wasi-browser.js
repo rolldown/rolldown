@@ -1496,6 +1496,14 @@ try {
   throw __attachCleanupErrors(error, cleanupErrors)
 }
 export default __napiModule.exports
+export const BindingRuntimeFlavor = __napiModule.exports.BindingRuntimeFlavor
+export const getCurrentThreadTaskHostContractVersion = __napiModule.exports.getCurrentThreadTaskHostContractVersion
+export const isCurrentThreadHostRegistrationActive = __napiModule.exports.isCurrentThreadHostRegistrationActive
+export const registerCurrentThreadTaskHost = __napiModule.exports.registerCurrentThreadTaskHost
+export const registerTimerHost = __napiModule.exports.registerTimerHost
+export const reserveCurrentThreadHostRegistration = __napiModule.exports.reserveCurrentThreadHostRegistration
+export const unregisterCurrentThreadTaskHost = __napiModule.exports.unregisterCurrentThreadTaskHost
+export const unregisterTimerHost = __napiModule.exports.unregisterTimerHost
 export const LegalCommentsMode = __napiModule.exports.LegalCommentsMode
 export const minify = __napiModule.exports.minify
 export const minifySync = __napiModule.exports.minifySync
@@ -1554,24 +1562,16 @@ export const BindingPluginOrder = __napiModule.exports.BindingPluginOrder
 export const BindingPropertyReadSideEffects = __napiModule.exports.BindingPropertyReadSideEffects
 export const BindingPropertyWriteSideEffects = __napiModule.exports.BindingPropertyWriteSideEffects
 export const BindingRebuildStrategy = __napiModule.exports.BindingRebuildStrategy
-export const BindingRuntimeFlavor = __napiModule.exports.BindingRuntimeFlavor
 export const collapseSourcemaps = __napiModule.exports.collapseSourcemaps
 export const enhancedTransform = __napiModule.exports.enhancedTransform
 export const enhancedTransformSync = __napiModule.exports.enhancedTransformSync
 export const FilterTokenKind = __napiModule.exports.FilterTokenKind
-export const getCurrentThreadTaskHostContractVersion = __napiModule.exports.getCurrentThreadTaskHostContractVersion
 export const getNativeMemoryStats = __napiModule.exports.getNativeMemoryStats
 export const getRuntimeCapabilities = __napiModule.exports.getRuntimeCapabilities
 export const initTraceSubscriber = __napiModule.exports.initTraceSubscriber
-export const isCurrentThreadHostRegistrationActive = __napiModule.exports.isCurrentThreadHostRegistrationActive
 export const markProcessExiting = __napiModule.exports.markProcessExiting
-export const registerCurrentThreadTaskHost = __napiModule.exports.registerCurrentThreadTaskHost
-export const registerTimerHost = __napiModule.exports.registerTimerHost
-export const reserveCurrentThreadHostRegistration = __napiModule.exports.reserveCurrentThreadHostRegistration
 export const resetNativeMemoryStats = __napiModule.exports.resetNativeMemoryStats
 export const resolveTsconfig = __napiModule.exports.resolveTsconfig
 export const shutdownAsyncRuntime = __napiModule.exports.shutdownAsyncRuntime
 export const startAsyncRuntime = __napiModule.exports.startAsyncRuntime
 export const trackOutputExternalMemory = __napiModule.exports.trackOutputExternalMemory
-export const unregisterCurrentThreadTaskHost = __napiModule.exports.unregisterCurrentThreadTaskHost
-export const unregisterTimerHost = __napiModule.exports.unregisterTimerHost

@@ -26,6 +26,8 @@ itertools = { workspace = true }
 # `async-runtime` is the pluggable async-runtime SPI; `napi/async` stays off because it
 # pulls in tokio.
 napi = { workspace = true, features = ["async-runtime"] }
+# The napi backend and the CurrentThread host exports, without the JS config and metrics API.
+napi-async-runtime = { workspace = true, features = ["napi-task-host", "napi-timer-host-stub"] }
 napi-derive = { workspace = true }
 oxc = { workspace = true }
 oxc_napi = { workspace = true }
@@ -65,7 +67,6 @@ rolldown_plugin_vite_transform = { workspace = true }
 rolldown_plugin_vite_web_worker_post = { workspace = true }
 regex = { workspace = true }
 rolldown_sourcemap = { workspace = true }
-rolldown_std_utils = { workspace = true }
 rolldown_tracing = { workspace = true }
 rolldown_utils = { workspace = true }
 rolldown_watcher = { workspace = true }

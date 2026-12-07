@@ -8,6 +8,60 @@ export type BindingResult<T> = { errors: BindingError[], isBindingErrors: boolea
 /** The WASI flavor this loader instantiates. */
 export declare const __napiBindingTarget: 'wasm32-wasi'
 
+export interface BindingHostRegistration {
+  high: number
+  low: number
+}
+
+export type BindingRuntimeFlavor = 'CurrentThread' | 'MultiThread'
+
+/**
+ * Return the native CurrentThread task-host ABI expected by the JavaScript
+ * package before it invokes either async-runtime host registration. Version 4
+ * reserves and validates an exact registration capability before host
+ * installation performs side effects.
+ */
+export declare function getCurrentThreadTaskHostContractVersion(): number
+
+/**
+ * Return whether one exact CurrentThread task- or timer-host registration is
+ * still live. The JavaScript package revalidates its process-global marker on
+ * every module evaluation so native eviction cannot leave a stale installed
+ * bit that permanently suppresses replacement registration.
+ */
+export declare function isCurrentThreadHostRegistrationActive(registrationHigh: number, registrationLow: number): boolean
+
+/**
+ * Install a native-owned host turn used to poll CurrentThread runnables
+ * without re-entering arbitrary future waker locks. Called once per importing
+ * environment. JavaScript callbacks are rejected synchronously.
+ */
+export declare function registerCurrentThreadTaskHost(registrationHigh: number, registrationLow: number, dispatch?: never): void
+
+/**
+ * Accept the host timer callbacks of the CurrentThread host contract without
+ * installing a JavaScript timer relay. Registrations are tracked for liveness
+ * and released on environment cleanup or `unregisterTimerHost`.
+ */
+export declare function registerTimerHost(registrationHigh: number, registrationLow: number, schedule: (id: number, ms: number) => Promise<void>, cancel: (id: number) => void): void
+
+/**
+ * Reserve an exact CurrentThread host registration capability before either
+ * task or timer installation performs side effects. The JavaScript package
+ * validates the returned words and passes them back to one registration call.
+ */
+export declare function reserveCurrentThreadHostRegistration(): BindingHostRegistration
+
+/**
+ * Evict exactly one native host installed by `registerCurrentThreadTaskHost`.
+ * Managed workerd disposal uses this before environment cleanup so a later
+ * throwing cleanup hook cannot leave the process-global driver selected.
+ */
+export declare function unregisterCurrentThreadTaskHost(registrationHigh: number, registrationLow: number): void
+
+/** Evict one registration made by `registerTimerHost`. */
+export declare function unregisterTimerHost(registrationHigh: number, registrationLow: number): void
+
 export interface CodegenOptions {
   /**
    * Remove whitespace.
@@ -2721,11 +2775,6 @@ export interface BindingHookTransformOutput {
   moduleType?: string
 }
 
-export interface BindingHostRegistration {
-  high: number
-  low: number
-}
-
 export interface BindingHotUpdateArgs {
   kind: 'create' | 'update' | 'delete'
   /** Normalized absolute path of the changed file. */
@@ -3258,8 +3307,6 @@ export interface BindingRuntimeCapabilities {
   watchSupported: boolean
 }
 
-export type BindingRuntimeFlavor = 'CurrentThread' | 'MultiThread'
-
 export type BindingSourcemap = string | BindingJsonSourcemap
 
 /** @inline */
@@ -3519,12 +3566,6 @@ export interface ExtensionAliasItem {
 export type FilterTokenKind = 'Id' | 'ImporterId' | 'Code' | 'ModuleType' | 'And' | 'Or' | 'Not' | 'Include' | 'Exclude' | 'CleanUrl' | 'QueryKey' | 'QueryValue'
 
 /**
- * Return the CurrentThread task-host ABI version this binding implements.
- * Check it before calling either async-runtime host registration.
- */
-export declare function getCurrentThreadTaskHostContractVersion(): number
-
-/**
  * Returns the Rust-side allocator counters, or `None` when this binding was
  * built without the `tracking_allocator` cargo feature (the default —
  * tracking costs a few atomic operations per allocation).
@@ -3535,12 +3576,6 @@ export declare function getNativeMemoryStats(): BindingNativeMemoryStats | null
 export declare function getRuntimeCapabilities(): BindingRuntimeCapabilities
 
 export declare function initTraceSubscriber(): TraceSubscriberGuard | null
-
-/**
- * Return whether the given CurrentThread task- or timer-host registration is
- * still live. A registration already evicted natively reads false.
- */
-export declare function isCurrentThreadHostRegistrationActive(registrationHigh: number, registrationLow: number): boolean
 
 export interface JsChangedOutputs {
   deleted: Set<string>
@@ -3616,24 +3651,6 @@ export interface PreRenderedChunk {
 }
 
 /**
- * Install the native host turn that polls CurrentThread runnables. Call it
- * once per importing environment; passing a JavaScript callback throws.
- */
-export declare function registerCurrentThreadTaskHost(registrationHigh: number, registrationLow: number, dispatch?: never): void
-
-/**
- * Accept the host timer callbacks of the CurrentThread host contract. They are
- * never called: CurrentThread runs no timers.
- */
-export declare function registerTimerHost(registrationHigh: number, registrationLow: number, schedule: (id: number, ms: number) => Promise<void>, cancel: (id: number) => void): void
-
-/**
- * Reserve a CurrentThread host registration capability. The returned words
- * must be passed back to exactly one host registration call.
- */
-export declare function reserveCurrentThreadHostRegistration(): BindingHostRegistration
-
-/**
  * Starts a new measuring window: the peak restarts from the current live
  * bytes and the counts restart from zero. No-op when the binding was built
  * without the `tracking_allocator` cargo feature.
@@ -3664,12 +3681,6 @@ export declare function startAsyncRuntime(): void
  * object marked the whole heap here, a step at a time, instead of on V8's background threads.
  */
 export declare function trackOutputExternalMemory(chunks: Array<BindingOutputChunk>, assets: Array<BindingOutputAsset>): void
-
-/** Evict one host installed by `registerCurrentThreadTaskHost`. */
-export declare function unregisterCurrentThreadTaskHost(registrationHigh: number, registrationLow: number): void
-
-/** Evict one registration made by `registerTimerHost`. */
-export declare function unregisterTimerHost(registrationHigh: number, registrationLow: number): void
 
 export interface ViteImportGlobMeta {
   isSubImportsPattern?: boolean

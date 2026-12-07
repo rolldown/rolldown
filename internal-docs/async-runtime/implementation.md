@@ -13,29 +13,25 @@ registry. Rolldown selects, configures, consumes and bridges it.
 ```
   crates/rolldown_utils          thin facades  →  napi_async_runtime::*        (Rust core calls these)
         │
-  crates/rolldown_binding        the napi backend adapter + host bridges       (JS ⇄ Rust boundary)
+  crates/rolldown_binding        config table, installs the crate's backend    (JS ⇄ Rust boundary)
         │
   packages/rolldown/src/*.ts     capability gating                              (no runtime API)
 ```
 
 ## Backend adapter
 
-`rolldown_binding/src/async_runtime.rs` vendors the crate adapter's
-`AsyncRuntime` impl (as `RolldownAsyncRuntime`) and its CurrentThread task host,
-and registers the runtime with napi's `AsyncRuntime` SPI in
-`install_async_runtime_backend()` (`#[module_init]`, the one registration
-point). The timer host is a record-only stub, not upstream's JS relay (see
-"Timer host").
+The napi backend and the JS host exports are the crate's adapter, enabled by
+two features of the binding's `napi-async-runtime` dependency:
 
-- Why vendored: when the copy was made, the crate's adapter came only with its
-  default `napi` feature, which also exports `configureAsyncRuntime` and the
-  metrics API. The pinned napi-rs commit splits the adapter into features
-  ([napi-rs/napi-rs#3740](https://github.com/napi-rs/napi-rs/pull/3740)):
-  `napi-task-host` with `napi-timer-host-stub` gives this binding's exports
-  without the config and metrics API. Apart from formatting and names, the
-  copy differs from upstream only in the process-exit check in `shutdown`
-  (see "Process exit"). The dependency still uses `default-features = false`,
-  so the copy must track upstream `adapter.rs` until those features replace it.
+- `napi-task-host`, with the `napi-backend` it implies: the `AsyncRuntime`
+  backend, `BindingRuntimeFlavor` and the CurrentThread task-host exports.
+- `napi-timer-host-stub`: a record-only `registerTimerHost` (see "Timer host").
+
+`napi-js-config` stays off, so the binding exports no `configureAsyncRuntime`
+or metrics API. `install_async_runtime_backend()` (`#[module_init]`, the one
+registration point) calls `install_exact` with the resolved options, so the
+crate reads no environment variable.
+
 - `begin_shutdown` / `shutdown_work_pending` / `finish_shutdown` are called only
   from napi's wasm cleanup exports, so a loader can turn the event loop between
   the phases. Native napi calls only `shutdown`.
@@ -43,11 +39,12 @@ point). The timer host is a record-only stub, not upstream's JS relay (see
 ### Process exit
 
 On native, `process-exit.ts` calls `markProcessExiting()` from the main
-thread's `process` `exit` event. After that, `shutdown` at environment teardown
-returns at once: the workers stay parked and the process exit ends them, as it
-ends main's global Rayon pool. The main entry (through `setup.ts`) and the CLI
-import it; the CLI imports it right before the bundle commands, after
-`--environment` has set the variables the binding reads when it loads. A
+thread's `process` `exit` event, which calls the crate's
+`mark_process_exiting()`. After that, the backend's `shutdown` at environment
+teardown returns at once: the workers stay parked and the process exit ends
+them, as it ends main's global Rayon pool. The main entry (through `setup.ts`)
+and the CLI import it; the CLI imports it right before the bundle commands,
+after `--environment` has set the variables the binding reads when it loads. A
 process that loads only another entry, such as `rolldown/utils`,
 `rolldown/experimental` or `rolldown/config`, keeps the full `shutdown`: safe,
 only slower to exit.
@@ -157,10 +154,11 @@ an already-failed handle, which a caller would not notice.
 
 ## CurrentThread task host
 
-Each napi env registers a weak threadsafe function with a null JS function. Its
-native callback calls `drive_current_thread_tasks`, acknowledges or fails the
-delivery, and drops the payload inside
-`contain_current_thread_task_host_unwind`. No drive or cancel token crosses JS.
+From the crate's `napi-task-host` feature: each napi env registers a weak
+threadsafe function with a null JS function. Its native callback calls
+`drive_current_thread_tasks`, acknowledges or fails the delivery, and drops the
+payload inside `contain_current_thread_task_host_unwind`. No drive or cancel
+token crosses JS.
 `reserveCurrentThreadHostRegistration()` returns a two-word capability
 (fail-closed on `u64` exhaustion); `registerCurrentThreadTaskHost(high, low)`
 claims it once. The contract version is 4.
@@ -168,10 +166,10 @@ claims it once. The contract version is 4.
 ## Timer host
 
 MultiThread uses the crate's timer heap. CurrentThread has no timer driver:
-`registerTimerHost` only records the registration (so
-`isCurrentThreadHostRegistrationActive` reads true and the cli loaders' host
-contract holds) and never calls `schedule` / `cancel`. A CurrentThread
-`sleep_until` hits the crate's "no live timer driver" panic. Why: design.md,
+`registerTimerHost` (the crate's `napi-timer-host-stub`) only records the
+registration (so `isCurrentThreadHostRegistrationActive` reads true and the cli
+loaders' host contract holds) and never calls `schedule` / `cancel`. A
+CurrentThread `sleep_until` hits the crate's "no live timer driver" panic. Why: design.md,
 "Threads follow the artifact".
 
 ## Deferred drop worker
@@ -249,7 +247,7 @@ Test: `tests/wasi/worker-crash-latch.mjs` (CI "Threaded WASI worker crash latch"
 ## Data flow
 
 ```
- JS build call ──▶ env.spawn_future ──▶ RolldownAsyncRuntime::spawn
+ JS build call ──▶ env.spawn_future ──▶ SharedAsyncRuntime::spawn
                                              └─▶ try_spawn(task).detach()   [crate executor]
  module_loader.spawn_module_task ──▶ supervised_module_task ──▶ try_spawn_detached
  stages/* ──▶ rolldown_utils::rayon par_iter  (same pool under MultiThread)
@@ -498,11 +496,12 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
   `shared_blocking_tasks`.
 - Native is MultiThread, threadless WASI is CurrentThread:
   `resolve_runtime_config_for`.
-- Host capabilities are single-use and fail closed:
-  `reserve_host_registration_id`, `claim_host_registration_id`.
-- No token crosses JS: the drive runs in `call_native_current_thread_task_host`.
-- Panics are contained at every FFI or drop boundary; caught payloads go
-  through `rolldown_std_utils::{panic_payload_message, discard_panic_payload}`
+- Host capabilities are single-use and fail closed, and no token crosses JS:
+  the crate's `napi-task-host` adapter.
+- Panics are contained at every FFI or drop boundary. Rolldown's own
+  boundaries pass caught payloads through
+  `rolldown_std_utils::{panic_payload_message, discard_panic_payload}`; the
+  task host's boundaries are the crate's, which drops payloads the same way
   (design.md, "Caught panic payloads are user code").
 - One module task, one diagnostic: `ModuleTaskSupervisor::Drop` before the
   first poll, `TaskMessageGuard::Drop` after it.

@@ -273,6 +273,20 @@ pub fn prepare_build_context(
       exclude: options.exclude.clone().unwrap_or_default(),
     });
 
+  if !strict_execution_order
+    && raw_options
+      .experimental
+      .as_ref()
+      .is_some_and(rolldown_common::ExperimentalOptions::is_on_demand_wrapping_enabled)
+  {
+    warnings.push(
+      BuildDiagnostic::invalid_option(
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder,
+      )
+      .with_severity_warning(),
+    );
+  }
+
   let format = raw_options.format.unwrap_or(crate::OutputFormat::Esm);
 
   // Decompose the merged `codeSplitting` option into the gate (`code_splitting`) and the

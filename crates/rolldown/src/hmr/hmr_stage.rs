@@ -861,8 +861,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let fetch_result = module_loader.fetch_modules(fetch_mode).await;
       finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
-      drop(module_loader);
       let module_loader_output = fetch_result?;
+      drop(module_loader);
 
       *merged = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);

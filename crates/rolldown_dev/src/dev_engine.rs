@@ -1205,6 +1205,8 @@ mod tests {
     builds: std::sync::atomic::AtomicUsize,
     /// Every update that `on_hmr_updates` delivered, for any client.
     hmr_updates: std::sync::Mutex<Vec<rolldown_common::HmrUpdate>>,
+    /// Every error that `on_hmr_updates` delivered.
+    hmr_errors: std::sync::Mutex<Vec<String>>,
     /// The file names that `on_additional_assets` delivered.
     assets: std::sync::Mutex<Vec<String>>,
     /// How often the `resolveId` hook ran. See `CountResolveCalls`.
@@ -1268,6 +1270,17 @@ mod tests {
     files: &[(&str, &str)],
     configure: impl FnOnce(&mut BundlerOptions),
   ) -> (std::path::PathBuf, super::DevEngine, Arc<Reported>) {
+    lazy_fixture_with_plugins(name, files, configure, Vec::new())
+  }
+
+  /// Like `lazy_fixture_reported`, with `plugins` after the counting plugin.
+  #[cfg(feature = "testing")]
+  fn lazy_fixture_with_plugins(
+    name: &str,
+    files: &[(&str, &str)],
+    configure: impl FnOnce(&mut BundlerOptions),
+    plugins: Vec<rolldown::plugin::__inner::SharedPluginable>,
+  ) -> (std::path::PathBuf, super::DevEngine, Arc<Reported>) {
     use rolldown::{DevModeOptions, ExperimentalOptions};
     use rolldown_common::SourceMapType;
 
@@ -1298,9 +1311,11 @@ mod tests {
     let engine = super::DevEngine::new(
       BundlerConfig::new(
         options,
-        vec![rolldown::plugin::Plugin::new_shared(CountResolveCalls(Arc::clone(
+        std::iter::once(rolldown::plugin::Plugin::new_shared(CountResolveCalls(Arc::clone(
           &reported.resolve_calls,
-        )))],
+        ))))
+        .chain(plugins)
+        .collect(),
       ),
       crate::DevOptions {
         on_output: Some(Arc::new(move |result| {
@@ -1308,14 +1323,15 @@ mod tests {
             on_output.builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
           }
         })),
-        on_hmr_updates: Some(Arc::new(move |result| {
-          if let Ok((updates, _)) = result {
+        on_hmr_updates: Some(Arc::new(move |result| match result {
+          Ok((updates, _)) => {
             on_hmr_updates
               .hmr_updates
               .lock()
               .unwrap()
               .extend(updates.into_iter().map(|client_update| client_update.update));
           }
+          Err(err) => on_hmr_updates.hmr_errors.lock().unwrap().push(format!("{err:?}")),
         })),
         on_additional_assets: Some(Arc::new(move |output| {
           on_additional_assets
@@ -1778,6 +1794,92 @@ mod tests {
 
     let errors = format!("{:?}", repeat.expect_err("the deleted file must not be served"));
     assert!(errors.contains("UNRESOLVED_IMPORT") && errors.contains("lazy.js"), "{errors}");
+  }
+
+  /// Like Vite's load fallback: loads a `file?query` id from `file` and watches `file`. The lazy
+  /// plugin loads the proxies.
+  #[cfg(feature = "testing")]
+  #[derive(Debug)]
+  struct QueryLoadFallback;
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for QueryLoadFallback {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "query-load-fallback".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::Load
+    }
+
+    async fn load(
+      &self,
+      ctx: rolldown::plugin::SharedLoadPluginContext,
+      args: &rolldown::plugin::HookLoadArgs<'_>,
+    ) -> rolldown::plugin::HookLoadReturn {
+      if args.id.contains("rolldown-lazy") {
+        return Ok(None);
+      }
+      let Some(index) = args.id.find(['?', '#']) else { return Ok(None) };
+      let path = &args.id[..index];
+      let Ok(code) = std::fs::read_to_string(path) else { return Ok(None) };
+      ctx.add_watch_file(path);
+      Ok(Some(rolldown::plugin::HookLoadOutput { code: code.into(), ..Default::default() }))
+    }
+  }
+
+  /// `main.js` lazily imports `x.js`, `x.js` lazily imports `dep.js?split`, and both routes were
+  /// visited. One batch removes the import from `main.js` and deletes `dep.js`. The update fetches
+  /// `x.js`, which imports the deleted variant, so it fails. In the same scan, `main.js` drops its
+  /// import of the proxy of `x.js`. So the failed scan does not queue `x.js`, and the next update
+  /// works, as a fresh build of the same files does.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_deleted_variant_behind_two_routes() {
+    use rolldown_common::WatcherChangeKind;
+
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "deleted-variant-two-lazy-routes",
+      &[
+        ("main.js", "import('./x.js');\n"),
+        ("x.js", "import('./dep.js?split');\n"),
+        ("dep.js", "export const value = 1;\n"),
+      ],
+      |_| {},
+      vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    let client = "rolldown-tests".to_string();
+    let x_proxy = format!("{}?rolldown-lazy=1", dir.join("x.js").to_string_lossy());
+    engine.compile_lazy_entry(x_proxy, client.clone()).await.unwrap();
+    let dep_proxy = format!("{}?split?rolldown-lazy=1", dir.join("dep.js").to_string_lossy());
+    engine.compile_lazy_entry(dep_proxy, client).await.unwrap();
+
+    std::fs::write(dir.join("main.js"), "console.log(1);\n").unwrap();
+    std::fs::remove_file(dir.join("dep.js")).unwrap();
+    engine
+      .ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::from_iter([
+        (dir.join("main.js"), WatcherChangeKind::Update),
+        (dir.join("dep.js"), WatcherChangeKind::Delete),
+      ]))
+      .await;
+    let errors_of_the_delete = reported.hmr_errors.lock().unwrap().clone();
+    std::fs::write(dir.join("main.js"), "console.log(2);\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(changed(&dir, "main.js", WatcherChangeKind::Update))
+      .await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(
+      errors_of_the_delete.len() == 1 && errors_of_the_delete[0].contains("dep.js"),
+      "{errors_of_the_delete:#?}"
+    );
+    let errors = reported.hmr_errors.lock().unwrap();
+    assert_eq!(errors.len(), 1, "a later update must not fail: {errors:#?}");
+    assert!(reported.patched("main.js"), "the later update patches main.js");
   }
 
   /// Native build warnings such as `EVAL` and `UNRESOLVED_IMPORT` must be forwarded

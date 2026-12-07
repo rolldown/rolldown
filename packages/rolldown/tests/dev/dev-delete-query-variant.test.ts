@@ -504,3 +504,44 @@ test(
     );
   },
 );
+
+test(
+  'deleting a variant that an un-imported lazy route imports fails only one update',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const { dir, updates, engine } = await setUpProject(
+      'dev-delete-two-lazy-routes',
+      onTestFinished,
+      {
+        'main.js': "import('./x.js');\n",
+        'x.js': "import('./dep.js?split');\n",
+        'dep.js': 'export const value = 1;\n',
+      },
+      { lazy: true },
+    );
+    // The proxy of the variant exists only after the visit of `x.js`.
+    for (const proxyId of [
+      `${path.join(dir, 'x.js')}?rolldown-lazy=1`,
+      `${path.join(dir, 'dep.js')}?split?rolldown-lazy=1`,
+    ]) {
+      const payload = await engine.compileEntry(proxyId, 'c1');
+      await engine.notifyPayloadDelivered(payload.filename);
+    }
+
+    expect(
+      await nextUpdate(updates, () =>
+        fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n"),
+      ),
+    ).toBe('Patch');
+    // The update fetches `x.js`, which imports the deleted variant, so it fails. No module imports
+    // the proxy of `x.js` any more, so the failed scan does not queue `x.js`.
+    expect(await nextUpdate(updates, () => fs.unlinkSync(path.join(dir, 'dep.js')))).toMatch(
+      /^Error: [\s\S]*dep\.js/,
+    );
+    expect(
+      await nextUpdate(updates, () =>
+        fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated again');\n"),
+      ),
+    ).toBe('Patch');
+  },
+);

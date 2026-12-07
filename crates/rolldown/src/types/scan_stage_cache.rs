@@ -5,7 +5,7 @@ use itertools::Itertools;
 use oxc_index::IndexVec;
 use rolldown_common::{
   BarrelState, EcmaModuleAstUsage, GetLocalDbMut, ImporterRecord, Module, ModuleId, ModuleIdx,
-  ModuleSideEffectsOverrides, ResolvedId, StableModuleId,
+  ModuleSideEffectsOverrides, ResolvedId, StableModuleId, is_lazy_proxy,
 };
 use rolldown_error::BuildResult;
 use rolldown_plugin::PluginDriver;
@@ -142,7 +142,9 @@ impl ScanStageCache {
   /// Of `resolved_ids`, the files to fetch again after a failed build: entries, or files something
   /// still imports on `importers`, the freshest edge state. A broken file whose last import was
   /// removed must not fail every later build; a fresh build of the same tree would succeed without
-  /// it. A deleted file is not fetched again either (see [`Self::is_deleted_module`]).
+  /// it. A lazy proxy stands for the `import()` of its route, so it counts as an importer only
+  /// while a module imports the proxy. A deleted file is not fetched again either (see
+  /// [`Self::is_deleted_module`]).
   ///
   /// # Panic
   /// - if the snapshot is unset
@@ -165,7 +167,12 @@ impl ScanStageCache {
         };
         let idx = state.idx();
         self.get_snapshot().user_defined_entry_modules.contains(&idx)
-          || importers.get(idx).is_some_and(|records| !records.is_empty())
+          || importers.get(idx).is_some_and(|records| {
+            records.iter().any(|record| {
+              !is_lazy_proxy(record.importer_path.as_str())
+                || importers.get(record.importer_idx).is_some_and(|records| !records.is_empty())
+            })
+          })
       })
       .collect()
   }

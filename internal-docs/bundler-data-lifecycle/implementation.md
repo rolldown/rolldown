@@ -182,7 +182,16 @@ master copy everything else is recovered from:
   [dev-engine/implementation.md](../dev-engine/implementation.md)). A broken file
   whose last import was removed by this very scan is dropped, otherwise its
   retry would fail every later build that a fresh build of the same tree
-  would pass. A lazy compile's scan
+  would pass. A lazy proxy stands for the `import()` of its route, so it
+  counts as an importer only while a module imports the proxy
+  (`ScanStageCache::still_needed`). The check reads the importers of the
+  file, and for a proxy among them, the importers of the proxy. It does not
+  check that an entry still reaches the file, so a broken file that an
+  unused module imports stays queued, and its error stays visible. A dropped
+  file has a known limit: it keeps the code of its last successful scan. A
+  later change that adds its import back does not fetch it, so the update
+  serves that code without an error, until the file changes again. A
+  deeper check would drop more files and widen this limit. A lazy compile's scan
   (`ModuleLoader::set_retry_pending_rescans(false)`) takes from the queue
   only the proxy it fetches, and on failure adds that proxy back next to the
   files that were already queued, unless the route's file is deleted (see

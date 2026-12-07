@@ -22,6 +22,10 @@
       "_configName": "minify",
       "minify": true,
       "_snapshot": false
+    },
+    {
+      "_configName": "no-treeshake",
+      "treeshake": false
     }
   ]
 }

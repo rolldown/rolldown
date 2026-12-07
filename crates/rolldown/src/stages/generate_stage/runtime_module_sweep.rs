@@ -40,10 +40,9 @@ impl GenerateStage<'_> {
     chunk_graph: &mut ChunkGraph,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
   ) {
-    // Without tree-shaking, inclusion is not demand-based; leave everything in place.
-    if self.options.treeshake.is_none() {
-      return;
-    }
+    // Even with `treeshake: false`, an unmodified runtime module is still included strictly on
+    // demand (`handle_include_module` skips unconditional statement inclusion for it), so sweeping
+    // it when zero helpers remain demanded is safe; a side-effectful runtime bails out below.
     let runtime_idx = self.link_output.runtime.id();
     if !self.link_output.metas[runtime_idx].is_included {
       return;

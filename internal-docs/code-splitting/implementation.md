@@ -97,6 +97,8 @@ ChunkGraph
     └─ merge_cjs_namespace()                          Merge CJS namespace objects
 ```
 
+`merge_cjs_namespace()` follows the same rule as the deferred merge: the canonical symbol of each `exports_to_other_chunks` key stays a key. See [Shared CommonJS namespaces](../import-defer/implementation.md#shared-commonjs-namespaces).
+
 **Key files:**
 
 - `crates/rolldown/src/stages/generate_stage/code_splitting.rs` — pipeline orchestration, `generate_chunks()`, `ensure_lazy_module_initialization_order()`

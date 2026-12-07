@@ -1,0 +1,45 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e1.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// e1.js
+const ns = require("./second.js").import_x;
+exports.ns = ns;
+
+```
+
+## e2.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// e2.js
+const ns = require("./second.js").import_x;
+exports.ns = ns;
+
+```
+
+## second.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// first.js
+var import_x$1 = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.v = 1;
+})))());
+globalThis.first = import_x$1;
+// middle.js
+function import_x() {}
+globalThis.other = import_x;
+Object.defineProperty(exports, "import_x", {
+	enumerable: true,
+	get: function() {
+		return import_x$1;
+	}
+});
+
+```

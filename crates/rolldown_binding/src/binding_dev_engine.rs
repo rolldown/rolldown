@@ -197,8 +197,11 @@ impl BindingDevEngine {
   }
 
   #[napi]
-  pub fn trigger_full_build(&self) {
-    self.inner.trigger_full_build().expect("Should handle this error");
+  pub fn trigger_full_build(&self) -> napi::Result<()> {
+    self
+      .inner
+      .trigger_full_build()
+      .map_err(|_e| napi::Error::from_reason("Failed to trigger full build"))
   }
 
   /// Client-connect signal (the clientId hello): creates the per-client session

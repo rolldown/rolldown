@@ -60,6 +60,11 @@ impl BuildEvent for InvalidOption {
             format!("\"{options}\" is an illegitimate identifier for option \"context\". You may use a legitimate context identifier instead.")
         }
         InvalidOptionType::IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(value) => {
+          let fix = if value == "strict" {
+            "- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`"
+          } else {
+            "- Set `preserveEntrySignatures` either to false or 'allow-extension'"
+          };
           [
             "Invalid option combination detected:",
             "",
@@ -68,14 +73,14 @@ impl BuildEvent for InvalidOption {
             "",
             "To fix:",
             "",
-            "- Set `preserveEntrySignatures` either to false or 'allow-extension'",
+            fix,
           ].join("\n")
         }
         InvalidOptionType::IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures => {
           [
             "`preserveEntrySignatures: 'allow-extension'` is set implicitly by Rolldown",
             "",
-            "- `codeSplitting.includeDependenciesRecursively = false` requires `preserveEntrySignatures` to be either `false` or 'allow-extension'",
+            "- With `codeSplitting.includeDependenciesRecursively = false`, set `preserveEntrySignatures` to `false` or `'allow-extension'`, or use `'strict'` with `output.strictExecutionOrder` enabled",
             "",
             "To fix:",
             "",

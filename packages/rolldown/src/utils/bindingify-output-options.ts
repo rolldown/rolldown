@@ -260,6 +260,21 @@ function bindingifyComments(comments: OutputOptions['comments']): BindingOutputO
   return comments;
 }
 
+function validateManualChunks(manualChunks: unknown): void {
+  if (typeof manualChunks === 'function') {
+    return;
+  }
+  if (Object.prototype.toString.call(manualChunks) === '[object Object]') {
+    throw new Error(
+      'Invalid value for "output.manualChunks": the object form is not supported. Use "output.codeSplitting.groups" instead. See https://rolldown.rs/in-depth/manual-code-splitting',
+    );
+  }
+  const received = Array.isArray(manualChunks) ? 'array' : typeof manualChunks;
+  throw new Error(
+    `Invalid value for "output.manualChunks": expected a function, received ${received}.`,
+  );
+}
+
 function bindingifyCodeSplitting(
   codeSplitting: OutputOptions['codeSplitting'],
   inlineDynamicImportsOption: OutputOptions['inlineDynamicImports'],
@@ -354,6 +369,7 @@ function bindingifyCodeSplitting(
       '`manualChunks` option is ignored because the `codeSplitting` option is specified.',
     );
   } else if (manualChunks != null) {
+    validateManualChunks(manualChunks);
     chunksOptionName = 'manualChunks';
     migratedManualChunksGroup = {
       name(moduleId, ctx) {

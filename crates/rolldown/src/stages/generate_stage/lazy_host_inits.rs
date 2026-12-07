@@ -901,9 +901,10 @@ impl GenerateStage<'_> {
           init.output_exports = OutputExports::Named;
           init.static_imports.push(StaticImport::Chunk(host_idx));
           init.cross_chunk_imports.push(host_idx);
-          init
-            .imports_from_other_chunks
-            .insert(host_idx, vec![CrossChunkImportItem { import_ref }]);
+          init.imports_from_other_chunks.insert(
+            host_idx,
+            vec![CrossChunkImportItem { import_ref, import_chunk_namespace: false }],
+          );
           let init_idx = chunk_graph.add_chunk(init);
           chunk_graph.sorted_chunk_idx_vec.push(init_idx);
           init_chunk_by_module.insert((host_idx, module), init_idx);

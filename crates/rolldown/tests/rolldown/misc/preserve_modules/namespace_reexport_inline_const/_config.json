@@ -1,0 +1,21 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "preserveModules": true
+  },
+  "configVariants": [
+    {
+      "_configName": "inline-const-all-pass-2",
+      "inlineConst": {
+        "mode": "all",
+        "pass": 2
+      },
+      "_snapshot": false
+    },
+    {
+      "_configName": "inline-const-disabled",
+      "inlineConst": false,
+      "_snapshot": false
+    }
+  ]
+}

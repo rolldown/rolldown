@@ -153,6 +153,12 @@ pub struct IncludeContext<'a> {
   /// (an import binding, or the resolved member of `ns.SIZE`) and its canonical symbol. Order
   /// wrapping reads them in `collect_frozen_reexport_usage`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// The canonical symbol of an inlined constant to the modules that a read of it keeps, other
+  /// than the module that declares it: a later `inlineConst` pass folded their constants into its
+  /// value. Each module whose included code reads the constant loads them, so the key is the
+  /// constant and not the binding read: `ns.SIZE` resolves to the declaring module's own symbol.
+  /// See internal-docs/inline-const/design.md.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub pending_dynamic_entries: FxIndexSet<ModuleIdx>,
   pub module_namespace_included_reason: &'a mut ModuleNamespaceReasonVec,
   pub json_module_none_self_reference_included_symbol: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
@@ -224,6 +230,7 @@ impl<'a> IncludeContext<'a> {
       external_importer_modes: FxHashMap::default(),
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
+      inlined_constant_folded_owners: FxHashMap::default(),
       pending_dynamic_entries: FxIndexSet::default(),
       module_namespace_included_reason,
       json_module_none_self_reference_included_symbol: FxHashMap::default(),
@@ -470,6 +477,8 @@ impl LinkStage<'_> {
     };
 
     self.kept_inlined_constant_reads = std::mem::take(&mut context.kept_inlined_constant_reads);
+    self.inlined_constant_folded_owners =
+      std::mem::take(&mut context.inlined_constant_folded_owners);
 
     // Setting the json module none self reference included symbol map
     for (mi, set) in std::mem::take(&mut context.json_module_none_self_reference_included_symbol) {
@@ -785,26 +794,10 @@ fn handle_include_symbol(
 
   if is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
     // Reading the constant still evaluates its module, so the module's side effects and those of
-    // its dependencies stay, as when the constant is not inlined.
-    let owner = canonical_ref.owner;
-    let (modules, metas) = (ctx.modules, ctx.metas);
-    let has_side_effects =
-      *ctx.inlined_constant_owner_side_effects.entry(owner).or_insert_with(|| {
-        modules[owner].side_effects().has_side_effects()
-          || metas[owner].has_side_effectful_dependency(modules)
-      });
-    if has_side_effects {
-      ctx.kept_inlined_constant_reads.insert(symbol_ref);
-      ctx.kept_inlined_constant_reads.insert(canonical_ref);
-      // As for a constant that is not inlined, a module declared side-effect free runs its whole
-      // body, not only the side-effect statements that read no binding, and a wrapped module runs
-      // when the reader calls its `init_*`.
-      drain_body_demand_stmts(ctx, canonical_ref);
-      demand_esm_initialization(ctx, symbol_ref, canonical_ref);
-      if !ctx.is_module_included_vec.has_bit(owner) {
-        ctx.pending.push(WorkItem::Module(owner));
-      }
-    }
+    // its dependencies stay, as when the constant is not inlined. A later `inlineConst` pass folds
+    // this value from other constants and drops the declaration, so those constants are visited
+    // here too. See internal-docs/inline-const/design.md.
+    retain_inlined_constant_side_effects(ctx, symbol_ref, canonical_ref);
     return;
   }
 
@@ -871,6 +864,113 @@ fn is_bypassed_inlined_constant(
     return true;
   }
   false
+}
+
+/// Keep the module that declares `canonical_ref`, and the modules that declare constants folded
+/// into it by a later `inlineConst` pass, when that module or one of its dependencies has side
+/// effects.
+///
+/// `reader_symbol` is the binding the included code actually reads. The kept modules other than
+/// the owner of `canonical_ref` go to `inlined_constant_folded_owners`, so code splitting can still
+/// reach a declaring module that no included statement names.
+fn retain_inlined_constant_side_effects(
+  ctx: &mut IncludeContext<'_>,
+  reader_symbol: SymbolRef,
+  canonical_ref: SymbolRef,
+) {
+  let mut kept_owners = FxHashSet::default();
+  retain_inlined_constant_owner(ctx, reader_symbol, canonical_ref, canonical_ref, &mut kept_owners);
+  let mut pending = constituent_inlined_constants(ctx, canonical_ref);
+  if pending.is_empty() {
+    return;
+  }
+  // Depth-first, in source order, and each constant only once: several folded constants can name
+  // the same constant, and a walk per path grows with the number of paths, not of constants.
+  let mut visited = FxHashSet::default();
+  visited.insert(canonical_ref);
+  pending.reverse();
+  while let Some(constant_ref) = pending.pop() {
+    if !visited.insert(constant_ref) {
+      continue;
+    }
+    retain_inlined_constant_owner(
+      ctx,
+      reader_symbol,
+      canonical_ref,
+      constant_ref,
+      &mut kept_owners,
+    );
+    pending.extend(constituent_inlined_constants(ctx, constant_ref).into_iter().rev());
+  }
+}
+
+/// The part of [`retain_inlined_constant_side_effects`] for one constant: `constant_ref` is
+/// `canonical_ref`, or a constant that a later `inlineConst` pass folded into it.
+fn retain_inlined_constant_owner(
+  ctx: &mut IncludeContext<'_>,
+  reader_symbol: SymbolRef,
+  canonical_ref: SymbolRef,
+  constant_ref: SymbolRef,
+  kept_owners: &mut FxHashSet<ModuleIdx>,
+) {
+  let owner = constant_ref.owner;
+  if !inlined_constant_owner_has_side_effects(ctx, owner) || !kept_owners.insert(owner) {
+    return;
+  }
+  ctx.kept_inlined_constant_reads.insert(reader_symbol);
+  ctx.kept_inlined_constant_reads.insert(constant_ref);
+  // As for a constant that is not inlined, a module declared side-effect free runs its whole
+  // body, not only the side-effect statements that read no binding, and a wrapped module runs
+  // when the reader calls its `init_*`.
+  drain_body_demand_stmts(ctx, constant_ref);
+  demand_esm_initialization(ctx, reader_symbol, constant_ref);
+  if !ctx.is_module_included_vec.has_bit(owner) {
+    ctx.pending.push(WorkItem::Module(owner));
+  }
+  if owner != canonical_ref.owner {
+    ctx.inlined_constant_folded_owners.entry(canonical_ref).or_default().insert(owner);
+  }
+}
+
+fn inlined_constant_owner_has_side_effects(ctx: &mut IncludeContext<'_>, owner: ModuleIdx) -> bool {
+  let (modules, metas) = (ctx.modules, ctx.metas);
+  *ctx.inlined_constant_owner_side_effects.entry(owner).or_insert_with(|| {
+    modules[owner].side_effects().has_side_effects()
+      || metas[owner].has_side_effectful_dependency(modules)
+  })
+}
+
+/// Constants named by the declaration of `canonical_ref`. A later inline pass substitutes them
+/// into the value, and the declaration itself is not included.
+fn constituent_inlined_constants(
+  ctx: &IncludeContext<'_>,
+  canonical_ref: SymbolRef,
+) -> Vec<SymbolRef> {
+  let owner = canonical_ref.owner;
+  if ctx.modules[owner].as_normal().is_none() {
+    return Vec::new();
+  }
+  let mut next = Vec::new();
+  for &stmt_idx in ctx.stmt_infos[owner].declared_stmts_by_symbol(&canonical_ref) {
+    for reference in &ctx.stmt_infos[owner][stmt_idx].referenced_symbols {
+      let Some(symbol_ref) = (match reference {
+        SymbolOrMemberExprRef::Symbol(symbol_ref) => Some(*symbol_ref),
+        SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+          member_expr.represent_symbol_ref(&ctx.metas[owner].resolved_member_expr_refs)
+        }
+      }) else {
+        continue;
+      };
+      let next_canonical = ctx.symbols.canonical_ref_for(symbol_ref);
+      if next_canonical != canonical_ref
+        && ctx.constant_symbol_map.contains_key(&next_canonical)
+        && !next.contains(&next_canonical)
+      {
+        next.push(next_canonical);
+      }
+    }
+  }
+  next
 }
 
 /// Demanding a user-declared side-effect-free module's own export (or its
@@ -1157,6 +1257,15 @@ fn handle_include_statement(
   scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
+  } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.options.preserve_modules
+    && matches!(ctx.options.format, rolldown_common::OutputFormat::Esm)
+  {
+    // Under `preserveModules` + ESM, another chunk may import this module's native ESM namespace
+    // (`import * as ns from './M.js'`) instead of a synthesized `__exportAll` object. Keep every
+    // exported binding — including inlinable constants — materialized as a live export rather
+    // than letting `is_bypassed_inlined_constant` drop it.
+    SymbolIncludeReason::EntryExport
   } else {
     SymbolIncludeReason::Normal
   };
@@ -1164,7 +1273,10 @@ fn handle_include_statement(
   let is_json_module = module.module_type == ModuleType::Json;
 
   // For a transformed json module
-  if is_json_module && !stmt_info.referenced_symbols.is_empty() {
+  if is_json_module
+    && stmt_info_idx != StmtInfos::NAMESPACE_STMT_IDX
+    && !stmt_info.referenced_symbols.is_empty()
+  {
     include_kind |= SymbolIncludeReason::JsonDefaultExportSelfReference;
   }
 

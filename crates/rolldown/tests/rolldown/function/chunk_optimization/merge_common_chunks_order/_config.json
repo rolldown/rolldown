@@ -1,0 +1,29 @@
+{
+  "_comment": "`main.js` runs `setup.js` before `read.js`. A merge of `setup.js` into the chunk of `main.js` would run it in the body of that chunk, after the chunk of `read.js`, which `main.js` imports. So `setup.js` keeps its own chunk.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "second", "import": "./second.js" }
+    ]
+  },
+  "configVariants": [
+    {
+      "_configName": "mergeCommonChunksOnly",
+      "chunkOptimization": {
+        "mergeCommonChunks": true,
+        "avoidRedundantChunkLoads": false
+      }
+    },
+    {
+      "_configName": "avoidRedundantChunkLoadsOnly",
+      "chunkOptimization": {
+        "mergeCommonChunks": false,
+        "avoidRedundantChunkLoads": true
+      }
+    },
+    {
+      "_configName": "disableChunkOptimization",
+      "chunkOptimization": false
+    }
+  ]
+}

@@ -19,6 +19,7 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
 - Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
 - A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
+- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or on `process.nextTick` when all tasks fail), unless `close()` has already been called.
 
 ```typescript
 interface RolldownWatcher {
@@ -526,7 +527,7 @@ Tracks progress from old watcher → new `rolldown_watcher`. Items link to [#648
 
 ### NAPI + TypeScript Bridge
 
-- [ ] Surface setup errors (e.g. `options` hook) as `ERROR` events, not unhandled rejections ([#6482](https://github.com/rolldown/rolldown/issues/6482))
+- [x] Surface setup errors (e.g. `options` hook) as `ERROR` events, not unhandled rejections ([#6482](https://github.com/rolldown/rolldown/issues/6482)) — `createWatcher` isolates per-task setup failures via `Promise.allSettled` and interleaves their `ERROR` events into the initial `START` → … → `END` cycle so valid siblings still build
 
 ### Cleanup
 

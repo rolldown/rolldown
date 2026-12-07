@@ -555,6 +555,10 @@ export interface InputOptions {
      * The expected behavior for JS/TS files is still being discussed and may
      * change in future releases. See [#7258](https://github.com/rolldown/rolldown/issues/7258) for more context.
      * :::
+     *
+     * :::warning
+     * In watch mode, if a plugin's `resolveId` returns a relative id for a file referenced by `new URL()`, changing that file does not trigger a rebuild unless `watch.watcher.usePolling` is `true`. Return an absolute id to avoid this.
+     * :::
      * @example
      * ```js
      * // main.js

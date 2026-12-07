@@ -1234,13 +1234,17 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     Expression::new_arrow_returning(array, self)
   }
 
-  /// The deferred access of `expr`, if any. For `'foo' in ns` with a CommonJS module, it also
-  /// makes the right side read `import_x`.
+  /// The deferred access of `expr`, if any, together with the number of source member accesses
+  /// that survive rewriting. For `'foo' in ns` with a CommonJS module, it also makes the right
+  /// side read `import_x`.
   #[cold]
   #[inline(never)]
-  fn prepare_deferred_access(&self, expr: &mut ast::Expression<'ast>) -> Option<DeferredAccess> {
-    let deferred_target = self.deferred_access_target(expr);
-    if let Some(DeferredAccess::Cjs(rec_idx)) = deferred_target
+  fn prepare_deferred_access(
+    &self,
+    expr: &mut ast::Expression<'ast>,
+  ) -> Option<PreparedDeferredAccess> {
+    let (node_id, access) = self.deferred_access_target(expr)?;
+    if let DeferredAccess::Cjs(rec_idx) = access
       && let ast::Expression::BinaryExpression(binary_expr) = expr
     {
       // `'foo' in ns` reads `import_x`. `ns` links to the deferred namespace object.
@@ -1248,12 +1252,16 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       binary_expr.right =
         Expression::new_id_ref_expr(SPAN, self.canonical_name_for(namespace_ref), self);
     }
-    deferred_target
+    let surviving_props = self.deferred_access_surviving_props(expr, node_id);
+    Some(PreparedDeferredAccess { access, surviving_props })
   }
 
   /// The deferred module that an access to a deferred namespace (`ns.foo`, `'foo' in ns`)
-  /// evaluates first.
-  fn deferred_access_target(&self, expr: &ast::Expression<'ast>) -> Option<DeferredAccess> {
+  /// evaluates first, along with the AST node ID used for member-expression resolution.
+  fn deferred_access_target(
+    &self,
+    expr: &ast::Expression<'ast>,
+  ) -> Option<(oxc::syntax::node::NodeId, DeferredAccess)> {
     let node_id = match expr {
       ast::Expression::BinaryExpression(binary_expr) => binary_expr.node_id(),
       ast::Expression::ChainExpression(chain_expr) => {
@@ -1261,7 +1269,35 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       }
       _ => expr.as_member_expression()?.node_id(),
     };
-    self.ctx.linking_info.deferred_access_targets.get(&node_id).copied()
+    let access = self.ctx.linking_info.deferred_access_targets.get(&node_id).copied()?;
+    Some((node_id, access))
+  }
+
+  /// Number of source member accesses that survive rewriting of `expr`, excluding any member
+  /// accesses introduced by finalizing the resolved binding itself (such as `require_dep.read` in
+  /// CJS cross-chunk output or `import_source.read` for a re-exported CommonJS binding).
+  fn deferred_access_surviving_props(
+    &self,
+    expr: &ast::Expression<'ast>,
+    node_id: oxc::syntax::node::NodeId,
+  ) -> usize {
+    if matches!(expr, ast::Expression::BinaryExpression(_)) {
+      return 0;
+    }
+    match self.ctx.linking_info.resolved_member_expr_refs.get(&node_id) {
+      Some(resolution) => {
+        if resolution.resolved.is_none()
+          || resolution
+            .target_commonjs_exported_symbol
+            .is_some_and(|(sym, _)| self.ctx.constant_value_map.contains_key(&sym))
+        {
+          resolution.prop_and_related_span_list.len().saturating_sub(1)
+        } else {
+          resolution.prop_and_related_span_list.len()
+        }
+      }
+      None => member_chain_depth(expr),
+    }
   }
 
   /// The body of `visit_expression`. It has one call site. `inline(always)` keeps it in
@@ -1501,17 +1537,26 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     walk_js_mut::walk_expression(self, expr);
   }
 
-  /// The access evaluates the deferred module `x` first.
-  /// - ESM `x`: `(init_x(), <access>)`.
+  /// The access evaluates the deferred module `x` first. When source member accesses survive
+  /// rewriting (`obj.method`, `obj?.method`, `(void 0)?.method`, `null?.method`), the evaluation
+  /// attaches below those surviving accesses so member calls keep `this` and optional chains keep
+  /// short-circuiting, without walking into generated binding reads (`require_dep.read`,
+  /// `import_source.read`) that would turn a chunk or CommonJS exports object into a call receiver.
+  /// - ESM `x`: `(init_x(), obj).method` / `(init_x(), require_x.obj).method` when source member
+  ///   accesses survive, or `(init_x(), <access>)` when resolution consumed the whole source chain.
   /// - CommonJS `x`: `(import_x || (import_x = __toESM(require_x()))).foo`. The import statement
   ///   declares `import_x` with no value. The first access assigns it, so that all accesses read
-  ///   one namespace object. The evaluation is the object of the member chain, so a call
-  ///   `ns.fn()` keeps `import_x` as `this`, as the eager form `import_x.fn()` does. An access
-  ///   with no such chain (`'foo' in ns`, an inlined export) uses
-  ///   `(import_x || (import_x = __toESM(require_x())), <access>)`. For a shared bundled
+  ///   one namespace object. When the chain starts at `import_x`, the evaluation replaces that root;
+  ///   when an inlined constant replaced `import_x`, the evaluation wraps the chain root as
+  ///   `(<evaluate>, <root>).foo`. An access with no chain (`'foo' in ns`, a bare inlined export)
+  ///   uses `(import_x || (import_x = __toESM(require_x())), <access>)`. For a shared bundled
   ///   module `import_x` holds the reader, so an `in` check needs its return value as the RHS.
-  fn wrap_deferred_access(&self, expr: &mut ast::Expression<'ast>, access: DeferredAccess) {
-    let evaluate = match access {
+  fn wrap_deferred_access(
+    &self,
+    expr: &mut ast::Expression<'ast>,
+    prepared: PreparedDeferredAccess,
+  ) {
+    let (evaluate, cjs_namespace_name) = match prepared.access {
       DeferredAccess::Cjs(rec_idx) => {
         let Some((binding, shared)) = self.cjs_deferred_namespace_binding(rec_idx) else { return };
         let evaluate = if shared {
@@ -1528,13 +1573,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         };
         let namespace_name =
           self.canonical_name_for(self.ctx.module.import_records[rec_idx].namespace_ref);
-        if let Some(root) = member_chain_root(expr)
-          && matches!(root, ast::Expression::Identifier(ident) if ident.name == namespace_name)
-        {
-          *root = ast::Expression::new_parenthesized_expression(SPAN, evaluate, self);
-          return;
-        }
-        evaluate
+        (evaluate, Some(namespace_name))
       }
       DeferredAccess::Esm(target) => {
         // A module without a wrapper has no visible evaluation, for example a JSON module.
@@ -1546,11 +1585,23 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         {
           return;
         }
-        self.deferred_init_call_expr(target)
+        (self.deferred_init_call_expr(target), None)
       }
     };
-    let access = expr.take_in(self);
-    *expr = ast::Expression::new_parenthesized_expression(
+    let target = match member_chain_target(expr, prepared.surviving_props) {
+      Some(root) => {
+        if let Some(namespace_name) = cjs_namespace_name
+          && matches!(root, ast::Expression::Identifier(ident) if ident.name == namespace_name)
+        {
+          *root = ast::Expression::new_parenthesized_expression(SPAN, evaluate, self);
+          return;
+        }
+        root
+      }
+      None => expr,
+    };
+    let access = target.take_in(self);
+    *target = ast::Expression::new_parenthesized_expression(
       SPAN,
       ast::Expression::new_sequence_expression(
         SPAN,
@@ -1562,14 +1613,56 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   }
 }
 
-/// The root object of a member chain: `a` in `a.b.c`, `a?.b` or `a['b']`. `None` for any other
-/// expression.
-fn member_chain_root<'a, 'ast>(
-  mut cur: &'a mut ast::Expression<'ast>,
-) -> Option<&'a mut ast::Expression<'ast>> {
+#[derive(Clone, Copy)]
+struct PreparedDeferredAccess {
+  access: DeferredAccess,
+  surviving_props: usize,
+}
+
+fn has_member_object(expr: &ast::Expression<'_>) -> bool {
+  match expr {
+    ast::Expression::StaticMemberExpression(_) | ast::Expression::ComputedMemberExpression(_) => {
+      true
+    }
+    ast::Expression::ChainExpression(chain) => matches!(
+      chain.expression,
+      ast::ChainElement::StaticMemberExpression(_) | ast::ChainElement::ComputedMemberExpression(_)
+    ),
+    _ => false,
+  }
+}
+
+fn member_chain_depth(mut cur: &ast::Expression<'_>) -> usize {
+  let mut depth = 0;
   loop {
-    if matches!(cur, ast::Expression::Identifier(_)) {
-      return Some(cur);
+    cur = match cur {
+      ast::Expression::StaticMemberExpression(member) => &member.object,
+      ast::Expression::ComputedMemberExpression(member) => &member.object,
+      ast::Expression::ChainExpression(chain) => match &chain.expression {
+        ast::ChainElement::StaticMemberExpression(member) => &member.object,
+        ast::ChainElement::ComputedMemberExpression(member) => &member.object,
+        _ => return depth,
+      },
+      _ => return depth,
+    };
+    depth += 1;
+  }
+}
+
+/// Walks at most `surviving_props` surviving source member accesses down `expr` and returns the
+/// object expression where the deferred evaluation should attach. Returns `None` when
+/// `surviving_props == 0` (resolution consumed the whole source chain, so any remaining member
+/// access is a generated binding read) or when `expr` is not a member chain.
+fn member_chain_target<'a, 'ast>(
+  mut cur: &'a mut ast::Expression<'ast>,
+  surviving_props: usize,
+) -> Option<&'a mut ast::Expression<'ast>> {
+  if surviving_props == 0 || !has_member_object(cur) {
+    return None;
+  }
+  for _ in 0..surviving_props {
+    if !has_member_object(cur) {
+      break;
     }
     cur = match cur {
       ast::Expression::StaticMemberExpression(member) => &mut member.object,
@@ -1577,9 +1670,10 @@ fn member_chain_root<'a, 'ast>(
       ast::Expression::ChainExpression(chain) => match &mut chain.expression {
         ast::ChainElement::StaticMemberExpression(member) => &mut member.object,
         ast::ChainElement::ComputedMemberExpression(member) => &mut member.object,
-        _ => return None,
+        _ => unreachable!(),
       },
-      _ => return None,
+      _ => unreachable!(),
     };
   }
+  Some(cur)
 }

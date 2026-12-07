@@ -4,9 +4,9 @@ use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
-  MemberExprRefResolutionMap, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType, NormalModule,
-  OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef,
-  SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
+  MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
+  NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
+  SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -216,10 +216,10 @@ pub struct LinkingMetadata {
   /// from `module_namespace_included_reason` together with the module's `exports_kind` and
   /// `has_dynamic_exports`; only meaningful for passes that run after it.
   pub namespace_included: bool,
-  /// When `true` (only under `preserveModules` with ESM output), this module's preserved chunk
+  /// When `true` (only under `preserveModules` with ESM or CJS output), this module's preserved chunk
   /// exports its exact static namespace interface, so other chunks import it natively via
-  /// `import * as ns from './module.js'` and this module neither emits nor exports a synthesized
-  /// `__exportAll` namespace object.
+  /// `import * as ns from './module.js'` or `require('./module.cjs')` and this module neither emits
+  /// nor exports a synthesized `__exportAll` namespace object.
   pub native_chunk_namespace: bool,
   /// Tracks which statements in this module are included after tree-shaking.
   /// Each entry corresponds to a statement in the module's `stmt_infos`.
@@ -235,6 +235,10 @@ pub struct LinkingMetadata {
 }
 
 impl LinkingMetadata {
+  pub fn is_native_namespace(&self, module: &Module, symbol: SymbolRef) -> bool {
+    self.native_chunk_namespace && module.namespace_object_ref() == Some(symbol)
+  }
+
   pub fn has_included_wrapper(&self) -> bool {
     self.wrapper_stmt_info.is_some_and(|stmt| self.stmt_info_included.has_bit(stmt))
   }

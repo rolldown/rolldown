@@ -211,12 +211,12 @@ cross-origin isolation have none, so the one binary would fail with
 
 How the design answers each pressure:
 
-| Pressure                                             | Answer                                                                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Filesystem reads block                               | Source reads go to a small native reader pool that grows when reads are slow (`read_on_io_pool`); wasm reads inline.                        |
-| CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                |
-| Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads. |
-| A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; deferred drops run inline on wasm.                                 |
+| Pressure                                             | Answer                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Filesystem reads block                               | Source reads go to a small native reader pool that grows when reads are slow (`read_on_io_pool`); wasm reads inline.                                                                                                                                                         |
+| CPU-heavy module tasks run inside async tasks        | Futures are polled on the Rayon workers that run `par_iter`.                                                                                                                                                                                                                 |
+| Many rolldown processes on one host oversubscribe it | Async, CPU and blocking work share one pool whose size `ROLLDOWN_WORKER_THREADS` sets; blocking work takes existing lanes, not new threads.                                                                                                                                  |
+| A browser main thread cannot park                    | Threadless wasm runs CurrentThread on host-driven turns and never parks; on threaded wasm, once the pool runs, the JS thread spawns and wakes work without a lock or a wait (the crate README lists the lifecycle edges that still lock); deferred drops run inline on wasm. |
 
 **A dedicated read pool.** Reads first ran on the blocking
 lane, to avoid a second pool. The readers wait in `open` and `read`, not on the

@@ -5,10 +5,11 @@
 //
 // Each case is a child process that wraps `node:worker_threads` Worker before it
 // imports rolldown and counts the pool Workers (`wasi-worker.mjs`) the loader creates:
-//   default       MultiThread (default count): N = workerThreads Workers right after
-//                 the import, none more for the first builds (a JS plugin runs on
-//                 every module, so the pool threads call back into JS)
-//   workers-4     the same with ROLLDOWN_WORKER_THREADS=4: 4 preloaded
+//   default       MultiThread (default count): N = workerThreads + 1 Workers (the pool
+//                 and the runtime's wake helper) right after the import, none more for
+//                 the first builds (a JS plugin runs on every module, so the pool
+//                 threads call back into JS)
+//   workers-4     the same with ROLLDOWN_WORKER_THREADS=4: 5 preloaded
 //   single        ROLLDOWN_RUNTIME=single (CurrentThread): none preloaded (the build
 //                 may still spawn a thread of its own, which is not a runtime worker)
 //   import-only   imports and returns: the idle preloaded Workers are unref'd, so the
@@ -131,7 +132,9 @@ function judge(mode, spec, result) {
 
   const flavor = spec.flavor ?? 'MultiThread';
   if (facts.flavor !== flavor) return `flavor ${facts.flavor}, expected ${flavor}`;
-  const preloaded = flavor === 'MultiThread' ? (spec.workerThreads ?? DEFAULT_WORKER_THREADS) : 0;
+  // MultiThread starts the runtime's wake helper with its pool.
+  const preloaded =
+    flavor === 'MultiThread' ? (spec.workerThreads ?? DEFAULT_WORKER_THREADS) + 1 : 0;
   // No Worker at all under MultiThread: the loader carries no preload (a cli or
   // emnapi that lost it, or an addon without the pool-size export).
   if (flavor === 'MultiThread' && facts.afterImport === 0) {

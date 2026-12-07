@@ -352,9 +352,9 @@ strip = "none"
 [patch.crates-io]
 # The runtime scheduler changes in napi-rs/napi-rs#3770, until they are released. The napi
 # crates come from the same commit, so the runtime and the binding share one `napi`.
-napi = { git = "https://github.com/shulaoda/napi-rs", rev = "ed5b1bd455574347e81045e7877991b3f5644268", version = "=3.16.3" }
-napi-build = { git = "https://github.com/shulaoda/napi-rs", rev = "ed5b1bd455574347e81045e7877991b3f5644268", version = "=2.7.0" }
-napi-async-runtime = { git = "https://github.com/shulaoda/napi-rs", rev = "ed5b1bd455574347e81045e7877991b3f5644268", version = "=0.2.11" }
-napi-derive = { git = "https://github.com/shulaoda/napi-rs", rev = "ed5b1bd455574347e81045e7877991b3f5644268", version = "=3.7.2" }
-napi-sys = { git = "https://github.com/shulaoda/napi-rs", rev = "ed5b1bd455574347e81045e7877991b3f5644268", version = "=3.4.1" }
+napi = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=3.16.3" }
+napi-build = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=2.7.0" }
+napi-async-runtime = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=0.2.11" }
+napi-derive = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=3.7.2" }
+napi-sys = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=3.4.1" }
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }

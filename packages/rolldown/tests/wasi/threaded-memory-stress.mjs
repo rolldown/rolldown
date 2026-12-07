@@ -299,14 +299,15 @@ async function runCase(mode, fixture) {
 
   const { target, flavor } = loadedRuntime();
   assert.equal(target, 'wasi-threads', 'needs the threaded WASI build');
-  // The pool size the loader preloads: the MultiThread worker count, 0 on CurrentThread.
+  // The threads the loader preloads: the MultiThread workers plus the runtime's wake
+  // helper, 0 on CurrentThread.
   const workers = probe.exports.napi_wasm_runtime_pool_workers();
   if (process.env.ROLLDOWN_RUNTIME === 'single') {
     assert.equal(flavor, 'CurrentThread');
     assert.equal(workers, 0);
   } else {
     assert.equal(flavor, 'MultiThread');
-    assert.equal(workers, Number(process.env.ROLLDOWN_WORKER_THREADS ?? 2));
+    assert.equal(workers, Number(process.env.ROLLDOWN_WORKER_THREADS ?? 2) + 1);
   }
 
   const holdMiB = Number(process.env.ROLLDOWN_WASI_STRESS_HOLD_MIB ?? 0);

@@ -415,10 +415,11 @@ committed memory needs Workers telemetry.
 ### Pool worker preload
 
 Threaded Node loader only. After load, `__reconcileWasiThreadPool()` reads
-`napi_wasm_runtime_pool_workers` (`workerThreads` under MultiThread, else 0, and
-0 once a backend started) and fills emnapi's idle pool without waiting. A
-terminated Worker stays tracked until it exits. emnapi replaces an idle Worker
-whose load failed. Why: design.md, "Threads follow the artifact".
+`napi_wasm_runtime_pool_workers` (`workerThreads` plus the runtime's wake
+helper under MultiThread, else 0, and 0 once a backend started) and fills
+emnapi's idle pool without waiting. A terminated Worker stays tracked until it
+exits. emnapi replaces an idle Worker whose load failed. Why: design.md,
+"Threads follow the artifact".
 
 `tests/wasi/pool-worker-preload.mjs` checks the counts per flavor, import-only
 exit, load failure, that every Worker exits after the disposer, and that the

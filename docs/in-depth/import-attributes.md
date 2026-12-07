@@ -240,15 +240,23 @@ Only `resolveId`, `load`, `transform`, `this.resolve` and `this.load` provide `r
 Use `parseModuleId` and `stringifyModuleId` from `rolldown/utils` to work with these ids:
 
 ```ts
-function parseModuleId(id: string): { rawId: string; attributes: Record<string, string> };
-function stringifyModuleId(rawId: string, attributes?: Record<string, string>): string;
+function parseModuleId(id: string): {
+  rawId: string;
+  attributes: Record<string, string>;
+  sourcePhase: boolean;
+};
+function stringifyModuleId(
+  rawId: string,
+  attributes?: Record<string, string>,
+  sourcePhase?: boolean,
+): string;
 ```
 
 ```js
 import { parseModuleId, stringifyModuleId } from 'rolldown/utils';
 
 parseModuleId('/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D');
-// → { rawId: '/src/a.json', attributes: { type: 'json' } }
+// → { rawId: '/src/a.json', attributes: { type: 'json' }, sourcePhase: false }
 
 stringifyModuleId('/src/a.json', { type: 'json' });
 // → '/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D'

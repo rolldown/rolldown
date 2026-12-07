@@ -15,8 +15,8 @@ Attributes are parsed per import record, travel through resolution as `ResolvedI
   - `to_with_clause` — `with { type: "json" }` for rendering externals.
   - `module_type` — the built-in module type of `attributes.type`. `load_source`, `builtin:asset-module` and `builtin:copy-module` all use it, so a `type` attribute beats `moduleTypes` everywhere.
 - `ModuleId` (`crates/rolldown_common/src/types/module_id.rs`) — `{ inner, kind, raw_len, source_phase }`. `raw_len` is the byte length of the raw id, or `NO_SUFFIX`. Built only by `ModuleId::with_attributes`; `ModuleId::new` never parses, so a composed string passed to `new` is an opaque id. The source phase follows the same model: only `ModuleId::new_source_phase` sets it, see [source-phase-imports](../source-phase-imports/implementation.md). `as_path`, `representative_name`, `relative_path` and `StableModuleId` use `raw_id()`, so path logic ignores the suffix.
-- `split_module_id` (`module_id.rs`) splits an id string from JS into the raw id, the attributes and the phase.
-- TS helpers `stringifyModuleId` / `parseModuleId` (`packages/rolldown/src/utils/module-id.ts`) are copies of Rollup's and are exported from `rolldown/utils` only. The RFC places them in `@rolldown/pluginutils`, which lives outside this repo.
+- `split_module_id` (`module_id.rs`) splits an id string from JS into the raw id, the attributes and the phase. `ModuleIdParts::ignoring_attributes` splits only the phase, for code paths without the option.
+- TS helpers `stringifyModuleId` / `parseModuleId` (`packages/rolldown/src/utils/module-id.ts`) are copies of Rollup's, plus the source phase marker, and are exported from `rolldown/utils` only. The RFC places them in `@rolldown/pluginutils`, which lives outside this repo.
 
 ## Data flow
 

@@ -66,6 +66,10 @@ export default defineTest({
     expect(loadCalls[depId]).toEqual({ rawId: dep, attributes: { kind: 'x' } });
     expect(loadCalls[main]).toEqual({ rawId: main, attributes: {} });
     expect(transformCalls[depId]).toEqual({ rawId: dep, attributes: { kind: 'x' } });
-    expect(parseModuleId(depId)).toEqual({ rawId: dep, attributes: { kind: 'x' } });
+    expect(parseModuleId(depId)).toEqual({
+      rawId: dep,
+      attributes: { kind: 'x' },
+      sourcePhase: false,
+    });
   },
 });

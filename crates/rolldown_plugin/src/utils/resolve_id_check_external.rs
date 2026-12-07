@@ -41,6 +41,7 @@ pub async fn resolve_id_check_external<Fs: FileSystem>(
   attributes: &ImportAttributes,
   importer_raw_id: Option<&str>,
   importer_attributes: &ImportAttributes,
+  importer_source_phase: bool,
   cache_recorder: Option<&SharedModuleCacheRecorder>,
 ) -> anyhow::Result<Result<ResolvedId, ResolveError>> {
   let import_attributes_enabled = bundle_options.experimental.is_import_attributes_enabled();
@@ -75,6 +76,7 @@ pub async fn resolve_id_check_external<Fs: FileSystem>(
     hook_attributes,
     importer_raw_id,
     hook_importer_attributes,
+    importer_source_phase,
     cache_recorder,
   )
   .await?;

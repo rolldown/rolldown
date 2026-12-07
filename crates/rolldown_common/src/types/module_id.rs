@@ -36,6 +36,12 @@ pub struct ModuleIdParts<'a> {
 }
 
 impl<'a> ModuleIdParts<'a> {
+  /// Splits only the source phase marker off `id`. Without `experimental.importAttributes`,
+  /// attributes in an id are part of the raw id.
+  pub fn ignoring_attributes(id: &'a str) -> Self {
+    Self::split_source_phase(id, ImportAttributes::default())
+  }
+
   fn split_source_phase(without_attributes: &'a str, attributes: ImportAttributes) -> Self {
     match strip_source_phase_marker(without_attributes) {
       Some(raw_id) => Self { raw_id, attributes, source_phase: true },
@@ -44,8 +50,8 @@ impl<'a> ModuleIdParts<'a> {
   }
 }
 
-/// Splits a module id string that Rolldown gave to JS, for example an `id` that a plugin passes
-/// to the `load` hook of a callable builtin plugin, into the parts that [`ModuleId::new_source_phase`] and
+/// Splits a module id string that Rolldown gave to JS, for example an `importer` that a plugin
+/// passes back to `this.resolve`, into the parts that [`ModuleId::new_source_phase`] and
 /// [`ModuleId::with_attributes`] build it from. A plugin has no other way to give the phase, as
 /// for import attributes.
 pub fn split_module_id(id: &str) -> ModuleIdParts<'_> {
@@ -426,6 +432,14 @@ mod tests {
     ] {
       assert!(!split_module_id(opaque).source_phase);
     }
+    assert_eq!(
+      ModuleIdParts::ignoring_attributes("/src/a.wasm?rolldown-source&attributes=%7B%7D"),
+      ModuleIdParts {
+        raw_id: "/src/a.wasm?rolldown-source&attributes=%7B%7D",
+        attributes: ImportAttributes::default(),
+        source_phase: false
+      }
+    );
 
     let plain = ModuleId::new("/src/a.wasm");
     assert!(!plain.is_source_phase());

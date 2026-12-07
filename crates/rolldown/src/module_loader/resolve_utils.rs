@@ -57,9 +57,9 @@ pub async fn resolve_id<Fs: FileSystem>(
     false,
     bundle_options,
     attributes,
-    // Resolve hooks get no phase, so a source module importer keeps its marker.
-    Some(importer.id.without_attributes()),
+    Some(importer.id.raw_id()),
     &importer.attributes,
+    importer.id.is_source_phase(),
     cache_recorder,
   )
   .await

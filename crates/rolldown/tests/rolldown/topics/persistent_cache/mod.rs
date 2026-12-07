@@ -270,6 +270,7 @@ impl Plugin for Recorder {
         .load(
           &b.to_string_lossy(),
           ImportAttributes::default(),
+          false,
           None,
           ModuleDefFormat::default(),
           false,

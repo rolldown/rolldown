@@ -104,6 +104,7 @@ export function bindingifyResolveId(
       options.attributes ??= {};
       options.importerRawId ??= importer ?? undefined;
       options.importerAttributes ??= {};
+      options.importerSourcePhase ??= false;
       const ret = handler.call(
         createPluginContext(args, ctx),
         specifier,
@@ -163,6 +164,7 @@ export function bindingifyResolveDynamicImport(
         attributes,
         importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
         importerAttributes: extraOptions.importerAttributes ?? {},
+        importerSourcePhase: extraOptions.importerSourcePhase ?? false,
       });
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>

@@ -219,6 +219,7 @@ mime = "0.3.17"
 nodejs-built-in-modules = "1.0.0"
 nom = "8.0.0"
 num-bigint = "0.5.1"
+once_cell = "1.21.4"
 owo-colors = "4.4.0"
 parking_lot = "0.13.0"
 path-posix = "0.0.1"
@@ -357,4 +358,4 @@ napi-build = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3
 napi-async-runtime = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=0.2.11" }
 napi-derive = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=3.7.2" }
 napi-sys = { git = "https://github.com/shulaoda/napi-rs", rev = "aed981a06d0c3140394ec62dba921209b178ec5b", version = "=3.4.1" }
-parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }
+parking_lot_core = { git = "https://github.com/shulaoda/parking_lot", rev = "d06a4d17999287e3320f4e8dd7443a19ee6b3c45" }

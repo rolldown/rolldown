@@ -212,7 +212,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     self
       .plugin_driver
       .file_emitter
-      .set_context_load_modules_tx(Some(module_loader.shared_context.tx.clone()))?;
+      .set_context_load_modules_tx(Some(module_loader.shared_context.tx.clone()));
 
     self.plugin_driver.build_start(&self.options).await?;
 
@@ -230,7 +230,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
       handler.join().expect("SourceMapGen: sourcemap worker thread panicked");
     }
 
-    self.plugin_driver.file_emitter.set_context_load_modules_tx(None)?;
+    self.plugin_driver.file_emitter.set_context_load_modules_tx(None);
 
     Ok(module_loader_output.into())
   }

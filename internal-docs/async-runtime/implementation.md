@@ -155,9 +155,11 @@ an already-failed handle, which a caller would not notice.
 - `[patch.crates-io]` `parking_lot_core`: on
   `wasm32-wasip1-threads` the released crate picks a parker that panics
   (stable rustc never sets `target_feature = "atomics"`); the fork parks on
-  std's futex `Mutex`/`Condvar` for the threaded WASI triples only. Drop it
-  once a release ships
-  [Amanieu/parking_lot#538](https://github.com/Amanieu/parking_lot/pull/538).
+  wasi-libc's pthread mutex and condvar for the threaded WASI triples only, as
+  0.10 does, so a browser main thread spins in emnapi's futex hook instead of
+  trapping (see [js-thread](../js-thread/design.md)). Drop it once DashMap and
+  `parking_lot` 0.12 move to `parking_lot_core` 0.10
+  ([Amanieu/parking_lot#538](https://github.com/Amanieu/parking_lot/pull/538)).
 
 ## CurrentThread task host
 

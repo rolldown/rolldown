@@ -207,16 +207,15 @@ impl ContextLoadSender {
   fn set(
     plugin_driver: SharedPluginDriver,
     tx: futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>,
-  ) -> anyhow::Result<Self> {
-    plugin_driver.set_context_load_modules_tx(Some(tx))?;
-    Ok(Self(plugin_driver))
+  ) -> Self {
+    plugin_driver.set_context_load_modules_tx(Some(tx));
+    Self(plugin_driver)
   }
 }
 
 impl Drop for ContextLoadSender {
   fn drop(&mut self) {
-    // It fails only when a panic poisoned the lock, and then no `this.load` can read it either.
-    let _ = self.0.set_context_load_modules_tx(None);
+    self.0.set_context_load_modules_tx(None);
   }
 }
 
@@ -634,7 +633,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let _context_load_sender = ContextLoadSender::set(
       Arc::clone(&self.shared_context.plugin_driver),
       self.shared_context.tx.clone(),
-    )?;
+    );
 
     let mut all_warnings = vec![];
 

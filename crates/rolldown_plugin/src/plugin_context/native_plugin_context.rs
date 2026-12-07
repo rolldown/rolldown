@@ -1,7 +1,7 @@
 use std::{
   borrow::Cow,
   path::{Path, PathBuf},
-  sync::{Arc, Mutex, Weak},
+  sync::{Arc, Weak},
 };
 
 use anyhow::Context;
@@ -45,7 +45,8 @@ pub struct NativePluginContextImpl {
   pub(crate) watch_files: Arc<FxDashSet<ArcStr>>,
   pub(crate) module_infos: SharedModuleInfoDashMap,
   pub(crate) module_side_effects_overrides: SharedModuleSideEffectsOverrides,
-  pub(crate) tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
+  pub(crate) tx:
+    Arc<parking_lot::Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
   pub(crate) session: rolldown_devtools::Session,
   /// Shared handle to the owning `PluginDriver`'s `onLog` task collector
   #[debug(skip)]
@@ -77,7 +78,7 @@ impl NativePluginContextImpl {
     self.mark_not_cacheable(|| format!("plugin `{}` called `this.load`", self.plugin_name));
     // Clone out the sender under the lock, then drop the lock before awaiting.
     let sender = {
-      let guard = self.tx.lock().ok().context("Failed to acquire PluginDriver tx lock")?.clone();
+      let guard = self.tx.lock().clone();
       guard.context("The `PluginContext.load` only work at `resolveId/load/transform/moduleParsed` hooks. If you using it at resolveId hook, please make sure it could not load the entry module.")?
     };
     let resolved_id = ResolvedId {
@@ -457,7 +458,7 @@ impl NativePluginContextImpl {
       let result = on_log.call(level, log);
       // Keep the handle so the build can await it at a barrier and fail if the callback errored.
       let handle = rolldown_utils::futures::spawn(result);
-      self.log_hook_tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
+      self.log_hook_tasks.lock().push(handle);
     }
   }
 

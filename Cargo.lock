@@ -1487,6 +1487,9 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+dependencies = [
+ "parking_lot_core 0.9.12",
+]
 
 [[package]]
 name = "oorandom"
@@ -2123,7 +2126,7 @@ dependencies = [
 [[package]]
 name = "parking_lot_core"
 version = "0.9.12"
-source = "git+https://github.com/napi-rs/parking_lot?rev=eb33ab62f79d27d1c7880b60e06187be1cbd21f4#eb33ab62f79d27d1c7880b60e06187be1cbd21f4"
+source = "git+https://github.com/shulaoda/parking_lot?rev=d06a4d17999287e3320f4e8dd7443a19ee6b3c45#d06a4d17999287e3320f4e8dd7443a19ee6b3c45"
 dependencies = [
  "cfg-if",
  "libc",
@@ -2589,6 +2592,7 @@ dependencies = [
  "napi-async-runtime",
  "napi-build",
  "napi-derive",
+ "once_cell",
  "oxc",
  "oxc_minify_napi",
  "oxc_napi",
@@ -2597,6 +2601,7 @@ dependencies = [
  "oxc_resolver_napi",
  "oxc_sourcemap",
  "oxc_transform_napi",
+ "parking_lot 0.13.0",
  "rayon",
  "regex",
  "rolldown",
@@ -2670,6 +2675,7 @@ dependencies = [
  "oxc_resolver",
  "oxc_sourcemap",
  "oxc_str",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "rolldown_ecmascript",
  "rolldown_error",
@@ -2835,6 +2841,7 @@ dependencies = [
  "futures",
  "nodejs-built-in-modules",
  "oxc_index",
+ "parking_lot 0.13.0",
  "rolldown_common",
  "rolldown_devtools",
  "rolldown_ecmascript",
@@ -3371,6 +3378,7 @@ dependencies = [
  "event-listener",
  "futures",
  "oxc_index",
+ "parking_lot 0.13.0",
  "rolldown",
  "rolldown_common",
  "rolldown_error",

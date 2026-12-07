@@ -44,7 +44,7 @@ impl PluginDriverFactory {
     let module_meta_build = module_meta.start_build();
     let watch_files = Arc::new(FxDashSet::default());
     let meta = Arc::new(PluginContextMeta::default());
-    let tx = Arc::new(std::sync::Mutex::new(None));
+    let tx = Arc::new(parking_lot::Mutex::new(None));
     let log_hook_tasks = crate::plugin_driver::SharedLogHookTasks::default();
     let mut plugin_usage_vec = IndexVec::new();
 

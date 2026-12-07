@@ -27,6 +27,7 @@ derive_more = { workspace = true }
 futures = { workspace = true }
 nodejs-built-in-modules = { workspace = true }
 oxc_index = { workspace = true }
+parking_lot = { workspace = true }
 rolldown_common = { workspace = true }
 rolldown_devtools = { workspace = true }
 rolldown_fs = { workspace = true }

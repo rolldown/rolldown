@@ -108,7 +108,7 @@ pub fn enhanced_transform(
     filename,
     source_text,
     options,
-    cache: cache.cloned(),
+    cache: cache.map(TsconfigCache::for_task),
     yarn_pnp,
   })
 }

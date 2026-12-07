@@ -75,7 +75,8 @@ struct CoordinatorState {
 ///
 /// Usage: `Watcher::new(configs, handler, &config)` → `watcher.run()` → `watcher.close()`.
 pub struct Watcher {
-  coordinator_state: std::sync::Mutex<CoordinatorState>,
+  /// `run()` locks it on the JS thread, where a std lock would trap in a browser page.
+  coordinator_state: parking_lot::Mutex<CoordinatorState>,
   tx: mpsc::UnboundedSender<WatcherMsg>,
   closed: Arc<AtomicBool>,
   close_notify: Arc<Event>,
@@ -104,7 +105,7 @@ impl Watcher {
     let coordinator_future: PendingCoordinatorFuture = Box::pin(coordinator.run());
 
     Ok(Self {
-      coordinator_state: std::sync::Mutex::new(CoordinatorState {
+      coordinator_state: parking_lot::Mutex::new(CoordinatorState {
         coordinator: Some(coordinator_future),
         handle: None,
       }),
@@ -118,7 +119,7 @@ impl Watcher {
   /// runtime refuses to spawn, the coordinator stays intact so a later `run()`
   /// or `close()` can retry.
   pub fn run(&self) -> Result<(), WatcherStartError> {
-    let mut state = self.coordinator_state.lock().unwrap();
+    let mut state = self.coordinator_state.lock();
     let Some(coordinator) = state.coordinator.take() else {
       return Ok(());
     };
@@ -138,7 +139,7 @@ impl Watcher {
 
   /// Gives consumers a reliable way to await the watcher's completion.
   pub async fn wait_for_close(&self) {
-    let handle = self.coordinator_state.lock().unwrap().handle.clone();
+    let handle = self.coordinator_state.lock().handle.clone();
     if let Some(handle) = handle {
       handle.await;
     }

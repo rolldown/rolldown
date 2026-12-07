@@ -280,7 +280,7 @@ napi-build = { version = "2" }
 napi-derive = { version = "3", default-features = false, features = ["type-def", "tracing"] }
 
 # oxc crates with the same version
-oxc = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125", features = [
+oxc = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887", features = [
   "ast_visit",
   "transformer",
   "minifier",
@@ -291,16 +291,16 @@ oxc = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec
   "isolated_declarations",
   "regular_expression",
 ] }
-oxc_allocator = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125", features = [
+oxc_allocator = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887", features = [
   "pool",
 ] }
-oxc_ecmascript = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
-oxc_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
-oxc_str = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
-oxc_minify_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
-oxc_parser_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
-oxc_transform_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
-oxc_traverse = { git = "https://github.com/oxc-project/oxc.git", rev = "d1f27a4a20fff05ec3133cb6f8fcd6a282e2c125" }
+oxc_ecmascript = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
+oxc_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
+oxc_str = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
+oxc_minify_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
+oxc_parser_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
+oxc_transform_napi = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
+oxc_traverse = { git = "https://github.com/oxc-project/oxc.git", rev = "023e2e1e8a378ff67f5f1e3a63d586858a5c0887" }
 
 # oxc crates in their own repos
 # Versions must be relaxed for usage in oxc.

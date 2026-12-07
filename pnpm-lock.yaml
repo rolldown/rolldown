@@ -175,7 +175,7 @@ catalogs:
       version: 0.3.31
     '@napi-rs/cli':
       specifier: ^3.10.8
-      version: 3.11.1
+      version: 3.12.0
     '@napi-rs/wasm-runtime':
       specifier: 1.2.7
       version: 1.2.7
@@ -707,7 +707,7 @@ importers:
         version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@24.10.3)(emnapi@2.0.0-beta.3(node-addon-api@8.9.2))(supports-color@10.2.2)
+        version: 3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@24.10.3)(emnapi@2.0.0-beta.3(node-addon-api@8.9.2))(supports-color@10.2.2)
       '@napi-rs/wasm-runtime':
         specifier: 'catalog:'
         version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
@@ -1276,7 +1276,7 @@ importers:
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@24.10.3)(emnapi@2.0.0-beta.3(node-addon-api@8.9.2))(supports-color@10.2.2)
+        version: 3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@24.10.3)(emnapi@2.0.0-beta.3(node-addon-api@8.9.2))(supports-color@10.2.2)
       '@oxc-node/cli':
         specifier: 'catalog:'
         version: 0.1.7
@@ -2606,8 +2606,8 @@ packages:
     resolution: {integrity: sha512-47XIizs9XZXvuJgoaJUIE2lFoID8ugvc0jzSHP+Ptfk8nTbnR8g788wv48N03Kx0UkAv559HWRQ3yzOgzlRNUA==}
     engines: {node: '>= 18'}
 
-  '@napi-rs/cli@3.11.1':
-    resolution: {integrity: sha512-OGgD7qK01x5/YXHvOadEhgIsCHxw87WMnE7cPMvHAgStsCZJS+hVOu8KtWXj+vBeVwH/Ufi0S1jUD+Djqn3r+w==}
+  '@napi-rs/cli@3.12.0':
+    resolution: {integrity: sha512-fKOx73TrrP8WSG7P83Jlij+G2eL6QmSSYFU7sOz0OUFqpT/Nh8et4e1C8deuhnvH6UeqUcD9AJBSTfXFV/D+Ng==}
     engines: {node: ^20.17.0 || ^22.13.0 || >= 23.5.0}
     hasBin: true
     peerDependencies:
@@ -9808,7 +9808,7 @@ snapshots:
 
   '@msgpack/msgpack@3.1.3': {}
 
-  '@napi-rs/cli@3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@24.10.3)(emnapi@2.0.0-beta.3(node-addon-api@8.9.2))(supports-color@10.2.2)':
+  '@napi-rs/cli@3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@24.10.3)(emnapi@2.0.0-beta.3(node-addon-api@8.9.2))(supports-color@10.2.2)':
     dependencies:
       '@inquirer/prompts': 8.7.5(@types/node@24.10.3)
       '@napi-rs/cross-toolchain': 1.0.5(supports-color@10.2.2)

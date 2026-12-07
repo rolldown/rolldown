@@ -157,8 +157,8 @@ class Watcher {
 
     // Defer so watch() returns the emitter before the first build,
     // giving the caller a chance to attach .on() handlers.
-    // This matches Rollup's constructor: process.nextTick(() => this.run())
-    process.nextTick(() => this.run());
+    // Rollup uses `process.nextTick`, which a web page does not have.
+    queueMicrotask(() => this.run());
   }
 
   async close(): Promise<void> {
@@ -169,8 +169,9 @@ class Watcher {
 
   private async run(): Promise<void> {
     await this.inner.run();
-    // No `.await`: Create pending Promise to keep Node.js event loop alive
-    this.inner.waitForClose();
+    // No `.await`: Create pending Promise to keep Node.js event loop alive.
+    // It rejects only when the runtime drops the task, e.g. the WASI binding is disposed.
+    this.inner.waitForClose().catch(() => {});
   }
 }
 
@@ -216,8 +217,8 @@ export async function createWatcher(
     if (validOptions.length === 0 && hasFailedTasks) {
       const errors = failedSlots[0];
       // Defer so watch() returns the emitter before START/ERROR/END fire, matching
-      // Watcher's nextTick startup. See internal-docs/watch-mode/implementation.md.
-      process.nextTick(() => {
+      // Watcher's microtask startup. See internal-docs/watch-mode/implementation.md.
+      queueMicrotask(() => {
         void emitSetupErrors(emitter, errors, () => closed);
       });
       return;
@@ -235,8 +236,8 @@ export async function createWatcher(
     if (closed) return;
     const errors = [...failedSlots.flat(), toError(err)];
     // Defer so watch() returns the emitter before START/ERROR/END fire, matching
-    // Watcher's nextTick startup. See internal-docs/watch-mode/implementation.md.
-    process.nextTick(() => {
+    // Watcher's microtask startup. See internal-docs/watch-mode/implementation.md.
+    queueMicrotask(() => {
       void emitSetupErrors(emitter, errors, () => closed);
     });
   }

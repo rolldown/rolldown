@@ -434,12 +434,12 @@ function createSchemas() {
     ),
     pollInterval: v.pipe(
       v.optional(v.number()),
-      v.description('Poll interval in milliseconds (only used when usePolling is true)'),
+      v.description('Poll interval in milliseconds (used when usePolling is true, and on WASI)'),
     ),
     compareContentsForPolling: v.pipe(
       v.optional(v.boolean()),
       v.description(
-        'Compare file contents for poll-based watchers (only used when usePolling is true)',
+        'Compare file contents for poll-based watchers (used when usePolling is true, and on WASI)',
       ),
     ),
     useDebounce: v.pipe(

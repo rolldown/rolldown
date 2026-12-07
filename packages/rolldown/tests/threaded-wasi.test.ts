@@ -17,7 +17,7 @@ test.runIf(threadedWasi && !laneIsSingle)('runs MultiThread by default on thread
   // MultiThread here relies on napi's heap-sync workaround; see
   // internal-docs/async-runtime/implementation.md, "Threaded WASI heap sync".
   expect(isThreadedWasi).toBe(true);
-  expect(support).toEqual({ dev: true, watch: false });
+  expect(support).toEqual({ dev: true, watch: true });
 });
 
 test.runIf(threadedWasi && laneIsSingle)(

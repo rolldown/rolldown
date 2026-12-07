@@ -237,8 +237,8 @@ pub struct BindingRuntimeCapabilities {
   /// Dev mode is supported by this runtime: true on MultiThread, false on
   /// CurrentThread.
   pub dev_supported: bool,
-  /// Watch mode is supported by this artifact: true on native, false on every
-  /// wasm artifact.
+  /// Watch mode is supported by this runtime: true on MultiThread, false on
+  /// CurrentThread.
   pub watch_supported: bool,
 }
 
@@ -260,9 +260,9 @@ pub fn get_runtime_capabilities() -> BindingRuntimeCapabilities {
     wasi,
     threads,
     dev_supported: threads,
-    // Static per artifact: the capability contract must not depend on import
-    // order or registration state.
-    watch_supported: !wasi,
+    // The watch debounce sleeps on the MultiThread timer heap; CurrentThread
+    // has no timer driver.
+    watch_supported: threads,
   }
 }
 

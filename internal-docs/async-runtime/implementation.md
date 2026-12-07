@@ -288,11 +288,18 @@ CurrentThread wake (no token crosses JS):
 
 - `devSupported` is true only on MultiThread. `dev()` checks it before any
   callback, plugin hook, worker or `BindingDevEngine`.
-- `watchSupported` is false on every wasm artifact. `watch()` checks it first
-  and throws synchronously, before any options hook or watcher exists.
+- `watchSupported` is also true only on MultiThread: the watch debounce sleeps
+  on the MultiThread timer heap, and CurrentThread has no timer driver (see
+  "Timer host"). `watch()` checks it first and throws synchronously, before
+  any options hook or watcher exists.
+- On wasi-threads only `ROLLDOWN_RUNTIME` selects CurrentThread, so there the
+  error tells the user to unset it.
 - `tests/wasi-runtime-lifecycle-case.mjs` (run by
-  `tests/wasi-runtime-lifecycle.mjs` on both threaded lanes) asserts
-  `getRuntimeSupport().dev === !laneIsSingle`.
+  `tests/wasi-runtime-lifecycle.mjs` on both threaded lanes) asserts that
+  `dev` and `watch` in `getRuntimeSupport()` are both `!laneIsSingle`, and on
+  MultiThread edits a watched file and waits for the rebuild. The threaded
+  WASI CI job also runs `test:watcher` on MultiThread, and the browser suite
+  (`packages/browser-tests`) edits a memfs file under `watch()` in a page.
 
 ### Plugin error metadata
 

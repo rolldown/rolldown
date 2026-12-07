@@ -1,4 +1,4 @@
-import { isWasiTest } from '@tests/runtime-flavor';
+import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
 import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { $, execa } from 'execa';
 import fs from 'node:fs';
@@ -586,8 +586,8 @@ describe('config', () => {
     },
   );
 
-  // Every `-w` test skips on WASI: `watchSupported` is false on every WASI artifact.
-  it.skipIf(isWasiTest)(
+  // Every `-w` test skips on CurrentThread, where `watchSupported` is false.
+  it.skipIf(isSingleThread)(
     'should handle `-c -w` without `-w` being consumed as config filename (#3248)',
     async () => {
       const cwd = cliFixturesDir('cli-config-with-watch');
@@ -635,7 +635,7 @@ describe('watch cli', () => {
     expect(status.exitCode).toBe(0);
   });
 
-  it.skipIf(isWasiTest)('should handle output options', async () => {
+  it.skipIf(isSingleThread)('should handle output options', async () => {
     const cwd = cliFixturesDir('watch-cli-option');
     const controller = new AbortController();
     const child = startRolldown(['index.ts', '-d', 'dist', '-w', '-s'], {
@@ -653,7 +653,7 @@ describe('watch cli', () => {
     expect([child.exitCode, child.signalCode]).toStrictEqual(CANCELLED_EXIT);
   });
 
-  it.skipIf(isWasiTest)('should allow multiply options', async () => {
+  it.skipIf(isSingleThread)('should allow multiply options', async () => {
     const cwd = cliFixturesDir('config-multiply-options');
     const controller = new AbortController();
     const child = startRolldown(['-c', 'rolldown.config.ts', '-d', 'watch-dist-options', '-w'], {
@@ -671,7 +671,7 @@ describe('watch cli', () => {
     expect([child.exitCode, child.signalCode]).toStrictEqual(CANCELLED_EXIT);
   });
 
-  it.skipIf(isWasiTest)('should allow multiply output', async () => {
+  it.skipIf(isSingleThread)('should allow multiply output', async () => {
     const cwd = cliFixturesDir('config-multiply-output');
     const controller = new AbortController();
     const child = startRolldown(['-c', 'rolldown.config.ts', '-d', 'watch-dist-output', '-w'], {
@@ -702,7 +702,7 @@ describe('watch cli', () => {
     expect(cleanStdout(status.stdout)).toMatchSnapshot();
   });
 
-  it.skipIf(isWasiTest)(
+  it.skipIf(isSingleThread)(
     'should require both ROLLDOWN_WATCH and this.meta.watchMode to be true',
     async () => {
       const cwd = cliFixturesDir('watch-mode');
@@ -711,7 +711,7 @@ describe('watch cli', () => {
     },
   );
 
-  it.skipIf(isWasiTest).each(['successful', 'failed'])(
+  it.skipIf(isSingleThread).each(['successful', 'failed'])(
     'should report a finished %s watch round',
     async (round) => {
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-round-'));
@@ -748,7 +748,7 @@ describe('watch cli', () => {
   );
 
   // Windows has no SIGTERM to exit with 0 on.
-  it.skipIf(process.platform === 'win32' || isWasiTest)(
+  it.skipIf(process.platform === 'win32' || isSingleThread)(
     'should close with exit code 0 even when there are errors',
     async () => {
       const cwd = cliFixturesDir('watch-error');

@@ -17,9 +17,9 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 
 - Accepts a single config or an array of configs.
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
-- Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
+- Returns a `RolldownWatcher` immediately. The first build is deferred with `queueMicrotask` so the caller can attach event listeners first. Rollup's constructor uses `process.nextTick(() => this.run())`, which a web page does not have. The order of events is the same: `run()` only starts the coordinator, and each event reaches JS through a `ThreadsafeFunction` call in a later event loop task.
 - A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
-- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or on `process.nextTick` when all tasks fail), unless `close()` has already been called.
+- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or with `queueMicrotask`, like the first build, when all tasks fail), unless `close()` has already been called.
 
 ```typescript
 interface RolldownWatcher {
@@ -483,6 +483,8 @@ impl WatcherEventHandler for NapiWatcherEventHandler {
 ### Event Loop Keepalive
 
 `ThreadsafeFunction` uses `Weak = true` (unref'd), so it doesn't prevent Node.js from exiting. `Watcher::wait_for_close()` returns a `Shared<Future>` that resolves when the coordinator finishes — idempotent, so multiple callers (or late callers after completion) all resolve immediately. The NAPI binding exposes this as `waitForClose()` — the pending JS Promise keeps the event loop alive. This replaces the old `setInterval(() => {}, 1e9)` hack.
+
+`wait_for_close()`'s future always returns `Ok`, so the Promise rejects only when the runtime drops the task (for example, the WASI binding is disposed while a watcher is live). `Watcher.run()` ignores that rejection.
 
 ```
 constructor(options, listener)  // creates Watcher with handler, ready to run

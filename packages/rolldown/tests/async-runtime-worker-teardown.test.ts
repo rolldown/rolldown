@@ -2,12 +2,10 @@ import { spawnSync } from 'node:child_process';
 import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { getRuntimeSupport } from 'rolldown/experimental';
+import { isWasiTest } from '@tests/runtime-flavor';
 import * as bindingModule from '../src/binding.cjs';
 import { expect, test } from 'vitest';
 
-// Watch mode is supported only by the native binary.
-const native = getRuntimeSupport().watch;
 const testsDir = fileURLToPath(new URL('.', import.meta.url));
 const loaderCancellationChildPath = nodePath.join(
   testsDir,
@@ -25,7 +23,7 @@ const hasSchedulerLifecycleProbes =
   (typeof asyncRuntimeProbes.__rolldownTestStartAsyncRuntime === 'function' &&
     typeof asyncRuntimeProbes.__rolldownTestStopAsyncRuntime === 'function');
 
-test.runIf((native || requireSharedRuntime) && hasSchedulerLifecycleProbes)(
+test.runIf((!isWasiTest || requireSharedRuntime) && hasSchedulerLifecycleProbes)(
   'terminating a worker with a pending loader task does not panic or poison the main realm',
   { timeout: 30_000 },
   () => {

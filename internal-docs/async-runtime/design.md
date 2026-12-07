@@ -31,9 +31,10 @@ The machinery: [implementation.md](./implementation.md).
    spawn threads.
 
    No CurrentThread artifact runs timers. The watch debounce is the only
-   `sleep_until` caller, and watch runs only on native, which is MultiThread.
-   So the binding answers the cli loaders' `registerTimerHost` without a timer
-   driver, and a CurrentThread `sleep_until` panics loudly instead of hanging.
+   `sleep_until` caller, and watch runs only on MultiThread (native, and
+   threaded WASI by default). So the binding answers the cli loaders'
+   `registerTimerHost` without a timer driver, and a CurrentThread
+   `sleep_until` panics loudly instead of hanging.
 
    On `wasm32-wasip1-threads` the default is 2 workers (clamped to [2, 4]).
    Every thread allocates through wasi-libc dlmalloc, whose global lock spins
@@ -47,12 +48,22 @@ The machinery: [implementation.md](./implementation.md).
    and napi's heap-sync allocator lock
    ([napi-rs `wasi-heap-sync-design.md`](https://github.com/napi-rs/napi-rs/blob/main/cli/docs/wasi-heap-sync-design.md)).
 
-   The capability contract follows the flavor in effect: dev mode needs
-   MultiThread, and watch is unsupported on every WASI artifact. `watch()`
-   throws `UnsupportedRuntimeFeatureError` synchronously and `dev()` rejects
-   with it, both before any callback, plugin hook, watcher or runtime setup
-   exists, so there is nothing to tear down. Callers check
-   `getRuntimeSupport()` first or catch the error.
+   The capability contract follows the flavor in effect: dev and watch mode
+   need MultiThread. Watch was off on every WASI artifact because WASI ran
+   only CurrentThread, which has no timer driver for the watch debounce.
+   MultiThread has one, so watch is on for threaded WASI under MultiThread:
+   in Node, in WebContainer and in a cross-origin isolated page. Wasm has no
+   OS file events, so notify's `RecommendedWatcher` there is its
+   `PollWatcher`: each watch task starts one std thread (one more Worker)
+   that stats every watched path every 100 ms, and the first rebuild starts
+   the timer thread (another Worker). Idle CPU grows with the watched files
+   (M4 Pro, Node: 100 files 2%, 1,000 files 9%, 5,000 files 22% of one
+   core); `watch.watcher.pollInterval` lowers it. Native uses OS events and
+   costs about nothing while idle. `watch()` throws
+   `UnsupportedRuntimeFeatureError` synchronously and `dev()` rejects with it,
+   both before any callback, plugin hook, watcher or runtime setup exists, so
+   there is nothing to tear down. Callers check `getRuntimeSupport()` first or
+   catch the error.
 
    On threaded WASI under Node the loader preloads one pool Worker per
    MultiThread worker at load, taking the Worker boot off the first build. The

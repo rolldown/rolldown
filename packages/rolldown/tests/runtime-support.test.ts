@@ -1,12 +1,12 @@
-import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
+import { isSingleThread } from '@tests/runtime-flavor';
 import { rolldown } from 'rolldown';
 import { getRuntimeSupport } from 'rolldown/experimental';
 import { describe, expect, test } from 'vitest';
 
 describe('getRuntimeSupport', () => {
   test('reports the workflow support of the loaded binding', () => {
-    // `dev` needs MultiThread; `watch` runs only on the native binary.
-    expect(getRuntimeSupport()).toEqual({ dev: !isSingleThread, watch: !isWasiTest });
+    // `dev` and `watch` need MultiThread.
+    expect(getRuntimeSupport()).toEqual({ dev: !isSingleThread, watch: !isSingleThread });
   });
 
   test('preserves structured plugin error metadata', async () => {

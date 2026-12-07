@@ -1,5 +1,5 @@
 import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
-import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
+import { isSingleThread } from '@tests/runtime-flavor';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1226,7 +1226,7 @@ describe('persistent cache', () => {
     const outputHas = (text: string) =>
       fs.readFileSync(path.join(root, 'dist', 'main.js'), 'utf8').includes(text);
 
-    test.skipIf(isWasiTest)(
+    test.skipIf(isSingleThread)(
       'watch mode: each rebuild gives the same `meta` as without the cache',
       async () => {
         const original = `/* key: first */\nexport const a = 'a';\n`;
@@ -1323,7 +1323,7 @@ describe('persistent cache', () => {
       60_000,
     );
 
-    test.skipIf(isWasiTest)(
+    test.skipIf(isSingleThread)(
       'watch mode: an assignment in an earlier build does not stay',
       async () => {
         // main.js -> b.js -> c.js. So the hooks of `c.js` run after the hooks of `b.js`.
@@ -1369,7 +1369,7 @@ describe('persistent cache', () => {
       60_000,
     );
 
-    test.skipIf(isWasiTest)(
+    test.skipIf(isSingleThread)(
       'watch mode: hooks that use `meta` through `this.getModuleInfo` run in every build',
       async () => {
         const writer = (text: string) => `/* ${text} */\nconsole.log('writer');\n`;
@@ -2325,7 +2325,7 @@ describe('persistent cache', () => {
     expect(changed.filter((c) => c.includes('.transform:')).length).toBe(4);
   });
 
-  test.skipIf(isWasiTest)(
+  test.skipIf(isSingleThread)(
     'results saved in watch mode are not reused by a build outside watch mode',
     async () => {
       writeFiles(BASIC_FILES);

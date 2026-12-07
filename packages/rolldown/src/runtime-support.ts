@@ -15,11 +15,6 @@ const FEATURE_NAMES: Record<RuntimeFeature, string> = {
   watch: 'watch()',
 };
 
-const FEATURE_ALTERNATIVES: Record<RuntimeFeature, string> = {
-  dev: 'Use a MultiThread runtime.',
-  watch: 'Use one-shot builds on WASI or run watch mode with a native binding.',
-};
-
 export class UnsupportedRuntimeFeatureError extends Error {
   readonly code = 'ERR_ROLLDOWN_UNSUPPORTED_RUNTIME_FEATURE';
   readonly feature: RuntimeFeature;
@@ -27,9 +22,15 @@ export class UnsupportedRuntimeFeatureError extends Error {
 
   constructor(feature: RuntimeFeature) {
     const runtime = binding.getRuntimeCapabilities();
+    // On wasi-threads only `ROLLDOWN_RUNTIME` selects CurrentThread.
+    const alternative =
+      runtime.target === 'wasi-threads'
+        ? 'Unset ROLLDOWN_RUNTIME (for example ROLLDOWN_RUNTIME=single) ' +
+          'to use the default MultiThread runtime.'
+        : 'Use a MultiThread runtime.';
     super(
       `${FEATURE_NAMES[feature]} is not supported by Rolldown's ${runtime.flavor} runtime ` +
-        `on the ${runtime.target} target. ${FEATURE_ALTERNATIVES[feature]}`,
+        `on the ${runtime.target} target. ${alternative}`,
     );
     this.name = 'UnsupportedRuntimeFeatureError';
     this.feature = feature;

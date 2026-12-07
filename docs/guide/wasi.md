@@ -14,8 +14,8 @@ The two Wasm packages trade speed for memory. Pick the one that fits:
   more memory: its Wasm memory starts at 1 GiB. Shared memory needs
   `SharedArrayBuffer`, so serve the page with
   `Cross-Origin-Opener-Policy: same-origin` and
-  `Cross-Origin-Embedder-Policy: require-corp`. It has the `rolldown` API
-  except `watch()` (see the [support matrix](#support-matrix)).
+  `Cross-Origin-Embedder-Policy: require-corp`. It has the `rolldown` API,
+  `watch()` included (see the [support matrix](#support-matrix)).
 - `@rolldown/workerd` has no threads and needs no cross-origin isolation. It
   uses less memory (an instance starts at 8 MiB) and builds more slowly. It has
   `build()`, `transform()` and `minify()`, with no file system, dev server or
@@ -72,10 +72,18 @@ WASI is the Node.js fallback and `@rolldown/browser`.
 | --------------------------------- | ------ | ------------------------------ | ------------------- |
 | One-shot `rolldown()` / `build()` | Yes    | Yes                            | `build()`           |
 | `dev()` (`dev`)                   | Yes    | Yes on `MultiThread` (default) | No                  |
-| `watch()` (`watch`)               | Yes    | No                             | No                  |
+| `watch()` (`watch`)               | Yes    | Yes on `MultiThread` (default) | No                  |
 
 Unsupported features throw `ERR_ROLLDOWN_UNSUPPORTED_RUNTIME_FEATURE` before
 any work starts, so they fail at once instead of hanging.
+
+`watch()` works on threaded WASI in Node.js, in WebContainer and in a
+cross-origin isolated web page. Wasm gets no file change events from the
+system, so the watcher checks every watched file every 100 ms, on its own
+Worker. The first rebuild also starts the runtime's timer thread, one more
+Worker. Idle CPU use grows with the number of watched files. Set
+[`watch.watcher.pollInterval`](/reference/InputOptions.watch) to check less
+often.
 
 `viteImportGlobPlugin()` does not follow directory symlinks on WASI.
 

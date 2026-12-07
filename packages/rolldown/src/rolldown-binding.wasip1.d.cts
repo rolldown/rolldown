@@ -3301,8 +3301,8 @@ export interface BindingRuntimeCapabilities {
    */
   devSupported: boolean
   /**
-   * Watch mode is supported by this artifact: true on native, false on every
-   * wasm artifact.
+   * Watch mode is supported by this runtime: true on MultiThread, false on
+   * CurrentThread.
    */
   watchSupported: boolean
 }

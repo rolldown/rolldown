@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
@@ -50,7 +59,7 @@ assert.equal(
     ? 'CurrentThread schedules on the calling lane only'
     : 'MultiThread runs the scheduler on its own worker threads',
 );
-assert.deepEqual(getRuntimeSupport(), { dev: !laneIsSingle, watch: false });
+assert.deepEqual(getRuntimeSupport(), { dev: !laneIsSingle, watch: !laneIsSingle });
 
 await check('worker loader retries rejected inherited execArgv', () => {
   const probe = spawnSync(
@@ -96,27 +105,67 @@ await check('loader cleanup settles pending work and supports same-realm reload'
   assert.match(probe.stdout, /WASI loader context cleanup and reload completed/);
 });
 
-await check('watch throws before setup', () => {
-  let optionsHookCalls = 0;
-  assert.throws(
-    () =>
-      watch({
-        input: 'virtual:unsupported-watch',
-        plugins: [
-          {
-            name: 'unsupported-watch',
-            options(options) {
-              optionsHookCalls += 1;
-              return options;
+// `watch()` needs MultiThread: its debounce sleeps on the MultiThread timer heap.
+if (laneIsSingle) {
+  await check('watch throws before setup', () => {
+    let optionsHookCalls = 0;
+    assert.throws(
+      () =>
+        watch({
+          input: 'virtual:unsupported-watch',
+          plugins: [
+            {
+              name: 'unsupported-watch',
+              options(options) {
+                optionsHookCalls += 1;
+                return options;
+              },
             },
-          },
-        ],
-      }),
-    (error) =>
-      error?.code === 'ERR_ROLLDOWN_UNSUPPORTED_RUNTIME_FEATURE' && error?.feature === 'watch',
-  );
-  assert.equal(optionsHookCalls, 0);
-});
+          ],
+        }),
+      (error) =>
+        error?.code === 'ERR_ROLLDOWN_UNSUPPORTED_RUNTIME_FEATURE' &&
+        error?.feature === 'watch' &&
+        error.message.includes('Unset ROLLDOWN_RUNTIME'),
+    );
+    assert.equal(optionsHookCalls, 0);
+  });
+} else {
+  // The edit covers change detection (a poll watcher on wasm) and the debounce sleep.
+  await check('watch rebuilds after an edit, closes and leaves the runtime usable', async () => {
+    const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'rolldown-wasi-watch-')));
+    const input = path.join(dir, 'main.js');
+    const output = path.join(dir, 'dist/main.js');
+    writeFileSync(input, 'export const value = "before-edit";');
+    let settle;
+    const nextEnd = () => new Promise((resolve, reject) => (settle = { resolve, reject }));
+    let ended = nextEnd();
+    const watcher = watch({
+      input,
+      cwd: dir,
+      logLevel: 'silent',
+      output: { dir: path.join(dir, 'dist') },
+    });
+    watcher.on('event', async (event) => {
+      if (event.code === 'BUNDLE_END' || event.code === 'ERROR') await event.result.close();
+      if (event.code === 'ERROR') settle.reject(event.error);
+      if (event.code === 'END') settle.resolve();
+    });
+    try {
+      await ended;
+      assert.match(readFileSync(output, 'utf8'), /before-edit/);
+      ended = nextEnd();
+      writeFileSync(input, 'export const value = "after-edit";');
+      await withTimeout(ended, 30_000, 'watch did not rebuild after the edit');
+      assert.match(readFileSync(output, 'utf8'), /after-edit/);
+    } finally {
+      await watcher.close();
+      rmSync(dir, { force: true, recursive: true });
+    }
+
+    await generateAndClose('restart-after-watch');
+  });
+}
 
 await check('operation rejection releases the runtime for a restart', async () => {
   const operationError = new Error('injected scan failure');

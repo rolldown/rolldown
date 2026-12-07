@@ -95,3 +95,48 @@ test('the packed @rolldown/browser bundles in the browser', async () => {
     await bundle.close();
   }
 });
+
+// The page has no `process`, and the wasm watcher polls the in-memory file system, so this covers
+// both the browser build of the watch path and change detection through memfs.
+test('watch() rebuilds after an in-memory file changes', { timeout: 30_000 }, async () => {
+  const { memfs } = await import('@rolldown/browser/experimental');
+  if (!memfs) {
+    throw new Error('the browser build must export memfs');
+  }
+  memfs.volume.fromJSON({
+    '/watch/main.js': "import { value } from './dep.js';\nconsole.log(value);\n",
+    '/watch/dep.js': "export const value = 'before-edit';\n",
+  });
+  const readOutput = () => String(memfs.fs.readFileSync('/watch/dist/main.js', 'utf8'));
+
+  let settle!: { resolve: () => void; reject: (error: Error) => void };
+  const nextEnd = () => new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
+  let ended = nextEnd();
+  const changed: string[] = [];
+  const watcher = rolldownBrowser.watch({
+    input: '/watch/main.js',
+    cwd: '/watch',
+    output: { dir: '/watch/dist' },
+  });
+  watcher.on('change', (id) => {
+    changed.push(id);
+  });
+  watcher.on('event', async (event) => {
+    if (event.code === 'BUNDLE_END' || event.code === 'ERROR') await event.result.close();
+    if (event.code === 'ERROR') settle.reject(event.error);
+    if (event.code === 'END') settle.resolve();
+  });
+
+  try {
+    await ended;
+    expect(readOutput()).toContain('before-edit');
+
+    ended = nextEnd();
+    memfs.fs.writeFileSync('/watch/dep.js', "export const value = 'after-edit';\n");
+    await ended;
+    expect(changed).toContain('/watch/dep.js');
+    expect(readOutput()).toContain('after-edit');
+  } finally {
+    await watcher.close();
+  }
+});

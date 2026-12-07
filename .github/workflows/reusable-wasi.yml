@@ -56,7 +56,7 @@ jobs:
       - name: Stability Test (threaded WASI, MultiThread default)
         run: timeout 300 vp run --filter rolldown-tests test:stability
 
-      # Pins the lane's shape: MultiThread, and `dev()` builds.
+      # Pins the lane's shape: MultiThread, and `dev()` and `watch()` build.
       - name: Threaded WASI Runtime Lifecycle Test (MultiThread default)
         run: vp run --filter rolldown-tests test:wasi-runtime-lifecycle
 
@@ -75,6 +75,12 @@ jobs:
           ROLLDOWN_EXPECT_WASI_THREADS: '1'
         run: timeout 300 vp run --filter rolldown-tests test:wasi
 
+      # `watch()` runs on MultiThread. `test:main` leaves the watcher suites out.
+      - name: Watcher tests on the threaded build (MultiThread default)
+        env:
+          ROLLDOWN_WASI_TEST: '1'
+        run: timeout 300 vp run --filter rolldown-tests test:watcher
+
       # `timeout` turns a hung suite into a failed step instead of a spent job budget.
       - name: Node Test (threaded WASI, CurrentThread, ROLLDOWN_RUNTIME=single)
         env:
@@ -86,7 +92,7 @@ jobs:
           ROLLDOWN_RUNTIME: single
         run: timeout 300 vp run --filter rolldown-tests test:stability
 
-      # Pins the CurrentThread shape: one lane, and `dev()` fails closed.
+      # Pins the CurrentThread shape: one lane, and `dev()` and `watch()` fail closed.
       - name: Threaded WASI Runtime Lifecycle Test (CurrentThread, ROLLDOWN_RUNTIME=single)
         env:
           ROLLDOWN_RUNTIME: single
@@ -184,8 +190,8 @@ jobs:
         run: vp run --filter rolldown-tests test:wasi
 
       # `@example/typescript` is shared with the watch example, which is unsupported on
-      # WASI; its basic and chunk-import-map cases are covered by the native `Build Examples`
-      # step of the `Node Test` job in reusable-node-test.yml.
+      # threadless WASI; its basic and chunk-import-map cases are covered by the native
+      # `Build Examples` step of the `Node Test` job in reusable-node-test.yml.
       # `@example/native-magic-string` is excluded because it depends on a native-only addon.
       - name: Build Examples
         run: vp run --filter '@example/*' --filter '!@example/native-magic-string' --filter '!@example/typescript' build

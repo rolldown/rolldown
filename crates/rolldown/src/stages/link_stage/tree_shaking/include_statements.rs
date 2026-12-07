@@ -701,6 +701,23 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
 
   include_side_effectful_dependencies(ctx, module);
 
+  // An unused source phase import of an external with side effects stays, as Rollup keeps
+  // `import 'ext'`. Without tree shaking, every unused source phase import stays. The output keeps
+  // `import source x from 'ext'`, which needs its binding.
+  // See internal-docs/source-phase-imports/design.md, principle 6.
+  module.named_imports.iter().for_each(|(symbol, named_import)| {
+    let rec = &module.import_records[named_import.record_idx];
+    if rec.is_source_phase()
+      && (!ctx.tree_shaking
+        || rec.resolved_module.is_some_and(|idx| {
+          let importee = &ctx.modules[idx];
+          importee.is_external() && importee.side_effects().has_side_effects()
+        }))
+    {
+      push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
+    }
+  });
+
   if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
     // `eval` can observe any module-level binding, so every import must survive.
     module.named_imports.keys().for_each(|symbol| {

@@ -59,6 +59,7 @@ use crate::utils::external_import_interop::import_record_needs_interop;
 
 mod hmr;
 mod rename;
+mod source_phase;
 
 #[derive(Clone, Copy)]
 enum DeferredRequest {

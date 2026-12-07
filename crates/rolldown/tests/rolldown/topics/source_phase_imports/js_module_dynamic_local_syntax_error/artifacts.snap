@@ -1,0 +1,65 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## NON_EXTERNAL_SOURCE_PHASE_IMPORT
+
+```text
+[NON_EXTERNAL_SOURCE_PHASE_IMPORT] "./dep.js" cannot be imported in the source phase. Rolldown supports source phase imports of external modules only. This `import.source()` call rejects with a `SyntaxError` at runtime.
+   ╭─[ class.js:4:52 ]
+   │
+ 4 │ export const loadNextToClass = () => import.source('./dep.js');
+   │                                                    ─────┬────  
+   │                                                         ╰────── 
+───╯
+
+```
+
+## NON_EXTERNAL_SOURCE_PHASE_IMPORT
+
+```text
+[NON_EXTERNAL_SOURCE_PHASE_IMPORT] "./dep.js" cannot be imported in the source phase. Rolldown supports source phase imports of external modules only. This `import.source()` call rejects with a `SyntaxError` at runtime.
+   ╭─[ main.js:4:41 ]
+   │
+ 4 │ export const load = () => import.source('./dep.js');
+   │                                         ─────┬────  
+   │                                              ╰────── 
+───╯
+
+```
+
+## NON_EXTERNAL_SOURCE_PHASE_IMPORT
+
+```text
+[NON_EXTERNAL_SOURCE_PHASE_IMPORT] "./dep.js" cannot be imported in the source phase. Rolldown supports source phase imports of external modules only. This `import.source()` call rejects with a `SyntaxError` at runtime.
+   ╭─[ param.js:3:24 ]
+   │
+ 3 │   return import.source('./dep.js');
+   │                        ─────┬────  
+   │                             ╰────── 
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// param.js
+async function loadWithParam(SyntaxError$3) {
+	return Promise.reject(/* @__PURE__ */ new SyntaxError("\"./dep.js\" has no source representation"));
+}
+// class.js
+var SyntaxError$2 = class {};
+const LocalError = SyntaxError$2;
+const loadNextToClass = () => Promise.reject(/* @__PURE__ */ new SyntaxError("\"./dep.js\" has no source representation"));
+// other.js
+var SyntaxError$1 = class {};
+const OtherError = SyntaxError$1;
+// main.js
+const load = () => Promise.reject(/* @__PURE__ */ new SyntaxError("\"./dep.js\" has no source representation"));
+export { LocalError, OtherError, load, loadNextToClass, loadWithParam };
+
+```

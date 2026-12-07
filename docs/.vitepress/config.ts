@@ -57,6 +57,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Native MagicString', link: '/in-depth/native-magic-string.md' },
       { text: 'Build Report', link: '/in-depth/build-report.md' },
       { text: 'Perf Kit', link: '/in-depth/perf-kit.md' },
+      { text: 'Source Phase Imports', link: '/in-depth/source-phase-imports.md' },
     ],
   },
   {

@@ -1,0 +1,10 @@
+{
+  "_comment": "`import.source()` of an external keeps its options and renders a legacy `assert` key as `with`, as `import()` does. The output is not run: Node.js 24 and 26 do not parse a second argument of `import.source()` or a `with` clause on `import source`.",
+  "config": {
+    "external": ["ext-a"],
+    "experimental": {
+      "importAttributes": true
+    }
+  },
+  "expectExecuted": false
+}

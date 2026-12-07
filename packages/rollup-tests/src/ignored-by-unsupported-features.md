@@ -24,6 +24,7 @@
  - rollup@form@import-attributes@keep-dynamic-attributes-default: keep import attributes for dynamic imports@generates es
  - rollup@form@import-attributes@keep-dynamic-attributes-with: keep import attributes for dynamic imports with "with" key@generates es
  - rollup@form@import-attributes@plugin-attributes-resolvedynamicimport: allows plugins to read and write import attributes in resolveDynamicImport
+ - rollup@function@source-phase-dynamic-import-error-resolved: throws for non-external dynamic source phase imports with dynamic attributes
 
 ### The plugin `sequential` is not supported
  - rollup@function@enforce-sequential-plugin-order: allows to enforce sequential plugin hook order for parallel plugin hooks
@@ -439,13 +440,6 @@
 ### Invalid attributes in the `import()` options of an external are kept instead of removed
  - rollup@form@import-attributes@attribute-shapes: handles special shapes of attributes
 
-### Source phase import is not supported
- - rollup@form@source-phase-imports-external: preserves source phase import externals
- - rollup@function@source-phase-dynamic-import-error-resolved: throws for non-external dynamic source phase imports with dynamic attributes
- - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports
- - rollup@function@source-phase-format-unsupported: throws for source phase imports in non-ES output formats
- - rollup@function@source-phase-import-error: throws for non-external source phase imports
-
 ### watch behavior is not compatible yet
  - rollup@hooks@allows to enforce plugin hook order in watch mode
 
@@ -503,6 +497,9 @@
  - rollup@function@close-bundle-error@compound: preserves the compound build and buildEnd error when closeBundle rejects (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@standalone: reports closeBundle errors when closing a successful build (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@successful-cleanup: preserves the build error after successful closeBundle cleanup (https://github.com/rollup/rollup/pull/6554 not ported)
+ - rollup@function@source-phase-import-error: throws for non-external source phase imports (Rolldown adds the `id` of the importer)
+ - rollup@function@source-phase-format-unsupported: throws for source phase imports in non-ES output formats (Rolldown adds the `id` of the importer)
+ - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports (Rolldown warns, and the `import.source()` call rejects with a `SyntaxError` at runtime, as in the spec)
 
 
 ### The error/warning not implement

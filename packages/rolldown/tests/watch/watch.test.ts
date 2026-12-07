@@ -1339,8 +1339,10 @@ test.concurrent(
     const watchFiles = await bundle.watchFiles;
     await bundle.close();
 
-    expect(watchFiles).toContain(path.join(cwd, 'main.js'));
-    expect(watchFiles).toContain(path.join(cwd, 'loaded.js'));
+    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
+    const dir = path.basename(cwd);
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/main.js`));
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/loaded.js`));
   },
 );
 
@@ -1389,7 +1391,8 @@ test.concurrent(
     await bundle.close();
 
     expect(loaded.sort()).toEqual(Object.values(ids).sort());
-    expect(watchFiles).toEqual([path.join(cwd, 'main.js')]);
+    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
+    expect(normalized).toEqual([expect.stringContaining(`${path.basename(cwd)}/main.js`)]);
   },
 );
 
@@ -1433,6 +1436,115 @@ test.concurrent(
       await expect
         .poll(() => fs.readFileSync(output, 'utf-8'), { timeout: 10_000 })
         .toContain('NOTE-v2');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+test.concurrent(
+  'the originalFileName of an emitted asset should be watched',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watchFiles-original-file-name', retryCount, {
+      'main.js': `console.log('main')`,
+      'relative.txt': 'relative',
+      'absolute.txt': 'absolute',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    const bundle = await rolldown({
+      cwd,
+      input: 'main.js',
+      plugins: [
+        {
+          name: 'test-emit',
+          buildStart() {
+            this.emitFile({ type: 'asset', originalFileName: 'relative.txt', source: 'a' });
+            this.emitFile({
+              type: 'asset',
+              originalFileName: path.join(cwd, 'absolute.txt'),
+              source: 'b',
+            });
+            // An empty name names no file, so `cwd` itself must not be watched. The JS API drops
+            // the name before it reaches Rust.
+            this.emitFile({ type: 'asset', originalFileName: '', source: 'c' });
+          },
+        },
+      ],
+    });
+    await bundle.generate();
+    const watchFiles = await bundle.watchFiles;
+    await bundle.close();
+
+    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
+    const dir = path.basename(cwd);
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/relative.txt`));
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/absolute.txt`));
+    expect(normalized).not.toContainEqual(expect.stringMatching(new RegExp(`${dir}/?$`)));
+  },
+);
+
+test.concurrent(
+  'watch rebuilds when the originalFileName of an emitted asset changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watch-original-file-name', retryCount, {
+      'main.js': `import url from './logo.txt?url';\nconsole.log(url);\n`,
+      'logo.txt': 'LOGO-v1',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+    const logo = path.join(cwd, 'logo.txt');
+    const outDir = path.join(cwd, 'dist');
+    const assetsText = () =>
+      fs.existsSync(outDir)
+        ? fs
+            .readdirSync(outDir, { recursive: true, encoding: 'utf-8' })
+            .filter((f) => f.endsWith('.txt'))
+            .map((f) => fs.readFileSync(path.join(outDir, f), 'utf-8'))
+            .join('\n')
+        : '';
+
+    // The shape of Vite's `vite:asset` for `?url`: the module id has a query, so the module is not
+    // watched, and the asset names its source file relative to the root.
+    const watcher = watch({
+      cwd,
+      input: 'main.js',
+      output: { dir: outDir },
+      plugins: [
+        {
+          name: 'url',
+          resolveId(source) {
+            if (source === './logo.txt?url') return `${logo}?url`;
+          },
+          load(id) {
+            if (id !== `${logo}?url`) return;
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: 'logo.txt',
+              originalFileName: 'logo.txt',
+              source: fs.readFileSync(logo, 'utf-8'),
+            });
+            return `export default import.meta.ROLLUP_FILE_URL_${referenceId};`;
+          },
+        },
+      ],
+    });
+    try {
+      await waitBuildFinished(watcher);
+      expect(assetsText()).toContain('LOGO-v1');
+
+      await editFile(logo, 'LOGO-v2');
+      await expect.poll(assetsText, { timeout: 10_000 }).toContain('LOGO-v2');
     } finally {
       await watcher.close();
     }

@@ -438,11 +438,16 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   /// The tsconfig is also a transform dependency: it affects `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
-  /// `records` is true when the task records its hooks to save a result.
+  /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
+  /// when the persistent cache made a module key, which it does only for a file.
   /// See internal-docs/watch-mode/implementation.md.
-  async fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
+  async fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
     let raw_id = self.resolved_id.id.raw_id();
-    if is_read_from_disk || self.is_existing_file_id().await {
+    // A plugin may already watch the path, as the builtin asset-module plugin does.
+    if is_read_from_disk
+      || self.ctx.plugin_driver.watch_files.contains(raw_id)
+      || self.is_existing_file_id(has_module_key).await
+    {
       let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
         self.resolved_id.id.as_arc_str().clone()
       } else {
@@ -468,10 +473,14 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   /// An id with a `?` is not checked: a query names another module than the file, and whether
   /// `a.svg?raw` follows `a.svg` is the open question in
   /// https://github.com/rolldown/rolldown/issues/10962.
-  async fn is_existing_file_id(&self) -> bool {
+  /// `is_known_file` skips the stat when the caller already knows that the file exists.
+  async fn is_existing_file_id(&self, is_known_file: bool) -> bool {
     let Some(path) = self.resolved_id.id.as_path() else { return false };
     if self.resolved_id.id.raw_id().contains('?') {
       return false;
+    }
+    if is_known_file {
+      return true;
     }
     let fs = self.ctx.fs.clone();
     let path = path.to_path_buf();
@@ -524,7 +533,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false).await;
+    self.watch_module_files(saved.is_read_from_disk, false, true).await;
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -621,7 +630,9 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     )
     .await;
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
-    self.watch_module_files(is_read_from_disk, cache_recorder.is_some()).await;
+    // Without a saved result, the task records exactly when the cache made a module key.
+    let records = cache_recorder.is_some();
+    self.watch_module_files(is_read_from_disk, records, records).await;
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
         BuildDiagnostic::unloadable_dependency(

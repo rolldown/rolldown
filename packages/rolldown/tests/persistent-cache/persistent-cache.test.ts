@@ -298,6 +298,7 @@ describe('persistent cache', () => {
       'note.txt': 'NOTE-v1',
     });
     const note = path.join(src, 'note.txt');
+    const watchedNote = expect.stringContaining(`${path.basename(root)}/src/note.txt`);
     async function buildNote(calls: string[]) {
       const bundle = await rolldown({
         input: path.join(src, 'main.js'),
@@ -319,18 +320,19 @@ describe('persistent cache', () => {
       });
       try {
         const { output } = await bundle.generate({ format: 'esm' });
-        return { code: output[0].code, watchFiles: await bundle.watchFiles };
+        const watchFiles = (await bundle.watchFiles).map((f) => f.replace(/\\/g, '/'));
+        return { code: output[0].code, watchFiles };
       } finally {
         await bundle.close();
       }
     }
 
     const first: string[] = [];
-    expect((await buildNote(first)).watchFiles).toContain(note);
+    expect((await buildNote(first)).watchFiles).toContainEqual(watchedNote);
     expect(first).toEqual(['note.txt']);
 
     const second: string[] = [];
-    expect((await buildNote(second)).watchFiles).toContain(note);
+    expect((await buildNote(second)).watchFiles).toContainEqual(watchedNote);
     expect(second).toEqual([]);
 
     writeOld(note, 'NOTE-v2');
@@ -338,6 +340,46 @@ describe('persistent cache', () => {
     const out3 = await buildNote(third);
     expect(third).toEqual(['note.txt']);
     expect(out3.code).toContain('NOTE-v2');
+  });
+
+  test('the originalFileName of an asset that a cached `transform` emits is watched, also when the result is reused', async () => {
+    writeFiles({ 'main.js': `console.log('main');\n`, 'asset.txt': 'ASSET' });
+    async function buildAsset(calls: string[]) {
+      const bundle = await rolldown({
+        input: path.join(src, 'main.js'),
+        cwd: root,
+        plugins: [
+          {
+            name: 'emit',
+            transform: {
+              cache: true,
+              handler(code, id) {
+                if (!id.startsWith(src)) return null;
+                calls.push(rel(id));
+                this.emitFile({ type: 'asset', originalFileName: 'src/asset.txt', source: 'a' });
+                return code;
+              },
+            },
+          },
+        ],
+        experimental: { cache: { dir: cacheDir } },
+      });
+      try {
+        await bundle.generate({ format: 'esm' });
+        return (await bundle.watchFiles).map((f) => f.replace(/\\/g, '/'));
+      } finally {
+        await bundle.close();
+      }
+    }
+    const watchedAsset = expect.stringContaining(`${path.basename(root)}/src/asset.txt`);
+
+    const first: string[] = [];
+    expect(await buildAsset(first)).toContainEqual(watchedAsset);
+    expect(first).toEqual(['main.js']);
+
+    const second: string[] = [];
+    expect(await buildAsset(second)).toContainEqual(watchedAsset);
+    expect(second).toEqual([]);
   });
 
   test('`this.markNotCacheable` gives the module of the hook call no saved result', async () => {

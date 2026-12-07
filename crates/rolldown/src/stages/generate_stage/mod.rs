@@ -608,14 +608,21 @@ impl<'a> GenerateStage<'a> {
 
     let normalize = |path: &Path| path.normalize().expect_to_slash();
     let removed = &chunk_graph.post_chunk_optimization_operations;
-    let explicit_names: FxHashSet<_> = chunk_graph
+    let fixed_names: FxHashSet<_> = chunk_graph
       .chunk_idx_to_reference_ids
       .keys()
       .filter(|idx| !removed.contains_key(idx))
       .filter_map(|&idx| chunk_graph.chunk_table[idx].file_name.as_ref())
       .map(|name| normalize(name.as_path()))
+      .chain(
+        self
+          .plugin_driver
+          .file_emitter
+          .asset_and_prebuilt_chunk_filenames()
+          .map(|name| normalize(name.as_path())),
+      )
       .collect();
-    if explicit_names.is_empty() {
+    if fixed_names.is_empty() {
       return;
     }
     let map_files =
@@ -630,7 +637,7 @@ impl<'a> GenerateStage<'a> {
         && !removed.contains_key(idx)
       {
         let name = normalize(name.as_path());
-        if !explicit_names.contains(&name) {
+        if !fixed_names.contains(&name) {
           continue;
         }
         let reserved = reserved_names.get_or_insert_with(|| {

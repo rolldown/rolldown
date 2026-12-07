@@ -4,10 +4,9 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
-  ModuleType, NormalModule, NormalModuleTaskResult, ResolvedId, SourceMapGenMsg,
-  SourcemapChainElement, StrOrBytes, WatchPath, side_effects::HookSideEffects,
-  try_extract_lazy_barrel_info,
+  FlatOptions, ImportKind, ModuleIdx, ModuleInfoSideEffects, ModuleLoaderMsg, ModuleType,
+  NormalModule, NormalModuleTaskResult, ResolvedId, SourceMapGenMsg, SourcemapChainElement,
+  StrOrBytes, WatchPath, side_effects::HookSideEffects, try_extract_lazy_barrel_info,
 };
 use rolldown_error::{
   BuildDiagnostic, BuildResult, DiagnosticOptions, EventKindSwitcher,
@@ -24,9 +23,7 @@ use rolldown_fs::FileSystem;
 use rolldown_plugin::ContextLoadProgress;
 
 use crate::{
-  ecmascript::ecma_module_view_factory::{
-    CreateEcmaViewReturn, create_ecma_view, declared_side_effects_without_hook,
-  },
+  ecmascript::ecma_module_view_factory::{CreateEcmaViewReturn, create_ecma_view},
   persistent_cache::{
     DependencyStateReader, ModuleKey, ScanCacheSession,
     saved_result::{SavedResolve, SavedResult},
@@ -159,17 +156,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
 
     let side_effects_without_hook =
-      declared_side_effects_without_hook(&self.ctx.options, &self.resolved_id);
-    // `getModuleInfo` shows the declared value from the start, so `load` already sees it, as in
-    // Rollup.
-    self.ctx.set_module_info(ModuleInfo::placeholder(
-      id.clone(),
-      self.is_user_defined_entry,
-      Some(ModuleInfoSideEffects {
-        decided: self.resolved_id.side_effects.map(HookSideEffects::declared),
-        without_hook: side_effects_without_hook,
-      }),
-    ));
+      self.ctx.set_unparsed_module_info(&self.resolved_id, self.is_user_defined_entry);
 
     let cache_recorder =
       (cache_key.is_some() && saved_result.is_none()).then(|| self.new_cache_recorder());

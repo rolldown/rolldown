@@ -1878,16 +1878,69 @@ Rules:
   (`invalidate_js_side_cache`), but an HMR update or a lazy compile does not
   call it. So `resetModuleOptions` clears them too: `fetch_modules` calls it at
   the start of every partial scan, before any hook runs.
+- A module that a partial scan fetches again has module info with no code
+  from the start of the scan. For each changed id, each retried
+  `pending_rescans` id and each module of `ScanStageCache::fetch_when_reached`,
+  `fetch_modules` resets the load state (`invalidate_context_load_module`) and
+  sets this info (`TaskContext::set_unparsed_module_info`). It does both for
+  all of them before it starts the first task. The reason: without
+  `resolveDependencies`, the JS
+  `this.load` returns the module info at once when it has code
+  (`PluginContextImpl.load` in `packages/rolldown/src/plugin/plugin-context.ts`).
+  The info of the last scan keeps its code until the task of the module
+  replaces it. That task can wait first, for example while the persistent
+  cache reads and hashes the file (`ModuleTask::lookup_saved_result`). Also,
+  the task of one changed module can start while the loop still spawns the
+  others. So a hook of another module in the same scan could get the old
+  code. The info of a marked module (`fetch_when_reached`) can hold code from
+  before a failed scan, because `ScanStageCache::merge` writes it from the
+  graph. A full scan does not need this: it starts with an empty info map.
 
-Example of the last rule: HMR update 1 loads `dep.js`. Update 2 changes
+Example of the promise rule: HMR update 1 loads `dep.js`. Update 2 changes
 `dep.js` and `mid.js` together. While update 2 fetches `dep.js` again, its
 module info has no code. The `transform` hook of `mid.js` must send a new
 `FetchModule`, not take the settled promise of update 1, or it gets `null`.
 
+Example of the module info rule: a `?query` variant reads state that the
+`transform` hook of its base module writes, like Vite's `htmlProxyMap`. An edit
+of `base.js` fetches `base.js` and `base.js?variant` again, in parallel
+(the variant called `this.addWatchFile(base)`).
+
+```js
+transform(code, id) {
+  if (id === base) state.set(id, code); // runs in the task of base.js
+},
+async load(id) {
+  if (id !== variant) return null;
+  this.addWatchFile(base);
+  await this.load({ id: base }); // waits for the base.js of this update
+  return compile(state.get(base));
+},
+```
+
+```mermaid
+sequenceDiagram
+  participant L as fetch_modules
+  participant B as task of base.js
+  participant V as load of base.js?variant
+  L->>L: info of base.js: no code
+  L->>B: start
+  L->>V: start
+  V->>V: this.load(base.js): no code, so wait
+  B->>B: transform writes the new state, then parse
+  B-->>V: base.js is parsed: the wait ends
+  V->>V: read the new state
+```
+
 Test: `packages/rolldown/tests/dev/plugin-context-load/dev-watch.test.ts`
 (rolldown#11054) loads a module that is not in the graph from a `transform`
 hook of the HMR stage and of a lazy compile. It also loads a module again in
-a second HMR update that changes it.
+a second HMR update that changes it. One test is the variant example
+above. It turns on the persistent cache and gives `base.js` a large comment,
+so the task of `base.js` reads and hashes the file for some milliseconds
+before it runs its hooks. The id of the variant is not a file, so its task
+skips that read, and its `load` runs in that time. The last test loads a
+marked module after a merge wrote its old code back into its info.
 
 ---
 

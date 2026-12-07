@@ -315,9 +315,16 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   `reset_js_module_options`) and `refresh_package_json`. No event changed its
   file since its last fetch, so its hooks see the same input, and the import
   that reaches it gives a fresh resolution. `ModuleLoader::fetch_modules` still
-  drops the `barrel_infos` and the `this.load` state of every marked module.
-  It does this before any task starts, because a reset after a `this.load`
-  call would drop the call's waiter.
+  drops the `barrel_infos` and the `this.load` state of every marked module,
+  and gives it module info with no code. It does this before any task starts,
+  because a reset after a `this.load` call would drop the call's waiter. The
+  info with no code makes a JS `this.load` of a marked module fetch it again
+  instead of returning old code (see "`this.load` in a partial scan" in
+  [dev-engine/implementation.md](../dev-engine/implementation.md)). The info
+  can hold old code: `ScanStageCache::merge` writes the info of a module whose
+  importers changed from the graph, and the graph holds the code from before
+  the failed scan. So between scans, `getModuleInfo` of a marked module shows
+  either no code or that old code.
 - A lazy pull scans a route whose target is marked, as it scans a route whose
   target is not in the graph (the `to_scan` filter in
   `HmrStage::render_patch`). The graph's copy of a marked target can be older

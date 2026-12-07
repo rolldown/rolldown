@@ -1409,8 +1409,9 @@ the factories the client already holds (see
 until that loader parses the module. The plugin driver keeps the sender of that
 loader (`PluginDriver::set_context_load_modules_tx`).
 
-`ModuleLoader::fetch_modules` sets the sender when it starts and clears it when
-it ends. All three scans go through it:
+`ModuleLoader::fetch_modules` sets the sender when it starts. A drop guard
+(`ContextLoadSender`) clears it when the fetch ends, also when it fails, panics
+or is cancelled. All three scans go through it:
 
 - the build scan (`ScanStage::scan`)
 - the HMR stage (`compute_hmr_update_for_file_changes`)
@@ -1449,10 +1450,24 @@ Rules:
   compile and a rebuild under the one bundler lock.
 - A module that a partial scan reuses from the graph starts no task.
   `ModuleLoader::fetch_module` ends the wait for it at once.
+- The JS side keeps one promise per loaded id (`loadModulePromiseMap`, and
+  `loadModuleWithDependenciesPromiseMap` for `resolveDependencies: true`, in
+  `packages/rolldown/src/plugin/plugin-context-data.ts`), so two hooks that
+  load the same module in one scan share one fetch. A promise must not outlive
+  its scan. A build clears both maps in `PluginContextData.clear`
+  (`invalidate_js_side_cache`), but an HMR update or a lazy compile does not
+  call it. So `resetModuleOptions` clears them too: `fetch_modules` calls it at
+  the start of every partial scan, before any hook runs.
+
+Example of the last rule: HMR update 1 loads `dep.js`. Update 2 changes
+`dep.js` and `mid.js` together. While update 2 fetches `dep.js` again, its
+module info has no code. The `transform` hook of `mid.js` must send a new
+`FetchModule`, not take the settled promise of update 1, or it gets `null`.
 
 Test: `packages/rolldown/tests/dev/plugin-context-load/dev-watch.test.ts`
 (rolldown#11054) loads a module that is not in the graph from a `transform`
-hook of the HMR stage and of a lazy compile.
+hook of the HMR stage and of a lazy compile. It also loads a module again in
+a second HMR update that changes it.
 
 ---
 

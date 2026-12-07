@@ -94,6 +94,63 @@ test(
 );
 
 test(
+  'this.load in a second HMR update gives the new code',
+  { retry: 3, timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const dir = createDir('dev-hmr-this-load-twice', {
+      'main.js': `import './mid.js'`,
+      'mid.js': `console.log('MID_0')`,
+      'dep.js': `export const dep = 'DEP_1'`,
+    });
+    const mid = path.join(dir, 'mid.js');
+    const dep = path.join(dir, 'dep.js');
+
+    const loaded: (string | null)[] = [];
+    const onHmrUpdates = vi.fn();
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        plugins: [
+          {
+            name: 'load-in-transform',
+            // A slow `load` keeps `dep.js` unparsed while `mid.js` is transformed.
+            async load(id) {
+              if (id === dep) await sleep(300);
+              return null;
+            },
+            async transform(code, id) {
+              if (id === mid && code.includes('LOAD_DEP')) {
+                loaded.push((await this.load({ id: dep })).code);
+              }
+            },
+          },
+        ],
+      },
+      { dir: path.join(dir, 'dist') },
+      { rebuildStrategy: 'never', onHmrUpdates },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await editFile(mid, `// LOAD_DEP\nconsole.log('MID_1')`);
+    await expect.poll(() => onHmrUpdates.mock.calls.length).toBe(1);
+
+    // One update that changes both files.
+    await sleep(1000);
+    fs.writeFileSync(dep, `export const dep = 'DEP_2'`);
+    fs.writeFileSync(mid, `// LOAD_DEP\nconsole.log('MID_2')`);
+    await expect.poll(() => onHmrUpdates.mock.calls.length).toBe(2);
+
+    expect(loaded).toEqual([`export const dep = 'DEP_1'`, `export const dep = 'DEP_2'`]);
+  },
+);
+
+test(
   'this.load in a lazy compile gives the module',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {

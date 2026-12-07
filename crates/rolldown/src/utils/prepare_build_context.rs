@@ -44,7 +44,10 @@ pub fn has_non_recursive_dependency_capture(options: &ManualCodeSplittingOptions
   }
 }
 
-fn verify_raw_options(raw_options: &crate::BundlerOptions) -> BuildResult<Vec<BuildDiagnostic>> {
+fn verify_raw_options(
+  raw_options: &crate::BundlerOptions,
+  strict_execution_order: bool,
+) -> BuildResult<Vec<BuildDiagnostic>> {
   let mut warnings: Vec<BuildDiagnostic> = Vec::new();
   let mut errors: Vec<BuildDiagnostic> = Vec::new();
 
@@ -155,20 +158,16 @@ fn verify_raw_options(raw_options: &crate::BundlerOptions) -> BuildResult<Vec<Bu
       }
     }
 
-    // Check if any group's effective `includeDependenciesRecursively` is false, which conflicts with `preserveEntrySignatures`
-    if has_non_recursive_dependency_capture(manual_code_splitting) {
-      if let Some(preserve_signatures) = &raw_options.preserve_entry_signatures {
-        if matches!(
-          preserve_signatures,
-          PreserveEntrySignatures::Strict | PreserveEntrySignatures::ExportsOnly
-        ) {
-          errors.push(BuildDiagnostic::invalid_option(
-            InvalidOptionType::IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(
-              preserve_signatures.to_string(),
-            ),
-          ));
-        }
-      }
+    if let Some(signature) = raw_options.preserve_entry_signatures
+      && (matches!(signature, PreserveEntrySignatures::ExportsOnly)
+        || !strict_execution_order && matches!(signature, PreserveEntrySignatures::Strict))
+      && has_non_recursive_dependency_capture(manual_code_splitting)
+    {
+      errors.push(BuildDiagnostic::invalid_option(
+        InvalidOptionType::IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(
+          signature.to_string(),
+        ),
+      ));
     }
 
     if let Some(inline_common_chunks) = &manual_code_splitting.experimental_inline_common_chunks {
@@ -253,7 +252,40 @@ fn inline_common_chunks_max_size_is_valid(max_size: f64) -> bool {
 pub fn prepare_build_context(
   mut raw_options: crate::BundlerOptions,
 ) -> BuildResult<PrepareBuildContext> {
-  let mut warnings = verify_raw_options(&raw_options)?;
+  let inline_common_chunks = match &raw_options.code_splitting {
+    Some(CodeSplittingMode::Advanced(options)) => options
+      .experimental_inline_common_chunks
+      .as_ref()
+      .filter(|options| options.max_size.unwrap_or(0.0) > 0.0),
+    _ => None,
+  };
+  // Inline common chunks require strict order and enable it when the option is omitted.
+  let strict_execution_order =
+    raw_options.strict_execution_order.unwrap_or(inline_common_chunks.is_some());
+  let mut warnings = verify_raw_options(&raw_options, strict_execution_order)?;
+
+  // Validation rejects invalid sizes. Positive infinity saturates during the casts.
+  #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+  let inline_common_chunks =
+    inline_common_chunks.map(|options| NormalizedInlineCommonChunksOptions {
+      max_size: options.max_size.unwrap_or(0.0) as usize,
+      max_duplicated_size: options.max_duplicated_size.map_or(u64::MAX, |size| size as u64),
+      exclude: options.exclude.clone().unwrap_or_default(),
+    });
+
+  if !strict_execution_order
+    && raw_options
+      .experimental
+      .as_ref()
+      .is_some_and(rolldown_common::ExperimentalOptions::is_on_demand_wrapping_enabled)
+  {
+    warnings.push(
+      BuildDiagnostic::invalid_option(
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder,
+      )
+      .with_severity_warning(),
+    );
+  }
 
   let format = raw_options.format.unwrap_or(crate::OutputFormat::Esm);
 
@@ -266,24 +298,6 @@ pub fn prepare_build_context(
     Some(mode @ CodeSplittingMode::Bool(_)) => (mode, None),
     None => (CodeSplittingMode::default(), None),
   };
-
-  // `verify_raw_options` already rejected an invalid `maxSize` and every unmet precondition, so
-  // casts below only see a non-negative safe integer or positive infinity, which saturates to
-  // `usize::MAX` or `u64::MAX` (unlimited). `maxSize: 0` normalizes to `None`.
-  #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-  let inline_common_chunks = manual_code_splitting
-    .as_ref()
-    .and_then(|options| options.experimental_inline_common_chunks.as_ref())
-    .filter(|options| options.max_size.unwrap_or(0.0) > 0.0)
-    .map(|options| NormalizedInlineCommonChunksOptions {
-      max_size: options.max_size.unwrap_or(0.0) as usize,
-      max_duplicated_size: options.max_duplicated_size.map_or(u64::MAX, |size| size as u64),
-      exclude: options.exclude.clone().unwrap_or_default(),
-    });
-  // `experimentalInlineCommonChunks` needs wrap-all strict execution order, so it turns the option
-  // on when the user left it out; `verify_raw_options` rejected an explicit `false`.
-  let strict_execution_order =
-    raw_options.strict_execution_order.unwrap_or_else(|| inline_common_chunks.is_some());
 
   let preserve_entry_signatures = if let Some(manual_code_splitting) = &manual_code_splitting
     && has_non_recursive_dependency_capture(manual_code_splitting)

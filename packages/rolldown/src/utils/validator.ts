@@ -360,8 +360,6 @@ function createSchemas() {
     allowNamespaces: v.optional(v.boolean()),
     allowDeclareFields: v.optional(v.boolean()),
     removeClassFieldsWithoutInitializer: v.optional(v.boolean()),
-    optimizeConstEnums: v.optional(v.boolean()),
-    optimizeEnums: v.optional(v.boolean()),
     declaration: v.optional(
       v.object({
         stripInternal: v.optional(v.boolean()),
@@ -387,7 +385,6 @@ function createSchemas() {
 
   const TransformPluginsSchema = v.object({
     styledComponents: v.optional(v.any()),
-    taggedTemplateEscape: v.optional(v.boolean()),
   });
   isTypeTrue<
     IsSchemaSubType<typeof TransformPluginsSchema, Exclude<TransformOptions['plugins'], undefined>>
@@ -1302,7 +1299,10 @@ const inputHelperMsgRecord: HelperMsgRecord = {
     help: 'Rolldown has no default cache directory, so `true` is not supported.',
   },
 };
-const outputHelperMsgRecord: HelperMsgRecord = {};
+const outputHelperMsgRecord: HelperMsgRecord = {
+  // Validated with a dedicated error in `bindingifyCodeSplitting` so invalid values fail with one clear error.
+  manualChunks: { ignored: true },
+};
 
 export function validateOption<T>(key: 'input' | 'output', options: T): void {
   if (typeof options !== 'object') {

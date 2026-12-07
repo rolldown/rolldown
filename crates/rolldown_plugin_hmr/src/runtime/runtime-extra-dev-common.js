@@ -231,10 +231,10 @@ export class DevRuntime {
    */
   caughtUpChangedIds = new Map();
   /**
-   * Modules whose factory `markStale` dropped, that did not run, and that a module which ran
-   * imports statically. A `require()` inside a function runs such a module later, and it cannot
-   * wait for a request. So the next pull asks for them again (`refetchDropped` when no update
-   * pulls).
+   * Modules whose factory `markStale` dropped and that did not run, while a module that ran
+   * reaches them through static imports (`isDroppedDep`). A `require()` inside a function runs
+   * such a module later, and it cannot wait for a request. So the next pull asks for them again
+   * (`refetchDropped` when no update pulls).
    * @type {Set<string>}
    */
   droppedDeps = new Set();
@@ -730,22 +730,30 @@ export class DevRuntime {
   }
 
   /**
-   * A module with no factory that did not run, while a module that ran imports it statically. A
-   * `require()` inside a function can run it later, and it cannot wait for a request.
+   * A module with no factory that did not run, while a module that ran reaches it through static
+   * imports (`hasExecutedAncestor`). A `require()` inside a function can run it later, and it
+   * cannot wait for a request.
    * @internal
    * @param {string} id
    */
   isDroppedDep(id) {
-    return !this.factories.has(id) && !this.moduleCache.has(id) && this.hasExecutedImporter(id);
+    return !this.factories.has(id) && !this.moduleCache.has(id) && this.hasExecutedAncestor(id);
   }
 
   /**
+   * Whether a module that ran reaches `id` through static imports, passing only modules that did
+   * not run and hold a factory. Only a factory calls `initModule` on its deps, so a module that
+   * did not run and holds no factory ends the path.
    * @internal
    * @param {string} id
    */
-  hasExecutedImporter(id) {
-    for (const importer of this.importers.get(id) ?? []) {
-      if (this.moduleCache.has(importer)) return true;
+  hasExecutedAncestor(id) {
+    const seen = new Set([id]);
+    for (const current of seen) {
+      for (const importer of this.importers.get(current) ?? []) {
+        if (this.moduleCache.has(importer)) return true;
+        if (this.factoriesNotRun.has(importer)) seen.add(importer);
+      }
     }
     return false;
   }
@@ -761,20 +769,25 @@ export class DevRuntime {
       return this.refetching ?? Promise.resolve();
     }
     const refetching = (async () => {
-      // A second run only when the first one got a newer payload and still lacks a module: a
-      // newer push dropped it again while the payload was on the way.
+      // A second run when the pull settled and modules were added while it ran: a push dropped
+      // them, or they are deps of a module that the pull brought. The modules the pull put back
+      // get a second run only when its payload was newer: a newer push dropped them again while
+      // the payload was on the way.
       for (let runs = 0; runs < 2; runs++) {
         const genBefore = this.lastPayloadGen;
+        let failed = false;
         const putBack = await this.pullPatch(new Set()).then(
           (putBack) => {
             this.notifyCaughtUp();
             return putBack;
           },
-          () => 0,
+          () => {
+            failed = true;
+            return 0;
+          },
         );
-        if (putBack === 0 || this.lastPayloadGen <= genBefore || this.reloadReason !== undefined) {
-          break;
-        }
+        if (failed || this.droppedDeps.size === 0 || this.reloadReason !== undefined) break;
+        if (this.droppedDeps.size === putBack && this.lastPayloadGen <= genBefore) break;
       }
     })().finally(() => {
       this.refetching = undefined;
@@ -909,7 +922,8 @@ export class DevRuntime {
    * Pulls the patch that the update `updateIds` needs. `loadDynamic` passes its target here: a
    * root the client never ran is carried with its static deps the same way. The dropped
    * factories of `droppedDeps` are roots too. When the pull settles, with a payload, a reload
-   * body or a failure, each dropped module that still has no factory goes back to `droppedDeps`.
+   * body or a failure, each dropped module that still has no factory goes back to `droppedDeps`,
+   * and so does each dropped dep below the dropped modules it brought (`recordDroppedDepsBelow`).
    * @internal
    * @param {Set<string>} updateIds
    * @returns {Promise<number>} how many dropped modules went back
@@ -928,8 +942,27 @@ export class DevRuntime {
           putBack++;
         }
       }
+      this.recordDroppedDepsBelow(taken);
     }
     return putBack;
+  }
+
+  /**
+   * Adds to `droppedDeps` each static dep of `ids` that has no factory and did not run, walking
+   * through deps that did not run and hold a factory. A dep can lose its factory while the pull
+   * that brings its importer is on the way. The request said that the client held the dep, so
+   * the server did not carry it.
+   * @internal
+   * @param {Iterable<string>} ids
+   */
+  recordDroppedDepsBelow(ids) {
+    const walk = new Set([...ids].filter((id) => this.factoriesNotRun.has(id)));
+    for (const id of walk) {
+      for (const dep of this.staticImports.get(id)?.edges ?? []) {
+        if (this.factoriesNotRun.has(dep)) walk.add(dep);
+        else if (this.isDroppedDep(dep)) this.droppedDeps.add(dep);
+      }
+    }
   }
 
   /**

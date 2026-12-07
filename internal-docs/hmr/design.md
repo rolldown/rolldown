@@ -308,8 +308,8 @@ dropped. The next request sends `f` without `baz.js`, and the server
 carries the new copy.
 
 That works when the next request walks to `baz.js`. A dropped factory of
-a module that did not run, but that a module which ran imports
-statically, is different: a `require()` inside a function of `a.js`
+a module that did not run, but that a module which ran reaches through
+static imports, is different: a `require()` inside a function of `a.js`
 runs `b.js` later, and synchronously. No walk reaches `b.js`, because
 `a.js` keeps its exports. So `markStaleAt` records such a module in
 `droppedDeps`, and the next pull names it as a root in `u`. When the
@@ -318,11 +318,31 @@ after the update, in the background: one pull at a time. A module is
 recorded when `markStale` moves its floor. An earlier drop that a pull
 still carries is not lost: it goes back when the pull settles.
 
+The path from the module that ran passes only modules that did not run
+and hold a factory (`hasExecutedAncestor`), because only a factory calls
+`initModule` on its deps. Example: `a.js` ran and requires `b.js` inside
+a function, and `b.js` imports `c.js`. The client holds the factories of
+`b.js` and `c.js`, and ran neither. A push drops `c.js`. The `require()`
+runs the factory of `b.js`, which runs `c.js`, so `c.js` is recorded. If
+`b.js` holds no factory, the path ends there: `b.js` can run only after
+a pull brings its factory, and that pull also carries its unheld static
+deps, `c.js` included.
+
+One case needs a second check. A refetch pull for `b.js` leaves while
+the client still holds `c.js`, so the server does not carry `c.js`. A
+push drops `c.js` while the pull is on the way. At that moment `b.js`
+holds no factory, so `c.js` is not recorded. So when a pull settles, the
+client walks the static deps of each dropped module it took, through
+modules that did not run and hold a factory, and records each dep that
+lost its factory (`recordDroppedDepsBelow`).
+
 A pull takes the ids out of `droppedDeps`. When it settles, with a
 payload, a Reload body or a failure, each taken id that still has no
-factory, did not run, and has an importer that ran goes back. A refetch
-runs a second time when its pull put ids back and its payload was newer
-than the payload before it. Example: a refetch payload rendered at gen 3
+factory, did not run, and is still reached that way goes back. A refetch
+runs a second time when ids were added while its pull ran: by a push, or
+by the check above. It also runs a second time when its pull put ids
+back and its payload was newer than the payload before it. Example: a
+refetch payload rendered at gen 3
 lands after the push of gen 4 for the same module, so its copy is
 dropped; the second run gets the gen-4 copy. If a pull fails, the
 `require()` later finds no factory, and the page reloads (Failure

@@ -902,6 +902,73 @@ test('a dropped factory of a module that did not run is pulled again', async () 
   expect(urls).toHaveLength(2);
 });
 
+test('a dropped factory that a module which ran reaches through a factory that did not run is pulled again', async () => {
+  const { runtime } = await createRuntime();
+  // `a.js` ran and requires `b.js` inside a function. The factory of `b.js` runs `c.js`.
+  registerBuildRows(runtime, ['main.js', 'a.js', 'b.js', 'c.js'], [[1], [2], [3], []], 1);
+  for (const id of ['main.js', 'a.js']) runtime.registerModule(id);
+  const boot = runtime.beginPayload(1);
+  boot.registerFactory('b.js', () => {});
+  boot.registerFactory('c.js', () => {});
+
+  const urls: string[] = [];
+  runtime.importPatch = async (url: string) => {
+    urls.push(url);
+    runtime.beginPayload(2).registerFactory('c.js', () => {});
+  };
+  runtime.markStale(['c.js'], 2);
+  expect([...runtime.droppedDeps]).toEqual(['c.js']);
+
+  await runtime.refetchDropped();
+  expect(urls).toHaveLength(1);
+  expect(decodeNumSet(new URLSearchParams(urls[0].split('?')[1]).get('u')!)).toEqual([3]);
+  expect(runtime.hasFactory('c.js')).toBe(true);
+  expect(runtime.droppedDeps.size).toBe(0);
+});
+
+test('a module that did not run and holds no factory ends the path to a dropped factory', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['main.js', 'a.js', 'b.js', 'c.js'], [[1], [2], [3], []], 1);
+  for (const id of ['main.js', 'a.js']) runtime.registerModule(id);
+  // `b.js` can run only after a pull brings its factory. That pull leaves after the drop, so it
+  // carries `c.js` too.
+  runtime.beginPayload(1).registerFactory('c.js', () => {});
+
+  runtime.markStale(['c.js'], 2);
+  expect(runtime.droppedDeps.size).toBe(0);
+});
+
+test('a dep dropped while the pull of its importer is on the way is pulled again', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['main.js', 'a.js', 'b.js', 'c.js'], [[1], [2], [3], []], 1);
+  for (const id of ['main.js', 'a.js']) runtime.registerModule(id);
+  const boot = runtime.beginPayload(1);
+  boot.registerFactory('b.js', () => {});
+  boot.registerFactory('c.js', () => {});
+
+  const urls: string[] = [];
+  runtime.importPatch = async (url: string) => {
+    urls.push(url);
+    if (urls.length === 1) {
+      // The pull for `b.js` left while the client held `c.js`, so its payload has no `c.js`. A
+      // push drops `c.js` while the payload is on the way, and `b.js` has no factory then.
+      runtime.markStale(['c.js'], 3);
+      expect(runtime.droppedDeps.size).toBe(0);
+      runtime.beginPayload(2).registerFactory('b.js', () => {});
+    } else {
+      runtime.beginPayload(3).registerFactory('c.js', () => {});
+    }
+  };
+  runtime.markStale(['b.js'], 2);
+  expect([...runtime.droppedDeps]).toEqual(['b.js']);
+
+  await runtime.refetchDropped();
+  expect(urls).toHaveLength(2);
+  expect(decodeNumSet(new URLSearchParams(urls[1].split('?')[1]).get('u')!)).toEqual([3]);
+  expect(runtime.hasFactory('c.js')).toBe(true);
+  expect(runtime.droppedDeps.size).toBe(0);
+});
+
 /** `main.js` ran and requires `b.js` inside a function, and a push at gen 2 dropped `b.js`. */
 async function createRuntimeWithDroppedDep() {
   const { runtime } = await createRuntime();

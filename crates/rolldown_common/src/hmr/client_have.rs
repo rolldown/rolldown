@@ -163,7 +163,8 @@ mod tests {
     // Number 17 is not below 17. A bitset longer than the session needs.
     assert_eq!(decode("bCQEC", 17), None);
     assert_eq!(decode("bCQECAA", 18), None);
-    // Input much longer than any valid set of the session is refused before decoding.
+    // Input much longer than any valid set of the session is refused. The length check only
+    // saves work: the later checks refuse it too.
     assert_eq!(decode(&format!("b{}", "A".repeat(10_000)), 100), None);
     // Every number is below the count, so nothing needs to be named.
     assert_eq!(decode("b", 0), Some(HmrNumSet::default()));

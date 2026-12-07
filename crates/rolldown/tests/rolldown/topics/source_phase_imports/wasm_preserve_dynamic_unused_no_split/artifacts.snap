@@ -1,0 +1,15 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/bad-BWXRAMhj.wasm
+
+## main.js
+
+```js
+// main.js
+Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null })).then((m) => m.default);
+console.log("main");
+
+```

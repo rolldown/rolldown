@@ -14,7 +14,46 @@ const lazyModule = await import.source('./lazy.wasm');
 
 This is the standard way to load WebAssembly across Node.js, browsers and Cloudflare Workers, replacing tool-specific imports such as `?init`.
 
-Rolldown supports source phase imports of [external modules](./external-modules.md), which are kept as they are. For a source phase import of any other module, Rolldown reports `NON_EXTERNAL_SOURCE_PHASE_IMPORT`, as for [JavaScript modules](#javascript-modules).
+Rolldown supports source phase imports of:
+
+- **WebAssembly files** (`.wasm`) that are part of the bundle.
+- **External modules**, which are kept as they are.
+
+## WebAssembly Files
+
+When you import a `.wasm` file in the source phase, Rolldown emits the file as an asset (named with [`output.assetFileNames`](/reference/OutputOptions.assetFileNames)) and generates code that gives you the `WebAssembly.Module`. How that code gets the module depends on what the target runtime supports, and is controlled by [`experimental.wasmSourcePhase`](/reference/InputOptions.experimental#wasmsourcephase):
+
+| Value            | Output                                                     | Use it for                                                                                                  |
+| ---------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `preserve`       | `import source addModule from './assets/add-[hash].wasm'`  | Runtimes that support source phase imports natively, such as recent Node.js versions and Cloudflare Workers |
+| `default-import` | `import addModule from './assets/add-[hash].wasm'`         | Runtimes and tools that support only a default import of a `.wasm` file                                     |
+| `fetch`          | `await WebAssembly.compileStreaming(fetch(url))`           | Browsers                                                                                                    |
+| `fs`             | `new WebAssembly.Module(readFileSync(url))` with `node:fs` | Node.js versions without native support                                                                     |
+
+The default depends on [`platform`](/reference/InputOptions.platform): `fetch` for `browser`, `fs` for `node`, and `preserve` for `neutral`.
+
+::: tip Building for Node.js
+`platform` is `browser` by default for every output format except `cjs`. So an `esm` build gets the `fetch` strategy, and its output fails on Node.js, because Node.js cannot `fetch` a `file:` URL. For an `esm` build that runs on Node.js, set `platform: 'node'`, or set `experimental.wasmSourcePhase` yourself.
+:::
+
+```js
+// rolldown.config.js
+export default {
+  input: 'src/index.js',
+  platform: 'node',
+  experimental: {
+    // The target Node.js version can load `import source` natively.
+    wasmSourcePhase: 'preserve',
+  },
+};
+```
+
+Some things to keep in mind:
+
+- Outside the `esm` output format, only `fs` works, and only with the `cjs` format and `platform: 'node'`. `fs` needs `import.meta.url`, which Rolldown can replace only in CommonJS output for Node.js. `fetch` uses top-level await, and `preserve` and `default-import` need an `import` declaration. For other combinations, Rolldown reports a `SOURCE_PHASE_FORMAT_UNSUPPORTED` error. A [plugin](#plugins) that loads the source itself does not have these limits.
+- `fetch` uses `WebAssembly.compileStreaming`, so the server must send `.wasm` files with the `application/wasm` MIME type.
+- A source phase import of a bundled file has no side effects. If nothing reads the imported source, Rolldown removes the generated code, also when a [plugin](#plugins) loads the source without `moduleSideEffects: false`. The `.wasm` asset is still emitted. With `treeshake: false`, an unused source phase import stays, also a bare `import.source()` call.
+- A source phase import and a regular import of the same file are different modules. Internally, the module that holds the source has the id `<path>?rolldown-source`. With [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes), the attributes come after it (`<path>?rolldown-source&attributes=...`). See [Plugins](#plugins) for what plugins see.
 
 ## External Modules
 
@@ -42,3 +81,29 @@ JavaScript modules have no source representation, so the specification makes a s
 
 - A static `import source x from './dep.js'` would make the whole module graph fail to link, so Rolldown reports a `NON_EXTERNAL_SOURCE_PHASE_IMPORT` error at build time.
 - `import.source('./dep.js')` only fails when it runs, and the failure can be caught. Rolldown reports a `NON_EXTERNAL_SOURCE_PHASE_IMPORT` warning and replaces the call with `Promise.reject(new SyntaxError(...))`, so the behavior at runtime is the same as without bundling.
+
+## Plugins
+
+As in Rollup, the `resolveId` and `resolveDynamicImport` hooks do not receive the phase of an import. A source phase import and a regular import of the same specifier resolve to the same id. If that id is a `.wasm` file in the bundle, the source phase import then goes to a separate module with the id `<path>?rolldown-source`.
+
+Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `sourcePhase: true` for the module that holds the source (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?rolldown-source`, so read the file from it.
+
+::: warning Avoid `?rolldown-source`
+Only Rolldown sets the phase. A `?rolldown-source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?rolldown-source'` does not import the source. If such an id equals the id of a module that holds a source, both imports get the module that Rolldown creates first.
+:::
+
+To load the source of a `.wasm` file in your own way, use a `load` hook:
+
+```js
+export default {
+  name: 'load-wasm-source',
+  load(id, { rawId, sourcePhase }) {
+    if (sourcePhase && rawId.endsWith('.wasm')) {
+      // The generated module must have a `default` export that is the source.
+      return `export default await loadWasmModule(${JSON.stringify(rawId)});`;
+    }
+  },
+};
+```
+
+The built-in loader runs after user plugins, so your plugin can also support output formats that the built-in strategies do not support.

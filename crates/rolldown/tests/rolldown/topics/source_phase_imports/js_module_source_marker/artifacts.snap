@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Errors
+
+## NON_EXTERNAL_SOURCE_PHASE_IMPORT
+
+```text
+[NON_EXTERNAL_SOURCE_PHASE_IMPORT] "./dep.js?rolldown-source" has no source representation, so it cannot be imported in the source phase. Rolldown supports source phase imports of WebAssembly (`.wasm`) files and of external modules.
+   ╭─[ main.js:1:24 ]
+   │
+ 1 │ import source dep from './dep.js?rolldown-source';
+   │                        ─────────────┬────────────  
+   │                                     ╰────────────── 
+───╯
+
+```

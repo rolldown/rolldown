@@ -1,0 +1,4 @@
+{
+  "_comment": "A written `?rolldown-source` is a normal query, so these imports do not get a source module, and no plugin loads their ids.",
+  "expectError": true
+}

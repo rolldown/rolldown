@@ -1,0 +1,9 @@
+{
+  "_comment": "With `experimental.importAttributes`, the attributes come after the `?rolldown-source` marker, so the raw id of the derived module has no attributes.",
+  "config": {
+    "platform": "node",
+    "experimental": {
+      "importAttributes": true
+    }
+  }
+}

@@ -72,6 +72,8 @@ import original from './logo.png';
 | `'./logo.png'` `{ size: '400' }`     | `/src/logo.png`    | `{ size: '400' }`  | `/src/logo.png?attributes=%7B%22size%22%3A%22400%22%7D`     |
 | `'./logo.png'` (no attributes)       | `/src/logo.png`    | `{}`               | `/src/logo.png` (unchanged)                                 |
 
+The module that holds the source of a [source phase import](/in-depth/source-phase-imports#plugins) has a `rolldown-source` marker before the attributes: `/src/a.wasm?rolldown-source&attributes=...`. Its `rawId` has no marker, and hooks receive `sourcePhase: true` for it.
+
 ::: warning Avoid `?attributes`
 Avoid naming a query parameter `attributes` in your own ids. If its value happens to match this format, Rolldown and `parseModuleId` read it as import attributes.
 :::

@@ -613,6 +613,37 @@ async fn logs_and_emitted_files_are_done_again_on_reuse() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reused_wasm_source_module_emits_its_asset_again() {
+  let project = Project::new(&[
+    ("main.js", "import source mod from './a.wasm';\nconsole.log(mod);\n"),
+    ("a.wasm", "\0asm\u{1}\0\0\0"),
+  ]);
+  let (plugin, calls) = Recorder::new("p", Some(true));
+
+  let clean = build(project.options(None), plugins(&[&plugin])).await;
+  calls.take();
+
+  let first = build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(
+    calls.take(),
+    [
+      "load a.wasm?rolldown-source",
+      "load main.js",
+      "resolveId ./a.wasm",
+      "transform a.wasm?rolldown-source",
+      "transform main.js",
+    ]
+  );
+
+  // `builtin:source-phase-wasm` emits the asset in `load`, which the saved result replaces.
+  let second = build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take(), Vec::<String>::new());
+  assert_eq!(second.files, first.files);
+  assert_eq!(second.files, clean.files);
+  assert!(second.files.iter().any(|(name, _)| name.ends_with(".wasm")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn this_load_makes_the_calling_module_run_again() {
   let project = basic_project();
   let (mut plugin, calls) = Recorder::new("p", Some(true));

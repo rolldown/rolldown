@@ -12,6 +12,47 @@ use sugar_path::SugarPath as _;
 use super::{import_attributes::ImportAttributes, stable_module_id::StableModuleId};
 
 const EMPTY_MODULE_PREFIX: &str = "\0rolldown/empty.js?";
+const SOURCE_PHASE_MARKER: &str = "rolldown-source";
+
+/// Splits the source phase marker off the end of `id`, which has no import attributes:
+/// `/a.wasm?rolldown-source` gives `/a.wasm`. Only the form that
+/// [`ModuleId::new_source_phase`] builds counts, so `/a&rolldown-source` stays a file name.
+fn strip_source_phase_marker(id: &str) -> Option<&str> {
+  let rest = id.strip_suffix(SOURCE_PHASE_MARKER)?;
+  match rest.strip_suffix('&') {
+    Some(raw_id) => raw_id.contains('?').then_some(raw_id),
+    None => rest.strip_suffix('?').filter(|raw_id| !raw_id.contains('?')),
+  }
+}
+
+/// The parts of a module id string. See [`split_module_id`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModuleIdParts<'a> {
+  /// The file: the id without the source phase marker and the import attributes.
+  pub raw_id: &'a str,
+  pub attributes: ImportAttributes,
+  /// Whether the id is the source module of a source phase import.
+  pub source_phase: bool,
+}
+
+impl<'a> ModuleIdParts<'a> {
+  fn split_source_phase(without_attributes: &'a str, attributes: ImportAttributes) -> Self {
+    match strip_source_phase_marker(without_attributes) {
+      Some(raw_id) => Self { raw_id, attributes, source_phase: true },
+      None => Self { raw_id: without_attributes, attributes, source_phase: false },
+    }
+  }
+}
+
+/// Splits a module id string that Rolldown gave to JS, for example an `id` that a plugin passes
+/// to the `load` hook of a callable builtin plugin, into the parts that [`ModuleId::new_source_phase`] and
+/// [`ModuleId::with_attributes`] build it from. A plugin has no other way to give the phase, as
+/// for import attributes.
+pub fn split_module_id(id: &str) -> ModuleIdParts<'_> {
+  let (without_attributes, attributes) =
+    ImportAttributes::parse_module_id(id).unwrap_or((id, ImportAttributes::default()));
+  ModuleIdParts::split_source_phase(without_attributes, attributes)
+}
 
 /// Classification of a [`ModuleId`]'s string identity.
 ///
@@ -43,38 +84,52 @@ pub enum ModuleIdKind {
 pub struct ModuleId {
   inner: ArcStr,
   kind: ModuleIdKind,
-  /// Length of the raw id when `inner` is `rawId?attributes=...`, [`NO_ATTRIBUTES`] otherwise.
+  /// Length of the raw id when `inner` has a suffix after it (the source phase marker, the import
+  /// attributes or both), [`NO_SUFFIX`] otherwise.
   raw_len: u32,
+  /// Whether `inner` has the source phase marker after the raw id.
+  source_phase: bool,
 }
 
-const NO_ATTRIBUTES: u32 = u32::MAX;
+const NO_SUFFIX: u32 = u32::MAX;
+
+/// `?rolldown-source` or `&rolldown-source`.
+const SOURCE_PHASE_SUFFIX_LEN: usize = 1 + SOURCE_PHASE_MARKER.len();
+
+fn to_raw_len(len: usize) -> u32 {
+  u32::try_from(len).expect("module id should be shorter than 4 GiB")
+}
 
 impl ModuleId {
+  /// The whole string is the raw id: `new` reads neither import attributes nor the source phase
+  /// marker from it. Only [`with_attributes`](Self::with_attributes) and
+  /// [`new_source_phase`](Self::new_source_phase) build an id with a suffix.
   #[inline]
   pub fn new(value: impl Into<ArcStr>) -> Self {
     let inner = value.into();
-    Self { kind: Self::classify(&inner), inner, raw_len: NO_ATTRIBUTES }
+    Self { kind: Self::classify(&inner), inner, raw_len: NO_SUFFIX, source_phase: false }
   }
 
-  /// The id of the module `raw_id` resolves to when imported with `attributes`. The attributes
+  /// The id of the module `id` resolves to when imported with `attributes`. The attributes
   /// become part of the id, so the same file imported with different attributes is a different
-  /// module, while path operations keep working on `raw_id`.
-  pub fn with_attributes(raw_id: &str, attributes: &ImportAttributes) -> Self {
+  /// module, while path operations keep working on the raw id.
+  pub fn with_attributes(id: &str, attributes: &ImportAttributes) -> Self {
     if attributes.is_empty() {
-      return Self::new(raw_id);
+      return Self::new(id);
     }
-    let mut id = Self::new(attributes.compose_module_id(raw_id));
-    id.raw_len = u32::try_from(raw_id.len()).expect("module id should be shorter than 4 GiB");
-    id
+    let mut module_id = Self::new(attributes.compose_module_id(id));
+    module_id.raw_len = to_raw_len(id.len());
+    module_id
   }
 
-  /// The inverse of [`raw_id`](Self::raw_id) and [`attributes_suffix`](Self::attributes_suffix).
+  /// The inverse of [`raw_id`](Self::raw_id) and [`raw_id_suffix`](Self::raw_id_suffix) for an id
+  /// without the source phase marker.
   pub fn from_raw_parts(raw_id: &str, attributes_suffix: &str) -> Self {
     if attributes_suffix.is_empty() {
       return Self::new(raw_id);
     }
     let mut id = Self::new(format!("{raw_id}{attributes_suffix}"));
-    id.raw_len = u32::try_from(raw_id.len()).expect("module id should be shorter than 4 GiB");
+    id.raw_len = to_raw_len(raw_id.len());
     id
   }
 
@@ -83,7 +138,7 @@ impl ModuleId {
   /// virtual id; it is not re-classified, so this can be used in `const` context.
   #[inline]
   pub const fn new_virtual(inner: ArcStr) -> Self {
-    Self { inner, kind: ModuleIdKind::Virtual, raw_len: NO_ATTRIBUTES }
+    Self { inner, kind: ModuleIdKind::Virtual, raw_len: NO_SUFFIX, source_phase: false }
   }
 
   /// Construct the sentinel id used for `browser: false` ignored modules,
@@ -112,14 +167,26 @@ impl ModuleId {
     matches!(self.kind, ModuleIdKind::Path)
   }
 
-  /// The id without its import attributes: what the module is read from and watched by.
+  /// The id without the source phase marker and the import attributes: the file that the module
+  /// is read from and watched by.
   pub fn raw_id(&self) -> &str {
-    if self.raw_len == NO_ATTRIBUTES { &self.inner } else { &self.inner[..self.raw_len as usize] }
+    if self.raw_len == NO_SUFFIX { &self.inner } else { &self.inner[..self.raw_len as usize] }
   }
 
-  /// The `?attributes=...` / `&attributes=...` part after [`raw_id`](Self::raw_id), or `""`.
-  pub fn attributes_suffix(&self) -> &str {
-    if self.raw_len == NO_ATTRIBUTES { "" } else { &self.inner[self.raw_len as usize..] }
+  /// The id without its import attributes. It ends with the source phase marker for a source
+  /// module, so it keeps a source module apart from the module of the same file.
+  pub fn without_attributes(&self) -> &str {
+    if self.source_phase {
+      &self.inner[..self.raw_len as usize + SOURCE_PHASE_SUFFIX_LEN]
+    } else {
+      self.raw_id()
+    }
+  }
+
+  /// The part after [`raw_id`](Self::raw_id): the source phase marker and the import attributes,
+  /// or `""`.
+  pub fn raw_id_suffix(&self) -> &str {
+    if self.raw_len == NO_SUFFIX { "" } else { &self.inner[self.raw_len as usize..] }
   }
 
   pub fn is_empty_module(&self) -> bool {
@@ -129,6 +196,39 @@ impl ModuleId {
   /// For an id created via `new_empty`, returns the original id portion.
   pub fn strip_empty_prefix(&self) -> Option<&str> {
     self.raw_id().strip_prefix(EMPTY_MODULE_PREFIX)
+  }
+
+  /// Construct the id of the module that holds the source of `original` for a source phase
+  /// import (`import source x from 'mod'`). It is a separate module from `original`, so the same
+  /// file can also be imported in the evaluation phase. The marker is a query, so the id keeps
+  /// the kind of `original` and its stable id stays relative.
+  ///
+  /// The import attributes come after the marker: `<raw id>?rolldown-source&attributes=...`.
+  /// [`raw_id`](Self::raw_id) strips both, as it strips the attributes of any other module, and
+  /// [`is_source_phase`](Self::is_source_phase) tells the two modules of one file apart.
+  ///
+  /// Only this constructor sets the phase. A `?rolldown-source` that a resolved id already has,
+  /// for example from a specifier, is a normal query. If such an id equals the id of a source
+  /// module, the module that Rolldown creates first decides: a known limit, which import
+  /// attributes also have. See internal-docs/source-phase-imports/design.md.
+  pub fn new_source_phase(original: &Self, attributes: &ImportAttributes) -> Self {
+    let raw_id = original.raw_id();
+    let separator = if raw_id.contains('?') { '&' } else { '?' };
+    let without_attributes = format!("{raw_id}{separator}{SOURCE_PHASE_MARKER}");
+    let mut module_id = if attributes.is_empty() {
+      Self::new(without_attributes)
+    } else {
+      Self::new(attributes.compose_module_id(&without_attributes))
+    };
+    module_id.raw_len = to_raw_len(raw_id.len());
+    module_id.source_phase = true;
+    module_id
+  }
+
+  /// Whether this is the source module of a source phase import, made by
+  /// [`new_source_phase`](Self::new_source_phase). The flag decides, not the string.
+  pub fn is_source_phase(&self) -> bool {
+    self.source_phase
   }
 
   pub fn as_str(&self) -> &str {
@@ -178,7 +278,12 @@ impl ModuleId {
 
 impl Default for ModuleId {
   fn default() -> Self {
-    Self { inner: ArcStr::default(), kind: ModuleIdKind::Bare, raw_len: NO_ATTRIBUTES }
+    Self {
+      inner: ArcStr::default(),
+      kind: ModuleIdKind::Bare,
+      raw_len: NO_SUFFIX,
+      source_phase: false,
+    }
   }
 }
 
@@ -260,5 +365,74 @@ impl From<ArcStr> for ModuleId {
 impl Borrow<str> for ModuleId {
   fn borrow(&self) -> &str {
     self.as_str()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn source_phase_id_strips_the_marker_from_the_raw_id() {
+    let attributes = ImportAttributes::from_entries([("type", "x")]);
+    for (original, without_attributes) in [
+      (ModuleId::new("/src/a.wasm"), "/src/a.wasm?rolldown-source"),
+      (ModuleId::new("/src/a.wasm?v=1"), "/src/a.wasm?v=1&rolldown-source"),
+      (ModuleId::with_attributes("/src/a.wasm", &attributes), "/src/a.wasm?rolldown-source"),
+    ] {
+      let id = ModuleId::new_source_phase(&original, &attributes);
+      assert!(id.is_source_phase());
+      assert_eq!(id.raw_id(), original.raw_id());
+      assert_eq!(id.without_attributes(), without_attributes);
+      assert_eq!(id.as_str(), attributes.compose_module_id(without_attributes));
+      // JS gives the id back as a string. Splitting it must give the same parts.
+      assert_eq!(
+        split_module_id(id.as_str()),
+        ModuleIdParts {
+          raw_id: original.raw_id(),
+          attributes: attributes.clone(),
+          source_phase: true
+        }
+      );
+      // A source module of a source module is the same module.
+      assert_eq!(ModuleId::new_source_phase(&id, &attributes), id);
+    }
+
+    let id =
+      ModuleId::new_source_phase(&ModuleId::new("/src/a.wasm"), &ImportAttributes::default());
+    assert_eq!(id.as_str(), "/src/a.wasm?rolldown-source");
+    assert_eq!(id.raw_id_suffix(), "?rolldown-source");
+
+    // Only `new_source_phase` sets the phase. The same string from anywhere else, for example a
+    // written specifier, is a normal id.
+    let written = ModuleId::new("/src/a.wasm?rolldown-source");
+    assert!(!written.is_source_phase());
+    assert_eq!(written.raw_id(), "/src/a.wasm?rolldown-source");
+    assert_eq!(written, id);
+    let written = ModuleId::with_attributes("/src/a.wasm?rolldown-source", &attributes);
+    assert!(!written.is_source_phase());
+    assert_eq!(written.raw_id(), "/src/a.wasm?rolldown-source");
+    // The source module of such an id is the source module of the file `a.wasm?rolldown-source`.
+    let id = ModuleId::new_source_phase(&written, &ImportAttributes::default());
+    assert_eq!(id.as_str(), "/src/a.wasm?rolldown-source&rolldown-source");
+    assert_eq!(id.raw_id(), "/src/a.wasm?rolldown-source");
+
+    // `split_module_id` reads only the form that `new_source_phase` builds.
+    for opaque in ["/src/a&rolldown-source", "/src/a.wasm?v=1?rolldown-source"] {
+      assert!(!split_module_id(opaque).source_phase);
+    }
+
+    let plain = ModuleId::new("/src/a.wasm");
+    assert!(!plain.is_source_phase());
+    assert_eq!(plain.without_attributes(), "/src/a.wasm");
+    assert_eq!(plain.raw_id_suffix(), "");
+    assert_eq!(
+      split_module_id("/src/a.wasm"),
+      ModuleIdParts {
+        raw_id: "/src/a.wasm",
+        attributes: ImportAttributes::default(),
+        source_phase: false
+      }
+    );
   }
 }

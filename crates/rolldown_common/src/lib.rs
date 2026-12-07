@@ -102,6 +102,7 @@ pub mod bundler_options {
       },
       tsconfig::TsConfig,
       tsconfig_merge::merge_transform_options_with_tsconfig as merge_tsconfig,
+      wasm_source_phase::{UnsupportedWasmSourcePhase, WasmSourcePhase},
       watch_option::{OnInvalidate, WatchOption, WatcherFileWatcherOptions},
     },
   };
@@ -193,7 +194,7 @@ pub use crate::{
   },
   types::member_expr_ref_resolution::MemberExprRefResolution,
   types::module_def_format::ModuleDefFormat,
-  types::module_id::{ModuleId, ModuleIdKind},
+  types::module_id::{ModuleId, ModuleIdKind, ModuleIdParts, split_module_id},
   types::module_info::{
     ModuleIdList, ModuleInfo, ModuleInfoMap, ModuleInfoSideEffects, SideEffectsWithoutHook,
   },

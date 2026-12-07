@@ -6,6 +6,13 @@ use rolldown_common::{
   ImportKind, NormalModule, NormalizedBundlerOptions, RawImportRecord, ResolvedId,
 };
 use rolldown_error::BuildDiagnostic;
+use rolldown_utils::url::clean_url;
+
+/// Whether a source phase import of the raw id `raw_id` gets a derived source module. Only
+/// `.wasm` files have a source that Rolldown can bundle.
+pub fn has_bundled_source(raw_id: &str) -> bool {
+  clean_url(raw_id).ends_with(".wasm")
+}
 
 /// Returns a diagnostic when a source phase import cannot be bundled.
 ///
@@ -40,8 +47,14 @@ pub fn check_source_phase_importee(
     }
     return None;
   }
+  // A bundled `.wasm` file: the module task gave it the derived id, and the source phase wasm
+  // plugin loads it. Check the raw id too: a specifier such as `./a.js?rolldown-source` gives an
+  // id with the marker, but `./a.js` is still a JavaScript module.
+  if resolved_id.id.is_source_phase() && has_bundled_source(resolved_id.id.raw_id()) {
+    return None;
+  }
   let message = format!(
-    "\"{}\" cannot be imported in the source phase. Rolldown supports source phase imports of external modules only.{}",
+    "\"{}\" has no source representation, so it cannot be imported in the source phase. Rolldown supports source phase imports of WebAssembly (`.wasm`) files and of external modules.{}",
     rec.module_request,
     if is_static {
       ""

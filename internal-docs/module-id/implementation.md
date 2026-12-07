@@ -38,7 +38,7 @@ Plugin APIs like `addWatchFile()` do **no normalization** — they trust the cal
 
 ```rust
 // rolldown_common/src/types/module_id.rs
-pub struct ModuleId { inner: ArcStr, kind: ModuleIdKind, raw_len: u32 }
+pub struct ModuleId { inner: ArcStr, kind: ModuleIdKind, raw_len: u32, source_phase: bool }
 
 pub enum ModuleIdKind {
   Path,    // absolute filesystem path — path operations are meaningful
@@ -47,11 +47,18 @@ pub enum ModuleIdKind {
 }
 ```
 
-`raw_len` marks where the raw id ends when the id carries import attributes (`rawId?attributes=...`); path operations work on `raw_id()`. See [import-attributes](../import-attributes/implementation.md).
+`raw_len` marks where the raw id ends when the id carries a source phase marker or import attributes (`rawId?rolldown-source&attributes=...`); path operations work on `raw_id()`. `source_phase` is `true` only for an id that `new_source_phase` built. The constructor sets both, and equality and hashing ignore them. See [import-attributes](../import-attributes/implementation.md).
 
 Equality, ordering, and hashing are still raw string comparison over `as_str()` (the kind discriminant is ignored), so path identity continues to depend on exact string equality, and a `ModuleId` hashes identically to its string — `&str` lookups into `HashMap<ModuleId, _>` keep working. The classification only gates _path_ logic: `as_path()` returns `Some(&Path)` only for the `Path` kind, and helpers like `is_in_node_modules()` / `representative_name()` build on it, so virtual ids and bare specifiers are no longer round-tripped through `Path` / `to_string_lossy`.
 
 The resolver (`oxc_resolver`) returns a `PathBuf`. Rolldown converts it to a string via `full_path().to_str()` and stores it as-is — no separator normalization. On Windows, module IDs contain native `\` separators, and such ids classify as `Path`.
+
+### Derived ids
+
+Some modules get an id that Rolldown derives from a resolved id:
+
+- `ModuleId::new_empty(id)` → `\0rolldown/empty.js?<id>`: a module ignored by `browser: false`. It is a virtual id.
+- `ModuleId::new_source_phase(id, attributes)` → `<raw id>?rolldown-source` (or `<raw id>&rolldown-source` when the raw id has a query): the module that holds the source of a `.wasm` file for a source phase import. The marker is a query, so the id keeps the kind of `<id>` (usually `Path`) and its stable id stays relative. The import attributes come after the marker (`<raw id>?rolldown-source&attributes=...`). `raw_id()` strips both, `without_attributes()` strips only the attributes, and `is_source_phase()` gives the phase. Only `new_source_phase` sets the phase: `ModuleId::new` reads no marker, so a written `?rolldown-source` is a normal query. `split_module_id` reads the marker from strings that Rolldown gave to JS, and only in the form that `new_source_phase` builds. A written id can equal the id of a source module, a known limit (see [design.md](../source-phase-imports/design.md)). The stable id keeps the marker (`raw_id_suffix()`), so the source module and the module of one file keep different stable ids. See [source-phase-imports](../source-phase-imports/implementation.md).
 
 ### Comparison with Rollup
 

@@ -4,10 +4,10 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
+  FlatOptions, ImportKind, ModuleId, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
   ModuleType, NormalModule, NormalModuleTaskResult, ResolvedId, SourceMapGenMsg,
-  SourcemapChainElement, StrOrBytes, WatchPath, side_effects::HookSideEffects,
-  try_extract_lazy_barrel_info,
+  SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase, WatchPath,
+  side_effects::HookSideEffects, try_extract_lazy_barrel_info,
 };
 use rolldown_error::{
   BuildDiagnostic, BuildResult, DiagnosticOptions, EventKindSwitcher,
@@ -42,12 +42,15 @@ use super::{
   resolve_utils::{
     DependencyCache, RestoredResolveMap, resolve_dependencies, restore_resolved_ids,
   },
+  source_phase,
   task_context::{TaskContext, TaskMessageGuard},
 };
 
 pub struct ModuleTaskOwner {
   source: ArcStr,
   importer_id: ArcStr,
+  /// The module id of the importer. `importer_id` is its stable id.
+  importer_module_id: ArcStr,
   importee_span: Span,
 }
 
@@ -56,6 +59,7 @@ impl ModuleTaskOwner {
     Self {
       source: normal_module.source.clone(),
       importer_id: normal_module.stable_id.as_arc_str().clone(),
+      importer_module_id: normal_module.id.as_arc_str().clone(),
       importee_span,
     }
   }
@@ -276,7 +280,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       .mark_context_load_progress(module.id.clone(), ContextLoadProgress::Parsed);
 
     let dependency_cache = DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref());
-    let (resolved_deps, resolves_to_save) = resolve_dependencies(
+    let (mut resolved_deps, resolves_to_save) = resolve_dependencies(
       &self.resolved_id,
       &self.ctx.options,
       &self.ctx.resolver,
@@ -325,6 +329,17 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           )
         })
       })?;
+    }
+
+    // A source phase import of a bundled `.wasm` file imports the module that holds its source,
+    // not the file itself. See internal-docs/source-phase-imports/implementation.md.
+    for (record, info) in raw_import_records.iter().zip(resolved_deps.iter_mut()) {
+      if record.is_source_phase()
+        && !info.external.is_external()
+        && source_phase::has_bundled_source(info.id.raw_id())
+      {
+        info.id = ModuleId::new_source_phase(&info.id, &info.attributes);
+      }
     }
 
     let mut static_ids = FxIndexSet::default();
@@ -635,6 +650,22 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     self.watch_module_files(is_read_from_disk, records, records).await;
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
+        // The builtin source phase loader rejects a strategy that cannot work in the output.
+        // Report the reason at the import. See internal-docs/source-phase-imports/implementation.md.
+        let message = match e.downcast_ref::<UnsupportedWasmSourcePhase>() {
+          Some(unsupported) => {
+            if let Some(owner) = &self.owner {
+              return BuildDiagnostic::source_phase_format_unsupported(
+                owner.importer_module_id.clone(),
+                owner.source.clone(),
+                owner.importee_span,
+                unsupported.to_string(),
+              );
+            }
+            unsupported.to_string()
+          }
+          None => e.to_string(),
+        };
         BuildDiagnostic::unloadable_dependency(
           self.resolved_id.debug_id(self.ctx.options.cwd.as_path()).into(),
           self.owner.as_ref().map(|owner| UnloadableDependencyContext {
@@ -642,7 +673,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
             importer_id: owner.importer_id.clone(),
             importee_span: owner.importee_span,
           }),
-          e.to_string().into(),
+          message.into(),
         )
       })
     })?;

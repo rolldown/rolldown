@@ -2,7 +2,7 @@
 source: crates/rolldown/tests/integration/test262.rs
 expression: snapshot
 ---
-Summary: 552 passed, 47 failed, 599 total
+Summary: 555 passed, 44 failed, 599 total
 
 ---
 
@@ -53,13 +53,9 @@ Actual: Runtime execution succeeded
 ---
 
 # language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-source-and-export.js
-Result: FAIL
-Reason: source phase imports are not supported in Rolldown
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '<module source>' imported from <temp>/main.js
-  code: 'ERR_MODULE_NOT_FOUND'
-}
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-star-as-and-export.js
@@ -2411,23 +2407,15 @@ Actual: Async test completed successfully
 ---
 
 # language/module-code/source-phase-import/reexport-source-binding-named-import.js
-Result: FAIL
-Reason: source phase imports are not supported in Rolldown
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '<module source>' imported from <temp>/main.js
-  code: 'ERR_MODULE_NOT_FOUND'
-}
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/source-phase-import/reexport-source-binding-namespace-get.js
-Result: FAIL
-Reason: source phase imports are not supported in Rolldown
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '<module source>' imported from <temp>/main.js
-  code: 'ERR_MODULE_NOT_FOUND'
-}
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/top-level-await/async-module-does-not-block-sibling-modules.js

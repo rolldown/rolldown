@@ -1,0 +1,8 @@
+{
+  "_comment": "A written `?rolldown-source` is a normal query: only the import sets the phase.",
+  "expectExecuted": false,
+  "config": {
+    "platform": "node",
+    "external": ["pkg/a.js?rolldown-source", "pkg/b.wasm?rolldown-source"]
+  }
+}

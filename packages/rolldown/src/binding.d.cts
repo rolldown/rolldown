@@ -2658,6 +2658,7 @@ export interface BindingExperimentalOptions {
   importAttributes?: boolean
   importDefer?: boolean
   cache?: BindingExperimentalCacheOptions
+  wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs'
 }
 
 export interface BindingFilterToken {
@@ -2711,9 +2712,15 @@ export interface BindingHookJsResolveIdOutput {
   packageJsonPath?: string
 }
 
+/**
+ * The extra arguments of `load`. Rolldown sends them only for a module with import attributes or
+ * a source phase module.
+ */
 export interface BindingHookLoadExtraArgs {
+  /** The id without the source phase marker and import attributes. */
   rawId: string
   attributes: Record<string, string>
+  sourcePhase: boolean
 }
 
 export interface BindingHookLoadOutput {
@@ -3332,8 +3339,11 @@ export interface BindingSourceMapOptions {
 
 export interface BindingTransformHookExtraArgs {
   moduleType: string
+  /** The id without the source phase marker and import attributes. Omitted when equal to the id. */
   rawId?: string
   attributes?: Record<string, string>
+  /** Omitted when `false`. */
+  sourcePhase?: boolean
 }
 
 export interface BindingTreeshake {

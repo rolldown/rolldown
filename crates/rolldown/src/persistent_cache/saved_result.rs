@@ -394,7 +394,10 @@ fn read_def_format_from(d: &mut Decoder) -> Option<DefFormatFrom> {
 fn write_saved_resolved_id(e: &mut Encoder, value: &SavedResolvedId) {
   write_def_format_from(e, value.module_def_format);
   e.str(value.id.raw_id());
-  e.str(value.id.attributes_suffix());
+  // Saved resolves are read before the source phase rewrite, so the suffix holds only the import
+  // attributes. A restore runs the rewrite again.
+  debug_assert!(!value.id.is_source_phase());
+  e.str(value.id.raw_id_suffix());
   write_attributes(e, &value.attributes);
   e.u8(match value.external {
     ResolvedExternal::Bool(false) => 0,

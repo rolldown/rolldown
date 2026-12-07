@@ -33,11 +33,16 @@ const distDir = path.resolve(repoRoot, args.get('--dist') ?? 'packages/workerd/d
 const workerdEntry = path.join(distDir, 'workerd.browser.mjs');
 const wasmBinary = path.join(distDir, 'rolldown-binding.wasm32-wasip1.wasm');
 const workerSource = path.join(repoRoot, 'packages/workerd-tests/worker.js');
+const moduleScopeWorkerSource = path.join(
+  repoRoot,
+  'packages/workerd-tests/module-scope-worker.js',
+);
 
 for (const [label, file] of [
   ['@rolldown/workerd entry', workerdEntry],
   ['single-thread WASI binary', wasmBinary],
   ['workerd suite worker', workerSource],
+  ['workerd module-scope worker', moduleScopeWorkerSource],
 ]) {
   if (!existsSync(file)) {
     throw new Error(
@@ -153,12 +158,12 @@ async function cdnOutbound(request) {
 }
 
 /**
- * Run one request against a FRESH workerd isolate. Module names are paths
+ * Start a FRESH workerd isolate running `source`. Module names are paths
  * relative to `modulesRoot`, so the worker's sibling specifiers resolve to the
  * real dist artifacts; `contents` lets the worker source live outside `dist/`.
  */
-async function dispatch(route) {
-  const miniflare = new Miniflare({
+function startWorker(source) {
+  return new Miniflare({
     outboundService: cdnOutbound,
     compatibilityDate: '2026-06-01',
     modulesRoot: distDir,
@@ -166,21 +171,27 @@ async function dispatch(route) {
       {
         type: 'ESModule',
         path: path.join(distDir, '__rolldown-workerd-suite.js'),
-        contents: workerSourceText,
+        contents: source,
       },
       { type: 'ESModule', path: workerdEntry },
       { type: 'CompiledWasm', path: wasmBinary },
     ],
   });
+}
+
+async function responseText(response) {
+  const body = await response.text();
+  assert.equal(response.status, 200, `worker returned ${response.status}: ${body.slice(0, 2000)}`);
+  return body;
+}
+
+/** Run one request against a fresh isolate of the suite worker. */
+async function dispatch(route) {
+  const miniflare = startWorker(workerSourceText);
   try {
-    const response = await miniflare.dispatchFetch(`http://localhost${route}`);
-    const body = await response.text();
-    assert.equal(
-      response.status,
-      200,
-      `worker returned ${response.status}: ${body.slice(0, 2000)}`,
+    return JSON.parse(
+      await responseText(await miniflare.dispatchFetch(`http://localhost${route}`)),
     );
-    return JSON.parse(body);
   } finally {
     await miniflare.dispose();
   }
@@ -252,7 +263,7 @@ assert.equal(
 assert.equal(generated.stamp, '-transformed-by-workerd-suite');
 assert.equal(generated.moduleTag, '390-transformed-by-workerd-suite');
 console.log(
-  `  [1/9] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
+  `  [1/10] multi-module build       ok  (${multiModuleBuild.moduleCount} modules in chunk, ` +
     `total=${generated.total}) ${elapsed()}`,
 );
 
@@ -297,7 +308,7 @@ assert.equal(
   'a FAILED build({wasmModule}) must still dispose the private instance it created',
 );
 console.log(
-  `  [2/9] error surface            ok  (${caught.errorCount} error(s), code frame ` +
+  `  [2/10] error surface            ok  (${caught.errorCount} error(s), code frame ` +
     `inlined in message, ${caught.frameCount} separate .frame, ` +
     `failed build({wasmModule}) self-disposed) ${elapsed()}`,
 );
@@ -323,7 +334,7 @@ assert.match(lifecycle.buildAfterDispose.error.message, /has been disposed/);
 assert.equal(lifecycle.instanceADisposed, true);
 assert.equal(lifecycle.instanceBDisposed, true);
 assert.equal(lifecycle.liveDelta, 0, 'the lifecycle case must leak no instance');
-console.log(`  [3/9] lifecycle contracts      ok  ${elapsed()}`);
+console.log(`  [3/10] lifecycle contracts      ok  ${elapsed()}`);
 
 // --- CASE 4: concurrency and admission -------------------------------------
 // Both promises fulfilling is not success: each build runs a distinct entry with
@@ -378,7 +389,7 @@ assert.equal(
 );
 assert.equal(concurrency.liveDelta, 0, 'the concurrency case must leak no instance');
 console.log(
-  `  [4/9] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
+  `  [4/10] concurrency + admission  ok  (concurrent totals ${concurrentTotals.join('/')}) ` +
     `${elapsed()}`,
 );
 
@@ -396,7 +407,7 @@ assert.deepEqual(
 );
 assert.ok(capabilities.memoryBytes > 0);
 console.log(
-  `  [5/9] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
+  `  [5/10] capabilities             ok  (exports=${capabilities.entryExports.join(',')}, ` +
     `memory=${(capabilities.memoryBytes / (1024 * 1024)).toFixed(1)}MiB) ${elapsed()}`,
 );
 
@@ -413,7 +424,7 @@ assert.equal(
   0,
   'build({wasmModule}) must dispose its private instance',
 );
-console.log(`  [6/9] fire-and-forget load     ok  ${elapsed()}`);
+console.log(`  [6/10] fire-and-forget load     ok  ${elapsed()}`);
 
 // --- CASE 7: failed-build reuse --------------------------------------------
 assert.equal(failedBuildReuse.unexpectedSuccess, undefined, 'the failing builds must fail');
@@ -424,7 +435,7 @@ assert.equal(
   'the instance must still build successfully after repeated failed builds',
 );
 assert.equal(behavior.finalLiveInstances, behavior.baselineLiveInstances, 'an instance leaked');
-console.log(`  [7/9] failed-build reuse       ok  ${elapsed()}`);
+console.log(`  [7/10] failed-build reuse       ok  ${elapsed()}`);
 
 // --- CASE 8: single-file transform and minify ---------------------------------
 assert.equal(transformMinify.tsErrors, 0, 'the TypeScript transform must succeed');
@@ -454,7 +465,7 @@ assert.equal(
   0,
   'transform({wasmModule}) must dispose its private instance',
 );
-console.log(`  [8/9] transform + minify       ok  ${elapsed()}`);
+console.log(`  [8/10] transform + minify       ok  ${elapsed()}`);
 
 // --- CASE 9: modules fetched over the network inside hooks ------------------
 assert.equal(cdnFetch.fetches, 5, 'each CDN module must be fetched exactly once');
@@ -471,8 +482,32 @@ const cdnModule = await import(
 assert.equal(cdnModule.answer, 70, `CDN bundle computed answer=${cdnModule.answer}`);
 assert.equal(cdnModule.text, 'answer=70');
 console.log(
-  `  [9/9] modules fetched by hooks ok  (${cdnFetch.fetches} fetches, up to ${cdnStats.maxInFlight} at once, ${cdnFetch.code.length} bytes minified) ${elapsed()}`,
+  `  [9/10] modules fetched by hooks ok  (${cdnFetch.fetches} fetches, up to ${cdnStats.maxInFlight} at once, ${cdnFetch.code.length} bytes minified) ${elapsed()}`,
 );
+
+// --- CASE 10: one module-scope instance serves two overlapping requests -------
+// The README pattern: `createInstance()` runs while the module loads, where
+// workerd allows no timers, random values or I/O.
+{
+  const miniflare = startWorker(await readFile(moduleScopeWorkerSource, 'utf8'));
+  try {
+    const bodies = await Promise.all(
+      [1, 2].map(async (value) =>
+        responseText(await miniflare.dispatchFetch(`http://localhost/?value=${value}`)),
+      ),
+    );
+    for (const [index, body] of bodies.entries()) {
+      const built = await import(
+        `data:text/javascript;base64,${Buffer.from(body).toString('base64')}`
+      );
+      assert.equal(built.value, index + 1, 'each request must get its own build');
+      assert.equal(built.overlapped, true, 'the two builds must run at the same time');
+    }
+  } finally {
+    await miniflare.dispose();
+  }
+}
+console.log(`  [10/10] module-scope instance  ok  (two overlapping requests) ${elapsed()}`);
 
 console.log(
   `\nOK: @rolldown/workerd builds, fails, disposes and admits as expected ` +

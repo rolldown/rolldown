@@ -103,12 +103,17 @@ export default {
 };
 ```
 
-- Pass `wasmModule` instead of `instance` to create a private instance
-  for one build; `build()` disposes it before returning.
+- Create the instance at module scope, as above, and share it across requests.
+  `createInstance()` needs no timers, random values or I/O, which workerd does
+  not allow outside a handler.
 - Each `createInstance()` call has its own Wasm memory and runtime, but only one
   instance can run builds at a time: builds on the same instance may overlap,
-  and a build on another instance rejects. Share one module-scope instance
-  across requests.
+  and a build on another instance rejects.
+- Passing `wasmModule` instead of `instance` creates a private instance for one
+  call and disposes it before returning. Do not use it per request: two
+  overlapping requests then make two instances, so the second build can
+  reject, and each private instance keeps its memory until the host collects
+  it.
 - To release an instance, wait for its builds to settle, then
   `await instance.dispose()`. It rejects while a build is running; if cleanup
   itself rejects, call it again.

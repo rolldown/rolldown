@@ -118,8 +118,8 @@
       "ignore": ["tests/fixtures/**"], // mounted into the container and built there, not here
     },
     "packages/workerd-tests": {
-      "entry": ["memory.mjs", "worker.js"],
-      // worker.js runs inside workerd, not Node. Its two sibling specifiers are
+      "entry": ["memory.mjs", "worker.js", "module-scope-worker.js"],
+      // The two workers run inside workerd, not Node. Their two sibling specifiers are
       // supplied at runtime by the Miniflare `modules` list in suite.mjs (they
       // point at packages/workerd/dist), so they are deliberately unresolvable here.
       "ignoreUnresolved": ["./workerd.browser.mjs", "./rolldown-binding.wasm32-wasip1.wasm"],

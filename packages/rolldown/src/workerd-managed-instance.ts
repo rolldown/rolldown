@@ -133,8 +133,9 @@ export async function disposePrivateInstance(instance: WorkerdRolldownInstance):
 
 /**
  * Create one independent instance on a linear memory no other instance has
- * used. Dispose it once no build uses it; disposal is asynchronous and
- * idempotent once it has completed.
+ * used. Only one instance can run builds at a time, so create one at module
+ * scope and pass it to every call. Dispose it once no build uses it; disposal
+ * is asynchronous and idempotent once it has completed.
  */
 export async function createInstance(
   wasmInput: WorkerdModuleInput,

@@ -121,7 +121,10 @@ free-id list). Running those tasks costs about 3 ms per build in workerd
   `packages/workerd/dist`). Before the cases it checks the bundle (no bare
   emnapi, wasm-runtime or Buffer import, both CurrentThread hosts) and packs the
   package to resolve `@rolldown/workerd` and `./wasm` under the `workerd`
-  condition.
+  condition. Its last case runs `module-scope-worker.js`, the documented
+  pattern: the instance is created while the module loads, where workerd
+  allows no timers, random values or I/O, and two overlapping requests build
+  on it.
 - `memory.mjs`, against the source deferred loader by default: creates
   concurrent instances, checks that each has its own Memory, disposes each
   twice and checks that no instance stays live. It never runs a build.

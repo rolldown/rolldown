@@ -12,12 +12,12 @@ use itertools::{Itertools, multizip};
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind, ImportKind,
-  ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason, NamedImport,
-  NormalModule, OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures,
+  ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EcmaViewMeta, EntryPointKind, ExportsKind,
+  ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason,
+  NamedImport, NormalModule, OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures,
   RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord, RuntimeHelper, StaticImport,
-  StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder,
-  UsedSymbolRefsView, WrapKind,
+  StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedSymbolRefs,
+  UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -485,9 +485,19 @@ impl GenerateStage<'_> {
       rank
     };
     // The stack pops the lead module first.
+    let mut facade_host = None;
     let mut stack = match chunk.kind {
       ChunkKind::EntryPoint { module, .. } => {
-        chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+        if chunk.modules.is_empty() && chunk_graph.module_to_chunk[module] != Some(chunk_idx) {
+          // An empty entry facade runs its entry module through the host chunk, so the entry's
+          // static dependencies run before that host chunk.
+          facade_host = chunk_graph.module_to_chunk[module];
+          let mut importees = vec![];
+          self.push_kept_static_importees(module, &mut importees);
+          importees.into_iter().rev().collect::<Vec<_>>()
+        } else {
+          chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+        }
       }
       ChunkKind::Common => {
         // The runtime module has no import records, so no module of the chunk imports it.
@@ -529,6 +539,11 @@ impl GenerateStage<'_> {
           }
         }
       }
+    }
+    if let Some(host) = facade_host
+      && host != chunk_idx
+    {
+      ranks.entry(host).or_insert_with(&mut take_rank);
     }
     if matches!(chunk.kind, ChunkKind::Common) {
       let module_count =
@@ -603,6 +618,50 @@ impl GenerateStage<'_> {
         .has_side_effectful_dependency(&self.link_output.module_table.modules)
   }
 
+  /// Whether `reference` in `(module, stmt_info_idx)` will always be replaced by an inlined
+  /// constant literal at finalization, so its chunk never needs the runtime binding of the
+  /// constant (only its declaring module's side effects or ESM wrapper when kept).
+  fn is_inlined_constant_read_in_stmt(
+    &self,
+    module: &NormalModule,
+    stmt_info_idx: StmtInfoIdx,
+    reference: &SymbolOrMemberExprRef,
+  ) -> bool {
+    if self.options.treeshake.is_none() || module.meta.contains(EcmaViewMeta::Eval) {
+      return false;
+    }
+    let meta = &self.link_output.metas[module.idx];
+    if meta.is_inlined_constant_read(module.idx, stmt_info_idx, reference) {
+      return true;
+    }
+    if self.link_output.global_constant_symbol_map.is_empty() {
+      return false;
+    }
+    let symbol_ref = match reference {
+      SymbolOrMemberExprRef::Symbol(sym) => *sym,
+      SymbolOrMemberExprRef::MemberExpr(member) => {
+        if member.is_write {
+          return false;
+        }
+        if let Some(resolution) = member.resolution(&meta.resolved_member_expr_refs) {
+          if resolution.target_commonjs_exported_symbol.is_some() {
+            return false;
+          }
+          let Some(resolved) = resolution.resolved else { return false };
+          resolved
+        } else {
+          member.object_ref
+        }
+      }
+    };
+    let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
+    self.link_output.global_constant_symbol_map.get(&canonical_ref).is_some_and(|constant| {
+      !constant.commonjs_export
+        && (!self.options.optimization.is_inline_const_smart_mode() || constant.safe_to_inline)
+        && self.link_output.symbol_db.get(canonical_ref).namespace_alias.is_none()
+    })
+  }
+
   /// Whether an included statement already imports a chunk through a live binding
   /// or an inlined constant whose owner must run.
   pub(super) fn imports_chunk_via_included_reference(
@@ -612,12 +671,18 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     used_symbol_refs: UsedSymbolRefsView<'_>,
   ) -> bool {
+    let Some(importer_module) = self.link_output.module_table[importer].as_normal() else {
+      return false;
+    };
     let meta = &self.link_output.metas[importer];
     let symbols = &self.link_output.symbol_db;
     let order_live_symbols = FxHashSet::default();
     self.link_output.stmt_infos[importer].iter_enumerated().any(|(stmt_idx, stmt)| {
       meta.stmt_info_included.has_bit(stmt_idx)
         && stmt.referenced_symbols.iter().any(|reference| {
+          if self.is_inlined_constant_read_in_stmt(importer_module, stmt_idx, reference) {
+            return false;
+          }
           let symbol = match reference {
             SymbolOrMemberExprRef::Symbol(symbol) => Some(*symbol),
             SymbolOrMemberExprRef::MemberExpr(member) => {
@@ -1367,6 +1432,15 @@ impl GenerateStage<'_> {
                   skipped.insert(sym);
                   return;
                 }
+                if self.is_inlined_constant_read_in_stmt(module, stmt_info_idx, reference_ref) {
+                  self.add_wrapped_esm_init_for_inlined_constant_owner(
+                    chunk_graph,
+                    order_state,
+                    depended_symbols,
+                    sym.owner,
+                  );
+                  return;
+                }
                 self.add_depended_symbol_with_wrapped_esm_init(
                   chunk_graph,
                   order_state,
@@ -1713,6 +1787,40 @@ impl GenerateStage<'_> {
           depended_symbols.insert(init.wrapper_ref);
         }
       }
+    }
+  }
+
+  fn add_wrapped_esm_init_for_inlined_constant_owner(
+    &self,
+    chunk_graph: &ChunkGraph,
+    order_state: &super::order_wrap_state::OrderWrapState,
+    depended_symbols: &mut FxIndexSet<SymbolRef>,
+    owner: ModuleIdx,
+  ) {
+    let meta = &self.link_output.metas[owner];
+    if !matches!(meta.wrap_kind(), WrapKind::Esm) {
+      return;
+    }
+    if !self.options.is_strict_execution_order_enabled() {
+      if let Some(wrapper_ref) = meta.wrapper_ref
+        && !depended_symbols.contains(&wrapper_ref)
+        && self.keeps_constant_owner(owner)
+      {
+        depended_symbols.insert(wrapper_ref);
+      }
+      return;
+    }
+    if matches!(self.link_output.module_table[owner], Module::Normal(_))
+      && !chunk_graph.module_is_in_live_chunk(owner)
+    {
+      return;
+    }
+    if let Some(target) = order_state.esm_init_target(owner, meta)
+      && !depended_symbols.contains(&target.wrapper_ref)
+      && order_state.init_target_included_in_live_chunk(&target, meta, owner, chunk_graph)
+      && self.keeps_constant_owner(owner)
+    {
+      depended_symbols.insert(target.wrapper_ref);
     }
   }
 

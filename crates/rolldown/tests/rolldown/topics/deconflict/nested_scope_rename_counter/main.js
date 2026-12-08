@@ -7,4 +7,5 @@ import { test } from './module_with_nested.js';
 // - module_with_nested.js: no top-level `a`, only function `test`
 // - Nested parameters `a` and `a$1` keep their names because they don't
 //   match any canonical name in top_level_canonical_names = {"test"}
-console.log(a, test('x', 'y'));
+// A second read keeps DCE from inlining these bindings before deconflicting.
+console.log(a, test('x', 'y'), a);

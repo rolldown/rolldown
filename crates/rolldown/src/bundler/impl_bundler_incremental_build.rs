@@ -9,7 +9,7 @@ use rolldown_common::{BundleMode, ScanMode};
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
 #[cfg(feature = "experimental")]
-use std::{mem, sync::atomic::Ordering};
+use std::mem;
 
 #[cfg(feature = "experimental")]
 impl Bundler {
@@ -49,7 +49,7 @@ impl Bundler {
     if let Some(handle) = &self.last_bundle_handle
       && handle.close_hooks_completed()
     {
-      handle.closed.store(true, Ordering::SeqCst);
+      handle.mark_closed();
     }
     result
   }

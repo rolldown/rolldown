@@ -49,14 +49,17 @@ use rolldown_std_utils::{discard_panic_payload, panic_payload_message};
 pub struct BundleHandle {
   pub(crate) options: SharedNormalizedBundlerOptions,
   pub(crate) plugin_driver: SharedPluginDriver,
-  pub(crate) closed: Arc<AtomicBool>,
   pub(crate) close_hooks_completed: Arc<AtomicBool>,
-  /// [`CLOSING`] and [`FINISH_AFTER_CLOSE`].
-  pub(crate) build_end: Arc<AtomicU8>,
+  /// [`CLOSED`], [`CLOSING`] and [`FINISH_AFTER_CLOSE`], shared by every handle of the bundle.
+  pub(crate) close_state: Arc<AtomicU8>,
 }
 
-const CLOSING: u8 = 1;
-const FINISH_AFTER_CLOSE: u8 = 2;
+/// `close` has started.
+const CLOSED: u8 = 1;
+/// The `closeBundle` hooks of `close` run.
+const CLOSING: u8 = 2;
+/// `finish` came while `CLOSING`, so `close` finishes the build when the hooks end.
+const FINISH_AFTER_CLOSE: u8 = 4;
 
 impl BundleHandle {
   /// Get the bundler options used in this bundle.
@@ -100,38 +103,43 @@ impl BundleHandle {
     }
   }
 
-  /// Run the `closeBundle` hooks, then clear the driver, also when a hook fails.
+  /// Run the `closeBundle` hooks, then clear the driver, also when a hook fails. Only the first
+  /// call does this; a later one returns at once.
   pub async fn close(&self) -> anyhow::Result<()> {
-    if self.closed.swap(true, Ordering::SeqCst) {
+    // One step, so a `finish` cannot come between the start of the close and its hooks.
+    let started = self.close_state.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |state| {
+      (state & CLOSED == 0).then_some(state | CLOSED | CLOSING)
+    });
+    if started.is_err() {
       return Ok(());
     }
-    self.build_end.fetch_or(CLOSING, Ordering::SeqCst);
     let result = self.run_close_bundle_hooks().await;
     self.plugin_driver.clear();
-    if self.build_end.swap(0, Ordering::SeqCst) & FINISH_AFTER_CLOSE != 0 {
+    let state = self.close_state.fetch_and(!(CLOSING | FINISH_AFTER_CLOSE), Ordering::SeqCst);
+    if state & FINISH_AFTER_CLOSE != 0 {
       self.plugin_driver.finish();
     }
     crate::utils::build_activity::notify_memory_released();
     result
   }
 
+  /// Makes a later `close` do nothing.
+  #[cfg(feature = "experimental")]
+  pub(crate) fn mark_closed(&self) {
+    self.close_state.fetch_or(CLOSED, Ordering::SeqCst);
+  }
+
   /// Ends the build for what JS keeps, such as a plugin context, once no hook of it runs anymore:
   /// right away, or at the end of a running `close`. The owner calls it when it starts the next
-  /// build or closes. See internal-docs/bundler-data-lifecycle/implementation.md.
+  /// build or closes, after it closed this build. See
+  /// internal-docs/bundler-data-lifecycle/implementation.md ("Build data that hooks get").
   pub fn finish(&self) {
-    let mut state = self.build_end.load(Ordering::SeqCst);
-    while state & CLOSING != 0 {
-      match self.build_end.compare_exchange(
-        state,
-        state | FINISH_AFTER_CLOSE,
-        Ordering::SeqCst,
-        Ordering::SeqCst,
-      ) {
-        Ok(_) => return,
-        Err(current) => state = current,
-      }
+    let deferred = self.close_state.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |state| {
+      (state & CLOSING != 0).then_some(state | FINISH_AFTER_CLOSE)
+    });
+    if deferred.is_err() {
+      self.plugin_driver.finish();
     }
-    self.plugin_driver.finish();
   }
 }
 
@@ -149,6 +157,71 @@ mod tests {
       atomic::{AtomicUsize, Ordering},
     },
   };
+
+  /// Waits in `closeBundle` until released, and records whether its build was live there.
+  #[derive(Debug)]
+  struct WaitingClosePlugin {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    live_in_hook: Arc<AtomicUsize>,
+  }
+
+  impl Plugin for WaitingClosePlugin {
+    fn name(&self) -> Cow<'static, str> {
+      "waiting-close".into()
+    }
+
+    fn register_hook_usage(&self) -> HookUsage {
+      HookUsage::CloseBundle
+    }
+
+    async fn close_bundle(
+      &self,
+      ctx: &PluginContext,
+      _args: Option<&HookCloseBundleArgs<'_>>,
+    ) -> HookNoopReturn {
+      self.entered.notify_one();
+      self.release.notified().await;
+      if ctx.meta().scope().is_some() {
+        self.live_in_hook.fetch_add(1, Ordering::SeqCst);
+      }
+      Ok(())
+    }
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn finish_during_close_waits_for_the_close_bundle_hooks() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let live_in_hook = Arc::new(AtomicUsize::new(0));
+    let mut factory = BundleFactory::new(BundleFactoryOptions {
+      plugins: vec![Pluginable::new_shared(WaitingClosePlugin {
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+        live_in_hook: Arc::clone(&live_in_hook),
+      })],
+      disable_tracing_setup: true,
+      ..Default::default()
+    })
+    .expect("create bundle factory");
+    let bundle = factory.create_bundle(BundleMode::FullBuild, None).expect("create bundle");
+    let handle = bundle.context();
+    let build = handle.plugin_driver().build_scope();
+
+    let closing = tokio::spawn({
+      let handle = handle.clone();
+      async move { handle.close().await }
+    });
+    entered.notified().await;
+    handle.finish();
+    assert!(build.upgrade().is_some(), "the build ends after its closeBundle hooks");
+    release.notify_one();
+    closing.await.expect("join close").expect("close");
+    assert_eq!(live_in_hook.load(Ordering::SeqCst), 1);
+    assert!(build.upgrade().is_none(), "the close ends the build after its hooks");
+
+    handle.close().await.expect("a second close is a no-op");
+  }
 
   #[derive(Debug)]
   struct PanickingClosePlugin {

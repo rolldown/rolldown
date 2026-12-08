@@ -232,7 +232,7 @@ impl BundleFactory {
       cache,
       _activity: crate::utils::build_activity::BuildActivity::enter(),
       close_hooks_completed: Arc::default(),
-      build_end: Arc::default(),
+      close_state: Arc::default(),
       persistent_cache: self.persistent_cache.clone(),
       hmr_session: self.hmr_session.clone(),
     };

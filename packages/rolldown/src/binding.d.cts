@@ -347,6 +347,12 @@ export interface OxcError {
   labels: Array<ErrorLabel>
   helpMessage: string | null
   codeframe: string | null
+  code: OxcErrorCode | null
+}
+
+export interface OxcErrorCode {
+  scope: string | null
+  name: string | null
 }
 
 export type Severity = 'Error' | 'Warning' | 'Advice'
@@ -609,7 +615,10 @@ export interface ValueSpan {
 export declare class ResolverFactory {
   constructor(options?: NapiResolveOptions | undefined | null)
   static default(): ResolverFactory
-  /** Clone the resolver using the same underlying cache. */
+  /**
+   * Clone the resolver, reusing the underlying cache when tsconfig, package map, and Yarn PnP
+   * options are unchanged.
+   */
   cloneWithOptions(options: NapiResolveOptions): ResolverFactory
   /**
    * Clear the underlying cache.
@@ -617,6 +626,10 @@ export declare class ResolverFactory {
    * Warning: The caller must ensure that there're no ongoing resolution operations when calling this method. Otherwise, it may cause those operations to return an incorrect result.
    */
   clearCache(): void
+  /** Synchronously find the tsconfig associated with an absolute source file path. */
+  findTsconfigSync(filename: string): TsconfigResult | null
+  /** Asynchronously find the tsconfig associated with an absolute source file path. */
+  findTsconfigAsync(filename: string): Promise<TsconfigResult | null>
   /** Synchronously resolve `specifier` at an absolute path to a `directory`. */
   sync(directory: string, request: string): ResolveResult
   /** Asynchronously resolve `specifier` at an absolute path to a `directory`. */
@@ -684,9 +697,16 @@ export interface NapiResolveOptions {
   /**
    * Discover tsconfig automatically or use the specified tsconfig.json path.
    *
+   * * `'auto'`: find the tsconfig of each importing file, starting from the `tsconfig.json`
+   *   or `jsconfig.json` nearest to it. A file that no tsconfig lists in `files` or
+   *   `include` gets the nearest one. This works with `resolveFileSync` and
+   *   `resolveFileAsync`.
+   * * `'auto-strict'`: like `'auto'`, but a file that no tsconfig lists gets no tsconfig.
+   * * `TsconfigOptions`: use the given tsconfig for every importing file.
+   *
    * Default `None`
    */
-  tsconfig?: 'auto' | TsconfigOptions
+  tsconfig?: 'auto' | 'auto-strict' | TsconfigOptions
   /**
    * Alias for [ResolveOptions::alias] and [ResolveOptions::fallback].
    *
@@ -805,11 +825,12 @@ export interface NapiResolveOptions {
    */
   preferAbsolute?: boolean
   /**
-   * A list of resolve restrictions to restrict the paths that a request can be resolved on.
+   * A list of resolve restrictions to restrict the paths that a request can be resolved on:
+   * directory paths or `RegExp`s.
    *
    * Default `[]`
    */
-  restrictions?: Array<Restriction>
+  restrictions?: Array<string | RegExp | Restriction>
   /**
    * A list of directories where requests of server-relative URLs (starting with '/') are resolved.
    * On non-Windows systems these requests are resolved as an absolute path first.
@@ -858,6 +879,24 @@ export interface NapiResolveOptions {
    * Default: `false`
    */
   allowPackageExportsInDirectoryResolve?: boolean
+  /**
+   * How `resolveDtsSync` / `resolveDtsAsync` select an entry from the package.json
+   * `typesVersions` field.
+   *
+   * * `'latest'` or `true`: match as if the compiler were newer than any version range,
+   *   e.g. `*` and `>=3.1` match, `<=5.6` doesn't.
+   * * a TypeScript version such as `'6.0.3'`: match version ranges against it,
+   *   the same as `ts.resolveModuleName` running on that version.
+   *   A string that is not a version matches no range.
+   * * `false`: ignore the `typesVersions` field.
+   *
+   * Unless it is `false`, versioned types conditions such as `types@>=5.2` in
+   * `exports` / `imports` also match when their range matches and `types` is in
+   * `conditionNames`.
+   *
+   * Default `'latest'`
+   */
+  typesVersions?: boolean | 'latest' | (string & {})
 }
 
 export interface ResolveResult {
@@ -879,8 +918,8 @@ export interface ResolveResult {
 }
 
 /**
- * Alias Value for [ResolveOptions::alias] and [ResolveOptions::fallback].
- * Use struct because napi don't support structured union now
+ * Restriction object for [NapiResolveOptions::restrictions].
+ * Specify exactly one of `path` and `regex`.
  */
 export interface Restriction {
   path?: string
@@ -888,6 +927,41 @@ export interface Restriction {
 }
 
 export declare function sync(path: string, request: string): ResolveResult
+
+export interface Tsconfig {
+  files?: Array<string>
+  include?: Array<string>
+  exclude?: Array<string>
+  compilerOptions: TsconfigCompilerOptions
+}
+
+export interface TsconfigCompilerOptions {
+  baseUrl?: string
+  paths?: Record<string, Array<string>>
+  experimentalDecorators?: boolean
+  emitDecoratorMetadata?: boolean
+  strict?: boolean
+  strictNullChecks?: boolean
+  useDefineForClassFields?: boolean
+  rewriteRelativeImportExtensions?: boolean
+  jsx?: string
+  jsxFactory?: string
+  jsxFragmentFactory?: string
+  jsxImportSource?: string
+  verbatimModuleSyntax?: boolean
+  preserveValueImports?: boolean
+  importsNotUsedAsValues?: string
+  target?: string
+  module?: string
+  allowJs?: boolean
+  rootDirs?: Array<string>
+  outDir?: string
+  declarationDir?: string
+  resolveJsonModule?: boolean
+  checkJs?: boolean
+  customConditions?: Array<string>
+  moduleSuffixes?: Array<string>
+}
 
 /**
  * Tsconfig Options
@@ -908,6 +982,12 @@ export interface TsconfigOptions {
    * * `'auto'`: use the `references` field from tsconfig of `config_file`.
    */
   references?: 'auto'
+}
+
+export interface TsconfigResult {
+  /** The tsconfig file, followed by every file it read through `extends`. */
+  tsconfigFilePaths: Array<string>
+  tsconfig: Tsconfig
 }
 
 /** See <https://tc39.es/ecma426/#sec-source-map-format>. */
@@ -932,7 +1012,12 @@ export interface JSONSourceMap {
   sourcesContent?: Array<string | null>
   /** A list of symbol names used by the "mappings" entry. */
   names: Array<string>
-  /** An optional field containing the debugId for this sourcemap. */
+  /**
+   * An optional field containing the debugId for this sourcemap
+   * ([Debug ID proposal](https://github.com/tc39/ecma426/blob/main/proposals/debug-id.md)).
+   *
+   * The proposal requires a UUID, but decoding keeps any value.
+   */
   debugId?: string
   /**
    * Identifies third-party sources (such as framework code or bundler-generated code), allowing developers to avoid code that they don't want to see or step through, without having to configure this beforehand.
@@ -941,6 +1026,20 @@ export interface JSONSourceMap {
    * JSON input falls back to the deprecated `x_google_ignoreList` when `ignoreList` is missing or null.
    */
   ignoreList?: Array<number>
+  /**
+   * Encoded original scopes, one entry per source with `None` for sources without scope
+   * information. See [`SourceMap::decode_scope_info`].
+   *
+   * JSON input that is not a list (such as the single-string encoding of earlier drafts of
+   * the proposal) is ignored.
+   */
+  scopes?: Array<string | null>
+  /**
+   * Encoded generated ranges, as a list of segments. See [`SourceMap::decode_scope_info`].
+   *
+   * JSON input that is not a list is ignored.
+   */
+  ranges?: Array<string>
 }
 
 export interface SourceMap {
@@ -952,6 +1051,10 @@ export interface SourceMap {
   sourcesContent?: Array<string>
   version: number
   ignoreList?: Array<number>
+  /** Encoded original scopes, one entry per source (ECMA-426 Scopes proposal). */
+  scopes?: Array<string | null>
+  /** Encoded generated ranges, one entry per segment (ECMA-426 Scopes proposal). */
+  ranges?: Array<string>
 }
 
 export interface ArrowFunctionsOptions {
@@ -1713,31 +1816,18 @@ export declare class BindingDevEngine {
   ensureLatestBuildOutput(): Promise<BindingResult<undefined>>
   triggerFullBuild(): void
   /**
-   * Client-connect signal (the clientId hello): creates the per-client session
-   * with an empty ship map. Reconnects arrive as fresh clientIds.
+   * Answers a client's pull. `query` is the query string of the client's request:
+   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>` (other keys are ignored). Each set is
+   * `b` and a base64url bitset, or `d` and base64url gap varints (`HmrNumSet` in
+   * `rolldown_common`). `l` names lazy `import()` targets: a route that is not in the graph yet
+   * is compiled first. A query longer than the runtime's `maxQueryLength` comes first as the
+   * body of `POST <haveUrl()>`, and the request carries only a token: pass the stored query, not
+   * the token. A query with no `g` is read as of the generation of the last output. A `Reload`
+   * answer means the client must reload; a bad query gets one too. Failures, such as a lazy
+   * route that does not compile, come back as `BindingErrors`.
    */
-  registerClient(clientId: string): Promise<void>
-  /**
-   * Delivery notification for the payload `filename`: the client reported that it
-   * ran the payload, so record its modules as shipped to that client. See
-   * `DevEngine::notify_payload_delivered`.
-   */
-  notifyPayloadDelivered(filename: string): Promise<void>
-  removeClient(clientId: string): Promise<void>
+  renderPatch(query: string): Promise<BindingResult<BindingPatchResponse>>
   close(): Promise<void>
-  /**
-   * Compile a lazy entry module and return HMR-style patch code.
-   *
-   * This is called when a dynamically imported module is first requested at runtime.
-   * The module was previously stubbed with a proxy, and now we need to compile the
-   * actual module and its dependencies.
-   * Failures come back as `BindingErrors`, the same shape the build and HMR callbacks
-   * use, rather than as a napi error carrying a formatted string. A lazy compile runs the
-   * full plugin pipeline, so what fails here is usually a user plugin - and `to_binding_error`
-   * hands its thrown JS error back untouched, keeping the stack and the diagnostic's module
-   * id instead of flattening both into a message.
-   */
-  compileEntry(moduleId: string, clientId: string): Promise<BindingResult<BindingLazyChunkOutput>>
   /**
    * Same data the plugin-context `getModuleInfo` returns, readable from the engine
    * handle at any time (no hook context needed).
@@ -2267,6 +2357,7 @@ export interface BindingChecksOptions {
   deprecatedImportAssertion?: boolean
   invalidImportAttribute?: boolean
   droppedImportAttribute?: boolean
+  ineffectiveChunkOptimization?: boolean
 }
 
 export interface BindingChunkImportMap {
@@ -2283,11 +2374,6 @@ export declare enum BindingChunkModuleOrderBy {
 export interface BindingChunkOptimizationOptions {
   mergeCommonChunks?: boolean
   avoidRedundantChunkLoads?: boolean
-}
-
-export interface BindingClientHmrUpdate {
-  clientId: string
-  update: BindingHmrUpdate
 }
 
 export interface BindingCommentsOptions {
@@ -2317,8 +2403,17 @@ export interface BindingCompilerOptions {
 }
 
 export interface BindingDevOptions {
-  onHmrUpdates?: undefined | ((result: BindingResult<[BindingClientHmrUpdate[], string[]]>) => void | Promise<void>)
-  onOutput?: undefined | ((result: BindingResult<BindingOutputs>) => void | Promise<void>)
+  /**
+   * When the function returns a `Promise` for a `Changed` update, a rebuild that follows in the
+   * same task waits for it.
+   */
+  onHmrUpdates?: undefined | ((result: BindingResult<[BindingHmrUpdate, string[]]>) => void | Promise<void>)
+  /**
+   * `hmrGeneration` is the HMR generation the output is rendered at, when the build succeeded.
+   * The output code does not carry it, so the consumer passes it to the page that loads this
+   * output (the runtime's `setOutputGeneration`).
+   */
+  onOutput?: undefined | ((result: BindingResult<BindingOutputs>, hmrGeneration: number | undefined) => void | Promise<void>)
   /**
    * Called with assets emitted while generating an HMR patch or compiling a
    * lazy entry. These never go through `on_output`, so a consumer (e.g. Vite)
@@ -2575,13 +2670,13 @@ export interface BindingGeneratedCodeOptions {
   preset?: string
 }
 
+/**
+ * One update for every client. The client walks its own graph from `changedIds` and pulls the
+ * code it needs with `renderPatch`.
+ */
 export type BindingHmrUpdate =
-  | { type: 'Patch'; code: string; filename: string; sourcemap?: string; sourcemapFilename?: string; /**
-     * Stable ids of the changed modules — the `changedIds` of the push envelope.
-     * The client walks from these on its own graph.
-     */
-    changedIds: Array<string>; /** Per-client envelope sequence number. */
-  seq: number }
+  | { type: 'Changed'; changedIds: Array<string>; /** Every module stamped at `gen`. A client drops its factory of each one. */
+  staleIds: Array<string>; gen: number }
   | { type: 'FullReload'; reason?: string }
   | { type: 'Noop' }
 
@@ -2766,7 +2861,7 @@ export interface BindingInjectPluginConfig {
 }
 
 /**
- * `output.codeSplitting.experimentalInlineCommonChunks`. `exclude` entries use the same shape
+ * `output.codeSplitting.inlineChunks`. `exclude` entries use the same shape
  * as `BindingMatchGroup.test`, including the batched function shim.
  */
 export interface BindingInlineCommonChunksOptions {
@@ -2837,22 +2932,6 @@ export interface BindingJsonSourcemap {
 
 export interface BindingJsWatchChangeEvent {
   event: string
-}
-
-/**
- * The client-facing slice of a lazy-compile result. The carried modules and
- * stamps stay server-side as the engine's pending-payload entry.
- */
-export interface BindingLazyChunkOutput {
-  code: string
-  filename: string
-  /**
-   * The chunk's sourcemap, when `sourcemap` is `File` or `Hidden`. Serve it
-   * under `sourcemapFilename`, which is what the chunk's `sourceMappingURL`
-   * refers to.
-   */
-  sourcemap?: string
-  sourcemapFilename?: string
 }
 
 export interface BindingLog {
@@ -3040,6 +3119,15 @@ export interface BindingOverwriteOptions {
   /** Stores the replaced content in the generated sourcemap's `names` field. */
   storeName?: boolean
 }
+
+/**
+ * With `sourcemap` set to `Inline`, `code` ends with an inline `sourceMappingURL`. With `File`
+ * or `Hidden`, `sourcemap` is the map as JSON, and `code` has no `sourceMappingURL` comment: no
+ * file is kept for a pulled payload, so the consumer serves the map and adds the comment.
+ */
+export type BindingPatchResponse =
+  | { type: 'Patch'; code: string; sourcemap?: string }
+  | { type: 'Reload'; reason: string }
 
 /** The options of `BindingPluginContext.load` that a call can leave out. */
 export interface BindingPluginContextLoadOptions {

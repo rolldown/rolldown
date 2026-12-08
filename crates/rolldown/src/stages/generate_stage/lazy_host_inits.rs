@@ -104,7 +104,7 @@ impl GenerateStage<'_> {
   ///   keeps its call: in a cycle, another module can call its init function before its chunk
   ///   imports the init chunk. A common chunk that holds an entry module is not a host there
   ///   (`LazyHostInitPlanner::init_host`).
-  /// - Not with `experimentalInlineCommonChunks`: a file can run the modules of the records that
+  /// - Not with `inlineChunks`: a file can run the modules of the records that
   ///   it carries.
   ///
   /// When the first two rules decline an importer, the call in its body can run the module after
@@ -901,9 +901,10 @@ impl GenerateStage<'_> {
           init.output_exports = OutputExports::Named;
           init.static_imports.push(StaticImport::Chunk(host_idx));
           init.cross_chunk_imports.push(host_idx);
-          init
-            .imports_from_other_chunks
-            .insert(host_idx, vec![CrossChunkImportItem { import_ref }]);
+          init.imports_from_other_chunks.insert(
+            host_idx,
+            vec![CrossChunkImportItem { import_ref, import_chunk_namespace: false }],
+          );
           let init_idx = chunk_graph.add_chunk(init);
           chunk_graph.sorted_chunk_idx_vec.push(init_idx);
           init_chunk_by_module.insert((host_idx, module), init_idx);

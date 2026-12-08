@@ -1,4 +1,3 @@
-use oxc::allocator::CloneIn as _;
 use rolldown_common::{
   ChunkIdx, ConcatenateWrappedModuleKind, ModuleIdx, ModuleRenderOutput, NormalModule,
   OutputFormat, UsedSymbolRefs,
@@ -124,6 +123,7 @@ impl GenerateStage<'_> {
             rendered_concatenated_wrapped_module_parts,
             mut module_diagnostics,
             hoisted_names,
+            external_imports,
           ) = ctx.finalize_normal_module(&mut ast, ast_scope);
           if let Some(callees) = bridge_callees.get(&chunk_idx) {
             module_diagnostics.extend(bare_bridge_callee(
@@ -144,7 +144,15 @@ impl GenerateStage<'_> {
           let payload = (!transferred_import_record.is_empty()
             || !matches!(concatenated_wrapped_module_kind, ConcatenateWrappedModuleKind::None))
           .then_some((idx, transferred_import_record, rendered_concatenated_wrapped_module_parts));
-          Some((payload, module_diagnostics, idx, hoisted_names, printed))
+          Some((
+            payload,
+            module_diagnostics,
+            idx,
+            hoisted_names,
+            chunk_idx,
+            external_imports,
+            printed,
+          ))
         })
         .collect::<Vec<_>>()
     });
@@ -152,8 +160,11 @@ impl GenerateStage<'_> {
     let mut transferred_imports = FxHashMap::default();
     let mut diagnostics = vec![];
     let mut printed_modules: IndexModuleRenderOutput = ast_table.iter().map(|_| None).collect();
-    for (payload, module_diagnostics, idx, hoisted_names, printed) in finalized {
+    for (payload, module_diagnostics, idx, hoisted_names, chunk_idx, external_imports, printed) in
+      finalized
+    {
       printed_modules[idx] = printed;
+      chunk_graph.chunk_table[chunk_idx].body_external_imports.extend(external_imports);
       diagnostics.extend(module_diagnostics);
       if !hoisted_names.is_empty() {
         self.hoisted_keep_names.insert(idx, hoisted_names);
@@ -211,14 +222,14 @@ impl GenerateStage<'_> {
           ConcatenateWrappedModuleKind::None
         ));
         // Prepend in `insert_map` order.
-        ast.program.with_mut(|fields| {
+        // SAFETY: Each donated statement is cloned into the recipient arena before insertion.
+        unsafe { ast.program_cell_mut() }.with_mut(|fields| {
           fields.program.body.splice(
             0..0,
             recs
               .iter()
               .filter_map(|key| transferred_imports.get(key))
-              .flat_map(|fragment| fragment.program().body.iter())
-              .map(|stmt| stmt.clone_in(fields.allocator)),
+              .flat_map(|fragment| fragment.clone_body_in(fields.allocator)),
           );
         });
         let module = self.link_output.module_table[idx].as_normal().unwrap();
@@ -245,7 +256,7 @@ impl GenerateStage<'_> {
       u32::from(matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd));
     ModuleRenderOutput {
       group_body,
-      ..render_normal_module(module, self.options, &ast, initial_indent)
+      ..render_normal_module(module, self.options, &mut ast, initial_indent)
     }
   }
 }

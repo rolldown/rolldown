@@ -1,0 +1,9 @@
+{
+  "_comment": "`en-us.js` reads `about` and `active` of the literal it declared just before, so the reads run no code and its position does not matter. It folds into `main.js`, below the chunk of `shared.js`, as `@rollup/plugin-yaml` output did before the order check.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "other", "import": "./other.js" }
+    ]
+  }
+}

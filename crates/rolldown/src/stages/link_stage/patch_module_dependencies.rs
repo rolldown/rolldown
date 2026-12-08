@@ -126,6 +126,19 @@ impl LinkStage<'_> {
           }
         };
 
+        // The modules that a later `inlineConst` pass folded into the constants that this module
+        // reads. Kept apart from `extended_dependencies`: no included statement names them, so
+        // they only make the module load them. See `IncludeContext::inlined_constant_folded_owners`.
+        let mut folded_constant_owners = FxIndexSet::default();
+        let mut note_folded_constant_owners = |canonical_ref: SymbolRef| {
+          if self.inlined_constant_folded_owners.is_empty() {
+            return;
+          }
+          if let Some(owners) = self.inlined_constant_folded_owners.get(&canonical_ref) {
+            folded_constant_owners.extend(owners.iter().copied());
+          }
+        };
+
         // Symbols from runtime are referenced by bundler not import statements.
         meta.referenced_symbols_by_entry_point_chunk.iter().for_each(
           |(symbol_ref, _came_from_cjs)| {
@@ -152,7 +165,12 @@ impl LinkStage<'_> {
 
         let Module::Normal(module) = &self.module_table[module_idx] else {
           // External modules are not rendered, so they never need a runtime-helper edge.
-          return (module_idx, extended_dependencies, RuntimeHelper::default());
+          return (
+            module_idx,
+            extended_dependencies,
+            RuntimeHelper::default(),
+            folded_constant_owners,
+          );
         };
 
         self.stmt_infos[module_idx]
@@ -171,6 +189,7 @@ impl LinkStage<'_> {
                     extended_dependencies.insert(ns.namespace_ref.owner);
                   }
                   note_external_interop(canonical_ref);
+                  note_folded_constant_owners(canonical_ref);
                 }
                 rolldown_common::SymbolOrMemberExprRef::MemberExpr(member_expr) => {
                   match member_expr.represent_symbol_ref(&meta.resolved_member_expr_refs) {
@@ -182,6 +201,7 @@ impl LinkStage<'_> {
                         extended_dependencies.insert(ns.namespace_ref.owner);
                       }
                       note_external_interop(canonical_ref);
+                      note_folded_constant_owners(canonical_ref);
                     }
                     _ => {
                       // `None` means the member expression resolve to a ambiguous export, which means it actually resolve to nothing.
@@ -201,6 +221,7 @@ impl LinkStage<'_> {
         {
           for &local_ref in module.named_imports.keys() {
             let canonical_ref = self.symbols.canonical_ref_for(local_ref);
+            note_folded_constant_owners(canonical_ref);
             let namespace_owner = self
               .symbols
               .get(canonical_ref)
@@ -250,7 +271,7 @@ impl LinkStage<'_> {
         if reads_lazy_loaded_external_as_esm || imports_lazy_loaded_external {
           inherited_runtime |= RuntimeHelper::ToEsmCached;
         }
-        (module_idx, extended_dependencies, inherited_runtime)
+        (module_idx, extended_dependencies, inherited_runtime, folded_constant_owners)
       })
       .collect::<Vec<_>>();
 
@@ -283,7 +304,9 @@ impl LinkStage<'_> {
     let tree_shaking = self.options.treeshake.is_some();
     let strict_execution_order = self.options.is_strict_execution_order_enabled();
     let placement_entries = self.placement_entries();
-    for (module_idx, extended_dependencies, runtime_helper) in processed_module_results {
+    for (module_idx, extended_dependencies, runtime_helper, folded_constant_owners) in
+      processed_module_results
+    {
       // Symbol-derived dependencies always force their owner module to be loaded. Import-record
       // targets (what `meta.dependencies` holds at this point) only do so when evaluating them
       // has side effects — the same edge semantics `include_side_effectful_dependencies` uses
@@ -334,10 +357,16 @@ impl LinkStage<'_> {
             .collect()
         };
 
+      let extra_constant_loads: Vec<ModuleIdx> = folded_constant_owners
+        .into_iter()
+        .filter(|&dep| dep != module_idx && self.metas[dep].is_included)
+        .collect();
       let meta = &mut self.metas[module_idx];
       meta.dependencies.extend(extended_dependencies);
       meta.load_dependencies = load_dependencies;
-      if let Some(execution_dependencies) = execution_dependencies {
+      meta.load_dependencies.extend(extra_constant_loads.iter().copied());
+      if let Some(mut execution_dependencies) = execution_dependencies {
+        execution_dependencies.extend(extra_constant_loads);
         meta.execution_dependencies = execution_dependencies;
       }
       meta.depended_runtime_helper |= runtime_helper;

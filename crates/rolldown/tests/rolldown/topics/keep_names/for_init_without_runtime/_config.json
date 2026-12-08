@@ -1,0 +1,7 @@
+{
+  "config": {
+    "keepNames": true,
+    "preserveModules": true,
+    "external": ["node:assert/strict"]
+  }
+}

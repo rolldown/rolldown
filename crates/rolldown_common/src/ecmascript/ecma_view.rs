@@ -15,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
   ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
   ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
-  SymbolRef, side_effects::DeterminedSideEffects,
+  SymbolRef, dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
 };
 
 /// The scan results of a module that change when the build keeps the deferred evaluation of
@@ -75,6 +75,15 @@ pub struct RolldownFileUrlReference {
   pub reference_id: CompactStr,
   /// Optional `urlId`
   pub url_id: Option<CompactStr>,
+}
+
+/// One `new URL('path', import.meta.url)`.
+#[derive(Debug, Clone)]
+pub struct NewUrlReference {
+  pub import_record_idx: ImportRecordIdx,
+  /// The file emitted for the target. `None` for an external or ignored target, whose URL is left
+  /// as written.
+  pub file_ref: Option<ArcStr>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -196,8 +205,8 @@ pub struct EcmaView {
   pub hashbang_range: Option<Span>,
   pub directive_range: Vec<Span>,
   pub meta: EcmaViewMeta,
-  /// `NodeId` of `new URL('path', import.meta.url)` -> `ImportRecordIdx`
-  pub new_url_references: FxHashMap<NodeId, ImportRecordIdx>,
+  /// `NodeId` of `new URL('path', import.meta.url)` -> its reference.
+  pub new_url_references: FxHashMap<NodeId, NewUrlReference>,
   /// `NodeId` of `'key' in ns`, where `ns` is a namespace import -> `key`.
   pub namespace_in_checks: FxHashMap<NodeId, CompactStr>,
   /// Occurrences of `import.meta.ROLLDOWN_FILE_URL_<referenceId>[_<urlId>]`, in source order.
@@ -232,6 +241,7 @@ pub struct EcmaView {
   /// Members called on a dynamic import's namespace, e.g. `foo` in
   /// `import('mod').then(ns => ns.foo())`.
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
+  pub dynamic_import_rec_exports_usage: FxHashMap<ImportRecordIdx, DynamicImportExportsUsage>,
   /// `Some` only for a module with an `import defer` that the scanner kept.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
 }

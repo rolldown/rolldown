@@ -7,6 +7,22 @@ statement inclusion. It removes references confined to unreachable branches of r
 statements, including function bodies. This prevents dead helpers from becoming cross-chunk
 exports, which otherwise become roots for the per-chunk minifier.
 
+The pass also classifies context-dependent ESM constant reads that smart inlining substitutes in a
+condition or logical expression:
+
+- When the declaring module and its dependencies have no side effects (and for `inlineConst.pass >
+  1`, the constant is a direct literal without referenced symbols), the reference is dropped from
+  `StmtInfo::referenced_symbols` so chunk placement does not pull the declaring module into a
+  shared chunk.
+- When the declaring module or a dependency has side effects and the constant is a direct literal
+  (no referenced symbols in its declaration), the reference stays in `StmtInfo::referenced_symbols`
+  and is recorded in `LinkingMetadata::inlined_constant_reads`. Tree-shaking keeps the declaring
+  module's side effects and initialization (`retain_inlined_constant_side_effects`) without marking
+  the constant binding live, and cross-chunk linking omits the binding import while keeping any
+  required bare chunk import or ESM `init_*` wrapper.
+- Aliases, folded constants referencing other symbols, and reads that also have a live use in the
+  same statement remain normal live references.
+
 ## Shared decision, not independent optimizations
 
 The linker records each decision in `LinkingMetadata::constant_branches`, keyed by the original
@@ -43,8 +59,8 @@ Statements containing import records are skipped: import lowering adds synthetic
 runtime-helper dependencies, and these cannot be removed by merely revisiting identifier
 references. Namespace helper references in dead branches are pruned by their semantic reference
 IDs, while direct-symbol references are kept if any reachable use of that symbol remains.
-Dependencies without a corresponding AST reference are preserved; the pass only removes
-references explicitly observed in deleted subtrees, never reconstructs the entire dependency list.
+Dependencies without a corresponding AST reference are preserved. The pass only removes
+references it sees in deleted subtrees or at inlined reads.
 
 An `if` whose dead branch contains `var` or function declarations is not simplified: hoisted
 declarations must survive even when their initializers never execute. Supporting these cases
@@ -79,7 +95,7 @@ constant passes and the finalizer see one constant map. It adds the binding to t
 
 - The module is not an entry, and no `import()` or `import.meta.hot.accept()` loads it. Each of
   these makes every export usable.
-- No importer uses `require()`, `new URL()`, `import * as` or `export * from` on the module.
+- No importer uses `require()`, `import * as` or `export * from` on the module.
 - No importer imports or re-exports a writer by name. When each candidate of a module has such an
   import, the pass does not walk the module.
 - The module has no `export *` of a module with dynamic exports

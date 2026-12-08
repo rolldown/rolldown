@@ -218,6 +218,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         json_module_none_self_reference_included_symbol: None,
         cjs_reexport_import_record_ids: Vec::new(),
         dynamic_import_called_names: FxHashMap::default(),
+        dynamic_import_rec_exports_usage: FxHashMap::default(),
         import_defer_scan: None,
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
@@ -248,7 +249,8 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
     let mut ast = EcmaCompiler::parse(filename, source.clone(), source_type)?;
 
-    ast.program.with_mut(|fields| {
+    // SAFETY: PreProcessor allocates new nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       let mut pre_processor = PreProcessor::new(fields.allocator, false, None, false);
       pre_processor.visit_program(fields.program);
     });
@@ -258,8 +260,8 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     // Always respect annotations in the runtime module, regardless of user config.
     // The runtime is trusted internal code.
     let runtime_flat_options = self.flat_options - FlatOptions::IgnoreAnnotations;
-    let scan_result = ast.program.with_mut(|fields| {
-      let program = &*fields.program;
+    let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+      let program = &dep.program;
       let scanner = AstScanner::new(
         self.module_idx,
         scoping,
@@ -270,7 +272,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         &facade_path,
         &program.comments,
         &self.ctx.options,
-        fields.allocator,
+        &owner.allocator,
         runtime_flat_options,
       );
       scanner.scan(program)

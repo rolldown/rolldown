@@ -1,14 +1,21 @@
 use oxc::semantic::ScopeFlags;
 use oxc_index::{IndexVec, index_vec};
 use petgraph::{
-  algo::dominators::{Dominators, simple_fast},
+  Direction::Incoming,
+  algo::{
+    dominators::{Dominators, simple_fast},
+    kosaraju_scc,
+  },
+  graph::{DiGraph, NodeIndex},
   prelude::DiGraphMap,
+  visit::EdgeRef as _,
 };
 use rolldown_common::{
-  EntryPointKind, ExportsKind, GetLocalDb, ImportKind, ImportRecordMeta, IndexModules, Module,
-  ModuleIdx, NormalModule, NormalizedBundlerOptions, OutputFormat, RuntimeHelper,
-  RuntimeModuleBrief, Specifier, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
-  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, TaggedSymbolRef, WrapKind,
+  EcmaModuleAstUsage, EntryPointKind, ExportsKind, GetLocalDb, ImportKind, ImportRecordMeta,
+  IndexModules, Module, ModuleIdx, NormalModule, NormalizedBundlerOptions, OutputFormat,
+  ResolvedImportRecord, RuntimeHelper, RuntimeModuleBrief, Specifier, StmtInfo, StmtInfoIdx,
+  StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, TaggedSymbolRef,
+  WrapKind,
 };
 use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -100,6 +107,114 @@ fn determine_has_dynamic_exports(modules: &IndexModules, linking_infos: &mut Lin
 }
 
 impl LinkStage<'_> {
+  pub(super) fn select_async_esm_wrappers(
+    &mut self,
+    before_inclusion: bool,
+    is_live_dynamic_import: impl Fn(ModuleIdx, &ResolvedImportRecord) -> bool,
+  ) {
+    if self.options.preserve_modules || self.tla_module_count == 0 {
+      return;
+    }
+
+    let modules = &self.module_table.modules;
+    let runtime_id = self.runtime.id();
+    let mut graph = DiGraph::<(), ImportKind>::with_capacity(modules.len(), 0);
+    for _ in modules {
+      graph.add_node(());
+    }
+    let inline_dynamic = self.options.code_splitting.is_disabled();
+    let mut depends_on_tla = IndexBitSet::new(modules.len());
+    let mut pending = Vec::new();
+    for module in modules.iter().filter_map(Module::as_normal).filter(|m| m.idx != runtime_id) {
+      let from = NodeIndex::new(module.idx.index());
+      let has_tla = if before_inclusion {
+        module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+      } else {
+        self.metas[module.idx].has_own_tla
+      };
+      if module.exports_kind != ExportsKind::CommonJs && has_tla {
+        depends_on_tla.set_bit(module.idx);
+        pending.push(from);
+      }
+      for record in &module.import_records {
+        if (record.kind == ImportKind::Import
+          || (inline_dynamic
+            && record.kind.is_dynamic()
+            && is_live_dynamic_import(module.idx, record)))
+          && let Some(to) = record.resolved_module
+          && to != runtime_id
+          && modules[to].as_normal().is_some()
+        {
+          graph.add_edge(from, NodeIndex::new(to.index()), record.kind);
+        }
+      }
+    }
+
+    // Only static imports make a module wait for a dependency's top-level await.
+    while let Some(node) = pending.pop() {
+      for edge in graph.edges_directed(node, Incoming) {
+        let importer = edge.source();
+        if *edge.weight() == ImportKind::Import
+          && depends_on_tla.set_bit(ModuleIdx::new(importer.index()))
+        {
+          pending.push(importer);
+        }
+      }
+    }
+    for component in kosaraju_scc(&graph) {
+      if (component.len() > 1 || graph.contains_edge(component[0], component[0]))
+        && component.iter().any(|node| depends_on_tla.has_bit(ModuleIdx::new(node.index())))
+      {
+        pending.extend(component);
+      }
+    }
+
+    // One evaluation model covers the imports and importers of each selected cycle.
+    let strict = self.options.is_strict_execution_order_enabled();
+    let mut visited = IndexBitSet::new(modules.len());
+    let mut members = Vec::new();
+    let mut neighbors = Vec::new();
+    while let Some(seed) = pending.pop() {
+      neighbors.push(seed);
+      let mut has_inline_edge = false;
+      while let Some(node) = neighbors.pop() {
+        let idx = ModuleIdx::new(node.index());
+        if !visited.set_bit(idx) {
+          continue;
+        }
+        has_inline_edge |=
+          before_inclusion && graph.edges(node).any(|edge| edge.weight().is_dynamic());
+        members.push(idx);
+        neighbors.extend(graph.neighbors_undirected(node));
+      }
+      // A graph with deferred requests keeps the init calls that its readiness walk observes.
+      if members.iter().any(|&idx| {
+        self.metas[idx].wrapped_by_import_defer
+          || modules[idx]
+            .as_normal()
+            .unwrap()
+            .import_records
+            .iter()
+            .any(ResolvedImportRecord::is_defer_phase)
+      }) {
+        members.clear();
+      }
+      for idx in members.drain(..) {
+        if modules[idx].as_normal().unwrap().exports_kind == ExportsKind::CommonJs {
+          continue;
+        }
+        let meta = &mut self.metas[idx];
+        if before_inclusion {
+          if has_inline_edge && meta.wrap_kind().is_none() {
+            meta.set_wrap_kind(WrapKind::Esm);
+          }
+        } else {
+          meta.uses_esm_async = strict || meta.wrap_kind() == WrapKind::Esm;
+        }
+      }
+    }
+  }
+
   /// Returns the ESM targets of `import defer` (sorted) and the `(dominated, dominator)` pairs for
   /// untracked closure modules (`reference_tracked_dominators`). `create_deferred_namespaces` gives
   /// the ESM targets a deferred namespace object after `generate_lazy_export`.
@@ -185,6 +300,13 @@ impl LinkStage<'_> {
       // Add only static dependencies here. Ordinary dynamic imports from these modules
       // still start their own evaluation, including concurrent top-level await.
       self.wrap_grouped_eager_siblings(&mut deferred_closure);
+    }
+    // Inline imports need their wrapper references during statement inclusion. The helper is
+    // selected after inclusion using the remaining imports and top-level awaits.
+    if self.options.code_splitting.is_disabled()
+      && !self.options.is_strict_execution_order_enabled()
+    {
+      self.select_async_esm_wrappers(true, |_, _| true);
     }
 
     for m in &self.module_table.modules {
@@ -1692,11 +1814,8 @@ fn create_wrapper(
         referenced_symbols: if linking_info.deferred_self_check {
           vec![runtime.resolve_symbol("__esmSync").into()]
         } else if linking_info.import_defer_tracked_deps.is_none() {
-          vec![if options.profiler_names {
-            runtime.resolve_symbol("__esm").into()
-          } else {
-            runtime.resolve_symbol("__esmMin").into()
-          }]
+          // Ordinary ESM wrappers request their helper after tree shaking.
+          Vec::new()
         } else if linking_info.is_tla_or_contains_tla_dependency {
           // An async body: `try { ... } catch (e) { throw __esmFail(init_x, e) } __esmEnd(init_x)`.
           vec![

@@ -52,19 +52,19 @@ pub async fn create_ecma_view(
   let repr_name = module_id.representative_name();
   let repr_name = legitimize_identifier_name(&repr_name);
 
-  let scan_result = ast.program.with_mut(|fields| {
-    let program = &*fields.program;
+  let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+    let program = &dep.program;
     let scanner = AstScanner::new(
       ctx.module_idx,
       scoping,
       facade_symbol_reserve,
       &repr_name,
       ctx.resolved_id.module_def_format,
-      fields.source,
+      &owner.source,
       &module_id,
       &program.comments,
       ctx.options,
-      fields.allocator,
+      &owner.allocator,
       ctx.flat_options,
     );
     scanner.scan(program)
@@ -177,11 +177,11 @@ pub async fn create_ecma_view(
     json_module_none_self_reference_included_symbol: None,
     cjs_reexport_import_record_ids,
     dynamic_import_called_names,
+    dynamic_import_rec_exports_usage,
     import_defer_scan,
   };
 
-  let ecma_related =
-    EcmaRelated { ast, symbols, dynamic_import_rec_exports_usage, preserve_jsx, stmt_infos };
+  let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })
 }
 

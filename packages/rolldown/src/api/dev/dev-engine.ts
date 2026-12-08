@@ -1,10 +1,10 @@
 import {
   type BindingBundleState,
-  type BindingClientHmrUpdate,
   BindingDevEngine,
   type BindingDevOptions,
-  type BindingLazyChunkOutput,
+  type BindingHmrUpdate,
   type BindingModuleInfo,
+  type BindingPatchResponse,
   BindingRebuildStrategy,
   type BindingResult,
   shutdownAsyncRuntime,
@@ -76,30 +76,40 @@ export class DevEngine {
 
     const userOnHmrUpdates = devOptions.onHmrUpdates;
     const bindingOnHmrUpdates: BindingDevOptions['onHmrUpdates'] = userOnHmrUpdates
-      ? function (rawResult: BindingResult<[BindingClientHmrUpdate[], string[]]>) {
+      ? function (rawResult: BindingResult<[BindingHmrUpdate, string[]]>) {
           const result = normalizeBindingResult(rawResult);
+          let handled: void | Promise<void>;
           if (result instanceof Error) {
-            userOnHmrUpdates(result);
-            return;
+            handled = userOnHmrUpdates(result);
+          } else {
+            const [update, changedFiles] = result;
+            handled = userOnHmrUpdates({
+              update,
+              changedFiles,
+            });
           }
-          const [updates, changedFiles] = result;
-          userOnHmrUpdates({
-            updates,
-            changedFiles,
+          if (!handled) return;
+          // The binding waits for the promise, and that wait would hide a rejection. Report it
+          // as an unhandled rejection, as if nothing waited.
+          return Promise.resolve(handled).catch((error: unknown) => {
+            void Promise.reject(error);
           });
         }
       : undefined;
 
     const userOnOutput = devOptions.onOutput;
     const bindingOnOutput: BindingDevOptions['onOutput'] = userOnOutput
-      ? function (rawResult) {
+      ? function (rawResult, hmrGeneration) {
           const result = normalizeBindingResult(rawResult);
           if (result instanceof Error) {
             userOnOutput(result);
             return;
           }
           trackOutputExternalMemory(result.chunks, result.assets);
-          userOnOutput(transformToRollupOutput(result));
+          userOnOutput(
+            transformToRollupOutput(result),
+            hmrGeneration == null ? undefined : { hmrGeneration },
+          );
         }
       : undefined;
 
@@ -171,26 +181,29 @@ export class DevEngine {
   }
 
   /**
-   * Client-connect signal (the clientId hello): creates the per-client session
-   * with an empty ship map. Reconnects arrive as fresh clientIds.
+   * Answer a client's pull: an HMR update, a lazy `import()` or a dynamic
+   * `import()` in a pulled module.
+   *
+   * @param query - The query string of the client's request,
+   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>`. Each set is `b` and a
+   * base64url bitset, or `d` and base64url gap varints. `l` names the targets
+   * of lazy `import()` calls: a route that is not in the module graph yet is
+   * compiled first. Other keys are ignored. A query longer than the runtime's
+   * `maxQueryLength` reaches the dev server first as the body of
+   * `POST <haveUrl()>`, and the request then carries only
+   * `t=<token>&n=<nonce>`. The dev server stores the body and passes the stored
+   * query here, not the token. A query with no `g` is read as of the generation
+   * of the last output.
+   * @returns The payload, or `{ type: 'Reload' }` when the client must reload
+   * (it belongs to another engine, its generation is too old to catch up, or
+   * the query is bad). With `sourcemap: true` or `'hidden'`, `sourcemap` is the
+   * map as JSON and `code` has no `sourceMappingURL` comment; the caller serves
+   * the map. With `'inline'`, `code` ends with an inline map.
+   * @throws The plugin's own error when a lazy route does not compile, since
+   * that compile runs the full plugin pipeline
    */
-  async registerClient(clientId: string): Promise<void> {
-    await this.#inner.registerClient(clientId);
-  }
-
-  /**
-   * Delivery notification for the payload `filename`. Call it when the client
-   * reports that it ran the payload (Vite appends a
-   * `__rolldown_runtime__.payloadDelivered(filename)` statement to every patch
-   * and lazy chunk). A completed HTTP response is not enough: the bytes may not
-   * have evaluated yet. Records the payload's modules as shipped to that client.
-   */
-  async notifyPayloadDelivered(filename: string): Promise<void> {
-    await this.#inner.notifyPayloadDelivered(filename);
-  }
-
-  async removeClient(clientId: string): Promise<void> {
-    await this.#inner.removeClient(clientId);
+  async renderPatch(query: string): Promise<BindingPatchResponse> {
+    return unwrapBindingResult(await this.#inner.renderPatch(query));
   }
 
   async close(): Promise<void> {
@@ -204,23 +217,5 @@ export class DevEngine {
         shutdownAsyncRuntime();
       }
     }
-  }
-
-  /**
-   * Compile a lazy entry module and return HMR-style patch code.
-   *
-   * This is called when a dynamically imported module is first requested at runtime.
-   * The module was previously stubbed with a proxy, and now we need to compile the
-   * actual module and its dependencies.
-   *
-   * @param moduleId - The absolute file path of the module to compile
-   * @param clientId - The client ID requesting this compilation
-   * @returns The compiled chunk: its code plus the filename whose delivery the
-   * dev server reports via {@link notifyPayloadDelivered}
-   * @throws The plugin's own error, since a lazy compile runs the full pipeline and is
-   * where a user plugin most often throws
-   */
-  async compileEntry(moduleId: string, clientId: string): Promise<BindingLazyChunkOutput> {
-    return unwrapBindingResult(await this.#inner.compileEntry(moduleId, clientId));
   }
 }

@@ -1,0 +1,11 @@
+{
+  "config": {
+    "codeSplitting": false
+  },
+  "configVariants": [
+    {
+      "_configName": "profiler-names",
+      "profilerNames": true
+    }
+  ]
+}

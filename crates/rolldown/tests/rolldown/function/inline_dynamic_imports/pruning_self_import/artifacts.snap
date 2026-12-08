@@ -1,0 +1,27 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({
+	dead: () => dead,
+	live: () => live,
+	load: () => load
+});
+function load() {
+	return Promise.resolve().then(() => (init_main(), main_exports)).then((ns) => ns.live);
+}
+var live, dead;
+var init_main = __esmMin((() => {
+	live = "LIVE";
+	dead = "DEAD";
+}));
+init_main();
+export { dead, live, load };
+
+```

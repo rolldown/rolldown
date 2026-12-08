@@ -112,23 +112,26 @@ fn transferred_import_ast(stmt: &Statement<'_>) -> EcmaAst {
 
   // Each fragment holds one initializer; avoid reserving the default 16 KiB chunk for it.
   let allocator = Allocator::with_capacity(512);
-  EcmaAst::from_allocator_and_source(arcstr::ArcStr::new(), allocator, |allocator| {
-    // Plain `clone_in` clears semantic IDs; the recipient must never query the donor's side
-    // tables with them.
-    let mut stmt = stmt.clone_in(allocator);
-    // Reset every span so donor offsets are never attributed to the recipient's source.
-    SpanRewriter(SPAN).visit_statement(&mut stmt);
-    ast::Program::new(
-      SPAN,
-      oxc::span::SourceType::mjs(),
-      "",
-      [],
-      None,
-      [],
-      [stmt],
-      &AstBuilder::new(allocator),
-    )
-  })
+  // SAFETY: The statement is cloned into the allocator used for the program.
+  unsafe {
+    EcmaAst::from_allocator_and_source(arcstr::ArcStr::new(), allocator, |allocator| {
+      // Plain `clone_in` clears semantic IDs; the recipient must never query the donor's side
+      // tables with them.
+      let mut stmt = stmt.clone_in(allocator);
+      // Reset every span so donor offsets are never attributed to the recipient's source.
+      SpanRewriter(SPAN).visit_statement(&mut stmt);
+      ast::Program::new(
+        SPAN,
+        oxc::span::SourceType::mjs(),
+        "",
+        [],
+        None,
+        [],
+        [stmt],
+        &AstBuilder::new(allocator),
+      )
+    })
+  }
 }
 
 /// Finalizer for emitting output code with scope hoisting.
@@ -142,6 +145,8 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   /// Last static request included in an earlier deferred preparation in this module.
   prepared_through: Option<ImportRecordIdx>,
   pub generated_order_cjs_carriers: FxHashSet<OrderCjsCarrierKey>,
+  /// Dependency initializer calls for the module's `__esmAsync` wrapper.
+  pub async_dep_inits: Option<allocator::Vec<'ast, Expression<'ast>>>,
   pub scope_stack: Vec<ScopeFlags>,
   pub state: TraverseState,
   pub top_level_var_bindings: FxIndexSet<Ident<'ast>>,
@@ -160,6 +165,7 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   /// The `Init` event of the statement that `transform_or_remove_import_export_stmt` made last.
   /// `remove_unused_top_level_stmt` adds it to `group_init_stmts` when it pushes the statement.
   pub pending_group_init: Option<usize>,
+  pub rendered_external_imports: Vec<ModuleIdx>,
   pub json_module_inlined_prop: Option<Box<FxHashMap<SymbolId, ast::Expression<'ast>>>>,
   /// Reference ids of `import.meta.ROLLDOWN_FILE_URL_*` accesses that no emitted file matches.
   ///
@@ -1008,6 +1014,36 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     self.wrapped_esm_init_call_expr(target, SPAN, false, false)
   }
 
+  /// Moves the `init_*()` calls of an init statement into `async_dep_inits` (without their
+  /// `await`). Returns whether the statement was absorbed and must be dropped.
+  fn collect_async_dep_inits(&mut self, stmt: &mut Statement<'ast>) -> bool {
+    let Some(mut inits) = self.async_dep_inits.take() else { return false };
+    let Statement::ExpressionStatement(expr_stmt) = stmt else { unreachable!() };
+    let peel_await = |expr| match expr {
+      Expression::AwaitExpression(await_expr) => await_expr.unbox().argument,
+      expr => expr,
+    };
+    match &mut expr_stmt.expression {
+      Expression::SequenceExpression(seq) => {
+        inits.extend(seq.expressions.take_in(self).into_iter().map(peel_await));
+      }
+      expr => inits.push(peel_await(expr.take_in(self))),
+    }
+    self.async_dep_inits = Some(inits);
+    true
+  }
+
+  /// Appends an init statement to `body`, unless an async wrapper takes its calls over.
+  fn push_init_stmt(
+    &mut self,
+    body: &mut allocator::Vec<'ast, Statement<'ast>>,
+    mut stmt: Statement<'ast>,
+  ) {
+    if !self.collect_async_dep_inits(&mut stmt) {
+      body.push(stmt);
+    }
+  }
+
   fn order_cjs_carrier_init_call_expr(
     &self,
     key: OrderCjsCarrierKey,
@@ -1699,7 +1735,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       ) && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
       {
         *stmt = init_stmt;
-        return false;
+        return self.collect_async_dep_inits(stmt);
       }
       return true;
     }
@@ -1717,7 +1753,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         ) && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
         {
           *stmt = init_stmt;
-          return false;
+          return self.collect_async_dep_inits(stmt);
         }
         // Remove this statement by ignoring it
       }
@@ -1774,6 +1810,16 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         if self.transfer_import_stmt(rec_idx, stmt) {
           return true;
         }
+        // A dependency can read this binding before the async wrapper runs its body.
+        if self.async_dep_inits.is_some() {
+          let Statement::VariableDeclaration(decl) = stmt else { unreachable!() };
+          let (expr, bindings) = self
+            .var_declaration_to_expr_seq_and_bindings(decl, TraverseState::TopLevel)
+            .expect("the CommonJS import declaration must be hoistable");
+          self.top_level_var_bindings.extend(bindings);
+          *stmt = Statement::new_expression_statement(SPAN, expr, self);
+          return self.collect_async_dep_inits(stmt);
+        }
         // `var import_foo = ...`, or for a deferred import that keeps its namespace object,
         // `var import_foo, foo_deferred = __deferNs(...)`. A declaration with no initializer
         // writes nothing in the body.
@@ -1820,7 +1866,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           *stmt = ast::Statement::new_expression_statement(SPAN, init_expr, self);
         }
 
-        return self.transfer_import_stmt(rec_idx, stmt);
+        return self.transfer_import_stmt(rec_idx, stmt) || self.collect_async_dep_inits(stmt);
       }
     }
     true
@@ -2252,7 +2298,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     ))
   }
 
-  fn generate_declaration_of_module_namespace_object(&self) -> Vec<ast::Statement<'ast>> {
+  fn generate_declaration_of_module_namespace_object(&mut self) -> Vec<ast::Statement<'ast>> {
     if !self.module_namespace_included {
       return vec![];
     }
@@ -2296,6 +2342,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           .or(dynamic_export_names)
       })
       .flatten();
+    // A literal getter without a live binding needs a known read in a partial namespace.
+    let inlined_export_names = (self.ctx.linking_info.module_namespace_included_reason
+      == ModuleNamespaceIncludedReason::InlinedDynamicImport)
+      .then(|| self.ctx.linking_info.dynamically_read_export_names(self.ctx.dynamic_import_usage))
+      .flatten();
 
     // Even if the module namespace is included, some exports may not be used due to `optimize_facade_dynamic_entry_chunks`
     // https://github.com/rolldown/rolldown/blob/d6d65f9080e427cd9feef56eb7a110fbcf6c1414/crates/rolldown/src/stages/generate_stage/chunk_optimizer.rs#L347-L354
@@ -2307,7 +2358,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           .ctx
           .constant_value_map
           .get(&self.ctx.symbol_db.canonical_ref_for(resolved_export.symbol_ref))
-          .is_some_and(|meta| !meta.commonjs_export);
+          .is_some_and(|meta| !meta.commonjs_export)
+          && inlined_export_names.is_none_or(|names| names.contains(export));
         if let Some(export_names) = simulated_facade_export_names {
           if !export_names.contains(export) {
             return None;
@@ -2347,11 +2399,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let re_export_name = self.canonical_name_for_runtime("__reExport");
           let stmts = export_all_externals_rec_ids.iter().copied().flat_map(|idx| {
             let rec = &self.ctx.module.import_records[idx];
-            if !self
-              .ctx
-              .linking_info
-              .ns_star_external_re_export_emitted(rec.meta, self.ctx.options.format)
-            {
+            if !self.ctx.linking_info.ns_star_external_re_export_emitted(
+              self.ctx.chunk_graph.is_entry_level_star_record(self.ctx.module.idx, idx),
+              self.ctx.options.format,
+            ) {
               return vec![];
             }
             // importee_exports
@@ -2361,6 +2412,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             else {
               return vec![];
             };
+            self.rendered_external_imports.push(module.idx);
             let importee_name = &module.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
             // construct `__reExport(importer_exports, importee_exports)`
             let call_expr = CallExpression::new_re_export_call(
@@ -2396,7 +2448,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               return None;
             }
             let rec = &self.ctx.module.import_records[idx];
-            let importee = self.ctx.modules[rec.resolved_module?].as_external()?;
+            let importee_idx = rec.resolved_module?;
+            let importee = self.ctx.modules[importee_idx].as_external()?;
+            self.rendered_external_imports.push(importee_idx);
             Some(self.cjs_external_re_export_stmt(importee))
           });
           re_export_external_stmts = Some(stmts.collect());
@@ -2681,8 +2735,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     &self,
     expr: &mut ast::NewExpression<'ast>,
   ) -> Option<()> {
-    let &rec_idx = self.ctx.module.new_url_references.get(&expr.node_id())?;
-    let rec = &self.ctx.module.import_records[rec_idx];
+    let reference = self.ctx.module.new_url_references.get(&expr.node_id())?;
+    let file_ref = reference.file_ref.as_ref()?;
+    let rec = &self.ctx.module.import_records[reference.import_record_idx];
     let is_callee_global_url = matches!(expr.callee.as_identifier(), Some(ident) if ident.name == "URL" && self.is_global_identifier_reference(ident));
 
     if !is_callee_global_url {
@@ -2706,12 +2761,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       _ => return None,
     }
 
-    let importee =
-      rec.resolved_module.and_then(|module_idx| self.ctx.modules[module_idx].as_normal())?;
-
-    // Look up the emitted asset filename via the FileEmitter bridge
-    let ref_id = self.ctx.file_emitter.file_ref_for_module(&importee.id)?;
-    let filename = self.ctx.file_emitter.get_file_name(&ref_id).ok()?;
+    let filename = self.ctx.file_emitter.get_file_name(file_ref).ok()?;
     let abs_path = self.ctx.options.cwd.join(&self.ctx.options.out_dir).join(filename.as_str());
     let mut import_path = self.ctx.chunk.relative_path_for(abs_path.as_path());
     // Keep the query and fragment, e.g. `sprite.svg#icon`, since they are part of the URL.
@@ -2906,6 +2956,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         class.id = Some(id);
       }
     }
+    // The class box is reused as the initializer, so it must become an expression.
+    class.r#type = ast::ClassType::ClassExpression;
     Ok(ast::Declaration::new_variable_declaration(
       class.span,
       VariableDeclarationKind::Var,
@@ -2923,7 +2975,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   }
 
   fn try_rewrite_global_require_call(
-    &self,
+    &mut self,
     call_expr: &mut ast::CallExpression<'ast>,
   ) -> Option<Expression<'ast>> {
     if call_expr.is_global_require_call(self.scope) {
@@ -3058,6 +3110,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             }
           }
           Module::External(importee) => {
+            self.rendered_external_imports.push(importee.idx);
             let request_path =
               call_expr.arguments.get_mut(0).expect("require should have an argument");
             // Rewrite `require('xxx')` to `require('fs')`, if there is an alias that maps 'xxx' to 'fs'
@@ -3101,9 +3154,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   ///   of that module. These passes are `determine_has_dynamic_exports` in the link stage and
   ///   `find_entry_level_external_module` in the generate stage.
   /// - `star_exports_from_external_modules` covers writer 1, which reads this list.
-  ///   `find_entry_level_external_module` ignores the records that it marks with
-  ///   `EntryLevelExternal`. So it can set `has_dynamic_exports` to `false`, but writer 1 can
-  ///   still emit `__reExport(ns, <external>)`.
+  ///   `find_entry_level_external_module` ignores the records in
+  ///   `ChunkGraph::entry_level_star_records`. So it can set `has_dynamic_exports` to `false`,
+  ///   but writer 1 can still emit `__reExport(ns, <external>)`.
   /// - The overlay condition covers writer 2. Writer 2 reads `reexports_dynamic_exports`, a copy
   ///   that `apply_order_wraps` makes of the `has_dynamic_exports` flag of the importee. Today two
   ///   facts make this condition not necessary:
@@ -3281,7 +3334,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let importee_linking_info = &self.ctx.linking_infos[importee_id];
           let new_expr = match importee_linking_info.wrap_kind() {
             WrapKind::Esm => {
-              // Rewrite `import('./foo.mjs')` to `(init_foo(), foo_exports)`
               let importee_linking_info = &self.ctx.linking_infos[importee_id];
 
               // `init_foo`
@@ -3292,16 +3344,26 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               let importee_namespace_name = self.canonical_name_for(importee.namespace_object_ref);
 
               if importee_linking_info.is_tla_or_contains_tla_dependency {
-                // `init_foo().then(function() { return foo_exports })`
-                Some(Expression::new_callee_then_call(
-                  ast::Expression::new_call_expression(
-                    SPAN,
-                    Expression::new_id_ref_expr(SPAN, importee_wrapper_ref_name, self),
-                    None,
-                    [],
+                let callee = Expression::new_id_ref_expr(SPAN, importee_wrapper_ref_name, self);
+                let init = if importee_linking_info.uses_esm_async {
+                  // Observe the cycle's result without adding a static dependency.
+                  Expression::new_call_with_arg(
+                    callee,
+                    Expression::new_boolean_literal(SPAN, true, self),
                     false,
                     self,
-                  ),
+                  )
+                } else if importee_linking_info.import_defer_tracked_deps.is_none() {
+                  // Defer evaluation of the wrapper to a promise job, as with native `import()`.
+                  Expression::new_promise_resolve_then(
+                    Expression::new_call_expression(SPAN, callee, None, [], false, self),
+                    self,
+                  )
+                } else {
+                  Expression::new_call_expression(SPAN, callee, None, [], false, self)
+                };
+                Some(Expression::new_callee_then_call(
+                  init,
                   Expression::new_id_ref_expr(SPAN, importee_namespace_name, self),
                   self,
                 ))
@@ -3454,7 +3516,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                   init_expr
                 }
               };
-              program.body.push(ast::Statement::new_expression_statement(SPAN, init_expr, self));
+              let init_stmt = ast::Statement::new_expression_statement(SPAN, init_expr, self);
+              self.push_init_stmt(&mut program.body, init_stmt);
             }
           }
           let overlay_records = self
@@ -3473,7 +3536,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             if !has_retained_reexport_path
               && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
             {
-              program.body.push(init_stmt);
+              self.push_init_stmt(&mut program.body, init_stmt);
             }
             if !reexports_dynamic_exports {
               continue;
@@ -3557,7 +3620,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                   || consumer_local_route)
                   && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
                 {
-                  program.body.push(init_stmt);
+                  self.push_init_stmt(&mut program.body, init_stmt);
                 }
 
                 if matches!(importee_linking_info.wrap_kind(), WrapKind::Esm)
@@ -3572,9 +3635,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     if !self.is_lazy_host_init_moved(importee.idx) {
                       let init_expr = self.import_stmt_init_expr(importee.idx, SPAN);
                       self.record_group_init_call(importee.idx, &init_expr);
-                      program
-                        .body
-                        .push(ast::Statement::new_expression_statement(SPAN, init_expr, self));
+                      let init_stmt =
+                        ast::Statement::new_expression_statement(SPAN, init_expr, self);
+                      self.push_init_stmt(&mut program.body, init_stmt);
                     }
                   }
                 }
@@ -3609,7 +3672,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                       if let Some(event_idx) = self.record_group_init() {
                         self.group_init_stmts.push((event_idx, program.body.len()));
                       }
-                      program.body.push(stmt);
+                      self.push_init_stmt(&mut program.body, stmt);
                     }
                   }
                   ExportsKind::CommonJs => {
@@ -3642,7 +3705,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                         let stmt =
                           ast::Statement::new_expression_statement(SPAN, require_expr, self);
                         if !self.transfer_import_stmt(rec_idx, &stmt) {
-                          program.body.push(stmt);
+                          self.push_init_stmt(&mut program.body, stmt);
                         }
                       }
                       return;
@@ -3696,7 +3759,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     if let Some(event_idx) = self.record_group_init() {
                       self.group_init_stmts.push((event_idx, program.body.len()));
                     }
-                    program.body.push(stmt);
+                    self.push_init_stmt(&mut program.body, stmt);
                   }
                   ExportsKind::None => {}
                 }
@@ -3849,6 +3912,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                 let name_ref = self.canonical_ref_for_runtime("__name");
                 let (finalized_callee, _) =
                   self.finalized_expr_for_symbol_ref(name_ref, false, false);
+                class.r#type = ast::ClassType::ClassExpression;
                 let init_expr = Expression::new_keep_name_call(
                   "default",
                   Expression::ClassExpression(class),
@@ -4580,7 +4644,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       && is_lazy_proxy(&importee.id)
     {
       let is_node_mode = self.ctx.module.should_consider_node_esm_spec_for_dynamic_import();
-      *node = create_request_lazy_call(&importee.id, &importee.stable_id, is_node_mode, self);
+      *node = create_request_lazy_call(&importee.stable_id, is_node_mode, self);
       return true;
     }
 

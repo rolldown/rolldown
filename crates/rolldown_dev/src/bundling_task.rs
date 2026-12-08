@@ -1,35 +1,48 @@
-use std::sync::{
-  Arc,
-  atomic::{AtomicU32, Ordering},
+use std::{
+  sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+  },
+  time::{Duration, Instant},
 };
 
 use arcstr::ArcStr;
 use async_lock::Mutex;
-use rolldown_common::{ClientHmrInput, ClientHmrUpdate, HmrUpdate, ScanMode, WatcherChangeKind};
+use rolldown_common::{HmrUpdate, ScanMode, WatcherChangeKind};
 use rolldown_utils::{dashmap::FxDashSet, indexmap::FxIndexMap};
 
 use rolldown::{Bundler, HmrScanWarningsOutcome, ScanWarningsMode};
 
 use crate::{
-  BundleOutput,
+  BundleOutput, HmrUpdatesHandled,
   dev_context::SharedDevContext,
-  types::{
-    coordinator_msg::CoordinatorMsg, error_stage::ErrorStage, pending_payload::PendingPayload,
-    task_input::TaskInput,
-  },
+  types::{coordinator_msg::CoordinatorMsg, error_stage::ErrorStage, task_input::TaskInput},
 };
+
+/// After the consumer handled a push, the rebuild of the same task waits until no pull arrived
+/// for this long.
+const PULL_QUIET_PERIOD: Duration = Duration::from_millis(50);
+/// The rebuild starts at most this long after the consumer handled the push.
+const PULL_WAIT_LIMIT: Duration = Duration::from_millis(500);
+
+struct HmrStageOutcome {
+  may_continue: bool,
+  /// Set for a pushed `Changed` update, whose code clients pull.
+  push_handled: Option<HmrUpdatesHandled>,
+}
 
 pub struct BundlingTask {
   pub input: TaskInput,
   pub bundler: Arc<Mutex<Bundler>>,
   pub dev_context: SharedDevContext,
-  pub next_hmr_patch_id: Arc<AtomicU32>,
   /// Set when `watch_change` hook or `generate_hmr_updates` errored.
   hmr_errored: bool,
   /// Set when `rebuild()` errored. Takes precedence over `hmr_errored`
   /// when deriving the final stage — see `final_error_stage`.
   rebuild_errored: bool,
   has_rebuild_happen: bool,
+  /// The reason of the reload that this task sent to every client, if it sent one. See `rebuild`.
+  full_reload_reason: Option<&'static str>,
   /// The watch list the HMR stage added its loaded files to, kept when the rebuild that
   /// followed replaced it. See `rebuild`.
   hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>,
@@ -44,14 +57,13 @@ impl BundlingTask {
     input: TaskInput,
     bundler: Arc<Mutex<Bundler>>,
     dev_context: SharedDevContext,
-    next_hmr_patch_id: Arc<AtomicU32>,
   ) -> Self {
     Self {
       input,
       bundler,
       dev_context,
-      next_hmr_patch_id,
       has_rebuild_happen: false,
+      full_reload_reason: None,
       hmr_errored: false,
       rebuild_errored: false,
       hmr_stage_watch_files: None,
@@ -144,7 +156,7 @@ impl BundlingTask {
     // build at all. See internal-docs/bundler-data-lifecycle/implementation.md
     // ("Cache integrity on a failed build").
     let reload_reason = {
-      let bundler = self.bundler.lock().await;
+      let mut bundler = self.bundler.lock().await;
       let changed_tsconfig = self
         .input
         .changed_files()
@@ -160,7 +172,7 @@ impl BundlingTask {
       } else if self.should_clear_resolver_cache() {
         bundler.clear_resolver_cache();
       }
-      if changed_tsconfig {
+      let reason = if changed_tsconfig {
         tracing::trace!("[BundlingTask] detects a tsconfig change, upgrading to a full rebuild");
         Some("tsconfig change")
       } else if bundler.has_lost_hmr_update() {
@@ -173,9 +185,15 @@ impl BundlingTask {
         Some("the last full build failed")
       } else {
         None
+      };
+      if reason.is_some() {
+        // Before the reload goes out, so no client gets a patch for the output it leaves.
+        bundler.begin_hmr_full_reload();
       }
+      reason
     };
     if let Some(reload_reason) = reload_reason {
+      self.full_reload_reason = Some(reload_reason);
       if let Some(on_hmr_updates) = self.dev_context.options.on_hmr_updates.as_ref() {
         let mut changed_files = self
           .input
@@ -189,28 +207,27 @@ impl BundlingTask {
         if changed_files.is_empty() {
           changed_files.push("*".to_owned());
         }
-        let updates = (self.dev_context.clients.lock().await)
-          .keys()
-          .map(|client_id| ClientHmrUpdate {
-            client_id: client_id.clone(),
-            update: HmrUpdate::FullReload { reason: reload_reason.to_owned() },
-          })
-          .collect();
-        on_hmr_updates(Ok((updates, changed_files)));
+        // Nothing pulls after a reload, so the task does not wait for the consumer.
+        drop(on_hmr_updates(Ok((
+          HmrUpdate::FullReload { reason: reload_reason.to_owned() },
+          changed_files,
+        ))));
       }
       self.input = TaskInput::FullBuild;
     }
 
+    let mut push_handled = None;
     if self.input.require_generate_hmr_update() {
       tracing::trace!("[BundlingTask] starts to generate HMR updates");
-      let may_continue = self.generate_hmr_updates().await;
+      let outcome = self.generate_hmr_updates().await;
       tracing::trace!("[BundlingTask] completed generating HMR updates");
       // Stop only when HMR errored AND no callback was registered to receive
       // the error — preserving the pre-refactor `?` short-circuit. When the
       // consumer was informed via callback, the rebuild still runs.
-      if !may_continue {
+      if !outcome.may_continue {
         return;
       }
+      push_handled = outcome.push_handled;
     }
 
     // No eager rebuild for reload-bound updates: the server no longer decides reloads.
@@ -219,15 +236,33 @@ impl BundlingTask {
     // reload onto fresh output).
 
     if self.input.requires_rebuild() {
-      self.has_rebuild_happen = true;
+      if let Some(push_handled) = push_handled {
+        self.wait_for_pulls(push_handled).await;
+      }
       self.rebuild().await;
     }
   }
 
-  /// Returns `true` if subsequent build stages may continue.
-  /// Callers should skip subsequent build stages on `false`.
+  /// Clients pull the code of an update after its push, and a pull needs the bundler lock. The
+  /// rebuild holds that lock for the whole build. So after the consumer handled the push, the
+  /// rebuild first waits until no pull arrived for `PULL_QUIET_PERIOD`, and at most
+  /// `PULL_WAIT_LIMIT`. A pull that still waits for the lock usually runs first too:
+  /// `async_lock::Mutex` wakes waiters in the order they started to wait, and the rebuild starts
+  /// to wait after them. A new caller can still take the lock in the short time between an
+  /// unlock and the poll of the woken waiter.
+  /// The wait ends when the engine closes, because `DevEngine::close` waits for this task.
+  /// See internal-docs/dev-engine/implementation.md ("Pulls before the rebuild").
+  async fn wait_for_pulls(&self, push_handled: HmrUpdatesHandled) {
+    let wait = async {
+      push_handled.await;
+      wait_until_quiet(&self.dev_context.pull_requests, PULL_QUIET_PERIOD, PULL_WAIT_LIMIT).await;
+    };
+    futures::future::select(std::pin::pin!(wait), std::pin::pin!(self.dev_context.closed())).await;
+  }
+
+  /// Callers should skip subsequent build stages when `may_continue` is `false`.
   #[tracing::instrument(level = "trace", skip(self))]
-  pub async fn generate_hmr_updates(&mut self) -> bool {
+  async fn generate_hmr_updates(&mut self) -> HmrStageOutcome {
     let mut bundler = self.bundler.lock().await;
     let changed_files = self
       .input
@@ -236,47 +271,16 @@ impl BundlingTask {
       .map(|(p, event)| (p.to_string_lossy().to_string(), *event))
       .collect::<FxIndexMap<_, _>>();
 
-    // Read-only per-client inputs for this push. No seq here: it is assigned after compute,
-    // only to the patches we actually deliver (see below). Snapshot the ids and per-client maps
-    // and release the clients lock before the compute await — the compute only reads the
-    // snapshot, and a delivery notification landing mid-compute is folded into the next
-    // push either way; holding the lock would block connect/disconnect and delivery
-    // notifications for the whole rebuild.
-    let client_snapshots = {
-      let client_sessions = self.dev_context.clients.lock().await;
-      client_sessions
-        .iter()
-        .map(|(client_key, client)| {
-          (client_key.clone(), client.shipped.clone(), Arc::clone(&client.top_level_evaluated))
-        })
-        .collect::<Vec<_>>()
-    };
-    let client_inputs: Vec<ClientHmrInput> = client_snapshots
-      .iter()
-      .map(|(client_id, shipped, top_level_evaluated)| ClientHmrInput {
-        client_id: client_id.as_str(),
-        shipped,
-        top_level_evaluated,
-      })
-      .collect();
-
-    // Compute HMR updates for all clients in one call. After an errored task the
-    // unchanged-output suppression is disabled, so a byte-identical recovery
-    // still reaches clients stuck on that error (a `Noop` would send nothing).
-    let mut stamp_table = self.dev_context.stamp_table.lock().await;
+    // After an errored task the unchanged-output suppression is disabled, so a byte-identical
+    // recovery still reaches clients stuck on that error (a `Noop` would send nothing).
     let mut hmr_result = bundler
       .compute_hmr_update_for_file_changes_with_outcome(
         &changed_files,
-        &client_inputs,
-        &mut stamp_table,
-        Arc::clone(&self.next_hmr_patch_id),
         self.dev_context.last_task_errored.load(Ordering::Relaxed),
         self.dev_context.options.hot_update,
         &mut self.hmr_scan_warnings_outcome,
       )
       .await;
-    drop(stamp_table);
-    drop(client_inputs);
 
     let options = Arc::clone(bundler.options());
     let additional_output =
@@ -293,49 +297,9 @@ impl BundlingTask {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         hmr_result = Err(err.into());
         // `compute_hmr_update_for_file_changes` already merged this edit into the graph,
-        // but the patch will not be sent. Mark the update as lost so the next task upgrades
+        // but the update will not be sent. Mark the update as lost so the next task upgrades
         // to a full build and reloads clients.
         self.bundler.lock().await.mark_lost_hmr_update();
-      }
-    }
-
-    // `seq` is incremented only when the client actually receives an update — i.e. an
-    // `HmrUpdate::Patch`. A `HmrUpdate::Noop` sends nothing, so it never advances the
-    // counter. The client enforces a strict `seq === lastSeq + 1`, so consuming a seq
-    // without delivering an envelope would leave a gap and trigger a spurious full reload.
-    // A client that disconnected during compute has no session here, so its patch keeps
-    // `seq: 0`. It is not filtered out: the loop below still records it as a pending
-    // payload and `on_hmr_updates` still receives it; the consumer finds no client for it.
-    if let Ok(client_updates) = &mut hmr_result {
-      let mut client_sessions = self.dev_context.clients.lock().await;
-      for update in client_updates.iter_mut() {
-        if let HmrUpdate::Patch(patch) = &mut update.update {
-          if let Some(session) = client_sessions.get_mut(&update.client_id) {
-            session.next_seq += 1;
-            patch.seq = session.next_seq;
-          }
-        }
-      }
-    }
-
-    // Record each rendered patch as pending (only if successful): the delivery
-    // notification for `patch.filename` max-merges its stamps into `shipped[C]`.
-    // `carried` is handed over instead of cloned — the binding layer drops it (it stays
-    // server-side), so the pending entry is its only consumer from here on.
-    if let Ok(client_updates) = &mut hmr_result {
-      for update in client_updates.iter_mut() {
-        if let HmrUpdate::Patch(patch) = &mut update.update {
-          self
-            .dev_context
-            .insert_pending_payload(
-              patch.filename.clone(),
-              PendingPayload {
-                client_id: update.client_id.clone(),
-                modules: std::mem::take(&mut patch.carried),
-              },
-            )
-            .await;
-        }
       }
     }
 
@@ -346,10 +310,10 @@ impl BundlingTask {
       self.hmr_errored = true;
     }
 
-    // Deliver any assets emitted while generating this HMR patch (e.g. an image
-    // newly imported by the changed module) BEFORE sending the patch, so the
-    // consumer can register/serve them before the client requests them. A pure
-    // HMR patch never triggers `on_output`, so this is their only delivery path.
+    // Deliver any assets emitted while computing this update (e.g. an image newly
+    // imported by the changed module) BEFORE sending the update, so the consumer can
+    // register/serve them before the client requests them. A pure HMR update never
+    // triggers `on_output`, so this is their only delivery path.
     // Deliver even when `emit_warnings` promoted a warning to an error above,
     // because `add_additional_files` has already marked those assets as emitted.
     if let Some(output) = additional_output {
@@ -361,15 +325,18 @@ impl BundlingTask {
     }
 
     // Call on_hmr_updates callback if provided
+    let mut push_handled = None;
     if let Some(on_hmr_updates) = self.dev_context.options.on_hmr_updates.as_ref() {
-      on_hmr_updates(hmr_result.map(|client_updates| {
-        (client_updates, changed_files.iter().map(|(p, _)| p.clone()).collect())
-      }));
+      let pushed_changed_update = matches!(hmr_result, Ok(HmrUpdate::Changed { .. }));
+      let handled = on_hmr_updates(
+        hmr_result.map(|update| (update, changed_files.iter().map(|(p, _)| p.clone()).collect())),
+      );
+      push_handled = pushed_changed_update.then_some(handled);
     }
 
     // Continue when HMR succeeded, or when the consumer was informed of the
     // failure via the callback. Stop only on an undeliverable error.
-    succeeded || has_callback
+    HmrStageOutcome { may_continue: succeeded || has_callback, push_handled }
   }
 
   #[tracing::instrument(level = "trace", skip_all)]
@@ -395,6 +362,11 @@ impl BundlingTask {
     }
 
     let mut bundler = self.bundler.lock().await;
+    // `DevEngine::close` marks the engine closed before it takes the lock to close the bundler.
+    if self.dev_context.is_closed() {
+      return;
+    }
+    self.has_rebuild_happen = true;
     let options = Arc::clone(bundler.options());
 
     // The HMR stage of this task added the files it loaded to the latest build's watch list.
@@ -403,6 +375,9 @@ impl BundlingTask {
     // See internal-docs/dev-engine/implementation.md §10.
     let hmr_stage_watch_files =
       self.input.require_generate_hmr_update().then(|| Arc::clone(bundler.watch_files()));
+    if self.input.require_generate_hmr_update() {
+      bundler.record_pending_build_rescans();
+    }
 
     // TODO: hyf0 `skip_write` in watch mode won't trigger generate stage, need to investigate why.
     let skip_write = self.dev_context.options.skip_write;
@@ -434,16 +409,18 @@ impl BundlingTask {
     let mut build_result = bundler
       .incremental_bundle_with_scan_warnings_mode(!skip_write, scan_mode, scan_warnings_mode)
       .await;
+    // A lost update that this task did not reload for survives a full build: a lazy compile can
+    // mark one after `run_inner` decided not to reload, and this task's HMR stage can lose its
+    // edit. A full build clears the flag, so mark it again: no client got that reload yet.
+    if lost_before && self.full_reload_reason.is_none() {
+      bundler.mark_lost_hmr_update();
+    }
     self.hmr_stage_watch_files =
       hmr_stage_watch_files.filter(|list| !Arc::ptr_eq(list, bundler.watch_files()));
+    if self.input.require_generate_hmr_update() {
+      bundler.mark_hmr_merged_modules_read_again();
+    }
 
-    let top_level_evaluated = match &build_result {
-      Ok(output) => {
-        let stamp_table = self.dev_context.stamp_table.lock().await;
-        Some(bundler.compute_top_level_evaluated_modules(&stamp_table, output))
-      }
-      Err(_) => None,
-    };
     drop(bundler);
 
     // Emit post-scan native build warnings (link/generate/write) via `on_log`, matching the
@@ -453,22 +430,23 @@ impl BundlingTask {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         build_result = Err(err.into());
         if was_full_scan {
-          self.bundler.lock().await.reset_cache_after_failed_full_build(lost_before);
+          // A lazy compile can mark a lost update while the lock is free; keep that mark too.
+          let mut bundler = self.bundler.lock().await;
+          let lost = lost_before || bundler.has_lost_hmr_update();
+          bundler.reset_cache_after_failed_full_build(lost);
         }
       }
     }
 
     match &build_result {
+      Ok(output) => {
+        if let Some(generation) = output.hmr_generation {
+          self.dev_context.set_output_generation(generation);
+        }
+      }
       Err(err) => {
         tracing::error!("[BundlingTask] rebuild failed: {:?}", err);
         self.rebuild_errored = true;
-      }
-      Ok(_) => {
-        // The output just written is what any newly loading client evaluates; refresh
-        // the top-level-evaluated snapshot new sessions freeze in at hello (`register_client`).
-        if let Some(top_level_evaluated) = top_level_evaluated {
-          *self.dev_context.top_level_evaluated.lock().await = Arc::new(top_level_evaluated);
-        }
       }
     }
 
@@ -476,5 +454,88 @@ impl BundlingTask {
     if let Some(on_output) = self.dev_context.options.on_output.as_ref() {
       on_output(build_result);
     }
+  }
+}
+
+/// Returns when `counter` did not change for `quiet`, or when `limit` passed.
+async fn wait_until_quiet(counter: &AtomicU64, quiet: Duration, limit: Duration) {
+  let deadline = Instant::now() + limit;
+  let mut seen = counter.load(Ordering::Relaxed);
+  loop {
+    let now = Instant::now();
+    if now >= deadline {
+      return;
+    }
+    rolldown_utils::time::sleep_until(now + quiet.min(deadline - now)).await;
+    let current = counter.load(Ordering::Relaxed);
+    if current == seen {
+      return;
+    }
+    seen = current;
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::{
+    sync::{
+      Arc,
+      atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+  };
+
+  use super::wait_until_quiet;
+
+  #[tokio::test]
+  async fn the_wait_ends_after_a_quiet_period() {
+    let counter = AtomicU64::new(0);
+    let start = Instant::now();
+    wait_until_quiet(&counter, Duration::from_millis(20), Duration::from_secs(10)).await;
+    let waited = start.elapsed();
+    assert!(waited >= Duration::from_millis(20));
+    assert!(waited < Duration::from_secs(5), "waited {waited:?}");
+  }
+
+  #[tokio::test]
+  async fn each_pull_starts_the_quiet_period_again() {
+    let counter = Arc::new(AtomicU64::new(0));
+    let pulls = {
+      let counter = Arc::clone(&counter);
+      tokio::spawn(async move {
+        for _ in 0..3 {
+          tokio::time::sleep(Duration::from_millis(20)).await;
+          counter.fetch_add(1, Ordering::Relaxed);
+        }
+      })
+    };
+    let start = Instant::now();
+    wait_until_quiet(&counter, Duration::from_millis(100), Duration::from_secs(10)).await;
+    // The pulls end after about 60 ms. The first check at 100 ms sees them, so the wait checks
+    // again 100 ms later.
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert_eq!(counter.load(Ordering::Relaxed), 3);
+    pulls.await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn the_limit_ends_a_wait_that_never_gets_quiet() {
+    let counter = Arc::new(AtomicU64::new(0));
+    let pulls = {
+      let counter = Arc::clone(&counter);
+      tokio::spawn(async move {
+        for _ in 0..1000 {
+          tokio::time::sleep(Duration::from_millis(5)).await;
+          counter.fetch_add(1, Ordering::Relaxed);
+        }
+      })
+    };
+    let start = Instant::now();
+    wait_until_quiet(&counter, Duration::from_millis(40), Duration::from_millis(150)).await;
+    let waited = start.elapsed();
+    assert!(waited >= Duration::from_millis(150));
+    // Without the limit, the wait would last as long as the pulls: 5 seconds.
+    assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+    pulls.abort();
   }
 }

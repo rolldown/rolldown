@@ -146,9 +146,15 @@ impl ConstantSymbolLookup for FxHashMap<SymbolId, ConstExportMeta> {
   }
 }
 
+/// The own data properties of object literals that a statement can read without running code.
+pub trait OwnDataPropertyLookup {
+  fn has_own_data_property(&self, symbol_id: SymbolId, key: &str) -> bool;
+}
+
 /// Collect facts about evaluating a statement.
 ///
 /// The returned facts keep tree-shaking side effects separate from order-sensitive reasons.
+#[derive(Clone)]
 pub struct StmtEvalAnalyzer<'a> {
   scope: &'a AstScopes,
   options: &'a SharedNormalizedBundlerOptions,
@@ -165,6 +171,8 @@ pub struct StmtEvalAnalyzer<'a> {
   deferred_namespace_symbol_ids: Option<&'a FxHashSet<SymbolId>>,
   /// The constant values of bindings. See [`ConstantSymbolLookup`].
   constant_symbols: Option<&'a dyn ConstantSymbolLookup>,
+  /// A read of one of these properties is pure. See [`Self::with_own_data_properties`].
+  own_data_properties: Option<&'a dyn OwnDataPropertyLookup>,
   /// Whether the analysis of the current statement read a value from `constant_symbols`.
   read_constant: Cell<bool>,
   /// `false` while [`Self::analyze_stmt`] analyzes a statement again without constants.
@@ -192,6 +200,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
       namespace_object_symbol_ids,
       deferred_namespace_symbol_ids: None,
       constant_symbols,
+      own_data_properties: None,
       read_constant: Cell::new(false),
       use_constants: Cell::new(true),
       top_level_return_ends_module: true,
@@ -217,6 +226,41 @@ impl<'a> StmtEvalAnalyzer<'a> {
   pub fn with_deferred_namespaces(mut self, ids: &'a FxHashSet<SymbolId>) -> Self {
     self.deferred_namespace_symbol_ids = Some(ids);
     self
+  }
+
+  /// A read of one of these properties, as in `data.key`, is pure. Use it only to decide whether a
+  /// statement's position matters: tree shaking still keeps such a read.
+  #[must_use]
+  pub fn with_own_data_properties(mut self, lookup: &'a dyn OwnDataPropertyLookup) -> Self {
+    self.own_data_properties = Some(lookup);
+    self
+  }
+
+  fn is_own_data_property_read(&self, member_expr: &ast::MemberExpression) -> bool {
+    let Some(lookup) = self.own_data_properties else {
+      return false;
+    };
+    let Some(ident) = member_expr.object().get_inner_expression().as_identifier() else {
+      return false;
+    };
+    // Any other computed key, such as a RegExp literal, converts to a string through code that
+    // another module can patch.
+    let key = match member_expr {
+      ast::MemberExpression::StaticMemberExpression(expr) => Some(expr.property.name.as_str()),
+      ast::MemberExpression::ComputedMemberExpression(expr) => match &expr.expression {
+        Expression::StringLiteral(literal) => literal.value.as_str(),
+        _ => None,
+      },
+      ast::MemberExpression::PrivateFieldExpression(_) => None,
+    };
+    let Some(key) = key else {
+      return false;
+    };
+    ident
+      .reference_id
+      .get()
+      .and_then(|reference_id| self.scope.symbol_id_for(reference_id))
+      .is_some_and(|symbol_id| lookup.has_own_data_property(symbol_id, key))
   }
 
   fn constant_value_for_reference_id(
@@ -333,7 +377,9 @@ impl<'a> StmtEvalAnalyzer<'a> {
         _ => StmtEvalFacts::default(),
       };
     }
-    if Self::is_side_effect_free_import_meta_access(member_expr) {
+    if Self::is_side_effect_free_import_meta_access(member_expr)
+      || self.is_own_data_property_read(member_expr)
+    {
       return StmtEvalFacts::default();
     }
     let is_global = self.is_member_expr_root_global(member_expr);
@@ -621,7 +667,11 @@ impl<'a> StmtEvalAnalyzer<'a> {
             }
             BindingPattern::ArrayPattern(pat)
               if pat.elements.iter().any(|p| {
-                p.as_ref().is_some_and(|pat| !matches!(pat, BindingPattern::BindingIdentifier(_)))
+                !matches!(
+                  p,
+                  ast::ArrayPatternElement::Elision(_)
+                    | ast::ArrayPatternElement::BindingIdentifier(_)
+                )
               }) || pat
                 .rest
                 .as_ref()
@@ -1367,14 +1417,15 @@ mod test {
 
   fn has_side_effect_for_tree_shaking(code: &str) -> bool {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast.program().body.iter().any(|stmt| {
+    program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
         .analyze_stmt(stmt)
         .has_side_effect_for_tree_shaking()
@@ -1383,8 +1434,9 @@ mod test {
 
   fn has_side_effect_for_tree_shaking_with_target(code: &str, target: &str) -> bool {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
@@ -1393,7 +1445,7 @@ mod test {
       oxc::transformer::EngineTargets::from_target(target).expect("valid target");
     let options = Arc::new(options);
     let flags = FlatOptions::from_shared_options(&options);
-    ast.program().body.iter().any(|stmt| {
+    program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
         .analyze_stmt(stmt)
         .has_side_effect_for_tree_shaking()
@@ -1402,15 +1454,15 @@ mod test {
 
   fn get_stmt_eval_flags(code: &str) -> Vec<StmtEvalFlags> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1427,8 +1479,9 @@ mod test {
     constants: &[(&str, ConstantValue)],
   ) -> Vec<StmtEvalFlags> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
     let constant_map: FxHashMap<_, _> = constants
@@ -1444,8 +1497,7 @@ mod test {
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1458,15 +1510,15 @@ mod test {
 
   fn get_stmt_order_sensitivity(code: &str) -> Vec<bool> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let options = Arc::new(NormalizedBundlerOptions::default());
     let flags = FlatOptions::from_shared_options(&options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1482,14 +1534,14 @@ mod test {
     options: &Arc<NormalizedBundlerOptions>,
   ) -> Vec<(StmtEvalFlags, bool)> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let flags = FlatOptions::from_shared_options(options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {
@@ -1505,14 +1557,14 @@ mod test {
     options: &Arc<NormalizedBundlerOptions>,
   ) -> Vec<(StmtEvalFlags, bool)> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
 
     let flags = FlatOptions::from_shared_options(options);
-    ast
-      .program()
+    program
       .body
       .iter()
       .map(|stmt| {

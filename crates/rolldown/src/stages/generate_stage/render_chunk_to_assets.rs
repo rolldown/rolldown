@@ -63,7 +63,8 @@ impl GenerateStage<'_> {
 
     // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
-    let minifier = ChunkMinifier::new(self.options, &instantiated_chunks)?.map(Arc::new);
+    let minifier =
+      ChunkMinifier::new(self.options, &instantiated_chunks, &mut diagnostics)?.map(Arc::new);
     diagnostics.extend(
       render_chunks(
         self.plugin_driver,
@@ -176,7 +177,7 @@ impl GenerateStage<'_> {
     // aborts the build, otherwise the warnings ride out on the `BundleOutput`.
     // `into_result` fast-paths the common no-error case, skipping the partition.
     let warnings = diagnostics.into_result()?;
-    Ok(BundleOutput { assets: output, warnings, mangle_cache })
+    Ok(BundleOutput { assets: output, warnings, mangle_cache, hmr_generation: None })
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
@@ -232,6 +233,7 @@ impl GenerateStage<'_> {
           resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,
           carried_renders: inline_renders.remove(&chunk_idx).unwrap_or_default(),
+          dev_rows: self.dev_rows,
         };
         Some((ctx, rendered_modules))
       })

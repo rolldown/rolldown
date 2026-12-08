@@ -10,6 +10,7 @@ pub type FinalizerMutableFields = (
   RenderedConcatenatedModuleParts, // rendered_concatenated_wrapped_module_parts
   Vec<BuildDiagnostic>,            // diagnostics
   Vec<(oxc_str::CompactStr, oxc_str::CompactStr)>, // hoisted_keep_names
+  Vec<ModuleIdx>,                  // rendered_external_imports
 );
 
 use oxc::ast::builder::AstBuilder;
@@ -78,7 +79,7 @@ pub struct ScopeHoistingFinalizerContext<'me> {
   /// True if any module in the bundle has enum member values to inline.
   /// Allows skipping enum inlining checks in the hot visitor path for enum-free bundles.
   pub has_enum_inlining: bool,
-  /// `experimentalInlineCommonChunks`: records and the bridges this chunk reads them through.
+  /// `inlineChunks`: records and the bridges this chunk reads them through.
   pub inline_state: &'me InlineCommonChunksState,
 }
 
@@ -125,12 +126,20 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
     ast: &'me mut EcmaAst,
     ast_scope: &'me AstScopes,
   ) -> FinalizerMutableFields {
-    ast.program.with_mut(move |fields| {
+    // SAFETY: The finalizer creates replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(move |fields| {
       let (oxc_program, alloc) = (fields.program, fields.allocator);
 
-      let module_namespace_included = self.linking_info.namespace_included;
+      let module_namespace_included =
+        self.linking_info.namespace_included && !self.linking_info.native_chunk_namespace;
 
       let need_inline_json_prop = self.linking_info.inlines_json_keys(self.module);
+      let async_dep_inits = (self.linking_info.uses_esm_async
+        && matches!(
+          self.wrapper_mode(),
+          ModuleWrapperMode::InteropEsm(_) | ModuleWrapperMode::ExecutionOrder(_)
+        ))
+      .then(|| oxc::allocator::Vec::new_in(&alloc));
 
       let mut finalizer = ScopeHoistingFinalizer {
         ctx: self,
@@ -139,6 +148,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),
+        async_dep_inits,
         scope_stack: vec![],
         top_level_var_bindings: FxIndexSet::default(),
         state: TraverseState::empty(),
@@ -151,6 +161,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         rendered_concatenated_wrapped_module_parts: RenderedConcatenatedModuleParts::default(),
         group_init_stmts: vec![],
         pending_group_init: None,
+        rendered_external_imports: Vec::new(),
         json_module_inlined_prop: need_inline_json_prop.then(|| Box::new(FxHashMap::default())),
         missing_file_reference_ids: FxIndexMap::default(),
         resolve_file_url_errors: Vec::new(),
@@ -265,6 +276,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         finalizer.rendered_concatenated_wrapped_module_parts,
         diagnostics,
         finalizer.hoisted_keep_names,
+        finalizer.rendered_external_imports,
       )
     })
   }

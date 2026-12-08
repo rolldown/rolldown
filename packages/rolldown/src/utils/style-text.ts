@@ -11,6 +11,12 @@ export function styleText(...args: Args): string {
   if (import.meta.browserBuild === true) {
     return args[1];
   } else {
-    return nodeStyleText(...args);
+    const [format, text, options] = args;
+    // Node 20 and Node 22 before 22.15 skip the stream check for an array of formats, so they
+    // color text in pipes and with `NO_COLOR`. One format at a time is checked on every version.
+    if (Array.isArray(format)) {
+      return format.reduceRight((styled, item) => nodeStyleText(item, styled, options), text);
+    }
+    return nodeStyleText(format, text, options);
   }
 }

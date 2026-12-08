@@ -1,4 +1,5 @@
 import { rolldown } from 'rolldown';
+import { replacePlugin } from 'rolldown/plugins';
 
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -202,6 +203,12 @@ test(`emit data for devtool`, async () => {
   expect(metaEvents.length).toBeGreaterThan(0);
   expect(metaEvents.every((event) => event.session_id === requestedSessionId)).toBe(true);
 
+  // `is_js` comes from the plugin's implementation, not its name.
+  const pluginsByName = new Map(metaEvents[0].plugins.map((plugin) => [plugin.name, plugin]));
+  expect(pluginsByName.get('test')?.is_js).toBe(true);
+  expect(pluginsByName.get('rolldown:js-named-like-builtin')?.is_js).toBe(true);
+  expect(pluginsByName.get('builtin:replace')?.is_js).toBe(false);
+
   async function runBundle() {
     const bundle = await rolldown({
       devtools: {
@@ -216,6 +223,10 @@ test(`emit data for devtool`, async () => {
         conditionNames: ['import'],
       },
       plugins: [
+        replacePlugin({ __DEVTOOLS_TEST_UNUSED__: '0' }),
+        {
+          name: 'rolldown:js-named-like-builtin',
+        },
         {
           name: 'test',
           renderChunk(code) {

@@ -107,7 +107,7 @@ Gzip each JS file separately.
 - The current configuration with `output.strictExecutionOrder: true` and inlining off.
   Enabling inlining turns strict execution order on when it is unset.
 - `maxSize` at 4, 8, 16, 24, 32, 48 and 64 KiB.
-  Leave `maxDuplicatedSize` unset for this first range.
+  Leave `maxDuplicatedSize` at its default of 50 KiB for this first range.
 - If the configuration has `codeSplitting.groups` or `manualChunks` that only merge small chunks, also build the range without them.
   Keep groups that serve another purpose, such as a separate vendor chunk for caching.
 
@@ -120,7 +120,7 @@ Gzip each JS file separately.
 - Look for a value where the added bytes jump but few more files are removed.
   This can happen when a common chunk starts being copied into many files.
   Try a value or two between that value and the one before it.
-- If extra copies drive up the total, try a cap with `maxDuplicatedSize` on the promising builds.
+- If extra copies drive up the total, try a lower `maxDuplicatedSize` on the promising builds.
   A chunk stays separate when its size in bytes times its number of copies beyond the first reaches the cap.
   Use the same size calculation as `maxSize` and estimate the cap from the chunks that account for the extra bytes.
   Try caps around that estimate and keep one if the measured file count and gzip bytes justify it.

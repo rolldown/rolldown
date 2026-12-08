@@ -37,7 +37,10 @@ const capture = (cmd: string, cwd: string): string =>
 // rebased onto. A `vX.Y` maintenance branch sets them to `rolldown-canary-A.B`
 // and `vA.B`, where `A.B` is a Vite minor that ships rolldown X.Y. Until Vite
 // has a `vA.B` branch, `viteBranch` is used as-is. See MAINTENANCE.md.
-const viteBranch = 'rolldown-canary';
+// The pull-based HMR delivery changes the `dev()` API that Vite calls, so this
+// uses the branch of https://github.com/vitejs/vite/pull/24213 until that
+// change is in `rolldown-canary`.
+const viteBranch = 'hmr-pull-core';
 const viteBase = 'main';
 
 // Ensure `vite/` has a checkout at the latest `viteBranch` rebased onto the

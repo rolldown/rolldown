@@ -2,9 +2,11 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import type { InputOptions, OutputOptions, Plugin } from 'rolldown';
 import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev, viteLoadFallbackPlugin } from 'rolldown/experimental';
+import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { expect, test, vi } from 'vitest';
 
 const TEST_TIMEOUT = 60_000;
@@ -24,6 +26,48 @@ function dev(
       },
     },
   });
+}
+
+// One tab per engine. It loaded the output in `dir/dist`, holds the graph rows of the routes it
+// pulled, and ran nothing.
+const tabs = new WeakMap<DevEngine, DevRuntimeModule.DevRuntime>();
+
+async function tabOf(engine: DevEngine, dir: string): Promise<DevRuntimeModule.DevRuntime> {
+  let tab = tabs.get(engine);
+  if (!tab) {
+    const { DevRuntime }: typeof DevRuntimeModule = await import(
+      import.meta.resolve('rolldown/experimental/runtime')
+    );
+    tab = new DevRuntime();
+    tab.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
+    const code = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
+    for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
+      runInTab(graph, tab);
+    }
+    tabs.set(engine, tab);
+  }
+  return tab;
+}
+
+function runInTab(code: string, tab: DevRuntimeModule.DevRuntime): void {
+  vm.runInThisContext(`(__rolldown_runtime__) => {\n${code}\n}`)(tab);
+}
+
+// Pulls the lazy route of `proxyId` for the engine's tab, and registers what the payload carries.
+// The rows of a payload give numbers to the routes that the route imports.
+async function visit(engine: DevEngine, dir: string, proxyId: string) {
+  const tab = await tabOf(engine, dir);
+  const target = path
+    .relative(dir, proxyId.slice(0, -'?rolldown-lazy=1'.length))
+    .split(path.sep)
+    .join('/');
+  if (!tab.nums.has(target)) throw new Error(`the tab has no number for ${target}`);
+  const response = await engine.renderPatch(tab.encodeHave(new Set(), new Set([target])));
+  if (response.type !== 'Patch') {
+    throw new Error(`expected a payload, got a reload: ${response.reason}`);
+  }
+  runInTab(response.code, tab);
+  return response;
 }
 
 // Starts a dev engine on `files` with the Vite load fallback, and records the HMR updates and
@@ -57,11 +101,7 @@ async function setUpProject(
     {
       ...devOptions,
       onHmrUpdates(result) {
-        updates.push(
-          result instanceof Error
-            ? `Error: ${result.message}`
-            : result.updates.map((update) => update.update.type).join(','),
-        );
+        updates.push(result instanceof Error ? `Error: ${result.message}` : result.update.type);
       },
       onOutput(result) {
         if (result instanceof Error) {
@@ -79,7 +119,6 @@ async function setUpProject(
 
   await engine.run();
   await engine.ensureCurrentBuildFinish();
-  await engine.registerClient('c1');
   return { dir, updates, outputErrors, engine };
 }
 
@@ -105,8 +144,7 @@ async function setUpVisitedRoute(
   const { engine } = project;
   const proxyId = engine.moduleGraph.getModuleIds().find((id) => id.endsWith('?rolldown-lazy=1'));
   expect(proxyId).toBeDefined();
-  const payload = await engine.compileEntry(proxyId!, 'c1');
-  await engine.notifyPayloadDelivered(payload.filename);
+  await visit(engine, project.dir, proxyId!);
   return { ...project, proxyId: proxyId! };
 }
 
@@ -119,7 +157,7 @@ async function nextUpdate(updates: string[], save: () => void): Promise<string> 
 }
 
 test(
-  'deleting a file and its last import gives a patch when its ?query variant was visited',
+  'deleting a file and its last import gives an update when its ?query variant was visited',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { dir, updates } = await setUpVisitedRoute('dev-delete-query-variant', onTestFinished);
@@ -127,7 +165,7 @@ test(
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n");
     fs.unlinkSync(path.join(dir, 'dep.js'));
 
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
     expect(updates.filter((update) => update.startsWith('Error'))).toEqual([]);
   },
 );
@@ -166,7 +204,7 @@ test(
         timeout: 10_000,
       },
     );
-    await expect(engine.compileEntry(proxyId, 'c2')).rejects.toThrow(/dep\.js/);
+    await expect(visit(engine, dir, proxyId)).rejects.toThrow(/dep\.js/);
 
     // A page asks for the route only after the update of the new file, so wait for it too.
     const updatesBeforeRestore = updates.length;
@@ -178,13 +216,13 @@ test(
         ).toBe(true),
       { timeout: 10_000 },
     );
-    const chunk = await engine.compileEntry(proxyId, 'c3');
+    const chunk = await visit(engine, dir, proxyId);
     expect(chunk.code).toMatch(/value\s*=\s*2/);
   },
 );
 
 test(
-  'deleting a visited plain route together with its last import gives a patch',
+  'deleting a visited plain route together with its last import gives an update',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { dir, updates } = await setUpVisitedRoute('dev-delete-plain-route', onTestFinished, {
@@ -195,7 +233,7 @@ test(
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n");
     fs.unlinkSync(path.join(dir, 'dep.js'));
 
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
     expect(updates.filter((update) => update.startsWith('Error'))).toEqual([]);
   },
 );
@@ -216,10 +254,10 @@ test(
 
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n");
     fs.unlinkSync(path.join(dir, 'route.js'));
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
 
     // A tab that still runs the old code asks for the deleted route.
-    await expect(engine.compileEntry(proxyId, 'c2')).rejects.toThrow(/route\.js/);
+    await expect(visit(engine, dir, proxyId)).rejects.toThrow(/route\.js/);
 
     const updatesBeforeEdit = updates.length;
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated again');\n");
@@ -233,7 +271,7 @@ test(
 );
 
 test(
-  'deleting a visited route gives a patch when the project path holds a #',
+  'deleting a visited route gives an update when the project path holds a #',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { dir, updates } = await setUpVisitedRoute('dev-delete-hash#dir', onTestFinished, {
@@ -244,7 +282,7 @@ test(
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n");
     fs.unlinkSync(path.join(dir, 'dep.js'));
 
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
     expect(updates.filter((update) => update.startsWith('Error'))).toEqual([]);
   },
 );
@@ -262,7 +300,7 @@ test(
 
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n");
     fs.unlinkSync(path.join(dir, 'route.js'));
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
 
     const updatesBeforeDelete = updates.length;
     fs.unlinkSync(path.join(dir, 'form.js'));
@@ -272,7 +310,7 @@ test(
 
     const updatesBeforeEdit = updates.length;
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated again');\n");
-    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Patch'), {
+    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Changed'), {
       timeout: 10_000,
     });
     expect(
@@ -297,11 +335,11 @@ test(
 
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n");
     fs.unlinkSync(path.join(dir, 'dep.js'));
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
 
     const updatesBeforeEdit = updates.length;
     fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated again');\n");
-    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Patch'), {
+    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Changed'), {
       timeout: 10_000,
     });
     await engine.ensureLatestBuildOutput();
@@ -352,7 +390,7 @@ test(
 
     fs.writeFileSync(path.join(dir, 'main.js'), 'import.meta.hot.accept();\n');
     fs.unlinkSync(path.join(dir, 'dep.js'));
-    await vi.waitFor(() => expect(updates).toContain('Patch'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(updates).toContain('Changed'), { timeout: 10_000 });
 
     // Only the deleted `dep.js` imports `util.js`.
     expect(
@@ -410,7 +448,7 @@ test(
     const updatesBeforeDelete = updates.length;
     fs.writeFileSync(path.join(dir, 'main.js'), 'import.meta.hot.accept();\n');
     fs.unlinkSync(path.join(dir, 'dep.js'));
-    await vi.waitFor(() => expect(updates.slice(updatesBeforeDelete)).toContain('Patch'), {
+    await vi.waitFor(() => expect(updates.slice(updatesBeforeDelete)).toContain('Changed'), {
       timeout: 10_000,
     });
 
@@ -419,7 +457,7 @@ test(
       path.join(dir, 'main.js'),
       "console.log('edited');\nimport.meta.hot.accept();\n",
     );
-    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Patch'), {
+    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Changed'), {
       timeout: 10_000,
     });
     await engine.ensureLatestBuildOutput();
@@ -462,7 +500,7 @@ test(
 
     const updatesBeforeEdit = updates.length;
     fs.writeFileSync(path.join(dir, 'app.js'), 'export const a = 2;\nimport.meta.hot.accept();\n');
-    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Patch'), {
+    await vi.waitFor(() => expect(updates.slice(updatesBeforeEdit)).toContain('Changed'), {
       timeout: 10_000,
     });
     expect(
@@ -524,15 +562,14 @@ test(
       `${path.join(dir, 'x.js')}?rolldown-lazy=1`,
       `${path.join(dir, 'dep.js')}?split?rolldown-lazy=1`,
     ]) {
-      const payload = await engine.compileEntry(proxyId, 'c1');
-      await engine.notifyPayloadDelivered(payload.filename);
+      await visit(engine, dir, proxyId);
     }
 
     expect(
       await nextUpdate(updates, () =>
         fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated');\n"),
       ),
-    ).toBe('Patch');
+    ).toBe('Changed');
     // The update fetches `x.js`, which imports the deleted variant, so it fails. No entry reaches
     // `x.js` any more, so the failed scan does not queue it.
     expect(await nextUpdate(updates, () => fs.unlinkSync(path.join(dir, 'dep.js')))).toMatch(
@@ -542,6 +579,6 @@ test(
       await nextUpdate(updates, () =>
         fs.writeFileSync(path.join(dir, 'main.js'), "console.log('updated again');\n"),
       ),
-    ).toBe('Patch');
+    ).toBe('Changed');
   },
 );

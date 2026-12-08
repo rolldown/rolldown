@@ -15,7 +15,7 @@ use rolldown_utils::url::clean_url;
 use super::codec::{Decoder, Encoder};
 
 /// Bumped on every change to the encoding below. A saved result in another format is not found.
-pub const SAVED_RESULT_FORMAT: u32 = 4;
+pub const SAVED_RESULT_FORMAT: u32 = 5;
 
 /// What the persistent cache saves for a module: the state after `transform`, the resolve result
 /// of each import, and the actions of the skipped hooks that Rolldown does again on reuse.
@@ -547,10 +547,6 @@ fn write_action(e: &mut Encoder, action: &RecordedAction) {
       e.opt_str(fn_asset_filename.as_deref());
       e.opt_str(fn_sanitized_file_name.as_deref());
     }
-    RecordedAction::EmitFileAsync(file) => {
-      e.u8(3);
-      write_emitted_asset(e, file);
-    }
     RecordedAction::EmitChunk(chunk) => {
       e.u8(4);
       e.opt_str(chunk.name.as_deref());
@@ -617,7 +613,6 @@ fn read_action(d: &mut Decoder) -> Option<RecordedAction> {
       fn_asset_filename: d.opt_string()?,
       fn_sanitized_file_name: d.opt_string()?,
     },
-    3 => RecordedAction::EmitFileAsync(read_emitted_asset(d)?),
     4 => RecordedAction::EmitChunk(EmittedChunk {
       name: d.opt(|d| d.str().map(ArcStr::from))?,
       file_name: d.opt(|d| d.str().map(ArcStr::from))?,

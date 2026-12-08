@@ -2112,6 +2112,131 @@ describe('persistent cache', () => {
         expect(calls).toEqual([]);
         expect(seen).toEqual(firstSeen);
       }, 60_000);
+
+      /** Runs one dev build with the cache and returns its asset file names and code. */
+      async function devBuildOnce(
+        plugins: Plugin[],
+        options: Pick<InputOptions, 'moduleTypes'> & Pick<OutputOptions, 'assetFileNames'>,
+      ) {
+        const results: (RolldownOutput | Error)[] = [];
+        const engine = await dev(
+          {
+            input: main(),
+            cwd: root,
+            plugins,
+            moduleTypes: options.moduleTypes,
+            experimental: { cache: { dir: cacheDir }, devMode: true },
+          },
+          { dir: path.join(root, 'dist'), assetFileNames: options.assetFileNames },
+          {
+            watch: { watcher: getDevWatchOptionsForCi().watcher },
+            onOutput: (result) => {
+              results.push(result);
+            },
+          },
+        );
+        try {
+          await engine.run();
+          await vi.waitFor(() => expect(results.length).toBeGreaterThan(0));
+        } finally {
+          await engine.close();
+        }
+        const result = results.at(-1)!;
+        if (result instanceof Error) throw result;
+        const assets = result.output
+          .filter((file) => file.type === 'asset')
+          .map((file) => file.fileName)
+          .sort();
+        return { assets, code: outputCode([result])! };
+      }
+
+      test('in dev mode a warm build that replays asset emits keeps every name and reference id', async () => {
+        writeFiles({
+          'main.js': `import { pair } from './long.js';\nconsole.log(pair);\n`,
+          'long.js': `import { pair as aPair } from './a.js';\nconsole.log(aPair);\n`,
+          'a.js': ``,
+        });
+        // Both emitted assets have the same content. Each module exports its asset name, the name
+        // it read with `getFileName` (as Vite's bundled dev does for `new URL(..., import.meta.url)`),
+        // and `import.meta.ROLLUP_FILE_URL_<id>`, so its saved code also holds the reference id.
+        const makePlugins = (calls: string[]): Plugin[] => [
+          {
+            name: 'assets',
+            transform: {
+              cache: true,
+              filter: { id: /[\\/](long|a)\.js$/ },
+              handler(code, id) {
+                calls.push(`transform:${rel(id)}`);
+                const name = rel(id) === 'long.js' ? 'long-name.css' : 'a.css';
+                const ref = this.emitFile({ type: 'asset', name, source: 'same' });
+                const fileName = JSON.stringify(this.getFileName(ref));
+                return (
+                  code +
+                  `export const pair = [${JSON.stringify(name)}, ${fileName}, import.meta.ROLLUP_FILE_URL_${ref}];\n`
+                );
+              },
+            },
+          },
+        ];
+        const options = { assetFileNames: 'assets/[name][extname]' };
+        // Each name, the name read for it, and the URL of its id point at the same file.
+        const expectPairs = (code: string) => {
+          const compact = code.replace(/\s+/g, '');
+          for (const name of ['a.css', 'long-name.css']) {
+            const file = `assets/${name}`;
+            expect(compact).toContain(
+              `["${name}","${file}",newURL("${file}",import.meta.url).href]`,
+            );
+          }
+        };
+
+        const cold = await devBuildOnce(makePlugins([]), options);
+        expect(cold.assets).toEqual(['assets/a.css', 'assets/long-name.css']);
+        expectPairs(cold.code);
+
+        // `main.js` now imports `a.js` first. Both transforms are replayed from the cache.
+        writeFiles({
+          'main.js': `import { pair as aPair } from './a.js';\nimport { pair } from './long.js';\nconsole.log(aPair, pair);\n`,
+        });
+        const calls: string[] = [];
+        const warm = await devBuildOnce(makePlugins(calls), options);
+        expect(calls).toEqual([]);
+        expect(warm.assets).toEqual(cold.assets);
+        expectPairs(warm.code);
+      }, 60_000);
+
+      test('in dev mode a replayed asset module emit does not call `assetFileNames` again', async () => {
+        writeFiles({
+          'main.js': `import url from './logo.png';\nconsole.log(url);\n`,
+          'logo.png': 'a test logo',
+        });
+        // The function returns another template on the second run, which the cache key does not
+        // see. The replayed emit must render the name of the first run: the saved code of the
+        // asset module holds the reference id of that name.
+        let template = 'assets/[name]-[hash][extname]';
+        let calls = 0;
+        const options = {
+          moduleTypes: { '.png': 'asset' as const },
+          assetFileNames: () => {
+            calls++;
+            return template;
+          },
+        };
+
+        const cold = await devBuildOnce([], options);
+        expect(calls).toBe(1);
+        expect(cold.assets).toEqual([expect.stringMatching(/^assets\/logo-[\w-]+\.png$/)]);
+        expect(cold.code).toContain(cold.assets[0]);
+        expect(cold.code).not.toContain('__ROLLDOWN_ASSET__');
+
+        template = 'img/[name]-[hash][extname]';
+        calls = 0;
+        const warm = await devBuildOnce([], options);
+        expect(calls).toBe(0);
+        expect(warm.assets).toEqual(cold.assets);
+        expect(warm.code).toContain(cold.assets[0]);
+        expect(warm.code).not.toContain('__ROLLDOWN_ASSET__');
+      }, 60_000);
     });
   });
 

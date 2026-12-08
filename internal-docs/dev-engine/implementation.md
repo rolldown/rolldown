@@ -1909,7 +1909,21 @@ import.meta.url)` — move through the engine in **two phases**:
    `OutputAsset` in the `files` map. The URL is resolvable _immediately_ via
    `get_file_name` — in full bundle mode the output layout is deterministic, so
    no `renderChunk` is needed (see the Vite `vite:asset` plugin's bundled-dev
-   branch).
+   branch). In dev mode two emits share one file only when they have the same
+   content and render the same file name (`FileEmitter::emit_dev_asset`). So
+   the name of a file depends only on its own name and content, and it never
+   changes after the emit. The emit order matters only when a rendered name is
+   already taken, compared without letter case: then the later emit gets a
+   numeric suffix.
+   - Different content with the same name (a template without `[hash]`) gets
+     the suffix in a build too, and in Rollup.
+   - Same content with names that differ only in letter case (`Logo.png` and
+     `logo.png`) gives two files in dev mode when the template has `[name]`. A
+     build gives one file.
+
+   A build keeps one file per content instead, and gives it the shortest name
+   while building, as Rollup does.
+
 2. **Drain + deliver.** `FileEmitter::add_additional_files` moves
    not-yet-delivered entries into `Vec<Output>`, marking each in the
    `emitted_files` set so every file is delivered **exactly once**. The drained

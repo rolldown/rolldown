@@ -1,5 +1,5 @@
 use oxc::ast::AstType;
-use oxc::ast::ast::{AssignmentTarget, AssignmentTargetWithDefault, JSXMemberExpression};
+use oxc::ast::ast::{AssignmentTarget, JSXMemberExpression};
 use oxc::{
   allocator::{self, GetAllocator, ReplaceWith, TakeIn},
   ast::{
@@ -33,24 +33,6 @@ use super::ScopeHoistingFinalizer;
 const CJS_AMBIENT_PATHS: [(&str, &str); 2] = [("__dirname", "dirname"), ("__filename", "filename")];
 
 impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
-  fn preserve_initializer_name(&self, pattern: &BindingPattern<'ast>, init: &mut Expression<'ast>) {
-    if self.ctx.options.keep_names
-      && let BindingPattern::BindingIdentifier(id) = pattern
-    {
-      self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
-    }
-  }
-
-  fn process_keep_names_for_var_declaration(&self, decl: &mut ast::VariableDeclaration<'ast>) {
-    if self.ctx.options.keep_names {
-      for decl in &mut decl.declarations {
-        if let Some(init) = &mut decl.init {
-          self.preserve_initializer_name(&decl.id, init);
-        }
-      }
-    }
-  }
-
   /// Preserve the enclosing declaration when a catch/var name group is split to avoid an import.
   /// See internal-docs/renaming/implementation.md.
   fn preserve_renamed_catch_vars(&mut self, program: &mut ast::Program<'ast>) {
@@ -319,6 +301,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           body_kind: EsmWrapperBodyKind::Sync,
           decl_kind: EsmWrapperDeclKind::HoistedFunction,
           state: None,
+          async_deps: allocator::Vec::new_in(&ast_builder),
         },
         &ast_builder,
       ));
@@ -847,40 +830,11 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     walk_js_mut::walk_object_pattern(self, pat);
   }
 
-  fn visit_assignment_pattern(&mut self, it: &mut ast::AssignmentPattern<'ast>) {
-    self.preserve_initializer_name(&it.left, &mut it.right);
-    walk_js_mut::walk_assignment_pattern(self, it);
-  }
-
-  fn visit_formal_parameter(&mut self, it: &mut ast::FormalParameter<'ast>) {
-    if let Some(init) = &mut it.initializer {
-      self.preserve_initializer_name(&it.pattern, init);
-    }
-    walk_js_mut::walk_formal_parameter(self, it);
-  }
-
-  fn visit_assignment_target_with_default(&mut self, it: &mut AssignmentTargetWithDefault<'ast>) {
-    if self.ctx.options.keep_names
-      && let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.binding
-    {
-      let name = id.reference_id.get().map(KeepNameId::ReferenceId);
-      self.process_keep_name_for_expression(name, &mut it.init);
-    }
-    walk_js_mut::walk_assignment_target_with_default(self, it);
-  }
-
   fn visit_assignment_target_property(
     &mut self,
     property: &mut ast::AssignmentTargetProperty<'ast>,
   ) {
     if let ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(prop) = property {
-      let prop = &mut **prop;
-      if self.ctx.options.keep_names
-        && let Some(init) = &mut prop.init
-      {
-        let name = prop.binding.reference_id.get().map(KeepNameId::ReferenceId);
-        self.process_keep_name_for_expression(name, init);
-      }
       if let Some(target) =
         self.generate_finalized_simple_assignment_target_for_reference(&prop.binding)
       {
@@ -925,9 +879,6 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_for_statement_init(&mut self, it: &mut ast::ForStatementInit<'ast>) {
-    if let ast::ForStatementInit::VariableDeclaration(decl) = it {
-      self.process_keep_names_for_var_declaration(decl);
-    }
     walk_js_mut::walk_for_statement_init(self, it);
     if self.state.contains(TraverseState::TopLevel)
       && self.needs_hosted_top_level_binding
@@ -962,7 +913,13 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     // keep_name transformation
     match it {
       ast::Declaration::VariableDeclaration(decl) => {
-        self.process_keep_names_for_var_declaration(decl);
+        for decl in &mut decl.declarations {
+          let (BindingPattern::BindingIdentifier(id), Some(init)) = (&decl.id, decl.init.as_mut())
+          else {
+            continue;
+          };
+          self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
+        }
       }
       ast::Declaration::FunctionDeclaration(decl) => {
         let keep_name_id =
@@ -1045,15 +1002,26 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `function init_foo() { return (init_foo = __esmMin(() => { <statements> }))(); }` or the
   /// `var` form, at the end of `program`.
   fn push_esm_wrapper_stmt(
-    &self,
+    &mut self,
     program: &mut ast::Program<'ast>,
     wrapper_ref: SymbolRef,
     statements: allocator::Vec<'ast, Statement<'ast>>,
     dependency_count: usize,
     wrapper_mode: ModuleWrapperMode,
   ) {
-    let (esm_ref_expr, _) =
-      self.finalized_expr_for_symbol_ref(self.esm_wrapper_runtime_ref(), false, false);
+    let async_deps = self.async_dep_inits.take();
+    let use_esm_async = async_deps.is_some();
+    let esm_ref = if use_esm_async {
+      self.canonical_ref_for_runtime("__esmAsync")
+    } else {
+      self.esm_wrapper_runtime_ref()
+    };
+    let async_body = if use_esm_async {
+      self.ctx.linking_info.has_own_tla
+    } else {
+      self.ctx.linking_info.is_tla_or_contains_tla_dependency
+    };
+    let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
     let wrap_ref_name = self.canonical_name_for(wrapper_ref);
     program.body.push(Statement::new_esm_wrapper_stmt(
       EsmWrapperStmtOptions {
@@ -1073,13 +1041,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         } else {
           EsmWrapperCallKind::Plain
         },
-        body_kind: if self.ctx.linking_info.is_tla_or_contains_tla_dependency {
-          EsmWrapperBodyKind::Async
-        } else {
-          EsmWrapperBodyKind::Sync
-        },
+        body_kind: if async_body { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
         decl_kind: self.esm_wrapper_decl_kind(wrapper_mode),
         state: self.esm_wrapper_state(dependency_count),
+        async_deps: async_deps.unwrap_or_else(|| allocator::Vec::new_in(self)),
       },
       self,
     ));
@@ -1090,7 +1055,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// printed with an empty closure, so the text has no code of the module, and its only `{}` is
   /// the closure body.
   fn group_root_wrapper_text(
-    &self,
+    &mut self,
     program: &mut ast::Program<'ast>,
     wrapper_ref: SymbolRef,
     wrapper_mode: ModuleWrapperMode,

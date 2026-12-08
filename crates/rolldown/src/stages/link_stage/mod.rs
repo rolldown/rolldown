@@ -124,6 +124,7 @@ pub struct LinkStage<'a> {
   pub used_symbol_refs_builder: UsedSymbolRefsBuilder,
   pub used_external_symbols: UsedExternalSymbols,
   pub safely_merge_cjs_ns_map: FxHashMap<ModuleIdx, SafelyMergeCjsNsInfo>,
+  /// Filled in by `create_exports_for_ecma_modules`.
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub star_reexport_records_by_imported_symbol:
@@ -266,7 +267,7 @@ impl<'a> LinkStage<'a> {
       runtime: scan_stage_output.runtime,
       diagnostics: scan_stage_output.warnings.into(),
       ast_table: scan_stage_output.index_ecma_ast,
-      dynamic_import_exports_usage_map: scan_stage_output.dynamic_import_exports_usage_map,
+      dynamic_import_exports_usage_map: FxHashMap::default(),
       options,
       used_symbol_refs_builder: UsedSymbolRefsBuilder::default(),
       used_external_symbols: UsedExternalSymbols::default(),
@@ -318,7 +319,6 @@ impl<'a> LinkStage<'a> {
     self.prune_constant_branches();
     self.drop_fetched_lazy_routes();
     self.include_statements(&unreachable_import_expression_node_ids);
-    self.compute_tla();
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();

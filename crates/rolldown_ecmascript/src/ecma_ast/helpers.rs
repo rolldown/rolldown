@@ -23,7 +23,7 @@ pub fn semantic_builder_for_transform<'a>() -> SemanticBuilder<'a> {
 
 impl EcmaAst {
   /// Checks whether the body consists of source-less export clauses and, when allowed,
-  /// function declarations (including `export function`). Only statement kinds are read.
+  /// function declarations (including named and default exports). Only statement kinds are read.
   #[inline]
   pub fn contains_only_named_exports_and_functions(&self, allow_functions: bool) -> bool {
     self
@@ -48,13 +48,7 @@ impl EcmaAst {
       if stmt.as_module_declaration().is_some_and(|decl| decl.source().is_some()) {
         return true;
       }
-      match stmt {
-        Statement::ExportDefaultDeclaration(export) => {
-          allow_functions
-            && matches!(export.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
-        }
-        _ => is_named_export_or_function(stmt, allow_functions),
-      }
+      is_named_export_or_function(stmt, allow_functions)
     })
   }
 
@@ -109,6 +103,10 @@ fn is_named_export_or_function(stmt: &Statement<'_>, allow_functions: bool) -> b
     Statement::FunctionDeclaration(_) => allow_functions,
     Statement::ExportDeclaration(export) => {
       matches!(export.declaration, Declaration::FunctionDeclaration(_)) && allow_functions
+    }
+    Statement::ExportDefaultDeclaration(export) => {
+      allow_functions
+        && matches!(export.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
     }
     _ => false,
   }

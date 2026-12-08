@@ -145,6 +145,8 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   /// Last static request included in an earlier deferred preparation in this module.
   prepared_through: Option<ImportRecordIdx>,
   pub generated_order_cjs_carriers: FxHashSet<OrderCjsCarrierKey>,
+  /// Dependency initializer calls for the module's `__esmAsync` wrapper.
+  pub async_dep_inits: Option<allocator::Vec<'ast, Expression<'ast>>>,
   pub scope_stack: Vec<ScopeFlags>,
   pub state: TraverseState,
   pub top_level_var_bindings: FxIndexSet<Ident<'ast>>,
@@ -940,6 +942,36 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     self.wrapped_esm_init_call_expr(target, SPAN, false, false)
   }
 
+  /// Moves the `init_*()` calls of an init statement into `async_dep_inits` (without their
+  /// `await`). Returns whether the statement was absorbed and must be dropped.
+  fn collect_async_dep_inits(&mut self, stmt: &mut Statement<'ast>) -> bool {
+    let Some(mut inits) = self.async_dep_inits.take() else { return false };
+    let Statement::ExpressionStatement(expr_stmt) = stmt else { unreachable!() };
+    let peel_await = |expr| match expr {
+      Expression::AwaitExpression(await_expr) => await_expr.unbox().argument,
+      expr => expr,
+    };
+    match &mut expr_stmt.expression {
+      Expression::SequenceExpression(seq) => {
+        inits.extend(seq.expressions.take_in(self).into_iter().map(peel_await));
+      }
+      expr => inits.push(peel_await(expr.take_in(self))),
+    }
+    self.async_dep_inits = Some(inits);
+    true
+  }
+
+  /// Appends an init statement to `body`, unless an async wrapper takes its calls over.
+  fn push_init_stmt(
+    &mut self,
+    body: &mut allocator::Vec<'ast, Statement<'ast>>,
+    mut stmt: Statement<'ast>,
+  ) {
+    if !self.collect_async_dep_inits(&mut stmt) {
+      body.push(stmt);
+    }
+  }
+
   fn order_cjs_carrier_init_call_expr(
     &self,
     key: OrderCjsCarrierKey,
@@ -1615,7 +1647,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       ) && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
       {
         *stmt = init_stmt;
-        return false;
+        return self.collect_async_dep_inits(stmt);
       }
       return true;
     }
@@ -1633,7 +1665,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         ) && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
         {
           *stmt = init_stmt;
-          return false;
+          return self.collect_async_dep_inits(stmt);
         }
         // Remove this statement by ignoring it
       }
@@ -1690,6 +1722,16 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         if self.transfer_import_stmt(rec_idx, stmt) {
           return true;
         }
+        // A dependency can read this binding before the async wrapper runs its body.
+        if self.async_dep_inits.is_some() {
+          let Statement::VariableDeclaration(decl) = stmt else { unreachable!() };
+          let (expr, bindings) = self
+            .var_declaration_to_expr_seq_and_bindings(decl, TraverseState::TopLevel)
+            .expect("the CommonJS import declaration must be hoistable");
+          self.top_level_var_bindings.extend(bindings);
+          *stmt = Statement::new_expression_statement(SPAN, expr, self);
+          return self.collect_async_dep_inits(stmt);
+        }
         // `var import_foo = ...`, or for a deferred import that keeps its namespace object,
         // `var import_foo, foo_deferred = __deferNs(...)`. A declaration with no initializer
         // writes nothing in the body.
@@ -1736,7 +1778,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           *stmt = ast::Statement::new_expression_statement(SPAN, init_expr, self);
         }
 
-        return self.transfer_import_stmt(rec_idx, stmt);
+        return self.transfer_import_stmt(rec_idx, stmt) || self.collect_async_dep_inits(stmt);
       }
     }
     true
@@ -3198,7 +3240,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let importee_linking_info = &self.ctx.linking_infos[importee_id];
           let new_expr = match importee_linking_info.wrap_kind() {
             WrapKind::Esm => {
-              // Rewrite `import('./foo.mjs')` to `(init_foo(), foo_exports)`
               let importee_linking_info = &self.ctx.linking_infos[importee_id];
 
               // `init_foo`
@@ -3209,16 +3250,26 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               let importee_namespace_name = self.canonical_name_for(importee.namespace_object_ref);
 
               if importee_linking_info.is_tla_or_contains_tla_dependency {
-                // `init_foo().then(function() { return foo_exports })`
-                Some(Expression::new_callee_then_call(
-                  ast::Expression::new_call_expression(
-                    SPAN,
-                    Expression::new_id_ref_expr(SPAN, importee_wrapper_ref_name, self),
-                    None,
-                    [],
+                let callee = Expression::new_id_ref_expr(SPAN, importee_wrapper_ref_name, self);
+                let init = if importee_linking_info.uses_esm_async {
+                  // Observe the cycle's result without adding a static dependency.
+                  Expression::new_call_with_arg(
+                    callee,
+                    Expression::new_boolean_literal(SPAN, true, self),
                     false,
                     self,
-                  ),
+                  )
+                } else if importee_linking_info.import_defer_tracked_deps.is_none() {
+                  // Defer evaluation of the wrapper to a promise job, as with native `import()`.
+                  Expression::new_promise_resolve_then(
+                    Expression::new_call_expression(SPAN, callee, None, [], false, self),
+                    self,
+                  )
+                } else {
+                  Expression::new_call_expression(SPAN, callee, None, [], false, self)
+                };
+                Some(Expression::new_callee_then_call(
+                  init,
                   Expression::new_id_ref_expr(SPAN, importee_namespace_name, self),
                   self,
                 ))
@@ -3363,7 +3414,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                   self.order_cjs_carrier_init_call_expr(key, SPAN)
                 }
               };
-              program.body.push(ast::Statement::new_expression_statement(SPAN, init_expr, self));
+              let init_stmt = ast::Statement::new_expression_statement(SPAN, init_expr, self);
+              self.push_init_stmt(&mut program.body, init_stmt);
             }
           }
           let overlay_records = self
@@ -3382,7 +3434,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             if !has_retained_reexport_path
               && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
             {
-              program.body.push(init_stmt);
+              self.push_init_stmt(&mut program.body, init_stmt);
             }
             if !reexports_dynamic_exports {
               continue;
@@ -3466,7 +3518,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                   || consumer_local_route)
                   && let Some(init_stmt) = self.wrapped_esm_init_stmt_for_import_record(rec_idx)
                 {
-                  program.body.push(init_stmt);
+                  self.push_init_stmt(&mut program.body, init_stmt);
                 }
 
                 if matches!(importee_linking_info.wrap_kind(), WrapKind::Esm)
@@ -3481,9 +3533,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     if !self.is_lazy_host_init_moved(importee.idx) {
                       let init_expr = self.import_stmt_init_expr(importee.idx, SPAN);
                       self.record_group_init_call(importee.idx, &init_expr);
-                      program
-                        .body
-                        .push(ast::Statement::new_expression_statement(SPAN, init_expr, self));
+                      let init_stmt =
+                        ast::Statement::new_expression_statement(SPAN, init_expr, self);
+                      self.push_init_stmt(&mut program.body, init_stmt);
                     }
                   }
                 }
@@ -3518,7 +3570,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                       if let Some(event_idx) = self.record_group_init() {
                         self.group_init_stmts.push((event_idx, program.body.len()));
                       }
-                      program.body.push(stmt);
+                      self.push_init_stmt(&mut program.body, stmt);
                     }
                   }
                   ExportsKind::CommonJs => {
@@ -3551,7 +3603,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                         let stmt =
                           ast::Statement::new_expression_statement(SPAN, require_expr, self);
                         if !self.transfer_import_stmt(rec_idx, &stmt) {
-                          program.body.push(stmt);
+                          self.push_init_stmt(&mut program.body, stmt);
                         }
                       }
                       return;
@@ -3605,7 +3657,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     if let Some(event_idx) = self.record_group_init() {
                       self.group_init_stmts.push((event_idx, program.body.len()));
                     }
-                    program.body.push(stmt);
+                    self.push_init_stmt(&mut program.body, stmt);
                   }
                   ExportsKind::None => {}
                 }
@@ -4490,7 +4542,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       && is_lazy_proxy(&importee.id)
     {
       let is_node_mode = self.ctx.module.should_consider_node_esm_spec_for_dynamic_import();
-      *node = create_request_lazy_call(&importee.id, &importee.stable_id, is_node_mode, self);
+      *node = create_request_lazy_call(&importee.stable_id, is_node_mode, self);
       return true;
     }
 

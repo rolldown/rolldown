@@ -3,6 +3,7 @@ pub mod const_eval;
 pub mod dynamic_import;
 mod early_var_reads;
 mod facade_reserve;
+mod fresh_object_literals;
 mod hmr;
 pub mod impl_visit;
 mod import_analyzer;
@@ -432,7 +433,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           exports_kind = ExportsKind::Esm;
         }
         ModuleDefFormat::Unknown => {
-          if self.esm_import_keyword.is_some() {
+          if self.esm_import_keyword.is_some() || self.result.tla_keyword_span.is_some() {
             exports_kind = ExportsKind::Esm;
           }
         }

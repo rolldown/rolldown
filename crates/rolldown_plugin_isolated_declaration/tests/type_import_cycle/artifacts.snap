@@ -1,0 +1,86 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.d.ts
+
+```ts
+import type { B } from "./b.ts";
+export declare class A {
+	b: B | null;
+}
+
+```
+
+## b.d.ts
+
+```ts
+import type { A } from "./a.ts";
+export declare function makeB(a: A): B;
+export type B = {
+	a: A;
+};
+
+```
+
+## c.d.ts
+
+```ts
+import type { C } from "./c.ts";
+export type C = {
+	next: C | null;
+};
+export declare const c: C;
+
+```
+
+## d.d.ts
+
+```ts
+import type { E } from "./e.ts";
+export type D = {
+	e: E | null;
+};
+
+```
+
+## e.d.ts
+
+```ts
+import type { D } from "./d.ts";
+export type E = {
+	d: D | null;
+};
+
+```
+
+## main.d.ts
+
+```ts
+import type { D } from "./d.ts";
+export { A } from "./a.ts";
+export { makeB } from "./b.ts";
+export { c } from "./c.ts";
+export declare const d: D;
+
+```
+
+## main.js
+
+```js
+// a.ts
+var A = class {
+	b = null;
+};
+// b.ts
+function makeB(a) {
+	return { a };
+}
+// c.ts
+const c = { next: null };
+// main.ts
+const d = { e: null };
+export { A, c, d, makeB };
+
+```

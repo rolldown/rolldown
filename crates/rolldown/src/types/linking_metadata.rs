@@ -1,12 +1,12 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, SymbolId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
   MemberExprRefResolutionMap, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType, NormalModule,
-  OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolRef, SymbolRefDb, WrapKind,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef,
+  SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -30,6 +30,14 @@ pub struct DeferredCjsNamespace {
   pub symbol_ref: SymbolRef,
   /// The facade statement that declares `symbol_ref`.
   pub stmt_info_idx: StmtInfoIdx,
+}
+
+/// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
+/// declaring module's side effects and initialization, not for a runtime binding.
+#[derive(Debug, Default)]
+pub struct InlinedConstantReads {
+  pub symbols: FxHashSet<(StmtInfoIdx, SymbolId)>,
+  pub members: FxHashSet<NodeId>,
 }
 
 /// Module metadata about linking
@@ -155,6 +163,9 @@ pub struct LinkingMetadata {
   pub is_tla_or_contains_tla_dependency: bool,
   /// The place of the module in a deferred group (`GenerateStage::group_deferred_modules`).
   pub concatenated_wrapped_module_kind: ConcatenateWrappedModuleKind,
+  /// The module has a top-level `await` of its own (not only a dependency that has one).
+  pub has_own_tla: bool,
+  pub uses_esm_async: bool,
   /// Used to to track a facade binding referenced cjs module
   /// included reexport symbol from commonjs module
   pub named_import_to_cjs_module: FxHashMap<SymbolRef, ModuleIdx>,
@@ -184,6 +195,9 @@ pub struct LinkingMetadata {
   /// Known branch decisions shared by dependency pruning and AST finalization.
   /// `if`/ternary: whether the consequent executes; logical expression: whether the RHS executes.
   pub constant_branches: FxHashMap<NodeId, bool>,
+  /// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
+  /// declaring module's side effects and initialization, not for a runtime binding.
+  pub inlined_constant_reads: Option<Box<InlinedConstantReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
 }
@@ -196,6 +210,28 @@ impl LinkingMetadata {
       "__commonJS"
     } else {
       "__commonJSMin"
+    }
+  }
+
+  /// Whether `reference` inside `stmt_idx` of `module_idx` is a smart-inlined constant read kept
+  /// only for its declaring module's side effects, not for a runtime binding.
+  #[inline]
+  pub fn is_inlined_constant_read(
+    &self,
+    module_idx: ModuleIdx,
+    stmt_idx: StmtInfoIdx,
+    reference: &SymbolOrMemberExprRef,
+  ) -> bool {
+    let Some(reads) = self.inlined_constant_reads.as_deref() else {
+      return false;
+    };
+    match reference {
+      SymbolOrMemberExprRef::Symbol(symbol) => {
+        symbol.owner == module_idx && reads.symbols.contains(&(stmt_idx, symbol.symbol))
+      }
+      SymbolOrMemberExprRef::MemberExpr(member) => {
+        !member.is_write && reads.members.contains(&member.node_id)
+      }
     }
   }
 

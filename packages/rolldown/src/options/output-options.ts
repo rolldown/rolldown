@@ -789,7 +789,7 @@ export interface OutputOptions {
    * > [!WARNING]
    * > Enabling this option increases bundle size because wrapped modules need runtime init helpers.
    *
-   * {@linkcode CodeSplittingOptions.experimentalInlineCommonChunks | experimentalInlineCommonChunks}
+   * [`inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks)
    * with a `maxSize` above `0` turns this option on when it is omitted.
    *
    * @default false
@@ -1040,16 +1040,14 @@ export type CodeSplittingGroup = {
 export type AdvancedChunksGroup = CodeSplittingGroup;
 
 /**
- * Options for [`output.codeSplitting.experimentalInlineCommonChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#experimentalinlinecommonchunks).
+ * Options for [`output.codeSplitting.inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
  *
- * See the [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
+ * See the [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)
  * for how inlining works, its tradeoffs, and compatibility with plugins.
- *
- * @experimental This feature is experimental. Its behavior and option shape may change in any release.
  *
  * @category Code Splitting
  */
-export type ExperimentalInlineCommonChunksOptions = {
+export type InlineChunksOptions = {
   /**
    * Inline eligible automatic common chunks whose size is strictly smaller than this value.
    * Size is the sum of their modules' sizes in bytes, before rendering, minification and
@@ -1068,7 +1066,7 @@ export type ExperimentalInlineCommonChunksOptions = {
    *
    * Must be a non-negative safe integer or `Infinity`. `Infinity` removes the limit.
    *
-   * @default Infinity
+   * @default 51200
    */
   maxDuplicatedSize?: number;
   /**
@@ -1081,6 +1079,13 @@ export type ExperimentalInlineCommonChunksOptions = {
     | CodeSplittingTestFunction
     | Array<StringOrRegExp | CodeSplittingTestFunction>;
 };
+
+/**
+ * @deprecated Use {@linkcode InlineChunksOptions}.
+ *
+ * @category Code Splitting
+ */
+export type ExperimentalInlineCommonChunksOptions = InlineChunksOptions;
 
 /**
  * Configuration options for advanced code splitting.
@@ -1121,13 +1126,16 @@ export type CodeSplittingOptions = {
    * This duplicates code and adds runtime overhead.
    *
    * Set `maxSize` above `0` to enable it. Requires {@linkcode OutputOptions.format | output.format: 'es'}
-   * and an explicit {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures: false}.
+   * and an explicit {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures} of
+   * `false` to allow removing unused entry exports or `'exports-only'` to preserve them.
    * Requires {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder},
    * which is enabled automatically when omitted.
    * Incompatible with {@linkcode OutputOptions.preserveModules | output.preserveModules}.
    *
+   * With `'exports-only'`, a shared chunk stays a file when it declares a binding that an entry exports.
+   *
    * Plugins must support modules appearing in multiple output chunks. See the
-   * [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
+   * [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)
    * for behavior, tradeoffs and plugin compatibility.
    *
    * @example
@@ -1139,15 +1147,17 @@ export type CodeSplittingOptions = {
    *   output: {
    *     format: 'es',
    *     codeSplitting: {
-   *       experimentalInlineCommonChunks: {
+   *       inlineChunks: {
    *         maxSize: 10 * 1024, // Example threshold in bytes.
    *       },
    *     },
    *   },
    * });
    * ```
-   *
-   * @experimental This feature is experimental. Its behavior and option shape may change in any release.
+   */
+  inlineChunks?: InlineChunksOptions;
+  /**
+   * @deprecated Use [`inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
    */
   experimentalInlineCommonChunks?: ExperimentalInlineCommonChunksOptions;
 };

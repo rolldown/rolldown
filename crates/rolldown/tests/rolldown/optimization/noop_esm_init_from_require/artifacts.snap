@@ -1,0 +1,25 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## index.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// foo.mjs
+var foo_exports = /* @__PURE__ */ __exportAll({ default: () => _typeof });
+function _typeof(foo) {
+	return typeof foo;
+}
+// index.cjs
+var require_noop_esm_init_from_require = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var _typeof = __requireESM(foo_exports);
+	exports.default = foo;
+	function foo(obj) {
+		return _typeof(obj);
+	}
+}));
+export default require_noop_esm_init_from_require();
+
+```

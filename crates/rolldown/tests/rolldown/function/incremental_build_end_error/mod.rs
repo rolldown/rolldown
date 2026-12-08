@@ -3,15 +3,13 @@ use std::{
   path::PathBuf,
   sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
   },
 };
 
 use arcstr::ArcStr;
 use rolldown::{Bundler, BundlerOptions, DevModeOptions, ExperimentalOptions, InputItem};
-use rolldown_common::{
-  ClientHmrInput, ClientHmrUpdate, HmrStampTable, HmrUpdate, Output, ScanMode, WatcherChangeKind,
-};
+use rolldown_common::{HmrUpdate, Output, ScanMode, WatcherChangeKind};
 use rolldown_error::{BatchedBuildDiagnostic, BuildResult};
 use rolldown_plugin::{
   HookBuildEndArgs, HookBuildStartArgs, HookLoadArgs, HookLoadOutput, HookLoadReturn,
@@ -167,30 +165,16 @@ impl Project {
 
   /// The HMR update the dev engine computes for an edit before it rebuilds.
   async fn hot_update(&mut self, id: &ArcStr) -> BuildResult<()> {
-    self.hot_update_for_clients(id, &[]).await?;
+    self.hot_update_result(id).await?;
     Ok(())
   }
 
   /// Calls `Bundler::compute_hmr_update_for_file_changes` directly. The dev engine turns an HMR
   /// task with no snapshot into a full build before it gets there, so only a direct caller
   /// reaches the no-snapshot check in the HMR stage.
-  async fn hot_update_for_clients(
-    &mut self,
-    id: &ArcStr,
-    clients: &[ClientHmrInput<'_>],
-  ) -> BuildResult<Vec<ClientHmrUpdate>> {
+  async fn hot_update_result(&mut self, id: &ArcStr) -> BuildResult<HmrUpdate> {
     let changed = FxIndexMap::from_iter([(id.to_string(), WatcherChangeKind::Update)]);
-    self
-      .bundler
-      .compute_hmr_update_for_file_changes(
-        &changed,
-        clients,
-        &mut HmrStampTable::default(),
-        Arc::new(AtomicU32::new(0)),
-        true,
-        false,
-      )
-      .await
+    self.bundler.compute_hmr_update_for_file_changes(&changed, true, false).await
   }
 
   async fn build(&mut self, changed: &[&ArcStr]) -> BuildResult<String> {
@@ -275,25 +259,10 @@ async fn full_build_keeps_failing_until_the_module_is_fixed() {
   // the missing graph. The build then runs as a full one.
   project.edit(&other_id, "export const other = 'edited';");
   let watched_id = project.watched_id.clone();
-  let (shipped, top_level_evaluated) = (FxHashMap::default(), FxHashMap::default());
-  let updates = project
-    .hot_update_for_clients(
-      &watched_id,
-      &[ClientHmrInput {
-        client_id: "client",
-        shipped: &shipped,
-        top_level_evaluated: &top_level_evaluated,
-      }],
-    )
-    .await
-    .unwrap();
+  let update = project.hot_update_result(&watched_id).await.unwrap();
   assert!(
-    matches!(
-      updates.as_slice(),
-      [ClientHmrUpdate { client_id, update: HmrUpdate::FullReload { reason } }]
-        if client_id == "client" && reason == "the last full build failed"
-    ),
-    "{updates:?}"
+    matches!(&update, HmrUpdate::FullReload { reason } if reason == "the last full build failed"),
+    "{update:?}"
   );
   assert_build_end_failure(project.build(&[&other_id]).await);
 

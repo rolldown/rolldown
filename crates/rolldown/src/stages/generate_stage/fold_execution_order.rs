@@ -488,10 +488,11 @@ impl GenerateStage<'_> {
         let meta = &self.link_output.metas[module.idx];
         let writes_to_exports_count = meta.wrap_kind() != WrapKind::Cjs;
         self.link_output.stmt_infos[module.idx].iter_enumerated().any(|(stmt_idx, stmt_info)| {
+          let flags = stmt_info.eval_flags;
           meta.stmt_info_included.has_bit(stmt_idx)
-            && (stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
-              || (writes_to_exports_count
-                && stmt_info.eval_flags.has_side_effect_for_tree_shaking()))
+            && ((flags.contains(StmtEvalFlags::UnknownSideEffect)
+              && !flags.contains(StmtEvalFlags::ReadsOnlyFreshObjectLiterals))
+              || (writes_to_exports_count && flags.contains(StmtEvalFlags::PureCjs)))
             && !is_plain_esm_import(stmt_info, module)
         })
       }

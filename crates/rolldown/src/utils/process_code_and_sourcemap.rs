@@ -244,11 +244,13 @@ fn escape_string_chunks<T: Sync>(
   }
 }
 
-/// Parallel, exact-sized v3 sourcemap JSON encoder for large chunk sourcemaps, avoiding both the
-/// single-threaded `sourcesContent`/VLQ bottleneck and `oxc_sourcemap`'s `6 * total_string_bytes`
-/// (~35+ MB `mmap`) over-allocation + `shrink_to_fit` copy while keeping `map` intact.
+/// Parallel, exact-sized v3 sourcemap JSON encoder for large chunk sourcemaps, avoiding the
+/// single-threaded `sourcesContent`/VLQ bottleneck while keeping `map` intact. With one thread,
+/// its parts are only an extra copy of the JSON, so `oxc_sourcemap` writes the JSON in one pass.
 fn encode_sourcemap_to_json_string_fast(map: &mut SourceMap) -> String {
-  if map.get_sources().len() < 256 && map.get_tokens().len() < 32_768 {
+  if (map.get_sources().len() < 256 && map.get_tokens().len() < 32_768)
+    || rolldown_utils::rayon::current_num_threads() == 1
+  {
     let mut source = map.to_json_string();
     source.shrink_to_fit();
     return source;

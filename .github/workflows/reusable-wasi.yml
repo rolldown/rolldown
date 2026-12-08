@@ -100,40 +100,10 @@ jobs:
 
       # Each case sets its own runtime flavor, so this one step covers both flavors.
       # Not retried: without napi's heap-sync workaround one run fails nearly every time.
+      # The heap-sync variants run in `release-threaded`, on the release artifact.
       # See internal-docs/async-runtime/implementation.md, "Threaded WASI heap sync".
       - name: Threaded WASI memory stress
         run: timeout 600 vp run --filter rolldown-tests test:wasi-threaded-stress
-
-      # The heap-sync allocator lock on hosts without V8's wasm trap handler,
-      # where plain loads and stores are bounds-checked against a thread's stale memory
-      # size too. `--wasm-enforce-bounds-checks` stands in for such hosts, and
-      # `--disable-wasm-trap-handler` turns the handler off. Not retried: one failure
-      # is a regression.
-      - name: Threaded WASI heap sync without trap handler (bounds checks, 20 runs)
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:bounds-checks
-
-      - name: Threaded WASI heap sync without trap handler (handler off, 10 runs)
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:no-trap-handler
-
-      # The loader's shared memory starts at the module's minimum here, so the heap grows
-      # while four workers allocate (each run asserts that it did), under bounds checks:
-      # plain builds, then builds with an async JS plugin (blocks cross between the
-      # workers and the JS thread).
-      - name: Threaded WASI heap sync with forced growth (20 runs)
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:forced-growth
-
-      - name: Threaded WASI heap sync with forced growth and JS plugin handoff (20 runs)
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:handoff
-
-      # Holds 1.5 GiB inside wasm, then builds: the allocator uses the loader's initial
-      # memory before it grows, so the heap stays below 2^31 (Node's `node:wasi` rejects
-      # pointers above it).
-      - name: Threaded WASI heap ceiling
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:heap-ceiling
-
-      # With the default loader, 16 builds never grow the memory.
-      - name: Threaded WASI heap grows only past the initial memory
-        run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:no-growth
 
       # Forces a pool worker's wasm thread to die (MultiThread w4, 16 concurrent
       # builds) and checks the loader's crash latch: an unhandled crash exits
@@ -199,7 +169,8 @@ jobs:
   # The `run` job tests the debug-profile threaded wasm, but the heap-sync workaround
   # is sensitive to the build profile. This job builds the threaded wasm the
   # way reusable-release-build.yml does (`release-wasi` profile, `TARGET_CC=clang`)
-  # and runs the allocator checks against it.
+  # and runs the heap-sync variants against it, only here. The crash latch and pool
+  # preload checks run in both jobs, since they also test Rust code in the wasm.
   # See internal-docs/async-runtime/implementation.md, "Threaded WASI heap sync".
   release-threaded:
     name: WASI (threaded, release artifact)
@@ -247,21 +218,34 @@ jobs:
       - name: Node Test (threaded WASI, MultiThread default)
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded
 
+      # The heap-sync allocator lock on hosts without V8's wasm trap handler,
+      # where plain loads and stores are bounds-checked against a thread's stale memory
+      # size too. `--wasm-enforce-bounds-checks` stands in for such hosts, and
+      # `--disable-wasm-trap-handler` turns the handler off. Not retried: one failure
+      # is a regression.
       - name: Threaded WASI heap sync without trap handler (bounds checks, 20 runs)
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:bounds-checks
 
       - name: Threaded WASI heap sync without trap handler (handler off, 10 runs)
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:no-trap-handler
 
+      # The loader's shared memory starts at the module's minimum here, so the heap grows
+      # while four workers allocate (each run asserts that it did), under bounds checks:
+      # plain builds, then builds with an async JS plugin (blocks cross between the
+      # workers and the JS thread).
       - name: Threaded WASI heap sync with forced growth (20 runs)
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:forced-growth
 
       - name: Threaded WASI heap sync with forced growth and JS plugin handoff (20 runs)
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:handoff
 
+      # Holds 1.5 GiB inside wasm, then builds: the allocator uses the loader's initial
+      # memory before it grows, so the heap stays below 2^31 (Node's `node:wasi` rejects
+      # pointers above it).
       - name: Threaded WASI heap ceiling
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:heap-ceiling
 
+      # With the default loader, 16 builds never grow the memory.
       - name: Threaded WASI heap grows only past the initial memory
         run: timeout 300 vp run --filter rolldown-tests test:wasi-threaded-stress:no-growth
 

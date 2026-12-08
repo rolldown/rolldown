@@ -456,7 +456,7 @@ Why: napi-rs
 | stress harness          | `packages/rolldown/tests/wasi/threaded-memory-stress.mjs` (options in its header), scripts in `packages/rolldown/tests/package.json` |
 | wasm section reader     | `packages/rolldown/tests/wasi/wasm-sections.mjs` (the `malloc` / `free` forward check, the memory import minimum)                    |
 | worker-crash latch test | `packages/rolldown/tests/wasi/worker-crash-latch.mjs` (+ `crash-injector-{preload,worker}.mjs`)                                      |
-| CI                      | `.github/workflows/reusable-wasi.yml`: the stress steps of the `run` job and the `release-threaded` job                              |
+| CI                      | `.github/workflows/reusable-wasi.yml`: the default cases in the `run` job, the variants in the `release-threaded` job                |
 
 - **One napi-sys in the graph.** The shared size (`MAX_SEEN_PAGES`) is a static in
   napi-sys. With two copies (rolldown's napi and an `oxc_*_napi` crate on different
@@ -470,8 +470,12 @@ Why: napi-rs
 
 - **A release-profile lane.** The code is profile-sensitive (LLVM in `release-wasi`
   once removed allocator code the debug build kept), so `release-threaded` builds
-  the wasm the way the release workflow does and runs the heap-sync checks against
-  that artifact.
+  the wasm the way the release workflow does and runs the heap-sync variants (V8
+  flags, forced growth, heap ceiling, no growth) against that artifact, and only
+  there. The debug `run` job runs the default cases. Both jobs run the crash
+  latch and pool preload checks, since they also test Rust in the wasm: napi's
+  crash flag exports, the crash checks in napi-async-runtime's waits and its
+  `napi_wasm_runtime_pool_workers` export.
 
 **Exposure.** Without V8's wasm trap handler, plain loads and stores are
 bounds-checked against a thread's stale size too. Of the official Node builds

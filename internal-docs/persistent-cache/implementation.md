@@ -496,9 +496,18 @@ only when at least half of its data is expired.
   work together.
 - The runtime module specifier is never saved in resolve results. A saved
   result without a key for an import falls back to resolving it normally.
-- `SAVED_RESULT_FORMAT` in `saved_result.rs` grows with every change to the
-  saved format, so a result in an older format is not found. Its value is
-  `5`.
+- A saved result has no format number of its own. The module key hashes the
+  Rolldown crate version (`ROLLDOWN_VERSION` in `persistent_cache/mod.rs`) and
+  the `rolldown` package version (`cache_options.package_version`, hashed in
+  `PersistentScanCache::new`). So another release, or another pkg.pr.new
+  preview (package version `X.Y.Z+commit.<sha>`), never finds the entry.
+- Local builds from different branches share one version string, so they can
+  find each other's entries. Most encoding changes then fail to decode:
+  `SavedResult::decode` reads fields in a fixed order and needs
+  `d.is_empty()` at the end, and a failed decode is "not found". But a change
+  that keeps the byte layout and changes the meaning of a value can decode
+  into wrong data. Clear the cache directory when you switch between such
+  local builds.
 
 ## Related
 

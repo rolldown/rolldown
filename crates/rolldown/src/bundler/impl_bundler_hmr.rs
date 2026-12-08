@@ -3,11 +3,8 @@ use super::{Bundler, HmrMergedModule};
 #[cfg(feature = "experimental")]
 use crate::hmr::hmr_stage::{HmrStage, HmrStageInput, importee_interop};
 #[cfg(feature = "experimental")]
-use arcstr::ArcStr;
-#[cfg(feature = "experimental")]
 use rolldown_common::{
-  ClientHave, HmrPatch, HmrPullResponse, HmrSession, HmrUpdate, ModuleIdx, SharedHmrSession,
-  WatcherChangeKind,
+  ClientHave, HmrPatch, HmrPullResponse, HmrSession, HmrUpdate, SharedHmrSession, WatcherChangeKind,
 };
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
@@ -129,49 +126,6 @@ impl Bundler {
     }
   }
 
-  /// Call right before the scan of a partial rebuild, in the same hold of the bundler lock.
-  /// Records the graph's source of each module in `ScanStageCache::fetch_when_reached`. Pass the
-  /// record to `mark_lost_hmr_update_if_marked_modules_changed` after the build. The record is by
-  /// index, because a partial scan keeps the index of every module.
-  pub fn record_marked_modules(&self) -> Vec<(ModuleIdx, ArcStr)> {
-    let Some(snapshot) = self.cache.snapshot() else { return Vec::new() };
-    self
-      .cache
-      .fetch_when_reached
-      .iter()
-      .filter_map(|&idx| {
-        let module = snapshot.module_table.modules.get(idx)?.as_normal()?;
-        Some((idx, module.ecma_view.source.clone()))
-      })
-      .collect()
-  }
-
-  /// A partial rebuild fetches again each marked module that an import reaches. No update stamps
-  /// such a module, so a client that ran the graph's old copy keeps it. When the source of a
-  /// module in `recorded` changed, this counts a lost update: the next task reloads every client
-  /// through a full build.
-  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Files that no entry reaches").
-  pub fn mark_lost_hmr_update_if_marked_modules_changed(
-    &mut self,
-    recorded: Vec<(ModuleIdx, ArcStr)>,
-  ) {
-    if recorded.is_empty() {
-      return;
-    }
-    let Some(snapshot) = self.cache.snapshot() else { return };
-    let changed = recorded.into_iter().any(|(idx, source)| {
-      snapshot
-        .module_table
-        .modules
-        .get(idx)
-        .and_then(|module| module.as_normal())
-        .is_some_and(|module| module.ecma_view.source != source)
-    });
-    if changed {
-      self.lost_hmr_update = true;
-    }
-  }
-
   /// Answers a client's pull, and compiles the lazy routes it asks for that are not in the graph
   /// yet. `merged` becomes `true` once such a compile merges into the graph, also when a later
   /// step fails. See `HmrStage::render_patch`.
@@ -189,8 +143,10 @@ impl Bundler {
   }
 
   /// Starts a new session with `epoch`. Call it before the first build.
-  pub fn set_hmr_epoch(&self, epoch: u32) {
+  pub fn set_hmr_epoch(&mut self, epoch: u32) {
     *self.bundle_factory.hmr_session.lock() = HmrSession::new(epoch);
+    // Stamps start again at 0, so a cached factory could match a module that changed since.
+    self.hmr_render_cache.clear();
   }
 
   pub fn hmr_session(&self) -> &SharedHmrSession {
@@ -198,8 +154,15 @@ impl Bundler {
   }
 
   /// See `HmrSession::begin_full_reload`.
-  pub fn begin_hmr_full_reload(&self) {
+  pub fn begin_hmr_full_reload(&mut self) {
     self.bundle_factory.hmr_session.lock().begin_full_reload();
+    // A full reload follows a graph change that no stamp records, such as a lost update.
+    self.hmr_render_cache.clear();
+  }
+
+  #[cfg(feature = "testing")]
+  pub fn hmr_render_cache_hits_for_testing(&self) -> crate::RenderCacheHits {
+    self.hmr_render_cache.hits()
   }
 
   /// Leaves the graph as a failure after the merge of an HMR update does: with an edit that no
@@ -226,6 +189,32 @@ impl Bundler {
       resend_modules: &mut self.hmr_resend_modules,
       persistent_cache: self.bundle_factory.persistent_cache.clone(),
       session: self.bundle_factory.hmr_session.clone(),
+      render_cache: &mut self.hmr_render_cache,
     }))
+  }
+}
+
+#[cfg(all(test, feature = "experimental"))]
+mod tests {
+  use std::sync::Arc;
+
+  use crate::{Bundler, BundlerOptions, hmr::render_cache::RenderedFactory};
+
+  #[test]
+  fn a_new_epoch_clears_the_render_cache() {
+    let mut bundler = Bundler::new(BundlerOptions::default()).unwrap();
+    let factory = Arc::new(RenderedFactory { code: "x".to_string(), map: None });
+    bundler.hmr_render_cache.insert("a.js".into(), 1, 0, factory);
+    bundler.set_hmr_epoch(2);
+    assert!(bundler.hmr_render_cache.get("a.js", 1, 0).is_none());
+  }
+
+  #[test]
+  fn a_full_reload_clears_the_render_cache() {
+    let mut bundler = Bundler::new(BundlerOptions::default()).unwrap();
+    let factory = Arc::new(RenderedFactory { code: "x".to_string(), map: None });
+    bundler.hmr_render_cache.insert("a.js".into(), 1, 0, factory);
+    bundler.begin_hmr_full_reload();
+    assert!(bundler.hmr_render_cache.get("a.js", 1, 0).is_none());
   }
 }

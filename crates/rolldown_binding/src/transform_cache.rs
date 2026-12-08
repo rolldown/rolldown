@@ -29,7 +29,7 @@ impl TsconfigCache {
   #[napi(constructor)]
   pub fn new(yarn_pnp: bool, path_to_tsconfig: Option<String>) -> Self {
     let options = ResolveOptions {
-      tsconfig: Some(path_to_tsconfig.map_or(TsconfigDiscovery::Auto, |config_file| {
+      tsconfig: Some(path_to_tsconfig.map_or(TsconfigDiscovery::AutoStrict, |config_file| {
         TsconfigDiscovery::Manual(TsconfigOptions {
           config_file: PathBuf::from(config_file),
           references: TsconfigReferences::Auto,

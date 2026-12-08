@@ -257,6 +257,16 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
     }
 
+    if !self.result.dynamic_import_rec_exports_usage.is_empty()
+      && self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
+    {
+      for &rec_idx in self.result.dynamic_import_rec_exports_usage.keys() {
+        self.result.import_records[rec_idx]
+          .meta
+          .insert(ImportRecordMeta::DynamicImportNamespaceUncertain);
+      }
+    }
+
     // Check if dynamic import record is a pure dynamic import
     for (rec_idx, usage) in &self.result.dynamic_import_rec_exports_usage {
       if matches!(usage, DynamicImportExportsUsage::Partial(set) if set.is_empty()) {

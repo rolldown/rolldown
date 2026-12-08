@@ -971,9 +971,18 @@ Then, across all files of the batch:
    the module's own code, so identical output proves nothing), and the
    modules in `Bundler::hmr_resend_modules` (a rebuild read other
    content for them after an HMR update, see §10).
-   Both renders skip the sourcemap: the factory text does not depend on
-   the stamp or on the payload, so the compare needs the code only.
-6. **Refetch** — one partial scan and cache merge. The merge sets
+   The compare needs the code only: the factory text does not depend on
+   the stamp or on the payload. The pre-rebuild render skips the
+   sourcemap. With 32 checked modules or fewer
+   (`MAX_CACHED_RECHECK_RENDERS`), the post-merge render makes the
+   sourcemap too, and step 7 keeps those factories in the render cache
+   under the new stamp.
+6. **Refetch** — one partial scan and cache merge. Before the scan, the
+   render cache drops the factories of the modules it reads again
+   (`HmrRenderCache::forget` on `changed_modules`, which include the
+   queued rescans). After the scan, it also drops those of the modules of
+   `ScanStageCache::fetch_when_reached` that the scan fetched again. The
+   merge sets
    `Bundler::lost_hmr_update`. The update sets it back to its earlier
    value after the last step that can fail, right before it stamps
    (§9b). A module of `ScanStageCache::fetch_when_reached` that the scan
@@ -1087,7 +1096,8 @@ some time (see "Pulls before the rebuild" under `rebuild`).
    waits in `pending_rescans`; or a delete removed its file
    (`ScanStageCache::is_deleted_module`). It marks the proxy as fetched, scans with
    `retry_pending_rescans: false`, undoes the mark when the scan fails,
-   and sets `merged` just before `merge`. See
+   drops the render cache factories of the marked modules that the scan
+   fetched again, and sets `merged` just before `merge`. See
    [lazy-compilation/design.md](../lazy-compilation/design.md) ("Repeat
    Visits").
 4. **Carried set** — every root the client does not hold current
@@ -1099,12 +1109,16 @@ some time (see "Pulls before the rebuild" under `rebuild`).
    targets the client did not run. Ids that left the graph are skipped.
 5. **Render** (`render_payload`) — external modules are dropped, the rest
    sorted by id and given numbers. Under one session lock it reads the
-   generation `G` and renders the rows. The payload is the prelude
+   generation `G`, renders the rows, and reads each module's stamp and
+   `render_inputs` hash. A payload with the same `PayloadKey` comes from
+   the render cache, and so does each factory with the same key. The
+   misses render in parallel and go into the cache (see
+   [hmr/design.md](../hmr/design.md), "Render cache"). The payload is the prelude
    `const __rolldown_payload__ = __rolldown_runtime__.beginPayload(G)`,
    the catch-up statement (when needed), the rows, then one `//#region`
    factory per module (`__rolldown_payload__.registerFactory(id, fn)`).
-   No tail statement. The factories render in parallel, and their
-   sourcemaps are joined per response. The caller holds the bundler, so
+   No tail statement. The sourcemaps of the factories are joined per
+   response. The caller holds the bundler, so
    no stamp or merge runs while the payload renders, and `G` names the
    state of every factory in it (see [hmr/design.md](../hmr/design.md),
    principle 7).
@@ -1296,13 +1310,13 @@ task of the save                                              -> lost update, re
 ```
 
 The save's task changes only `x.js`, so `hmr_resend_modules` cannot help:
-it acts only on a module that the next update changes. So `rebuild` calls
-`Bundler::record_marked_modules` before the scan, under the same lock as
-the build. It records the graph's source of each marked module, by index,
-because a partial scan keeps the index of every module. A full scan, or
-an empty set, records nothing. After the build,
-`Bundler::mark_lost_hmr_update_if_marked_modules_changed` compares each
-recorded source with the graph's. When one differs, it sets
+it acts only on a module that the next update changes. So the build that
+`rebuild` runs (`Bundler::incremental_bundle`) calls
+`record_marked_modules` before a partial scan. It records the graph's
+source of each marked module, by index, because a partial scan keeps the
+index of every module. A full scan, or an empty set, records nothing.
+After the build, `after_marked_modules_refetch` compares each recorded
+source with the graph's. When one differs, it sets
 `lost_hmr_update`, as a lazy compile does for a marked module it fetches.
 The next task then reloads every client through a full build (§9b). Like
 `mark_hmr_merged_modules_read_again`, it compares source, not rendered
@@ -1797,8 +1811,8 @@ barrel state. Relevant methods:
 ### HMR reads `Bundler::cache`
 
 `impl_bundler_hmr.rs` builds an `HmrStageInput` from `&mut self.cache`
-(`Bundler::cache`) and a clone of the HMR session (`Bundler::hmr_stage`)
-at two call sites:
+(`Bundler::cache`), a clone of the HMR session and
+`&mut self.hmr_render_cache` (`Bundler::hmr_stage`) at two call sites:
 
 - `compute_hmr_update_for_file_changes` — file-change-driven HMR.
 - `render_patch` — a client's pull, which also scans the lazy routes it

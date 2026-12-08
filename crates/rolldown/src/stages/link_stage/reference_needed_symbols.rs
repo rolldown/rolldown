@@ -412,7 +412,12 @@ impl LinkStage<'_> {
                           stmt_info
                             .referenced_symbols
                             .push(importee_linking_info.wrapper_ref.unwrap().into());
-                          stmt_info.referenced_symbols.push(importee.namespace_object_ref.into());
+                          let namespace = importee_linking_info
+                            .inlined_dynamic_namespace
+                            .as_ref()
+                            .filter(|_| !is_dynamic_defer)
+                            .map_or(importee.namespace_object_ref, |namespace| namespace.alias);
+                          stmt_info.referenced_symbols.push(namespace.into());
                           // `import.defer()` gives `foo_deferred`.
                           if is_dynamic_defer
                             && let Some(deferred_ref) = importee_linking_info.deferred_namespace_ref

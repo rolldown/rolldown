@@ -45,6 +45,8 @@ pub struct Bundler {
   #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
   pub(super) hmr_resend_modules:
     rustc_hash::FxHashMap<rolldown_common::ModuleId, (rolldown_common::ExportsKind, bool)>,
+  #[cfg(feature = "experimental")]
+  pub(super) hmr_render_cache: crate::hmr::render_cache::HmrRenderCache,
   pub(super) closed: bool,
 }
 
@@ -81,6 +83,8 @@ impl Bundler {
       lost_hmr_update: false,
       hmr_merged_modules: rustc_hash::FxHashMap::default(),
       hmr_resend_modules: rustc_hash::FxHashMap::default(),
+      #[cfg(feature = "experimental")]
+      hmr_render_cache: crate::hmr::render_cache::HmrRenderCache::default(),
       closed: false,
     })
   }

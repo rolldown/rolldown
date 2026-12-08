@@ -26,6 +26,7 @@ import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { bindingifyHook, type PluginHookWithBindingExt } from './bindingify-plugin-hook-meta';
 import type {
   CustomPluginOptions,
+  LoadExtraOptions,
   LoadResult,
   PluginHooks,
   ResolveIdExtraOptions,
@@ -220,6 +221,7 @@ function bindingifyResolveDynamicImportResult(
  * getters that close over this call, so a copy made from the property descriptors of `meta`, as
  * Vite makes, still has them. A literal with the binding's keys, in the same order as a spread
  * copy, keeps a fixed object shape. `satisfies` makes a key added to the binding a type error.
+ * `phase` takes the place of the binding's `sourcePhase`.
  */
 function createTransformHookMeta(
   bindingMeta: BindingTransformHookExtraArgs,
@@ -230,8 +232,11 @@ function createTransformHookMeta(
     moduleType: bindingMeta.moduleType,
     rawId: bindingMeta.rawId ?? id,
     attributes: bindingMeta.attributes ?? {},
-    sourcePhase: bindingMeta.sourcePhase ?? false,
-  } satisfies Record<keyof BindingTransformHookExtraArgs, unknown> as TransformExtraOptions;
+    phase: bindingMeta.sourcePhase ? 'source' : 'evaluation',
+  } satisfies Record<
+    Exclude<keyof BindingTransformHookExtraArgs, 'sourcePhase'> | 'phase',
+    unknown
+  > as TransformExtraOptions;
   let magicString: RolldownMagicString | undefined;
   let ast: Program | undefined;
   Object.defineProperty(meta, 'magicString', {
@@ -328,7 +333,13 @@ export function bindingifyLoad(
 ): PluginHookWithBindingExt<BindingPluginOptions['load'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.load, ({ handler, options }) => ({
     plugin: (ctx, id, bindingExtraOptions) => {
-      const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {}, sourcePhase: false };
+      const extraOptions: LoadExtraOptions = bindingExtraOptions
+        ? {
+            rawId: bindingExtraOptions.rawId,
+            attributes: bindingExtraOptions.attributes,
+            phase: bindingExtraOptions.sourcePhase ? 'source' : 'evaluation',
+          }
+        : { rawId: id, attributes: {}, phase: 'evaluation' };
       const loadCtx = new LoadPluginContextImpl(args, ctx, id);
       const ret = handler.call(loadCtx, id, extraOptions);
 

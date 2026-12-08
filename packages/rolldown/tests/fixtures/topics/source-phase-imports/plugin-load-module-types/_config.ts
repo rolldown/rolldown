@@ -11,9 +11,9 @@ export default defineTest({
     plugins: [
       {
         name: 'load-source',
-        load(_id, { sourcePhase }) {
+        load(_id, { phase }) {
           // No `moduleType`: the code that a plugin gives for a source module is JavaScript.
-          if (sourcePhase) return 'export default "source";';
+          if (phase === 'source') return 'export default "source";';
         },
       },
     ],

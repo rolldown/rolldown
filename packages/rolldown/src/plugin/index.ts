@@ -326,11 +326,12 @@ export interface LoadExtraOptions {
    */
   attributes: Record<string, string>;
   /**
-   * `true` for the source module of a
-   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports). It gives the
-   * source of the file at `rawId`, for example the `WebAssembly.Module` of a `.wasm` file.
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules. The source module gives the source of the file at `rawId`, for example the
+   * `WebAssembly.Module` of a `.wasm` file.
    */
-  sourcePhase: boolean;
+  phase: 'evaluation' | 'source';
 }
 
 /** @inline */
@@ -347,10 +348,11 @@ export interface TransformExtraOptions {
    */
   attributes: Record<string, string>;
   /**
-   * `true` for the source module of a
-   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports).
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules.
    */
-  sourcePhase: boolean;
+  phase: 'evaluation' | 'source';
   /**
    * @experimental
    */

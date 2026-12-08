@@ -14,12 +14,7 @@ export default defineTest({
         name: 'meta-descriptor-copy',
         transform(_code, id, meta) {
           if (!id.endsWith('main.js')) return;
-          expect(Object.keys({ ...meta })).toEqual([
-            'moduleType',
-            'rawId',
-            'attributes',
-            'sourcePhase',
-          ]);
+          expect(Object.keys({ ...meta })).toEqual(['moduleType', 'rawId', 'attributes', 'phase']);
           const copied = copy(meta);
           expect(copied.ast?.type).toBe('Program');
           const magicString = copied.magicString!;

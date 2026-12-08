@@ -87,7 +87,7 @@ JavaScript modules have no source representation, so the specification makes a s
 
 As in Rollup, the `resolveId` and `resolveDynamicImport` hooks do not receive the phase of an import. A source phase import and a regular import of the same specifier resolve to the same id. If that id is a `.wasm` file in the bundle, the source phase import then goes to a separate module with the id `<path>?source`.
 
-Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `sourcePhase: true` for the module that holds the source (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?source`, so read the file from it.
+Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `phase: 'source'` for the module that holds the source, and `phase: 'evaluation'` for other modules (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?source`, so read the file from it.
 
 ::: warning Avoid `?source`
 Only Rolldown sets the phase. A `?source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?source'` does not import the source. If such an id equals the id of a module that holds a source, both imports get the module that Rolldown creates first, and that module can change between two builds.
@@ -98,8 +98,8 @@ To load the source of a `.wasm` file in your own way, use a `load` hook:
 ```js
 export default {
   name: 'load-wasm-source',
-  load(id, { rawId, sourcePhase }) {
-    if (sourcePhase && rawId.endsWith('.wasm')) {
+  load(id, { rawId, phase }) {
+    if (phase === 'source' && rawId.endsWith('.wasm')) {
       // The generated module must have a `default` export that is the source.
       return `export default await loadWasmModule(${JSON.stringify(rawId)});`;
     }

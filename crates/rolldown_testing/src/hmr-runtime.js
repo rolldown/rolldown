@@ -64,6 +64,17 @@ class TestDevRuntime extends BaseDevRuntime {
   contexts = new Map();
   /** @type {Set<Promise<unknown>>} */
   pendingDynamicLoads = new Set();
+  pullCount = 0;
+
+  /**
+   * @override
+   * @param {Set<string>} updateIds
+   * @param {Set<string>} [lazyIds]
+   */
+  pullPatch(updateIds, lazyIds) {
+    this.pullCount++;
+    return super.pullPatch(updateIds, lazyIds);
+  }
 
   /**
    * @override
@@ -140,7 +151,7 @@ class TestDevRuntime extends BaseDevRuntime {
   async __testHandlePush({ changedIds, staleIds, gen }) {
     this.markStale(staleIds, gen);
     if (gen <= this.appliedGen) return { status: 'stale-only', pulls: 0 };
-    const noncesBefore = this.requestNonce;
+    const pullsBefore = this.pullCount;
     let walkFrom = changedIds;
     let catchUps = 0;
     for (;;) {
@@ -150,7 +161,7 @@ class TestDevRuntime extends BaseDevRuntime {
       const ready = await this.ensureRunnable(updateSet);
       if (ready.type === 'reload') {
         if (this.reloadReason !== undefined) {
-          return { status: 'reload', pulls: this.requestNonce - noncesBefore };
+          return { status: 'reload', pulls: this.pullCount - pullsBefore };
         }
         throw new Error(`[test-hmr] full reload: ${ready.reason}`);
       }
@@ -165,11 +176,11 @@ class TestDevRuntime extends BaseDevRuntime {
       }
       if (updateSet.size === 0) {
         this.appliedGen = Math.max(this.appliedGen, this.knownGen);
-        return { status: 'noop', pulls: this.requestNonce - noncesBefore };
+        return { status: 'noop', pulls: this.pullCount - pullsBefore };
       }
       this.__testApply(updateSet, boundaries);
       this.appliedGen = Math.max(this.appliedGen, this.knownGen);
-      return { status: 'applied', pulls: this.requestNonce - noncesBefore };
+      return { status: 'applied', pulls: this.pullCount - pullsBefore };
     }
   }
 

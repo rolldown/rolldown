@@ -710,6 +710,35 @@ test('a payload whose prelude did not name its nonce is never released', async (
   expect(runtime.pulledPayloads.size).toBe(0);
 });
 
+// Vite's module runner makes a new runtime on a full reload, and code from before the reload can
+// still pull through the old one. Both runtimes hold the same state here, so only `n` tells their
+// URLs apart.
+test('two runtimes in one realm never send the same nonce', async () => {
+  const { runtime: older } = await createRuntime();
+  const { runtime: newer } = await createRuntime();
+  const urls: string[] = [];
+  for (const runtime of [older, newer]) {
+    registerBuildRows(runtime, ['main.js'], [[]], 1);
+    runtime.registerModule('main.js');
+    runtime.importPatch = async (url: string) => {
+      urls.push(url);
+    };
+  }
+
+  await older.pullPatch(new Set());
+  await newer.pullPatch(new Set());
+  // The old runtime pulls again after the new one started.
+  await older.pullPatch(new Set());
+  await newer.pullPatch(new Set());
+  const queries = [older.encodeHave(new Set()), newer.encodeHave(new Set())];
+
+  expect(new Set(urls).size).toBe(4);
+  const nonces = [...urls.map((url) => url.split('?')[1]), ...queries].map((query) =>
+    new URLSearchParams(query).get('n'),
+  );
+  expect(new Set(nonces).size).toBe(6);
+});
+
 test('canRun counts the update as not executed and follows static imports', async () => {
   const { runtime } = await createRuntime();
   // main -> parent -> child

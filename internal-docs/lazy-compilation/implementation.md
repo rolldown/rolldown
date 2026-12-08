@@ -38,7 +38,7 @@ The server keeps nothing per tab. The runtime (`DevRuntime` in `runtime-extra-de
 | `l`       | the `requestLazy` target | the module the lazy `import()` is for                                                                                                           |
 | `e`       | `moduleCache` keys       | the modules the client executed                                                                                                                 |
 | `f`       | `factories` keys         | the modules whose factory the client holds and that it did not execute                                                                          |
-| `n`       | `requestNonce`           | a nonce, so each URL is new                                                                                                                     |
+| `n`       | `lastRequestNonce`       | a nonce, so each URL is new; one counter for every runtime in the realm                                                                         |
 
 Sets are module numbers (`nums` from the `registerGraph` rows), each sent as the shorter of a bitset (`b…`) and a gap list (`d…`); an empty set is left out. The format and the reasons are in [hmr/design.md](../hmr/design.md), principles 2 and 6. A lazy target has a number before its first visit: the rows number the targets of dynamic edges, and a lazy proxy target under the target's own id (`module_graph_delta.rs`).
 

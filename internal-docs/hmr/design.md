@@ -133,7 +133,10 @@ for it. The client tells it, inside the GET it makes to load that code:
   so `f` is short.
 - `n` — a nonce, so each URL is new (the browser keeps one module record
   per URL). The payload passes it back to `beginPayload`, so the runtime
-  knows which of its pulls the payload answers
+  knows which of its pulls the payload answers. Every runtime in the realm
+  takes it from one counter: Vite's module runner makes a new runtime on a
+  full reload, and code from before the reload can still pull through the
+  old one, so per-runtime counters would give two pulls the same URL
 
 An empty set is left out. So is `g` while the client does not know it
 (principle 3). A query longer than 6000 characters goes to the server in

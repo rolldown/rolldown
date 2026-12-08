@@ -190,6 +190,14 @@ class NumSet {
   }
 }
 
+/**
+ * The last nonce `n` of a pull request. It makes each request URL unique: the browser keeps one
+ * module record per URL, and a host keys what it keeps per payload by the URL. It is shared by
+ * every runtime in the realm, not kept per runtime: Vite's module runner makes a new runtime on a
+ * full reload, while code from before the reload can still pull through the old one.
+ */
+let lastRequestNonce = 0;
+
 export class MissingFactoryError extends Error {
   /**
    * @param {string} id
@@ -333,8 +341,6 @@ export class DevRuntime {
   droppedDeps = new Set();
   /** @type {Promise<void> | undefined} */
   refetching = undefined;
-  /** Makes each request URL unique: the browser keeps one module record per URL. */
-  requestNonce = 0;
   /**
    * A query longer than this is sent first in a POST body to `haveUrl()`, and the request URL
    * carries only the token that the server answers. Node's default header limit (16 KiB for the
@@ -1034,7 +1040,7 @@ export class DevRuntime {
    * @param {Set<string>} [lazyIds]
    * @param {number} [nonce]
    */
-  encodeHave(updateIds, lazyIds = new Set(), nonce = ++this.requestNonce) {
+  encodeHave(updateIds, lazyIds = new Set(), nonce = ++lastRequestNonce) {
     let query = `s=${this.epoch ?? 0}`;
     if (this.knownGen >= 0) query += `&g=${this.knownGen}`;
     const update = new NumSet(this.maxNum);
@@ -1070,7 +1076,7 @@ export class DevRuntime {
    * @param {number} [nonce]
    * @returns {Promise<string>}
    */
-  async requestQuery(updateIds, lazyIds, nonce = ++this.requestNonce) {
+  async requestQuery(updateIds, lazyIds, nonce = ++lastRequestNonce) {
     const query = this.encodeHave(updateIds, lazyIds, nonce);
     if (query.length <= this.maxQueryLength) return query;
     const response = await fetch(this.haveUrl(), {
@@ -1133,7 +1139,7 @@ export class DevRuntime {
     /** @type {PulledPayload | undefined} */
     let payload;
     let failed = true;
-    const nonce = ++this.requestNonce;
+    const nonce = ++lastRequestNonce;
     try {
       const url = this.patchUrl(await this.requestQuery(roots, lazyIds, nonce));
       payload = { url, installed: 0, loading: true, ran: false };

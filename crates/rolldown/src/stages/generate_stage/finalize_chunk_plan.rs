@@ -77,6 +77,8 @@ impl GenerateStage<'_> {
       self.renumber_live_chunks(chunk_graph);
     }
 
+    self.extract_retained_dynamic_entry_namespaces(chunk_graph);
+
     // Decide which preserved ESM modules can expose their native chunk namespace instead of
     // synthesizing `__exportAll` objects, before the unused-runtime sweep checks helper demand.
     self.finalize_native_chunk_namespaces(

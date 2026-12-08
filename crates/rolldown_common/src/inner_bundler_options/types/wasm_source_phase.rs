@@ -27,8 +27,9 @@ pub enum WasmSourcePhase {
   /// `await WebAssembly.compileStreaming(fetch(url))`. Uses top-level await, so it needs the
   /// `esm` format.
   Fetch,
-  /// `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Needs `import.meta.url`, so it
-  /// needs the `esm` format, or the `cjs` format with the `node` platform.
+  /// `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
+  /// default file URL needs `import.meta.url`, so in a format without it, a `resolveFileUrl` hook
+  /// must give the URL.
   Fs,
 }
 
@@ -50,37 +51,26 @@ impl WasmSourcePhase {
     }
   }
 
-  /// Checks that the code of this strategy can work in `format` on `platform`.
+  /// Checks that the code of this strategy can work in `format`.
   /// - `preserve` and `default-import` import the asset with an `import` declaration, and `fetch`
   ///   uses top-level await. These need the `esm` format.
-  /// - `fs` reads the file at `import.meta.ROLLDOWN_FILE_URL_<ref>`, which needs
-  ///   `import.meta.url`. Outside the `esm` format, only `cjs` for Node.js can polyfill it.
-  pub fn check_output(
-    self,
-    format: OutputFormat,
-    platform: Platform,
-  ) -> Result<(), UnsupportedWasmSourcePhase> {
-    if format.keep_esm_import_export_syntax() {
+  /// - `fs` passes in every format. It reads the file at `import.meta.ROLLDOWN_FILE_URL_<ref>`, and
+  ///   a `resolveFileUrl` hook can give that URL in a format without `import.meta.url`. Without
+  ///   such a hook, Rolldown warns with `EMPTY_IMPORT_META`, as for other file URLs.
+  pub fn check_output(self, format: OutputFormat) -> Result<(), UnsupportedWasmSourcePhase> {
+    if format.keep_esm_import_export_syntax() || matches!(self, Self::Fs) {
       return Ok(());
     }
-    let message = match self {
-      Self::Fs if format.can_polyfill_import_meta_url(platform) => return Ok(()),
-      Self::Fs => format!(
-        "The `fs` strategy of `experimental.wasmSourcePhase` needs the `esm` output format, or the `cjs` format with `platform: 'node'`. The format is `{}` and the platform is `{platform}`.",
-        format.as_str()
-      ),
-      _ => format!(
-        "The `{}` strategy of `experimental.wasmSourcePhase` needs the `esm` output format, but the format is `{}`.{}",
-        self.as_str(),
-        format.as_str(),
-        if matches!(format, OutputFormat::Cjs) {
-          " For Node.js, you can also set `experimental.wasmSourcePhase` to `fs` and `platform` to `node`."
-        } else {
-          ""
-        }
-      ),
-    };
-    Err(UnsupportedWasmSourcePhase(message))
+    Err(UnsupportedWasmSourcePhase(format!(
+      "The `{}` strategy of `experimental.wasmSourcePhase` needs the `esm` output format, but the format is `{}`.{}",
+      self.as_str(),
+      format.as_str(),
+      if matches!(format, OutputFormat::Cjs) {
+        " For Node.js, you can also set `experimental.wasmSourcePhase` to `fs` and `platform` to `node`."
+      } else {
+        ""
+      }
+    )))
   }
 }
 

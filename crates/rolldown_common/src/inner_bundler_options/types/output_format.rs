@@ -5,8 +5,6 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::fmt::Display;
 
-use super::platform::Platform;
-
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(
   feature = "deserialize_bundler_options",
@@ -40,14 +38,6 @@ impl OutputFormat {
   #[inline]
   pub fn keep_esm_import_export_syntax(&self) -> bool {
     matches!(self, Self::Esm)
-  }
-
-  /// Whether the output can replace `import.meta.url` with
-  /// `require('url').pathToFileURL(__filename).href`. Only CommonJS output for Node.js has
-  /// `require` and `__filename`.
-  #[inline]
-  pub fn can_polyfill_import_meta_url(self, platform: Platform) -> bool {
-    matches!((platform, self), (Platform::Node, Self::Cjs))
   }
 
   #[inline]

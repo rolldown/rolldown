@@ -12,7 +12,7 @@ use std::borrow::Cow;
 
 use arcstr::ArcStr;
 use rolldown_common::{
-  InvalidWasmModule, ModuleType, OutputFormat, Platform, ResolvedExternal, WasmSourcePhase,
+  InvalidWasmModule, ModuleType, OutputFormat, ResolvedExternal, WasmSourcePhase,
   side_effects::HookSideEffects,
 };
 use rolldown_plugin::{
@@ -47,12 +47,11 @@ fn check_wasm_header(bytes: &[u8]) -> Result<(), InvalidWasmModule> {
 pub struct SourcePhaseWasmPlugin {
   strategy: WasmSourcePhase,
   format: OutputFormat,
-  platform: Platform,
 }
 
 impl SourcePhaseWasmPlugin {
-  pub fn new(strategy: WasmSourcePhase, format: OutputFormat, platform: Platform) -> Self {
-    Self { strategy, format, platform }
+  pub fn new(strategy: WasmSourcePhase, format: OutputFormat) -> Self {
+    Self { strategy, format }
   }
 
   /// The `preserve` and `default-import` strategies import the asset as an external module.
@@ -116,7 +115,7 @@ impl Plugin for SourcePhaseWasmPlugin {
     // Check the strategy here and not in the module loader: a user plugin that loads the source
     // itself runs before this hook and can support any output. The module loader reports this
     // error at the `import source` of the user.
-    self.strategy.check_output(self.format, self.platform)?;
+    self.strategy.check_output(self.format)?;
 
     let bytes = read_asset(clean_id, |e| {
       anyhow::anyhow!("Failed to read WebAssembly module {clean_id}: {e}")

@@ -1,17 +1,42 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
-# Errors
+# warnings
 
-## SOURCE_PHASE_FORMAT_UNSUPPORTED
+## EMPTY_IMPORT_META
 
 ```text
-[SOURCE_PHASE_FORMAT_UNSUPPORTED] The `fs` strategy of `experimental.wasmSourcePhase` needs the `esm` output format, or the `cjs` format with `platform: 'node'`. The format is `iife` and the platform is `node`.
-   ╭─[ main.js:1:25 ]
+[EMPTY_IMPORT_META] `import.meta` may not be a valid syntax with the `iife` output format.
+   ╭─[ add.wasm?source:2:60 ]
    │
- 1 │ import source wasm from './add.wasm';
-   │                         ──────┬─────  
-   │                               ╰─────── 
+ 2 │ export default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_o63vfz2fQu0S814VipL5qw)));
+   │                                                            ──────────────────────────┬─────────────────────────  
+   │                                                                                      ╰─────────────────────────── This file URL reference is rewritten to `new URL(..., import.meta.url).href`, and that generated `import.meta.url` becomes `undefined`.
+   │ 
+   │ Help: If you want to polyfill `import.meta.url` like Rollup does, check out the Document: https://rolldown.rs/in-depth/non-esm-output-formats#well-known-import-meta-properties
 ───╯
+
+```
+
+## MISSING_GLOBAL_NAME
+
+```text
+[MISSING_GLOBAL_NAME] No name was provided for external module "node:fs" in "output.globals" – guessing "node_fs".
+
+```
+
+# Assets
+
+## assets/add-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+(function(node_fs) {
+	// add.wasm?source
+	var add_default = new WebAssembly.Module((0, node_fs.readFileSync)(new URL(new URL("assets/add-DkMAU0Nf.wasm", {}.url).href)));
+	// main.js
+	console.log(add_default);
+})(node_fs);
 
 ```

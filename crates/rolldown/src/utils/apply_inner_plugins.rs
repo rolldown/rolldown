@@ -26,7 +26,6 @@ pub fn apply_inner_plugins(
     Plugin::new_shared(rolldown_plugin_source_phase_wasm::SourcePhaseWasmPlugin::new(
       options.experimental.wasm_source_phase(options.platform),
       options.format,
-      options.platform,
     )),
     Plugin::new_shared(rolldown_plugin_asset_module::AssetModulePlugin::new(&options.module_types)),
     Plugin::new_shared(rolldown_plugin_data_url::DataUrlPlugin::default()),

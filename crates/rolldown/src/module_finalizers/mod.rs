@@ -17,8 +17,8 @@ use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportAttributes, ImportKind, ImportRecordIdx, ImportRecordMeta,
   InlineConstMode, MemberExprProp, MemberExprRefResolution, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule, OutputExports,
-  OutputFormat, RenderedConcatenatedModuleParts, Specifier, SymbolRef, SymbolRefFlags, WrapKind,
-  is_lazy_proxy,
+  OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, SymbolRef, SymbolRefFlags,
+  WrapKind, is_lazy_proxy,
 };
 use rolldown_ecmascript::{EcmaAst, ToSourceString};
 use rolldown_ecmascript_utils::{
@@ -2639,7 +2639,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   }
 
   fn can_polyfill_import_meta_url(&self) -> bool {
-    self.ctx.options.format.can_polyfill_import_meta_url(self.ctx.options.platform)
+    matches!(
+      (self.ctx.options.platform, &self.ctx.options.format),
+      (Platform::Node, OutputFormat::Cjs)
+    )
   }
 
   /// Remember an `import.meta` that no rewrite could get rid of, so it is left to be replaced with

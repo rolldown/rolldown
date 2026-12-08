@@ -1305,7 +1305,7 @@
           "const": "fetch"
         },
         {
-          "description": "`new WebAssembly.Module(readFileSync(url))` with `node:fs`. Needs `import.meta.url`, so it\nneeds the `esm` format, or the `cjs` format with the `node` platform.",
+          "description": "`new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The\ndefault file URL needs `import.meta.url`, so in a format without it, a `resolveFileUrl` hook\nmust give the URL.",
           "type": "string",
           "const": "fs"
         }

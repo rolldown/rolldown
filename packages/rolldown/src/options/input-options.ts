@@ -859,8 +859,9 @@ export interface InputOptions {
      *   `WebAssembly.Module`. Needs the `esm` format.
      * - `fetch`: `await WebAssembly.compileStreaming(fetch(url))`. The server must send the file
      *   with the `application/wasm` MIME type. Uses top-level await, so it needs the `esm` format.
-     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Needs `import.meta.url`, so
-     *   it needs the `esm` format, or the `cjs` format with the `node` platform.
+     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
+     *   default file URL needs `import.meta.url`, so outside the `esm` format and the `cjs` format
+     *   with the `node` platform, a `resolveFileUrl` hook must give the URL.
      *
      * Source phase imports of external modules always stay as they are.
      *

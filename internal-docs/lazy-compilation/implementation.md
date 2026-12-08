@@ -230,7 +230,7 @@ The coordinator handles `LazyCompiled`:
 1. Register the watch list the message carries (see "Data Lifecycle → Build Output Refresh" for why)
 2. Reply, so `render_patch` can return the payload
 3. Stop here when `recover_lost_update` is false
-4. Queue a `TaskInput::Rebuild` with no changed files, unless the queue has a task already (`queue_lost_update_recovery`, which also serves `RecoverLostHmrUpdate`). Any task that runs with a lost update reloads every client
+4. Queue a `TaskInput::Rebuild` with no changed files, unless the queue has a task already (`queue_lost_update_recovery`, which also serves `RecoverLostHmrUpdate`). Any task that runs with a lost update reloads every client. Not a `FullBuild`: an earlier task can recover the update before this one runs, and a `FullBuild` would then absorb the next edits (see [dev-engine §9b](../dev-engine/implementation.md), "The lost-update window")
 5. Set `has_stale_bundle_output = true`
 6. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
 

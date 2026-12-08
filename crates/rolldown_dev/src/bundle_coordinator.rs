@@ -177,8 +177,9 @@ impl BundleCoordinator {
   /// `Bundler::has_lost_hmr_update` when it starts, and then sends `FullReload` and runs a full
   /// build (`BundlingTask::run_inner`). So a queued task of any kind already recovers, and only
   /// an empty queue needs a new one. The new task is an empty `Rebuild`, not a `FullBuild`: if a
-  /// running task recovers first, the `Rebuild` costs only a partial rebuild with no changes.
-  /// While a task runs, the queued task starts when that task completes
+  /// running task recovers first, the `Rebuild` costs only a partial rebuild with no changes. A
+  /// queued `FullBuild` would also absorb the next `Hmr` task, and no update would go out for
+  /// its files. While a task runs, the queued task starts when that task completes
   /// (`handle_bundle_completed`).
   /// See internal-docs/dev-engine/implementation.md ("The lost-update window").
   async fn queue_lost_update_recovery(&mut self) {

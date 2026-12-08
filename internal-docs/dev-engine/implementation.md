@@ -330,8 +330,8 @@ stateDiagram-v2
 
     %% rebuild triggers (no file change)
     Idle --> InProgress : EnsureLatestBundleOutput when stale<br/>queue empty Rebuild
-    Idle --> InProgress : RecoverLostHmrUpdate (pull, lost HMR update)<br/>queue empty Rebuild
-    Idle --> InProgress : LazyCompiled with recover_lost_update<br/>queue empty Rebuild
+    Idle --> InProgress : RecoverLostHmrUpdate, or LazyCompiled with recover_lost_update<br/>queue empty Rebuild
+    Failed --> InProgress : RecoverLostHmrUpdate, or LazyCompiled with recover_lost_update<br/>queue empty Rebuild
     Idle --> FullBuildInProgress : TriggerFullBuild<br/>clear queue + FullBuild
     Failed --> FullBuildInProgress : TriggerFullBuild
     FullBuildFailed --> FullBuildInProgress : TriggerFullBuild
@@ -728,6 +728,16 @@ triggers above:
 Triggers that arrive while a full build runs are queued, and the next
 `FullBuild` absorbs them (`TaskInput::merge_with`). So there is at most
 one full build per trigger, often fewer.
+
+`queue_lost_update_recovery` queues an empty `Rebuild`, not a
+`FullBuild`, also for a lazy pull. A pull reads the flag under the
+bundler lock, and a task that waits for the lock behind
+it can recover the update and clear the flag before the coordinator
+runs the queued task. A queued `FullBuild` would then absorb the next
+`Hmr` task and drop its changed files: no update and no reload would go
+out for that edit. A `Rebuild` does not merge with `Hmr`, and when the
+flag is clear by the time it runs, it only builds the output again. The test is
+`a_late_lazy_recovery_does_not_absorb_the_next_edit` (`dev_engine.rs`).
 
 ### 9c. Resolver cache invalidation at run time (`bundling_task.rs:80-89`, `:157-162`)
 
@@ -1899,7 +1909,8 @@ is true, it calls `queue_lost_update_recovery`, as `RecoverLostHmrUpdate`
 does: it queues a `TaskInput::Rebuild` with no changed files (unless the
 queue has a task already), sets `has_stale_bundle_output = true`, and
 schedules. Every task kind that runs with a lost update reloads every
-client (§9b), so the message carries no changed path. Otherwise only the watch files are registered:
+client (§9b), so the message carries no changed path. Why a `Rebuild`
+and not a `FullBuild` is in §9b ("The lost-update window"). Otherwise only the watch files are registered:
 no page loads a lazy route from the build output (see
 [Repeat Visits](../lazy-compilation/design.md#6-repeat-visits)).
 

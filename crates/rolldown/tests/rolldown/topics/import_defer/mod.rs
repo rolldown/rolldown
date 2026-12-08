@@ -480,18 +480,18 @@ async fn lazy_host_init_tla_setup_before_feature() {
         "import defer * as feature from './feature.js'; export function read() { globalThis.__apiConfig = { base: 'https://example.com' }; return feature.apiBase; }",
       ),
     ];
-    for minify in [false, true] {
+    for minify in [None, Some(RawMinifyOptions::Bool(false)), Some(RawMinifyOptions::Bool(true))] {
       let bundle = TempBundle::build(
         "tla-setup",
         &files,
         &["defer", "eager", "other"],
-        BundlerOptions { minify: Some(RawMinifyOptions::Bool(minify)), ..Default::default() },
+        BundlerOptions { minify: minify.clone(), ..Default::default() },
       )
       .await;
       assert_eq!(
         bundle.init_files(),
         Vec::<&str>::new(),
-        "shared_setup={shared_setup} minify={minify}",
+        "shared_setup={shared_setup} minify={minify:?}",
       );
       assert_eq!(
         bundle.run_eager("eager.js"),
@@ -609,11 +609,9 @@ async fn lazy_host_init_external_tla() {
       },
     )
     .await;
-    assert!(
-      bundle.init_files().iter().any(|name| name.ends_with("a.init.js")),
-      "preserve_modules={preserve_modules}, init_files={:?}",
-      bundle.init_files(),
-    );
+    let expected_init_files =
+      if preserve_modules { vec!["_virtual/a.init.js"] } else { vec!["a.init.js", "b.init.js"] };
+    assert_eq!(bundle.init_files(), expected_init_files, "preserve_modules={preserve_modules}");
     assert_eq!(
       bundle.run_node(
         "eager.js",

@@ -272,7 +272,7 @@ pub fn prepare_build_context(
   let inline_common_chunks =
     inline_common_chunks.map(|options| NormalizedInlineCommonChunksOptions {
       max_size: options.max_size.unwrap_or(0.0) as usize,
-      max_duplicated_size: options.max_duplicated_size.map_or(u64::MAX, |size| size as u64),
+      max_duplicated_size: options.max_duplicated_size.map_or(50 * 1024, |size| size as u64),
       exclude: options.exclude.clone().unwrap_or_default(),
     });
 

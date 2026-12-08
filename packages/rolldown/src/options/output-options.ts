@@ -1066,7 +1066,7 @@ export type InlineChunksOptions = {
    *
    * Must be a non-negative safe integer or `Infinity`. `Infinity` removes the limit.
    *
-   * @default Infinity
+   * @default 51200
    */
   maxDuplicatedSize?: number;
   /**

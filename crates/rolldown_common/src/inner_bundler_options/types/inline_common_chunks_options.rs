@@ -19,7 +19,8 @@ pub struct InlineCommonChunksOptions {
   /// the feature off; positive infinity removes the size limit.
   pub max_size: Option<f64>,
   /// A candidate is kept as a file when its pre-render size times the number of files beyond the
-  /// first that would print a copy reaches this. Absent or positive infinity means no limit.
+  /// first that would print a copy reaches this. Absent means 50 KiB; positive infinity means no
+  /// limit.
   pub max_duplicated_size: Option<f64>,
   /// Module id matchers with the same rules as `CodeSplittingGroup.test`. A candidate is kept as
   /// a file when any of its modules matches.

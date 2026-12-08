@@ -207,7 +207,7 @@ With `maxSize: Infinity`, the same tradeoff applies to the large library shared 
 
 Several files can carry copies of a chunk that fits `maxSize`.
 Rolldown keeps the chunk separate if the total source size of its copies beyond the first reaches [`maxDuplicatedSize`](/reference/TypeAlias.InlineChunksOptions#maxduplicatedsize).
-That limit defaults to `Infinity`.
+That limit defaults to 50 KiB, and `Infinity` removes it.
 Fewer chunks do not guarantee faster loading.
 Compare initial loads and later navigation with and without inlining before choosing `maxSize` and `maxDuplicatedSize`.
 

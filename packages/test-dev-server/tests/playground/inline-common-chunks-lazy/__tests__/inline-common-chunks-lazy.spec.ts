@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { editFile, page, plantReloadMarker, readReloadMarker, waitForBuildStable } from '~utils';
 
-// `experimentalInlineCommonChunks` with lazy compilation. The rebuild after the lazy compile
+// `inlineChunks` with lazy compilation. The rebuild after the lazy compile
 // prints the routes' shared `shared.js` -> `leaf.js` into the route chunks, but the page gets
 // lazy routes as factories from `/@vite/lazy` and never loads those chunks (see
 // internal-docs/lazy-compilation/design.md). `inline-common-chunks` covers the route chunks

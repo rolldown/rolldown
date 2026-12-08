@@ -537,8 +537,8 @@ fn normalize_code_splitting(
                     .map(|test| {
                       normalize_match_group_test(
                         test,
-                        "`codeSplitting.experimentalInlineCommonChunks.exclude`",
-                        "codeSplitting.experimentalInlineCommonChunks.exclude option",
+                        "`codeSplitting.inlineChunks.exclude`",
+                        "codeSplitting.inlineChunks.exclude option",
                         callbacks,
                       )
                     })
@@ -860,14 +860,14 @@ pub fn normalize_binding_options(
               }),
             ),
           };
-          Ok(RawMinifyOptions::Object(RawMinifyOptionsDetailed {
+          Ok(RawMinifyOptions::Object(Box::new(RawMinifyOptionsDetailed {
             mangle,
             mangle_properties: mangle_properties.map(Box::new),
             compress,
             remove_whitespace,
             ascii_only,
             legal_comments,
-          }))
+          })))
         }
       })
       .transpose()?,

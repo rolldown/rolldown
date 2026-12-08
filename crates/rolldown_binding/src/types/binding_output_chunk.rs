@@ -1,12 +1,12 @@
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use napi::{
-  Either, Env, JsString,
-  bindgen_prelude::{Null, ObjectFinalize, ToNapiValue, Unknown},
+  Either, Env, JsString, JsValue,
+  bindgen_prelude::{JsObjectValue, Null, Object, ObjectFinalize, ToNapiValue, Unknown},
 };
 use napi_derive::napi;
-use rolldown_common::BuildScope;
-use rolldown_common::OutputChunk;
+use oxc_sourcemap::{Token, TokenChunk};
+use rolldown_common::{BuildScope, Modules, OutputChunk};
 use rolldown_sourcemap::SourceMap;
 
 use super::{
@@ -176,36 +176,125 @@ pub struct BindingOutputChunkData {
   pub modules: PlainChunkModules,
   pub imports: Vec<String>,
   pub dynamic_imports: Vec<String>,
-  #[napi(ts_type = "string")]
-  pub code: PlainChunkCode,
-  pub map: Option<String>,
+  pub code: String,
+  pub map: Option<BindingSourceMapData>,
   pub sourcemap_file_name: Option<String>,
   pub preliminary_file_name: String,
   pub immutable: bool,
   pub content_byte_length: i64,
 }
 
-/// `code` of `BindingOutputChunkData`, copied from the chunk when it reaches JS.
-pub struct PlainChunkCode(Arc<OutputChunk>);
-
-impl ToNapiValue for PlainChunkCode {
-  unsafe fn to_napi_value(
-    env: napi::sys::napi_env,
-    val: Self,
-  ) -> napi::Result<napi::sys::napi_value> {
-    unsafe { <&str>::to_napi_value(env, val.0.code.as_str()) }
-  }
-}
-
-/// `modules` of `BindingOutputChunkData`, copied from the chunk when it reaches JS.
-pub struct PlainChunkModules(Arc<OutputChunk>);
+/// `modules` of `BindingOutputChunkData`, converted when it reaches JS.
+pub struct PlainChunkModules(Arc<Modules>);
 
 impl ToNapiValue for PlainChunkModules {
   unsafe fn to_napi_value(
     env: napi::sys::napi_env,
     val: Self,
   ) -> napi::Result<napi::sys::napi_value> {
-    unsafe { BindingModulesData::to_napi_value(env, (&*val.0.modules).into()) }
+    unsafe { BindingModulesData::to_napi_value(env, (&*val.0).into()) }
+  }
+}
+
+/// A chunk's map as `JSON.parse` reads its JSON: the same fields in the same order.
+#[napi(object, object_to_js = false, object_from_js = false)]
+pub struct BindingSourceMapData {
+  pub version: u8,
+  pub file: Option<String>,
+  pub source_root: Option<String>,
+  pub names: Vec<String>,
+  #[napi(ts_type = "Array<string | null>")]
+  pub sources: Vec<Option<String>>,
+  #[napi(ts_type = "Array<string | null>")]
+  pub sources_content: Option<Vec<Option<String>>>,
+  pub ignore_list: Option<Vec<u32>>,
+  #[napi(ts_type = "Array<string | null>")]
+  pub scopes: Option<Vec<Option<String>>>,
+  pub ranges: Option<Vec<String>>,
+  #[napi(ts_type = "string")]
+  pub mappings: PlainMappings,
+  pub debug_id: Option<String>,
+}
+
+impl From<SourceMap> for BindingSourceMapData {
+  fn from(map: SourceMap) -> Self {
+    let parts = map.into_parts();
+    let owned = |list: Vec<Option<Cow<'static, str>>>| {
+      list.into_iter().map(|item| item.map(Cow::into_owned)).collect::<Vec<_>>()
+    };
+    Self {
+      version: 3,
+      file: parts.file.map(Cow::into_owned),
+      source_root: parts.source_root.map(Cow::into_owned),
+      names: parts.names.into_iter().map(Cow::into_owned).collect(),
+      sources: owned(parts.sources),
+      sources_content: parts
+        .source_contents
+        .iter()
+        .any(Option::is_some)
+        .then(|| owned(parts.source_contents)),
+      ignore_list: parts.ignore_list,
+      scopes: parts.scopes.map(owned),
+      ranges: parts.ranges.map(|ranges| ranges.into_iter().map(Cow::into_owned).collect()),
+      mappings: PlainMappings { tokens: parts.tokens, token_chunks: parts.token_chunks },
+      debug_id: parts.debug_id.map(Cow::into_owned),
+    }
+  }
+}
+
+// Not derived: a derived object sets its optional fields last. Each field is freed in Rust once it
+// has reached JS, and `mappings` is encoded after `sourcesContent` was freed.
+impl ToNapiValue for BindingSourceMapData {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    val: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    let env = Env::from_raw(env);
+    let mut map = Object::new(&env)?;
+    map.set_named_property("version", val.version)?;
+    if let Some(file) = val.file {
+      map.set_named_property("file", file)?;
+    }
+    if let Some(source_root) = val.source_root {
+      map.set_named_property("sourceRoot", source_root)?;
+    }
+    map.set_named_property("names", val.names)?;
+    map.set_named_property("sources", val.sources)?;
+    if let Some(sources_content) = val.sources_content {
+      map.set_named_property("sourcesContent", sources_content)?;
+    }
+    if let Some(ignore_list) = val.ignore_list {
+      map.set_named_property("ignoreList", ignore_list)?;
+    }
+    if let Some(scopes) = val.scopes {
+      map.set_named_property("scopes", scopes)?;
+    }
+    if let Some(ranges) = val.ranges {
+      map.set_named_property("ranges", ranges)?;
+    }
+    map.set_named_property("mappings", val.mappings)?;
+    if let Some(debug_id) = val.debug_id {
+      map.set_named_property("debugId", debug_id)?;
+    }
+    Ok(map.raw())
+  }
+}
+
+/// `mappings` of `BindingSourceMapData`, encoded when it reaches JS.
+pub struct PlainMappings {
+  tokens: Box<[Token]>,
+  token_chunks: Option<Vec<TokenChunk>>,
+}
+
+impl ToNapiValue for PlainMappings {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    val: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    let mappings = SourceMap::new(None, vec![], None, vec![], vec![], val.tokens, val.token_chunks)
+      .to_json()
+      .mappings;
+    unsafe { String::to_napi_value(env, mappings) }
   }
 }
 
@@ -218,23 +307,26 @@ impl BindingOutputChunk {
   pub fn take_data(&mut self, env: &Env) -> napi::Result<BindingOutputChunkData> {
     let inner = self.inner.release().ok_or_else(build_finished)?;
     self.external_memory.untrack(env)?;
+    // After the build this object is the only owner, so `code` and `map` move to JS without a
+    // copy and each is freed once converted.
+    let chunk = Arc::unwrap_or_clone(inner);
     Ok(BindingOutputChunkData {
-      name: inner.name.to_string(),
-      is_entry: inner.is_entry,
-      is_dynamic_entry: inner.is_dynamic_entry,
-      facade_module_id: inner.facade_module_id.as_deref().map(ToString::to_string),
-      module_ids: inner.module_ids.iter().map(ToString::to_string).collect(),
-      exports: inner.exports.iter().map(ToString::to_string).collect(),
-      file_name: inner.filename.to_string(),
-      imports: inner.imports.iter().map(ToString::to_string).collect(),
-      dynamic_imports: inner.dynamic_imports.iter().map(ToString::to_string).collect(),
-      content_byte_length: i64::try_from(inner.code.len()).expect("allocation fits in isize"),
-      map: inner.map.as_ref().map(SourceMap::to_json_string),
-      sourcemap_file_name: inner.sourcemap_filename.clone(),
-      preliminary_file_name: inner.preliminary_filename.clone(),
-      immutable: inner.immutable,
-      modules: PlainChunkModules(Arc::clone(&inner)),
-      code: PlainChunkCode(inner),
+      name: chunk.name.to_string(),
+      is_entry: chunk.is_entry,
+      is_dynamic_entry: chunk.is_dynamic_entry,
+      facade_module_id: chunk.facade_module_id.as_deref().map(ToString::to_string),
+      module_ids: chunk.module_ids.iter().map(ToString::to_string).collect(),
+      exports: chunk.exports.iter().map(ToString::to_string).collect(),
+      file_name: chunk.filename.to_string(),
+      imports: chunk.imports.iter().map(ToString::to_string).collect(),
+      dynamic_imports: chunk.dynamic_imports.iter().map(ToString::to_string).collect(),
+      content_byte_length: i64::try_from(chunk.code.len()).expect("allocation fits in isize"),
+      sourcemap_file_name: chunk.sourcemap_filename,
+      preliminary_file_name: chunk.preliminary_filename,
+      immutable: chunk.immutable,
+      modules: PlainChunkModules(chunk.modules),
+      code: chunk.code,
+      map: chunk.map.map(BindingSourceMapData::from),
     })
   }
 }

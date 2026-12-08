@@ -5,10 +5,14 @@ import type {
   BindingOutputChunk,
   BindingOutputChunkData,
   BindingOutputs,
+  BindingSourceMapData,
 } from '../binding.cjs';
 
 /** What the output transforms read of a `BindingOutputChunk`. */
-export type OutputChunkAccess = Omit<BindingOutputChunk, 'takeData'>;
+export interface OutputChunkAccess extends Omit<BindingOutputChunk, 'takeData' | 'getMap'> {
+  /** The map's JSON, or the map itself when the data was taken. */
+  getMap(): string | BindingSourceMapData | null;
+}
 /** What the output transforms read of a `BindingOutputAsset`. */
 export type OutputAssetAccess = Omit<BindingOutputAsset, 'takeData'>;
 /** What the output transforms read of `BindingOutputs`. */
@@ -22,6 +26,7 @@ export interface OutputsAccess {
 // field at once (see `takeOutputs`). These classes give the plain data the methods of the binding
 // objects, so the rest of the code reads both the same way. Like the binding methods, they return
 // a new array or object on each call, because a plugin can change a returned value in place.
+// `getMap()` and `getSource()` return the taken map and bytes themselves: they are read once.
 
 // Native identities are addresses, so negative numbers never match one.
 let lastCodeIdentity = 0;
@@ -98,7 +103,7 @@ class PlainOutputChunk implements OutputChunkAccess {
     return this.#codeIdentity;
   }
 
-  getMap(): string | null {
+  getMap(): BindingSourceMapData | null {
     return this.#chunk.map;
   }
 

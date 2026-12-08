@@ -3194,7 +3194,7 @@ export interface BindingOutputChunkData {
   imports: Array<string>
   dynamicImports: Array<string>
   code: string
-  map: string | null
+  map: BindingSourceMapData | null
   sourcemapFileName: string | null
   preliminaryFileName: string
   immutable: boolean
@@ -3500,6 +3500,21 @@ export interface BindingRuntimeCapabilities {
 }
 
 export type BindingSourcemap = string | BindingJsonSourcemap
+
+/** A chunk's map as `JSON.parse` reads its JSON: the same fields in the same order. */
+export interface BindingSourceMapData {
+  version: number
+  file?: string
+  sourceRoot?: string
+  names: Array<string>
+  sources: Array<string | null>
+  sourcesContent?: Array<string | null>
+  ignoreList?: Array<number>
+  scopes?: Array<string | null>
+  ranges?: Array<string>
+  mappings: string
+  debugId?: string
+}
 
 /** @inline */
 export interface BindingSourceMapOptions {

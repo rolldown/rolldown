@@ -168,6 +168,9 @@ impl BundleCoordinator {
             let _ = self.schedule_build_if_stale().await;
           }
         }
+        CoordinatorMsg::RecoverLostHmrUpdate => {
+          self.queue_lost_update_recovery().await;
+        }
         CoordinatorMsg::Close => {
           // Wait for any running bundling task to complete before exiting
           // to avoid the task panicking when it tries to send BundleCompleted
@@ -178,6 +181,20 @@ impl BundleCoordinator {
         }
       }
     }
+  }
+
+  /// Queues the task that recovers from a lost HMR update. Every task checks
+  /// `Bundler::has_lost_hmr_update` when it starts, and then sends `FullReload` and runs a full
+  /// build (`BundlingTask::run_inner`). So a queued task of any kind already recovers, and only
+  /// an empty queue needs a new one. The new task is an empty `Rebuild`, not a `FullBuild`: if a
+  /// running task recovers first, the `Rebuild` costs only a partial rebuild with no changes.
+  /// See internal-docs/dev-engine/implementation.md ("The lost-update window").
+  async fn queue_lost_update_recovery(&mut self) {
+    if self.queued_tasks.is_empty() {
+      self.queued_tasks.push_back(TaskInput::Rebuild { changed_files: FxIndexMap::default() });
+    }
+    self.has_stale_bundle_output = true;
+    let _ = self.schedule_build_if_stale().await;
   }
 
   /// Handle file change events from watcher.

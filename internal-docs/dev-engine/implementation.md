@@ -212,6 +212,7 @@ pub enum CoordinatorMsg {
     rebuild: bool,                           // a lost HMR update is pending, so queue a Rebuild
     reply: …,                                // answered once the files are watched; see §15
   },
+  RecoverLostHmrUpdate,                      // a patch request found a lost HMR update; see §9b
   Close,                                     // shut the coordinator down
 }
 ```
@@ -315,6 +316,7 @@ stateDiagram-v2
     %% rebuild triggers (no file change)
     Idle --> InProgress : EnsureLatestBundleOutput when stale<br/>queue empty Rebuild
     Idle --> InProgress : ModuleChanged with rebuild (lost HMR update)<br/>queue Rebuild
+    Idle --> InProgress : RecoverLostHmrUpdate (patch request, lost HMR update)<br/>queue empty Rebuild
     Idle --> FullBuildInProgress : TriggerFullBuild<br/>clear queue + FullBuild
     Failed --> FullBuildInProgress : TriggerFullBuild
     FullBuildFailed --> FullBuildInProgress : TriggerFullBuild
@@ -615,7 +617,9 @@ Pinned by `a_lost_update_reloads_the_clients_onto_a_full_build` in
 `dev_engine.rs`: a lost update (`Bundler::lose_hmr_update_for_testing`
 stands for a step that fails after the merge), then the `FullReload`, a
 `Reload` for a request from before it, and two hot updates after the full
-build. The `tsconfig_change` and
+build. `a_pull_while_an_update_is_lost_reloads_every_client` and
+`a_pull_after_a_failed_recovery_queues_no_build` pin the patch request in
+the window (see "The lost-update window" below). The `tsconfig_change` and
 `reload_after_lost_full_reload` HMR fixtures cover the tsconfig case.
 
 Consequence: the `TaskInput` variant the coordinator queued is not
@@ -629,16 +633,47 @@ A lost update stays pending from the failure until the first successful
 full build. Every task that starts in that window is upgraded, whatever
 started it:
 
-| Trigger                                                                   | Task                   |
-| ------------------------------------------------------------------------- | ---------------------- |
-| A file change                                                             | `Hmr` / `HmrRebuild`   |
-| A lazy compile, scanned or not (`ModuleChanged { rebuild: true }`)        | `Rebuild { proxy id }` |
-| Vite page access while `Failed{Hmr}` (`triggerBundleRegenerationIfStale`) | `FullBuild`            |
-| Manual retry (`trigger_full_build`, `bundle_coordinator.rs:427`)          | `FullBuild`            |
+| Trigger                                                                   | Task                                 |
+| ------------------------------------------------------------------------- | ------------------------------------ |
+| A file change                                                             | `Hmr` / `HmrRebuild`                 |
+| A lazy compile, scanned or not (`ModuleChanged { rebuild: true }`)        | `Rebuild { proxy id }`               |
+| A patch request (`RecoverLostHmrUpdate`)                                  | `Rebuild {}`, only if no task queued |
+| Vite page access while `Failed{Hmr}` (`triggerBundleRegenerationIfStale`) | `FullBuild`                          |
+| Manual retry (`trigger_full_build`, `bundle_coordinator.rs:462`)          | `FullBuild`                          |
 
 So a lazy route opened in one tab reloads every tab. This is intended.
 The tabs reload only after the full build succeeds, and that output has
 the lost edit, so every tab lands on correct code.
+
+A patch request in the window gets `Reload` and no payload
+(`DevEngine::render_patch`). The graph holds the lost edit with no stamp,
+so a payload could mix it with modules that the client already ran.
+Example: the update of generation 1 changed `a.js`. A later edit changed
+`a.js` and `b.js`, and it was lost. A client pulls generation 1 late, so
+the payload carries `a.js`, rendered from the graph with the lost edit.
+`b.js` still has its old stamp, so the payload leaves it out, and the
+client runs the new `a.js` next to the old `b.js`.
+
+```mermaid
+flowchart TD
+  R[patch request] --> C{hmr_reload_reason}
+  C -->|Some| A[Reload, queue nothing]
+  C -->|None| L{lost update pending?}
+  L -->|yes| B[Reload + RecoverLostHmrUpdate]
+  L -->|no| P[payload]
+```
+
+Before it answers, the request sends `RecoverLostHmrUpdate`, and the
+coordinator queues the recovery (`queue_lost_update_recovery`). A queued
+task of any kind already recovers, so the coordinator adds the empty
+`Rebuild` only to an empty queue. The task decides at run time: if an
+earlier task recovered first, the `Rebuild` is a partial rebuild with
+no changes, not a second full build.
+
+A lazy request in the window is still served, and its `ModuleChanged`
+message starts the recovery. A page can run a lazy `import()` while it
+boots, so a `Reload` answer there could reload that page again and again
+while the full build keeps failing.
 
 The upgrade never repeats by itself. Each full build needs one of the
 triggers above:
@@ -646,10 +681,19 @@ triggers above:
 - A failed upgraded build ends the task as `Failed{Rebuild}` (queued as
   `Hmr`, `HmrRebuild` or `Rebuild`) or `FullBuildFailed` (queued as
   `FullBuild`). The flag stays set.
-- `handle_bundle_completed` (`bundle_coordinator.rs:231`) schedules only
+- `handle_bundle_completed` (`bundle_coordinator.rs:269`) schedules only
   tasks that are already queued. It queues nothing new.
-- `ensure_latest_bundle_output` (`bundle_coordinator.rs:371`) schedules
+- `ensure_latest_bundle_output` (`bundle_coordinator.rs:406`) schedules
   nothing in a failed state.
+- Only the first patch request of each lost update queues a task. The
+  recovery task calls `begin_hmr_full_reload` before it builds, so every
+  client from before it is too old. `DevEngine::render_patch` checks
+  `hmr_reload_reason` before the lost-update flag, so such a request gets
+  `Reload` and queues nothing, also after the full build failed.
+- A `Reload` answer to a patch request does not reload the tab at once.
+  Vite's runtime sends `vite:bundled-dev:reload-needed`, and Vite sends
+  the reload only after a successful build. So the reloaded page cannot
+  send a new request while the full build keeps failing.
 - Vite's page-access trigger fires only when `lastErrorStage` is `Hmr`,
   so a failed upgraded build does not start it again.
 - Vite keeps the pending reload when the build fails (`onOutput` error)
@@ -1986,7 +2030,7 @@ flowchart TD
   T2([file edit]) --> D{"rebuild_strategy?"}
   T3([dynamic import]) --> LAZY["compileEntry (DevEngine)"]
   T5([client pulls a patch]) --> PULL["renderPatch (DevEngine)"]
-  T4([stale page load / ModuleChanged with rebuild (lost HMR update)]) --> REB["TaskInput: Rebuild"]
+  T4([stale page load / ModuleChanged with rebuild / RecoverLostHmrUpdate (lost HMR update)]) --> REB["TaskInput: Rebuild"]
 
   %% ===== dispatch (handle_file_changes) =====
   D -->|"Never (default)"| HMR["TaskInput: Hmr"]

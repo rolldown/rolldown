@@ -51,5 +51,8 @@ pub enum CoordinatorMsg {
     /// before it returns the code, because the page can edit the route as soon as it runs it.
     reply: ModuleChangedSender,
   },
+  /// A pull found a lost HMR update. The coordinator queues the task that reloads every
+  /// client onto a full build. See `DevEngine::render_patch`.
+  RecoverLostHmrUpdate,
   Close,
 }

@@ -308,6 +308,22 @@ impl DevEngine {
       Ok(have) => have,
       Err(reason) => return Ok(HmrPullResponse::Reload { reason }),
     };
+    // Checked before the lost update: a recovery that started, even one whose full build
+    // failed, makes every older client too old. So only the first pull of each lost update
+    // queues a task, and a failed full build is not retried on every pull.
+    if let Some(reason) = bundler.hmr_reload_reason(&have) {
+      return Ok(HmrPullResponse::Reload { reason });
+    }
+    // The graph holds an edit that no stamp records, so a payload could mix it with modules
+    // that the client already ran. Reload instead, and start the task that reloads every
+    // client onto a full build. This does not loop: Vite sends the reload only after a
+    // successful build. See internal-docs/dev-engine/implementation.md ("The lost-update
+    // window").
+    if bundler.has_lost_hmr_update() {
+      drop(bundler);
+      let _ = self.coordinator_sender.unbounded_send(CoordinatorMsg::RecoverLostHmrUpdate);
+      return Ok(HmrPullResponse::Reload { reason: "an earlier hot update failed".to_owned() });
+    }
     bundler.render_patch(&have).await
   }
 
@@ -1081,6 +1097,160 @@ mod tests {
 
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[cfg(feature = "testing")]
+  type RecordedUpdates =
+    Arc<std::sync::Mutex<Vec<Result<(rolldown_common::HmrUpdate, Vec<String>), ()>>>>;
+  #[cfg(feature = "testing")]
+  type RecordedGenerations = Arc<std::sync::Mutex<Vec<Option<u32>>>>;
+
+  /// `main.js` imports `dep.js`. The engine has epoch 7, and its first edit of `dep.js` pushed
+  /// generation 1. Returns that update's stale ids, the pushed updates and the output
+  /// generations.
+  #[cfg(feature = "testing")]
+  async fn pull_lost_update_fixture(
+    name: &str,
+  ) -> (std::path::PathBuf, super::DevEngine, Vec<String>, RecordedUpdates, RecordedGenerations) {
+    use rolldown_common::{HmrUpdate, WatcherChangeKind};
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let updates: RecordedUpdates = Arc::default();
+    let on_hmr_updates = {
+      let updates = Arc::clone(&updates);
+      Arc::new(move |result: BuildResult<(HmrUpdate, Vec<String>)>| {
+        updates.lock().unwrap().push(result.map_err(|_| ()));
+      }) as crate::OnHmrUpdatesCallback
+    };
+    let generations: RecordedGenerations = Arc::default();
+    let on_output = {
+      let generations = Arc::clone(&generations);
+      Arc::new(move |result: BuildResult<BundleOutput>| {
+        generations.lock().unwrap().push(result.unwrap().hmr_generation);
+      }) as crate::OnOutputCallback
+    };
+    let (dir, engine) = rebuild_fixture_with_files(
+      name,
+      &[
+        ("main.js", "import { value } from './dep.js';\nconsole.log(value);\n"),
+        ("dep.js", "export const value = 0;\n"),
+      ],
+      Some(on_hmr_updates),
+      on_output,
+      crate::RebuildStrategy::Never,
+    );
+    engine.set_hmr_epoch_for_testing(7).await;
+    engine.run().await.unwrap();
+
+    let dep = dir.join("dep.js");
+    std::fs::write(&dep, "export const value = 1;\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(FxIndexMap::from_iter([(dep, WatcherChangeKind::Update)]))
+      .await;
+    let update = updates.lock().unwrap().pop();
+    let Some(Ok((HmrUpdate::Changed { stale_ids, generation: 1, .. }, _))) = update else {
+      panic!("expected the update of generation 1, got {update:?}");
+    };
+    (dir, engine, stale_ids, updates, generations)
+  }
+
+  /// What a client that ran the update of generation 1 holds, and pulls for it.
+  #[cfg(feature = "testing")]
+  async fn have_of_update_1(
+    engine: &super::DevEngine,
+    stale_ids: &[String],
+  ) -> rolldown_common::ClientHave {
+    use rolldown_common::{ClientHave, HmrNumSet};
+
+    let bundler = engine.bundler.lock().await;
+    let session = bundler.hmr_session().lock();
+    ClientHave {
+      epoch: 7,
+      generation: 1,
+      update: HmrNumSet::from_nums(stale_ids.iter().map(|id| session.num_of(id).unwrap())),
+      ..ClientHave::default()
+    }
+  }
+
+  /// A client pulls an update late, after a later update was lost. The graph holds the lost
+  /// edit, so the pull gets `Reload` instead of a payload with that code. The pull also starts
+  /// the task that reloads every client onto a full build.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_pull_while_an_update_is_lost_reloads_every_client() {
+    use rolldown_common::{HmrUpdate, WatcherChangeKind};
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let (dir, engine, stale_ids, updates, generations) =
+      pull_lost_update_fixture("pull-lost-update").await;
+    // The update merges the edit, and no client receives it.
+    std::fs::write(dir.join("dep.js"), "export const value = 'lost';\n").unwrap();
+    {
+      let mut bundler = engine.bundler.lock().await;
+      bundler
+        .compute_hmr_update_for_file_changes(
+          &FxIndexMap::from_iter([(
+            dir.join("dep.js").to_string_lossy().into_owned(),
+            WatcherChangeKind::Update,
+          )]),
+          false,
+          false,
+        )
+        .await
+        .unwrap();
+      bundler.lose_hmr_update_for_testing();
+    }
+
+    let have = have_of_update_1(&engine, &stale_ids).await;
+    let response = engine.render_patch(&have.to_query()).await.unwrap();
+    // Wait for the task that the pull queued.
+    engine.ensure_task_with_changed_files(FxIndexMap::default()).await;
+    let has_lost_hmr_update = engine.bundler.lock().await.has_lost_hmr_update();
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(
+      matches!(&response, HmrPullResponse::Reload { reason } if reason == "an earlier hot update failed"),
+      "{response:?}"
+    );
+    let update = updates.lock().unwrap().pop();
+    assert!(
+      matches!(&update, Some(Ok((HmrUpdate::FullReload { reason }, _))) if reason == "an earlier hot update failed"),
+      "{update:?}"
+    );
+    assert!(!has_lost_hmr_update);
+    // The lost update is generation 2, and the full reload is generation 3.
+    assert_eq!(*generations.lock().unwrap(), [Some(0), Some(3)]);
+  }
+
+  /// A recovery started and its full build failed, so the lost update is still pending. A pull
+  /// from before the recovery gets `Reload` and queues no build: the same full build would fail
+  /// again.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_pull_after_a_failed_recovery_queues_no_build() {
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let (dir, engine, stale_ids, updates, generations) =
+      pull_lost_update_fixture("pull-failed-recovery").await;
+    {
+      let mut bundler = engine.bundler.lock().await;
+      bundler.lose_hmr_update_for_testing();
+      bundler.begin_hmr_full_reload();
+    }
+
+    let have = have_of_update_1(&engine, &stale_ids).await;
+    let response = engine.render_patch(&have.to_query()).await.unwrap();
+    engine.ensure_task_with_changed_files(FxIndexMap::default()).await;
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(
+      matches!(&response, HmrPullResponse::Reload { reason } if reason.contains("too old")),
+      "{response:?}"
+    );
+    assert!(updates.lock().unwrap().is_empty());
+    assert_eq!(*generations.lock().unwrap(), [Some(0)]);
   }
 
   /// With `RebuildStrategy::Always` one task runs the HMR stage and then a rebuild. The

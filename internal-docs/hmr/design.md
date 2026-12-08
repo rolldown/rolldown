@@ -509,6 +509,7 @@ The server answers **Reload** instead of a payload when:
   one floor, `min_client_gen`: a `g` below it reloads.
 - the query does not parse
 - no build has a module graph
+- for a patch request only: an earlier update was lost (Failure policy)
 
 Reload must always end in a page reload. A failed import cannot say
 that: for a lazy or plain `import()` it only rejects the user's
@@ -831,6 +832,11 @@ before the reload goes out, the session advances the generation, drops
 the kept updates, and refuses any `g` below the new generation
 (`begin_hmr_full_reload`). A tab that still runs the older output gets
 Reload from its next request instead of a patch built on wrong stamps.
+
+Until the lost update is recovered, a patch request gets Reload, and the
+first such request starts the recovery (`DevEngine::render_patch`, see
+[dev-engine implementation](../dev-engine/implementation.md#the-lost-update-window)).
+A lazy request is still served.
 
 The engine full reload adds 1 to the generation and sends no push. So
 the next push skips a generation, the client pulls with its old `g`, and

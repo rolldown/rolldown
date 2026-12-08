@@ -1,4 +1,9 @@
-use napi::{Env, bindgen_prelude::Unknown};
+use std::{borrow::Cow, sync::Arc};
+
+use napi::{
+  Env,
+  bindgen_prelude::{ToNapiValue, Unknown},
+};
 use napi_derive::napi;
 use rolldown_common::{Modules, RenderedModule};
 
@@ -13,7 +18,8 @@ pub struct BindingModulesData {
 
 #[napi(object, object_from_js = false)]
 pub struct BindingRenderedModuleData {
-  pub code: Option<String>,
+  #[napi(ts_type = "string")]
+  pub code: Option<PlainModuleCode>,
   pub rendered_length: u32,
   pub rendered_exports: Vec<String>,
 }
@@ -26,12 +32,26 @@ impl From<&Modules> for BindingModulesData {
         .values
         .iter()
         .map(|module| BindingRenderedModuleData {
-          code: module.code(),
+          code: module.has_code().then(|| PlainModuleCode(Arc::clone(module))),
           rendered_length: rendered_length(module),
           rendered_exports: module.rendered_exports.iter().map(ToString::to_string).collect(),
         })
         .collect(),
     }
+  }
+}
+
+/// `code` of `BindingRenderedModuleData`, converted when it reaches JS: no copy in Rust unless the
+/// module has several pieces, and then only one module's joined code at a time.
+pub struct PlainModuleCode(Arc<RenderedModule>);
+
+impl ToNapiValue for PlainModuleCode {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    val: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    let code = val.0.code().unwrap_or_default();
+    unsafe { <&str>::to_napi_value(env, &code) }
   }
 }
 
@@ -54,7 +74,7 @@ pub fn module_keys<'env>(env: &'env Env, modules: &Modules) -> napi::Result<Unkn
 }
 
 pub fn module_code(modules: &Modules, index: u32) -> napi::Result<Option<String>> {
-  Ok(module(modules, index)?.code())
+  Ok(module(modules, index)?.code().map(Cow::into_owned))
 }
 
 pub fn module_rendered_length(modules: &Modules, index: u32) -> napi::Result<u32> {

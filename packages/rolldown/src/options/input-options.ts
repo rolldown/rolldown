@@ -176,10 +176,9 @@ export interface WatcherOptions {
    * Strings are treated as glob patterns, with relative globs resolved against
    * the build's {@linkcode InputOptions.cwd | cwd}.
    *
-   * Both `exclude` and the build's `cwd` are forwarded to the underlying file
-   * watcher as its ignore filter, so matching files and directories covered by
-   * a glob (such as `'node_modules/**'`) are skipped at the filesystem watcher
-   * level rather than only filtering the module graph.
+   * `exclude` is also passed to the underlying file watcher: a matching file,
+   * or a directory whose contents all match a glob (such as
+   * `'node_modules/**'`), is never watched or reported.
    *
    * @example
    * ```js

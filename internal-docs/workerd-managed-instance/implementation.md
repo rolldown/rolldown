@@ -80,9 +80,11 @@ use. A Memory a user kept would stay alive after `dispose()`. Objects taken
 through the internal `instanceExports()` before disposal keep the dead
 instance's own Memory alive until dropped; emnapi
 refuses every `napi_*` call into the destroyed context, so they cannot reach
-any live instance. `build()` copies the
-result into plain data (`toPlainOutput` in `workerd-build.ts`), so a retained
-result stays readable after disposal and keeps no instance alive.
+any live instance. `build()` moves the
+result into plain data (`toPlainOutput` in `workerd-build.ts`, which calls
+`takeData()` on each output), so a retained result stays readable after
+disposal, keeps no instance alive, and its Wasm memory is free when `build()`
+returns.
 
 What a plugin keeps still holds its binding wrapper, whose methods close over
 the instance's emnapi env, so it keeps that instance's Memory alive. The build's
@@ -94,8 +96,9 @@ build's data waited for a GC that workerd may not run between requests: two
 copies of three.js with `minify` and source maps on a 128 MiB instance went
 87.2, 106.8, 110.1, 126 MiB and ran out of memory on build 7 (workerd
 2026-07-30; build 5 on 2026-11-23); now they stay at 86.9 to 88.1 MiB over 10 builds.
-Each plugin has one context per build, so a hook call creates no native object
-that waits for the GC.
+Each plugin has one context per build. The native objects that are still made
+per hook call hold no build data, only their own small part, which waits for
+the GC (see "Not covered" there).
 V8 counts wasm memory as external memory, next to about 7.4 MiB for the
 compiled module and 7.5 MiB for an instance. In workerd 2026-11-23 (V8 15.8.62)
 grown memory is counted rounded up to a power of two (67 MiB counts as 128 MiB);

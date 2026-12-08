@@ -211,8 +211,8 @@ Results are plain JavaScript data. The data that hooks get, such as module info,
 rendered chunks and the bundle in `generateBundle`, is read from the build when
 a hook reads it. A value read during the build stays readable, but one read for
 the first time after the build finishes throws, and so does a plugin context
-that a plugin keeps: `This plugin context can no longer be used because its
-build has finished`.
+that a plugin keeps: `This plugin context or build data can no longer be used
+because its build has finished`.
 
 Cloudflare Workers limits the JavaScript heap and Wasm memory of an isolate to
 128 MB. Test representative bundles with `wrangler dev` before production, and

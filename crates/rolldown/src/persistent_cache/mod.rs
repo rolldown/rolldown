@@ -1,6 +1,7 @@
 //! The persistent scan cache: saves the result of the scan hooks of each module to disk and
 //! reuses it after a restart. See `internal-docs/persistent-cache/implementation.md`.
 
+mod binary_identity;
 mod codec;
 pub mod saved_result;
 
@@ -31,9 +32,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use self::saved_result::SavedResult;
 
-/// An input of every module key, with `CacheOptions::package_version`. The Rolldown version stands
-/// in for a cache version: a new version can change the result of a module in ways that no other
-/// input shows.
+/// An input of every module key. See `hash_rolldown_identity`.
 const ROLLDOWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub type SharedPersistentScanCache = Arc<PersistentScanCache>;
@@ -67,8 +66,11 @@ impl PersistentScanCache {
     let options_hash = options_hash?;
 
     let mut hasher = Xxh3Default::new();
-    hash_str(&mut hasher, ROLLDOWN_VERSION);
-    hash_str(&mut hasher, cache_options.package_version.as_deref().unwrap_or_default());
+    hash_rolldown_identity(
+      &mut hasher,
+      cache_options.package_version.as_deref(),
+      binary_identity::binary_identity(),
+    );
     hash_str(&mut hasher, cache_options.cache_key.as_deref().unwrap_or_default());
     hasher.update(&[u8::from(cache_options.watch_mode.unwrap_or(false))]);
     hasher.update(&options_hash.to_le_bytes());
@@ -617,6 +619,25 @@ fn hash_str(hasher: &mut Xxh3Default, value: &str) {
   hasher.update(value.as_bytes());
 }
 
+/// These inputs stand in for a cache version: another Rolldown can change the result of a module
+/// in ways that no other input shows. The versions tell releases and previews apart. The content
+/// hash of the binary also tells apart local builds, which keep one version.
+fn hash_rolldown_identity(
+  hasher: &mut Xxh3Default,
+  package_version: Option<&str>,
+  binary_identity: Option<u128>,
+) {
+  hash_str(hasher, ROLLDOWN_VERSION);
+  hash_str(hasher, package_version.unwrap_or_default());
+  match binary_identity {
+    Some(identity) => {
+      hasher.update(&[1]);
+      hasher.update(&identity.to_le_bytes());
+    }
+    None => hasher.update(&[0]),
+  }
+}
+
 /// Runs file system work off the async runtime, as `load_source` does.
 async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
   #[cfg(not(target_family = "wasm"))]
@@ -629,5 +650,26 @@ async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
   #[cfg(target_family = "wasm")]
   {
     f()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use xxhash_rust::xxh3::Xxh3Default;
+
+  use super::hash_rolldown_identity;
+
+  fn key(package_version: Option<&str>, binary_identity: Option<u128>) -> u128 {
+    let mut hasher = Xxh3Default::new();
+    hash_rolldown_identity(&mut hasher, package_version, binary_identity);
+    hasher.digest128()
+  }
+
+  #[test]
+  fn binaries_with_one_version_and_different_bytes_get_different_keys() {
+    assert_eq!(key(Some("1.0.0"), Some(1)), key(Some("1.0.0"), Some(1)));
+    assert_ne!(key(Some("1.0.0"), Some(1)), key(Some("1.0.0"), Some(2)));
+    assert_ne!(key(Some("1.0.0"), Some(1)), key(Some("1.0.0"), None));
+    assert_ne!(key(Some("1.0.0"), None), key(Some("1.0.1"), None));
   }
 }

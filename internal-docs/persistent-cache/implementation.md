@@ -494,18 +494,26 @@ only when at least half of its data is expired.
   work together.
 - The runtime module specifier is never saved in resolve results. A saved
   result without a key for an import falls back to resolving it normally.
-- A saved result has no format number of its own. The module key hashes the
-  Rolldown crate version (`ROLLDOWN_VERSION` in `persistent_cache/mod.rs`) and
-  the `rolldown` package version (`cache_options.package_version`, hashed in
-  `PersistentScanCache::new`). So another release, or another pkg.pr.new
-  preview (package version `X.Y.Z+commit.<sha>`), never finds the entry.
-- Local builds from different branches share one version string, so they can
-  find each other's entries. Most encoding changes then fail to decode:
-  `SavedResult::decode` reads fields in a fixed order and needs
-  `d.is_empty()` at the end, and a failed decode is "not found". But a change
-  that keeps the byte layout and changes the meaning of a value can decode
-  into wrong data. Clear the cache directory when you switch between such
-  local builds.
+- A saved result has no format number of its own. Instead the module key
+  hashes three inputs that say which Rolldown made it
+  (`hash_rolldown_identity` in `persistent_cache/mod.rs`):
+  - the Rolldown crate version (`ROLLDOWN_VERSION`)
+  - the `rolldown` package version (`cache_options.package_version`). A
+    pkg.pr.new preview has the package version `X.Y.Z+commit.<sha>`.
+  - the content hash of the native binary that holds the running code
+    (`binary_identity.rs`). This is the `.node` file of the binding, or the
+    executable when Rolldown is linked into it, as in Rust tests. Its path
+    comes from `dladdr` on Unix and from `GetModuleHandleExW` on Windows.
+- So a rebuilt local binary gets new keys, even when it keeps the version.
+  Release and preview binaries have the same bytes after every install, so
+  their keys stay across reinstalls and on CI. The file time is not used,
+  because pnpm writes installed files with the install time.
+- On wasm the code has no file, so the key holds only the two versions.
+- The binary is read in 1 MiB parts and hashed with xxh3 once per process,
+  the first time a bundler turns the cache on. On an Apple M4 Pro this takes
+  about 1.5 ms for a 19 MB release binding and about 14 ms for a 153 MB local
+  debug binding. The dev profile builds `xxhash-rust` with `opt-level = 3`;
+  without it, the debug binding takes about 250 ms.
 
 ## Related
 

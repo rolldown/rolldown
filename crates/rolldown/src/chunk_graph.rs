@@ -272,7 +272,6 @@ impl ChunkGraph {
     idx
   }
 
-  /// Not removed by post-chunk-optimization (order-wrap lowering can remove chunks).
   /// Whether the entry facade loads the implementation and re-exports its namespace.
   /// The facade also runs entry initialization, so importers only read the namespace.
   pub fn entry_facade_forwards_namespace(&self, chunk_idx: ChunkIdx, module: ModuleIdx) -> bool {
@@ -284,6 +283,7 @@ impl ChunkGraph {
         .is_some_and(|modules| modules.contains(&module))
   }
 
+  /// Not removed by post-chunk-optimization (order-wrap lowering can remove chunks).
   pub fn chunk_is_live(&self, chunk_idx: ChunkIdx) -> bool {
     self.post_chunk_optimization_operations.get(&chunk_idx)
       != Some(&PostChunkOptimizationOperation::Removed)

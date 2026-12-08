@@ -5,7 +5,7 @@
  */
 export type UniqueModuleId =
   | string
-  | { rawId: string; attributes?: Record<string, string>; sourcePhase?: boolean };
+  | { rawId: string; attributes?: Record<string, string>; phase?: 'evaluation' | 'source' };
 
 const ATTRIBUTES_MARKER_LENGTH = '&attributes='.length;
 const SOURCE_PHASE_MARKER = 'source';
@@ -15,14 +15,14 @@ function querySeparator(id: string): '&' | '?' {
 }
 
 /**
- * Builds the module id of `rawId` imported with `attributes`, in the source phase if
- * `sourcePhase` is `true`. Without attributes and phase it is `rawId` itself.
+ * Builds the module id of `rawId` imported with `attributes`, in the source phase if `phase` is
+ * `'source'`. Without attributes and the source phase it is `rawId` itself.
  *
  * @example
  * ```js
  * stringifyModuleId('/src/a.json', { type: 'json' });
  * // → '/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D'
- * stringifyModuleId('/src/a.wasm', undefined, true);
+ * stringifyModuleId('/src/a.wasm', undefined, 'source');
  * // → '/src/a.wasm?source'
  * ```
  *
@@ -31,10 +31,10 @@ function querySeparator(id: string): '&' | '?' {
 export function stringifyModuleId(
   rawId: string,
   attributes?: Record<string, string>,
-  sourcePhase?: boolean,
+  phase?: 'evaluation' | 'source',
 ): string {
   // The source phase marker comes before the attributes, as in the ids that Rolldown builds.
-  const id = sourcePhase ? `${rawId}${querySeparator(rawId)}${SOURCE_PHASE_MARKER}` : rawId;
+  const id = phase === 'source' ? `${rawId}${querySeparator(rawId)}${SOURCE_PHASE_MARKER}` : rawId;
   if (!attributes) return id;
   // Match ImportAttributes::from_entries. See internal-docs/import-attributes/implementation.md.
   const entries = Object.entries(attributes).filter(([key]) => key !== '__proto__');
@@ -62,11 +62,11 @@ function stripSourcePhaseMarker(id: string): string | undefined {
  * @example
  * ```js
  * parseModuleId('/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D');
- * // → { rawId: '/src/a.json', attributes: { type: 'json' }, sourcePhase: false }
+ * // → { rawId: '/src/a.json', attributes: { type: 'json' }, phase: 'evaluation' }
  * parseModuleId('/src/a.wasm?source');
- * // → { rawId: '/src/a.wasm', attributes: {}, sourcePhase: true }
+ * // → { rawId: '/src/a.wasm', attributes: {}, phase: 'source' }
  * parseModuleId('/src/a.js?raw');
- * // → { rawId: '/src/a.js?raw', attributes: {}, sourcePhase: false }
+ * // → { rawId: '/src/a.js?raw', attributes: {}, phase: 'evaluation' }
  * ```
  *
  * @category Utilities
@@ -74,13 +74,13 @@ function stripSourcePhaseMarker(id: string): string | undefined {
 export function parseModuleId(id: string): {
   rawId: string;
   attributes: Record<string, string>;
-  sourcePhase: boolean;
+  phase: 'evaluation' | 'source';
 } {
   const { withoutAttributes, attributes } = splitAttributes(id);
   const rawId = stripSourcePhaseMarker(withoutAttributes);
   return rawId === undefined
-    ? { rawId: withoutAttributes, attributes, sourcePhase: false }
-    : { rawId, attributes, sourcePhase: true };
+    ? { rawId: withoutAttributes, attributes, phase: 'evaluation' }
+    : { rawId, attributes, phase: 'source' };
 }
 
 function splitAttributes(id: string): {
@@ -113,9 +113,9 @@ function splitAttributes(id: string): {
 export function normalizeUniqueModuleId(id: UniqueModuleId): {
   rawId: string;
   attributes: Record<string, string>;
-  sourcePhase: boolean;
+  phase: 'evaluation' | 'source';
 } {
   return typeof id === 'object'
-    ? { rawId: id.rawId, attributes: id.attributes ?? {}, sourcePhase: id.sourcePhase ?? false }
+    ? { rawId: id.rawId, attributes: id.attributes ?? {}, phase: id.phase ?? 'evaluation' }
     : parseModuleId(id);
 }

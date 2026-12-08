@@ -126,9 +126,9 @@ export class PluginContextData {
   toModuleId(
     rawId: string,
     attributes: Record<string, string> | undefined,
-    sourcePhase = false,
+    phase: 'evaluation' | 'source' = 'evaluation',
   ): string {
-    return stringifyModuleId(rawId, this.importAttributes ? attributes : undefined, sourcePhase);
+    return stringifyModuleId(rawId, this.importAttributes ? attributes : undefined, phase);
   }
 
   /**
@@ -138,8 +138,8 @@ export class PluginContextData {
    */
   private moduleOptionKey(id: string): string {
     if (this.importAttributes) return id;
-    const { rawId, sourcePhase } = parseModuleId(id);
-    return stringifyModuleId(rawId, undefined, sourcePhase);
+    const { rawId, phase } = parseModuleId(id);
+    return stringifyModuleId(rawId, undefined, phase);
   }
 
   /** Merges the `meta` of a `load` or `transform` result into the `meta` of the module. */

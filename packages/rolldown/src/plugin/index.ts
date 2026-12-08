@@ -313,14 +313,14 @@ export interface ResolveIdExtraOptions {
    */
   importerAttributes: Record<string, string>;
   /**
-   * `true` when the importer is the source module of a
+   * `'source'` when the importer is the source module of a
    * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), for example the
-   * module that a `.wasm` file gives to `import source`.
+   * module that a `.wasm` file gives to `import source`, and `'evaluation'` for other importers.
    *
    * The phase of the import being resolved is not given: the phase does not change which module a
    * specifier resolves to.
    */
-  importerSourcePhase: boolean;
+  importerPhase: 'evaluation' | 'source';
 }
 
 /** @inline */
@@ -558,7 +558,7 @@ export interface FunctionPluginHooks {
     importer: string | undefined,
     extraOptions: Pick<
       ResolveIdExtraOptions,
-      'attributes' | 'importerRawId' | 'importerAttributes' | 'importerSourcePhase'
+      'attributes' | 'importerRawId' | 'importerAttributes' | 'importerPhase'
     >,
   ) => ResolveIdResult;
 

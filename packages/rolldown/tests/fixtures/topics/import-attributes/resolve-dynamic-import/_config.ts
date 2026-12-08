@@ -33,7 +33,7 @@ export default defineTest({
       attributes: { kind: 'x' },
       importerRawId: main,
       importerAttributes: {},
-      importerSourcePhase: false,
+      importerPhase: 'evaluation',
     });
   },
 });

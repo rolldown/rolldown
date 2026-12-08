@@ -11,8 +11,8 @@ const loadCalls: Record<string, unknown> = {};
 const transformCalls: Record<string, unknown> = {};
 let loadedId: string | undefined;
 
-// Hooks see the phase of a module like its import attributes: `rawId` has no marker, and a
-// boolean gives the phase.
+// Hooks see the phase of a module like its import attributes: `rawId` has no marker, and `phase`
+// or `importerPhase` gives the phase.
 export default defineTest({
   config: {
     input: main,
@@ -22,8 +22,11 @@ export default defineTest({
     plugins: [
       {
         name: 'test-plugin',
-        resolveId(source, importer, { importerRawId, importerSourcePhase }) {
-          resolveCalls[source] = { importer, importerRawId, importerSourcePhase };
+        resolveId(source, importer, options) {
+          const { importerRawId, importerPhase } = options;
+          // The boolean that the binding sends is not part of the options.
+          const keys = Object.keys(options).filter((key) => key.startsWith('importer'));
+          resolveCalls[source] = { importer, importerRawId, importerPhase, keys };
         },
         load(id, { rawId, phase }) {
           loadCalls[id] = { rawId, phase };
@@ -31,12 +34,12 @@ export default defineTest({
         async transform(_code, id, { rawId, phase }) {
           transformCalls[id] = { rawId, phase };
           if (id === main) {
-            // An object id with `sourcePhase` loads the source module.
-            loadedId = (await this.load({ id: { rawId: wasm, sourcePhase: true } })).id;
-            // An object importer with `sourcePhase` reaches `resolveId` as the source module.
+            // An object id with `phase: 'source'` loads the source module.
+            loadedId = (await this.load({ id: { rawId: wasm, phase: 'source' } })).id;
+            // An object importer with `phase: 'source'` reaches `resolveId` as the source module.
             await this.resolve(
               './from-object-importer',
-              { rawId: wasm, sourcePhase: true },
+              { rawId: wasm, phase: 'source' },
               { skipSelf: false },
             );
           }
@@ -54,13 +57,15 @@ export default defineTest({
     expect(resolveCalls['./a.wasm']).toEqual({
       importer: main,
       importerRawId: main,
-      importerSourcePhase: false,
+      importerPhase: 'evaluation',
+      keys: ['importerRawId', 'importerAttributes', 'importerPhase'],
     });
     for (const source of ['node:fs', './from-object-importer']) {
       expect(resolveCalls[source]).toEqual({
         importer: wasmSourceId,
         importerRawId: wasm,
-        importerSourcePhase: true,
+        importerPhase: 'source',
+        keys: ['importerRawId', 'importerAttributes', 'importerPhase'],
       });
     }
   },

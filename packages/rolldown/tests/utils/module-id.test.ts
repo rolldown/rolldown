@@ -18,9 +18,9 @@ test('stringifyModuleId', () => {
     stringifyModuleId('/src/a.json', { type: 'json' }),
   );
   // The source phase marker comes before the attributes.
-  expect(stringifyModuleId('/src/a.wasm', undefined, true)).toBe('/src/a.wasm?source');
-  expect(stringifyModuleId('/src/a.wasm?v=1', {}, true)).toBe('/src/a.wasm?v=1&source');
-  expect(stringifyModuleId('/src/a.wasm', { type: 'x' }, true)).toBe(
+  expect(stringifyModuleId('/src/a.wasm', undefined, 'source')).toBe('/src/a.wasm?source');
+  expect(stringifyModuleId('/src/a.wasm?v=1', {}, 'source')).toBe('/src/a.wasm?v=1&source');
+  expect(stringifyModuleId('/src/a.wasm', { type: 'x' }, 'source')).toBe(
     '/src/a.wasm?source&attributes=%7B%22type%22%3A%22x%22%7D',
   );
 });
@@ -29,22 +29,22 @@ test('parseModuleId', () => {
   expect(parseModuleId('/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D')).toEqual({
     rawId: '/src/a.json',
     attributes: { type: 'json' },
-    sourcePhase: false,
+    phase: 'evaluation',
   });
   expect(parseModuleId('/src/icon.svg?raw&attributes=%7B%22type%22%3A%22text%22%7D')).toEqual({
     rawId: '/src/icon.svg?raw',
     attributes: { type: 'text' },
-    sourcePhase: false,
+    phase: 'evaluation',
   });
   expect(parseModuleId('/src/a.wasm?source')).toEqual({
     rawId: '/src/a.wasm',
     attributes: {},
-    sourcePhase: true,
+    phase: 'source',
   });
   expect(parseModuleId('/src/a.wasm?v=1&source&attributes=%7B%22type%22%3A%22x%22%7D')).toEqual({
     rawId: '/src/a.wasm?v=1',
     attributes: { type: 'x' },
-    sourcePhase: true,
+    phase: 'source',
   });
   for (const id of [
     '/src/a.js?raw',
@@ -60,6 +60,6 @@ test('parseModuleId', () => {
     '/src/a.wasm?resource',
     '/src/a.wasm?v=1&resource',
   ]) {
-    expect(parseModuleId(id)).toEqual({ rawId: id, attributes: {}, sourcePhase: false });
+    expect(parseModuleId(id)).toEqual({ rawId: id, attributes: {}, phase: 'evaluation' });
   }
 });

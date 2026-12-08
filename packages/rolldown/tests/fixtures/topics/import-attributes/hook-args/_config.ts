@@ -69,7 +69,7 @@ export default defineTest({
     expect(parseModuleId(depId)).toEqual({
       rawId: dep,
       attributes: { kind: 'x' },
-      sourcePhase: false,
+      phase: 'evaluation',
     });
   },
 });

@@ -422,8 +422,8 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
       this.nativeContext,
       () => `plugin \`${this.pluginName}\` called \`this.load\``,
     );
-    const { rawId, attributes, sourcePhase } = normalizeUniqueModuleId(options.id);
-    const id = this.data.toModuleId(rawId, attributes, sourcePhase);
+    const { rawId, attributes, phase } = normalizeUniqueModuleId(options.id);
+    const id = this.data.toModuleId(rawId, attributes, phase);
     if (id === this.currentLoadingModule) {
       this.onLog(LOG_LEVEL_WARN, logCycleLoading(this.pluginName, this.currentLoadingModule));
     }
@@ -447,7 +447,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
         .load(rawId, attributes, options.moduleSideEffects ?? undefined, resolveDependencies, {
           packageJsonPath: options.packageJsonPath ?? undefined,
           moduleOptionsReceipt,
-          sourcePhase,
+          sourcePhase: phase === 'source',
         })
         .catch(() => {
           // avoid reusing the promise if it's an error
@@ -469,7 +469,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     options?: PluginContextResolveOptions,
   ): Promise<ResolvedId | null> {
     if (typeof importer === 'object' && importer !== null) {
-      importer = stringifyModuleId(importer.rawId, importer.attributes, importer.sourcePhase);
+      importer = stringifyModuleId(importer.rawId, importer.attributes, importer.phase);
     }
     let receipt: number | undefined = undefined;
     if (options != null) {

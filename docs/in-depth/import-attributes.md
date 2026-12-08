@@ -243,12 +243,12 @@ Use `parseModuleId` and `stringifyModuleId` from `rolldown/utils` to work with t
 function parseModuleId(id: string): {
   rawId: string;
   attributes: Record<string, string>;
-  sourcePhase: boolean;
+  phase: 'evaluation' | 'source';
 };
 function stringifyModuleId(
   rawId: string,
   attributes?: Record<string, string>,
-  sourcePhase?: boolean,
+  phase?: 'evaluation' | 'source',
 ): string;
 ```
 
@@ -256,7 +256,7 @@ function stringifyModuleId(
 import { parseModuleId, stringifyModuleId } from 'rolldown/utils';
 
 parseModuleId('/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D');
-// → { rawId: '/src/a.json', attributes: { type: 'json' }, sourcePhase: false }
+// → { rawId: '/src/a.json', attributes: { type: 'json' }, phase: 'evaluation' }
 
 stringifyModuleId('/src/a.json', { type: 'json' });
 // → '/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D'

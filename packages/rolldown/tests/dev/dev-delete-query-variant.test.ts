@@ -28,26 +28,45 @@ function dev(
   });
 }
 
-// The query of a tab that loaded the output in `dir/dist` and holds nothing else.
-async function tabQuery(dir: string): Promise<string> {
-  const { DevRuntime }: typeof DevRuntimeModule = await import(
-    import.meta.resolve('rolldown/experimental/runtime')
-  );
-  const runtime = new DevRuntime();
-  runtime.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
-  const code = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
-  for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
-    vm.runInThisContext(`(__rolldown_runtime__) => {\n${graph}\n}`)(runtime);
+// One tab per engine. It loaded the output in `dir/dist`, holds the graph rows of the routes it
+// pulled, and ran nothing.
+const tabs = new WeakMap<DevEngine, DevRuntimeModule.DevRuntime>();
+
+async function tabOf(engine: DevEngine, dir: string): Promise<DevRuntimeModule.DevRuntime> {
+  let tab = tabs.get(engine);
+  if (!tab) {
+    const { DevRuntime }: typeof DevRuntimeModule = await import(
+      import.meta.resolve('rolldown/experimental/runtime')
+    );
+    tab = new DevRuntime();
+    tab.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
+    const code = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
+    for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
+      runInTab(graph, tab);
+    }
+    tabs.set(engine, tab);
   }
-  return runtime.encodeHave(new Set());
+  return tab;
 }
 
-// Compiles the lazy route of `proxyId` for a tab that holds nothing.
+function runInTab(code: string, tab: DevRuntimeModule.DevRuntime): void {
+  vm.runInThisContext(`(__rolldown_runtime__) => {\n${code}\n}`)(tab);
+}
+
+// Pulls the lazy route of `proxyId` for the engine's tab, and registers what the payload carries.
+// The rows of a payload give numbers to the routes that the route imports.
 async function visit(engine: DevEngine, dir: string, proxyId: string) {
-  const response = await engine.compileEntry(proxyId, await tabQuery(dir));
-  if (response.type !== 'Chunk') {
-    throw new Error(`expected a chunk, got a reload: ${response.reason}`);
+  const tab = await tabOf(engine, dir);
+  const target = path
+    .relative(dir, proxyId.slice(0, -'?rolldown-lazy=1'.length))
+    .split(path.sep)
+    .join('/');
+  if (!tab.nums.has(target)) throw new Error(`the tab has no number for ${target}`);
+  const response = await engine.renderPatch(tab.encodeHave(new Set(), new Set([target])));
+  if (response.type !== 'Patch') {
+    throw new Error(`expected a payload, got a reload: ${response.reason}`);
   }
+  runInTab(response.code, tab);
   return response;
 }
 

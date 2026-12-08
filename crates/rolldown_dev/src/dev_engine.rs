@@ -2700,10 +2700,8 @@ mod tests {
       vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
     );
     engine.run().await.unwrap();
-    let x_proxy = format!("{}?rolldown-lazy=1", dir.join("x.js").to_string_lossy());
-    visit(&engine, &x_proxy).await.unwrap();
-    let dep_proxy = format!("{}?split?rolldown-lazy=1", dir.join("dep.js").to_string_lossy());
-    visit(&engine, &dep_proxy).await.unwrap();
+    visit(&engine, "x.js").await.unwrap();
+    visit(&engine, "dep.js?split").await.unwrap();
 
     std::fs::write(dir.join("main.js"), "console.log(1);\n").unwrap();
     std::fs::remove_file(dir.join("dep.js")).unwrap();
@@ -2762,8 +2760,7 @@ mod tests {
     ] {
       errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
     }
-    let proxy = format!("{}?rolldown-lazy=1", dir.join("r.js").to_string_lossy());
-    let visited = visit(&engine, &proxy).await;
+    let visited = visit(&engine, "r.js").await;
     // Wait for the task that the visit queued.
     engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
 
@@ -2807,8 +2804,7 @@ mod tests {
     ] {
       errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
     }
-    let proxy = format!("{}?rolldown-lazy=1", dir.join("r.js").to_string_lossy());
-    let visited = visit(&engine, &proxy).await;
+    let visited = visit(&engine, "r.js").await;
     // Run any task that the visit queued.
     engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
 
@@ -2871,12 +2867,8 @@ mod tests {
       vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
     );
     engine.run().await.unwrap();
-    for proxy in [
-      format!("{}?rolldown-lazy=1", dir.join("x.js").to_string_lossy()),
-      format!("{}?rolldown-lazy=1", dir.join("y.js").to_string_lossy()),
-      format!("{}?split?rolldown-lazy=1", dir.join("dep.js").to_string_lossy()),
-    ] {
-      visit(&engine, &proxy).await.unwrap();
+    for target in ["x.js", "y.js", "dep.js?split"] {
+      visit(&engine, target).await.unwrap();
     }
 
     let delete =

@@ -610,7 +610,10 @@ export interface ValueSpan {
 export declare class ResolverFactory {
   constructor(options?: NapiResolveOptions | undefined | null)
   static default(): ResolverFactory
-  /** Clone the resolver using the same underlying cache. */
+  /**
+   * Clone the resolver, reusing the underlying cache when tsconfig, package map, and Yarn PnP
+   * options are unchanged.
+   */
   cloneWithOptions(options: NapiResolveOptions): ResolverFactory
   /**
    * Clear the underlying cache.
@@ -618,6 +621,10 @@ export declare class ResolverFactory {
    * Warning: The caller must ensure that there're no ongoing resolution operations when calling this method. Otherwise, it may cause those operations to return an incorrect result.
    */
   clearCache(): void
+  /** Synchronously find the tsconfig associated with an absolute source file path. */
+  findTsconfigSync(filename: string): TsconfigResult | null
+  /** Asynchronously find the tsconfig associated with an absolute source file path. */
+  findTsconfigAsync(filename: string): Promise<TsconfigResult | null>
   /** Synchronously resolve `specifier` at an absolute path to a `directory`. */
   sync(directory: string, request: string): ResolveResult
   /** Asynchronously resolve `specifier` at an absolute path to a `directory`. */
@@ -685,9 +692,16 @@ export interface NapiResolveOptions {
   /**
    * Discover tsconfig automatically or use the specified tsconfig.json path.
    *
+   * * `'auto'`: find the tsconfig of each importing file, starting from the `tsconfig.json`
+   *   or `jsconfig.json` nearest to it. A file that no tsconfig lists in `files` or
+   *   `include` gets the nearest one. This works with `resolveFileSync` and
+   *   `resolveFileAsync`.
+   * * `'auto-strict'`: like `'auto'`, but a file that no tsconfig lists gets no tsconfig.
+   * * `TsconfigOptions`: use the given tsconfig for every importing file.
+   *
    * Default `None`
    */
-  tsconfig?: 'auto' | TsconfigOptions
+  tsconfig?: 'auto' | 'auto-strict' | TsconfigOptions
   /**
    * Alias for [ResolveOptions::alias] and [ResolveOptions::fallback].
    *
@@ -806,11 +820,12 @@ export interface NapiResolveOptions {
    */
   preferAbsolute?: boolean
   /**
-   * A list of resolve restrictions to restrict the paths that a request can be resolved on.
+   * A list of resolve restrictions to restrict the paths that a request can be resolved on:
+   * directory paths or `RegExp`s.
    *
    * Default `[]`
    */
-  restrictions?: Array<Restriction>
+  restrictions?: Array<string | RegExp | Restriction>
   /**
    * A list of directories where requests of server-relative URLs (starting with '/') are resolved.
    * On non-Windows systems these requests are resolved as an absolute path first.
@@ -859,6 +874,24 @@ export interface NapiResolveOptions {
    * Default: `false`
    */
   allowPackageExportsInDirectoryResolve?: boolean
+  /**
+   * How `resolveDtsSync` / `resolveDtsAsync` select an entry from the package.json
+   * `typesVersions` field.
+   *
+   * * `'latest'` or `true`: match as if the compiler were newer than any version range,
+   *   e.g. `*` and `>=3.1` match, `<=5.6` doesn't.
+   * * a TypeScript version such as `'6.0.3'`: match version ranges against it,
+   *   the same as `ts.resolveModuleName` running on that version.
+   *   A string that is not a version matches no range.
+   * * `false`: ignore the `typesVersions` field.
+   *
+   * Unless it is `false`, versioned types conditions such as `types@>=5.2` in
+   * `exports` / `imports` also match when their range matches and `types` is in
+   * `conditionNames`.
+   *
+   * Default `'latest'`
+   */
+  typesVersions?: boolean | 'latest' | (string & {})
 }
 
 export interface ResolveResult {
@@ -880,8 +913,8 @@ export interface ResolveResult {
 }
 
 /**
- * Alias Value for [ResolveOptions::alias] and [ResolveOptions::fallback].
- * Use struct because napi don't support structured union now
+ * Restriction object for [NapiResolveOptions::restrictions].
+ * Specify exactly one of `path` and `regex`.
  */
 export interface Restriction {
   path?: string
@@ -889,6 +922,41 @@ export interface Restriction {
 }
 
 export declare function sync(path: string, request: string): ResolveResult
+
+export interface Tsconfig {
+  files?: Array<string>
+  include?: Array<string>
+  exclude?: Array<string>
+  compilerOptions: TsconfigCompilerOptions
+}
+
+export interface TsconfigCompilerOptions {
+  baseUrl?: string
+  paths?: Record<string, Array<string>>
+  experimentalDecorators?: boolean
+  emitDecoratorMetadata?: boolean
+  strict?: boolean
+  strictNullChecks?: boolean
+  useDefineForClassFields?: boolean
+  rewriteRelativeImportExtensions?: boolean
+  jsx?: string
+  jsxFactory?: string
+  jsxFragmentFactory?: string
+  jsxImportSource?: string
+  verbatimModuleSyntax?: boolean
+  preserveValueImports?: boolean
+  importsNotUsedAsValues?: string
+  target?: string
+  module?: string
+  allowJs?: boolean
+  rootDirs?: Array<string>
+  outDir?: string
+  declarationDir?: string
+  resolveJsonModule?: boolean
+  checkJs?: boolean
+  customConditions?: Array<string>
+  moduleSuffixes?: Array<string>
+}
 
 /**
  * Tsconfig Options
@@ -909,6 +977,12 @@ export interface TsconfigOptions {
    * * `'auto'`: use the `references` field from tsconfig of `config_file`.
    */
   references?: 'auto'
+}
+
+export interface TsconfigResult {
+  /** The tsconfig file, followed by every file it read through `extends`. */
+  tsconfigFilePaths: Array<string>
+  tsconfig: Tsconfig
 }
 
 /** See <https://tc39.es/ecma426/#sec-source-map-format>. */

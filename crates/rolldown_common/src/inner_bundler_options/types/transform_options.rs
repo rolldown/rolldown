@@ -84,6 +84,9 @@ impl RawTransformOptions {
     match self.cache.entry(cache_key) {
       Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
       Entry::Vacant(vacant_entry) => {
+        if let Some(tsconfig) = tsconfig {
+          warnings.extend(BuildDiagnostic::tsconfig_warnings(tsconfig));
+        }
         let merged_options = Arc::new(merge_transform_options_with_tsconfig(
           self.base_options.as_ref().clone(),
           tsconfig,

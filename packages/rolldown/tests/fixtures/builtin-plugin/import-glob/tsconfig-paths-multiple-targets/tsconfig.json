@@ -1,5 +1,6 @@
 {
   "extends": "../../../../tsconfig.json",
+  "include": ["src"],
   "compilerOptions": {
     "paths": {
       "@x/*": ["./src/a/*", "./src/b/*"]

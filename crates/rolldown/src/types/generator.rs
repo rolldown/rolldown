@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   chunk_graph::ChunkGraph,
+  hmr::module_graph_delta::DevRowsView,
   stages::{
     generate_stage::{
       CarriedRender, InlineCommonChunksState, InlineReader,
@@ -41,12 +42,14 @@ pub struct GenerateContext<'a> {
   /// Pre-resolved paths for external modules (always a `FxHashMap` variant).
   /// Used instead of `options.paths` in sync rendering code to avoid deadlocks.
   pub resolved_paths: Option<&'a PathsOutputOption>,
-  /// `experimentalInlineCommonChunks` decisions: which chunks are records, who carries and reads
+  /// `inlineChunks` decisions: which chunks are records, who carries and reads
   /// them, and the bridge names.
   pub inline_state: &'a InlineCommonChunksState,
   /// The records this file carries, each finalized and printed for this file, dependencies first.
   pub carried_renders: Vec<CarriedRender>,
   pub hoisted_keep_names: &'a FxHashMap<ModuleIdx, Vec<(CompactStr, CompactStr)>>,
+  /// `Some` in dev mode.
+  pub dev_rows: Option<&'a DevRowsView>,
 }
 
 impl GenerateContext<'_> {

@@ -1,0 +1,80 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+import { t as init_m0 } from "./m0.js";
+export * from "ext1";
+export { n as v2 } from "./m2.js";
+export * from "ext0";
+init_m0();
+
+```
+
+## e1.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_m0 } from "./m0.js";
+// m1.js
+function init_m1() {
+	return (init_m1 = __esmMin((() => {
+		init_m0();
+	})))();
+}
+init_m1();
+
+```
+
+## e2.js
+
+```js
+import { n as v2, t as init_m2 } from "./m2.js";
+export * from "ext0";
+init_m2();
+export { v2 };
+
+```
+
+## m0.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import "ext1";
+import { t as init_m2 } from "./m2.js";
+// m0.js
+function init_m0() {
+	return (init_m0 = __esmMin((() => {
+		init_m2();
+	})))();
+}
+export { init_m0 as t };
+
+```
+
+## m2.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import "ext0";
+// m2.js
+var v2;
+function init_m2() {
+	return (init_m2 = __esmMin((() => {
+		v2 = "val-2";
+	})))();
+}
+export { v2 as n, init_m2 as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __reExport as r, __esmMin as t };
+
+```

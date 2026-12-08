@@ -123,6 +123,7 @@ function normalizeExpectedError(error) {
 	if (clone.message) {
 		clone.message = '[message]';
 	}
+	delete clone.originalMessage
 
 	// Normalize position values since SWC and Oxc may report different locations
 	if (clone.pos === undefined) {

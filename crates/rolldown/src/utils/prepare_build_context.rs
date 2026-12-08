@@ -178,7 +178,7 @@ fn verify_raw_options(
   if errors.is_empty() { Ok(warnings) } else { Err(errors.into()) }
 }
 
-/// `experimentalInlineCommonChunks` only works on one output shape. Any other shape is a
+/// `inlineChunks` only works on one output shape. Any other shape is a
 /// configuration error, so `maxSize > 0` either applies the selection rules or fails, never
 /// silently does nothing. See internal-docs/inline-common-chunks/design.md.
 fn verify_inline_common_chunks_options(
@@ -226,8 +226,11 @@ fn verify_inline_common_chunks_options(
     "`output.strictExecutionOrder` not to be `false` (when omitted, it is turned on)",
   );
   require(
-    matches!(raw_options.preserve_entry_signatures, Some(PreserveEntrySignatures::False)),
-    "`preserveEntrySignatures` to be explicitly set to `false`",
+    matches!(
+      raw_options.preserve_entry_signatures,
+      Some(PreserveEntrySignatures::False | PreserveEntrySignatures::ExportsOnly)
+    ),
+    "`preserveEntrySignatures` to be explicitly set to `false` to allow removing unused entry exports or to `'exports-only'` to preserve them",
   );
   require(raw_options.preserve_modules != Some(true), "`output.preserveModules` to be off");
   let experimental = raw_options.experimental.as_ref();
@@ -269,9 +272,23 @@ pub fn prepare_build_context(
   let inline_common_chunks =
     inline_common_chunks.map(|options| NormalizedInlineCommonChunksOptions {
       max_size: options.max_size.unwrap_or(0.0) as usize,
-      max_duplicated_size: options.max_duplicated_size.map_or(u64::MAX, |size| size as u64),
+      max_duplicated_size: options.max_duplicated_size.map_or(50 * 1024, |size| size as u64),
       exclude: options.exclude.clone().unwrap_or_default(),
     });
+
+  if !strict_execution_order
+    && raw_options
+      .experimental
+      .as_ref()
+      .is_some_and(rolldown_common::ExperimentalOptions::is_on_demand_wrapping_enabled)
+  {
+    warnings.push(
+      BuildDiagnostic::invalid_option(
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder,
+      )
+      .with_severity_warning(),
+    );
+  }
 
   let format = raw_options.format.unwrap_or(crate::OutputFormat::Esm);
 

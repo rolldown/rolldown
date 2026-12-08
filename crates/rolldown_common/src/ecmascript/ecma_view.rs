@@ -15,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
   ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
   ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
-  SymbolRef, side_effects::DeterminedSideEffects,
+  SymbolRef, dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
 };
 
 /// The scan results of a module that change when the build keeps the deferred evaluation of
@@ -241,6 +241,7 @@ pub struct EcmaView {
   /// Members called on a dynamic import's namespace, e.g. `foo` in
   /// `import('mod').then(ns => ns.foo())`.
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
+  pub dynamic_import_rec_exports_usage: FxHashMap<ImportRecordIdx, DynamicImportExportsUsage>,
   /// `Some` only for a module with an `import defer` that the scanner kept.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
 }

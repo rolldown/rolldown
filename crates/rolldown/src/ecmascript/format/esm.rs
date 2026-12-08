@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use rolldown_common::{
   AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, ExportsKind,
-  ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
-  Specifier, StaticImport, SymbolRef, WrapKind,
+  ExternalModule, ImportKind, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY, Specifier, StaticImport,
+  SymbolRef, WrapKind,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -20,6 +20,7 @@ use super::{
 };
 use crate::{
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
+  hmr::module_graph_delta::RowsSession,
   types::generator::GenerateContext,
   utils::{
     chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
@@ -87,18 +88,11 @@ pub fn render_esm<'code>(
   if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
     if matches!(entry_module.exports_kind, ExportsKind::Esm) {
       for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        let importee = &ctx.link_output.module_table[importee_idx];
-        if let Some(m) = importee.as_external() {
-          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // The attributes are part of the external module in both modes, so every import and
-          // re-export of it carries them.
-          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
-          source_joiner.append_source(concat_string!(
-            "export * from ",
-            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
-            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
-            "\n"
-          ));
+        if ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_idx)) {
+          continue;
+        }
+        if let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_idx, false) {
+          source_joiner.append_source(stmt);
         }
       }
     }
@@ -140,16 +134,14 @@ fn render_chunk_content(
     return;
   }
   // Dev chunks register graph rows for HMR after the runtime is available and before the user modules run.
-  let mut dev_graph_prelude = if ctx.options.is_dev_mode_enabled() {
+  let mut dev_graph_prelude = ctx.dev_rows.and_then(|dev_rows| {
     crate::hmr::module_graph_delta::render_register_graph_source(
       &ctx.link_output.module_table,
       ctx.chunk.modules.iter().copied(),
       &ctx.link_output.user_defined_entry_modules,
-      None,
+      RowsSession::Build(dev_rows),
     )
-  } else {
-    None
-  };
+  });
   // The per-module runtime checks below are reached through `take_if`, so they run only
   // while a prelude is still pending — never in production, and at most until the runtime
   // module is found in dev.
@@ -465,7 +457,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       StaticImport::External(importee_id) => {
         let named_imports = direct_external_imports.get(&importee_id);
         let factory = require_import.filter(|&(module, _)| module == importee_id);
-        if named_imports.is_none() && factory.is_none() {
+        let hoisted_star =
+          ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_id));
+        if named_imports.is_none() && factory.is_none() && !hoisted_star {
           continue;
         }
         let importee = &ctx.link_output.module_table[importee_id]
@@ -490,6 +484,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             importee.attributes.to_with_clause(ascii_only),
             ascii_only,
           );
+        }
+        if hoisted_star && let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_id, true) {
+          s += &stmt;
         }
         continue;
       }
@@ -566,6 +563,25 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
   (!s.is_empty()).then_some(s)
 }
 
+fn render_esm_entry_star_reexport(
+  ctx: &GenerateContext<'_>,
+  importee_idx: ModuleIdx,
+  semicolon: bool,
+) -> Option<String> {
+  let m = ctx.link_output.module_table[importee_idx].as_external()?;
+  let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
+  let ascii_only = ctx.options.charset.is_ascii();
+  // The attributes are part of the external module in both modes, so every import and re-export of
+  // it carries them.
+  let with_clause = m.attributes.to_with_clause(ascii_only);
+  Some(concat_string!(
+    "export * from ",
+    to_ecma_string_literal(&ext_name, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    if semicolon { ";\n" } else { "\n" }
+  ))
+}
+
 /// The call in the init chunk of a deferred module (`plan_lazy_host_inits`): `init_x();`, or
 /// `await init_x();` when the module can evaluate top-level await. The init chunk imports
 /// `init_x` from the host of the module.
@@ -602,13 +618,22 @@ fn is_defer_phase_import(
 /// only in the defer phase gets no bare `import 'ext'` for its side effects.
 fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
   !ctx.options.experimental.is_import_defer_enabled()
-    || ctx.chunk.modules.iter().any(|module_idx| {
-      ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
-        module.import_records.iter().any(|rec| {
+    || ctx.chunk.modules.iter().any(|&module_idx| {
+      ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
+        let meta = &ctx.link_output.metas[module_idx];
+        module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
           rec.kind == ImportKind::Import
             && rec.resolved_module == Some(external_idx)
             && !rec.is_defer_phase()
-            && !rec.meta.contains(ImportRecordMeta::IsExportStar)
+            && ctx.chunk_graph.external_star_needs_chunk_import(
+              ctx.chunk_idx,
+              meta,
+              module_idx,
+              rec_idx,
+              rec.meta,
+              external_idx,
+              ctx.options.format,
+            )
         })
       })
     })

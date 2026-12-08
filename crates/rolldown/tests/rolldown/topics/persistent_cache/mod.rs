@@ -1344,6 +1344,7 @@ enum Change {
   RewriteWithOldMtime,
   /// As `RewriteWithOldMtime`, but the size and the `mtime` stay exactly the same, so only the
   /// `ctime` shows the change.
+  #[cfg(unix)]
   RewriteSameSizeWithOldMtime,
   /// The `transform` hook of `main.js` registers and reads `b.js`, and rewrites it with an old
   /// `mtime`. Then the module task of `b.js` reads `b.js` again for its module key.
@@ -1360,6 +1361,7 @@ impl Change {
       Change::RewriteBeforeRegister | Change::RewriteWithOldMtime => {
         ("b.js", "theme.json", "red", "blue")
       }
+      #[cfg(unix)]
       Change::RewriteSameSizeWithOldMtime => ("b.js", "theme.json", "red", "tan"),
       Change::RewriteModuleFileWithOldMtime => {
         ("main.js", "b.js", "export const b = 'b';\n", "export const b = 'changed';\n")
@@ -1387,6 +1389,7 @@ impl Changer {
   fn rewrite(&self) {
     let (_, file, _, new) = self.change.files();
     let path = self.dir.join(file);
+    #[cfg(unix)]
     let before = std::fs::metadata(&path).and_then(|metadata| metadata.modified()).unwrap();
     #[cfg(unix)]
     let ctime_before = ctime(&path);
@@ -1394,22 +1397,20 @@ impl Changer {
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     match self.change {
       Change::RewriteWithOldMtime | Change::RewriteModuleFileWithOldMtime => set_old_mtime(&path),
+      #[cfg(unix)]
       Change::RewriteSameSizeWithOldMtime => {
         // The same `mtime` as before, to the nanosecond. On Linux, the `ctime` comes from a coarse
         // clock, so the write can get the `ctime` of the fixture write. Then nothing can show the
         // change. Set the `mtime` again until the `ctime` is another one.
         file.set_modified(before).unwrap();
-        #[cfg(unix)]
-        {
-          for _ in 0..1000 {
-            if ctime(&path) != ctime_before {
-              break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-            file.set_modified(before).unwrap();
+        for _ in 0..1000 {
+          if ctime(&path) != ctime_before {
+            break;
           }
-          assert_ne!(ctime(&path), ctime_before, "the rewrite should change the ctime");
+          std::thread::sleep(Duration::from_millis(1));
+          file.set_modified(before).unwrap();
         }
+        assert_ne!(ctime(&path), ctime_before, "the rewrite should change the ctime");
       }
       _ => file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap(),
     }

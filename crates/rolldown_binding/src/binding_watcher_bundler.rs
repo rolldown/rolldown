@@ -25,7 +25,9 @@ impl BindingWatcherBundler {
     let hold = self.option_callbacks.hold();
     spawn_boxed_future(env, async move {
       let _hold = hold;
-      inner.close().await.map_err(|e| napi::Error::from_reason(e.to_string()))?;
+      // As in Rollup, a close during a running close returns at once: a `closeBundle` hook may
+      // await the close of its own result.
+      inner.close_unless_closing().await.map_err(|e| napi::Error::from_reason(e.to_string()))?;
       Ok(())
     })
   }

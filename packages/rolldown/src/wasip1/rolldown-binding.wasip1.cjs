@@ -1073,6 +1073,12 @@ function __drainWasiAsyncWork() {
  * spawned are already registered and loaded.
  *
  * Not `terminateAllThreads()`: that one recreates the pool it just shut down.
+ *
+ * `@emnapi/wasi-threads` 2.3.0 (pinned by `@emnapi/core` 2.0.0-beta.5) returns
+ * the promise of the `worker.terminate()` it starts, which is what the wait
+ * below needs. Older releases drop that promise and return nothing; only then
+ * is the worker terminated a second time, for a promise that settles at its
+ * exit.
  */
 function __terminateWasiWorkers() {
   const cleanupErrors = []
@@ -1083,13 +1089,15 @@ function __terminateWasiWorkers() {
     let result
     try {
       if (threadManager) {
-        threadManager.terminateWorker(worker)
+        result = threadManager.terminateWorker(worker)
         // `terminateWorker` leaves behind a reporter that logs every message
         // still queued on the port, which Node flushes on exit. Nothing is
         // listening for those any more.
         worker.onmessage = undefined
       }
-      result = worker.terminate()
+      if (!__isThenable(result)) {
+        result = worker.terminate()
+      }
     } catch (error) {
       cleanupErrors.push(error)
       continue
@@ -1531,6 +1539,52 @@ __completeWasiDisposal = __removeWasiExitListener
 // is leaving and those promises have no observer left anyway.
 __retainWasiRollbackForRetry = __registerWasiExitListener
 
+function __supportsContextAutoDestroyOption(__context) {
+  if (!__context) {
+    return false
+  }
+  // @emnapi/runtime 2.0.0-beta.5 and later: `abort()` is public, and every
+  // such release takes the option. Before it, the private
+  // `_removeBeforeExitListener` (2.0.0-beta.4), else the version.
+  if (typeof __context.abort === 'function') {
+    return true
+  }
+  if (typeof __context._removeBeforeExitListener === 'function') {
+    return true
+  }
+  try {
+    const __v =
+      typeof __context.getRuntimeVersions === 'function'
+        ? __context.getRuntimeVersions()?.version
+        : undefined
+    if (typeof __v === 'string') {
+      const __m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(
+        __v,
+      )
+      if (__m) {
+        const __major = Number(__m[1])
+        const __minor = Number(__m[2])
+        const __patch = Number(__m[3])
+        const __pre = __m[4]
+        if (__major > 2) {
+          return true
+        }
+        if (__major === 2) {
+          if (__minor > 0 || __patch > 0 || __pre === undefined) {
+            return true
+          }
+          const __beta = /^beta\.(\d+)$/.exec(__pre)
+          if (__beta) {
+            return Number(__beta[1]) >= 4
+          }
+          return /^rc(?:\.|$)/.test(__pre)
+        }
+      }
+    }
+  } catch {}
+  return false
+}
+
 function __captureEmnapiAutoDestroyListener() {
   if (
     typeof process.prependListener !== 'function' ||
@@ -1551,11 +1605,11 @@ function __captureEmnapiAutoDestroyListener() {
   } catch {
     return
   }
-  return () => {
+  return (__shouldRemove) => {
     try {
       process.removeListener('newListener', __captureListener)
     } catch {}
-    if (__autoDestroyListener !== undefined) {
+    if (__shouldRemove && __autoDestroyListener !== undefined) {
       try {
         process.removeListener('beforeExit', __autoDestroyListener)
       } catch {}
@@ -1564,22 +1618,26 @@ function __captureEmnapiAutoDestroyListener() {
 }
 
 try {
-  const __finishAutoDestroyCapture = __captureEmnapiAutoDestroyListener()
+  const __releaseAutoDestroyListener = __captureEmnapiAutoDestroyListener()
   try {
     __emnapiContext = __wrapEmnapiContextDestroyForSettlement(
       __emnapiCreateContext({ autoDestroy: false }),
       __prepareWasmEnvCleanup,
       __isPreparingWasmEnvCleanup,
     )
-    // emnapi 2.x still registers an unconditional once-listener for
-    // beforeExit that auto-destroys the context, and suppressDestroy() only
-    // neutralizes its callback without removing it. This loader owns cleanup
-    // through its 'exit' listener, so emnapi's listener is captured and
-    // removed; suppressDestroy() remains the safety net when removal fails.
+    // On @emnapi/runtime >= 2.0.0-beta.4, `{ autoDestroy: false }` skips
+    // registering a process.once('beforeExit') listener altogether, and
+    // suppressDestroy() removes any registered listener. Older emnapi releases
+    // (1.x, 2.0.0-beta.2/beta.3) ignore `autoDestroy: false` and leave the
+    // listener attached after suppressDestroy(); only for those runtimes do we
+    // remove the captured listener, so an app listener registered during
+    // beta.4+ setup (e.g. from an async_hooks init callback) is never removed.
     __emnapiContext.suppressDestroy()
   } finally {
-    // Remove only the exact emnapi callback captured above.
-    __finishAutoDestroyCapture?.()
+    __releaseAutoDestroyListener?.(
+      __emnapiContext !== undefined &&
+        !__supportsContextAutoDestroyOption(__emnapiContext),
+    )
   }
 
   ;({

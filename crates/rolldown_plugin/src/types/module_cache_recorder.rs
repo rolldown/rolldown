@@ -57,7 +57,6 @@ pub enum RecordedAction {
     fn_asset_filename: Option<String>,
     fn_sanitized_file_name: Option<String>,
   },
-  EmitFileAsync(EmittedAsset),
   EmitChunk(EmittedChunk),
   EmitPrebuiltChunk(EmittedPrebuiltChunk),
   AssociateModuleWithFileRef {

@@ -104,8 +104,8 @@ function __resolveInstanceMemory(__options) {
     )
   }
   // The intrinsic getters above accept a genuine Memory from ANY realm, but
-  // the loader's dependencies do not: `WASI.setMemory` in
-  // `@napi-rs/wasm-runtime` and emnapi identify a Memory with a realm-local
+  // `WASI._setMemory` in `@tybys/wasm-util` (and older `@emnapi/core`
+  // releases before 2.0.0-beta.4) still identify a Memory with a realm-local
   // `instanceof`. A Memory built in another realm (a `node:vm` context, a
   // same-origin iframe) would pass every check here and only fail deep inside
   // initialization. Reject it up front, and before the claim below, so the
@@ -221,9 +221,10 @@ async function __normalizeModuleForEmnapi(__module) {
       return __normalizedModule
     }
   }
-  // @emnapi/core currently performs realm-local `instanceof` checks after
-  // accepting the module. Structured cloning preserves compiled code without
-  // compiling bytes and produces a Module owned by the current realm.
+  // Older @emnapi/core releases (< 2.0.0-beta.4) perform realm-local
+  // `instanceof` checks after accepting the module. Structured cloning
+  // preserves compiled code without compiling bytes and produces a Module owned
+  // by the current realm.
   if (typeof structuredClone === 'function') {
     try {
       const __normalizedModule = structuredClone(__module)
@@ -307,6 +308,52 @@ function __wrapEmnapiContextDestroyForSettlement(
   return context
 }
 
+function __supportsContextAutoDestroyOption(__context) {
+  if (!__context) {
+    return false
+  }
+  // @emnapi/runtime 2.0.0-beta.5 and later: `abort()` is public, and every
+  // such release takes the option. Before it, the private
+  // `_removeBeforeExitListener` (2.0.0-beta.4), else the version.
+  if (typeof __context.abort === 'function') {
+    return true
+  }
+  if (typeof __context._removeBeforeExitListener === 'function') {
+    return true
+  }
+  try {
+    const __v =
+      typeof __context.getRuntimeVersions === 'function'
+        ? __context.getRuntimeVersions()?.version
+        : undefined
+    if (typeof __v === 'string') {
+      const __m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(
+        __v,
+      )
+      if (__m) {
+        const __major = Number(__m[1])
+        const __minor = Number(__m[2])
+        const __patch = Number(__m[3])
+        const __pre = __m[4]
+        if (__major > 2) {
+          return true
+        }
+        if (__major === 2) {
+          if (__minor > 0 || __patch > 0 || __pre === undefined) {
+            return true
+          }
+          const __beta = /^beta\.(\d+)$/.exec(__pre)
+          if (__beta) {
+            return Number(__beta[1]) >= 4
+          }
+          return /^rc(?:\.|$)/.test(__pre)
+        }
+      }
+    }
+  } catch {}
+  return false
+}
+
 function __captureEmnapiAutoDestroyListener(__process) {
   if (
     !__process ||
@@ -328,11 +375,11 @@ function __captureEmnapiAutoDestroyListener(__process) {
   } catch {
     return
   }
-  return () => {
+  return (__shouldRemove) => {
     try {
       __process.removeListener('newListener', __captureListener)
     } catch {}
-    if (__autoDestroyListener !== undefined) {
+    if (__shouldRemove && __autoDestroyListener !== undefined) {
       try {
         __process.removeListener('beforeExit', __autoDestroyListener)
       } catch {}
@@ -1008,7 +1055,7 @@ async function __createManagedEmnapiContext(
 ) {
   const __process =
     typeof process === 'object' && process !== null ? process : undefined
-  const __finishAutoDestroyCapture =
+  const __releaseAutoDestroyListener =
     __captureEmnapiAutoDestroyListener(__process)
   let __emnapiContext
   let __contextInitializationError
@@ -1019,18 +1066,22 @@ async function __createManagedEmnapiContext(
       __prepareEnvCleanup,
       __isPreparingEnvCleanup,
     )
-    // emnapi 2.x still registers an unconditional process.once('beforeExit')
-    // auto-destroy listener on Node hosts, and suppressDestroy() only
-    // neutralizes its callback without removing it. This loader must stay
-    // side-effect free per instance, so the listener is captured and removed;
-    // suppressDestroy() remains the safety net when removal is unavailable.
+    // On @emnapi/runtime >= 2.0.0-beta.4, `{ autoDestroy: false }` skips
+    // registering a process.once('beforeExit') listener altogether, and
+    // suppressDestroy() removes any registered listener. Older emnapi releases
+    // (1.x, 2.0.0-beta.2/beta.3) ignore `autoDestroy: false` and leave the
+    // listener attached after suppressDestroy(); only for those runtimes do we
+    // remove the captured listener, so an app listener registered during
+    // beta.4+ setup (e.g. from an async_hooks init callback) is never removed.
     __emnapiContext.suppressDestroy()
   } catch (error) {
     __contextInitializationError = error
     __contextInitializationFailed = true
   } finally {
-    // Remove only the exact emnapi callback captured above.
-    __finishAutoDestroyCapture?.()
+    __releaseAutoDestroyListener?.(
+      __emnapiContext !== undefined &&
+        !__supportsContextAutoDestroyOption(__emnapiContext),
+    )
   }
   if (__emnapiContext === undefined) {
     throw __contextInitializationError
@@ -1191,7 +1242,6 @@ async function __createInstance(
   __onManagedDestroyer,
 ) {
   const __module = await __resolveModule(__wasmInput)
-  const __emnapiModule = await __normalizeModuleForEmnapi(__module)
   const __wasi = new __WASI({
     version: 'preview1',
   })
@@ -1561,33 +1611,52 @@ async function __createInstance(
       await __registerCleanup(__destroyBeforeExit)
     }
     __emnapiContext.features.Buffer = Buffer
-    let __napiModule
-    ;({
-      instance: __napiInstance,
-      napiModule: __napiModule,
-    } = await __emnapiInstantiateNapiModule(__emnapiModule, {
-      context: __emnapiContext,
-      asyncWorkPoolSize: 0,
-      plugins: [__emnapiAsyncWorkPlugin, __emnapiTSFNPlugin],
-      wasi: __wasi,
-      overwriteImports(importObject) {
-        importObject.env = {
-          ...importObject.env,
-          ...importObject.napi,
-          ...importObject.emnapi,
-          memory: __wasmMemory,
-        }
-        return importObject
-      },
-      beforeInit({ instance }) {
-        __napiInstance = instance
-        for (const name of Object.keys(instance.exports)) {
-          if (name.startsWith('__napi_register__')) {
-            instance.exports[name]()
+    const __instantiateWithModule = (__targetModule) =>
+      __emnapiInstantiateNapiModule(__targetModule, {
+        context: __emnapiContext,
+        asyncWorkPoolSize: 0,
+        plugins: [__emnapiAsyncWorkPlugin, __emnapiTSFNPlugin],
+        wasi: __wasi,
+        overwriteImports(importObject) {
+          importObject.env = {
+            ...importObject.env,
+            ...importObject.napi,
+            ...importObject.emnapi,
+            memory: __wasmMemory,
           }
-        }
-      },
-    }))
+          return importObject
+        },
+        beforeInit({ instance }) {
+          __napiInstance = instance
+          for (const name of Object.keys(instance.exports)) {
+            if (name.startsWith('__napi_register__')) {
+              instance.exports[name]()
+            }
+          }
+        },
+      })
+    let __instantiatePromise
+    try {
+      __instantiatePromise = __instantiateWithModule(__module)
+    } catch (__instantiateError) {
+      // @emnapi/core < 2.0.0-beta.4 checks `wasmInput instanceof WebAssembly.Module`
+      // synchronously inside `load()` and throws `TypeError('Invalid wasm source')`
+      // before calling `WebAssembly.instantiate`. Any failure once instantiation
+      // begins rejects the returned Promise asynchronously and never enters here.
+      if (
+        __instantiateError instanceof TypeError &&
+        __instantiateError.message === 'Invalid wasm source' &&
+        !(__module instanceof WebAssembly.Module)
+      ) {
+        const __normalizedModule = await __normalizeModuleForEmnapi(__module)
+        __instantiatePromise = __instantiateWithModule(__normalizedModule)
+      } else {
+        throw __instantiateError
+      }
+    }
+    const { instance: __loadedInstance, napiModule: __napiModule } =
+      await __instantiatePromise
+    __napiInstance = __loadedInstance
     const __disposeTaskHost = __registerWorkerdCurrentThreadTaskHost(
       __napiModule.exports,
     )

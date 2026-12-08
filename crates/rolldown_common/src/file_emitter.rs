@@ -86,14 +86,17 @@ struct EmittedFile {
 #[derive(Debug)]
 pub struct FileEmitter {
   tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
-  source_hash_to_reference_id: FxDashMap<ArcStr, ArcStr>,
+  /// Maps the dedup key of an asset without an explicit file name to its reference id. The key is
+  /// the content hash in a build, and the content hash plus the rendered file name in dev mode
+  /// (see `emit_dev_asset`).
+  dedup_key_to_reference_id: FxDashMap<ArcStr, ArcStr>,
   names: FxDashMap<ArcStr, u32>,
   files: FxDashMap<ArcStr, EmittedFile>,
   chunks: FxDashMap<ArcStr, Arc<EmittedChunk>>,
   prebuilt_chunks: FxDashMap<ArcStr, Arc<EmittedPrebuiltChunk>>,
   /// True during the build phase (buildStart through buildEnd), false during the output
-  /// phase. Dedup only re-picks the shortest same-source name while this is true; see the
-  /// guard in `emit_file`.
+  /// phase. Outside dev mode, dedup only re-picks the shortest same-source name while this is
+  /// true; see the guard in `emit_file`.
   is_build_phase: AtomicBool,
   options: Arc<NormalizedBundlerOptions>,
   /// Mark the files that have been emitted to bundle.
@@ -113,7 +116,7 @@ impl FileEmitter {
   pub fn new(options: Arc<NormalizedBundlerOptions>) -> Self {
     Self {
       tx: Arc::new(Mutex::new(None)),
-      source_hash_to_reference_id: DashMap::default(),
+      dedup_key_to_reference_id: DashMap::default(),
       names: DashMap::default(),
       files: DashMap::default(),
       chunks: DashMap::default(),
@@ -195,7 +198,10 @@ impl FileEmitter {
 
     // Deduplicate assets if an explicit fileName is not provided
     if file.file_name.is_none() {
-      match self.source_hash_to_reference_id.entry(hash.clone()) {
+      if self.options.is_dev_mode_enabled() {
+        return self.emit_dev_asset(file, &hash, asset_filename_template, sanitized_file_name);
+      }
+      match self.dedup_key_to_reference_id.entry(hash.clone()) {
         Entry::Occupied(entry) => {
           let reference_id = entry.get().clone();
           if let Some(mut file_entry) = self.files.get_mut(&reference_id) {
@@ -297,6 +303,94 @@ impl FileEmitter {
       .into()
   }
 
+  /// In dev mode two emits share a file only when they have the same content and render the same
+  /// file name. So a file name depends only on the emit's own name and content, unless two
+  /// rendered names collide. It is set at emit and never changes, and a plugin that reads it in
+  /// `load` or `transform` (Vite's bundled dev does) keeps a valid URL. The reference id is seeded
+  /// by the same key, so it is the same in every emit order, also when the persistent cache
+  /// replays it.
+  fn emit_dev_asset(
+    &self,
+    mut file: EmittedAsset,
+    hash: &ArcStr,
+    filename_template: Option<FilenameTemplate>,
+    sanitized_file_name: Option<ArcStr>,
+  ) -> anyhow::Result<ArcStr> {
+    let (filename, immutable) =
+      self.render_file_name(hash, filename_template, sanitized_file_name)?;
+    let key: ArcStr = format!("{hash}\0{filename}").into();
+    match self.dedup_key_to_reference_id.entry(key.clone()) {
+      Entry::Occupied(entry) => {
+        let reference_id = entry.get().clone();
+        if let Some(mut file_entry) = self.files.get_mut(&reference_id) {
+          let output = &mut file_entry.asset;
+          if let Some(name) = file.name {
+            output.names.push(name);
+          }
+          if let Some(original_file_name) = file.original_file_name {
+            output.original_file_names.push(original_file_name);
+          }
+        }
+        Ok(reference_id)
+      }
+      Entry::Vacant(entry) => {
+        let reference_id = self.assign_reference_id(&key);
+        // A rendered name that is already taken, compared without letter case, gets a suffix, so
+        // the later emit's name depends on the emit order. For different content with the same
+        // name (a template without `[hash]`) a build does the same. Same-content names that differ
+        // only in letter case share one file in a build, but get two files here.
+        file.file_name = Some(make_unique_name(&filename, &self.names));
+        file.immutable = immutable;
+        // Insert into self.files while the VacantEntry holds its shard lock,
+        // so any concurrent Occupied branch always finds the files entry.
+        self.insert_new_file(&mut file, hash, reference_id.clone(), None, None)?;
+        entry.insert(reference_id.clone());
+        Ok(reference_id)
+      }
+    }
+  }
+
+  /// Renders the asset file name template, without the suffix that keeps file names unique.
+  /// Returns the file name and whether it holds the content hash.
+  fn render_file_name(
+    &self,
+    hash: &ArcStr,
+    filename_template: Option<FilenameTemplate>,
+    sanitized_file_name: Option<ArcStr>,
+  ) -> anyhow::Result<(ArcStr, bool)> {
+    let sanitized_file_name = sanitized_file_name.expect("should has sanitized file name");
+    let path = Path::new(sanitized_file_name.as_str());
+    // Extract extension from the filename only
+    let extension = path.extension().and_then(OsStr::to_str);
+    // Extract name including directory path, but without extension
+    // e.g., "foo/bar.txt" -> "foo/bar", "bar.txt" -> "bar"
+    // Security: normalize path and filter out dangerous components
+    let name = path.file_stem().and_then(OsStr::to_str).map(|stem| {
+      if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        // Normalize to resolve ".." and "." where possible, then convert to forward slashes
+        normalize_path_buf_to_slash(parent.join(stem))
+      } else {
+        stem.to_string()
+      }
+    });
+    let filename_template =
+      filename_template.expect("should has filename template without filename");
+    let mut immutable = false;
+    let filename = filename_template
+      .render(
+        name.as_deref(),
+        None,
+        Some(extension.unwrap_or_default()),
+        None,
+        Some(|len: Option<usize>| {
+          immutable = true;
+          Ok(&hash[..len.map_or(8, |len| len.clamp(1, 21))])
+        }),
+      )?
+      .into();
+    Ok((filename, immutable))
+  }
+
   pub fn generate_file_name(
     &self,
     file: &mut EmittedAsset,
@@ -306,36 +400,8 @@ impl FileEmitter {
     replaced_file_name: Option<&ArcStr>,
   ) -> anyhow::Result<()> {
     if file.file_name.is_none() {
-      let sanitized_file_name = sanitized_file_name.expect("should has sanitized file name");
-      let path = Path::new(sanitized_file_name.as_str());
-      // Extract extension from the filename only
-      let extension = path.extension().and_then(OsStr::to_str);
-      // Extract name including directory path, but without extension
-      // e.g., "foo/bar.txt" -> "foo/bar", "bar.txt" -> "bar"
-      // Security: normalize path and filter out dangerous components
-      let name = path.file_stem().and_then(OsStr::to_str).map(|stem| {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-          // Normalize to resolve ".." and "." where possible, then convert to forward slashes
-          normalize_path_buf_to_slash(parent.join(stem))
-        } else {
-          stem.to_string()
-        }
-      });
-      let filename_template =
-        filename_template.expect("should has filename template without filename");
-      let mut immutable = false;
-      let mut filename = filename_template
-        .render(
-          name.as_deref(),
-          None,
-          Some(extension.unwrap_or_default()),
-          None,
-          Some(|len: Option<usize>| {
-            immutable = true;
-            Ok(&hash[..len.map_or(8, |len| len.clamp(1, 21))])
-          }),
-        )?
-        .into();
+      let (filename, immutable) =
+        self.render_file_name(hash, filename_template, sanitized_file_name)?;
 
       // Release the replaced filename only after rendering succeeded, so a render error keeps
       // it reserved for the asset that still uses it.
@@ -344,9 +410,7 @@ impl FileEmitter {
       }
       // deconflict file name
       // TODO(underfin): could be using bundle files key as `make_unique_name`
-      filename = make_unique_name(&filename, &self.names);
-
-      file.file_name = Some(filename);
+      file.file_name = Some(make_unique_name(&filename, &self.names));
       file.immutable = immutable;
     }
     Ok(())
@@ -482,7 +546,8 @@ impl FileEmitter {
     *self.tx.lock() = tx;
   }
 
-  /// Enter the build phase, where dedup re-picks the shortest same-source name (see `emit_file`).
+  /// Enter the build phase, where dedup outside dev mode re-picks the shortest same-source name
+  /// (see `emit_file`).
   pub fn enter_build_phase(&self) {
     self.is_build_phase.store(true, Ordering::Relaxed);
   }
@@ -508,7 +573,7 @@ impl FileEmitter {
   pub fn hold_locks_for_test(&self, then: impl FnOnce()) {
     use crate::test_lock_hold::hold_shards;
     let _tx = self.tx.lock();
-    hold_shards(&self.source_hash_to_reference_id, || {
+    hold_shards(&self.dedup_key_to_reference_id, || {
       hold_shards(&self.files, || {
         hold_shards(&self.names, || {
           hold_shards(&self.chunks, || hold_shards(&self.prebuilt_chunks, then));
@@ -522,7 +587,7 @@ impl FileEmitter {
     self.files.clear();
     self.prebuilt_chunks.clear();
     self.names.clear();
-    self.source_hash_to_reference_id.clear();
+    self.dedup_key_to_reference_id.clear();
     self.is_build_phase.store(false, Ordering::Relaxed);
     self.emitted_files.clear();
     self.emitted_file_source_hashes.clear();
@@ -582,9 +647,10 @@ mod tests {
     );
   }
 
-  /// Asset reference ids must depend only on content, not emission order — they leak
-  /// into pre-render code (e.g. Vite's `__VITE_ASSET__<id>__` placeholders), where
-  /// order-dependent ids make otherwise identical builds nondeterministic.
+  /// Outside dev mode, asset reference ids must depend only on content, not emission order — they
+  /// leak into pre-render code (e.g. Vite's `__VITE_ASSET__<id>__` placeholders), where
+  /// order-dependent ids make otherwise identical builds nondeterministic. In dev mode they depend
+  /// on the content and the rendered file name (see `emit_dev_asset`).
   #[test]
   fn asset_reference_ids_are_independent_of_emission_order() {
     let emit = |emitter: &FileEmitter, name: &str, source: &str| {

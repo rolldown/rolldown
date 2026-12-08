@@ -263,9 +263,6 @@ impl PluginDriver {
         RecordedAction::EmitFile { file, fn_asset_filename, fn_sanitized_file_name } => {
           ctx.emit_file(file, fn_asset_filename, fn_sanitized_file_name)?;
         }
-        RecordedAction::EmitFileAsync(file) => {
-          ctx.emit_file_async(file).await?;
-        }
         RecordedAction::EmitChunk(chunk) => {
           ctx.emit_chunk(chunk)?;
         }

@@ -308,8 +308,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       // `create_output` moved the table, scoping included, out of the cache.
       self.cache.get_snapshot_mut().symbol_ref_db = symbol_ref_db;
     }
-    self.cache.pending_build_rescans =
+    let (pending_build_rescans, unreached) =
       self.cache.still_needed(&self.cache.importers, fetched_resolved_ids);
+    self.cache.pending_build_rescans = pending_build_rescans;
+    self.cache.mark_fetch_when_reached(unreached);
   }
 
   #[inline]

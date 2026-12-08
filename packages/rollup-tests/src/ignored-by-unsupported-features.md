@@ -455,6 +455,10 @@
 ### remove `use strict` from function body
  - rollup@function@function-use-strict-directive-removed: should delete use strict from function body
 
+### `originalMessage` on `RollupLog` is not supported
+ - rollup@function@logging@original-message: preserves original messages through prefixes and log forwarding
+ - rollup@function@logging@promote-log-to-error: allows turning logs into errors
+
 ### The namespace object is not compatible with rollup
  - rollup@function@dynamic-import-only-default: correctly imports dynamic namespaces with only a default export from entry- and non-entry-point chunks
  - rollup@function@dynamic-import-default-mode-facade: handles dynamic imports from facades using default export mode

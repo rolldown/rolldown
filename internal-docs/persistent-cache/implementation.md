@@ -77,6 +77,13 @@ recorder: `add_watch_file`, `emit_*`, `associate_module_with_file_ref`,
 `TransformPluginContext` also record transform dependencies. A nested
 `this.resolve` passes the recorder on through `resolve_id_check_external`.
 
+An emit records the results of the `assetFileNames` and `sanitizeFileName`
+functions with the file (`RecordedAction::EmitFile`), also when Rust calls the
+functions itself (`emit_file_async`). The replay then renders the same file
+name without calling them again. In dev mode the reference id of an asset is
+seeded by its content and that file name (`FileEmitter::emit_dev_asset`), and saved code such
+as the `__ROLLDOWN_ASSET__#<id>` placeholder of an asset module holds the id.
+
 A JavaScript hook reaches Rust through the same forked context:
 `BindingTransformPluginContext::inner` returns it. What Rust cannot see, the
 JavaScript side reports with these methods of `BindingPluginContext`:
@@ -491,7 +498,7 @@ only when at least half of its data is expired.
   result without a key for an import falls back to resolving it normally.
 - `SAVED_RESULT_FORMAT` in `saved_result.rs` grows with every change to the
   saved format, so a result in an older format is not found. Its value is
-  `4`.
+  `5`.
 
 ## Related
 

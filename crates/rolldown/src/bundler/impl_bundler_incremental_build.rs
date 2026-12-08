@@ -100,8 +100,10 @@ impl Bundler {
       })
       .await;
     if is_full_scan && output.is_ok() {
-      // The new output has the lost edit, and the task that started this build told every
-      // client to reload; see internal-docs/bundler-data-lifecycle/implementation.md.
+      // The new output has the lost edit. The task that runs this build told every client to
+      // reload when the flag was set at its start; when a lazy compile set it later,
+      // `BundlingTask::rebuild` marks it again. See
+      // internal-docs/bundler-data-lifecycle/implementation.md.
       self.lost_hmr_update = false;
     }
     output

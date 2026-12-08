@@ -201,7 +201,7 @@ A page that reloads loses its factories, so a visited route costs one `/@vite/la
 
 ```mermaid
 flowchart TD
-  R["/@vite/lazy?id=P&clientId=C"] --> F{"P has no resolved import() record<br/>OR P waits in pending_rescans?"}
+  R["/@vite/lazy?id=P&clientId=C"] --> F{"P has no resolved import() record<br/>OR a delete removed P's file<br/>OR P waits in pending_rescans?"}
   F -- "yes (first visit, a retry, a deleted route file)" --> Scan["partial scan of P only, merge, apply_module_side_effects_overrides"]
   F -- "no (repeat visit)" --> Sel
   Scan --> Sel["walk, render, join"]
@@ -211,7 +211,7 @@ flowchart TD
 The rule, in `HmrStage::compile_lazy_entry`. A compile scans in two cases:
 
 1. **The proxy is a stub (first visit).** Only the fetched template has an `import()`, so a resolved `import()` record on the proxy means the route's closure is already in the graph. This reads the graph, not `fetched_entries`: `mark_as_fetched` runs before every compile, so a retry after a failed first compile would look like a repeat visit. A failed scan is reverted and never reaches `merge`, so after a failed scan the proxy stays a stub, and the next compile scans again.
-2. **The route's own proxy waits in `pending_rescans`.** Example: the route file was deleted. The delete event rescans the proxy (an importer of the deleted module), and that scan fails to resolve the file. The failed scan queues the proxy in `pending_rescans`, so the next compile scans and reports the same error, as a scan-first compile would.
+2. **A delete removed the route's file, or the route's own proxy waits in `pending_rescans`.** The modules of the deleted file and their proxies count as deleted, and the HMR stage does not fetch them again (see [dev-engine/implementation.md](../dev-engine/implementation.md), "Delete handling"). It cannot: the fetched proxy imports the deleted file, so the fetch would fail even when no module imports the route anymore. So while the file counts as deleted (`ScanStageCache::is_deleted_module` on the proxy id), the next compile scans and reports the missing file, as a scan-first compile would. When the file comes back, its create event ends the delete, and the HMR stage fetches its modules again. A failed scan of a deleted route does not queue the proxy in `pending_rescans`, because `ScanStageCache::still_needed` keeps no deleted module. The delete already makes the next compile scan.
 
 Every other visit renders from the graph. A compile that failed after its `merge` (in `apply_module_side_effects_overrides`, or in the sourcemap step, where a user callback such as `sourcemapIgnoreList` can throw) left the route in the graph, so the next visit is a repeat visit. Skipping `apply_module_side_effects_overrides` then is safe: it writes only module side effects, which no HMR render reads, and every later HMR stage and build runs it again.
 

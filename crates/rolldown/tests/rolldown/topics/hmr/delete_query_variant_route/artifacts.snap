@@ -1,0 +1,141 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import { t as __exportAll } from "./rolldown-runtime.js";
+import assert from "node:assert";
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"settings.js",
+		"routes.js",
+		"main.js",
+		"settings.js?split"
+	],
+	localCount: 3,
+	edges: [
+		[],
+		[0],
+		[1]
+	],
+	dynamicEdges: { 0: [3] },
+	entries: [2]
+});
+// settings.js
+var settings_exports = /* @__PURE__ */ __exportAll({ route: () => route });
+__rolldown_runtime__.createModuleHotContext("settings.js");
+__rolldown_runtime__.registerModule("settings.js", { exports: settings_exports });
+const route = {
+	name: "settings",
+	component: () => import("./settings.js")
+};
+// routes.js
+var routes_exports = /* @__PURE__ */ __exportAll({ routes: () => routes });
+const routes_hot = __rolldown_runtime__.createModuleHotContext("routes.js");
+__rolldown_runtime__.registerModule("routes.js", { exports: routes_exports });
+const routes = [route];
+globalThis.__routes = routes.map((route) => route.name);
+routes_hot.accept();
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+assert.deepStrictEqual(globalThis.__routes, ["settings"]);
+process.on("beforeExit", (code) => {
+	if (code !== 0) return;
+	assert.deepStrictEqual(globalThis.__routes, ["about"], "step 0 (rename settings.js to about.js) should have re-run routes.js");
+});
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as t };
+
+```
+
+## settings.js
+
+```js
+import { t as __exportAll } from "./rolldown-runtime.js";
+__rolldown_runtime__.registerGraph({
+	ids: ["settings.js?split"],
+	localCount: 1,
+	edges: [[]],
+	dynamicEdges: { 0: [0] }
+});
+// settings.js?split
+var settings_exports = /* @__PURE__ */ __exportAll({ route: () => route });
+__rolldown_runtime__.createModuleHotContext("settings.js?split");
+__rolldown_runtime__.registerModule("settings.js?split", { exports: settings_exports });
+const route = {
+	name: "settings",
+	component: () => import("./settings.js")
+};
+export { route };
+
+```
+
+# HMR Step 0
+
+## Code
+
+```js
+__rolldown_runtime__.registerGraph({ids:["about.js","about.js?split","routes.js"],localCount:3,edges:[[],[],[0]],dynamicEdges:{0:[1],1:[1]},stamps:{0:1,1:1,2:1}});
+//#region about.js
+__rolldown_runtime__.registerFactory("about.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ route: () => route });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_about = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const route = {
+			name: "about",
+			component: () => (__rolldown_runtime__.initModule("about.js?split"), Promise.resolve().then(() => __rolldown_runtime__.loadExports("about.js?split")))
+		};
+	} finally {}
+}), 1);
+
+//#endregion
+//#region about.js?split
+__rolldown_runtime__.registerFactory("about.js?split", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ route: () => route });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_about = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const route = {
+			name: "about",
+			component: () => (__rolldown_runtime__.initModule("about.js?split"), Promise.resolve().then(() => __rolldown_runtime__.loadExports("about.js?split")))
+		};
+	} finally {}
+}), 1);
+
+//#endregion
+//#region routes.js
+__rolldown_runtime__.registerFactory("routes.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ routes: () => routes });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		__rolldown_runtime__.initModule("about.js");
+		var import_about_0 = __rolldown_runtime__.loadExports("about.js");
+		const hot_routes = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const routes = [import_about_0.route];
+		globalThis.__routes = routes.map((route) => route.name);
+		hot_routes.accept();
+	} finally {}
+}), 1);
+
+//#endregion
+```
+
+## Meta
+
+- update type: patch
+
+### Changed Ids
+
+- routes.js

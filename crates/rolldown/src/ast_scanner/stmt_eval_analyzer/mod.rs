@@ -146,9 +146,15 @@ impl ConstantSymbolLookup for FxHashMap<SymbolId, ConstExportMeta> {
   }
 }
 
+/// The own data properties of object literals that a statement can read without running code.
+pub trait OwnDataPropertyLookup {
+  fn has_own_data_property(&self, symbol_id: SymbolId, key: &str) -> bool;
+}
+
 /// Collect facts about evaluating a statement.
 ///
 /// The returned facts keep tree-shaking side effects separate from order-sensitive reasons.
+#[derive(Clone)]
 pub struct StmtEvalAnalyzer<'a> {
   scope: &'a AstScopes,
   options: &'a SharedNormalizedBundlerOptions,
@@ -165,6 +171,8 @@ pub struct StmtEvalAnalyzer<'a> {
   deferred_namespace_symbol_ids: Option<&'a FxHashSet<SymbolId>>,
   /// The constant values of bindings. See [`ConstantSymbolLookup`].
   constant_symbols: Option<&'a dyn ConstantSymbolLookup>,
+  /// A read of one of these properties is pure. See [`Self::with_own_data_properties`].
+  own_data_properties: Option<&'a dyn OwnDataPropertyLookup>,
   /// Whether the analysis of the current statement read a value from `constant_symbols`.
   read_constant: Cell<bool>,
   /// `false` while [`Self::analyze_stmt`] analyzes a statement again without constants.
@@ -192,6 +200,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
       namespace_object_symbol_ids,
       deferred_namespace_symbol_ids: None,
       constant_symbols,
+      own_data_properties: None,
       read_constant: Cell::new(false),
       use_constants: Cell::new(true),
       top_level_return_ends_module: true,
@@ -217,6 +226,41 @@ impl<'a> StmtEvalAnalyzer<'a> {
   pub fn with_deferred_namespaces(mut self, ids: &'a FxHashSet<SymbolId>) -> Self {
     self.deferred_namespace_symbol_ids = Some(ids);
     self
+  }
+
+  /// A read of one of these properties, as in `data.key`, is pure. Use it only to decide whether a
+  /// statement's position matters: tree shaking still keeps such a read.
+  #[must_use]
+  pub fn with_own_data_properties(mut self, lookup: &'a dyn OwnDataPropertyLookup) -> Self {
+    self.own_data_properties = Some(lookup);
+    self
+  }
+
+  fn is_own_data_property_read(&self, member_expr: &ast::MemberExpression) -> bool {
+    let Some(lookup) = self.own_data_properties else {
+      return false;
+    };
+    let Some(ident) = member_expr.object().get_inner_expression().as_identifier() else {
+      return false;
+    };
+    // Any other computed key, such as a RegExp literal, converts to a string through code that
+    // another module can patch.
+    let key = match member_expr {
+      ast::MemberExpression::StaticMemberExpression(expr) => Some(expr.property.name.as_str()),
+      ast::MemberExpression::ComputedMemberExpression(expr) => match &expr.expression {
+        Expression::StringLiteral(literal) => literal.value.as_str(),
+        _ => None,
+      },
+      ast::MemberExpression::PrivateFieldExpression(_) => None,
+    };
+    let Some(key) = key else {
+      return false;
+    };
+    ident
+      .reference_id
+      .get()
+      .and_then(|reference_id| self.scope.symbol_id_for(reference_id))
+      .is_some_and(|symbol_id| lookup.has_own_data_property(symbol_id, key))
   }
 
   fn constant_value_for_reference_id(
@@ -333,7 +377,9 @@ impl<'a> StmtEvalAnalyzer<'a> {
         _ => StmtEvalFacts::default(),
       };
     }
-    if Self::is_side_effect_free_import_meta_access(member_expr) {
+    if Self::is_side_effect_free_import_meta_access(member_expr)
+      || self.is_own_data_property_read(member_expr)
+    {
       return StmtEvalFacts::default();
     }
     let is_global = self.is_member_expr_root_global(member_expr);

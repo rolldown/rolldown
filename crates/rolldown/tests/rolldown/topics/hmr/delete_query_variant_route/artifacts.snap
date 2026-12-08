@@ -22,6 +22,13 @@ __rolldown_runtime__.registerGraph({
 		[1]
 	],
 	dynamicEdges: { 0: [3] },
+	nums: [
+		2,
+		1,
+		0,
+		3
+	],
+	epoch: 1,
 	entries: [2]
 });
 // settings.js
@@ -67,7 +74,9 @@ __rolldown_runtime__.registerGraph({
 	ids: ["settings.js?split"],
 	localCount: 1,
 	edges: [[]],
-	dynamicEdges: { 0: [0] }
+	dynamicEdges: { 0: [0] },
+	nums: [3],
+	epoch: 1
 });
 // settings.js?split
 var settings_exports = /* @__PURE__ */ __exportAll({ route: () => route });
@@ -83,40 +92,49 @@ export { route };
 
 # HMR Step 0
 
-## Code
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- routes.js
+
+### Stale Ids
+
+- routes.js
+- about.js
+- about.js?split
+
+## Pull 0
+
+- g: 1
+- update: routes.js
+- executed: main.js, settings.js
+- factories: (none)
+
+### Code
 
 ```js
-__rolldown_runtime__.registerGraph({ids:["about.js","about.js?split","routes.js"],localCount:3,edges:[[],[],[0]],dynamicEdges:{0:[1],1:[1]},stamps:{0:1,1:1,2:1}});
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+__rolldown_payload__.registerGraph({ids:["about.js","routes.js","about.js?split"],localCount:2,edges:[[],[0]],dynamicEdges:{0:[2]},nums:[4,1,5]});
 //#region about.js
-__rolldown_runtime__.registerFactory("about.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("about.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ route: () => route });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		const hot_about = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const route = {
 			name: "about",
-			component: () => (__rolldown_runtime__.initModule("about.js?split"), Promise.resolve().then(() => __rolldown_runtime__.loadExports("about.js?split")))
+			component: () => __rolldown_runtime__.loadDynamic("about.js?split")
 		};
 	} finally {}
-}), 1);
-
-//#endregion
-//#region about.js?split
-__rolldown_runtime__.registerFactory("about.js?split", (function(__rolldown_module_id__) {
-	try {
-		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ route: () => route });
-		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
-		const hot_about = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		const route = {
-			name: "about",
-			component: () => (__rolldown_runtime__.initModule("about.js?split"), Promise.resolve().then(() => __rolldown_runtime__.loadExports("about.js?split")))
-		};
-	} finally {}
-}), 1);
+}));
 
 //#endregion
 //#region routes.js
-__rolldown_runtime__.registerFactory("routes.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("routes.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ routes: () => routes });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
@@ -127,15 +145,11 @@ __rolldown_runtime__.registerFactory("routes.js", (function(__rolldown_module_id
 		globalThis.__routes = routes.map((route) => route.name);
 		hot_routes.accept();
 	} finally {}
-}), 1);
+}));
 
 //#endregion
 ```
 
-## Meta
+## Client
 
-- update type: patch
-
-### Changed Ids
-
-- routes.js
+- result: applied

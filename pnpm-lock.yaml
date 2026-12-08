@@ -986,6 +986,12 @@ importers:
         specifier: workspace:*
         version: link:../../..
 
+  packages/test-dev-server/tests/playground/hmr-after-reload:
+    devDependencies:
+      '@rolldown/test-dev-server':
+        specifier: workspace:*
+        version: link:../../..
+
   packages/test-dev-server/tests/playground/hmr-before-full-reload:
     devDependencies:
       '@rolldown/test-dev-server':
@@ -1160,13 +1166,13 @@ importers:
         specifier: workspace:*
         version: link:../../..
 
-  packages/test-dev-server/tests/playground/hmr-prune:
+  packages/test-dev-server/tests/playground/hmr-patch-import-never-loaded:
     devDependencies:
       '@rolldown/test-dev-server':
         specifier: workspace:*
         version: link:../../..
 
-  packages/test-dev-server/tests/playground/hmr-reconnect-ship-map:
+  packages/test-dev-server/tests/playground/hmr-prune:
     devDependencies:
       '@rolldown/test-dev-server':
         specifier: workspace:*

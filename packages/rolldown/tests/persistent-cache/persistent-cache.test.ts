@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import {
   type InputOptions,
   type OutputOptions,
@@ -15,10 +16,29 @@ import {
   watch,
 } from 'rolldown';
 import { dev } from 'rolldown/experimental';
+import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { sleep } from 'rolldown-tests/utils';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 type CacheOption = NonNullable<InputOptions['experimental']>['cache'];
+
+/**
+ * The query of a lazy `import()` of `lazy.js` by a tab that loaded the output `code` and holds
+ * nothing else.
+ */
+async function lazyQuery(code: string): Promise<string> {
+  const { DevRuntime }: typeof DevRuntimeModule = await import(
+    import.meta.resolve('rolldown/experimental/runtime')
+  );
+  const runtime = new DevRuntime();
+  runtime.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
+  for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
+    vm.runInThisContext(`(__rolldown_runtime__) => {\n${graph}\n}`)(runtime);
+  }
+  const target = [...runtime.nums.keys()].find((id) => id.endsWith('lazy.js'));
+  if (target === undefined) throw new Error('the output does not name lazy.js');
+  return runtime.encodeHave(new Set(), new Set([target]));
+}
 
 let root: string;
 let src: string;
@@ -2102,10 +2122,11 @@ describe('persistent cache', () => {
           },
         ];
         const compile = async (calls: string[], seen: unknown[]) => {
-          const { engine } = await startDev(makePlugins(calls, seen), { lazy: true });
+          const { engine, outputs } = await startDev(makePlugins(calls, seen), { lazy: true });
           try {
-            await engine.registerClient('c1');
-            return (await engine.compileEntry(`${lazy}?rolldown-lazy=1`, 'c1')).code;
+            const response = await engine.renderPatch(await lazyQuery(outputCode(outputs) ?? ''));
+            if (response.type !== 'Patch') throw new Error(`unexpected reload: ${response.reason}`);
+            return response.code;
           } finally {
             await engine.close();
           }

@@ -2707,6 +2707,7 @@ dependencies = [
  "arcstr",
  "async-lock",
  "dunce",
+ "event-listener",
  "futures",
  "rolldown",
  "rolldown_common",
@@ -3273,6 +3274,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dunce",
+ "futures",
  "glob",
  "insta",
  "json-strip-comments",

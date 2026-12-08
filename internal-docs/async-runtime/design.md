@@ -30,9 +30,10 @@ The machinery: [implementation.md](./implementation.md).
    not import shared memory, construct workers, park with `Atomics.wait` or
    spawn threads.
 
-   No CurrentThread artifact runs timers. The watch debounce is the only
-   `sleep_until` caller, and watch runs only on MultiThread (native, and
-   threaded WASI by default). So the binding answers the cli loaders'
+   No CurrentThread artifact runs timers. The watch debounce and the dev
+   engine's wait for pulls before a rebuild (`wait_until_quiet`) are the only
+   `sleep_until` callers, and watch and dev run only on MultiThread (native,
+   and threaded WASI by default). So the binding answers the cli loaders'
    `registerTimerHost` without a timer driver, and a CurrentThread
    `sleep_until` panics loudly instead of hanging.
 

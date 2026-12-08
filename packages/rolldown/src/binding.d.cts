@@ -1796,31 +1796,18 @@ export declare class BindingDevEngine {
   ensureLatestBuildOutput(): Promise<BindingResult<undefined>>
   triggerFullBuild(): void
   /**
-   * Client-connect signal (the clientId hello): creates the per-client session
-   * with an empty ship map. Reconnects arrive as fresh clientIds.
+   * Answers a client's pull. `query` is the query string of the client's request:
+   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>` (other keys are ignored). Each set is
+   * `b` and a base64url bitset, or `d` and base64url gap varints (`HmrNumSet` in
+   * `rolldown_common`). `l` names lazy `import()` targets: a route that is not in the graph yet
+   * is compiled first. A query longer than the runtime's `maxQueryLength` comes first as the
+   * body of `POST <haveUrl()>`, and the request carries only a token: pass the stored query, not
+   * the token. A query with no `g` is read as of the generation of the last output. A `Reload`
+   * answer means the client must reload; a bad query gets one too. Failures, such as a lazy
+   * route that does not compile, come back as `BindingErrors`.
    */
-  registerClient(clientId: string): Promise<void>
-  /**
-   * Delivery notification for the payload `filename`: the client reported that it
-   * ran the payload, so record its modules as shipped to that client. See
-   * `DevEngine::notify_payload_delivered`.
-   */
-  notifyPayloadDelivered(filename: string): Promise<void>
-  removeClient(clientId: string): Promise<void>
+  renderPatch(query: string): Promise<BindingResult<BindingPatchResponse>>
   close(): Promise<void>
-  /**
-   * Compile a lazy entry module and return HMR-style patch code.
-   *
-   * This is called when a dynamically imported module is first requested at runtime.
-   * The module was previously stubbed with a proxy, and now we need to compile the
-   * actual module and its dependencies.
-   * Failures come back as `BindingErrors`, the same shape the build and HMR callbacks
-   * use, rather than as a napi error carrying a formatted string. A lazy compile runs the
-   * full plugin pipeline, so what fails here is usually a user plugin - and `to_binding_error`
-   * hands its thrown JS error back untouched, keeping the stack and the diagnostic's module
-   * id instead of flattening both into a message.
-   */
-  compileEntry(moduleId: string, clientId: string): Promise<BindingResult<BindingLazyChunkOutput>>
   /**
    * Same data the plugin-context `getModuleInfo` returns, readable from the engine
    * handle at any time (no hook context needed).
@@ -2380,11 +2367,6 @@ export interface BindingChunkOptimizationOptions {
   avoidRedundantChunkLoads?: boolean
 }
 
-export interface BindingClientHmrUpdate {
-  clientId: string
-  update: BindingHmrUpdate
-}
-
 export interface BindingCommentsOptions {
   legal?: boolean
   annotation?: boolean
@@ -2412,8 +2394,17 @@ export interface BindingCompilerOptions {
 }
 
 export interface BindingDevOptions {
-  onHmrUpdates?: undefined | ((result: BindingResult<[BindingClientHmrUpdate[], string[]]>) => void | Promise<void>)
-  onOutput?: undefined | ((result: BindingResult<BindingOutputs>) => void | Promise<void>)
+  /**
+   * When the function returns a `Promise` for a `Changed` update, a rebuild that follows in the
+   * same task waits for it.
+   */
+  onHmrUpdates?: undefined | ((result: BindingResult<[BindingHmrUpdate, string[]]>) => void | Promise<void>)
+  /**
+   * `hmrGeneration` is the HMR generation the output is rendered at, when the build succeeded.
+   * The output code does not carry it, so the consumer passes it to the page that loads this
+   * output (the runtime's `setOutputGeneration`).
+   */
+  onOutput?: undefined | ((result: BindingResult<BindingOutputs>, hmrGeneration: number | undefined) => void | Promise<void>)
   /**
    * Called with assets emitted while generating an HMR patch or compiling a
    * lazy entry. These never go through `on_output`, so a consumer (e.g. Vite)
@@ -2670,13 +2661,13 @@ export interface BindingGeneratedCodeOptions {
   preset?: string
 }
 
+/**
+ * One update for every client. The client walks its own graph from `changedIds` and pulls the
+ * code it needs with `renderPatch`.
+ */
 export type BindingHmrUpdate =
-  | { type: 'Patch'; code: string; filename: string; sourcemap?: string; sourcemapFilename?: string; /**
-     * Stable ids of the changed modules — the `changedIds` of the push envelope.
-     * The client walks from these on its own graph.
-     */
-    changedIds: Array<string>; /** Per-client envelope sequence number. */
-  seq: number }
+  | { type: 'Changed'; changedIds: Array<string>; /** Every module stamped at `gen`. A client drops its factory of each one. */
+  staleIds: Array<string>; gen: number }
   | { type: 'FullReload'; reason?: string }
   | { type: 'Noop' }
 
@@ -2934,22 +2925,6 @@ export interface BindingJsWatchChangeEvent {
   event: string
 }
 
-/**
- * The client-facing slice of a lazy-compile result. The carried modules and
- * stamps stay server-side as the engine's pending-payload entry.
- */
-export interface BindingLazyChunkOutput {
-  code: string
-  filename: string
-  /**
-   * The chunk's sourcemap, when `sourcemap` is `File` or `Hidden`. Serve it
-   * under `sourcemapFilename`, which is what the chunk's `sourceMappingURL`
-   * refers to.
-   */
-  sourcemap?: string
-  sourcemapFilename?: string
-}
-
 export interface BindingLog {
   message: string
   id?: string
@@ -3135,6 +3110,15 @@ export interface BindingOverwriteOptions {
   /** Stores the replaced content in the generated sourcemap's `names` field. */
   storeName?: boolean
 }
+
+/**
+ * With `sourcemap` set to `Inline`, `code` ends with an inline `sourceMappingURL`. With `File`
+ * or `Hidden`, `sourcemap` is the map as JSON, and `code` has no `sourceMappingURL` comment: no
+ * file is kept for a pulled payload, so the consumer serves the map and adds the comment.
+ */
+export type BindingPatchResponse =
+  | { type: 'Patch'; code: string; sourcemap?: string }
+  | { type: 'Reload'; reason: string }
 
 /** The options of `BindingPluginContext.load` that a call can leave out. */
 export interface BindingPluginContextLoadOptions {

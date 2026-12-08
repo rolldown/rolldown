@@ -99,12 +99,13 @@ Bundler.cache (ScanStageCache) ──(move)──> Bundle.cache (temporary holde
 | `module_idx_by_stable_id`        | Stable ID lookup for HMR                                                                      |
 
 `Bundler::lost_hmr_update` lives next to the cache, not in it. An HMR update
-sets it before it merges its rescan into the graph, and clears it when it
-returns its patches. A lazy compile sets it too (see "Files that no entry
-reaches"). It can do so after a task decided not to reload. A full build of
-that task clears the flag, so `BundlingTask::rebuild` marks it again, and the
-next task reloads every client. If the update fails in between, no client ran an edit
-that the graph already has, and the next patch would not re-run it. The
+sets it before it merges its rescan into the graph, and sets it back after
+the last step that can fail. A lazy compile and a partial rebuild set it too
+(see "Files that no entry reaches"). A lazy compile can do so after a task
+decided not to reload. A full build of that task clears the flag, so `BundlingTask::rebuild` marks it again, and
+the next task reloads every client. If the update fails in between, no client
+heard of an edit that the graph already has, and the next update would not
+list it. The
 dev engine then reloads every client and runs a full build instead of the
 next task, whatever its kind (`BundlingTask::run_inner`). It lives outside
 the cache because a full scan drops the whole `ScanStageCache`
@@ -112,10 +113,10 @@ the cache because a full scan drops the whole `ScanStageCache`
 
 A successful full build clears it (`Bundler::incremental_bundle`). The task
 that started that build has already sent every client a `FullReload`, and
-Vite holds that reload until the build output arrives. So the tabs reload
-onto the new output, which has the lost edit. If the full build fails, Vite
-drops the pending reload, but the flag stays set, so the next task sends
-the reload again.
+Vite holds that reload until a build succeeds. So the tabs reload onto the
+new output, which has the lost edit. If the full build fails, Vite keeps
+the reload pending and the flag stays set, so the next task sends the
+reload again, and the tabs reload after the first build that succeeds.
 
 The check covers `FullBuild` tasks too. After a failed full build, a file
 change queues a `FullBuild` (`FullBuildFailed` in `BundleCoordinator`). Vite
@@ -207,8 +208,8 @@ master copy everything else is recovered from:
 Two consumers depend on the contents of `pending_rescans`:
 
 - `HmrStage::compute_hmr_update` folds the pending files into its stale and
-  changed sets before computing client boundaries, so an edit that was rolled
-  back by a failed scan reaches the clients' patches once the retry succeeds
+  changed sets, so an edit that was rolled back by a failed scan reaches the
+  clients' pushes once the retry succeeds
   (not only the server-side graph);
 - error enrichment (`trace_import_chain_from_modules`) runs **before** the
   revert, while the failed scan's modules still exist in `module_id_to_idx`
@@ -247,7 +248,8 @@ graph:
   The dev engine does not reach this check: `BundlingTask::run_inner` turns an
   HMR task with no snapshot into a full build first (see
   [dev-engine](../dev-engine/implementation.md), §9b).
-- `HmrStage::compile_lazy_entry` returns an error.
+- `HmrStage::render_patch` answers `Reload`, for an update and for a lazy
+  route: the graph the client would pull from is gone.
 
 No other consumer needs to reason about failed builds.
 
@@ -296,8 +298,9 @@ flowchart LR
 
 `ScanStageCache::merge` removes the modules that a scan fetched from
 `fetch_when_reached`. The HMR stage counts them as changed, so a patch carries
-their code, unless their output is the same (see "Refetch and stamp" in
-[dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
+their code, unless their output is the same (see steps 5 "Unchanged-output
+suppression" and 6 "Refetch" of "Inside `compute_hmr_update_for_file_changes`"
+in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
 
 - A module fetched this way skips the resets that a changed module gets before
   its scan: the module options from its hooks (`module_side_effects_overrides`,
@@ -307,19 +310,24 @@ their code, unless their output is the same (see "Refetch and stamp" in
   drops the `barrel_infos` and the `this.load` state of every marked module.
   It does this before any task starts, because a reset after a `this.load`
   call would drop the call's waiter.
-- A lazy compile that fetches a marked module again renders the module before
-  and after the fetch. When the code changed, the compile counts as a lost HMR
-  update (`Bundler::lost_hmr_update`), so every client reloads through the next
-  full build. A lazy chunk cannot give the new code to a client that already
-  ran the module: the runtime keeps the exports of the first run (`initModule`
-  in `crates/rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js`). The
-  compile gets new code only after a change that no successful scan brought
-  into the graph. Examples: the missing import of a marked broken file is
-  created; an edit of a marked module comes in an update that fails on another
-  file, so the revert marks the module again; a `hotUpdate` hook kept the edit
-  out of the update. The visiting tab still runs the route once with its old
-  copy, before the reload arrives. A tab that never held the module reloads
-  too.
+- A lazy pull scans a route whose target is marked, as it scans a route whose
+  target is not in the graph (the `to_scan` filter in
+  `HmrStage::render_patch`). The graph's copy of a marked target can be older
+  than its file.
+- A lazy pull that fetches a marked module again renders the module before
+  and after the fetch (`HmrStage::scan_lazy_routes`). When the code changed,
+  the pull counts as a lost HMR update (`Bundler::lost_hmr_update`), so every
+  client reloads through the next full build. A tab that already ran the
+  module cannot get the new code from a payload: the fetch does not move the
+  module's stamp, so no payload carries the module again to a tab that holds
+  it. The runtime also keeps the exports of the first run (`initModule` in
+  `crates/rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js`). The
+  pull gets new code only after a change that no successful scan brought into
+  the graph. Examples: the missing import of a marked broken file is created;
+  an edit of a marked module comes in an update that fails on another file,
+  so the revert marks the module again; a `hotUpdate` hook kept the edit out
+  of the update. The visiting tab still runs the route once before the reload
+  arrives. A tab that never held the module reloads too.
 - The reload comes with a full build. When another reached file is broken at
   that time, the full build fails and empties the cache, so every lazy visit
   fails with "the last full build failed" until that file is fixed. Any lost
@@ -331,22 +339,37 @@ their code, unless their output is the same (see "Refetch and stamp" in
   rebuild, or a file that a partial rebuild retries imports it. A rebuild
   retries the files of `pending_build_rescans`, and the files of
   `pending_rescans` when no HMR stage ran before it (for example the proxy
-  of a failed visit). Then no patch carries the new code, and no reload
-  follows.
+  of a failed visit). No patch carries the new code then. So a partial
+  rebuild records the graph's source of each marked module before its scan
+  (`Bundler::record_marked_modules`), and compares it with the graph's after
+  the build (`Bundler::mark_lost_hmr_update_if_marked_modules_changed`).
+  When a source changed, the rebuild counts a lost HMR update, and the next
+  task reloads every client through a full build. With a save in the window,
+  the save queues that task. Otherwise the reload waits for the next task of
+  any kind, which a pull also queues (see "Costs and gaps" of
+  "Pulls before the rebuild" in
+  [dev-engine/implementation.md](../dev-engine/implementation.md)).
 - An edit of a module that no entry reaches fetches it, as before. When it
   imports a marked broken file, that update fetches the file and fails once,
   although a fresh build would not load either file. The failed scan marks
   both again.
-- A visit of a lazy route whose proxy is marked serves the graph's copy
-  without a scan (`HmrStage::compile_lazy_entry`). Only a tab that runs old
-  code visits such a route: when an import of the route comes back, the HMR
-  update fetches the proxy and the route first.
+- A visit of a lazy route whose proxy is marked, and whose target is in the
+  graph and not marked, serves the graph's copy without a scan
+  (`HmrStage::render_patch`). That copy is current: a failed build leaves old
+  code only in the files it fetched, and `ScanStageCache::still_needed` queues
+  each of them in `pending_rescans`, so the next update fetches it again, or
+  marks it. Marks go up the importers, not down, so the mark of the proxy does
+  not reach the target that it imports. Only a tab that runs old code visits
+  such a route: when an import of the route comes back, the HMR update fetches
+  the proxy and the route first.
 
 Tests in `crates/rolldown_dev/src/dev_engine.rs`:
 `dropped_file_reports_its_error_when_its_import_comes_back`,
 `dropped_file_fetched_again_is_patched`,
-`lazy_compile_reloads_when_a_marked_module_changed` and
-`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`.
+`lazy_compile_reloads_when_a_marked_module_changed`,
+`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`,
+`a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients` and
+`lazy_pull_of_a_marked_target_scans_and_reloads`.
 
 ## BundleMode
 

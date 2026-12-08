@@ -13,8 +13,8 @@ the saved result of a module by two keys and reuses it: the hooks do not run,
 parsing and `moduleParsed` run again. The in-memory `ScanStageCache` and
 incremental builds do not change. An incremental build and HMR do not read
 saved results, because the scan results in memory are faster; they only save
-new ones. A lazy compile (`HmrStage::compile_lazy_entry`) fetches modules that
-are not in memory yet, so it reads saved results like a full scan.
+new ones. A lazy scan (`HmrStage::fetch_lazy_routes`) fetches modules that are
+not in memory yet, so it reads saved results like a full scan.
 
 ```mermaid
 flowchart TD

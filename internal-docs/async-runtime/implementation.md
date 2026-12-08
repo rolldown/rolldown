@@ -292,8 +292,10 @@ CurrentThread wake (no token crosses JS):
 - `just check-no-tokio` (CI: Rust Validation) runs `cargo tree -i tokio -e no-dev` on
   `rolldown_binding` for native and both WASI targets, and `cargo tree -i tokio`
   (dev edges included) on `bench`. tokio stays a dev-dependency of `rolldown`,
-  `rolldown_dev`, `rolldown_plugin_replace` and `rolldown_watcher`, and a
-  dependency of the test crate `rolldown_testing`.
+  `rolldown_dev`, `rolldown_plugin_replace`, `rolldown_watcher` and the test
+  crate `rolldown_testing`. `rolldown_testing`'s library has none: its HMR test
+  client reads node's pipes on plain threads and waits with the runtime's
+  timer.
 - `just test-rust` runs the binding's unit tests (`cargo test -p rolldown_binding --lib`)
   in a run of their own: the binding turns on napi features of `napi-async-runtime`
   and `rolldown_error` that the other crates' tests build without.
@@ -548,5 +550,7 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
 - [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md):
   rebuild ownership and `ScanStageCache`; deferred drops are in
   [Deferred drop worker](#deferred-drop-worker)
-- [watch-mode](../watch-mode/implementation.md): the `sleep_until` consumer
+- [watch-mode](../watch-mode/implementation.md) and
+  [dev-engine](../dev-engine/implementation.md) (the wait for pulls before a
+  rebuild): the `sleep_until` consumers
 - `docs/guide/wasi.md`: flavors, environment variables, support matrix

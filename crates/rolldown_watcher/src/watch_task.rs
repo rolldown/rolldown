@@ -99,9 +99,15 @@ impl WatchTask {
     let (result, new_watch_files, bundle_handle) = {
       let mut bundler = self.bundler.lock().await;
 
-      // Clear stale plugin driver state from previous build.
+      // The previous build ends here, after its `closeBundle`: run the hooks now when its result
+      // was not closed, as `Bundler` does before each build. A later `result.close()` then does
+      // nothing.
       if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
+        if let Err(err) = last_bundle_handle.close().await {
+          tracing::error!("closeBundle hook error: {err:?}");
+        }
         last_bundle_handle.plugin_driver().clear();
+        last_bundle_handle.finish();
       }
 
       // Always clear the resolver and tsconfig caches before each rebuild in

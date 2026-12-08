@@ -10,7 +10,5 @@
       "lodash-es": "_"
     }
   },
-  "configVariants": [
-    { "_configName": "umd", "format": "umd" }
-  ]
+  "configVariants": [{ "_configName": "umd", "format": "umd" }]
 }

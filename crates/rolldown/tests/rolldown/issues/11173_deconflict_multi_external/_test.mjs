@@ -12,12 +12,18 @@ if (globalThis.__configName === 'iife') {
   const ctx = { Vue: vueMock, _: lodashMock, makeLocal };
   ctx.globalThis = ctx;
   runInNewContext(code, ctx);
-  assert.deepEqual([...ctx.result], [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true]);
+  assert.deepEqual(
+    [...ctx.result],
+    [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true],
+  );
 } else if (globalThis.__configName === 'umd') {
   const globalCtx = { Vue: vueMock, _: lodashMock, makeLocal };
   globalCtx.globalThis = globalCtx;
   runInNewContext(code, globalCtx);
-  assert.deepEqual([...globalCtx.result], [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true]);
+  assert.deepEqual(
+    [...globalCtx.result],
+    [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true],
+  );
 
   const amdResult = { deps: null };
   const amdCtx = {
@@ -31,7 +37,10 @@ if (globalThis.__configName === 'iife') {
   amdCtx.globalThis = amdCtx;
   runInNewContext(code, amdCtx);
   assert.deepEqual([...amdResult.deps], ['vue', 'lodash-es']);
-  assert.deepEqual([...amdCtx.result], [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true]);
+  assert.deepEqual(
+    [...amdCtx.result],
+    [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true],
+  );
 
   const cjsExports = {};
   const required = [];
@@ -49,5 +58,8 @@ if (globalThis.__configName === 'iife') {
   cjsCtx.globalThis = cjsCtx;
   runInNewContext(code, cjsCtx);
   assert.deepEqual(required, ['vue', 'lodash-es']);
-  assert.deepEqual([...cjsCtx.result], [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true]);
+  assert.deepEqual(
+    [...cjsCtx.result],
+    [1, 4, 9, 'local-vue', 'local-lodash', 'local-vue:local-lodash', true],
+  );
 }

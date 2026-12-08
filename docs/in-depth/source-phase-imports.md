@@ -108,3 +108,5 @@ export default {
 ```
 
 The built-in loader runs after user plugins, so your plugin can also support output formats that the built-in strategies do not support.
+
+The built-in loader reads the file of `rawId` from disk. For a virtual module, such as `\0foo.wasm`, your plugin must also load the module when `phase` is `'source'`. Otherwise, the build fails with `UNLOADABLE_DEPENDENCY`.

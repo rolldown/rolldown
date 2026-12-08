@@ -414,6 +414,28 @@ build whose peak was just over a power of two; react-1000 went from 67.3 to 65.4
 MiB and still counts as 128. See [workerd managed
 instance](../workerd-managed-instance/implementation.md).
 
+The threadless build's global allocator is `WasmAllocator`
+(`crates/rolldown_binding/src/wasm_allocator.rs`). wasi-libc's `malloc` grows
+the memory by the fewest 64 KiB pages that fit a request. V8 changes the page
+permissions of the whole memory on every `memory.grow`, so a grow costs more as
+the memory gets bigger: in Node 26, a one-page grow took 6 us at 16 MiB and 73
+us at 141 MiB. Small blocks placed past the end of the heap grew the memory
+1,110 times in the first build of four copies of three.js (minify and source
+map). With oxc's arena chunks capped at 32 KiB (oxc-project/oxc#31048, not yet
+released), antd grew it 381 times.
+
+After an allocation grows the memory, `WasmAllocator` allocates and frees one
+1 MiB block, so `malloc` grows the memory by 1 MiB at once and the next small
+blocks use that space. The three.js build then grew about 160 times, and its
+first build was about 4% faster in Node and in workerd. antd grew 70 times and
+was back to its time before the cap. Warm builds reuse freed memory, so they
+rarely grow. Free space inside the heap is still used first, so the peak is at
+most about 1 MiB (1 MiB plus one 64 KiB page) higher, and the block never takes the
+memory past the next power of two, where V8's count and the usual maximum step up; in workerd, 2 of 12 three.js and antd builds peaked 1 MiB
+higher, the rest did not change. 2 and 4 MiB steps were not faster, and added
+up to 2 and 4 MiB to small builds. The threaded build keeps `System`: its
+memory starts at 16384 pages (below).
+
 `wasm32-wasip1-threads` keeps the linker's minimum (87 pages in the release
 build). There napi's heap-sync `sbrk` starts at `__heap_end`, uses the loaders'
 16384 pages before it grows, and never passes 2^31, so `--initial-memory` would

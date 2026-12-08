@@ -33,6 +33,12 @@ static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 static ALLOC: rolldown_tracking_allocator::TrackingAllocator =
   rolldown_tracking_allocator::TrackingAllocator;
 
+#[cfg(all(target_family = "wasm", not(rolldown_wasi_threads)))]
+mod wasm_allocator;
+#[cfg(all(target_family = "wasm", not(rolldown_wasi_threads)))]
+#[global_allocator]
+static ALLOC: wasm_allocator::WasmAllocator = wasm_allocator::WasmAllocator;
+
 pub mod binding_bundler;
 pub mod binding_dev_engine;
 pub mod binding_dev_options;

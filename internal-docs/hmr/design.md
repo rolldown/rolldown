@@ -713,6 +713,9 @@ page forever. Its limits:
   its epoch does not match.
 - A reload gets new code only when the server rebuilds a stale output
   before it serves the page (`ensureLatestBundleOutput`).
+- After it skips a repeated reload, the page waits for the next push. A
+  page whose socket is closed then keeps its old code until the user
+  reloads it.
 
 Hosts that need more use their own client, as Vite does.
 

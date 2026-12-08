@@ -108,59 +108,30 @@ fn asset_source_for_js<'env>(
 /// Create a `Uint8Array` holding a JS-owned copy of `data`, with no native memory handed to
 /// a GC finalizer (a threadless WASI host may never run GC finalizers, so it would leak).
 ///
-/// On emnapi, `napi_create_external_arraybuffer` with a NULL `finalize_cb` copies the bytes
-/// into a fresh JS `ArrayBuffer` synchronously, so `data` only needs to live for this call.
-/// Not `napi_create_arraybuffer` + copy: emnapi hands back a Wasm-side mirror, so the copied
-/// bytes never reach JavaScript.
-///
-/// Returns `slice()`, not the external view: emnapi remembers the external buffer's creation
-/// address, so passing that object back into the binding would read freed memory once
-/// the asset is freed. The `slice()` copy has no such entry.
+/// `emnapi_create_arraybuffer_copy` copies the bytes once into a new `ArrayBuffer` that emnapi keeps
+/// no record of, so `data` only needs to live for this call and the result can be passed back into
+/// the binding after `data` is freed. `napi_create_external_arraybuffer` records the address it
+/// was created from, and `napi_create_arraybuffer` hands back a Wasm-side mirror.
 #[cfg(target_family = "wasm")]
 fn js_owned_uint8_array<'env>(
   env: &'env Env,
   data: &[u8],
 ) -> napi::Result<napi::bindgen_prelude::Unknown<'env>> {
-  use napi::bindgen_prelude::{FromNapiValue, JsObjectValue, Object, Unknown};
+  use napi::bindgen_prelude::{FromNapiValue, Unknown};
 
-  let len = data.len();
-  let mut array_buffer = std::ptr::null_mut();
-  if len == 0 {
-    // An empty external arraybuffer is created detached on emnapi and typed
-    // arrays cannot view detached buffers; make a plain empty one instead.
-    napi::check_status!(
-      unsafe {
-        napi::sys::napi_create_arraybuffer(env.raw(), 0, std::ptr::null_mut(), &mut array_buffer)
-      },
-      "Failed to create the empty JS-owned ArrayBuffer for an asset source"
-    )?;
-    let mut typed_array = std::ptr::null_mut();
-    napi::check_status!(
-      unsafe {
-        napi::sys::napi_create_typedarray(
-          env.raw(),
-          napi::sys::TypedarrayType::uint8_array,
-          0,
-          array_buffer,
-          0,
-          &mut typed_array,
-        )
-      },
-      "Failed to create the empty Uint8Array for an asset source"
-    )?;
-    return unsafe { Unknown::from_napi_value(env.raw(), typed_array) };
+  unsafe extern "C" {
+    fn emnapi_create_arraybuffer_copy(
+      env: napi::sys::napi_env,
+      data: *const std::ffi::c_void,
+      byte_length: usize,
+      result: *mut napi::sys::napi_value,
+    ) -> napi::sys::napi_status;
   }
 
+  let mut array_buffer = std::ptr::null_mut();
   napi::check_status!(
     unsafe {
-      napi::sys::napi_create_external_arraybuffer(
-        env.raw(),
-        data.as_ptr().cast_mut().cast(),
-        len,
-        None,
-        std::ptr::null_mut(),
-        &mut array_buffer,
-      )
+      emnapi_create_arraybuffer_copy(env.raw(), data.as_ptr().cast(), data.len(), &mut array_buffer)
     },
     "Failed to create the JS-owned ArrayBuffer copy of an asset source"
   )?;
@@ -170,7 +141,7 @@ fn js_owned_uint8_array<'env>(
       napi::sys::napi_create_typedarray(
         env.raw(),
         napi::sys::TypedarrayType::uint8_array,
-        len,
+        data.len(),
         array_buffer,
         0,
         &mut typed_array,
@@ -178,10 +149,7 @@ fn js_owned_uint8_array<'env>(
     },
     "Failed to create the Uint8Array view over the JS-owned asset source"
   )?;
-  // Detach the result from the recorded native address (see above).
-  let view: Object = unsafe { Object::from_napi_value(env.raw(), typed_array)? };
-  let slice_fn: napi::bindgen_prelude::Function<(), Unknown> = view.get_named_property("slice")?;
-  slice_fn.apply(view, ())
+  unsafe { Unknown::from_napi_value(env.raw(), typed_array) }
 }
 
 /// All of an output asset as plain data. See `BindingOutputChunk.takeData`.

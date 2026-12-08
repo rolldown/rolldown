@@ -135,7 +135,7 @@ an already-failed handle, which a caller would not notice.
   `available` is `std::thread::available_parallelism()`, the smaller of the
   affinity mask and the cgroup quota. Source reads run on their own reader
   threads, not on these workers. MultiThread runs at least 2 workers,
-  CurrentThread 1. `async_lanes` is 8 on native macOS when that is below the
+  CurrentThread 1. `async_lanes` is 6 on native macOS when that is below the
   worker count, else unset (every worker). The blocking cap is 1
   on CurrentThread and `lanes - 1` on MultiThread. Why: design.md, "Sizing".
 

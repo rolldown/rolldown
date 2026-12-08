@@ -88,13 +88,10 @@ fn detected_native_parallelism() -> usize {
   std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
 }
 
-const MACOS_ASYNC_LANES: usize = 8;
+const MACOS_ASYNC_LANES: usize = 6;
 
-/// How many workers run module tasks on native. On macOS, module tasks make the
-/// resolver's `lstat` calls, and those contend in the kernel with the readers' `open`
-/// calls. Eight lanes keep the reads, the scan's critical path, fast while the Rayon
-/// stages still use every worker. Linux builds got slower with any cap. The reader
-/// count does not change it. See internal-docs/async-runtime/design.md.
+/// How many workers run futures and blocking closures on native; Rayon work still uses
+/// every worker. Only macOS caps. Why 6: internal-docs/async-runtime/design.md, "Sizing".
 fn native_async_lanes(worker_threads: usize, is_macos: bool) -> Option<usize> {
   (is_macos && worker_threads > MACOS_ASYNC_LANES).then_some(MACOS_ASYNC_LANES)
 }
@@ -268,10 +265,12 @@ mod tests {
 
   #[test]
   fn native_async_lanes_cap_only_macos() {
-    // macOS: eight lanes, only when that is below the pool size.
-    assert_eq!(native_async_lanes(36, true), Some(8));
-    assert_eq!(native_async_lanes(14, true), Some(8));
-    assert_eq!(native_async_lanes(8, true), None);
+    // macOS: six lanes, only when that is below the pool size.
+    assert_eq!(native_async_lanes(36, true), Some(6));
+    assert_eq!(native_async_lanes(14, true), Some(6));
+    assert_eq!(native_async_lanes(8, true), Some(6));
+    assert_eq!(native_async_lanes(7, true), Some(6));
+    assert_eq!(native_async_lanes(6, true), None);
     assert_eq!(native_async_lanes(4, true), None);
     // Elsewhere every worker runs module tasks.
     assert_eq!(native_async_lanes(32, false), None);
@@ -297,15 +296,19 @@ mod tests {
 
   #[test]
   fn native_macos_caps_lanes_only() {
-    let resolved = resolve(
-      ResolvedRuntimeTarget::Native,
-      &RuntimeEnv { worker_threads: Some("16".to_string()), ..RuntimeEnv::default() },
-    );
-    let (lanes, blocking) = if cfg!(target_os = "macos") { (Some(8), 7) } else { (None, 15) };
-    assert_eq!(
-      (resolved.worker_threads, resolved.async_lanes, resolved.max_blocking_tasks),
-      (16, lanes, blocking)
-    );
+    for workers in [16, 7] {
+      let resolved = resolve(
+        ResolvedRuntimeTarget::Native,
+        &RuntimeEnv { worker_threads: Some(workers.to_string()), ..RuntimeEnv::default() },
+      );
+      let (lanes, blocking) =
+        if cfg!(target_os = "macos") { (Some(6), 5) } else { (None, workers - 1) };
+      assert_eq!(
+        (resolved.worker_threads, resolved.async_lanes, resolved.max_blocking_tasks),
+        (workers, lanes, blocking),
+        "workers = {workers}"
+      );
+    }
     // The WASI artifacts never cap their lanes.
     let threaded = resolve(
       ResolvedRuntimeTarget::WasiThreads,
@@ -317,12 +320,12 @@ mod tests {
   #[test]
   fn shared_native_env_overrides_and_flavor_selection() {
     // The blocking default follows the RESOLVED worker count, then reserves
-    // one lane: with workers overridden to 7 the blocking cap is 6.
+    // one lane: with workers overridden to 5 the blocking cap is 4.
     let resolved = resolve(
       ResolvedRuntimeTarget::Native,
-      &RuntimeEnv { worker_threads: Some("7".to_string()), ..RuntimeEnv::default() },
+      &RuntimeEnv { worker_threads: Some("5".to_string()), ..RuntimeEnv::default() },
     );
-    assert_eq!((resolved.worker_threads, resolved.max_blocking_tasks), (7, 6));
+    assert_eq!((resolved.worker_threads, resolved.max_blocking_tasks), (5, 4));
 
     // Native runs MultiThread only: an inherited `ROLLDOWN_RUNTIME` is ignored.
     for raw in ["single", "current-thread", "multi", "turbo"] {

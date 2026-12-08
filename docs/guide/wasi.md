@@ -55,7 +55,7 @@ The binding reads these once, when it loads. Later changes have no effect.
 | Setting                    | Value                                                                           |
 | -------------------------- | ------------------------------------------------------------------------------- |
 | Native default workers     | One per available CPU (affinity, cgroup quota)                                  |
-| Native async lanes         | 8 on macOS when there are more workers, else every worker                       |
+| Native async lanes         | 6 on macOS when there are more workers, else every worker                       |
 | Threaded WASI workers      | 2 by default; `ROLLDOWN_WORKER_THREADS` is clamped to 2 to 4                    |
 | `MultiThread`              | At least 2 workers; blocking tasks are limited to one less than the async lanes |
 | `CurrentThread`            | 1 worker and 1 blocking task                                                    |

@@ -77,7 +77,7 @@ The machinery: [implementation.md](./implementation.md).
 3. **Async work may use fewer lanes than the pool.** `async_lanes` caps how
    many workers run futures and blocking closures at once; the other workers
    still run Rayon work those futures start. Native macOS uses
-   `min(workers, 8)`, every other target uses the whole pool.
+   `min(workers, 6)`, every other target uses the whole pool.
    See "Sizing" below.
 
 4. **Blocking work cannot take every lane.** The blocking cap is
@@ -316,12 +316,36 @@ Neoverse-N2, Neoverse-V3).
 - What still grows with the worker count is the scan. It uses about 8 cores on
   average, bounded by the reads and by how fast the graph is found, so extra
   module-task workers only spread the work thinner. On macOS the resolver's
-  `lstat` calls on the workers also slow the readers' `open` calls.
+  `lstat` calls on the workers do slow the readers' `open` calls when measured
+  alone (a microbenchmark, and a readdir cache that cut the time per `open`
+  from 50 to 33 us), but that was never shown to be why fewer lanes are
+  faster: the JS-hook benchmark, which reads no files, also gets faster with
+  fewer lanes.
 - Capping the async lanes at 8 on the 36-core Mac while the pool keeps 36 for
   the link and render stages: react-10000 -6%, react-dashboard -4%, Vite
-  react-dashboard -13%, three -6% against main. On the M4 Pro 7 lanes is best
-  and 8 is within noise. On the Linux VM any cap was slower (8 lanes +10 to
-  +17%), so the cap is macOS only.
+  react-dashboard -13%, three -6% against main (an older runtime, before the
+  adaptive spin, the local queues and the in-place yield). On the Linux VM any
+  cap was slower (8 lanes +10 to +17%), so the cap is macOS only.
+- macOS now caps at 6. Re-measured with the current runtime on the M4 Pro (14
+  cores: 10 performance, 4 efficiency): one release binary with the lane count
+  switched by a test-only env var, the 15 benchmark cases plus the two JS-hook
+  cases, paired rounds in rotating order, an A/A control at -0.1% wall.
+  Against 8 lanes (30 pairs): no cap had the same wall time (-0.07%
+  [-0.30, +0.18]) with 5.6% more CPU (every case) and 0.7% more peak RSS, and
+  the JS hooks took 1.2% longer with 7.8% more CPU; 10 lanes was like no cap.
+  6 lanes was 1.1% faster ([-1.43, -0.84]) with 8.1% less CPU (every case),
+  and the JS hooks 0.9% faster with 4.5% less CPU. A second run (16 pairs) gave
+  6 lanes -1.4% wall, 7 lanes -0.5%, 5 lanes +0.1% (5 cases slower, 3 faster)
+  and 4 lanes +4.5% (14 cases slower); CPU falls with every lane removed (7:
+  -3.7%, 5: -10.3%, 4: -12.3%), but below 6 the wall time is lost, so 6 is
+  the fastest count. One case paid in some runs: Vite three was about 1%
+  slower with 6 lanes (+0.2 to +1.5%). With 500 us reads (alone or with a JS transform hook per
+  module) every count measured, from 4 lanes to no cap, was within 0.4% wall
+  time and within noise on CPU: the reads bound the build. Not measured: other
+  Macs. The cap now also applies to 7- and 8-core Macs, and 6 lanes on the
+  36-core Mac (or any Mac with more performance cores than the M4 Pro) may be
+  too few; only 8 was measured there. Several builds at once in one process:
+  see "Unresolved Questions".
 - On Linux nothing in the kernel makes fewer lanes cheaper. The lane cap does
   not follow the reader count, which grows when reads are slow.
 - On a 13-vCPU Linux VM the scan was slower than main's. That VM is OrbStack on
@@ -395,6 +419,23 @@ Neoverse-N2, Neoverse-V3).
   which is expensive there.
 
 ## Unresolved Questions
+
+- **Is 6 the right macOS lane cap?** It was chosen on the 14-core M4 Pro
+  only (see "Sizing"). Macs with more performance cores may want more lanes,
+  small Macs fewer; a cap that follows the performance-core count is a guess
+  until a second machine is measured.
+
+  With k builds at once in one process (k copies of three, M4 Pro), 6 lanes
+  is slower than 8 around k = 7 to 10: at k = 8 +4% and +20% in two runs,
+  because a run took either about 850 or about 1,030 ms. It is still faster
+  than main at every k measured: 3.5% at k = 4, 10 to 22% at k = 6 to 12.
+  The cause: Rayon gives a new job to a thread that waits in a join before
+  it wakes a sleeping one (a waiting join counts as searching for work), so
+  the join of a build that is behind runs another build's minify, about
+  230 ms. With 8 lanes the same happens from about 12 builds. A minify pool
+  of its own removes it (6 lanes: k = 8 -11.5%, k = 12 -10.3%) and costs
+  single builds 0.4% wall and 1% RSS. It is a second CPU pool, so whether to
+  add it is an open decision.
 
 - **Should the vitest suite run inside workerd?** Not today: the tests read
   fixtures from disk, spawn processes and use snapshots, and workerd has no

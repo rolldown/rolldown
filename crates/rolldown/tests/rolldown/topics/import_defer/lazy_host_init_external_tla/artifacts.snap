@@ -1,0 +1,250 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmDefer, __esmState, __esmSync };
+
+```
+
+## _virtual/a.init.js
+
+```js
+import { init_a } from "../a.js";
+init_a();
+
+```
+
+## a.js
+
+```js
+import { __esmSync } from "./_virtual/_rolldown/runtime.js";
+// a.js
+var a;
+function init_a() {
+	return (init_a = __esmSync((() => {
+		globalThis.__initLog.push("a");
+		globalThis.__finishExt?.();
+		a = globalThis.__aVal ?? 2;
+	})))();
+}
+export { a, init_a };
+
+```
+
+## b.js
+
+```js
+import { __esmState } from "./_virtual/_rolldown/runtime.js";
+import { extVal } from "ext-tla";
+// b.js
+var b;
+function init_b() {
+	return (init_b = __esmState((() => {
+		globalThis.__initLog.push("b");
+		b = extVal;
+	}), () => []))(arguments[0]);
+}
+init_b();
+export { b, init_b };
+
+```
+
+## defer.js
+
+```js
+import { __esmDefer } from "./_virtual/_rolldown/runtime.js";
+import { a, init_a } from "./a.js";
+import { init_later, later } from "./later.js";
+// defer.js
+const read = () => [(init_a(true), a), (__esmDefer(init_later), later)()];
+export { read };
+
+```
+
+## eager.js
+
+```js
+import { b, init_b } from "./b.js";
+import { a, init_a } from "./a.js";
+import "./_virtual/a.init.js";
+import { init_later, later } from "./later.js";
+// eager.js
+init_b();
+init_later();
+globalThis.__initLog.push("eager");
+const result = [
+	b,
+	a,
+	later()
+];
+export { result };
+
+```
+
+## entry_a.js
+
+```js
+import { a, init_a } from "./a.js";
+// entry_a.js
+init_a();
+const ea = a;
+export { ea };
+
+```
+
+## later.js
+
+```js
+import { __esmState } from "./_virtual/_rolldown/runtime.js";
+import { b, init_b } from "./b.js";
+// later.js
+function later() {
+	return b;
+}
+function init_later() {
+	return (init_later = __esmState((() => {
+		init_b(init_later);
+		globalThis.__initLog.push("later");
+	}), () => [init_b]))(arguments[0]);
+}
+export { init_later, later };
+
+```
+
+# Variant: default-chunking: [preserve_modules: false]
+
+## Assets
+
+### a.init.js
+
+```js
+import { n as init_a } from "./a.js";
+init_a();
+
+```
+
+### a.js
+
+```js
+import { r as __esmSync } from "./rolldown-runtime.js";
+// a.js
+var a;
+function init_a() {
+	return (init_a = __esmSync((() => {
+		globalThis.__initLog.push("a");
+		globalThis.__finishExt?.();
+		a = globalThis.__aVal ?? 2;
+	})))();
+}
+export { init_a as n, a as t };
+
+```
+
+### b.init.js
+
+```js
+import { n as init_b } from "./b2.js";
+init_b();
+
+```
+
+### b.js
+
+```js
+import { n as init_b, t as b } from "./b2.js";
+init_b();
+export { b };
+
+```
+
+### b2.js
+
+```js
+import { n as __esmState } from "./rolldown-runtime.js";
+import { extVal } from "ext-tla";
+// b.js
+var b;
+function init_b() {
+	return (init_b = __esmState((() => {
+		globalThis.__initLog.push("b");
+		b = extVal;
+	}), () => []))(arguments[0]);
+}
+export { init_b as n, b as t };
+
+```
+
+### defer.js
+
+```js
+import { t as __esmDefer } from "./rolldown-runtime.js";
+import { n as init_a, t as a } from "./a.js";
+import { n as later, t as init_later } from "./later.js";
+// defer.js
+const read = () => [(init_a(true), a), (__esmDefer(init_later), later)()];
+export { read };
+
+```
+
+### eager.js
+
+```js
+import { n as init_b, t as b } from "./b2.js";
+import "./b.init.js";
+import { n as init_a, t as a } from "./a.js";
+import "./a.init.js";
+import { n as later, t as init_later } from "./later.js";
+// eager.js
+init_later();
+globalThis.__initLog.push("eager");
+const result = [
+	b,
+	a,
+	later()
+];
+export { result };
+
+```
+
+### entry_a.js
+
+```js
+import { n as init_a, t as a } from "./a.js";
+// entry_a.js
+init_a();
+const ea = a;
+export { ea };
+
+```
+
+### later.js
+
+```js
+import { n as __esmState } from "./rolldown-runtime.js";
+import { n as init_b, t as b } from "./b2.js";
+// later.js
+function later() {
+	return b;
+}
+function init_later() {
+	return (init_later = __esmState((() => {
+		init_b(init_later);
+		globalThis.__initLog.push("later");
+	}), () => [init_b]))(arguments[0]);
+}
+export { later as n, init_later as t };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmState as n, __esmSync as r, __esmDefer as t };
+
+```

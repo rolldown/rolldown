@@ -1298,6 +1298,11 @@ impl LazyHostInitPlanner<'_> {
         match import {
           StaticImport::External(_) => {
             runs_code_seeds.insert(chunk_idx);
+            // In ESM, an external module can suspend at top-level `await` or be imported in the
+            // defer phase, so chunks reaching an external are never marked synchronously completed.
+            if matches!(self.options.format, OutputFormat::Esm) {
+              suspend_seeds.insert(chunk_idx);
+            }
           }
           StaticImport::Chunk(dep) => {
             reverse_static_imports[dep].push(chunk_idx);
@@ -1433,23 +1438,31 @@ impl LazyHostInitPlanner<'_> {
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
     let runtime_idx = link_output.runtime.id();
-    let mut declined: Vec<DeclinedInit> = vec![];
-    // The first import of the chunk whose module stays in the body only because of `import defer`.
-    let mut limit = usize::MAX;
-    let stays_in_body =
-      |module_idx: ModuleIdx, last_position: &mut Option<usize>, limit: &mut usize| {
-        let Some(module_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else { return };
-        if module_chunk_idx != chunk_idx {
-          // A chunk that the chunk does not import runs nothing at load before the body.
-          let position = summary
-            .chunk_positions
-            .get(&module_chunk_idx)
-            .copied()
-            .map_or(0, |position| last_position.map_or(position, |last| last.max(position)));
-          *limit = (*limit).min(position);
-          *last_position = Some(last_position.map_or(position, |last| last.max(position)));
-        }
-      };
+    let mut declined: Vec<(ModuleIdx, DeclinedInit)> = vec![];
+    // Per-importer limit (effective position within that importer) and the two smallest raw
+    // `static_imports` positions from distinct importers so every other importer stays bounded by
+    // the raw chunk position (matching the build without `import defer`).
+    let mut importer_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+    let mut chunk_limit_first: Option<(usize, ModuleIdx)> = None;
+    let mut chunk_limit_second = usize::MAX;
+    let stays_in_body = |module_idx: ModuleIdx,
+                         last_position: &mut Option<usize>,
+                         importer_limit: &mut usize,
+                         importer_chunk_pos_min: &mut usize| {
+      let Some(module_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else { return };
+      if module_chunk_idx != chunk_idx {
+        // A chunk that the chunk does not import runs nothing at load before the body.
+        let chunk_pos = summary.chunk_positions.get(&module_chunk_idx).copied().unwrap_or(0);
+        let effective_pos = summary
+          .chunk_positions
+          .get(&module_chunk_idx)
+          .copied()
+          .map_or(0, |position| last_position.map_or(position, |last| last.max(position)));
+        *importer_limit = (*importer_limit).min(effective_pos);
+        *importer_chunk_pos_min = (*importer_chunk_pos_min).min(chunk_pos);
+        *last_position = Some(last_position.map_or(effective_pos, |last| last.max(effective_pos)));
+      }
+    };
     for &importer_idx in &chunk_graph.chunk_table[chunk_idx].modules {
       let Some(importer) = link_output.module_table[importer_idx].as_normal() else {
         continue;
@@ -1463,6 +1476,8 @@ impl LazyHostInitPlanner<'_> {
       }
       let keeps_call = self.order_state.has_order_wrapper(importer_idx);
       let mut last_position: Option<usize> = None;
+      let mut importer_limit = usize::MAX;
+      let mut importer_chunk_pos_min = usize::MAX;
       for (stmt_idx, stmt_info) in link_output.stmt_infos[importer_idx].iter_enumerated() {
         if !importer_meta.stmt_info_included.has_bit(stmt_idx) {
           for &rec_idx in &stmt_info.import_records {
@@ -1482,7 +1497,12 @@ impl LazyHostInitPlanner<'_> {
           }
           if rec.is_defer_phase() {
             if self.deferred_import_has_preparation(target_idx) {
-              stays_in_body(target_idx, &mut last_position, &mut limit);
+              stays_in_body(
+                target_idx,
+                &mut last_position,
+                &mut importer_limit,
+                &mut importer_chunk_pos_min,
+              );
             }
             continue;
           }
@@ -1504,16 +1524,19 @@ impl LazyHostInitPlanner<'_> {
           for module_idx in modules {
             // An init of the plan, or of an earlier importer, already runs the module at load.
             let has_other_init = inits.iter().any(|(_, other)| other.module == module_idx)
-              || declined.iter().any(|other| other.init.module == module_idx);
+              || declined.iter().any(|(_, other)| other.init.module == module_idx);
             if let Some((init, position)) =
               self.lazy_host_to_init(chunk_idx, summary, module_idx, last_position)
             {
               if !has_other_init {
-                declined.push(DeclinedInit {
-                  position,
-                  init,
-                  moved_call: (!keeps_call).then_some((importer_idx, module_idx)),
-                });
+                declined.push((
+                  importer_idx,
+                  DeclinedInit {
+                    position,
+                    init,
+                    moved_call: (!keeps_call).then_some((importer_idx, module_idx)),
+                  },
+                ));
               }
               last_position = Some(position);
               has_init = true;
@@ -1521,7 +1544,12 @@ impl LazyHostInitPlanner<'_> {
               && !self.final_esm_init_metadata.init_is_noop(module_idx)
               && self.init_host(module_idx).is_some_and(|host_idx| host_idx != chunk_idx)
             {
-              stays_in_body(module_idx, &mut last_position, &mut limit);
+              stays_in_body(
+                module_idx,
+                &mut last_position,
+                &mut importer_limit,
+                &mut importer_chunk_pos_min,
+              );
             }
           }
           let step = if is_forwarded {
@@ -1538,9 +1566,30 @@ impl LazyHostInitPlanner<'_> {
           }
         }
       }
+      if importer_limit < usize::MAX {
+        importer_limits.insert(importer_idx, importer_limit);
+      }
+      if importer_chunk_pos_min < usize::MAX {
+        match chunk_limit_first {
+          None => chunk_limit_first = Some((importer_chunk_pos_min, importer_idx)),
+          Some((first_pos, _)) if importer_chunk_pos_min < first_pos => {
+            chunk_limit_second = first_pos;
+            chunk_limit_first = Some((importer_chunk_pos_min, importer_idx));
+          }
+          Some(_) => {
+            chunk_limit_second = chunk_limit_second.min(importer_chunk_pos_min);
+          }
+        }
+      }
     }
-    for DeclinedInit { position, init, moved_call } in declined {
-      if position < limit {
+    for (importer_idx, DeclinedInit { position, init, moved_call }) in declined {
+      let own_limit = importer_limits.get(&importer_idx).copied().unwrap_or(usize::MAX);
+      let other_limit = match chunk_limit_first {
+        Some((first_pos, first_importer)) if first_importer != importer_idx => first_pos,
+        Some(_) => chunk_limit_second,
+        None => usize::MAX,
+      };
+      if position < own_limit.min(other_limit) {
         inits.push((position, init));
         moved_calls.extend(moved_call);
       }

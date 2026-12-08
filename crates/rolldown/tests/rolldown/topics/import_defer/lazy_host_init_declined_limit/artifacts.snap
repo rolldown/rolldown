@@ -1,0 +1,306 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { t as __esmSync } from "./rolldown-runtime.js";
+function init_a() {
+	return (init_a = __esmSync((() => {
+		globalThis.__initLog.push("a");
+	})))();
+}
+export { init_a as t };
+
+```
+
+## entry1.js
+
+```js
+import { n as m1, t as m2 } from "./m2.js";
+// entry1.js
+globalThis.__initLog.push("entry1");
+const result = [
+	"m0",
+	m1,
+	m2
+];
+export { result };
+
+```
+
+## entry2.js
+
+```js
+import { n as m1, t as m2 } from "./m2.js";
+// entry2.js
+const r2 = [
+	"m0",
+	m1,
+	m2
+];
+export { r2 };
+
+```
+
+## entry_a.js
+
+```js
+import { t as init_a } from "./a.js";
+// entry_a.js
+init_a();
+const ea = "a";
+export { ea };
+
+```
+
+## entry_defer.js
+
+```js
+import { t as init_a } from "./a.js";
+import { t as init_x } from "./x.js";
+// entry_defer.js
+const read = () => [(init_a(true), "a"), (init_x(true), "x")];
+export { read };
+
+```
+
+## entry_w.js
+
+```js
+import "./w.js";
+// entry_w.js
+const ew = "w";
+export { ew };
+
+```
+
+## entry_x.js
+
+```js
+import { t as init_x } from "./x.js";
+// entry_x.js
+init_x();
+const ex = "x";
+export { ex };
+
+```
+
+## m2.js
+
+```js
+import { t as init_a } from "./a.js";
+import { t as init_x } from "./x.js";
+import "./w.js";
+// m0.js
+globalThis.__initLog.push("m0");
+// m1.js
+init_a();
+globalThis.__initLog.push("m1");
+const m1 = ["w", "a"];
+// m2.js
+init_x();
+globalThis.__initLog.push("m2");
+const m2 = "x";
+export { m1 as n, m2 as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmSync as t };
+
+```
+
+## w.js
+
+```js
+// w.js
+globalThis.__initLog.push("w");
+
+```
+
+## x.js
+
+```js
+import { t as __esmSync } from "./rolldown-runtime.js";
+function init_x() {
+	return (init_x = __esmSync((() => {
+		globalThis.__initLog.push("x");
+	})))();
+}
+export { init_x as t };
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### a.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+function init_a() {
+	return (init_a = require_rolldown_runtime.__esmSync((() => {
+		globalThis.__initLog.push("a");
+	})))();
+}
+Object.defineProperty(exports, "init_a", {
+	enumerable: true,
+	get: function() {
+		return init_a;
+	}
+});
+
+```
+
+### entry1.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_m2 = require("./m2.js");
+// entry1.js
+globalThis.__initLog.push("entry1");
+const result = [
+	"m0",
+	require_m2.m1,
+	require_m2.m2
+];
+exports.result = result;
+
+```
+
+### entry2.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_m2 = require("./m2.js");
+// entry2.js
+const r2 = [
+	"m0",
+	require_m2.m1,
+	require_m2.m2
+];
+exports.r2 = r2;
+
+```
+
+### entry_a.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// entry_a.js
+require("./a.js").init_a();
+const ea = "a";
+exports.ea = ea;
+
+```
+
+### entry_defer.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_a = require("./a.js");
+const require_x = require("./x.js");
+// entry_defer.js
+const read = () => [(require_a.init_a(true), "a"), (require_x.init_x(true), "x")];
+exports.read = read;
+
+```
+
+### entry_w.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+require("./w.js");
+// entry_w.js
+const ew = "w";
+exports.ew = ew;
+
+```
+
+### entry_x.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// entry_x.js
+require("./x.js").init_x();
+const ex = "x";
+exports.ex = ex;
+
+```
+
+### m2.js
+
+```js
+const require_a = require("./a.js");
+const require_x = require("./x.js");
+require("./w.js");
+// m0.js
+globalThis.__initLog.push("m0");
+// m1.js
+require_a.init_a();
+globalThis.__initLog.push("m1");
+const m1 = ["w", "a"];
+// m2.js
+require_x.init_x();
+globalThis.__initLog.push("m2");
+const m2 = "x";
+Object.defineProperty(exports, "m1", {
+	enumerable: true,
+	get: function() {
+		return m1;
+	}
+});
+Object.defineProperty(exports, "m2", {
+	enumerable: true,
+	get: function() {
+		return m2;
+	}
+});
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmSync", {
+	enumerable: true,
+	get: function() {
+		return __esmSync;
+	}
+});
+
+```
+
+### w.js
+
+```js
+// w.js
+globalThis.__initLog.push("w");
+
+```
+
+### x.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+function init_x() {
+	return (init_x = require_rolldown_runtime.__esmSync((() => {
+		globalThis.__initLog.push("x");
+	})))();
+}
+Object.defineProperty(exports, "init_x", {
+	enumerable: true,
+	get: function() {
+		return init_x;
+	}
+});
+
+```

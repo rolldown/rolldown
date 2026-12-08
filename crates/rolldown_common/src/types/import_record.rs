@@ -81,6 +81,8 @@ bitflags::bitflags! {
     const DeferPhase = 1 << 12;
     /// Use the cached runtime conversion for this bundled ESM require.
     const UseCachedEsmRequire = 1 << 13;
+    /// Binding redeclarations or direct eval can expose more namespace keys.
+    const DynamicImportNamespaceUncertain = 1 << 14;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }

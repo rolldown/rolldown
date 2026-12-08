@@ -1856,9 +1856,12 @@ pub(super) fn module_namespace_is_referenced(
   importer_is_live: impl Fn(ModuleIdx) -> bool,
 ) -> bool {
   let reason = meta.module_namespace_included_reason;
-  // A merged dynamic entry needs a namespace even when it has no exports.
+  // An inlined import or merged dynamic entry needs a namespace even with no retained getters.
   if order_state.requires_namespace(module.namespace_object_ref, importer_is_live)
-    || reason.contains(ModuleNamespaceIncludedReason::SimulateFacadeChunk)
+    || reason.intersects(
+      ModuleNamespaceIncludedReason::SimulateFacadeChunk
+        | ModuleNamespaceIncludedReason::InlinedDynamicImport,
+    )
   {
     true
   } else if meta

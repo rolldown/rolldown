@@ -1,11 +1,14 @@
 # Code Splitting
 
+::: info About this page
+- **Read this page when** you want to load a feature on demand or produce a single script.
+- **Read first:** [Core Concepts](./core-concepts), for entries and chunks.
+- **Go deeper:** [How Rolldown Splits Code](/in-depth/automatic-code-splitting), for the chunks Rolldown creates by default.
+:::
+
 Code splitting divides the output into several files, called chunks, so a page can download each part of its code when that part is needed instead of all at once.
 Rolldown can put a module loaded with `import()` in a separate chunk that loads when the call runs.
 Rolldown can also put modules that several entries need into a shared chunk.
-Read this page when you want to load a feature on demand, produce a single script, choose which chunk holds a module, control when loaded code runs, or compile a web worker.
-[Core Concepts](./core-concepts) introduces entries and chunks.
-[How Rolldown Splits Code](/in-depth/automatic-code-splitting) explains which chunks Rolldown creates by default.
 
 Use `import()` when a feature can load after the rest of the app. A notes app can show a list immediately and load its editor when the user opens a note.
 

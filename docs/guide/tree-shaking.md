@@ -1,9 +1,12 @@
 # Tree Shaking
 
+::: info About this page
+- **Read this page when** the output still contains code you expected Rolldown to drop, or when you [publish a package](./libraries) and want bundlers to drop the parts that consumers don't use.
+- **Go deeper:** [How Tree Shaking Works](/in-depth/dead-code-elimination), for how Rolldown decides what is safe to remove.
+:::
+
 Tree shaking leaves out code your app never uses, if removing it does not change what the app does.
 Tree shaking is on by default in Rolldown.
-Read this page when the output still contains code you expected Rolldown to drop, or when you [publish a package](./libraries) and want bundlers to drop the parts that consumers don't use.
-[How Tree Shaking Works](/in-depth/dead-code-elimination) explains how Rolldown decides what is safe to remove.
 
 Suppose a module exports two formatters and your app uses only one. Build the app and inspect the JavaScript it ships.
 

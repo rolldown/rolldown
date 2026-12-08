@@ -552,16 +552,15 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     ) && (self.is_root_scope()
       || self.immutable_ctx.options.keep_names
         && it.is_anonymous_function_definition()
-        && match self.visit_path.as_slice() {
-          [.., AstKind::AssignmentPattern(pattern)] => pattern.left.is_binding_identifier(),
-          [.., AstKind::AssignmentTargetWithDefault(target)] => {
-            matches!(target.binding, ast::AssignmentTarget::AssignmentTargetIdentifier(_))
-          }
-          [.., AstKind::AssignmentTargetPropertyIdentifier(_)] => true,
-          [.., AstKind::FormalParameter(param)] => param.pattern.is_binding_identifier(),
-          [.., AstKind::VariableDeclarator(decl)] => decl.id.is_binding_identifier(),
-          _ => false,
-        })
+        && matches!(
+          self.visit_path.as_slice(),
+          [.., parent, AstKind::VariableDeclaration(var_decl), AstKind::VariableDeclarator(decl)]
+            if decl.id.is_binding_identifier()
+              && !matches!(parent, AstKind::ForStatement(for_stmt) if matches!(
+                &for_stmt.init,
+                Some(ast::ForStatementInit::VariableDeclaration(init)) if init.span == var_decl.span
+              ))
+        ))
     {
       self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     }

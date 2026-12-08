@@ -497,8 +497,6 @@
  - rollup@function@close-bundle-error@compound: preserves the compound build and buildEnd error when closeBundle rejects (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@standalone: reports closeBundle errors when closing a successful build (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@successful-cleanup: preserves the build error after successful closeBundle cleanup (https://github.com/rollup/rollup/pull/6554 not ported)
- - rollup@function@source-phase-import-error: throws for non-external source phase imports (Rolldown adds the `id` of the importer)
- - rollup@function@source-phase-format-unsupported: throws for source phase imports in non-ES output formats (Rolldown adds the `id` of the importer)
  - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports (Rolldown warns, and the `import.source()` call rejects with a `SyntaxError` at runtime, as in the spec)
 
 

@@ -124,7 +124,8 @@ an already-failed handle, which a caller would not notice.
   caps the native reader pool instead; `install_async_runtime_backend()` reads
   it at load through `rolldown_utils::futures::init_io_pool`. The park
   deadline and the drainer linger stay at the crate defaults.
-- `resolve_runtime_config_for(target, env)` is the pure table:
+- `resolve_runtime_config_for(target, env)` in `rolldown_utils::runtime_config` is the
+  pure table; the binding passes the target it was built for:
 
   | target        | default flavor | `ROLLDOWN_RUNTIME=single` | `=multi`      | `ROLLDOWN_WORKER_THREADS`                                              |
   | ------------- | -------------- | ------------------------- | ------------- | ---------------------------------------------------------------------- |
@@ -296,9 +297,11 @@ CurrentThread wake (no token crosses JS):
   crate `rolldown_testing`. `rolldown_testing`'s library has none: its HMR test
   client reads node's pipes on plain threads and waits with the runtime's
   timer.
-- `just test-rust` runs the binding's unit tests (`cargo test -p rolldown_binding --lib`)
-  in a run of their own: the binding turns on napi features of `napi-async-runtime`
-  and `rolldown_error` that the other crates' tests build without.
+- The configuration table (`rolldown_utils::runtime_config`) and its tests live outside
+  the binding, so `just test-rust` runs them in the workspace run. The binding's own unit
+  tests stay out of it: they would compile the rolldown crates a second time (the binding
+  turns on napi features of `napi-async-runtime` and `rolldown_error` that the other crates
+  build without), and `test:main` checks the same behaviors through the built binding.
 
 ## Workflow gating
 
@@ -501,7 +504,7 @@ When napi-rs drops the workaround (its design doc, "When to remove"), delete:
   the heap-sync part of the `release-threaded` job, and the "No retry" comment on
   the MultiThread `Node Test` step;
 - the comments and links that point here or at the napi-rs design doc
-  (`crates/rolldown_binding/src/async_runtime.rs`,
+  (`crates/rolldown_utils/src/runtime_config.rs`,
   `crates/rolldown_binding/build.rs`, `packages/rolldown/tests/threaded-wasi.test.ts`,
   design.md "Threads follow the artifact");
 - this subsection.

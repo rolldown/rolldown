@@ -19,6 +19,7 @@ pub mod light_guess;
 pub mod mime;
 pub mod percent_encoding;
 pub mod rayon;
+pub mod runtime_config;
 pub mod rustc_hash;
 pub mod sanitize_filename;
 pub mod time;

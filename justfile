@@ -74,7 +74,6 @@ test-update-node:
 # Run Rust tests.
 test-rust:
   cargo test --workspace --exclude rolldown_binding
-  cargo test -p rolldown_binding --lib
 
 # Run Node.js tests for Rolldown.
 test-node-rolldown *args="": build-rolldown

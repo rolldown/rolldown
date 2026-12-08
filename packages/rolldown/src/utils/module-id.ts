@@ -8,7 +8,7 @@ export type UniqueModuleId =
   | { rawId: string; attributes?: Record<string, string>; sourcePhase?: boolean };
 
 const ATTRIBUTES_MARKER_LENGTH = '&attributes='.length;
-const SOURCE_PHASE_MARKER = 'rolldown-source';
+const SOURCE_PHASE_MARKER = 'source';
 
 function querySeparator(id: string): '&' | '?' {
   return id.includes('?') ? '&' : '?';
@@ -23,7 +23,7 @@ function querySeparator(id: string): '&' | '?' {
  * stringifyModuleId('/src/a.json', { type: 'json' });
  * // → '/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D'
  * stringifyModuleId('/src/a.wasm', undefined, true);
- * // → '/src/a.wasm?rolldown-source'
+ * // → '/src/a.wasm?source'
  * ```
  *
  * @category Utilities
@@ -63,7 +63,7 @@ function stripSourcePhaseMarker(id: string): string | undefined {
  * ```js
  * parseModuleId('/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D');
  * // → { rawId: '/src/a.json', attributes: { type: 'json' }, sourcePhase: false }
- * parseModuleId('/src/a.wasm?rolldown-source');
+ * parseModuleId('/src/a.wasm?source');
  * // → { rawId: '/src/a.wasm', attributes: {}, sourcePhase: true }
  * parseModuleId('/src/a.js?raw');
  * // → { rawId: '/src/a.js?raw', attributes: {}, sourcePhase: false }

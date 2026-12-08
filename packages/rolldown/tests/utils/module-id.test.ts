@@ -18,10 +18,10 @@ test('stringifyModuleId', () => {
     stringifyModuleId('/src/a.json', { type: 'json' }),
   );
   // The source phase marker comes before the attributes.
-  expect(stringifyModuleId('/src/a.wasm', undefined, true)).toBe('/src/a.wasm?rolldown-source');
-  expect(stringifyModuleId('/src/a.wasm?v=1', {}, true)).toBe('/src/a.wasm?v=1&rolldown-source');
+  expect(stringifyModuleId('/src/a.wasm', undefined, true)).toBe('/src/a.wasm?source');
+  expect(stringifyModuleId('/src/a.wasm?v=1', {}, true)).toBe('/src/a.wasm?v=1&source');
   expect(stringifyModuleId('/src/a.wasm', { type: 'x' }, true)).toBe(
-    '/src/a.wasm?rolldown-source&attributes=%7B%22type%22%3A%22x%22%7D',
+    '/src/a.wasm?source&attributes=%7B%22type%22%3A%22x%22%7D',
   );
 });
 
@@ -36,14 +36,16 @@ test('parseModuleId', () => {
     attributes: { type: 'text' },
     sourcePhase: false,
   });
-  expect(parseModuleId('/src/a.wasm?rolldown-source')).toEqual({
+  expect(parseModuleId('/src/a.wasm?source')).toEqual({
     rawId: '/src/a.wasm',
     attributes: {},
     sourcePhase: true,
   });
-  expect(
-    parseModuleId('/src/a.wasm?v=1&rolldown-source&attributes=%7B%22type%22%3A%22x%22%7D'),
-  ).toEqual({ rawId: '/src/a.wasm?v=1', attributes: { type: 'x' }, sourcePhase: true });
+  expect(parseModuleId('/src/a.wasm?v=1&source&attributes=%7B%22type%22%3A%22x%22%7D')).toEqual({
+    rawId: '/src/a.wasm?v=1',
+    attributes: { type: 'x' },
+    sourcePhase: true,
+  });
   for (const id of [
     '/src/a.js?raw',
     'virtual?attributes=foo',
@@ -52,8 +54,11 @@ test('parseModuleId', () => {
     'a?attributes=%7B%22__proto__%22%3A%22string%22%7D',
     'a?attributes=%7b%22type%22%3a%22json%22%7d',
     // Only the form that `stringifyModuleId` builds has a phase.
-    '/src/a&rolldown-source',
-    '/src/a.wasm?v=1?rolldown-source',
+    '/src/a&source',
+    '/src/a.wasm?v=1?source',
+    // A query that only ends with the marker text.
+    '/src/a.wasm?resource',
+    '/src/a.wasm?v=1&resource',
   ]) {
     expect(parseModuleId(id)).toEqual({ rawId: id, attributes: {}, sourcePhase: false });
   }

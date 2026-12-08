@@ -4,7 +4,7 @@ import { expect } from 'vitest';
 
 const main = path.join(import.meta.dirname, 'main.js');
 const wasm = path.join(import.meta.dirname, 'a.wasm');
-const wasmSourceId = `${wasm}?rolldown-source`;
+const wasmSourceId = `${wasm}?source`;
 
 const resolveCalls: Record<string, unknown> = {};
 const loadCalls: Record<string, unknown> = {};

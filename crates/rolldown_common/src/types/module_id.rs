@@ -433,9 +433,9 @@ mod tests {
       assert!(!split_module_id(opaque).source_phase);
     }
     assert_eq!(
-      ModuleIdParts::ignoring_attributes("/src/a.wasm?rolldown-source&attributes=%7B%7D"),
+      ModuleIdParts::ignoring_attributes("/src/a.wasm?source&attributes=%7B%7D"),
       ModuleIdParts {
-        raw_id: "/src/a.wasm?rolldown-source&attributes=%7B%7D",
+        raw_id: "/src/a.wasm?source&attributes=%7B%7D",
         attributes: ImportAttributes::default(),
         source_phase: false
       }

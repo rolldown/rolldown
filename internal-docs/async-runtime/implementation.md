@@ -330,6 +330,7 @@ Why two: design.md, "Why two WASI artifacts".
 
 | Artifact                  | threaded (`wasm32-wasip1-threads`)                  | single-thread (`wasm32-wasip1`)          |
 | ------------------------- | --------------------------------------------------- | ---------------------------------------- |
+| directory                 | `packages/rolldown/src`                             | `packages/rolldown/src/wasip1`           |
 | wasm                      | `rolldown-binding.wasm32-wasi.wasm`                 | `rolldown-binding.wasm32-wasip1.wasm`    |
 | node loader               | `rolldown-binding.wasi.cjs`                         | `rolldown-binding.wasip1.cjs`            |
 | browser loader            | `rolldown-binding.wasi-browser.js`                  | `rolldown-binding.wasip1-browser.js`     |
@@ -341,7 +342,7 @@ The short suffix `-wasm32-wasi` is the **threaded** package.
 
 - `build-binding.ts` runs `napi build` (the cli commits its outputs
   atomically) and deletes the `.node` / `.wasm` artifacts on failure.
-  It also sets files aside so the threadless flavor stays out of the root package
+  The threadless flavor builds into its own directory
   ([workerd-managed-instance](../workerd-managed-instance/implementation.md),
   "Package build").
 - `scripts/wasi/stage-wasi-packages.mjs` installs the bundled loaders into the
@@ -366,12 +367,13 @@ The generated loader hard-codes the version it expects from each
 A WASI build writes only its own flavor's loaders and `.d.cts`. A native build
 re-renders the threaded loaders from the `// napi-rs-artifact-metadata:` header
 of the **committed** loader, writes the `.d.cts` back unchanged and points
-`browser.js` at the threaded package. Neither the native nor the threaded build
-touches the threadless files, and the threadless build leaves `binding.cjs`,
-`binding.d.cts` and `browser.js` alone. So after a merge that takes another
-branch's WASI loader, that loader keeps the other branch's exports until that
-flavor's WASI build runs again. After a binding-surface change, a cli bump or
-such a merge, run each WASI build, in any order, then native:
+`browser.js` at the threaded package. The threadless build writes only into
+`src/wasip1`, so neither the native nor the threaded build touches its files,
+and it leaves `src/binding.cjs`, `src/binding.d.cts` and `src/browser.js`
+alone. So after a merge that takes another branch's WASI loader, that loader
+keeps the other branch's exports until that flavor's WASI build runs again.
+After a binding-surface change, a cli bump or such a merge, run each WASI
+build, in any order, then native:
 
 ```text
 just build-rolldown-wasi         # threaded loaders + .d.cts

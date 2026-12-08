@@ -10,9 +10,9 @@ interface CopyAddonPluginOptions {
   wasmSingleThread?: boolean;
 }
 
-// Per-flavor WASI artifact sets, named distinctly so both can co-exist under
-// packages/rolldown/src: threaded uses the `wasm32-wasi`/`wasi` stems,
-// single-thread uses `wasm32-wasip1`/`wasip1` and ships no worker scripts.
+// Per-flavor WASI artifact sets: threaded in `src` with the `wasm32-wasi`/`wasi`
+// stems, single-thread in `src/wasip1` with the `wasm32-wasip1`/`wasip1` stems and
+// no worker scripts.
 const WASM_FILE_LIST_THREADED = [
   'rolldown-binding.wasm32-wasi.wasm',
   'rolldown-binding.wasi-browser.js',
@@ -36,7 +36,8 @@ export const CopyAddonPlugin = ({
   const addonsToEmit = new Map<string, string>();
   let outputDir = '';
   if (desireWasmFiles) {
-    const srcDir = join(fileURLToPath(import.meta.url), '..', 'src');
+    const flavorDir = wasmSingleThread ? 'src/wasip1' : 'src';
+    const srcDir = join(fileURLToPath(import.meta.url), '..', flavorDir);
     const wasmFileList = wasmSingleThread ? WASM_FILE_LIST_SINGLE : WASM_FILE_LIST_THREADED;
     for (const file of wasmFileList) {
       addonsToEmit.set(join(srcDir, file), '');

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,9 +20,15 @@ const buildCommand = createBuildCommand(args);
 const argsOptions = buildCommand.getOptions();
 configureWasiRustc(argsOptions.target);
 
+// `napi.targets` lists only the threaded WASI flavor, and napi deletes an unlisted
+// flavor's files from its output directory, so the threadless flavor
+// (`@rolldown/workerd`) builds into its own one.
+// See internal-docs/workerd-managed-instance/implementation.md.
+const outputDir = argsOptions.target === WASI_SINGLE_TARGET ? 'src/wasip1' : 'src';
+
 const napiArgs = {
   ...argsOptions,
-  outputDir: './src',
+  outputDir: `./${outputDir}`,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
   platform: true,
   package: 'rolldown_binding',
@@ -41,67 +47,27 @@ const napiArgs = {
 
 console.info('args:', napiArgs);
 
-// `napi.targets` lists only the threaded WASI flavor; `@rolldown/workerd` ships
-// the threadless wasm. napi deletes an unlisted flavor's files unless it builds
-// that flavor, and then adds the flavor to the root loader. So the threadless
-// build and the other builds each leave the other's files alone.
-// See internal-docs/workerd-managed-instance/implementation.md.
-const ROOT_LOADERS = ['binding.cjs', 'binding.d.cts', 'browser.js'];
-if (argsOptions.target === WASI_SINGLE_TARGET) {
-  // A threadless build killed earlier can leave these set aside; napi would then write its own.
-  const missing = ROOT_LOADERS.filter((name) => !existsSync(join(SOURCE_DIR, name)));
-  if (missing.length > 0) {
-    throw new Error(
-      `${missing.join(', ')} missing from packages/rolldown/src: run \`git checkout -- packages/rolldown/src\``,
-    );
-  }
-}
-const restoreSetAside = setAside(
-  argsOptions.target === WASI_SINGLE_TARGET
-    ? (name) => ROOT_LOADERS.includes(name)
-    : (name) => /^rolldown-binding\.(?:wasip1[.-]|wasm32-wasip1\.)/.test(name),
-);
-for (const [signal, code] of [
-  ['SIGINT', 130],
-  ['SIGTERM', 143],
-] as const) {
-  process.once(signal, () => {
-    restoreSetAside();
-    process.exit(code);
-  });
-}
 try {
   const { task } = await napiCli.build(napiArgs);
   await task;
   if (argsOptions.target === WASI_THREADS_TARGET) {
     validateWasiReactorArtifacts();
+  } else if (argsOptions.target === WASI_SINGLE_TARGET) {
+    // napi also writes its root loaders here; nothing loads them.
+    for (const name of ['binding.cjs', 'binding.d.cts', 'browser.js']) {
+      rmSync(join(__dirname, outputDir, name), { force: true });
+    }
   }
 } catch (error) {
   // remove previous build artifacts
   console.error(error);
-  for (const file of globSync('src/rolldown-binding.*.{node,wasm}', {
+  for (const file of globSync(`${outputDir}/rolldown-binding.*.{node,wasm}`, {
     absolute: true,
     cwd: __dirname,
   })) {
     rmSync(file, { force: true, recursive: true });
   }
   process.exitCode = 1;
-} finally {
-  restoreSetAside();
-}
-
-function setAside(match: (name: string) => boolean): () => void {
-  const names = readdirSync(SOURCE_DIR).filter(match);
-  if (names.length === 0) return () => {};
-  const dir = mkdtempSync(join(__dirname, '.build-binding-set-aside-'));
-  for (const name of names) renameSync(join(SOURCE_DIR, name), join(dir, name));
-  let restored = false;
-  return () => {
-    if (restored) return;
-    restored = true;
-    for (const name of names) renameSync(join(dir, name), join(SOURCE_DIR, name));
-    rmSync(dir, { recursive: true, force: true });
-  };
 }
 
 function configureWasiRustc(target: unknown): void {

@@ -2,13 +2,13 @@ import { Buffer as NodeBuffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { getDeferredRuntimeStats } from '../src/rolldown-binding.wasip1-deferred.js';
+import { getDeferredRuntimeStats } from '../src/wasip1/rolldown-binding.wasip1-deferred.js';
 import { createInstance } from '../src/workerd';
 import { describe, expect, test, vi } from 'vitest';
 
 // Resolved the way the generated loaders resolve it, from the rolldown package.
 const { installCurrentThreadHosts } = createRequire(
-  fileURLToPath(new URL('../src/rolldown-binding.wasip1-browser.js', import.meta.url)),
+  fileURLToPath(new URL('../src/wasip1/rolldown-binding.wasip1-browser.js', import.meta.url)),
 )('@napi-rs/async-runtime') as {
   installCurrentThreadHosts: (
     binding: object,
@@ -16,7 +16,10 @@ const { installCurrentThreadHosts } = createRequire(
   ) => () => void;
 };
 
-const browserLoaderPath = new URL('../src/rolldown-binding.wasip1-browser.js', import.meta.url);
+const browserLoaderPath = new URL(
+  '../src/wasip1/rolldown-binding.wasip1-browser.js',
+  import.meta.url,
+);
 
 let nextMockHostRegistration = 1;
 
@@ -313,7 +316,7 @@ describe.sequential('managed workerd loader', () => {
     let instance!: any;
     let managed!: any;
     vi.resetModules();
-    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+    vi.doMock('../src/wasip1/rolldown-binding.wasip1-deferred.js', () => ({
       createInstance: async () => ({
         exports: {},
         memory: new WebAssembly.Memory({ initial: 1, maximum: 1 }),
@@ -354,7 +357,7 @@ describe.sequential('managed workerd loader', () => {
       await instance.dispose();
       expect(disposeCalls).toBe(2);
     } finally {
-      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/wasip1/rolldown-binding.wasip1-deferred.js');
       vi.resetModules();
     }
   });
@@ -362,7 +365,7 @@ describe.sequential('managed workerd loader', () => {
   test('keeps the raw binding exports off the public handle', async () => {
     const rawExports = { getRuntimeCapabilities: () => ({ target: 'wasi' }) };
     vi.resetModules();
-    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+    vi.doMock('../src/wasip1/rolldown-binding.wasip1-deferred.js', () => ({
       createInstance: async () => ({
         exports: rawExports,
         memory: new WebAssembly.Memory({ initial: 1, maximum: 1 }),
@@ -388,7 +391,7 @@ describe.sequential('managed workerd loader', () => {
         'This workerd Rolldown instance has been disposed',
       );
     } finally {
-      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/wasip1/rolldown-binding.wasip1-deferred.js');
       vi.resetModules();
     }
   });

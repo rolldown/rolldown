@@ -10,7 +10,8 @@ unshared memory. Why it is its own package: [design.md](./design.md).
         │  each call: runOperation(rolldown build / transformSync / minifySync)
   src/workerd-managed-instance.ts          instance handle: operations, broken state, dispose gate
         │
-  rolldown-binding.wasip1-deferred.js      cli loader: module check, fresh claimed Memory,
+  src/wasip1/rolldown-binding.wasip1-deferred.js
+        │                                  cli loader: module check, fresh claimed Memory,
         │                                  per-instance hosts, settlement barrier, dispose()
         │  imports @napi-rs/wasm-runtime; the bundles resolve it to src/workerd-wasm-runtime.js
   src/workerd-wasm-trap-guard.ts           guards every call into the instance's wasm
@@ -23,7 +24,7 @@ unshared memory. Why it is its own package: [design.md](./design.md).
   (emnapi, wasm runtime, `buffer` polyfill) and aliases `src/binding.cjs` to
   `src/binding-workerd-proxy.ts`, which forwards each use to the entered
   instance: one `lazyExport` per name in the `napi-rs-artifact-metadata`
-  header of the plain threadless loader `src/rolldown-binding.wasip1.cjs` (a
+  header of the plain threadless loader `src/wasip1/rolldown-binding.wasip1.cjs` (a
   missing header fails the build), minus the seven host exports and
   `getRuntimeCapabilities` (static while no instance is active).
 - Consumers import the wasm under a `CompiledWasm` rule (`docs/guide/wasi.md`).
@@ -32,20 +33,21 @@ unshared memory. Why it is its own package: [design.md](./design.md).
 
 - `build.ts` `TARGET=workerd` (`workerd-pkg`) runs only
   `bundleManagedWorkerdLoaders()` (`workerd.mjs`, `workerd.browser.mjs`,
-  `workerd.d.mts`) and copies `rolldown-binding.wasm32-wasip1.wasm` and
-  `workerd-wasm.d.ts` from `packages/rolldown/src` into `packages/workerd/dist`.
+  `workerd.d.mts`) and copies `src/wasip1/rolldown-binding.wasm32-wasip1.wasm`
+  and `src/workerd-wasm.d.ts` into `packages/workerd/dist`.
   The package has no runtime dependencies.
 - Scripts: `build-workerd-pkg:debug|release` in `packages/rolldown` (threadless
   binding, then `build-node`); `build`, `build:release` and `build-node` (glue
   only) in `packages/workerd`; `just build-workerd`, `just build-workerd-release`.
 - `napi.targets` in `packages/rolldown/package.json` lists only
   `wasm32-wasip1-threads`, so pre-publish adds no threadless binding package and
-  no root facade. `build-binding.ts` still builds `--target wasm32-wasip1`.
-  napi deletes an unlisted flavor's files on every other build and adds the
-  flavor to the root loader when it builds it, so `build-binding.ts` sets files
-  aside around the napi build: the threadless build keeps `binding.cjs`,
-  `binding.d.cts` and `browser.js`; every other build keeps
-  `rolldown-binding.wasip1*` and `rolldown-binding.wasm32-wasip1.*`.
+  no root facade. `build-binding.ts` still builds `--target wasm32-wasip1`,
+  into its own output directory `packages/rolldown/src/wasip1`. napi deletes an
+  unlisted flavor's files from the directory it builds into, and a WASI build
+  points the root loaders (`binding.cjs`, `binding.d.cts`, `browser.js`) at its
+  flavor, so the threadless build cannot share `src` with the other builds.
+  napi also writes those root loaders into `src/wasip1`; nothing loads them, so
+  `build-binding.ts` deletes them after the build.
 
 ## Invariants
 

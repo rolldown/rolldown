@@ -15,7 +15,7 @@ import {
   type WasiBinding,
   type WasiInstance,
   type WasiModuleInput,
-} from './rolldown-binding.wasip1-deferred.js';
+} from './wasip1/rolldown-binding.wasip1-deferred.js';
 import * as bindingNamespace from './binding.cjs';
 import { __enterWorkerdBinding, __exitWorkerdBinding } from './binding-workerd-proxy';
 import { wasmTrapGuardOf, type WasmTrap } from './workerd-wasm-trap-guard';

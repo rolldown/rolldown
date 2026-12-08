@@ -258,7 +258,8 @@ build-rolldown-wasi:
 
 # Build `rolldown` with the non-threaded `.wasm` binding
 # (`rolldown-binding.wasm32-wasip1.wasm` + `rolldown-binding.wasip1.*`
-# loaders; the dist is wired to the single-thread flavor).
+# loaders in `packages/rolldown/src/wasip1`; the dist is wired to the
+# single-thread flavor).
 [env('TARGET', 'rolldown-wasi-single')]
 build-rolldown-wasi-single:
   vp run --filter rolldown build-binding:wasi-single

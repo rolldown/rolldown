@@ -1,6 +1,6 @@
-// These tests need what `just build-workerd` builds: the single-thread wasm in `src` and the
-// `@rolldown/workerd` dist. `test:main` leaves this file out and `test:workerd` runs it; CI
-// runs it in the WASI job, right after that job builds both.
+// These tests need what `just build-workerd` builds: the single-thread wasm in
+// `src/wasip1` and the `@rolldown/workerd` dist. `test:main` leaves this file out and
+// `test:workerd` runs it; CI runs it in the WASI job, right after that job builds both.
 import { spawnSync } from 'node:child_process';
 import { Buffer as NodeBuffer } from 'node:buffer';
 import { existsSync } from 'node:fs';
@@ -8,7 +8,10 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, test, vi } from 'vitest';
-import { getDeferredRuntimeStats, WASM_MEMORY } from '../src/rolldown-binding.wasip1-deferred.js';
+import {
+  getDeferredRuntimeStats,
+  WASM_MEMORY,
+} from '../src/wasip1/rolldown-binding.wasip1-deferred.js';
 import type { OutputChunk } from '../src/types/rolldown-output';
 import * as sourceWorkerd from '../src/workerd';
 import { instanceExports, runOperation } from '../src/workerd-managed-instance';
@@ -16,7 +19,7 @@ import { instanceExports, runOperation } from '../src/workerd-managed-instance';
 const { createInstance } = sourceWorkerd;
 
 const wasmPath = fileURLToPath(
-  new URL('../src/rolldown-binding.wasm32-wasip1.wasm', import.meta.url),
+  new URL('../src/wasip1/rolldown-binding.wasm32-wasip1.wasm', import.meta.url),
 );
 const distDir = new URL('../../workerd/dist/', import.meta.url);
 const distWorkerdPath = fileURLToPath(new URL('workerd.mjs', distDir));

@@ -6,7 +6,7 @@
 // The binding exports themselves are not listed here: while bundling,
 // `aliasWorkerdPipelineModules` in `build.ts` appends one
 // `export const X = lazyExport('X')` per name in the `napi-rs-artifact-metadata`
-// header of `src/rolldown-binding.wasip1.cjs`, minus the names it skips.
+// header of `src/wasip1/rolldown-binding.wasip1.cjs`, minus the names it skips.
 import type { BindingRuntimeCapabilities } from './binding.cjs';
 
 type BindingExports = Record<PropertyKey, unknown>;

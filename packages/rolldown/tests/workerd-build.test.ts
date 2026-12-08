@@ -159,7 +159,7 @@ describe('workerd build() on a caller-owned instance', () => {
         return { output: [] };
       },
     }));
-    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+    vi.doMock('../src/wasip1/rolldown-binding.wasip1-deferred.js', () => ({
       createInstance: async () => ({
         exports: {},
         memoryBytes: 65_536,
@@ -207,7 +207,7 @@ describe('workerd build() on a caller-owned instance', () => {
     } finally {
       vi.doUnmock('../src/binding.cjs');
       vi.doUnmock('../src/api/build');
-      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/wasip1/rolldown-binding.wasip1-deferred.js');
       vi.doUnmock('../src/workerd-wasm-trap-guard');
       vi.resetModules();
     }
@@ -229,7 +229,7 @@ describe('workerd operations when the instance traps', () => {
     vi.doMock('../src/binding.cjs', () => ({ __isWorkerdBindingProxy: true }));
     vi.doMock('../src/api/build', () => ({ build: () => buildImpl() }));
     vi.doMock('../src/utils/transform', () => ({ transformSync: () => transformImpl() }));
-    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+    vi.doMock('../src/wasip1/rolldown-binding.wasip1-deferred.js', () => ({
       WASM_MEMORY: { maximumPages: 65_536, pageBytes: 65_536 },
       createInstance: async () => {
         const name = `loader ${loaders++}`;
@@ -321,7 +321,7 @@ describe('workerd operations when the instance traps', () => {
       vi.doUnmock('../src/binding.cjs');
       vi.doUnmock('../src/api/build');
       vi.doUnmock('../src/utils/transform');
-      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/wasip1/rolldown-binding.wasip1-deferred.js');
       vi.doUnmock('../src/workerd-wasm-trap-guard');
       vi.resetModules();
     }
@@ -331,7 +331,7 @@ describe('workerd operations when the instance traps', () => {
     let disposeCalls = 0;
     vi.resetModules();
     vi.doMock('../src/binding.cjs', () => ({ __isWorkerdBindingProxy: true }));
-    vi.doMock('../src/rolldown-binding.wasip1-deferred.js', () => ({
+    vi.doMock('../src/wasip1/rolldown-binding.wasip1-deferred.js', () => ({
       createInstance: async () => ({
         exports: {},
         memoryBytes: 65_536,
@@ -350,7 +350,7 @@ describe('workerd operations when the instance traps', () => {
       expect(disposeCalls).toBe(1);
     } finally {
       vi.doUnmock('../src/binding.cjs');
-      vi.doUnmock('../src/rolldown-binding.wasip1-deferred.js');
+      vi.doUnmock('../src/wasip1/rolldown-binding.wasip1-deferred.js');
       vi.resetModules();
     }
   });

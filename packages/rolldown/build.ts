@@ -82,14 +82,14 @@ const buildMeta = (function makeBuildMeta() {
 })();
 
 const bindingFile = nodePath.resolve('src/binding.cjs');
-const bindingFileWasi = nodePath.resolve(
-  buildMeta.wasmSingleThread ? 'src/rolldown-binding.wasip1.cjs' : 'src/rolldown-binding.wasi.cjs',
-);
-const bindingFileWasiBrowser = nodePath.resolve(
-  buildMeta.wasmSingleThread
-    ? 'src/rolldown-binding.wasip1-browser.js'
-    : 'src/rolldown-binding.wasi-browser.js',
-);
+// The threadless (wasm32-wasip1) flavor's own napi output directory.
+const threadlessDir = nodePath.resolve('src/wasip1');
+const bindingFileWasi = buildMeta.wasmSingleThread
+  ? nodePath.join(threadlessDir, 'rolldown-binding.wasip1.cjs')
+  : nodePath.resolve('src/rolldown-binding.wasi.cjs');
+const bindingFileWasiBrowser = buildMeta.wasmSingleThread
+  ? nodePath.join(threadlessDir, 'rolldown-binding.wasip1-browser.js')
+  : nodePath.resolve('src/rolldown-binding.wasi-browser.js');
 const threadedWasiLoaderArtifactDir = nodePath.resolve('artifacts/threaded-wasi-loaders');
 const threadedWasiFiles = {
   binding: nodePath.resolve('src/rolldown-binding.wasi.cjs'),
@@ -148,8 +148,11 @@ if (buildMeta.target === 'browser-pkg') {
 
   if (buildMeta.target === 'workerd-pkg') {
     await bundleManagedWorkerdLoaders();
-    for (const file of ['rolldown-binding.wasm32-wasip1.wasm', 'workerd-wasm.d.ts']) {
-      fs.copyFileSync(nodePath.resolve('src', file), nodePath.join(buildMeta.buildOutputDir, file));
+    for (const file of [
+      nodePath.join(threadlessDir, 'rolldown-binding.wasm32-wasip1.wasm'),
+      nodePath.resolve('src/workerd-wasm.d.ts'),
+    ]) {
+      fs.copyFileSync(file, nodePath.join(buildMeta.buildOutputDir, nodePath.basename(file)));
     }
     return;
   }
@@ -429,7 +432,7 @@ const WORKERD_PROXY_SKIPPED_EXPORTS: ReadonlySet<string> = new Set([
 // The names the cli wrote into the `napi-rs-artifact-metadata` header on the
 // first line of the threadless loader.
 function readWasip1ArtifactExports(): string[] {
-  const loaderPath = nodePath.resolve('src/rolldown-binding.wasip1.cjs');
+  const loaderPath = nodePath.join(threadlessDir, 'rolldown-binding.wasip1.cjs');
   const firstLine = fs.readFileSync(loaderPath, 'utf8').split('\n', 1)[0];
   const marker = 'napi-rs-artifact-metadata:';
   const markerIndex = firstLine.indexOf(marker);
@@ -496,7 +499,7 @@ function aliasWorkerdPipelineModules(): Plugin {
 // no longer imports it, since the instances would then run unguarded.
 // See internal-docs/workerd-managed-instance/implementation.md.
 function guardWorkerdWasmBoundary(): Plugin {
-  const deferredLoader = nodePath.resolve('src/rolldown-binding.wasip1-deferred.js');
+  const deferredLoader = nodePath.join(threadlessDir, 'rolldown-binding.wasip1-deferred.js');
   const guardedRuntime = nodePath.resolve('src/workerd-wasm-runtime.js');
   let guarded = false;
   return {
@@ -533,7 +536,10 @@ function resolveWasiBinding(isBrowserBuild?: boolean): Plugin {
         if (resolution?.id === bindingFile) {
           // Let .d.ts importers resolve normally so binding types get bundled inline
           if (importer && /\.d\.[cm]?ts$/.test(importer)) return resolution;
-          const id = isBrowserBuild ? bindingFileWasiBrowser : bindingFileWasi;
+          const loader = isBrowserBuild ? bindingFileWasiBrowser : bindingFileWasi;
+          // CopyAddonPlugin copies the loader into the dist root, so render the import
+          // as if the loader sat next to `src/binding.cjs`.
+          const id = nodePath.join(nodePath.dirname(bindingFile), nodePath.basename(loader));
           return { id, external: 'relative' };
         }
 

@@ -38,8 +38,8 @@
         "src/cli/index.ts",
         "src/log/locate-character/index.d.ts",
         "src/rolldown-binding.wasi-browser.js",
-        "src/rolldown-binding.wasip1-browser.js",
-        "src/rolldown-binding.wasip1-deferred.js",
+        "src/wasip1/rolldown-binding.wasip1-browser.js",
+        "src/wasip1/rolldown-binding.wasip1-deferred.js",
         "src/workerd.ts",
         "src/workerd-wasm-runtime.js", // build.ts resolves the deferred loader's wasm runtime import to it
         "src/{wasi,webcontainer}-*.*",
@@ -48,7 +48,7 @@
       "ignore": [
         "src/binding.cjs",
         "src/rolldown-binding.wasi.cjs",
-        "src/rolldown-binding.wasip1.cjs",
+        "src/wasip1/rolldown-binding.wasip1.cjs",
         "src/browser.js",
       ],
       "ignoreDependencies": [

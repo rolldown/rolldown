@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 const declarations = {
   native: new URL('../src/binding.d.cts', import.meta.url),
   threaded: new URL('../src/rolldown-binding.wasi.d.cts', import.meta.url),
-  threadless: new URL('../src/rolldown-binding.wasip1.d.cts', import.meta.url),
+  threadless: new URL('../src/wasip1/rolldown-binding.wasip1.d.cts', import.meta.url),
 } as const;
 
 const targetNeutralTypes = [
@@ -86,7 +86,7 @@ test('keeps the threaded and threadless WASI declarations byte-identical', async
   expect(
     threadless.split('\n'),
     [
-      '`src/rolldown-binding.wasip1.d.cts` has drifted from `src/rolldown-binding.wasi.d.cts`.',
+      '`src/wasip1/rolldown-binding.wasip1.d.cts` has drifted from `src/rolldown-binding.wasi.d.cts`.',
       '',
       'Each WASI build only writes the declaration of the flavor it builds, and a native build',
       'writes each WASI declaration back unchanged, so the threadless one is left untouched. The tree',
@@ -94,7 +94,7 @@ test('keeps the threaded and threadless WASI declarations byte-identical', async
       'this file silently fell behind across merges from main.',
       '',
       'Normal fix: run `just build-rolldown-wasi-single` (or `just build-browser`) and commit the',
-      'regenerated `packages/rolldown/src/rolldown-binding.wasip1.d.cts`.',
+      'regenerated `packages/rolldown/src/wasip1/rolldown-binding.wasip1.d.cts`.',
       '',
       'Exception: if the diff is only `node:stream/web` imports, `typeof global`, `Buffer` type',
       'differences, or the per-flavor `__napiBindingTarget` literal, that is a legitimate',

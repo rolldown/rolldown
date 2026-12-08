@@ -14,11 +14,11 @@ const rounds = Number(args.get('--rounds') ?? 3);
 const maxRssGrowthMb = Number(args.get('--max-rss-growth-mb') ?? Number.POSITIVE_INFINITY);
 const loaderPath = path.resolve(
   repoRoot,
-  args.get('--loader') ?? 'packages/rolldown/src/rolldown-binding.wasip1-deferred.js',
+  args.get('--loader') ?? 'packages/rolldown/src/wasip1/rolldown-binding.wasip1-deferred.js',
 );
 const wasmPath = path.resolve(
   repoRoot,
-  args.get('--wasm') ?? 'packages/rolldown/src/rolldown-binding.wasm32-wasip1.wasm',
+  args.get('--wasm') ?? 'packages/rolldown/src/wasip1/rolldown-binding.wasm32-wasip1.wasm',
 );
 
 if (!Number.isInteger(concurrency) || concurrency < 1) {

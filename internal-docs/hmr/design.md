@@ -180,7 +180,7 @@ starts with one `registerGraph(delta)` statement with one graph row per
 module in the payload: its static and dynamic `import()` edges, in
 separate sets, unioned by `getImporters`. The client merges deltas into
 one flat graph; the newest row for a module replaces the older one.
-A common chunk inlined by `experimentalInlineCommonChunks` registers its
+A common chunk inlined by `inlineChunks` registers its
 modules' rows from its factory (see
 [inline-common-chunks/design.md](../inline-common-chunks/design.md#dev-mode)).
 
@@ -286,11 +286,12 @@ the seed only; the client-side decision is unchanged.
   up empty, every client gets `HmrUpdate::Noop` (a server no-op,
   distinct from the client no-op in principle 2). `Noop` is server-wide:
   a client whose patch would carry no factory still gets a push with
-  `changedIds` and a new `seq`. Two cases ship anyway: everything after
+  `changedIds` and a new `seq`. Three cases ship anyway: everything after
   an errored build (clients stuck on the error overlay must receive the
-  recovery), and modules a `hotUpdate` hook returned (the change may
+  recovery), modules a `hotUpdate` hook returned (the change may
   live outside the module's own code, so identical output proves
-  nothing).
+  nothing), and modules for which a rebuild read other content after an
+  HMR update (the graph holds a save that no client got).
 
 The rules of both steps are in
 [dev-engine/implementation.md](../dev-engine/implementation.md).

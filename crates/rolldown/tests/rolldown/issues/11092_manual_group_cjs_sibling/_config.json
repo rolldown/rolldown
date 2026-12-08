@@ -1,0 +1,19 @@
+{
+  "_comment": "CJS manual group sharing two independent entries (`e1`: `export * from 'ext0'`, `e2`: `import 'ext1'`) must not load `ext0` when `e2` loads alone.",
+  "config": {
+    "input": [
+      { "name": "e1", "import": "./m1.js" },
+      { "name": "e2", "import": "./m2.js" }
+    ],
+    "format": "cjs",
+    "external": ["ext0", "ext1"],
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "grp",
+          "test": "[\\\\/]m[12]\\.js$"
+        }
+      ]
+    }
+  }
+}

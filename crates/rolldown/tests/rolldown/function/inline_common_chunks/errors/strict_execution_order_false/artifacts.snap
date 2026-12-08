@@ -6,6 +6,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## INVALID_OPTION
 
 ```text
-[INVALID_OPTION] Invalid option combination for "output.codeSplitting.experimentalInlineCommonChunks" - a `maxSize` greater than 0 requires `output.strictExecutionOrder` not to be `false` (when omitted, it is turned on).
+[INVALID_OPTION] Invalid option combination for "output.codeSplitting.inlineChunks" - a `maxSize` greater than 0 requires `output.strictExecutionOrder` not to be `false` (when omitted, it is turned on).
 
 ```

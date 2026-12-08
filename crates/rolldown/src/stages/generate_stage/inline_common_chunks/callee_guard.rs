@@ -50,7 +50,7 @@ pub fn bare_bridge_callee(
   visitor.visit_program(program);
   let callee = visitor.found?;
   Some(BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
-    "`experimentalInlineCommonChunks`: module `{module_id}` calls `{callee}` without the `(0, ...)` guard that keeps `this` undefined; keep the shared chunk a file with the option's `exclude` until this is fixed."
+    "`inlineChunks`: module `{module_id}` calls `{callee}` without the `(0, ...)` guard that keeps `this` undefined; keep the shared chunk a file with the option's `exclude` until this is fixed."
   )))
 }
 

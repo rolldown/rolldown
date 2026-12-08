@@ -1,9 +1,12 @@
+use std::collections::hash_map::Entry;
+
 use rolldown_common::{
   DeclaredSymbols, EntryPoint, ExportsKind, ImportKind, ImportRecordMeta, Module, ModuleIdx,
   OutputFormat, PreserveEntrySignatures, SharedNormalizedBundlerOptions, StmtInfo, StmtInfoMeta,
   SymbolRef, SymbolRefFlags, TaggedSymbolRef, WrapKind,
   dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
 };
+use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
@@ -68,12 +71,32 @@ fn init_entry_point_stmt_info(
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn create_exports_for_ecma_modules(&mut self) {
+    // A partial scan can leave orphans in the module table, so only reachable importers count.
+    let reachable = self.reachable_modules();
+    for module in &mut self.module_table.modules {
+      let Some(module) = module.as_normal_mut().filter(|module| reachable.has_bit(module.idx))
+      else {
+        continue;
+      };
+      let usages = std::mem::take(&mut module.ecma_view.dynamic_import_rec_exports_usage);
+      for (rec_idx, usage) in usages {
+        let Some(importee) = module.import_records[rec_idx].resolved_module else { continue };
+        match self.dynamic_import_exports_usage_map.entry(importee) {
+          Entry::Vacant(vac) => {
+            vac.insert(usage);
+          }
+          Entry::Occupied(mut occ) => occ.get_mut().merge(usage),
+        }
+      }
+    }
+
     // See internal-docs/code-splitting/implementation.md.
     let receiver_importees = self
       .module_table
       .modules
       .iter()
       .filter_map(Module::as_normal)
+      .filter(|module| reachable.has_bit(module.idx))
       .flat_map(|module| {
         module.ecma_view.dynamic_import_called_names.iter().filter_map(|(rec_idx, names)| {
           let importee = module.import_records[*rec_idx].resolved_module?;
@@ -96,7 +119,10 @@ impl LinkStage<'_> {
       .map(Module::idx)
       .collect::<FxHashSet<_>>();
     for module in &mut self.module_table.modules {
-      let Some(module) = module.as_normal_mut() else { continue };
+      let Some(module) = module.as_normal_mut().filter(|module| reachable.has_bit(module.idx))
+      else {
+        continue;
+      };
       for record in &mut module.import_records {
         if record.kind != ImportKind::DynamicImport {
           continue;
@@ -175,13 +201,9 @@ impl LinkStage<'_> {
           match self.options.format {
             OutputFormat::Esm => {
               meta.star_exports_from_external_modules.iter().copied().for_each(|rec_idx| {
-                let rec = &ecma_module.import_records[rec_idx];
-                if rec.meta.contains(ImportRecordMeta::EntryLevelExternal) {
-                  return;
-                }
-                referenced_symbols.push(rec.namespace_ref.into());
-                declared_symbols
-                  .push(TaggedSymbolRef::normal(ecma_module.import_records[rec_idx].namespace_ref));
+                let namespace_ref = ecma_module.import_records[rec_idx].namespace_ref;
+                referenced_symbols.push(namespace_ref.into());
+                declared_symbols.push(TaggedSymbolRef::normal(namespace_ref));
               });
             }
             OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd => {}
@@ -241,6 +263,25 @@ impl LinkStage<'_> {
         );
       }
     }
+  }
+
+  /// Modules reachable from the non-dynamic entries, as in the module loader.
+  fn reachable_modules(&self) -> IndexBitSet<ModuleIdx> {
+    let mut reachable = IndexBitSet::new(self.module_table.modules.len());
+    let mut stack = self
+      .entries
+      .iter()
+      .filter(|(_, entries)| entries.iter().any(|entry| !entry.kind.is_dynamic_import()))
+      .map(|(&idx, _)| idx)
+      .collect::<Vec<_>>();
+    while let Some(idx) = stack.pop() {
+      if reachable.set_bit(idx) {
+        stack.extend(
+          self.module_table[idx].import_records().iter().filter_map(|rec| rec.resolved_module),
+        );
+      }
+    }
+    reachable
   }
 
   /// Whether calling `name` on `importee`'s namespace can observe the namespace through `this`.

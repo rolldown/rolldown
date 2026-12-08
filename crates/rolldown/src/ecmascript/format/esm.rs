@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use rolldown_common::{
   AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, ExportsKind,
-  ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
-  Specifier, StaticImport, SymbolRef, WrapKind,
+  ExternalModule, ImportKind, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY, Specifier, StaticImport,
+  SymbolRef, WrapKind,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -87,18 +87,11 @@ pub fn render_esm<'code>(
   if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
     if matches!(entry_module.exports_kind, ExportsKind::Esm) {
       for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        let importee = &ctx.link_output.module_table[importee_idx];
-        if let Some(m) = importee.as_external() {
-          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // The attributes are part of the external module in both modes, so every import and
-          // re-export of it carries them.
-          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
-          source_joiner.append_source(concat_string!(
-            "export * from ",
-            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
-            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
-            "\n"
-          ));
+        if ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_idx)) {
+          continue;
+        }
+        if let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_idx, false) {
+          source_joiner.append_source(stmt);
         }
       }
     }
@@ -465,7 +458,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       StaticImport::External(importee_id) => {
         let named_imports = direct_external_imports.get(&importee_id);
         let factory = require_import.filter(|&(module, _)| module == importee_id);
-        if named_imports.is_none() && factory.is_none() {
+        let hoisted_star =
+          ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_id));
+        if named_imports.is_none() && factory.is_none() && !hoisted_star {
           continue;
         }
         let importee = &ctx.link_output.module_table[importee_id]
@@ -491,6 +486,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             ascii_only,
           );
         }
+        if hoisted_star && let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_id, true) {
+          s += &stmt;
+        }
         continue;
       }
     };
@@ -500,6 +498,8 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       .get(&exporter_id)
       .expect("every chunk of `static_imports` is in `imports_from_other_chunks`");
     let importee_chunk = &ctx.chunk_graph.chunk_table[exporter_id];
+    let import_path = ctx.chunk.import_path_for(importee_chunk);
+    let mut namespace_imported = false;
     let mut default_alias = vec![];
     // Track seen canonical refs to avoid duplicate imports.
     // Multiple import_refs can resolve to the same canonical_ref (e.g., re-exports from CJS modules),
@@ -522,6 +522,15 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
           .symbol_db
           .canonical_name_for_or_original(canonical_ref, &ctx.chunk.canonical_names);
         let rendered_imported = escape_non_ascii(imported, ascii_only);
+        if item.import_chunk_namespace {
+          s.push_str("import * as ");
+          s.push_str(&rendered_imported);
+          s.push_str(" from ");
+          s.push_str(&to_ecma_string_literal(&import_path, ascii_only));
+          s.push_str(";\n");
+          namespace_imported = true;
+          return None;
+        }
         let alias = &ctx.render_export_items_index_vec[exporter_id]
           .get(&item.import_ref)
           .expect("should have export item index")[0];
@@ -542,15 +551,36 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       .collect::<Vec<_>>();
     specifiers.sort_unstable();
 
-    s.push_str(&create_import_declaration(
-      specifiers,
-      &default_alias,
-      &ctx.chunk.import_path_for(importee_chunk),
-      None,
-      ascii_only,
-    ));
+    if !namespace_imported || !specifiers.is_empty() || !default_alias.is_empty() {
+      s.push_str(&create_import_declaration(
+        specifiers,
+        &default_alias,
+        &import_path,
+        None,
+        ascii_only,
+      ));
+    }
   }
   (!s.is_empty()).then_some(s)
+}
+
+fn render_esm_entry_star_reexport(
+  ctx: &GenerateContext<'_>,
+  importee_idx: ModuleIdx,
+  semicolon: bool,
+) -> Option<String> {
+  let m = ctx.link_output.module_table[importee_idx].as_external()?;
+  let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
+  let ascii_only = ctx.options.charset.is_ascii();
+  // The attributes are part of the external module in both modes, so every import and re-export of
+  // it carries them.
+  let with_clause = m.attributes.to_with_clause(ascii_only);
+  Some(concat_string!(
+    "export * from ",
+    to_ecma_string_literal(&ext_name, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    if semicolon { ";\n" } else { "\n" }
+  ))
 }
 
 /// The call in the init chunk of a deferred module (`plan_lazy_host_inits`): `init_x();`, or
@@ -589,13 +619,22 @@ fn is_defer_phase_import(
 /// only in the defer phase gets no bare `import 'ext'` for its side effects.
 fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
   !ctx.options.experimental.is_import_defer_enabled()
-    || ctx.chunk.modules.iter().any(|module_idx| {
-      ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
-        module.import_records.iter().any(|rec| {
+    || ctx.chunk.modules.iter().any(|&module_idx| {
+      ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
+        let meta = &ctx.link_output.metas[module_idx];
+        module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
           rec.kind == ImportKind::Import
             && rec.resolved_module == Some(external_idx)
             && !rec.is_defer_phase()
-            && !rec.meta.contains(ImportRecordMeta::IsExportStar)
+            && ctx.chunk_graph.external_star_needs_chunk_import(
+              ctx.chunk_idx,
+              meta,
+              module_idx,
+              rec_idx,
+              rec.meta,
+              external_idx,
+              ctx.options.format,
+            )
         })
       })
     })

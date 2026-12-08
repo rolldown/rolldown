@@ -80,6 +80,10 @@ impl Plugin for JsPlugin {
     Cow::Owned(self.name.clone())
   }
 
+  fn is_js(&self) -> bool {
+    true
+  }
+
   // --- Build hooks ---
 
   async fn build_start(
@@ -108,9 +112,6 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookResolveIdArgs<'_>,
   ) -> rolldown_plugin::HookResolveIdReturn {
     let Some(cb) = &self.resolve_id else { return Ok(None) };
-    if !self.hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)) {
-      return Ok(None);
-    }
 
     let BindingHookResolveDynamicImportExtraArgs {
       attributes,
@@ -207,10 +208,6 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookLoadReturn {
     let Some(cb) = &self.load else { return Ok(None) };
 
-    if !self.hook_filter_matches(&ctx, HookFilterArgs::Load(args)) {
-      return Ok(None);
-    }
-
     let binding_ctx = BindingLoadPluginContext::new(Arc::clone(&ctx));
     let span =
       debug_span!("load_hook", plugin_name = self.name, result_kind = tracing::field::Empty);
@@ -237,10 +234,6 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookTransformArgs<'_>,
   ) -> rolldown_plugin::HookTransformReturn {
     let Some(cb) = &self.transform else { return Ok(None) };
-    // Custom field have higher priority, it will override the default filter
-    if !self.hook_filter_matches(&ctx, HookFilterArgs::Transform(args)) {
-      return Ok(None);
-    }
 
     let extra_args = BindingTransformHookExtraArgs {
       module_type: args.module_type.to_string(),
@@ -448,10 +441,6 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookRenderChunkArgs<'_>,
   ) -> rolldown_plugin::HookRenderChunkReturn {
     let Some(cb) = &self.render_chunk else { return Ok(None) };
-
-    if !self.hook_filter_matches(ctx, HookFilterArgs::RenderChunk(args)) {
-      return Ok(None);
-    }
 
     let span = debug_span!(
       "render_chunk_hook",

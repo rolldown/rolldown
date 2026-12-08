@@ -1,0 +1,9 @@
+{
+  "_comment": "`m0.js` re-exports `m7.cjs`, so it calls the wrapper of `m7.cjs` and runs it where `m0.js` runs. `m7.cjs` has a side effect, so `m0.js` matters in its place. `e1.js` then runs `m4.js` and `m0.js` against the order of their chunk, with or without the fold, so only `e0.js` decides the fold of `m8.js`, and `e0.js` keeps its order.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./e0.js" },
+      { "name": "e1", "import": "./e1.js" }
+    ]
+  }
+}

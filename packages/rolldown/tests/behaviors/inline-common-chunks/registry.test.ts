@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 
 import { workspaceRoot } from '../../src/utils';
 
-// The registry that `experimentalInlineCommonChunks` adds to the runtime module:
+// The registry that `inlineChunks` adds to the runtime module:
 // `__share(id, factory)` (first registration wins) and `__share_require(id)` with its five states:
 // unregistered, registered, executing, completed, failed. The helpers are loaded from
 // `crates/rolldown/src/runtime/runtime-base.js`, the source the bundler ships.

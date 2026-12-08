@@ -172,8 +172,8 @@ The dev server handles these requests:
 4. **Security gate**: the id is only a lookup key into the build cache — an id not already in the module graph is rejected with `Lazy entry module not found in cache` (never resolved from the filesystem, so a malicious request cannot bundle arbitrary files; analogous to Vite's `server.fs.strict`, pinned by test, #9969)
 5. Partial scan from the proxy module - plugin returns the fetched template, whose `import($MODULE_ID)` triggers compilation of the actual module. A repeat visit skips this scan (see [Repeat Visits](#6-repeat-visits)). The chunk carries `registerFactory` calls only; `requestLazy` runs the module once the chunk has evaluated
 6. Assets emitted during the compile are delivered via the `onAdditionalAssets` callback **before** the code is returned, so they are servable when the chunk executes (#9815). A compile that fails after its merge delivers them too
-7. **Return compiled JS directly** (`Content-Type: application/javascript`) - the browser loads it as an ES module; compile failures answer HTTP 500. Vite appends a `__rolldown_runtime__.payloadDelivered(filename)` line to the chunk (`payloadDeliveredAck` in `bundledDev.ts`); when the client runs it, `DevEngine::notify_payload_delivered` records the chunk's modules in that client's ship map
-8. **Notify coordinator** - the coordinator watches the files the compile loaded. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits))
+7. **Notify coordinator** - the coordinator watches the files the compile loaded, and the compile waits until it does: the page runs the route as soon as it gets the code, and an edit made before the watch starts is never seen. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits))
+8. **Return compiled JS directly** (`Content-Type: application/javascript`) - the browser loads it as an ES module; compile failures answer HTTP 500. Vite appends a `__rolldown_runtime__.payloadDelivered(filename)` line to the chunk (`payloadDeliveredAck` in `bundledDev.ts`); when the client runs it, `DevEngine::notify_payload_delivered` records the chunk's modules in that client's ship map
 
 ### 5. After Boot, Only Factories
 
@@ -201,17 +201,17 @@ A page that reloads loses its factories, so a visited route costs one `/@vite/la
 
 ```mermaid
 flowchart TD
-  R["/@vite/lazy?id=P&clientId=C"] --> F{"P has no resolved import() record<br/>OR P waits in pending_rescans?"}
+  R["/@vite/lazy?id=P&clientId=C"] --> F{"P has no resolved import() record<br/>OR a delete removed P's file<br/>OR P waits in pending_rescans?"}
   F -- "yes (first visit, a retry, a deleted route file)" --> Scan["partial scan of P only, merge, apply_module_side_effects_overrides"]
   F -- "no (repeat visit)" --> Sel
   Scan --> Sel["walk, render, join"]
-  Sel --> MC["ModuleChanged { rebuild: has_lost_hmr_update() }<br/>watch files; queue a Rebuild only for a lost update"]
+  Sel --> MC["ModuleChanged { rebuild: has_lost_hmr_update() }<br/>watch files and wait for the reply; queue a Rebuild only for a lost update"]
 ```
 
 The rule, in `HmrStage::compile_lazy_entry`. A compile scans in two cases:
 
 1. **The proxy is a stub (first visit).** Only the fetched template has an `import()`, so a resolved `import()` record on the proxy means the route's closure is already in the graph. This reads the graph, not `fetched_entries`: `mark_as_fetched` runs before every compile, so a retry after a failed first compile would look like a repeat visit. A failed scan is reverted and never reaches `merge`, so after a failed scan the proxy stays a stub, and the next compile scans again.
-2. **The route's own proxy waits in `pending_rescans`.** Example: the route file was deleted. The delete event rescans the proxy (an importer of the deleted module), and that scan fails to resolve the file. The failed scan queues the proxy in `pending_rescans`, so the next compile scans and reports the same error, as a scan-first compile would.
+2. **A delete removed the route's file, or the route's own proxy waits in `pending_rescans`.** The modules of the deleted file and their proxies count as deleted, and the HMR stage does not fetch them again (see [dev-engine/implementation.md](../dev-engine/implementation.md), "Delete handling"). It cannot: the fetched proxy imports the deleted file, so the fetch would fail even when no module imports the route anymore. So while the file counts as deleted (`ScanStageCache::is_deleted_module` on the proxy id), the next compile scans and reports the missing file, as a scan-first compile would. When the file comes back, its create event ends the delete, and the HMR stage fetches its modules again. A failed scan of a deleted route does not queue the proxy in `pending_rescans`, because `ScanStageCache::still_needed` keeps no deleted module. The delete already makes the next compile scan.
 
 Every other visit renders from the graph. A compile that failed after its `merge` (in `apply_module_side_effects_overrides`, or in the sourcemap step, where a user callback such as `sourcemapIgnoreList` can throw) left the route in the graph, so the next visit is a repeat visit. Skipping `apply_module_side_effects_overrides` then is safe: it writes only module side effects, which no HMR render reads, and every later HMR stage and build runs it again.
 

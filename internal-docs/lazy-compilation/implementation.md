@@ -65,8 +65,8 @@ A lazy compile does not refresh the build output. No page loads a lazy route fro
 
 After a compile that returns, and after a compile that fails past its `merge`:
 
-1. `DevEngine` notifies the coordinator via `ModuleChanged` (carrying the **raw proxy id**, `?rolldown-lazy=1` included, the watch list the compile wrote to, and `rebuild`, which is `Bundler::has_lost_hmr_update()`)
-2. Coordinator first registers that watch list — it holds the files the compile loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all
+1. `DevEngine` notifies the coordinator via `ModuleChanged` (carrying the **raw proxy id**, `?rolldown-lazy=1` included, the watch list the compile wrote to, and `rebuild`, which is `Bundler::has_lost_hmr_update()`). The compile itself marks a lost update when it fetches a module of `ScanStageCache::fetch_when_reached` again and the module's code changed. A client that already ran that module keeps the old code (see [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md), "Files that no entry reaches")
+2. Coordinator first registers that watch list — it holds the files the compile loaded. The latest build's list can miss them, because a build that starts before the coordinator handles the message begins with an empty list (see [dev-engine §15](../dev-engine/implementation.md)); this step is what makes later edits to the lazy module trigger updates at all. Then it replies. The compile waits for the reply before it returns the code: the page runs the route as soon as it gets the code, and an edit made before the watch starts is never seen
 3. Only when `rebuild` is true: the coordinator queues a `Rebuild` task with the proxy id as the changed file and marks output as stale. The task sees the lost update and becomes a full build that sends `FullReload` to every client, with the proxy id in `changedFiles` (see [dev-engine §9b](../dev-engine/implementation.md))
 
 The raw proxy id is only a label in that task: plugins observe it once through the `watch_change` hook, and it is the `changedFiles` entry of the `FullReload`. If a full build cleared the lost update before the task runs, the task stays a partial `Rebuild` of the proxy. The id then resolves back to itself (the resolver preserves the query) and string-matches the proxy module's key in the incremental cache. `Rebuild` tasks never generate HMR updates and merge only with other `Rebuild`s, so the `?rolldown-lazy=1` pseudo-path never reaches HMR-update computation.
@@ -173,7 +173,7 @@ When `load` is called for a proxy module:
 
 `Bundler::compile_lazy_entry(module_id, shipped, evaluated, stamp_table, next_hmr_patch_id, merged)` (`impl_bundler_hmr.rs`) → `HmrStage::compile_lazy_entry(module_id, shipped, evaluated, stamp_table, merged)`. Per-client tailoring comes only from the two maps:
 
-1. Look the proxy up in the module cache (the #9969 gate), then run `ScanMode::Partial([proxy's resolved id])`, `merge` and `apply_module_side_effects_overrides`. The loader runs with `set_retry_pending_rescans(false)`, so it takes from `pending_rescans` only the proxy. A repeat visit skips all three: the proxy already has a resolved `import()` record (only the fetched template has one), and the proxy does not wait in `pending_rescans` (see [design.md](./design.md#6-repeat-visits)). The out-parameter `merged` becomes `true` just before `merge`, so `DevEngine` can tell a compile that failed after its `merge` from one that failed before it. After the merge it still delivers the emitted assets and sends `ModuleChanged` (see [Notifying the Coordinator](#notifying-the-coordinator)).
+1. Look the proxy up in the module cache (the #9969 gate), then run `ScanMode::Partial([proxy's resolved id])`, `merge` and `apply_module_side_effects_overrides`. The loader runs with `set_retry_pending_rescans(false)`, so it takes from `pending_rescans` only the proxy. A repeat visit skips all three: the proxy already has a resolved `import()` record (only the fetched template has one), the proxy does not wait in `pending_rescans`, and its file is not deleted (`ScanStageCache::is_deleted_module`) (see [design.md](./design.md#6-repeat-visits)). The out-parameter `merged` becomes `true` just before `merge`, so `DevEngine` can tell a compile that failed after its `merge` from one that failed before it. After the merge it still delivers the emitted assets and sends `ModuleChanged` (see [Notifying the Coordinator](#notifying-the-coordinator)).
 2. `collect_unheld_sync_deps` walks the proxy's static deps plus the proxy's own dynamic import. A module whose current copy is in `evaluated` (a stamp that `stamp_table.is_stale` reports as current) **stops** the walk. A module whose current copy is in `shipped` is not carried, but the walk goes through it: a patch may have carried it to a client that never ran it, so its deps may be missing (see [hmr/design.md](../hmr/design.md), principle 2). Every other module is carried; external modules are dropped and the rest sorted by id. The proxy is only the walk root and is never carried: it never runs in the client, because `requestLazy` runs the real module
 3. Each module is rendered by `HmrAstFinalizer` into a factory registration (`impl_traverse_for_hmr_ast_finalizer.rs`):
 
@@ -215,21 +215,23 @@ After a compile that returns, or that failed after its `merge`, the dev engine d
 if result.is_ok() || merged {
   // 1. deliver assets emitted during the compile (before the code returns)
   if let Some(on_additional_assets) = ... { ... }
-  // 2. watch the compile's files; queue a build only for a lost HMR update
+  // 2. watch the compile's files and wait until they are watched;
+  //    queue a build only for a lost HMR update
   let rebuild = bundler.has_lost_hmr_update();
-  self.notify_module_changed(proxy_module_id, Arc::clone(bundler.watch_files()), rebuild);
+  self.notify_module_changed(proxy_module_id, Arc::clone(bundler.watch_files()), rebuild).await;
 }
 ```
 
 The coordinator handles `ModuleChanged`:
 
 1. Register the watch list the message carries (see "Data Lifecycle → Build Output Refresh" for why)
-2. Stop here when `rebuild` is false
-3. Queue a `TaskInput::Rebuild` with the raw proxy id as the changed file
-4. Set `has_stale_bundle_output = true`
-5. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
+2. Reply, so the compile can return its code
+3. Stop here when `rebuild` is false
+4. Queue a `TaskInput::Rebuild` with the raw proxy id as the changed file
+5. Set `has_stale_bundle_output = true`
+6. Schedule build if stale (runs immediately only when the coordinator is Idle/Failed; otherwise waits in the queue)
 
-A compile that fails before its `merge` sends nothing: the graph did not change (the proxy stays marked fetched). A failed lazy scan queues its proxy in `pending_rescans` (if the graph still imports it), next to the files that were already queued.
+A compile that fails before its `merge` sends nothing: the graph did not change (the proxy stays marked fetched). A failed lazy scan queues its proxy in `pending_rescans` (if an entry still reaches it), next to the files that were already queued. Otherwise the proxy goes into `ScanStageCache::fetch_when_reached`, so a later import that reaches it fetches it again. The proxy of a deleted route file is the exception: `ScanStageCache::still_needed` keeps no deleted module, and the delete already makes the next compile scan (see [design.md](./design.md#6-repeat-visits)).
 
 ### Error Handling
 
@@ -316,8 +318,20 @@ After `/lazy`, the real module and its sync deps are ordinary watched graph modu
 └─────────────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ 6. RETURN COMPILED JS TO BROWSER                                        │
+│ 6. NOTIFY COORDINATOR                                                   │
 ├─────────────────────────────────────────────────────────────────────────┤
+│  - DevEngine sends ModuleChanged { proxyModuleId,                       │
+│    rebuild = has_lost_hmr_update() }                                    │
+│  - Coordinator watches the compile's files, then replies; it queues a   │
+│    Rebuild only for a lost HMR update                                   │
+│  - The build output keeps the stub until the next build; a reload       │
+│    still loads the route via /lazy                                      │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 7. RETURN COMPILED JS TO BROWSER                                        │
+├─────────────────────────────────────────────────────────────────────────┤
+│  - Sent only after the coordinator's reply (step 6)                     │
 │  - Assets emitted during the compile already delivered via              │
 │    onAdditionalAssets (#9815)                                           │
 │  - Response is a single JS string (code only — no sourcemap channel)    │
@@ -327,17 +341,6 @@ After `/lazy`, the real module and its sync deps are ordinary watched graph modu
 │    (or rejects catchably, #9981)                                        │
 │  - Vite appends payloadDelivered(filename); the client's ack updates    │
 │    the ship map (DevEngine::notify_payload_delivered)                   │
-└─────────────────────────────────────────────────────────────────────────┘
-                                    ↓
-┌─────────────────────────────────────────────────────────────────────────┐
-│ 7. NOTIFY COORDINATOR                                                   │
-├─────────────────────────────────────────────────────────────────────────┤
-│  - DevEngine sends ModuleChanged { proxyModuleId,                       │
-│    rebuild = has_lost_hmr_update() }                                    │
-│  - Coordinator watches the compile's files; it queues a Rebuild only    │
-│    for a lost HMR update                                                │
-│  - The build output keeps the stub until the next build; a reload       │
-│    still loads the route via /lazy                                      │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -394,7 +397,7 @@ Emitters read the stable id from each module's `stable_id` field. The proxy temp
 ```rust
 // In DevEngine::compile_lazy_entry
 let rebuild = bundler.has_lost_hmr_update();
-self.notify_module_changed(proxy_module_id, watch_files, rebuild);
+self.notify_module_changed(proxy_module_id, watch_files, rebuild).await;
 ```
 
 See "Build Output Refresh".
@@ -505,9 +508,11 @@ E2E playground: `packages/test-dev-server/tests/playground/lazy-compilation/` (o
 | `walk-through-shipped`      | a lazy chunk carries the deps of a module that a patch shipped but never ran                                                                                                                                                  |
 | `top-level-await`           | a lazy module with top-level await parses and runs (#11110); its importer gets a TDZ error                                                                                                                                    |
 
-Separate playground: `inline-common-chunks-lazy` runs lazy compilation with `experimentalInlineCommonChunks`. Two lazy routes share modules: they run once, also after a reload, the page loads no built route chunk, and an edit of a shared module hot-updates both routes.
+Separate playground: `inline-common-chunks-lazy` runs lazy compilation with `inlineChunks`. Two lazy routes share modules: they run once, also after a reload, the page loads no built route chunk, and an edit of a shared module hot-updates both routes.
 
-Several specs use `retry: 0` because the bugs only reproduce on the first interaction with a fresh server. Unit test: `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` pins the unknown-id rejection (#9969), the `requestLazy` rewrite, that both emitters carry ids only and load the chunk through `DevRuntime#loadLazyChunk`, that external import names do not clash when factories from different payloads meet in one payload, and that a lazy chunk carries no factory for its proxy. `crates/rolldown/src/hmr/hmr_ast_finalizer.rs` (`cargo test -p rolldown hmr_import_binding_name`) pins the escape in external import names, and that the names differ for each importer id and record number. `packages/rolldown/tests/dev/dev-watch.test.ts` pins that an HMR patch carries no factory for a proxy. `hmr_patch_carries_the_import_importer_of_an_unfetched_proxy` in `crates/rolldown_dev/src/dev_engine.rs` pins that a patch carries the module that calls `import()` on the edited module, also when no client fetched that proxy. `crates/rolldown_dev/src/dev_engine.rs` (`cargo test -p rolldown_dev --features testing lazy_`) pins the scan and build rules: a first visit queues no build and watches the route's files; a repeat visit does not scan and serves the same code and sourcemap; a retry after a failed scan scans again with no reload, and takes its proxy out of `pending_rescans`, so the next visit does not scan; a compile that failed past its `merge` still delivers its asset and watches its files, and the next visit is a repeat visit; a broken file of another route, or a broken unrelated file, does not fail a visit; a failed visit keeps the other queued files for the next HMR task; a visit with a lost HMR update reloads every client through one full build; a deleted route file still reports its error. The tests see a scan through the `resolveId` calls of a counting plugin: user plugins never see the proxy, but a scan resolves the call that the proxy replaced. `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` also pins that N compiles leave one build (#11489), and that a build after a compile still emits `requestLazy` for the fetched route and leaves the route's code out, for an ESM route and for a CommonJS route with side effects. It also pins that the route stays in the output when a user entry, a static import from the entry graph, or an `import()` that the lazy plugin does not handle needs it.
+Several specs use `retry: 0` because the bugs only reproduce on the first interaction with a fresh server. Unit test: `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` pins the unknown-id rejection (#9969), the `requestLazy` rewrite, that both emitters carry ids only and load the chunk through `DevRuntime#loadLazyChunk`, that external import names do not clash when factories from different payloads meet in one payload, and that a lazy chunk carries no factory for its proxy. `crates/rolldown/src/hmr/hmr_ast_finalizer.rs` (`cargo test -p rolldown hmr_import_binding_name`) pins the escape in external import names, and that the names differ for each importer id and record number. `packages/rolldown/tests/dev/dev-watch.test.ts` pins that an HMR patch carries no factory for a proxy. `hmr_patch_carries_the_import_importer_of_an_unfetched_proxy` in `crates/rolldown_dev/src/dev_engine.rs` pins that a patch carries the module that calls `import()` on the edited module, also when no client fetched that proxy. `crates/rolldown_dev/src/dev_engine.rs` (`cargo test -p rolldown_dev --features testing lazy_`) pins the scan and build rules: a first visit queues no build and watches the route's files; a repeat visit does not scan and serves the same code and sourcemap; a retry after a failed scan scans again with no reload, and takes its proxy out of `pending_rescans`, so the next visit does not scan; a compile that failed past its `merge` still delivers its asset and watches its files, and the next visit is a repeat visit; a broken file of another route, or a broken unrelated file, does not fail a visit; a failed visit keeps the other queued files for the next HMR task; a visit with a lost HMR update reloads every client through one full build; a deleted route file still reports its error; a failed update does not queue a route that no entry reaches any more, behind two or three routes (`lazy_deleted_variant_behind_two_routes`, `lazy_deleted_variant_behind_three_routes`); a compile that fetches a marked module again reloads every client when the module's code changed, and keeps them when it did not (`lazy_compile_reloads_when_a_marked_module_changed`, `lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`). The tests see a scan through the `resolveId` calls of a counting plugin: user plugins never see the proxy, but a scan resolves the call that the proxy replaced. `packages/rolldown/tests/dev/dev-delete-query-variant.test.ts` pins that deleting a visited route's file together with its last import gives a patch, for a plain route, for a `?query` variant (rolldown#11970), and in a project path that holds a `#`; that a repeat visit reports the missing file until the file comes back; that such a failed visit does not fail later HMR updates; and that later updates do not fail after a later delete of a file only the deleted route imported, or after a rebuild that follows the delete. It also pins that a delete of a variant that the visited route `x.js` imports fails only one update, once `main.js` no longer imports `x.js`. `packages/rolldown/tests/dev/dev-lazy-compile.test.ts` also pins that N compiles leave one build (#11489), and that a build after a compile still emits `requestLazy` for the fetched route and leaves the route's code out, for an ESM route and for a CommonJS route with side effects. It also pins that the route stays in the output when a user entry, a static import from the entry graph, or an `import()` that the lazy plugin does not handle needs it.
+
+`packages/rolldown/tests/dev/plugin-context-load/dev-watch.test.ts` pins that `this.load` in a `transform` hook of a lazy compile gives the module, also when the module is not in the graph yet (#11054). A lazy compile fetches through `ModuleLoader::fetch_modules` like a build, which gives `this.load` its channel. See [dev-engine/implementation.md](../dev-engine/implementation.md#thisload-in-a-partial-scan).
 
 ## Files Changed (Reference)
 

@@ -10,26 +10,23 @@ import { a as __share_require, i as __share_export, n as __exportAll, r as __sha
 __share("d-XGHdFQ5-", ((exports) => {
 	// d.js
 	var d_exports = /* @__PURE__ */ __exportAll({ d: () => "d" });
-	var d;
 	function init_d() {
 		return (init_d = __esmMin((() => {
 			globalThis.events.push("d");
-			d = "d";
 		})))();
 	}
 	__share_export(exports, {
-		n: () => d_exports,
-		r: () => init_d,
-		t: () => d
+		n: () => init_d,
+		t: () => d_exports
 	});
 }));
 var share_d = __share_require("d-XGHdFQ5-");
 // main.js
 function init_main() {
 	return (init_main = __esmMin((() => {
-		share_d.r();
+		share_d.n();
 		globalThis.events.push("main d");
-		globalThis.loadD = () => Promise.resolve().then((n) => (n = __share_require("d-XGHdFQ5-"), n.r(), n.n));
+		globalThis.loadD = () => Promise.resolve().then((n) => (n = __share_require("d-XGHdFQ5-"), n.n(), n.t));
 		globalThis.loadP = () => import("./p.js");
 	})))();
 }
@@ -46,7 +43,7 @@ var share_d = __share_require("d-XGHdFQ5-");
 var p;
 function init_p() {
 	return (init_p = __esmMin((() => {
-		share_d.r();
+		share_d.n();
 		p = "pd";
 	})))();
 }

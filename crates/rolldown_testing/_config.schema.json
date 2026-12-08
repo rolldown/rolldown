@@ -1520,7 +1520,7 @@
       ]
     },
     "InlineCommonChunksOptions": {
-      "description": "`output.codeSplitting.experimentalInlineCommonChunks`, as the user wrote it.\n\nSee internal-docs/inline-common-chunks/design.md.",
+      "description": "`output.codeSplitting.inlineChunks`, as the user wrote it.\n\nSee internal-docs/inline-common-chunks/design.md.",
       "type": "object",
       "properties": {
         "maxSize": {
@@ -1532,7 +1532,7 @@
           "format": "double"
         },
         "maxDuplicatedSize": {
-          "description": "A candidate is kept as a file when its pre-render size times the number of files beyond the\nfirst that would print a copy reaches this. Absent or positive infinity means no limit.",
+          "description": "A candidate is kept as a file when its pre-render size times the number of files beyond the\nfirst that would print a copy reaches this. Absent means 50 KiB; positive infinity means no\nlimit.",
           "type": [
             "number",
             "null"
@@ -1721,6 +1721,12 @@
           ]
         },
         "droppedImportAttribute": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ineffectiveChunkOptimization": {
           "type": [
             "boolean",
             "null"

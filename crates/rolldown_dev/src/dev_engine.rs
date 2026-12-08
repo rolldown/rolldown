@@ -1,5 +1,5 @@
 use std::sync::{
-  Arc,
+  Arc, Mutex as StdMutex,
   atomic::{AtomicBool, AtomicU32},
 };
 
@@ -65,6 +65,9 @@ pub struct DevEngine {
   /// here always observe the latest build. Powers the engine-level module queries.
   module_infos: rolldown_common::SharedModuleInfoDashMap,
   module_side_effects_overrides: rolldown_common::SharedModuleSideEffectsOverrides,
+  /// The coordinator's watcher. Tests read it directly, without waiting for the coordinator.
+  #[cfg(test)]
+  watcher: Arc<StdMutex<FsWatcher>>,
 }
 
 impl DevEngine {
@@ -119,13 +122,13 @@ impl DevEngine {
     };
 
     let event_handler = BundleCoordinator::create_watcher_event_handler(coordinator_tx.clone());
-    let watcher = FsWatcher::new(event_handler, &watcher_config)?;
+    let watcher = Arc::new(StdMutex::new(FsWatcher::new(event_handler, &watcher_config)?));
 
     let coordinator = BundleCoordinator::new(
       Arc::clone(&bundler),
       Arc::clone(&ctx),
       coordinator_rx,
-      watcher,
+      Arc::clone(&watcher),
       watcher_config.cwd,
       Arc::clone(&next_hmr_patch_id),
     );
@@ -143,6 +146,8 @@ impl DevEngine {
       next_hmr_patch_id,
       module_infos,
       module_side_effects_overrides,
+      #[cfg(test)]
+      watcher,
     })
   }
 
@@ -471,8 +476,10 @@ impl DevEngine {
       // The compile added the files it loaded to the watch list of the latest build.
       // A new build can start before the coordinator reads this message, and its list
       // starts empty, so send this list with the message.
+      // The page runs the route as soon as it gets the code, and an edit made before the
+      // watch starts is never seen, so wait until the coordinator watches the files.
       // See internal-docs/dev-engine/implementation.md §15.
-      self.notify_module_changed(proxy_module_id, watch_files, rebuild);
+      self.notify_module_changed(proxy_module_id, watch_files, rebuild).await;
     }
 
     if let Ok(output) = &mut result {
@@ -495,18 +502,24 @@ impl DevEngine {
   }
 
   /// Notify the coordinator that a lazy compile ran. It always watches the compile's files,
-  /// and queues a rebuild only when `rebuild` is true.
-  fn notify_module_changed(
+  /// and queues a rebuild only when `rebuild` is true. Returns once the files are watched.
+  async fn notify_module_changed(
     &self,
     module_id: String,
     watch_files: Arc<FxDashSet<ArcStr>>,
     rebuild: bool,
   ) {
-    let _ = self.coordinator_sender.unbounded_send(CoordinatorMsg::ModuleChanged {
+    let (reply, watched) = futures::channel::oneshot::channel();
+    let sent = self.coordinator_sender.unbounded_send(CoordinatorMsg::ModuleChanged {
       module_id,
       watch_files,
       rebuild,
+      reply,
     });
+    if sent.is_ok() {
+      // After `Close`, the coordinator drops the message and its `reply`, so this await ends.
+      let _ = watched.await;
+    }
   }
 
   pub async fn close(&self) -> BuildResult<()> {
@@ -663,17 +676,12 @@ mod tests {
     );
   }
 
-  /// A lazy compile adds the files it loads to the watch list of the build it runs
-  /// against. A build that starts before the coordinator handles the compile's
-  /// `ModuleChanged` begins with an empty list, and no later build loads those cached
-  /// modules again, so the coordinator must still end up watching them.
-  #[cfg(feature = "testing")]
-  #[tokio::test]
-  async fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
+  /// A lazy-mode engine for `main.js`, which imports `lazy.js` with `import()`. `lazy.js`
+  /// imports `dep.js`. Returns the engine, the dir, and the paths of `lazy.js` and `dep.js`.
+  fn lazy_watch_fixture(name: &str) -> (super::DevEngine, std::path::PathBuf, String, String) {
     use rolldown::{DevModeOptions, ExperimentalOptions};
-    use rolldown_common::ScanMode;
 
-    let dir = std::env::temp_dir().join(format!("rolldown-dev-lazy-watch-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // The resolver returns real paths, and the temp dir can sit behind a symlink.
     let dir = dunce::canonicalize(&dir).unwrap();
@@ -706,24 +714,63 @@ mod tests {
       },
     )
     .unwrap();
+    (engine, dir, lazy, dep)
+  }
+
+  /// A lazy compile adds the files it loads to the watch list of the build it runs
+  /// against. A build that starts before the coordinator handles the compile's
+  /// `ModuleChanged` begins with an empty list, and no later build loads those cached
+  /// modules again, so the coordinator must still end up watching them.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
+    use rolldown_common::ScanMode;
+
+    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch");
     engine.run().await.unwrap();
     let watched = engine.get_watched_files().await.unwrap();
     assert!(!watched.contains(&lazy) && !watched.contains(&dep), "not loaded before the compile");
 
-    engine
-      .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
-      .await
-      .unwrap();
-    // The compile has sent `ModuleChanged`. The coordinator runs on a runtime worker, so it
-    // can read the message before or after this build replaces the list; the message carries
-    // the compile's list, so the files must end up watched in both orders.
-    engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+    // `join` polls the compile first, so the compile takes the bundler lock first. The build
+    // takes the lock when the compile releases it. The test runs on one thread, so the
+    // coordinator handles `ModuleChanged` only after that, when both futures wait.
+    let compile = engine.compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".into());
+    let build = async {
+      engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+    };
+    let (compiled, ()) = futures::future::join(compile, build).await;
+    compiled.unwrap();
     engine.ensure_latest_bundle_output().await.unwrap();
 
     let watched = engine.get_watched_files().await.unwrap();
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(watched.contains(&lazy) && watched.contains(&dep), "{watched:#?}");
+  }
+
+  /// The page runs a lazy route as soon as it gets the code, and an edit made before the
+  /// coordinator watches the route's files is never seen. So the compile returns only once
+  /// they are watched.
+  #[tokio::test]
+  async fn lazy_compile_returns_after_its_files_are_watched() {
+    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
+    engine.run().await.unwrap();
+
+    engine
+      .compile_lazy_entry(format!("{lazy}?rolldown-lazy=1"), "client".to_string())
+      .await
+      .unwrap();
+    // Read the watcher itself: a coordinator message would wait behind `ModuleChanged`. The
+    // test runs on one thread, so the coordinator has handled `ModuleChanged` here only if
+    // the compile waited for it.
+    let watched = {
+      let watcher = engine.watcher.lock().unwrap();
+      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+    };
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(watched, [true, true]);
   }
 
   /// The modules of a lazy entry are not in memory before the entry is compiled, so the compile
@@ -901,6 +948,231 @@ mod tests {
     assert!(watched.contains(&dep), "{watched:#?}");
   }
 
+  /// With `RebuildStrategy::Always` one task runs the HMR stage and then a rebuild. The
+  /// `on_hmr_updates` callback runs between the two, so a save in the callback lands after the
+  /// HMR stage read the file. The next task must send that save as an update.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_save_after_the_hmr_stage_is_the_next_update() {
+    use rolldown_common::WatcherChangeKind;
+
+    const MAIN: &str = "export const value = 1;\nimport.meta.hot.accept();\n";
+    // `main.js` accepts `dep.js`, so only an interop change of `dep.js` can bring `main.js` into
+    // a patch.
+    const MAIN_ACCEPTS_DEP: &str = "import dep from './dep.js';\nexport const value = dep;\n\
+      import.meta.hot.accept('./dep.js', () => {});\n";
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "changed-module",
+      initial: &[("main.js", MAIN)],
+      first_task: &[(
+        "main.js",
+        "export const value = 2;\nimport.meta.hot.accept();\n",
+        WatcherChangeKind::Update,
+      )],
+      save: Some(("main.js", "export const value = 3;\nimport.meta.hot.accept();\n")),
+      second_task: ("main.js", None),
+      expected: [Some(&["value = 2"]), Some(&["value = 3"])],
+    })
+    .await;
+    // `c.js` is not in the graph when the task starts. The HMR stage adds it, so the rebuild
+    // finds it in the graph and reads it again.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "new-module",
+      initial: &[("main.js", MAIN)],
+      first_task: &[
+        (
+          "main.js",
+          "import './c.js';\nexport const value = 1;\nimport.meta.hot.accept();\n",
+          WatcherChangeKind::Update,
+        ),
+        ("c.js", "export const c = 2;\nimport.meta.hot.accept();\n", WatcherChangeKind::Create),
+      ],
+      save: Some(("c.js", "export const c = 3;\nimport.meta.hot.accept();\n")),
+      second_task: ("c.js", None),
+      expected: [Some(&["c = 2"]), Some(&["c = 3"])],
+    })
+    .await;
+    // The save turns `dep.js` into CommonJS. The clients' `main.js` reads `dep.js` as ESM, so
+    // the second patch must carry `main.js` too.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "interop",
+      initial: &[("main.js", MAIN_ACCEPTS_DEP), ("dep.js", "export default 1;\n")],
+      first_task: &[("dep.js", "export default 2;\n", WatcherChangeKind::Update)],
+      save: Some(("dep.js", "module.exports = 3;\n")),
+      second_task: ("dep.js", None),
+      expected: [
+        Some(&["__rolldown_default__ = 2"]),
+        Some(&[
+          "__rolldown_module__.exports = 3",
+          "__toESM(__rolldown_runtime__.loadExports(\"dep.js\"))",
+        ]),
+      ],
+    })
+    .await;
+    // The save turns `dep.js` into CommonJS and the next edit turns it back. The rebuild's
+    // output rendered `main.js` against CommonJS, and a client that loads the page after the
+    // rebuild runs it. So the second patch must carry `main.js` again.
+    // `loadExports("dep.js")` appears only in `main.js`.
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "interop-flip-back",
+      initial: &[("main.js", MAIN_ACCEPTS_DEP), ("dep.js", "export default 1;\n")],
+      first_task: &[("dep.js", "export default 2;\n", WatcherChangeKind::Update)],
+      save: Some(("dep.js", "module.exports = 3;\n")),
+      second_task: ("dep.js", Some("export default 4;\n")),
+      expected: [
+        Some(&["__rolldown_default__ = 2"]),
+        Some(&["__rolldown_default__ = 4", "loadExports(\"dep.js\")"]),
+      ],
+    })
+    .await;
+  }
+
+  /// A rebuild that reads a module again with the content the HMR stage merged does not make the
+  /// next update of that module skip the unchanged-output check.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_rebuild_without_a_save_keeps_the_unchanged_output_check() {
+    use rolldown_common::WatcherChangeKind;
+
+    save_after_the_hmr_stage(SaveAfterTheHmrStage {
+      name: "no-save",
+      initial: &[("main.js", "export const value = 1;\nimport.meta.hot.accept();\n")],
+      first_task: &[(
+        "main.js",
+        "export const value = 1;\n\nimport.meta.hot.accept();\n",
+        WatcherChangeKind::Update,
+      )],
+      save: None,
+      second_task: ("main.js", Some("export const value = 1;\n\n\nimport.meta.hot.accept();\n")),
+      expected: [None, None],
+    })
+    .await;
+  }
+
+  #[cfg(feature = "testing")]
+  struct SaveAfterTheHmrStage<'a> {
+    name: &'a str,
+    /// The files before the first build. `main.js` is the entry.
+    initial: &'a [(&'a str, &'a str)],
+    first_task: &'a [(&'a str, &'a str, rolldown_common::WatcherChangeKind)],
+    /// Written in the `on_hmr_updates` callback of the first task.
+    save: Option<(&'a str, &'static str)>,
+    /// The file the second task updates, and the content to write before it, if any.
+    second_task: (&'a str, Option<&'a str>),
+    /// Per task: the strings its one patch must contain, or `None` for `Noop`.
+    expected: [Option<&'a [&'a str]>; 2],
+  }
+
+  /// Runs `first_task`, writes `save` in its `on_hmr_updates` callback, then runs `second_task`.
+  /// Checks the update of each task against `expected`.
+  #[cfg(feature = "testing")]
+  async fn save_after_the_hmr_stage(case: SaveAfterTheHmrStage<'_>) {
+    use std::sync::{Arc, Mutex};
+
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{HmrUpdate, WatcherChangeKind};
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let dir = std::env::temp_dir().join(format!(
+      "rolldown-dev-save-after-hmr-stage-{}-{}",
+      case.name,
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The resolver returns real paths, and the temp dir can sit behind a symlink.
+    let dir = dunce::canonicalize(&dir).unwrap();
+    for (file, content) in case.initial {
+      std::fs::write(dir.join(file), content).unwrap();
+    }
+
+    // One entry per `on_hmr_updates` call: the code of each patch, or `None` for `Noop`.
+    let updates = Arc::new(Mutex::new(Vec::<Vec<Option<String>>>::new()));
+    let on_hmr_updates = {
+      let updates = Arc::clone(&updates);
+      let save = case.save.map(|(file, content)| (dir.join(file), content));
+      Arc::new(move |result: rolldown_error::BuildResult<(Vec<_>, Vec<String>)>| {
+        let (client_updates, _) = result.unwrap();
+        let mut updates = updates.lock().unwrap();
+        updates.push(
+          client_updates
+            .into_iter()
+            .map(|client_update: rolldown_common::ClientHmrUpdate| match client_update.update {
+              HmrUpdate::Patch(patch) => Some(patch.code),
+              HmrUpdate::Noop => None,
+              HmrUpdate::FullReload { reason } => panic!("unexpected full reload: {reason}"),
+            })
+            .collect(),
+        );
+        if updates.len() == 1
+          && let Some((file, content)) = &save
+        {
+          std::fs::write(file, content).unwrap();
+        }
+      })
+    };
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions::default()),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        on_hmr_updates: Some(on_hmr_updates),
+        rebuild_strategy: Some(crate::RebuildStrategy::Always),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let mut changed = FxIndexMap::default();
+    for (file, content, kind) in case.first_task {
+      std::fs::write(dir.join(file), content).unwrap();
+      changed.insert(dir.join(file), *kind);
+    }
+    engine.ensure_task_with_changed_files(changed).await;
+    let (second_file, second_content) = case.second_task;
+    if let Some(content) = second_content {
+      std::fs::write(dir.join(second_file), content).unwrap();
+    }
+    engine
+      .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+        dir.join(second_file),
+        WatcherChangeKind::Update,
+      )]))
+      .await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let updates = updates.lock().unwrap();
+    assert_eq!(updates.len(), 2, "{updates:#?}");
+    for (update, expected) in updates.iter().zip(case.expected) {
+      let matches = match expected {
+        Some(parts) => {
+          matches!(update.as_slice(), [Some(code)] if parts.iter().all(|part| code.contains(part)))
+        }
+        None => matches!(update.as_slice(), [None]),
+      };
+      assert!(matches, "{}: {updates:#?}", case.name);
+    }
+  }
+
   #[cfg(feature = "testing")]
   const LAZY_FILES: &[(&str, &str)] = &[
     ("main.js", "import('./lazy.js');\n"),
@@ -933,6 +1205,8 @@ mod tests {
     builds: std::sync::atomic::AtomicUsize,
     /// Every update that `on_hmr_updates` delivered, for any client.
     hmr_updates: std::sync::Mutex<Vec<rolldown_common::HmrUpdate>>,
+    /// Every error that `on_hmr_updates` delivered.
+    hmr_errors: std::sync::Mutex<Vec<String>>,
     /// The file names that `on_additional_assets` delivered.
     assets: std::sync::Mutex<Vec<String>>,
     /// How often the `resolveId` hook ran. See `CountResolveCalls`.
@@ -996,6 +1270,17 @@ mod tests {
     files: &[(&str, &str)],
     configure: impl FnOnce(&mut BundlerOptions),
   ) -> (std::path::PathBuf, super::DevEngine, Arc<Reported>) {
+    lazy_fixture_with_plugins(name, files, configure, Vec::new())
+  }
+
+  /// Like `lazy_fixture_reported`, with `plugins` after the counting plugin.
+  #[cfg(feature = "testing")]
+  fn lazy_fixture_with_plugins(
+    name: &str,
+    files: &[(&str, &str)],
+    configure: impl FnOnce(&mut BundlerOptions),
+    plugins: Vec<rolldown::plugin::__inner::SharedPluginable>,
+  ) -> (std::path::PathBuf, super::DevEngine, Arc<Reported>) {
     use rolldown::{DevModeOptions, ExperimentalOptions};
     use rolldown_common::SourceMapType;
 
@@ -1026,9 +1311,11 @@ mod tests {
     let engine = super::DevEngine::new(
       BundlerConfig::new(
         options,
-        vec![rolldown::plugin::Plugin::new_shared(CountResolveCalls(Arc::clone(
+        std::iter::once(rolldown::plugin::Plugin::new_shared(CountResolveCalls(Arc::clone(
           &reported.resolve_calls,
-        )))],
+        ))))
+        .chain(plugins)
+        .collect(),
       ),
       crate::DevOptions {
         on_output: Some(Arc::new(move |result| {
@@ -1036,14 +1323,15 @@ mod tests {
             on_output.builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
           }
         })),
-        on_hmr_updates: Some(Arc::new(move |result| {
-          if let Ok((updates, _)) = result {
+        on_hmr_updates: Some(Arc::new(move |result| match result {
+          Ok((updates, _)) => {
             on_hmr_updates
               .hmr_updates
               .lock()
               .unwrap()
               .extend(updates.into_iter().map(|client_update| client_update.update));
           }
+          Err(err) => on_hmr_updates.hmr_errors.lock().unwrap().push(format!("{err:?}")),
         })),
         on_additional_assets: Some(Arc::new(move |output| {
           on_additional_assets
@@ -1481,9 +1769,9 @@ mod tests {
     assert!(!state_after_visit.last_build_errored && !state_after_visit.has_stale_output);
   }
 
-  /// Deleting a fetched route's file rescans the proxy in the HMR stage, and that scan fails
-  /// to resolve the file. The proxy is then queued for a rescan, so the next compile scans and
-  /// reports the missing file instead of serving the deleted module from the graph.
+  /// Deleting a fetched route's file puts the file in `ScanStageCache::deleted_paths`, and the
+  /// HMR stage does not fetch the proxy. So the next compile scans and reports the missing file
+  /// instead of serving the deleted module from the graph.
   #[cfg(feature = "testing")]
   #[tokio::test]
   async fn lazy_repeat_visit_reports_a_deleted_route_file() {
@@ -1506,6 +1794,366 @@ mod tests {
 
     let errors = format!("{:?}", repeat.expect_err("the deleted file must not be served"));
     assert!(errors.contains("UNRESOLVED_IMPORT") && errors.contains("lazy.js"), "{errors}");
+  }
+
+  /// Like Vite's load fallback: loads a `file?query` id from `file` and watches `file`. The lazy
+  /// plugin loads the proxies.
+  #[cfg(feature = "testing")]
+  #[derive(Debug)]
+  struct QueryLoadFallback;
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for QueryLoadFallback {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "query-load-fallback".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::Load
+    }
+
+    async fn load(
+      &self,
+      ctx: rolldown::plugin::SharedLoadPluginContext,
+      args: &rolldown::plugin::HookLoadArgs<'_>,
+    ) -> rolldown::plugin::HookLoadReturn {
+      if args.id.contains("rolldown-lazy") {
+        return Ok(None);
+      }
+      let Some(index) = args.id.find(['?', '#']) else { return Ok(None) };
+      let path = &args.id[..index];
+      let Ok(code) = std::fs::read_to_string(path) else { return Ok(None) };
+      ctx.add_watch_file(path);
+      Ok(Some(rolldown::plugin::HookLoadOutput { code: code.into(), ..Default::default() }))
+    }
+  }
+
+  /// `main.js` lazily imports `x.js`, `x.js` lazily imports `dep.js?split`, and both routes were
+  /// visited. One batch removes the import from `main.js` and deletes `dep.js`. The update fetches
+  /// `x.js`, which imports the deleted variant, so it fails. No entry reaches `x.js` any more, so
+  /// the failed scan does not queue it, and the next update works, as a fresh build of the same
+  /// files does.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_deleted_variant_behind_two_routes() {
+    use rolldown_common::WatcherChangeKind;
+
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "deleted-variant-two-lazy-routes",
+      &[
+        ("main.js", "import('./x.js');\n"),
+        ("x.js", "import('./dep.js?split');\n"),
+        ("dep.js", "export const value = 1;\n"),
+      ],
+      |_| {},
+      vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    let client = "rolldown-tests".to_string();
+    let x_proxy = format!("{}?rolldown-lazy=1", dir.join("x.js").to_string_lossy());
+    engine.compile_lazy_entry(x_proxy, client.clone()).await.unwrap();
+    let dep_proxy = format!("{}?split?rolldown-lazy=1", dir.join("dep.js").to_string_lossy());
+    engine.compile_lazy_entry(dep_proxy, client).await.unwrap();
+
+    std::fs::write(dir.join("main.js"), "console.log(1);\n").unwrap();
+    std::fs::remove_file(dir.join("dep.js")).unwrap();
+    engine
+      .ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::from_iter([
+        (dir.join("main.js"), WatcherChangeKind::Update),
+        (dir.join("dep.js"), WatcherChangeKind::Delete),
+      ]))
+      .await;
+    let errors_of_the_delete = reported.hmr_errors.lock().unwrap().clone();
+    std::fs::write(dir.join("main.js"), "console.log(2);\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(changed(&dir, "main.js", WatcherChangeKind::Update))
+      .await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(
+      errors_of_the_delete.len() == 1 && errors_of_the_delete[0].contains("dep.js"),
+      "{errors_of_the_delete:#?}"
+    );
+    let errors = reported.hmr_errors.lock().unwrap();
+    assert_eq!(errors.len(), 1, "a later update must not fail: {errors:#?}");
+    assert!(reported.patched("main.js"), "the later update patches main.js");
+  }
+
+  /// `app.js` imports `a.js`, `a.js` imports `b.js`, and the lazy route `r.js` imports `b.js`.
+  /// Tab c1 ran `b.js`. An edit makes `b.js` import a missing `c.js`, then `app.js` drops its
+  /// import of `a.js`, so `b.js` is marked. `c.js` is created. When c1 visits `r.js`, the
+  /// compile fetches `b.js` again, and its code changed. The lazy chunk cannot make c1 run
+  /// `b.js` again, so every client reloads through a full build.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_compile_reloads_when_a_marked_module_changed() {
+    let app = "export const load = () => import('./r.js');\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "lazy-marked-module-changed",
+      &[
+        ("main.js", "import './app.js';\n"),
+        ("app.js", &format!("import './a.js';\n{app}")),
+        ("a.js", "import './b.js';\n"),
+        ("b.js", "export const b = 'old';\n"),
+        ("r.js", "import { b } from './b.js';\nexport const r = b;\n"),
+      ],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.register_client("c1".to_string()).await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("import './c.js';\nexport const b = 'new';\n"))],
+      [("app.js", Some(app))],
+      [("c.js", Some("export const c = 1;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    let proxy = format!("{}?rolldown-lazy=1", dir.join("r.js").to_string_lossy());
+    let visit = engine.compile_lazy_entry(proxy, "c1".to_string()).await;
+    // Wait for the task that the visit queued.
+    engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false], "{errors:#?}");
+    visit.unwrap();
+    assert!(reported.has_full_reload(), "every client reloads");
+    assert_eq!(reported.builds(), 2, "the initial build and the full build");
+  }
+
+  /// `app.js` imports `a.js`, `a.js` imports `b.js`, and the lazy route `r.js` imports `a.js`. An
+  /// edit breaks `b.js`, then `app.js` drops its import of `a.js`, so `a.js` and `b.js` are
+  /// marked. The edit that fixes `b.js` fetches it, so only `a.js` stays marked. The visit fetches
+  /// `a.js` again with the same code, so no client reloads.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_compile_keeps_clients_when_a_marked_module_is_unchanged() {
+    let app = "export const load = () => import('./r.js');\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "lazy-marked-module-unchanged",
+      &[
+        ("main.js", "import './app.js';\n"),
+        ("app.js", &format!("import './a.js';\n{app}")),
+        ("a.js", "import './b.js';\nexport const a = 1;\n"),
+        ("b.js", "export const b = 1;\n"),
+        ("r.js", "import { a } from './a.js';\nexport const r = a;\n"),
+      ],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.register_client("c1".to_string()).await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("export const b = ;\n"))],
+      [("app.js", Some(app))],
+      [("b.js", Some("export const b = 2;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    let proxy = format!("{}?rolldown-lazy=1", dir.join("r.js").to_string_lossy());
+    let visit = engine.compile_lazy_entry(proxy, "c1".to_string()).await;
+    // Run any task that the visit queued.
+    engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false], "{errors:#?}");
+    visit.unwrap();
+    assert!(!reported.has_full_reload(), "no client reloads");
+    assert_eq!(reported.builds(), 1, "only the initial build");
+  }
+
+  /// Runs one HMR task for `edits`, each a file and its new content, or `None` for a delete.
+  /// Returns the errors of that task.
+  #[cfg(feature = "testing")]
+  async fn edit_and_update(
+    engine: &super::DevEngine,
+    reported: &Reported,
+    dir: &std::path::Path,
+    edits: &[(&str, Option<&str>)],
+  ) -> Vec<String> {
+    use rolldown_common::WatcherChangeKind;
+
+    let errors_before = reported.hmr_errors.lock().unwrap().len();
+    let mut changed_files = rolldown_utils::indexmap::FxIndexMap::default();
+    for (file, content) in edits {
+      let path = dir.join(file);
+      let kind = if let Some(content) = content {
+        let kind =
+          if path.exists() { WatcherChangeKind::Update } else { WatcherChangeKind::Create };
+        std::fs::write(&path, content).unwrap();
+        kind
+      } else {
+        std::fs::remove_file(&path).unwrap();
+        WatcherChangeKind::Delete
+      };
+      changed_files.insert(path, kind);
+    }
+    engine.ensure_task_with_changed_files(changed_files).await;
+    reported.hmr_errors.lock().unwrap()[errors_before..].to_vec()
+  }
+
+  /// `main.js` lazily imports `x.js`, and `x.js` lazily imports `y.js`. `y.js` lazily imports
+  /// `dep.js?split`, and all three routes were visited. One batch removes the import from
+  /// `main.js` and deletes `dep.js`. That update fails, because it fetches `y.js`. No entry
+  /// reaches `y.js` any more, so the failed scan does not queue it, and the next update works.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_deleted_variant_behind_three_routes() {
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "deleted-variant-three-lazy-routes",
+      &[
+        ("main.js", "import('./x.js');\n"),
+        ("x.js", "import('./y.js');\n"),
+        ("y.js", "import('./dep.js?split');\n"),
+        ("dep.js", "export const value = 1;\n"),
+      ],
+      |_| {},
+      vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+    for proxy in [
+      format!("{}?rolldown-lazy=1", dir.join("x.js").to_string_lossy()),
+      format!("{}?rolldown-lazy=1", dir.join("y.js").to_string_lossy()),
+      format!("{}?split?rolldown-lazy=1", dir.join("dep.js").to_string_lossy()),
+    ] {
+      engine.compile_lazy_entry(proxy, "rolldown-tests".to_string()).await.unwrap();
+    }
+
+    let delete =
+      edit_and_update(&engine, &reported, &dir, &[("main.js", Some("1;\n")), ("dep.js", None)])
+        .await;
+    let edit = edit_and_update(&engine, &reported, &dir, &[("main.js", Some("2;\n"))]).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(delete.len() == 1 && delete[0].contains("dep.js"), "{delete:#?}");
+    assert!(edit.is_empty(), "a later update must not fail: {edit:#?}");
+  }
+
+  /// Like `lazy_deleted_variant_behind_three_routes`, with static imports:
+  /// `main.js` -> `x.js` -> `y.js` -> `dep.js?split`.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn deleted_variant_behind_two_unused_modules() {
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "deleted-variant-two-unused-modules",
+      &[
+        ("main.js", "import './x.js';\nimport.meta.hot.accept();\n"),
+        ("x.js", "import './y.js';\n"),
+        ("y.js", "import './dep.js?split';\n"),
+        ("dep.js", "export const value = 1;\n"),
+      ],
+      |_| {},
+      vec![rolldown::plugin::Plugin::new_shared(QueryLoadFallback)],
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let main = "import.meta.hot.accept();\n";
+    let delete =
+      edit_and_update(&engine, &reported, &dir, &[("main.js", Some(main)), ("dep.js", None)]).await;
+    let main = "console.log(2);\nimport.meta.hot.accept();\n";
+    let edit = edit_and_update(&engine, &reported, &dir, &[("main.js", Some(main))]).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(delete.len() == 1 && delete[0].contains("dep.js"), "{delete:#?}");
+    assert!(edit.is_empty(), "a later update must not fail: {edit:#?}");
+  }
+
+  /// `main.js` -> `a.js` -> `b.js`. A broken `b.js` stays out of the retry queue once `main.js`
+  /// stops importing `a.js`, so the next edit works. When `main.js` imports `a.js` again, the
+  /// update fetches `a.js` and `b.js` again. So the error of `b.js` comes back, and it stays until
+  /// `b.js` is fixed.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dropped_file_reports_its_error_when_its_import_comes_back() {
+    let with_a = "import './a.js';\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "dropped-file-import-comes-back",
+      &[("main.js", with_a), ("a.js", "import './b.js';\n"), ("b.js", "export const b = 1;\n")],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("export const b = ;\n"))],
+      [("main.js", Some("import.meta.hot.accept();\n"))],
+      [("main.js", Some("console.log(0);\nimport.meta.hot.accept();\n"))],
+      [("main.js", Some(with_a))],
+      [("main.js", Some("import './a.js';\nconsole.log(1);\nimport.meta.hot.accept();\n"))],
+      [("b.js", Some("export const b = 2;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // Only `b.js` has a syntax error.
+    let failed = errors
+      .iter()
+      .map(|errors| errors.iter().any(|error| error.contains("PARSE_ERROR")))
+      .collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false, true, true, false], "{errors:#?}");
+    assert!(reported.patched("b.js"), "the fix of b.js is patched");
+  }
+
+  /// `main.js` -> `a.js` -> `b.js`. An edit makes `b.js` import a missing `c.js`. Once `main.js`
+  /// stops importing `a.js`, `b.js` stays out of the retry queue. Then `c.js` is created, which
+  /// changes no module. When `main.js` imports `a.js` again, the update fetches `b.js` again with
+  /// success, and the patch carries the new `b.js`. `a.js` did not change, so the patch leaves it
+  /// out.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dropped_file_fetched_again_is_patched() {
+    let with_a = "import './a.js';\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "dropped-file-fetched-again",
+      &[("main.js", with_a), ("a.js", "import './b.js';\n"), ("b.js", "export const b = 1;\n")],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.create_client_for_testing().await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("import './c.js';\nexport const b = 2;\n"))],
+      [("main.js", Some("import.meta.hot.accept();\n"))],
+      [("c.js", Some("export const c = 1;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    assert!(!reported.patched("b.js"), "b.js is not patched before its import comes back");
+    errors.push(edit_and_update(&engine, &reported, &dir, &[("main.js", Some(with_a))]).await);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false, false], "{errors:#?}");
+    assert!(reported.patched("b.js"), "the patch carries the new b.js");
+    assert!(!reported.patched("a.js"), "a.js did not change");
   }
 
   /// Native build warnings such as `EVAL` and `UNRESOLVED_IMPORT` must be forwarded

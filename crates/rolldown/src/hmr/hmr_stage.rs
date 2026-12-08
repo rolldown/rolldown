@@ -14,8 +14,8 @@ use oxc::ast::builder::AstBuilder;
 use oxc_traverse::traverse_mut;
 use rolldown_common::{
   ClientHmrInput, ClientHmrUpdate, ExportsKind, HmrLazyChunkOutput, HmrPatch, HmrStampTable,
-  HmrUpdate, ImportKind, Module, ModuleIdx, ModuleTable, NormalModule, ScanMode, WatcherChangeKind,
-  is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id,
+  HmrUpdate, ImportKind, Module, ModuleId, ModuleIdx, ModuleTable, NormalModule, ScanMode,
+  WatcherChangeKind, is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id,
 };
 use rolldown_ecmascript::{EcmaAst, EcmaCompiler, PrintCommentsOptions, PrintOptions};
 use rolldown_error::BuildResult;
@@ -32,6 +32,7 @@ use sugar_path::SugarPath;
 
 use crate::{
   SharedOptions, SharedResolver,
+  bundler::HmrMergedModule,
   hmr::hmr_ast_finalizer::HmrAstFinalizer,
   module_loader::ModuleLoader,
   persistent_cache::{ScanCacheSession, SharedPersistentScanCache},
@@ -50,6 +51,12 @@ pub struct HmrStageInput<'a, Fs: FileSystem + Clone + 'static> {
   pub plugin_driver: SharedPluginDriver,
   pub cache: &'a mut ScanStageCache,
   pub lost_hmr_update: &'a mut bool,
+  /// `compute_hmr_update_for_file_changes` adds the modules it merged.
+  pub merged_modules: &'a mut FxHashMap<ModuleId, HmrMergedModule>,
+  /// See `Bundler::mark_hmr_merged_modules_read_again`. `compute_hmr_update_for_file_changes`
+  /// ships these modules without the unchanged-output check, compares their interop with the
+  /// one recorded here and with the graph's one, and removes the ones it merged.
+  pub resend_modules: &'a mut FxHashMap<ModuleId, (ExportsKind, bool)>,
   pub next_hmr_patch_id: Arc<AtomicU32>,
   pub persistent_cache: Option<SharedPersistentScanCache>,
 }
@@ -171,6 +178,23 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // watched non-module file the module reads at runtime), so identical output does not make
     // the update empty. Vite ships hook-returned modules unconditionally.
     let mut hook_selected_modules = FxHashSet::default();
+    // The deletes of the whole batch count before any file is handled, so a folder delete is
+    // handled as one. A delete of an earlier batch still counts, because its modules stay in the
+    // graph: a later batch can reach them from a file they import.
+    for (path, event) in changed_file_paths {
+      let path = path.to_slash().into_owned();
+      if *event == WatcherChangeKind::Delete {
+        self.cache.deleted_paths.insert(path);
+      } else {
+        self.cache.deleted_paths.remove(&path);
+      }
+    }
+    let is_deleted = |module_idx: ModuleIdx| {
+      self.module_table().modules[module_idx]
+        .as_normal()
+        .is_some_and(|module| self.cache.is_deleted_module(&module.id))
+    };
+    let mut deleted_modules = FxHashSet::default();
     for (changed_file_path, event) in changed_file_paths {
       let changed_path = Path::new(changed_file_path);
       let changed_file_path = ArcStr::from(changed_file_path.to_slash());
@@ -240,12 +264,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         }
       }
 
+      // A deleted module is not fetched again: a variant reads the deleted file, and a fetched
+      // proxy imports it. The update starts from its importers instead. An importer that is
+      // deleted too (a variant is often imported by the deleted module itself) passes this on to
+      // its own importers.
       for module_idx in affected_modules {
-        if *event == WatcherChangeKind::Delete && Some(module_idx) == own_module_idx {
-          // A deleted module cannot be re-fetched — start the update from its importers.
-          if let Some(importers) = self.cache.importers.get(module_idx) {
-            changed_modules.extend(importers.iter().map(|imp| imp.importer_idx));
-          }
+        if is_deleted(module_idx) {
+          self.cache.add_live_importers_of_deleted(
+            module_idx,
+            &mut deleted_modules,
+            &mut changed_modules,
+          );
         } else {
           changed_modules.insert(module_idx);
           if hook_replaced {
@@ -254,6 +283,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         }
       }
     }
+
+    // An earlier failed scan may have queued a deleted module. It is not fetched again either.
+    let pending_rescans = std::mem::take(&mut self.cache.pending_rescans);
+    self.cache.pending_rescans = pending_rescans
+      .into_iter()
+      .filter(|queued| !self.cache.is_deleted_module(&queued.id))
+      .collect();
 
     tracing::trace!(
       changed_modules = %changed_modules
@@ -295,52 +331,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       );
     }
 
-    // After an errored build (`last_build_errored`) the capture is skipped, so
-    // every changed module ships. A failed scan merges nothing, so undoing the
-    // broken edit rebuilds byte-identical output — the graph can't tell "broke,
-    // then fixed" from "nothing happened", but clients are stuck on the error
-    // (overlay / fallback page) and a suppressed update would leave them there.
-    let pre_rebuild_renders = if last_build_errored {
-      FxHashMap::default()
-    } else {
-      let pre_rebuild_inputs = changed_modules
-        .iter()
-        .filter(|module_idx| !hook_selected_modules.contains(*module_idx))
-        .filter_map(|module_idx| {
-          self.module_table().modules[*module_idx].as_normal()?;
-          let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
-          Some(ModuleRenderInput {
-            idx: *module_idx,
-            ecma_ast: ecma_ast.clone_with_another_arena(),
-          })
-        })
-        .collect::<Vec<_>>();
-      pre_rebuild_inputs
-        .into_par_iter()
-        .map(|render_input| {
-          let module_idx = render_input.idx;
-          (module_idx, self.render_module_code(render_input, 0, false).0)
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .collect::<FxHashMap<_, _>>()
-    };
-
-    let modules = &self.module_table().modules;
-    let pre_rebuild_static_deps = changed_modules
-      .iter()
-      .filter_map(|module_idx| {
-        let module = modules[*module_idx].as_normal()?;
-        let deps = static_deps(module).map(|dep_idx| modules[dep_idx].id().clone());
-        Some((*module_idx, deps.collect::<FxHashSet<_>>()))
-      })
-      .collect::<FxHashMap<_, _>>();
-    let pre_rebuild_interop = changed_modules
-      .iter()
-      .filter_map(|module_idx| {
-        Some((*module_idx, importee_interop(modules[*module_idx].as_normal()?)))
-      })
-      .collect::<FxHashMap<_, _>>();
+    let mut pre_rebuild = PreRebuildCapture::default();
+    self.capture_pre_rebuild(
+      &changed_modules.iter().copied().collect::<Vec<_>>(),
+      last_build_errored,
+      &hook_selected_modules,
+      &mut pre_rebuild,
+    );
 
     // 1. Do ONE module refetch and cache merge — the update-superset walk (which
     // selects the factories to ship) runs on the post-rebuild table; boundary
@@ -398,6 +395,27 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       // implementation, so we need to manually drop it.
       drop(module_loader);
 
+      // This scan fetched the modules of `ScanStageCache::fetch_when_reached` that it reached.
+      // Treat them as changed, so a patch carries their code. The unchanged-output check below
+      // still leaves out the ones whose output is the same.
+      let mut refetched_modules = self
+        .cache
+        .fetch_when_reached
+        .iter()
+        .copied()
+        .filter(|module_idx| {
+          !changed_modules.contains(module_idx)
+            && module_loader_output.module_table.try_get(*module_idx).is_some()
+        })
+        .collect::<Vec<_>>();
+      refetched_modules.sort_unstable();
+      self.capture_pre_rebuild(
+        &refetched_modules,
+        last_build_errored,
+        &hook_selected_modules,
+        &mut pre_rebuild,
+      );
+
       let new_added_modules = module_loader_output.new_added_modules_from_partial_scan.clone();
 
       tracing::debug!(
@@ -413,6 +431,24 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       *self.lost_hmr_update = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);
       self.cache.merge(module_loader_output.into(), &plugin_driver)?;
+      changed_modules.extend(refetched_modules);
+      // A new module counts too: when its file is in `changed_file_paths`, the rebuild finds it
+      // in the graph now and reads it again.
+      let modules = &self.input.cache.get_snapshot().module_table.modules;
+      for module in changed_modules
+        .iter()
+        .chain(new_added_modules.iter())
+        .filter_map(|module_idx| modules[*module_idx].as_normal())
+      {
+        self.input.resend_modules.remove(&module.id);
+        self.input.merged_modules.insert(
+          module.id.clone(),
+          HmrMergedModule {
+            source: module.ecma_view.source.clone(),
+            interop: importee_interop(module),
+          },
+        );
+      }
 
       let options = Arc::clone(&self.options);
       self
@@ -431,7 +467,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // source still ships.
     let recheck_inputs = changed_modules
       .iter()
-      .filter(|module_idx| pre_rebuild_renders.contains_key(*module_idx))
+      .filter(|module_idx| pre_rebuild.renders.contains_key(*module_idx))
       .filter_map(|module_idx| {
         self.module_table().modules[*module_idx].as_normal()?;
         let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
@@ -443,7 +479,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .filter_map(|render_input| {
         let module_idx = render_input.idx;
         let (code, _) = self.render_module_code(render_input, 0, false);
-        (pre_rebuild_renders[&module_idx] == code).then_some(module_idx)
+        (pre_rebuild.renders[&module_idx] == code).then_some(module_idx)
       })
       .collect::<Vec<_>>()
       .into_iter()
@@ -469,9 +505,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .iter()
       .copied()
       .filter(|module_idx| {
-        let before = pre_rebuild_interop.get(module_idx);
+        let before = pre_rebuild.interop.get(module_idx);
         let after = modules[*module_idx].as_normal().map(importee_interop);
-        before.is_some_and(|before| after.is_some_and(|after| *before != after))
+        before.is_some_and(|(graph, recorded)| {
+          after.is_some_and(|after| *graph != after || *recorded != after)
+        })
       })
       .collect::<FxHashSet<_>>();
     // A lazy proxy is left out: it never runs in the client, because `requestLazy` runs the real
@@ -527,7 +565,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .chain(new_added_modules.iter())
       .filter_map(|module_idx| modules[*module_idx].as_normal())
       .flat_map(|module| {
-        let before = pre_rebuild_static_deps.get(&module.idx);
+        let before = pre_rebuild.static_deps.get(&module.idx);
         static_deps(module)
           .filter(move |dep| before.is_none_or(|before| !before.contains(modules[*dep].id())))
       })
@@ -757,7 +795,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // template has an `import()`, and a failed scan never reaches `merge`, so a resolved
     // `import()` on the proxy means the graph already holds the route (from an earlier compile
     // or a build after the proxy was marked fetched). A route whose own proxy
-    // waits for a rescan scans again, so a deleted route file reports its error.
+    // waits for a rescan, or whose file a delete removed, scans again, so a deleted route file
+    // reports its error.
     // See internal-docs/lazy-compilation/design.md ("Repeat Visits").
     let route_merged =
       self.module_table().modules[entry_module_idx].as_normal().is_some_and(|proxy| {
@@ -766,8 +805,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           .iter()
           .any(|rec| rec.kind == ImportKind::DynamicImport && rec.resolved_module.is_some())
       });
-    let needs_scan =
-      !route_merged || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
+    let needs_scan = !route_merged
+      || self.cache.is_deleted_module(&resolved_id.id)
+      || self.cache.pending_rescans.iter().any(|queued| queued.id == resolved_id.id);
 
     let phase_start = Instant::now();
     if needs_scan {
@@ -795,12 +835,32 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       let module_loader_output = fetch_result?;
       drop(module_loader);
 
+      // The modules of `ScanStageCache::fetch_when_reached` that this compile fetched again. A
+      // client that ran one of them ran the graph's copy. Render that copy before the merge
+      // replaces it.
+      let refetched_modules = self
+        .cache
+        .fetch_when_reached
+        .iter()
+        .copied()
+        .filter(|module_idx| module_loader_output.module_table.try_get(*module_idx).is_some())
+        .collect::<Vec<_>>();
+      let mut pre_rebuild = PreRebuildCapture::default();
+      self.capture_pre_rebuild(&refetched_modules, false, &FxHashSet::default(), &mut pre_rebuild);
+
       *merged = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);
       self
         .cache
         .merge(module_loader_output.into(), &plugin_driver)
         .map_err(|e| vec![anyhow::anyhow!(e).into()])?;
+      // A client that holds the graph's copy of a refetched module keeps it: the chunk does not
+      // carry the module again, and `initModule` returns the exports of the first run. So when the
+      // code changed, count a lost update: every client then reloads through a full build.
+      // See internal-docs/bundler-data-lifecycle/implementation.md ("Files that no entry reaches").
+      if self.render_changed(&refetched_modules, &pre_rebuild.renders) {
+        *self.lost_hmr_update = true;
+      }
     }
     let scan_time = phase_start.elapsed();
 
@@ -1144,6 +1204,85 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     (code, map)
   }
 
+  /// Reads the graph's copy of `module_idxs` into `capture`, before a refetch replaces it.
+  fn capture_pre_rebuild(
+    &self,
+    module_idxs: &[ModuleIdx],
+    last_build_errored: bool,
+    hook_selected_modules: &FxHashSet<ModuleIdx>,
+    capture: &mut PreRebuildCapture,
+  ) {
+    let modules = &self.module_table().modules;
+    // After an errored build (`last_build_errored`), skip the render, so every changed module
+    // ships. A failed scan merges nothing. So when the user undoes a broken edit, the output is
+    // the same as the graph's copy. But clients still show the error, and only an update
+    // removes it. The modules in `resend_modules` skip the render too: no HMR patch carried the
+    // content that the graph holds.
+    if !last_build_errored {
+      let render_inputs = module_idxs
+        .iter()
+        .filter(|module_idx| !hook_selected_modules.contains(*module_idx))
+        .filter_map(|module_idx| {
+          let module = modules[*module_idx].as_normal()?;
+          if self.resend_modules.contains_key(&module.id) {
+            return None;
+          }
+          let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
+          Some(ModuleRenderInput {
+            idx: *module_idx,
+            ecma_ast: ecma_ast.clone_with_another_arena(),
+          })
+        })
+        .collect::<Vec<_>>();
+      let renders = render_inputs
+        .into_par_iter()
+        .map(|render_input| {
+          let module_idx = render_input.idx;
+          (module_idx, self.render_module_code(render_input, 0, false).0)
+        })
+        .collect::<Vec<_>>();
+      capture.renders.extend(renders);
+    }
+    for module_idx in module_idxs {
+      let Some(module) = modules[*module_idx].as_normal() else {
+        continue;
+      };
+      let deps = static_deps(module).map(|dep_idx| modules[dep_idx].id().clone());
+      capture.static_deps.insert(*module_idx, deps.collect());
+      let graph = importee_interop(module);
+      let recorded = self.resend_modules.get(&module.id).copied().unwrap_or(graph);
+      capture.interop.insert(*module_idx, (graph, recorded));
+    }
+  }
+
+  /// Whether the render of a module of `module_idxs` differs from its render in `before`, or
+  /// `before` has none. `capture_pre_rebuild` does not render a module of `resend_modules`, so
+  /// such a module counts as changed: no patch carried the graph's copy. Lazy proxies never run
+  /// in a client, so they do not count.
+  fn render_changed(
+    &self,
+    module_idxs: &[ModuleIdx],
+    before: &FxHashMap<ModuleIdx, String>,
+  ) -> bool {
+    let modules = &self.module_table().modules;
+    let render_inputs = module_idxs
+      .iter()
+      .filter_map(|module_idx| {
+        let module = modules[*module_idx].as_normal()?;
+        if lazy_proxy_target(module.stable_id.as_str()).is_some() {
+          return None;
+        }
+        let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
+        Some(ModuleRenderInput { idx: *module_idx, ecma_ast: ecma_ast.clone_with_another_arena() })
+      })
+      .collect::<Vec<_>>();
+    render_inputs.into_par_iter().any(|render_input| {
+      let module_idx = render_input.idx;
+      let (code, _) = self.render_module_code(render_input, 0, false);
+      before.get(&module_idx) != Some(&code)
+    })
+  }
+
   fn module_render_input(&self, idx: ModuleIdx) -> ModuleRenderInput {
     let ecma_ast = self.index_ecma_ast()[idx].as_ref().expect("Normal module should have an AST");
     ModuleRenderInput { idx, ecma_ast: ecma_ast.clone_with_another_arena() }
@@ -1153,6 +1292,21 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 struct ModuleRenderInput {
   pub idx: ModuleIdx,
   pub ecma_ast: EcmaAst,
+}
+
+/// The graph's copy of the modules that a refetch replaces. See
+/// [`HmrStage::capture_pre_rebuild`].
+#[derive(Default)]
+struct PreRebuildCapture {
+  /// Rendered code, for the unchanged-output check.
+  renders: FxHashMap<ModuleIdx, String>,
+  /// The ids of the static deps, to find the imports that the refetch added.
+  static_deps: FxHashMap<ModuleIdx, FxHashSet<ModuleId>>,
+  /// `(graph, recorded)`. The two differ only for a module in `resend_modules`. A client that got
+  /// the HMR patch runs importers rendered with the recorded interop. A client that loaded the
+  /// page after the rebuild runs importers rendered with the graph's interop.
+  /// See internal-docs/dev-engine/implementation.md §10.
+  interop: FxHashMap<ModuleIdx, (ImporteeInterop, ImporteeInterop)>,
 }
 
 struct ClientHeldCopies<'a> {
@@ -1167,9 +1321,11 @@ impl ClientHeldCopies<'_> {
   }
 }
 
+type ImporteeInterop = (ExportsKind, bool);
+
 /// What an importer's render reads from a normal importee (`HmrAstFinalizer`), apart from
 /// `def_format`, which comes from the path and `package.json`, not from the module's source.
-fn importee_interop(module: &NormalModule) -> (ExportsKind, bool) {
+fn importee_interop(module: &NormalModule) -> ImporteeInterop {
   (module.exports_kind, module.meta.has_lazy_export())
 }
 

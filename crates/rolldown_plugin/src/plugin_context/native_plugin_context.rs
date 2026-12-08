@@ -279,11 +279,21 @@ impl NativePluginContextImpl {
     let copy = self.copy_for_record(|| {
       (file.clone(), fn_asset_filename.clone(), fn_sanitized_file_name.clone())
     });
+    self.watch_original_file(&file);
     let reference_id = self.emit_file_inner(file, fn_asset_filename, fn_sanitized_file_name)?;
     if let Some((file, fn_asset_filename, fn_sanitized_file_name)) = copy {
       self.record(|| RecordedAction::EmitFile { file, fn_asset_filename, fn_sanitized_file_name });
     }
     Ok(reference_id)
+  }
+
+  /// Watches the file that an emitted asset was made from, as Rollup does. The path is resolved
+  /// against `cwd`, like a path passed to `addWatchFile`. A cache replay emits the asset again, so
+  /// no separate action is recorded. An empty name means no file, as in Rollup.
+  fn watch_original_file(&self, file: &rolldown_common::EmittedAsset) {
+    if let Some(name) = file.original_file_name.as_deref().filter(|name| !name.is_empty()) {
+      self.watch_files.insert(WatchPath::new(name, &self.options.cwd).to_string().into());
+    }
   }
 
   fn emit_file_inner(
@@ -306,18 +316,18 @@ impl NativePluginContextImpl {
     self.file_emitter.emit_file(file, asset_filename_template, sanitized_file_name)
   }
 
+  /// Like `emit_file`, but runs the `assetFileNames` and `sanitizeFileName` functions itself.
+  /// Their results are recorded with the emit, so the persistent cache replays it without calling
+  /// them again and renders the same file name and reference id.
   pub async fn emit_file_async(
     &self,
     file: rolldown_common::EmittedAsset,
   ) -> anyhow::Result<ArcStr> {
-    let copy = self.copy_for_record(|| file.clone());
-    let asset_filename = self.options.asset_filename_with_file(&file).await?;
-    let sanitized_file_name = self.options.sanitize_file_name_with_file(&file).await?;
-    let reference_id = self.file_emitter.emit_file(file, asset_filename, sanitized_file_name)?;
-    if let Some(file) = copy {
-      self.record(|| RecordedAction::EmitFileAsync(file));
-    }
-    Ok(reference_id)
+    let fn_asset_filename =
+      self.options.asset_filename_with_file(&file).await?.map(FilenameTemplate::into_template);
+    let fn_sanitized_file_name =
+      self.options.sanitize_file_name_with_file(&file).await?.map(|name| name.to_string());
+    self.emit_file(file, fn_asset_filename, fn_sanitized_file_name)
   }
 
   pub fn get_file_name(&self, reference_id: &str) -> anyhow::Result<ArcStr> {

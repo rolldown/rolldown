@@ -211,14 +211,13 @@ itertools = "0.15.0"
 itoa = "1.0.18"
 json-escape-simd = "3.1.1"
 json-strip-comments = "3"
-jsonschema = { version = "0.63.0", default-features = false }
+jsonschema = { version = "0.64.0", default-features = false }
 memchr = "2.8.2"
 mimalloc-safe = "0.2.0"
 mime = "0.3.17"
 nodejs-built-in-modules = "1.0.0"
 nom = "8.0.0"
 num-bigint = "0.5.1"
-num_cpus = "1.17"
 owo-colors = "4.4.0"
 parking_lot = "0.13.0"
 path-posix = "0.0.1"
@@ -281,7 +280,7 @@ napi-build = { version = "2" }
 napi-derive = { version = "3", default-features = false, features = ["type-def", "tracing"] }
 
 # oxc crates with the same version
-oxc = { version = "0.161.0", features = [
+oxc = { version = "0.162.0", features = [
   "ast_visit",
   "transformer",
   "minifier",
@@ -292,14 +291,14 @@ oxc = { version = "0.161.0", features = [
   "isolated_declarations",
   "regular_expression",
 ] }
-oxc_allocator = { version = "0.161.0", features = ["pool"] }
-oxc_ecmascript = { version = "0.161.0" }
-oxc_napi = { version = "0.161.0" }
-oxc_str = { version = "0.161.0" }
-oxc_minify_napi = { version = "0.161.0" }
-oxc_parser_napi = { version = "0.161.0" }
-oxc_transform_napi = { version = "0.161.0" }
-oxc_traverse = { version = "0.161.0" }
+oxc_allocator = { version = "0.162.0", features = ["pool"] }
+oxc_ecmascript = { version = "0.162.0" }
+oxc_napi = { version = "0.162.0" }
+oxc_str = { version = "0.162.0" }
+oxc_minify_napi = { version = "0.162.0" }
+oxc_parser_napi = { version = "0.162.0" }
+oxc_transform_napi = { version = "0.162.0" }
+oxc_traverse = { version = "0.162.0" }
 
 # oxc crates in their own repos
 # Versions must be relaxed for usage in oxc.
@@ -312,7 +311,7 @@ oxc_resolver = { version = "11.25.0", features = [
   "yarn_pnp",
 ] } # https://github.com/oxc-project/oxc-resolver
 oxc_resolver_napi = { version = "11.25.0", default-features = false, features = ["yarn_pnp"] }
-oxc_sourcemap = { version = "10.0.0" } # https://github.com/oxc-project/oxc-sourcemap
+oxc_sourcemap = { version = "11.0.0" } # https://github.com/oxc-project/oxc-sourcemap
 
 [profile.dev]
 # Minimal debug info to speed up local and CI builds.

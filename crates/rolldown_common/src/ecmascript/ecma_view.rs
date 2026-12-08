@@ -13,9 +13,10 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
-  ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
-  SymbolRef, dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
+  ComputedMemberWriteKind, ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport,
+  ModuleDefFormat, ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags,
+  StmtInfoIdx, SymbolRef, dynamic_import_usage::DynamicImportExportsUsage,
+  side_effects::DeterminedSideEffects,
 };
 
 /// The scan results of a module that change when the build keeps the deferred evaluation of
@@ -41,6 +42,17 @@ pub struct DeferredNamespaceWrite {
   pub name: ArcStr,
   pub import_decl_span: Span,
   pub imported_name: ArcStr,
+}
+
+/// A direct computed member write or delete on an imported binding (`ns[key] = v`,
+/// `delete ns[key]`) outside an authored strict scope, recorded with its enclosing statement so
+/// chunk generation can check whether the binding resolves to a deferred namespace.
+#[derive(Debug, Clone, Copy)]
+pub struct DynamicImportMemberWrite {
+  pub stmt_idx: StmtInfoIdx,
+  pub symbol_ref: SymbolRef,
+  pub span: Span,
+  pub kind: ComputedMemberWriteKind,
 }
 
 bitflags! {
@@ -244,6 +256,8 @@ pub struct EcmaView {
   pub dynamic_import_rec_exports_usage: FxHashMap<ImportRecordIdx, DynamicImportExportsUsage>,
   /// `Some` only for a module with an `import defer` that the scanner kept.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
+  /// Direct computed member writes/deletes on imported bindings (`ns[key] = v`, `delete ns[key]`).
+  pub dynamic_import_member_writes: Vec<DynamicImportMemberWrite>,
 }
 
 impl EcmaView {

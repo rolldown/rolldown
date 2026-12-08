@@ -144,6 +144,8 @@ pub struct ScanResult {
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
   /// See `EcmaView::import_defer_scan`.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
+  /// See `EcmaView::dynamic_import_member_writes`.
+  pub dynamic_import_member_writes: Vec<rolldown_common::DynamicImportMemberWrite>,
 }
 
 pub struct AstScannerImmutableCtx<'me, 'ast> {
@@ -308,6 +310,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       ecma_view_meta: EcmaViewMeta::default(),
       cjs_reexport_require_node_ids: Vec::new(),
       import_defer_scan: None,
+      dynamic_import_member_writes: Vec::new(),
       cjs_reexport_import_record_ids: Vec::new(),
     };
 

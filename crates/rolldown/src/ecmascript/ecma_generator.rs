@@ -5,6 +5,9 @@ use crate::{
   types::generator::{GenerateContext, GenerateOutput},
   utils::{
     chunk::generate_rendered_chunk,
+    import_defer_strict::{
+      analyze_chunk_deferred_namespace_writes, chunk_can_use_chunk_level_strict,
+    },
     render_ecma_module::{RenderEcmaModuleOutput, render_ecma_module},
   },
 };
@@ -262,8 +265,36 @@ impl<'a> EcmaGenerator<'a> {
       }
       StrictMode::Never => {
         directives.retain(|d| !is_use_strict_directive(d));
+        if ctx.options.experimental.is_import_defer_enabled() && !ctx.options.format.is_esm() {
+          self.warnings.extend(
+            analyze_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk).diagnostics,
+          );
+        }
       }
-      StrictMode::Auto => {}
+      StrictMode::Auto => {
+        // A write or `delete` on a deferred namespace relies on strict mode for `Proxy` traps
+        // returning `false` to throw `TypeError`. Add chunk-level `"use strict"` when every
+        // non-runtime module in the chunk is ESM or already strict; otherwise keep
+        // `ASSIGN_TO_IMPORT` for unconditional writes so sloppy CommonJS modules are not altered.
+        // See internal-docs/import-defer/implementation.md.
+        if ctx.options.experimental.is_import_defer_enabled()
+          && !ctx.options.format.is_esm()
+          && !directives.iter().any(|d| is_use_strict_directive(d))
+        {
+          let writes = analyze_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
+          if writes.needs_strict
+            && chunk_can_use_chunk_level_strict(
+              &ctx.link_output.module_table.modules,
+              ctx.link_output.runtime.id(),
+              ctx.chunk,
+            )
+          {
+            directives.insert(0, "\"use strict\"");
+          } else {
+            self.warnings.extend(writes.diagnostics);
+          }
+        }
+      }
     }
 
     let banner = {

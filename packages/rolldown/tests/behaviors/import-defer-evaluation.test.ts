@@ -1506,3 +1506,205 @@ test.each([false, 'dce-only', true] as const)(
     }
   },
 );
+
+test.each([false, 'dce-only', true] as const)(
+  'deferred namespace writes throw TypeError in cjs output without explicit use strict, minify %j',
+  async (minify) => {
+    const run = await bundle(
+      {
+        'log.mjs': 'export const log = [];\n',
+        'x.mjs': "import { log } from './log.mjs'; log.push('x'); export let value = 1;\n",
+        'c.cjs': "'use strict'; globalThis.cjsLog.push('c'); exports.foo = 1;\n",
+        'main.mjs': `
+          import { log } from './log.mjs';
+          import defer * as ns from './x.mjs';
+          import defer * as cjsNs from './c.cjs';
+          globalThis.cjsLog = [];
+          const err = (fn) => { try { fn(); return 'none'; } catch (e) { return e.constructor.name; } };
+          const key = 'value';
+          const missing = 'missing';
+          console.log('set', err(() => { ns.value = 2; }), log.join(','));
+          console.log('dynSet', err(() => { ns[key] = 2; }), log.join(','));
+          console.log('update', err(() => { ns.value += 1; }), log.join(','));
+          console.log('logicalHit', ns[key] ??= 42);
+          console.log('logicalMiss', err(() => { ns[missing] ??= 42; }));
+          console.log('del', err(() => { delete ns.value; }), log.join(','));
+          console.log('dynDel', err(() => { delete ns[key]; }), log.join(','));
+          console.log('val', ns.value);
+          console.log('cjsSet', err(() => { cjsNs.foo = 2; }), globalThis.cjsLog.join(','));
+          console.log('cjsDel', err(() => { delete cjsNs.foo; }), globalThis.cjsLog.join(','));
+          console.log('cjsVal', cjsNs.foo);
+        `,
+      },
+      { format: 'cjs', minify },
+    );
+    expect(run()).toEqual([
+      'set TypeError ',
+      'dynSet TypeError ',
+      'update TypeError x',
+      'logicalHit 1',
+      'logicalMiss TypeError',
+      'del TypeError x',
+      'dynDel TypeError x',
+      'val 1',
+      'cjsSet TypeError ',
+      'cjsDel TypeError c',
+      'cjsVal 1',
+    ]);
+  },
+);
+
+test('re-exported deferred namespace write adds use strict only to the writing cjs chunk', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rolldown-import-defer-strict-'));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'x.mjs': 'export let value = 1;\n',
+    'barrel.mjs': "import defer * as ns from './x.mjs'; export { ns };\n",
+    'main.mjs': `
+      import { ns } from './barrel.mjs';
+      let name = 'none';
+      try { ns.value = 2; } catch (e) { name = e.constructor.name; }
+      console.log(name, ns.value);
+    `,
+  };
+  for (const [name, source] of Object.entries(files)) {
+    await writeFile(path.join(cwd, name), source);
+  }
+  const build = await rolldown({
+    cwd,
+    input: { main: './main.mjs' },
+    experimental: { importDefer: true },
+  });
+  try {
+    const result = await build.write({
+      dir: 'out',
+      format: 'cjs',
+      preserveModules: true,
+      entryFileNames: '[name].cjs',
+      chunkFileNames: '[name].cjs',
+    });
+    const chunks = result.output.filter((item) => item.type === 'chunk');
+    const mainChunk = chunks.find((c) => c.fileName === 'main.cjs')!;
+    const xChunk = chunks.find((c) => c.fileName === 'x.cjs')!;
+    expect(mainChunk.code.startsWith('"use strict";')).toBe(true);
+    expect(xChunk.code).not.toContain('"use strict"');
+  } finally {
+    await build.close();
+  }
+  const stdout = execFileSync(process.execPath, ['out/main.cjs'], {
+    cwd,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  }).trim();
+  expect(stdout).toBe('TypeError 1');
+});
+
+test('deferred namespace write on an external module throws TypeError in cjs output', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rolldown-import-defer-ext-write-'));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(path.join(cwd, 'node_modules/ext-write'), { recursive: true });
+  await writeFile(
+    path.join(cwd, 'node_modules/ext-write/package.json'),
+    JSON.stringify({ name: 'ext-write', main: 'index.cjs' }),
+  );
+  await writeFile(
+    path.join(cwd, 'node_modules/ext-write/index.cjs'),
+    'globalThis.extLoaded = true; exports.value = 1;\n',
+  );
+  await writeFile(
+    path.join(cwd, 'main.mjs'),
+    `
+      import defer * as ns from 'ext-write';
+      globalThis.extLoaded = false;
+      const err = (fn) => { try { fn(); return 'none'; } catch (e) { return e.constructor.name; } };
+      console.log('set', err(() => { ns.value = 2; }), globalThis.extLoaded);
+      console.log('del', err(() => { delete ns.value; }), globalThis.extLoaded);
+      console.log('val', ns.value);
+    `,
+  );
+  const build = await rolldown({
+    cwd,
+    input: { main: './main.mjs' },
+    external: ['ext-write'],
+    experimental: { importDefer: true },
+  });
+  try {
+    await build.write({ dir: 'out', format: 'cjs', entryFileNames: '[name].cjs' });
+  } finally {
+    await build.close();
+  }
+  const stdout = execFileSync(process.execPath, ['out/main.cjs'], {
+    cwd,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  })
+    .trim()
+    .split(/\r?\n/);
+  expect(stdout).toEqual(['set TypeError false', 'del TypeError true', 'val 1']);
+});
+
+test.each([false, 'dce-only', true] as const)(
+  'computed write through named and namespace re-exports throws TypeError in cjs output, minify %j',
+  async (minify) => {
+    const run = await bundle(
+      {
+        'leaf.mjs': 'export const a = 1;\n',
+        'relay.mjs': "import defer * as ns from './leaf.mjs'; export { ns };\n",
+        'main.mjs': `
+          import { ns } from './relay.mjs';
+          import * as relay from './relay.mjs';
+          const key = globalThis.__k || 'a';
+          const err = (fn) => { try { fn(); return 'silent'; } catch (e) { return e.name; } };
+          console.log('namedSet', err(() => { ns[key] = 2; }));
+          console.log('namedDel', err(() => { delete ns[key]; }));
+          console.log('nestedSet', err(() => { relay.ns[key] = 2; }));
+          console.log('nestedStatic', err(() => { relay.ns.a = 2; }));
+        `,
+      },
+      { format: 'cjs', minify },
+    );
+    expect(run()).toEqual([
+      'namedSet TypeError',
+      'namedDel TypeError',
+      'nestedSet TypeError',
+      'nestedStatic TypeError',
+    ]);
+  },
+);
+
+test('writing a property of an exported object or deleting a missing export does not add use strict in cjs output', async () => {
+  const sources: Record<string, string> = {
+    'x.mjs': 'export const obj = { value: 1 };\n',
+    'main.mjs': `
+      import defer * as ns from './x.mjs';
+      const key = 'value';
+      const box = {};
+      ns.obj.value = 2;
+      ns.obj[key] = 3;
+      box[ns] = 4;
+      export const deleted = delete ns.missing;
+      export const v = ns.obj.value;
+    `,
+  };
+  const build = await rolldown({
+    input: 'main.mjs',
+    experimental: { importDefer: true },
+    plugins: [
+      {
+        name: 'sources',
+        resolveId: (id) => {
+          const key = id.replace(/^\.\//, '');
+          return key in sources ? key : null;
+        },
+        load: (id) => sources[id],
+      },
+    ],
+  });
+  try {
+    const { output } = await build.generate({ format: 'cjs' });
+    const chunk = output.find((item) => item.type === 'chunk')!;
+    expect(chunk.code).not.toContain('"use strict"');
+  } finally {
+    await build.close();
+  }
+});

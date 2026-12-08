@@ -553,6 +553,202 @@ describe('import defer fallback', () => {
     expect(on.buildEndError).toContain('ASSIGN_TO_IMPORT');
   });
 
+  test.each(['cjs', 'iife', 'umd'] as const)(
+    'a write with strict: false in %s output keeps ASSIGN_TO_IMPORT',
+    async (format) => {
+      const output: OutputOptions =
+        format === 'cjs' ? { format, strict: false } : { format, name: 'lib', strict: false };
+      for (const [name, files] of [
+        ['direct', { 'main.js': "import defer * as ns from './x.js';\nns.value = 2;\n" }],
+        [
+          'reexported',
+          {
+            'barrel.js': "import defer * as ns from './x.js';\nexport { ns };\n",
+            'main.js': "import { ns } from './barrel.js';\nns.value = 2;\n",
+          },
+        ],
+        [
+          'direct-computed',
+          { 'main.js': "import defer * as ns from './x.js';\nconst k = 'value';\nns[k] = 2;\n" },
+        ],
+        [
+          'reexported-computed',
+          {
+            'barrel.js': "import defer * as ns from './x.js';\nexport { ns };\n",
+            'main.js': "import { ns } from './barrel.js';\nconst k = 'value';\nns[k] = 2;\n",
+          },
+        ],
+      ] as const) {
+        const c: Case = { name: `strict-false-${name}-${format}`, files, output };
+        const on = await build(writeFiles(c.files), c, true);
+        expect(on.error).toContain('ASSIGN_TO_IMPORT');
+      }
+
+      const readOnly: Case = {
+        name: `strict-false-readonly-${format}`,
+        files: { 'main.js': MAIN_JS },
+        output,
+      };
+      const readOnlyOn = await build(writeFiles(readOnly.files), readOnly, true);
+      expect(readOnlyOn.error).toBeUndefined();
+      expect(readOnlyOn.warnings).toStrictEqual([]);
+      expect(readOnlyOn.output[0].content).not.toContain('"use strict"');
+    },
+  );
+
+  test('a write in a mixed chunk with sloppy CommonJS keeps ASSIGN_TO_IMPORT', async () => {
+    const legacy =
+      'function legacy() { return this === globalThis; }\nmodule.exports = { sloppy: legacy() };\n';
+    for (const [name, files] of [
+      [
+        'direct',
+        {
+          'legacy.cjs': legacy,
+          'main.js': "import './legacy.cjs';\nimport defer * as ns from './x.js';\nns.value = 2;\n",
+        },
+      ],
+      [
+        'reexported-computed',
+        {
+          'legacy.cjs': legacy,
+          'barrel.js': "import defer * as ns from './x.js';\nexport { ns };\n",
+          'main.js':
+            "import './legacy.cjs';\nimport { ns } from './barrel.js';\nconst k = 'value';\nns[k] = 2;\n",
+        },
+      ],
+    ] as const) {
+      const c: Case = { name: `mixed-cjs-${name}`, files, output: { format: 'cjs' } };
+      const on = await build(writeFiles(c.files), c, true);
+      expect(on.error).toContain('ASSIGN_TO_IMPORT');
+    }
+
+    const readOnly: Case = {
+      name: 'mixed-cjs-readonly',
+      files: {
+        'legacy.cjs': legacy,
+        'main.js': `
+          import legacy from './legacy.cjs';
+          import defer * as ns from './x.js';
+          export { log } from './log.js';
+          export const read = () => [legacy.sloppy, ns.value];
+        `,
+      },
+      output: { format: 'cjs', entryFileNames: '[name].cjs' },
+    };
+    const root = writeFiles(readOnly.files);
+    const readOnlyOn = await build(root, readOnly, true);
+    expect(readOnlyOn.error).toBeUndefined();
+    expect(readOnlyOn.output[0].content).not.toContain('"use strict"');
+    expect(run(root, readOnlyOn.output, ['read'])).toStrictEqual({
+      before: [],
+      steps: [[[true, 1], ['x']]],
+    });
+
+    for (const minify of [false, 'dce-only', true] as const) {
+      const preserved: Case = {
+        name: `mixed-cjs-preserved-${String(minify)}`,
+        files: {
+          'legacy.cjs': legacy,
+          'x.js':
+            "import { log } from './log.js';\nlog.push('x');\nexport const value = 1;\nexport const zero = 0;\n",
+          'main.js': `
+            import legacy from './legacy.cjs';
+            import defer * as ns from './x.js';
+            export { log } from './log.js';
+            function remove(key) { return delete ns[key]; }
+            function nullishAssign(key) { return ns[key] ??= 42; }
+            function orAssign(key) { return ns[key] ||= 42; }
+            function andAssign(key) { return ns[key] &&= 42; }
+            function emptyLoop(key, items) { for (ns[key] of items) {} return 'finished'; }
+            function runStrict(items) {
+              function inner() {
+                "use strict";
+                try { for (ns.value of items) {} return 'finished'; }
+                catch (e) { return e.name; }
+              }
+              return inner();
+            }
+            class Box {
+              run(items) {
+                try { for (ns.value of items) {} return 'finished'; }
+                catch (e) { return e.name; }
+              }
+            }
+            export const check = () => [
+              legacy.sloppy,
+              remove('missing'),
+              nullishAssign('value'),
+              orAssign('value'),
+              andAssign('zero'),
+              emptyLoop('value', []),
+              runStrict([]),
+              runStrict([1]),
+              new Box().run([]),
+              new Box().run([1]),
+            ];
+          `,
+        },
+        output: { format: 'cjs', minify, entryFileNames: '[name].cjs' },
+      };
+      const preservedRoot = writeFiles(preserved.files);
+      const preservedOn = await build(preservedRoot, preserved, true);
+      expect(preservedOn.error).toBeUndefined();
+      expect(preservedOn.output[0].content.trimStart().startsWith('"use strict"')).toBe(false);
+      expect(run(preservedRoot, preservedOn.output, ['check'])).toStrictEqual({
+        before: [],
+        steps: [
+          [
+            [true, true, 1, 1, 0, 'finished', 'finished', 'TypeError', 'finished', 'TypeError'],
+            ['x'],
+          ],
+        ],
+      });
+    }
+  });
+
+  test.each(['iife', 'umd'] as const)(
+    'a deferred namespace write throws TypeError in %s output',
+    async (format) => {
+      const c: Case = {
+        name: `write-${format}`,
+        files: {
+          'main.js': `
+            import { log } from './log.js';
+            import defer * as ns from './x.js';
+            const err = (fn) => { try { fn(); return 'none'; } catch (e) { return e.constructor.name; } };
+            export const setError = err(() => { ns.value = 2; });
+            export const afterSet = [...log];
+            export const updateError = err(() => { ns.value += 1; });
+            export const afterUpdate = [...log];
+            export const deleteError = err(() => { delete ns.value; });
+          `,
+        },
+        output: { format, name: 'lib' },
+      };
+      const root = writeFiles(c.files);
+      const on = await build(root, c, true);
+      expect(on.error).toBeUndefined();
+      expect(on.warnings).toStrictEqual([]);
+      const context: {
+        lib?: {
+          setError: string;
+          afterSet: string[];
+          updateError: string;
+          afterUpdate: string[];
+          deleteError: string;
+        };
+      } = {};
+      vm.runInNewContext(on.output[0].content, context);
+      expect(context.lib).toMatchObject({
+        setError: 'TypeError',
+        afterSet: [],
+        updateError: 'TypeError',
+        afterUpdate: ['x'],
+        deleteError: 'TypeError',
+      });
+    },
+  );
+
   test.each([
     { name: 'esm output', output: { format: 'esm' } as OutputOptions },
     { name: 'cjs output', output: { format: 'cjs' } as OutputOptions },

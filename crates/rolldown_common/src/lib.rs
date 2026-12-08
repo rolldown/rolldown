@@ -132,9 +132,9 @@ pub use crate::{
     dynamic_import_usage,
     ecma_asset_meta::EcmaAssetMeta,
     ecma_view::{
-      DeferredNamespaceWrite, EcmaModuleAstUsage, EcmaView, EcmaViewMeta, ExportOrigin,
-      ImportDeferScan, NewUrlReference, RolldownFileUrlReference, ThisExprReplaceKind,
-      generate_replace_this_expr_map,
+      DeferredNamespaceWrite, DynamicImportMemberWrite, EcmaModuleAstUsage, EcmaView, EcmaViewMeta,
+      ExportOrigin, ImportDeferScan, NewUrlReference, RolldownFileUrlReference,
+      ThisExprReplaceKind, generate_replace_this_expr_map,
     },
     json_to_program::{json_value_to_ecma_ast, json_value_to_expression, parse_json_to_ecma_ast},
     module_idx::ModuleIdx,
@@ -190,7 +190,8 @@ pub use crate::{
     try_extract_lazy_barrel_info,
   },
   types::member_expr_ref::{
-    MemberExprObjectReferencedType, MemberExprProp, MemberExprRef, MemberExprWriteKind,
+    ComputedMemberWriteKind, MemberExprObjectReferencedType, MemberExprProp, MemberExprRef,
+    MemberExprWriteKind,
   },
   types::member_expr_ref_resolution::MemberExprRefResolution,
   types::module_def_format::ModuleDefFormat,

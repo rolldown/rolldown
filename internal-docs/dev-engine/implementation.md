@@ -589,9 +589,10 @@ in three cases, which no patch or partial scan can express:
   engine reloads instead. Such failures are
   rare (a throwing plugin callback), so one reload is cheap. A failure
   before the merge (a syntax error) is not lost: nothing merged, and
-  `pending_rescans` retries the file. A lazy compile marks a loss too,
-  when it fetches a module of `ScanStageCache::fetch_when_reached` again
-  and the module's code changed (see
+  `pending_rescans` retries the file. A lazy compile and a partial
+  rebuild mark a loss too, when they fetch a module of
+  `ScanStageCache::fetch_when_reached` again and the module's code
+  changed (see
   [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
   "Files that no entry reaches"). For the reasons behind this
   design, see [design.md](./design.md#lost-hmr-updates).
@@ -1243,6 +1244,37 @@ runs the graph's content, and the comparison with the graph's interop
 covers that. The only cost is that the next update of the module skips
 its unchanged-output check once.
 
+A third group of modules has the same problem: the marked modules
+(`ScanStageCache::fetch_when_reached`, see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+"Files that no entry reaches") that only the rebuild reaches. The scan
+fetches again each marked module that an import reaches, and the merge
+removes it from the set. When a save adds that import, no HMR stage
+fetched the module, so no update stamps it:
+
+```
+                                      x.js imports a.js   graph b.js
+earlier: b.js broken, a.js and b.js   no                  1
+         marked; c.js created
+HMR stage: merges x.js = 2            no                  1
+save: x.js = 3, imports a.js          yes (file only)     1
+rebuild: reads x.js, a.js and b.js    yes                 2   <- no update names b.js
+task of the save                                              -> lost update, reload
+```
+
+The save's task changes only `x.js`, so `hmr_resend_modules` cannot help:
+it acts only on a module that the next update changes. So `rebuild` calls
+`Bundler::record_marked_modules` before the scan, under the same lock as
+the build. It records the graph's source of each marked module, by index,
+because a partial scan keeps the index of every module. A full scan, or
+an empty set, records nothing. After the build,
+`Bundler::mark_lost_hmr_update_if_marked_modules_changed` compares each
+recorded source with the graph's. When one differs, it sets
+`lost_hmr_update`, as a lazy compile does for a marked module it fetches.
+The next task then reloads every client through a full build (§9b). Like
+`mark_hmr_merged_modules_read_again`, it compares source, not rendered
+code. The lazy compile compares rendered code.
+
 The tests are in `dev_engine.rs`:
 
 - `a_save_after_the_hmr_stage_is_the_next_update`, with cases for a
@@ -1252,9 +1284,11 @@ The tests are in `dev_engine.rs`:
 - `a_save_to_a_file_that_a_failed_build_queued_is_the_next_update`, with
   a case for a changed module and one for a module that is already in
   `hmr_resend_modules` when the next rebuild reads a save of it
+- `a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients`
 
-They check the stale ids of each update and the code a client pulls for
-the last one.
+The first three check the stale ids of each update and the code a client
+pulls for the last one. The last one checks that the task of the save
+sends a `FullReload`.
 
 #### Pulls before the rebuild
 
@@ -1328,8 +1362,17 @@ Costs and gaps:
   save stale, and the clients that pulled during the wait hold the
   content that the last update named. The task of the save stamps the
   module anyway (see "Why the next HMR update ships the modules this
-  rebuild read again" above), so no save is lost. The wait makes this
-  window at least 50 ms long.
+  rebuild read again" above). A marked module that the save newly
+  reaches is not stamped. It counts as a lost update instead, and the
+  task of the save reloads every client through a full build. The wait
+  makes this window at least 50 ms long.
+- A rebuild can also fetch a changed marked module when no save is in
+  the window. Examples: a `hotUpdate` hook kept the edited file out of
+  the HMR stage, or the rebuild retries a file of `pending_build_rescans`
+  that imports the module. The rebuild sets the lost-update flag, but
+  queues no task for it. The clients keep the old copy until the next
+  task of any kind reloads them. A patch request in that time gets
+  `Reload` and queues that task (§9b, "The lost-update window").
 
 Pinned by these tests:
 

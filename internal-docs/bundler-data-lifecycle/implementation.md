@@ -97,9 +97,9 @@ Bundler.cache (ScanStageCache) ──(move)──> Bundle.cache (temporary holde
 
 `Bundler::lost_hmr_update` lives next to the cache, not in it. An HMR update
 sets it before it merges its rescan into the graph, and sets it back after
-the last step that can fail. A lazy compile sets it too (see "Files that no
-entry reaches"). It can do so after a task decided not to reload. A full build
-of that task clears the flag, so `BundlingTask::rebuild` marks it again, and
+the last step that can fail. A lazy compile and a partial rebuild set it too
+(see "Files that no entry reaches"). A lazy compile can do so after a task
+decided not to reload. A full build of that task clears the flag, so `BundlingTask::rebuild` marks it again, and
 the next task reloads every client. If the update fails in between, no client
 heard of an edit that the graph already has, and the next update would not
 list it. The
@@ -332,8 +332,16 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   rebuild, or a file that a partial rebuild retries imports it. A rebuild
   retries the files of `pending_build_rescans`, and the files of
   `pending_rescans` when no HMR stage ran before it (for example the proxy
-  of a failed visit). Then no patch carries the new code, and no reload
-  follows.
+  of a failed visit). No patch carries the new code then. So a partial
+  rebuild records the graph's source of each marked module before its scan
+  (`Bundler::record_marked_modules`), and compares it with the graph's after
+  the build (`Bundler::mark_lost_hmr_update_if_marked_modules_changed`).
+  When a source changed, the rebuild counts a lost HMR update, and the next
+  task reloads every client through a full build. With a save in the window,
+  the save queues that task. Otherwise the reload waits for the next task of
+  any kind, which a patch request also queues (see "Costs and gaps" of
+  "Pulls before the rebuild" in
+  [dev-engine/implementation.md](../dev-engine/implementation.md)).
 - An edit of a module that no entry reaches fetches it, as before. When it
   imports a marked broken file, that update fetches the file and fails once,
   although a fresh build would not load either file. The failed scan marks
@@ -346,8 +354,9 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
 Tests in `crates/rolldown_dev/src/dev_engine.rs`:
 `dropped_file_reports_its_error_when_its_import_comes_back`,
 `dropped_file_fetched_again_is_patched`,
-`lazy_compile_reloads_when_a_marked_module_changed` and
-`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`.
+`lazy_compile_reloads_when_a_marked_module_changed`,
+`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged` and
+`a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients`.
 
 ## BundleMode
 

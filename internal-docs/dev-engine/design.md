@@ -119,15 +119,15 @@ edit. Example: an edit to `Header.tsx` fails this way. A later edit to
 
 So the engine records the loss (`Bundler::lost_hmr_update`). Its next
 task reloads every client and runs a full build (§9b). A lazy compile
-records a loss too, when it gives new code to a module that a client may
-already have run (see
+and a partial rebuild record a loss too, when they give new code to a
+module that a client may already have run (see
 [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
 "Files that no entry reaches").
 
 ```mermaid
 flowchart LR
   F[update fails after the merge] --> P[lost update pending]
-  L[lazy compile changes a marked module] --> P
+  L[lazy compile or partial rebuild<br/>changes a marked module] --> P
   P -->|next trigger, or a patch request| U[reload every client<br/>+ full build]
   U -->|succeeds| D[flag cleared]
   U -->|fails| P

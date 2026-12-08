@@ -392,6 +392,7 @@ impl BundlingTask {
 
     let was_full_scan = scan_mode.is_full() || !bundler.has_snapshot();
     let lost_before = bundler.has_lost_hmr_update();
+    let marked_modules = if was_full_scan { Vec::new() } else { bundler.record_marked_modules() };
     // Emit scan-stage warnings inside `fetch_modules` so a throwing `on_log` reverts the partial
     // scan and queues the files in `pending_rescans`. For a partial rebuild following an HMR
     // stage in the same `HmrRebuild` task, skip only the exact per-module warnings already
@@ -415,6 +416,7 @@ impl BundlingTask {
     if lost_before && self.full_reload_reason.is_none() {
       bundler.mark_lost_hmr_update();
     }
+    bundler.mark_lost_hmr_update_if_marked_modules_changed(marked_modules);
     self.hmr_stage_watch_files =
       hmr_stage_watch_files.filter(|list| !Arc::ptr_eq(list, bundler.watch_files()));
     if self.input.require_generate_hmr_update() {

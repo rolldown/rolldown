@@ -3,8 +3,10 @@ use super::{Bundler, HmrMergedModule};
 #[cfg(feature = "experimental")]
 use crate::hmr::hmr_stage::{HmrStage, HmrStageInput, importee_interop};
 #[cfg(feature = "experimental")]
+use arcstr::ArcStr;
+#[cfg(feature = "experimental")]
 use rolldown_common::{
-  ClientHave, HmrLazyChunkOutput, HmrPatch, HmrPullResponse, HmrSession, HmrUpdate,
+  ClientHave, HmrLazyChunkOutput, HmrPatch, HmrPullResponse, HmrSession, HmrUpdate, ModuleIdx,
   SharedHmrSession, WatcherChangeKind,
 };
 #[cfg(feature = "experimental")]
@@ -124,6 +126,49 @@ impl Bundler {
       if read_again {
         self.hmr_resend_modules.insert(id, merged.interop);
       }
+    }
+  }
+
+  /// Call right before the scan of a partial rebuild, in the same hold of the bundler lock.
+  /// Records the graph's source of each module in `ScanStageCache::fetch_when_reached`. Pass the
+  /// record to `mark_lost_hmr_update_if_marked_modules_changed` after the build. The record is by
+  /// index, because a partial scan keeps the index of every module.
+  pub fn record_marked_modules(&self) -> Vec<(ModuleIdx, ArcStr)> {
+    let Some(snapshot) = self.cache.snapshot() else { return Vec::new() };
+    self
+      .cache
+      .fetch_when_reached
+      .iter()
+      .filter_map(|&idx| {
+        let module = snapshot.module_table.modules.get(idx)?.as_normal()?;
+        Some((idx, module.ecma_view.source.clone()))
+      })
+      .collect()
+  }
+
+  /// A partial rebuild fetches again each marked module that an import reaches. No update stamps
+  /// such a module, so a client that ran the graph's old copy keeps it. When the source of a
+  /// module in `recorded` changed, this counts a lost update: the next task reloads every client
+  /// through a full build.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Files that no entry reaches").
+  pub fn mark_lost_hmr_update_if_marked_modules_changed(
+    &mut self,
+    recorded: Vec<(ModuleIdx, ArcStr)>,
+  ) {
+    if recorded.is_empty() {
+      return;
+    }
+    let Some(snapshot) = self.cache.snapshot() else { return };
+    let changed = recorded.into_iter().any(|(idx, source)| {
+      snapshot
+        .module_table
+        .modules
+        .get(idx)
+        .and_then(|module| module.as_normal())
+        .is_some_and(|module| module.ecma_view.source != source)
+    });
+    if changed {
+      self.lost_hmr_update = true;
     }
   }
 

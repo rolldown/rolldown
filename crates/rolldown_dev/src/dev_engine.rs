@@ -1882,6 +1882,93 @@ mod tests {
     std::fs::remove_dir_all(&dir).unwrap();
   }
 
+  /// `main.js` imports `a.js` and `x.js`, and `a.js` imports `b.js`. An edit makes `b.js` import
+  /// a missing `c.js`, then `main.js` drops its import of `a.js`, so `a.js` and `b.js` are marked.
+  /// `c.js` is created. An edit of `x.js` follows, and a save in its `on_hmr_updates` callback
+  /// makes `x.js` import `a.js`. Only the rebuild reads that save, so only the rebuild fetches
+  /// the new `b.js`. No update stamps `b.js`, so the task of the save reloads every client.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients() {
+    use std::sync::Mutex;
+
+    use rolldown_common::WatcherChangeKind;
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let updates = Arc::new(Mutex::new(Vec::<BuildResult<HmrUpdate>>::new()));
+    // The next callback writes this save and clears it.
+    let save = Arc::new(Mutex::new(None::<(std::path::PathBuf, &'static str)>));
+    let on_hmr_updates = {
+      let updates = Arc::clone(&updates);
+      let save = Arc::clone(&save);
+      Arc::new(move |result: BuildResult<(HmrUpdate, Vec<String>)>| {
+        updates.lock().unwrap().push(result.map(|(update, _)| update));
+        let save = save.lock().unwrap().take();
+        if let Some((file, content)) = save {
+          std::fs::write(file, content).unwrap();
+        }
+        Box::pin(std::future::ready(())) as crate::HmrUpdatesHandled
+      }) as crate::OnHmrUpdatesCallback
+    };
+    let (dir, engine) = rebuild_fixture_with_files(
+      "marked-module-only-the-rebuild-fetches",
+      &[
+        ("main.js", "import './a.js';\nimport './x.js';\nimport.meta.hot.accept();\n"),
+        ("a.js", "import './b.js';\n"),
+        ("b.js", "export const b = 1;\n"),
+        ("x.js", "export const x = 1;\nimport.meta.hot.accept();\n"),
+      ],
+      Some(on_hmr_updates),
+      None,
+      crate::RebuildStrategy::Always,
+      false,
+    );
+    engine.run().await.unwrap();
+
+    let edit = async |file: &str, content: &str| {
+      let path = dir.join(file);
+      let kind = if path.exists() { WatcherChangeKind::Update } else { WatcherChangeKind::Create };
+      std::fs::write(&path, content).unwrap();
+      engine.ensure_task_with_changed_files(FxIndexMap::from_iter([(path, kind)])).await;
+    };
+    edit("b.js", "import './c.js';\nexport const b = 2;\n").await;
+    edit("main.js", "import './x.js';\nimport.meta.hot.accept();\n").await;
+    edit("c.js", "export const c = 1;\n").await;
+    *save.lock().unwrap() = Some((
+      dir.join("x.js"),
+      "import './a.js';\nexport const x = 3;\nimport.meta.hot.accept();\n",
+    ));
+    edit("x.js", "export const x = 2;\nimport.meta.hot.accept();\n").await;
+    // The task of the save.
+    engine
+      .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+        dir.join("x.js"),
+        WatcherChangeKind::Update,
+      )]))
+      .await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let updates = std::mem::take(&mut *updates.lock().unwrap());
+    // The edit that drops `a.js` retries the broken `b.js` once, so it fails too.
+    let failed = updates.iter().map(Result::is_err).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false, false, false], "{updates:#?}");
+    assert!(
+      matches!(&updates[3], Ok(HmrUpdate::Changed { stale_ids, .. }) if stale_ids == &["x.js"]),
+      "{:#?}",
+      updates[3]
+    );
+    assert!(
+      matches!(
+        &updates[4],
+        Ok(HmrUpdate::FullReload { reason }) if reason == "an earlier hot update failed"
+      ),
+      "{:#?}",
+      updates[4]
+    );
+  }
+
   #[cfg(feature = "testing")]
   struct SaveAfterTheHmrStage<'a> {
     name: &'a str,

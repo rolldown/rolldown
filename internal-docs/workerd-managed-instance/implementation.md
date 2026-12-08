@@ -127,9 +127,11 @@ broken instance. In workerd the request ended as hung.
   to `src/workerd-wasm-runtime.js`, which passes emnapi's public
   `instantiateNapiModule` options through `guardInstantiateNapiModule`
   (`src/workerd-wasm-trap-guard.ts`):
-  - `getTable`: a proxy of the function table whose `get()` returns guarded
-    functions. Every napi callback, threadsafe-function `call_js`, finalizer
-    and async-work callback emnapi runs comes from `table.get()`.
+  - `getTable`: the instance's own function table, given an own `get()` that
+    returns guarded functions. emnapi brand-checks the table (`@emnapi/core`
+    2.0.0-beta.6), so a Proxy is rejected. Every napi callback,
+    threadsafe-function `call_js`, finalizer and async-work callback emnapi
+    runs comes from `table.get()`.
   - `beforeInit` and the returned `instance`: the loader sees an instance whose
     function exports are guarded (registration, the `napi_wasm_*` cleanup
     exports).

@@ -106,19 +106,20 @@ class Guard implements WasmTrapGuard {
   }
 }
 
-/** A table whose `get()` hands out guarded functions; everything else is the table's own. */
+/**
+ * The instance's own table, with an own `get()` that hands out guarded functions.
+ * emnapi brand-checks the table it is given, so a Proxy is rejected.
+ */
 function guardTable(guard: Guard, table: WebAssembly.Table): WebAssembly.Table {
-  const get = (index: number): unknown => {
-    const entry: unknown = table.get(index);
-    return typeof entry === 'function' ? guard.guardFunction(entry as WasmFunction) : entry;
-  };
-  return new Proxy(table, {
-    get(target, property) {
-      if (property === 'get') return get;
-      const value: unknown = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
+  const get = table.get.bind(table);
+  Object.defineProperty(table, 'get', {
+    configurable: true,
+    value: (index: number): unknown => {
+      const entry: unknown = get(index);
+      return typeof entry === 'function' ? guard.guardFunction(entry as WasmFunction) : entry;
     },
   });
+  return table;
 }
 
 /** The instance as the loader sees it: every function export guarded. */

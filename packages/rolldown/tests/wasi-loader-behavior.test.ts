@@ -57,7 +57,9 @@ describe('generated WASI loader lifecycle', () => {
     const execution = executeGeneratedWasiNodeLoader({
       createContext() {
         context = createContext();
-        context.addCleanupHook(undefined, () => cleanupEvents.push('teardown'), 0);
+        // emnapi 2.0.0-beta.5+ reads each hook's env (`env.ctx`) while draining, and the stub
+        // module creates no env, so attach the hook to one that points at this context.
+        context.addCleanupHook({ ctx: context }, () => cleanupEvents.push('teardown'), 0);
         return context;
       },
       prepareCleanup() {

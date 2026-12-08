@@ -156,10 +156,12 @@ describe('workerd wasm trap guard', () => {
 
   test('leaves the rest of the table to the table itself', async () => {
     const { table, entry, result } = await guardedTestInstance();
-    const rawTable = result.instance.exports.table as WebAssembly.Table;
+    // The guard gives the instance's own table an own `get()`; the rest stays the table's.
+    expect(result.instance.exports.table).toBe(table);
+    const rawEntry: unknown = WebAssembly.Table.prototype.get.call(table, 0);
     table.grow(1);
     expect(table.length).toBe(4);
-    table.set(3, rawTable.get(0));
+    table.set(3, rawEntry);
     expect(entry(3)()).toBe(42);
     expect(wasmTrapGuardOf({})).toBeUndefined();
   });

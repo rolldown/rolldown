@@ -214,8 +214,8 @@ pending count, so `drain()` cannot wedge.
 ## WASI loaders and the crash latch
 
 `@napi-rs/cli` emits every loader. At bundle time rolldown patches only
-`binding.cjs` (the webcontainer fallback) and the threaded Node worker's runtime
-require, and reads the threadless loader's metadata header (`build.ts`);
+`binding.cjs` (the webcontainer fallback), and reads the threadless loader's
+metadata header (`build.ts`);
 `workerd-loader.test.ts` matches the browser loader's import block. A cli bump
 that drops a loader piece fails in the lane that runs it:
 
@@ -229,10 +229,10 @@ that drops a loader piece fails in the lane that runs it:
 
 ### Crash latch
 
-This is the threaded Node loader's latch. The threaded browser loader shares
-the addon crash flag with its workers (posted as `__napiRsAddonCrashFlag`) but
-has no crash reject in its disposer, no exit listener, no `__wasiReentryClosed`
-gate and no timer release.
+This is the threaded Node loader's latch. Since `@napi-rs/cli` 3.12.0 the
+threaded browser loader has it too (crash flags and report posted to its
+workers, the crash reject in its disposer, `__wasiReentryClosed`, the timer
+release), but no exit listener. No test crashes a browser worker.
 
 After a pool worker's wasm thread dies, no teardown may re-enter wasm: it would
 wait forever for the dead thread, in a raw atomic wait that ignores SIGTERM.
@@ -240,23 +240,28 @@ wait forever for the dead thread, in a raw atomic wait that ignores SIGTERM.
 - The exit listener only terminates the workers.
 - The disposer `Symbol.for('napi.rs.wasi.dispose')` terminates them and
   rejects, latched, with the crash as `cause` plus `workerThreadId`. It does not
-  destroy the emnapi context, and it unrefs emnapi's request-counter port so the
-  process exits.
+  destroy the emnapi context: it calls `Context.abort()`, which drops emnapi's
+  queued calls into wasm and unrefs its request-counter port, so the process
+  exits.
 - Inside wasm, the shutdown waits check a shared crash word between short
   slices and trap once it is set (`napi_wasm_thread_crash_flag_address` →
   `workerData.addonCrashFlag`).
-- Both crash paths release the host timers in plain JS
-  (`__releaseCurrentThreadHostTimers`), and emnapi deferred calls are dropped
-  once `__wasiReentryClosed` is set.
+- From the moment the crash flag is up, before any dispose, the loader drops
+  emnapi's deferred calls (`__wasiSetImmediate`) and settles no host timer
+  into wasm. So work in flight or started after that never settles; only the
+  disposer ends it. Both crash paths also release the host timers in plain JS
+  (`__releaseCurrentThreadHostTimers`).
 
 Not covered: a worker that fails before its own code runs, or a Node pool
 thread spawned before `beforeInit` that fails while loading, raises no addon
-flag (one that loaded raises it through `napi_wasm_thread_crashed`). Still
-ungated: `FinalizationRegistry` `_free` on GC, async-send type 1
-`Promise.then`, `_emnapi_next_tick`.
+flag (one that loaded raises it through `napi_wasm_thread_crashed`). Until the
+disposer calls `Context.abort()`, `FinalizationRegistry` `_free` on GC,
+async-send type 1 `Promise.then` and `_emnapi_next_tick` are still ungated.
 
 Open product call: should an idle preloaded Worker's load failure latch the
-crash flag at all? Today it does.
+crash flag at all? Today it does, and since cli 3.12.0 that leaves the binding
+unusable: builds started after it never settle, although emnapi's replacement
+Workers load (`test:wasi-pool-preload`, load-failure case).
 
 Test: `tests/wasi/worker-crash-latch.mjs` (CI "Threaded WASI worker crash latch").
 
@@ -436,8 +441,9 @@ exits. emnapi replaces an idle Worker whose load failed. Why: design.md,
 "Threads follow the artifact".
 
 `tests/wasi/pool-worker-preload.mjs` checks the counts per flavor, import-only
-exit, load failure, that every Worker exits after the disposer, and that the
-disposer settles in-flight `transform()` work.
+exit, load failure (the latch, the replacements, the disposer's rejection),
+that every Worker exits after the disposer, and that the disposer settles
+in-flight `transform()` work.
 
 ### Threaded WASI heap sync
 

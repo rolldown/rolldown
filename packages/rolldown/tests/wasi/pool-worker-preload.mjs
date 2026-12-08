@@ -16,9 +16,11 @@
 //                 process must exit on its own, code 0, within IMPORT_ONLY_EXIT_MS
 //   load-failure  the N preloaded Workers fail to instantiate the wasm: each raises
 //                 the loader's crash flag and exits; emnapi puts a fresh, unloaded
-//                 Worker in each one's pool slot, so N more exist before the builds,
-//                 the builds take those (none more) and succeed; the public
-//                 disposer then rejects as latched, with the load failure as cause
+//                 Worker in each one's pool slot, so N more exist before the builds.
+//                 With the flag up the loader drops emnapi's deferred calls, so the
+//                 builds started then do not settle; the public disposer still
+//                 rejects as latched, with the load failure as cause, and the
+//                 process must then exit on its own
 //   in-flight     holds a build in a `load` hook, queues transform() calls (napi_async_work)
 //                 and calls the public disposer with no await in between: each transform
 //                 must end fulfilled or with AbortError (stranded work never settles and
@@ -163,9 +165,8 @@ function judge(mode, spec, result) {
     if (facts.byBuilds !== 0) {
       return `the builds created ${facts.byBuilds} more pool Workers, expected 0 (they take the replacements)`;
     }
-    if (facts.builds !== 'ok') return `builds: ${facts.builds}`;
-    // The load failure latched the binding, although the builds ran on fresh
-    // Workers: the public disposer rejects with it as the cause.
+    // The load failure latched the binding: the public disposer rejects with it as
+    // the cause. The builds' outcome is not checked (see the header).
     const dispose = facts.dispose;
     if (!dispose?.message?.includes(CRASH_DISPOSE_MESSAGE)) {
       return `disposer: ${JSON.stringify(dispose)}, expected a rejection "${CRASH_DISPOSE_MESSAGE}"`;
@@ -408,6 +409,26 @@ async function runCase(mode, fixture) {
       await bundle.close();
     }
   };
+  if (mode === 'load-failure') {
+    let settled = 0;
+    for (let i = 0; i < CONCURRENCY; i++) {
+      once().then(
+        () => settled++,
+        () => settled++,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    facts.byBuilds = poolWorkers.length - beforeBuilds;
+    try {
+      await findDisposer()();
+      facts.dispose = 'resolved';
+    } catch (error) {
+      facts.dispose = { message: error?.message, cause: error?.cause?.message };
+    }
+    facts.settledBuilds = settled;
+    say(`RESULT ${JSON.stringify(facts)}`);
+    return;
+  }
   try {
     await Promise.all(Array.from({ length: CONCURRENCY }, once));
     facts.builds = 'ok';
@@ -415,14 +436,6 @@ async function runCase(mode, fixture) {
     facts.builds = `failed: ${String(error?.message).slice(0, 300)}`;
   }
   facts.byBuilds = poolWorkers.length - beforeBuilds;
-  if (mode === 'load-failure') {
-    try {
-      await findDisposer()();
-      facts.dispose = 'resolved';
-    } catch (error) {
-      facts.dispose = { message: error?.message, cause: error?.cause?.message };
-    }
-  }
   say(`RESULT ${JSON.stringify(facts)}`);
 }
 

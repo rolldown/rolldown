@@ -38,8 +38,11 @@ async function editFile(filePath: string, content: string) {
   fs.writeFileSync(filePath, content);
 }
 
-/** The query of a tab that loaded the output in `dir/dist` and holds nothing else. */
-async function tabQuery(dir: string): Promise<string> {
+/**
+ * The query of a lazy `import()` of `lazy.js` by a tab that loaded the output in `dir/dist` and
+ * holds nothing else.
+ */
+async function lazyQuery(dir: string): Promise<string> {
   const { DevRuntime }: typeof DevRuntimeModule = await import(
     import.meta.resolve('rolldown/experimental/runtime')
   );
@@ -49,7 +52,9 @@ async function tabQuery(dir: string): Promise<string> {
   for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
     vm.runInThisContext(`(__rolldown_runtime__) => {\n${graph}\n}`)(runtime);
   }
-  return runtime.encodeHave(new Set());
+  const target = [...runtime.nums.keys()].find((id) => id.endsWith('lazy.js'));
+  if (target === undefined) throw new Error('the output does not name lazy.js');
+  return runtime.encodeHave(new Set(), new Set([target]));
 }
 
 function createDir(label: string, files: Record<string, string>): string {
@@ -207,8 +212,8 @@ test(
     await engine.run();
     expect(loaded).toEqual([]);
 
-    const response = await engine.compileEntry(`${lazy}?rolldown-lazy=1`, await tabQuery(dir));
-    expect(response.type).toBe('Chunk');
+    const response = await engine.renderPatch(await lazyQuery(dir));
+    expect(response.type).toBe('Patch');
     expect(loaded).toMatchObject([{ code: expect.stringContaining('DEP_CODE') }]);
   },
 );

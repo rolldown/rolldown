@@ -2762,7 +2762,7 @@ export interface BindingInjectPluginConfig {
 }
 
 /**
- * `output.codeSplitting.experimentalInlineCommonChunks`. `exclude` entries use the same shape
+ * `output.codeSplitting.inlineChunks`. `exclude` entries use the same shape
  * as `BindingMatchGroup.test`, including the batched function shim.
  */
 export interface BindingInlineCommonChunksOptions {

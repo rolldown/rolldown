@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::manual_code_splitting_options::MatchGroupTest;
 
-/// `output.codeSplitting.experimentalInlineCommonChunks`, as the user wrote it.
+/// `output.codeSplitting.inlineChunks`, as the user wrote it.
 ///
 /// See internal-docs/inline-common-chunks/design.md.
 #[derive(Debug, Clone)]

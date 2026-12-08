@@ -87,10 +87,10 @@ ChunkGraph
     │
     ├─ used_symbol_refs.seal()                        Freeze liveness; the sweep is the last writer
     │
-    ├─ select_inline_common_chunks()                 experimentalInlineCommonChunks: pick records on the derived edges, register registry demand, derive again
+    ├─ select_inline_common_chunks()                 inlineChunks: pick records on the derived edges, register registry demand, derive again
     ├─ commit_cross_chunk_links()                     Write the derived links into the chunk graph
     │
-    ├─ apply_inline_common_chunks_links()             experimentalInlineCommonChunks: project record edges onto files
+    ├─ apply_inline_common_chunks_links()             inlineChunks: project record edges onto files
     │
     ├─ ensure_lazy_module_initialization_order()      Reorder wrapped module init calls
     │
@@ -112,7 +112,7 @@ ChunkGraph
 - `crates/rolldown/src/stages/generate_stage/dynamic_already_loaded.rs` — Rollup-style dynamic import already-loaded atom reduction
 - `crates/rolldown/src/stages/generate_stage/chunk_optimizer.rs` — merge/optimization
 - `crates/rolldown/src/stages/generate_stage/runtime_module_sweep.rs` — post-optimization runtime-demand sweep
-- `crates/rolldown/src/stages/generate_stage/inline_common_chunks/` — `experimentalInlineCommonChunks`: selection, placement, physical projection, per-carrier finalization of records (see `internal-docs/inline-common-chunks/`)
+- `crates/rolldown/src/stages/generate_stage/inline_common_chunks/` — `inlineChunks`: selection, placement, physical projection, per-carrier finalization of records (see `internal-docs/inline-common-chunks/`)
 - `crates/rolldown/src/chunk_graph.rs` — output data structure
 - `crates/rolldown_utils/src/bitset.rs` — compact reachability representation
 - `crates/rolldown/src/types/linking_metadata.rs` — immutable link-stage `wrap_kind()`
@@ -257,7 +257,7 @@ The pass then runs against the cycle graph of the plan, starting from the atoms,
 
 The plan is decided only when the pass has work (dynamic entries and groups); otherwise `apply_manual_code_splitting` decides it after the pass, as before. In both cases `test` and `name` run once per group, in `stable_id` order, and the runtime module, the only module placed before the groups, is left out.
 
-When `experimentalInlineCommonChunks` is enabled, module groups below its size threshold that pass its module-level checks keep their common placement instead of being reduced or merged into a single entry. The final inline selector still validates the completed graph. This lets a shared module be copied into its main and lazy consumers instead of forcing an entry-trigger facade; see `../inline-common-chunks/design.md#keeping-shared-code-available-for-inlining`.
+When `inlineChunks` is enabled, module groups below its size threshold that pass its module-level checks keep their common placement instead of being reduced or merged into a single entry. The final inline selector still validates the completed graph. This lets a shared module be copied into its main and lazy consumers instead of forcing an entry-trigger facade; see `../inline-common-chunks/design.md#keeping-shared-code-available-for-inlining`.
 
 Runtime may participate in this bit reduction, but only as placement metadata. It is extracted into a standalone runtime chunk before manual and normal chunk materialization, so this pass does not assign runtime code to user chunks. Only the cycle graph against the planned group chunks gives it a node of its own (see above).
 
@@ -463,7 +463,7 @@ Before moving the runtime, every candidate path rejects a host containing a modu
 - **Safe target found** → runtime moves into that chunk, and the empty standalone runtime chunk is marked removed.
 - **No safe target** → keep the standalone runtime chunk. Runtime imports that resolve only to externals are ignored for chunk-cycle checks; live internal runtime imports keep the runtime standalone instead.
 
-With `experimentalInlineCommonChunks` enabled (`maxSize > 0`), `try_merge_runtime_chunk` returns before any of this: the registry demand that feature registers on every reading file (`insert_runtime_helper_demand`) appears after every merge proof has run, so the standalone runtime placed above is final, and the post-order-lowering fold below is skipped for the same reason. See `internal-docs/inline-common-chunks/implementation.md`.
+With `inlineChunks` enabled (`maxSize > 0`), `try_merge_runtime_chunk` returns before any of this: the registry demand that feature registers on every reading file (`insert_runtime_helper_demand`) appears after every merge proof has run, so the standalone runtime placed above is final, and the post-order-lowering fold below is skipped for the same reason. See `internal-docs/inline-common-chunks/implementation.md`.
 
 ### Post-Order-Lowering Runtime Fold (`ensure_runtime_module_for_order_wraps`)
 
@@ -487,7 +487,7 @@ The fold is deliberately narrower than the optimization-time merge:
 
 Tree-shaking includes runtime helpers at link time, before chunks exist, and some of its reasons are pessimistic: a star re-export chain ending at an external module registers `__reExport`/`__exportAll` demand that only chunking can invalidate. `find_entry_level_external_module` performs that walk-back. It flattens the chain to chunk-level `export * from '<external>'` statements and re-propagates `has_dynamic_exports` to `false` through transitive star importers (see `../external-star-exports/implementation.md`). Then `finalized_module_namespace_ref_usage` drops the namespace objects that only served the chain. The finalizer consequently emits no helper call — but the runtime module was already included and placed, so it used to ship as a dead chunk plus bare imports (#9374, #7233).
 
-`sweep_unused_runtime_module` (in `runtime_module_sweep.rs`) closes that gap. In `finalize_chunk_plan()`, it runs after order lowering and namespace/external finalization, before deriving entry-signature exports and final cross-chunk links. It re-derives runtime demand from the same post-walk-back facts the module finalizer renders from, through four source-module channels: per-module `depended_runtime_helper` flags (with `ReExport` discounted unless some included `export * from './normal'` importee still has `has_dynamic_exports` — the exact condition the finalizer checks; CommonJS importees always keep it), the namespace-object channel gated on `namespace_included` (sharing `LinkingMetadata::ns_star_external_re_export_emitted` with the finalizer so the prediction cannot diverge from the emission), runtime-owned symbols referenced by included statements, and `referenced_symbols_by_entry_point_chunk`. If `OrderWrapState` reports synthetic runtime-helper demand, the sweep is skipped conservatively because that demand does not live in link-stage metadata. `experimentalInlineCommonChunks` registers its `__share`/`__share_require`/`__share_export` demand through that same channel, but only after the sweep, inside the cross-chunk link step (`select_inline_common_chunks`); it never needs to keep the runtime alive itself, because every candidate's members already demand `__esmMin`/`__esm` (order-wrapped) or `__commonJS` (CommonJS), so the runtime survives the sweep whenever a record can be selected.
+`sweep_unused_runtime_module` (in `runtime_module_sweep.rs`) closes that gap. In `finalize_chunk_plan()`, it runs after order lowering and namespace/external finalization, before deriving entry-signature exports and final cross-chunk links. It re-derives runtime demand from the same post-walk-back facts the module finalizer renders from, through four source-module channels: per-module `depended_runtime_helper` flags (with `ReExport` discounted unless some included `export * from './normal'` importee still has `has_dynamic_exports` — the exact condition the finalizer checks; CommonJS importees always keep it), the namespace-object channel gated on `namespace_included` (sharing `LinkingMetadata::ns_star_external_re_export_emitted` with the finalizer so the prediction cannot diverge from the emission), runtime-owned symbols referenced by included statements, and `referenced_symbols_by_entry_point_chunk`. If `OrderWrapState` reports synthetic runtime-helper demand, the sweep is skipped conservatively because that demand does not live in link-stage metadata. `inlineChunks` registers its `__share`/`__share_require`/`__share_export` demand through that same channel, but only after the sweep, inside the cross-chunk link step (`select_inline_common_chunks`); it never needs to keep the runtime alive itself, because every candidate's members already demand `__esmMin`/`__esm` (order-wrapped) or `__commonJS` (CommonJS), so the runtime survives the sweep whenever a record can be selected.
 
 The sweep is **all-or-nothing and conservative**: any remaining demand — or any bail-out condition (runtime not included, runtime has side effects as in dev/HMR mode or a plugin transform) — leaves everything as decided at link time. Even with `treeshake: false`, an unmodified runtime module is included strictly on demand (`handle_include_module`), so sweeping it when zero helpers remain demanded is safe. Only a runtime with zero demand is un-included: its statement/module inclusion is cleared, its symbols are purged from `used_symbol_refs` via `remove_owned_by`, it is removed from its chunk, and a now-empty chunk is tombstoned with `PostChunkOptimizationOperation::Removed`.
 

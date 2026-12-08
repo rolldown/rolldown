@@ -1948,6 +1948,42 @@ test.concurrent(
   },
 );
 
+test('warns about the deprecated inline chunks option once per output', async ({ expect }) => {
+  const { input, outputDir, dir } = createTestInputAndOutput('watch-inline-chunks-deprecation', 0);
+  const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const warnings = () =>
+    warn.mock.calls.filter(
+      ([message]) =>
+        typeof message === 'string' &&
+        message.includes('output.codeSplitting.experimentalInlineCommonChunks'),
+    );
+  const watcher = watch({
+    input,
+    preserveEntrySignatures: false,
+    watch: { skipWrite: true },
+    output: ['first', 'second'].map((name) => ({
+      dir: path.join(outputDir, name),
+      codeSplitting: { experimentalInlineCommonChunks: { maxSize: 1024 } },
+    })),
+  });
+  let completed = 0;
+  watcher.on('event', async (event) => {
+    if (event.code === 'BUNDLE_END') await event.result.close();
+    if (event.code === 'END') completed++;
+  });
+  try {
+    await expect.poll(() => completed).toBe(1);
+    expect(warnings()).toHaveLength(2);
+    await editFile(input, 'console.log(2)');
+    await expect.poll(() => completed).toBeGreaterThanOrEqual(2);
+    expect(warnings()).toHaveLength(2);
+  } finally {
+    warn.mockRestore();
+    await watcher.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function createTestInputAndOutput(testLabel: string, retryCount: number, content?: string) {
   const uniqueId = crypto.randomUUID().slice(0, 8);
   const dirname = `${testLabel}-${uniqueId}-retry${retryCount}`;

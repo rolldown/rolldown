@@ -2,6 +2,7 @@ import type {
   BindingOutputAsset,
   BindingOutputChunk,
   BindingOutputs,
+  BindingSourceMapData,
   JsChangedOutputs,
   JsOutputAsset,
   JsOutputChunk,
@@ -18,8 +19,9 @@ import { type AssetSource, bindingAssetSource, transformAssetSource } from './as
 import type { OutputAssetAccess, OutputChunkAccess, OutputsAccess } from './plain-output-data';
 import { transformChunkModules } from './transform-rendered-chunk';
 
-export function transformToRollupSourceMap(map: string): SourceMap {
-  const parsed: Omit<SourceMap, 'toString' | 'toUrl'> = JSON.parse(map);
+export function transformToRollupSourceMap(map: string | BindingSourceMapData): SourceMap {
+  const parsed: Omit<SourceMap, 'toString' | 'toUrl'> =
+    typeof map === 'string' ? JSON.parse(map) : (map as Omit<SourceMap, 'toString' | 'toUrl'>);
   const obj: SourceMap = {
     ...parsed,
     toString() {

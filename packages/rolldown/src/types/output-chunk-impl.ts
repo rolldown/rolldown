@@ -88,7 +88,7 @@ export class OutputChunkImpl extends PlainObjectLike implements OutputChunk {
 
   @lazyProp
   get map(): SourceMap | null {
-    const mapString = this.bindingChunk.getMap();
-    return mapString ? transformToRollupSourceMap(mapString) : null;
+    const map = this.bindingChunk.getMap();
+    return map ? transformToRollupSourceMap(map) : null;
   }
 }

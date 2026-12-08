@@ -236,7 +236,7 @@ test(
     await withTimeout(engine.close(), 'The close');
 
     await expect(context!.resolve('ext')).rejects.toThrow(
-      'This plugin context can no longer be used because its build has finished',
+      'This plugin context or build data can no longer be used because its build has finished',
     );
   },
 );
@@ -270,7 +270,7 @@ test(
     await withTimeout(engine.close(), 'The close');
 
     await expect(withTimeout(load(), 'The load')).rejects.toThrow(
-      'This plugin context can no longer be used because its build has finished',
+      'This plugin context or build data can no longer be used because its build has finished',
     );
   },
 );

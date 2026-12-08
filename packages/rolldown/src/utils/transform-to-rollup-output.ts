@@ -15,7 +15,7 @@ import { OutputChunkImpl } from '../types/output-chunk-impl';
 import type { OutputAsset, OutputChunk, RolldownOutput, SourceMap } from '../types/rolldown-output';
 import { bindingifySourcemap } from '../types/sourcemap';
 import { type AssetSource, bindingAssetSource, transformAssetSource } from './asset-source';
-import { toBindingOutputAsset, toBindingOutputChunk } from './plain-output-data';
+import type { OutputAssetAccess, OutputChunkAccess, OutputsAccess } from './plain-output-data';
 import { transformChunkModules } from './transform-rendered-chunk';
 
 export function transformToRollupSourceMap(map: string): SourceMap {
@@ -52,7 +52,7 @@ export function transformToRollupSourceMap(map: string): SourceMap {
   return obj;
 }
 
-function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputChunk {
+function transformToRollupOutputChunk(bindingChunk: OutputChunkAccess): OutputChunk {
   return new OutputChunkImpl(bindingChunk);
 }
 
@@ -243,7 +243,7 @@ function isSameStrings(value: unknown, original: string[]): boolean {
   return true;
 }
 
-function transformToRollupOutputAsset(bindingAsset: BindingOutputAsset): OutputAsset {
+function transformToRollupOutputAsset(bindingAsset: OutputAssetAccess): OutputAsset {
   return new OutputAssetImpl(bindingAsset);
 }
 
@@ -301,12 +301,12 @@ function transformToMutableRollupOutputAsset(
   });
 }
 
-export function transformToRollupOutput(output: BindingOutputs): RolldownOutput {
+export function transformToRollupOutput(output: OutputsAccess): RolldownOutput {
   const { chunks, assets } = output;
   const transformed = {
     output: [
-      ...chunks.map((chunk) => transformToRollupOutputChunk(toBindingOutputChunk(chunk))),
-      ...assets.map((asset) => transformToRollupOutputAsset(toBindingOutputAsset(asset))),
+      ...chunks.map((chunk) => transformToRollupOutputChunk(chunk)),
+      ...assets.map((asset) => transformToRollupOutputAsset(asset)),
     ],
   } as RolldownOutput;
   if (output.mangleCache !== undefined) {
@@ -323,12 +323,8 @@ function transformToMutableRollupOutput(
   const { chunks, assets } = output;
   return {
     output: [
-      ...chunks.map((chunk) =>
-        transformToMutableRollupOutputChunk(toBindingOutputChunk(chunk), changed, codeCache),
-      ),
-      ...assets.map((asset) =>
-        transformToMutableRollupOutputAsset(toBindingOutputAsset(asset), changed),
-      ),
+      ...chunks.map((chunk) => transformToMutableRollupOutputChunk(chunk, changed, codeCache)),
+      ...assets.map((asset) => transformToMutableRollupOutputAsset(asset, changed)),
     ],
   } as RolldownOutput;
 }

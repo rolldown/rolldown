@@ -19,7 +19,8 @@ export type ModuleInfoAccess = Pick<
 /** `treeshake.moduleSideEffects` when it is a function. */
 export type ModuleSideEffectsOptionFn = (id: string, external: boolean) => boolean | undefined;
 
-// The values of `BindingModuleInfoField`, without a read of the binding's enum object.
+// The values of `BindingModuleInfoField`, without a read of the binding's enum object. The type
+// check fails when a value differs from the enum.
 const Field = {
   Code: 0,
   Importers: 1,
@@ -29,7 +30,9 @@ const Field = {
   Exports: 5,
   IsEntry: 6,
   InputFormat: 7,
-} as const;
+} as const satisfies {
+  [K in keyof typeof BindingModuleInfoField]: (typeof BindingModuleInfoField)[K];
+};
 
 function read<T>(access: ModuleInfoAccess, key: number, field: number): T {
   return access.getModuleInfoField(key, field as BindingModuleInfoField) as T;

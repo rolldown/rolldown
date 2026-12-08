@@ -12,9 +12,22 @@ import {
   type OutputChunk,
   type PluginContext,
   type RenderedChunk,
+  type RenderedModule,
+  type RolldownOutput,
   rolldown,
 } from 'rolldown';
 import { expect, test } from 'vitest';
+
+const FINISHED =
+  'This plugin context or build data can no longer be used because its build has finished';
+
+// Two modules that both stay in the output chunk.
+const MAIN_ID = 'virt:main.js';
+const LIB_ID = 'virt:lib.js';
+const CHUNK_MODULES: Record<string, string> = {
+  [MAIN_ID]: `import { lib } from '${LIB_ID}';\nexport const main = () => lib();\n`,
+  [LIB_ID]: 'export function lib() {\n  return 42;\n}\n',
+};
 
 const ENTRY_ID = 'virt:entry.js';
 const DEP_ID = 'virt:dep.js';
@@ -134,10 +147,9 @@ test('a kept plugin context throws once its build has finished', async () => {
   await bundle.generate({ format: 'esm' });
   await bundle.close();
 
-  const finished = 'This plugin context can no longer be used because its build has finished';
-  expect(() => kept!.getModuleIds()).toThrow(finished);
+  expect(() => kept!.getModuleIds()).toThrow(FINISHED);
   expect(() => kept!.emitFile({ type: 'asset', fileName: 'late.txt', source: '' })).toThrow(
-    finished,
+    FINISHED,
   );
   // These do not need the build.
   expect(kept!.parse('let a = 1').type).toBe('Program');
@@ -187,7 +199,6 @@ test('a plugin has one context per build, as in Rollup', async () => {
 });
 
 test('build data that hooks got can be read until the build finishes', async () => {
-  const finished = 'This data can no longer be read because its build has finished';
   let chunk: RenderedChunk | undefined;
   let output: OutputChunk | undefined;
   let info: ModuleInfo | undefined;
@@ -219,18 +230,109 @@ test('build data that hooks got can be read until the build finishes', async () 
       },
     ],
   });
-  await bundle.generate({ format: 'esm' });
+  const result = await bundle.generate({ format: 'esm', sourcemap: true });
   await bundle.close();
 
   expect(chunkFileNameInGenerateBundle).toBe(output!.fileName);
-  // A value read during the build stays readable. Others need the build.
+  // A value read during the build stays readable. Data that only the build had is gone.
   expect(chunk!.name).toBe(chunkName);
-  expect(() => chunk!.exports).toThrow(finished);
-  expect(() => Object.values(chunk!.modules)[0].code).toThrow(finished);
-  expect(output!.code).toContain('42');
-  expect(() => output!.map).toThrow(finished);
+  expect(() => chunk!.exports).toThrow(FINISHED);
   expect(info!.code).toBe(MODULES[DEP_ID]);
-  expect(() => info!.importers).toThrow(
-    'This plugin context can no longer be used because its build has finished',
+  expect(() => info!.importers).toThrow(FINISHED);
+  // The output that the build returned keeps its chunk and the modules, so what the hooks got of
+  // them stays readable while it is kept.
+  const returned = result.output[0];
+  expect(output!.code).toBe(returned.code);
+  expect(output!.map!.mappings).toBe(returned.map!.mappings);
+  expect(Object.values(chunk!.modules).map((module) => module.code)).toEqual(
+    Object.values(returned.modules).map((module) => module.code),
   );
+});
+
+// Vite keeps `chunk.modules` of the first `renderChunk` call of each chunk and returns it as
+// `modules` of the final outputs, after it closed the bundle (`injectChunkMetadata`).
+test('the modules of a renderChunk chunk stay readable with the outputs, as Vite reads them', async () => {
+  const modulesByChunk = new Map<string, Record<string, RenderedModule>>();
+  const keep = (chunk: { preliminaryFileName?: string; fileName: string }) =>
+    chunk.preliminaryFileName ?? chunk.fileName;
+  const bundle = await rolldown({
+    input: MAIN_ID,
+    plugins: [
+      {
+        name: 'vite-like-metadata',
+        resolveId: (id) => (id in CHUNK_MODULES ? id : undefined),
+        load: (id) => CHUNK_MODULES[id],
+        renderChunk(_code, chunk) {
+          modulesByChunk.set(keep(chunk), chunk.modules);
+          return null;
+        },
+        generateBundle(_options, bundle) {
+          for (const item of Object.values(bundle)) {
+            if (item.type !== 'chunk') continue;
+            const modules = modulesByChunk.get(keep(item));
+            Object.defineProperty(item, 'modules', { get: () => modules, enumerable: true });
+          }
+        },
+      },
+    ],
+  });
+  let result: RolldownOutput;
+  try {
+    result = await bundle.generate({ format: 'esm' });
+  } finally {
+    await bundle.close();
+  }
+  const own = new Map<string, Record<string, RenderedModule>>();
+  for (const item of result.output) {
+    if (item.type !== 'chunk') continue;
+    own.set(item.fileName, item.modules);
+    const modules = modulesByChunk.get(keep(item));
+    Object.defineProperty(item, 'modules', { get: () => modules, enumerable: true });
+  }
+
+  for (const item of result.output) {
+    if (item.type !== 'chunk') continue;
+    const read = (modules: Record<string, RenderedModule>) =>
+      Object.entries(modules).map(([id, module]) => [
+        id,
+        module.renderedLength,
+        module.code,
+        module.renderedExports,
+      ]);
+    expect(read(item.modules)).toEqual(read(own.get(item.fileName)!));
+    expect(item.modules[LIB_ID].code).toContain('42');
+  }
+});
+
+test('a rendered module field read in a hook stays readable after close()', async () => {
+  let modules: Record<string, RenderedModule> | undefined;
+  let inHook: [number, string | null, string[]] | undefined;
+  const bundle = await rolldown({
+    input: MAIN_ID,
+    plugins: [
+      {
+        name: 'read-modules',
+        resolveId: (id) => (id in CHUNK_MODULES ? id : undefined),
+        load: (id) => CHUNK_MODULES[id],
+        renderChunk(_code, chunk) {
+          modules = chunk.modules;
+          const dep = modules[LIB_ID];
+          inHook = [dep.renderedLength, dep.code, dep.renderedExports];
+          return null;
+        },
+        generateBundle(_options, bundle) {
+          // No output keeps the modules, so they end with the build.
+          for (const fileName of Object.keys(bundle)) delete bundle[fileName];
+        },
+      },
+    ],
+  });
+  const result = await bundle.generate({ format: 'esm' });
+  await bundle.close();
+
+  expect(result.output).toHaveLength(0);
+  const dep = modules![LIB_ID];
+  expect([dep.renderedLength, dep.code, dep.renderedExports]).toEqual(inHook);
+  expect(inHook![1]).toContain('42');
+  expect(() => modules![MAIN_ID].code).toThrow(FINISHED);
 });

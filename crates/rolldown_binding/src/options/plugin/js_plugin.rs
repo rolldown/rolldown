@@ -29,7 +29,7 @@ use crate::types::{
   binding_normalized_options::BindingNormalizedOptions,
   binding_outputs::{BindingOutputs, JsChangedOutputs, to_binding_error},
   binding_rendered_chunk::BindingRenderedChunk,
-  build_scope::{BuildRef, BuildScope},
+  build_scope::{build_scope, retained},
   js_callback::MaybeAsyncJsCallbackExt,
 };
 
@@ -83,8 +83,9 @@ impl JsPlugin {
   fn rendered_chunk(
     ctx: &rolldown_plugin::PluginContext,
     chunk: &Arc<rolldown_common::RollupRenderedChunk>,
-  ) -> BindingRenderedChunk {
-    BindingRenderedChunk::new(BuildRef::new(&BuildScope::of(ctx), Arc::clone(chunk)))
+  ) -> napi::Result<BindingRenderedChunk> {
+    build_scope(ctx.meta())?.retain(chunk);
+    Ok(BindingRenderedChunk::new(chunk))
   }
 }
 
@@ -290,7 +291,7 @@ impl Plugin for JsPlugin {
     _normal_module: &NormalModule,
   ) -> rolldown_plugin::HookNoopReturn {
     if let Some(cb) = &self.module_parsed {
-      let key = BuildScope::of(ctx).module_key(module_info.id.as_arc_str());
+      let key = build_scope(ctx.meta())?.module_key(module_info.id.as_arc_str());
       cb.await_call((self.ctx(ctx), module_info.id.to_string(), key).into())
         .instrument(debug_span!("module_parsed_hook", plugin_name = self.name))
         .await
@@ -364,7 +365,7 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.banner {
       Some(cb) => Ok(
-        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)).into())
+        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)?).into())
           .instrument(debug_span!("banner_hook", plugin_name = self.name))
           .await?
           .map(TryInto::try_into)
@@ -388,7 +389,7 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.intro {
       Some(cb) => Ok(
-        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)).into())
+        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)?).into())
           .instrument(debug_span!("intro_hook", plugin_name = self.name))
           .await?
           .map(TryInto::try_into)
@@ -412,7 +413,7 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.outro {
       Some(cb) => Ok(
-        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)).into())
+        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)?).into())
           .instrument(debug_span!("outro_hook", plugin_name = self.name))
           .await?
           .map(TryInto::try_into)
@@ -436,7 +437,7 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.footer {
       Some(cb) => Ok(
-        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)).into())
+        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &args.chunk)?).into())
           .instrument(debug_span!("footer_hook", plugin_name = self.name))
           .await?
           .map(TryInto::try_into)
@@ -470,12 +471,9 @@ impl Plugin for JsPlugin {
         (
           self.ctx(ctx),
           BindingSharedString::from(Arc::clone(&args.code)),
-          Self::rendered_chunk(ctx, &args.chunk),
+          Self::rendered_chunk(ctx, &args.chunk)?,
           BindingNormalizedOptions::new(Arc::clone(args.options)),
-          BindingRenderedChunkMeta::new(BuildRef::new(
-            &BuildScope::of(ctx),
-            Arc::clone(&args.chunks),
-          )),
+          BindingRenderedChunkMeta::new(retained(&*build_scope(ctx.meta())?, &args.chunks)),
         )
           .into(),
       )
@@ -501,7 +499,7 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookAugmentChunkHashReturn {
     match &self.augment_chunk_hash {
       Some(cb) => Ok(
-        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &chunk)).into())
+        cb.await_call((self.ctx(ctx), Self::rendered_chunk(ctx, &chunk)?).into())
           .instrument(debug_span!("augment_chunk_hash_hook", plugin_name = self.name))
           .await
           .with_context(|| {
@@ -590,7 +588,7 @@ impl Plugin for JsPlugin {
         .await_call(
           (
             self.ctx(ctx),
-            napi::Either::B(BindingOutputs::for_hook(args.bundle, &BuildScope::of(ctx))),
+            napi::Either::B(BindingOutputs::for_hook(args.bundle, &*build_scope(ctx.meta())?)),
             args.is_write,
             BindingNormalizedOptions::new(Arc::clone(args.options)),
           )
@@ -618,7 +616,7 @@ impl Plugin for JsPlugin {
         .await_call(
           (
             self.ctx(ctx),
-            napi::Either::B(BindingOutputs::for_hook(args.bundle, &BuildScope::of(ctx))),
+            napi::Either::B(BindingOutputs::for_hook(args.bundle, &*build_scope(ctx.meta())?)),
             BindingNormalizedOptions::new(Arc::clone(args.options)),
           )
             .into(),

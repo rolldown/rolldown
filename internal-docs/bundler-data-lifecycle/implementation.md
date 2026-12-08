@@ -61,7 +61,7 @@ Data that survives across all builds. It is either immutable configuration or in
 
 **Reset rules:** `module_infos` and `transform_dependencies` are reset to fresh `Arc::default()` on `FullBuild` and `IncrementalFullBuild` (via `BundleFactory::create_bundle`). They are preserved across `IncrementalBuild`.
 
-**Resolver cache at close:** `ClassicBundler::close()` (`rolldown()`) clears the resolver cache on the deferred-drop worker after `closeBundle`, since no later build uses it. Plugin contexts that JS still holds keep the resolver and the options, and the options keep a tsconfig resolver that shares the same cache. Without the clear, the JS thread frees the cache when V8 finalizes those contexts. For the CLI that happens at exit and took about 9 ms on a 25k-module build.
+**Resolver cache at close:** `ClassicBundler::close()` (`rolldown()`) clears the resolver cache on the deferred-drop worker after `closeBundle`, since no later build uses it. A hook's `BindingNormalizedOptions` that JS has not collected yet keeps the options, and the options keep a tsconfig resolver that shares the same cache. Without the clear, the JS thread frees the cache when V8 finalizes that object. When plugin contexts still kept the resolver, that free happened at CLI exit and took about 9 ms on a 25k-module build.
 
 ### Tier 2: Bundle-Level (Per-Build)
 
@@ -433,7 +433,48 @@ That loop would keep every plugin of a build alive (rolldown/rolldown#11444). Th
 
 **Test:** `packages/rolldown/tests/build-api/normalized-options.test.ts` checks the rule with a heap query.
 
-**Exception:** a plugin that keeps `this` keeps the plugins of its build alive until the build closes. The plugin context owns the options too (`NativePluginContextImpl.options` in `crates/rolldown_plugin/src/plugin_context/native_plugin_context.rs`), so the same loop runs through it. The release at `close()` removes the root of this loop too.
+A plugin that keeps `this` does not close the loop either. The plugin context owns the options (`NativePluginContextImpl.options` in `crates/rolldown_plugin/src/plugin_context/native_plugin_context.rs`), but `BindingPluginContext` holds the plugin context weakly (see [Build data that hooks get](#build-data-that-hooks-get)).
+
+## Build data that hooks get
+
+**Rule:** a native object that JS gets during a build reaches the build's data only weakly, and the build owns that data until it finishes. After that, a use of the object throws. So the GC of the JS engine never decides when build data dies, on any target. On wasm this matters most: the GC does not see Wasm memory, a host such as workerd may not collect between requests, and Wasm memory never shrinks.
+
+**When a build finishes:**
+
+- `rolldown()`: when its plugin driver drops, at `close()` or at the next `generate()`/`write()` of the same bundle (`last_bundle_handle`). A build that runs during `close()` keeps its driver until it ends.
+- `watch()` and `dev()`: when the next build starts or the owner closes. `Bundler` calls `BundleHandle::finish` there, which calls `PluginDriver::finish`. A `result.close()` of a watch event runs `closeBundle` and clears the driver, but does not finish the build, because `watchChange` and `closeWatcher` still run on that driver. If such a close still runs its `closeBundle` hooks, `finish` waits for its end (`build_end` in `crates/rolldown/src/bundle/bundle_handle.rs`).
+- `PluginDriver::finish` sets `PluginContextMeta::finish`: a kept context fails, and the values of the build in the meta drop, the `BuildScope` among them.
+
+**What JS gets:**
+
+| Object                                                                                           | How it reaches the build                                                                                                                      | Error after the build                                                        |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `BindingPluginContext`                                                                           | `WeakPluginContext`: the driver's context, plus the skipped calls and the cache recorder of a forked one                                      | `This plugin context can no longer be used because its build has finished`   |
+| `BindingTransformPluginContext`                                                                  | `Weak<TransformPluginContext>`, which the driver keeps until the module's sourcemap chain changes                                             | the sourcemap chain errors                                                   |
+| module info                                                                                      | a number (`getModuleInfoKey`, or the `moduleParsed` argument) that `BuildScope` maps to the module id; each field is read through the context | the plugin context error                                                     |
+| `BindingRenderedChunk`, `BindingRenderedChunkMeta`, the bundle of `generateBundle`/`writeBundle` | `BuildRef`: weak pointers to the `BuildScope` and to the data, which the scope retains                                                        | `This data can no longer be read because its build has finished`             |
+| `BindingChunkingContext`                                                                         | `WeakChunkingContext`: weak pointers to the module infos and the side-effect overrides of the driver                                          | `This chunking context can no longer be used because its build has finished` |
+| the chunk of an output option function (`banner`, `footer`, `intro`, `outro`)                    | a `BuildRef` into a scope of that one call                                                                                                    | the data error                                                               |
+
+`BuildScope` (`crates/rolldown_binding/src/types/build_scope.rs`) lives in the `PluginContextMeta` of the build. Each `BuildRef::new` retains the data once, keyed by its address, so a rendered chunk that the render stage frees stays readable in a later hook of the same build, and an output that a later hook changes is copied, not changed in place (`update_output_chunk`). That is why `BindingOutputChunk.getCodeIdentity()` stays unique for `outputCodeCache` without a strong reference in JS.
+
+**Reads:** JS reads each field when it needs it, and caches it (`@lazyProp`, the module info's `field`). So a field read during the build stays readable after it, and a field read for the first time after the build throws. `moduleSideEffects` asks the build on each read, because it can change, and after the build gives the last value it read. Rendered modules (`chunk.modules`) are read by their index in `getModuleKeys()`, so a chunk with many modules does not create one native object per module.
+
+**Why a number for module info:** on wasm, a string that JS got from Wasm and passes back into Wasm makes emnapi's JS UTF-8 encoder (`lengthBytesUTF8`, `stringToUTF8`) slower for every later string, such as the code that `load` returns. Reading `importedIds` in `moduleParsed` through the module id cost about 15 ms per build of one copy of three.js (371 modules); through the number it costs about 2 ms.
+
+**Outputs that a build returns:** native keeps `BindingOutputChunk` and `BindingOutputAsset` owning their data (`DataRef::Owned`) and tells V8 their size (`trackNativeOutputMemory`, rolldown/rolldown#11655). A wasm build returns plain data instead (`output_chunk_for_js`), copied when the result reaches JS: the code and the rendered modules are converted from the shared chunk, not copied in Rust first. `packages/rolldown/src/utils/plain-output-data.ts` gives the plain data the binding methods.
+
+**Asset bytes:** on wasm, `getSource()` and the plain data give the bytes as a `Uint8Array` that only the JS heap holds (`js_owned_uint8_array` in `crates/rolldown_binding/src/types/binding_output_asset.rs`).
+
+**Conversion errors:** every async binding method converts its result to JS when its promise settles. A conversion that throws leaves the exception pending, and napi-rs then settles while it is pending, which Node-API refuses, so the promise never settled. `ResolvedValue` in `crates/rolldown_binding/src/utils/mod.rs` takes the exception and rejects with the thrown value itself (`build-api/conversion-error.test.ts`).
+
+## One context per plugin per build
+
+Each JS plugin has one context per build, as in Rollup. The first hook call of a build gets the context object, and JS keeps it for the plugin (`createPluginContext` in `packages/rolldown/src/plugin/plugin-context.ts`, `args.sharedContext`). `ack()` tells the binding that JS keeps it (`SharedContextSlot` of `JsPlugin`), and later calls pass `null`. The slot holds the context weakly, and its `Weak` keeps the allocation, so no other context can have its address. A context forked for one call (a `resolveId` call that skips plugins, or a call that the persistent cache records) is a new object each time, and JS does not keep it. `load` and `transform` get the context and their own part: the module's index for `addWatchFile`, and the `BindingTransformPluginContext`.
+
+**Why:** a native object per hook call costs a napi wrap and a finalizer, and on wasm its native part waits for the GC. In workerd that was about 250 bytes per call that never came back.
+
+**Not covered:** some objects are still one per hook call: `BindingTransformPluginContext` (per transform call), and `BindingNormalizedOptions`, `BindingRenderedChunk` and `BindingRenderedChunkMeta` (per call of the chunk hooks). None holds build data strongly, but each one's small native part waits for the GC. On a host that never collects, a build of one copy of three.js with every module behind `import()` (227 chunks) and four `renderChunk` hooks keeps about 0.8 MiB per build this way. A native MagicString gives its content to Rust when it is sent, so only one that is never sent waits for the GC.
 
 ## Bugs Found by This Separation
 
@@ -452,9 +493,9 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 ### The problem
 
 - A JS function of the bundler options reaches Rust as a `JsCallback`. Examples are `external`, `onLog`, the file name functions, and the internal `invalidateJsSideCache`, `resetJsModuleOptions` and `createJsModuleOptions`. A `JsCallback` keeps a strong napi reference to its JS function. V8 treats that reference as a GC root ("Global handles" in a heap snapshot).
-- JS can keep a native object that keeps the options alive. An example is the `BindingPluginContext` of `this` in a hook. It reaches the options through `NativePluginContextImpl.options` and `FileEmitter.options`. The options objects that hooks get keep no native object (see [Normalized options objects](#normalized-options-objects)).
+- JS can keep a native object that keeps the options alive. A hook's `this` used to be one. Its `BindingPluginContext` reached the options through `NativePluginContextImpl.options` and `FileEmitter.options`. It now holds the plugin context weakly (see [Build data that hooks get](#build-data-that-hooks-get)). The options objects that hooks get keep no native object (see [Normalized options objects](#normalized-options-objects)).
 - A JS function of the options can reach such a native object. Then a cycle goes through native code: root → JS function → … → JS wrapper → `Arc<NormalizedBundlerOptions>` → `JsCallback` → root. The GC cannot see the native edge, so it never frees the cycle.
-- The internal callbacks capture `pluginContextData`, which reaches every plugin of the build. So without the release, every plugin of the build stays alive when one plugin keeps `this`. Before rolldown/rolldown#11623, one empty `buildStart` hook had the same effect (rolldown/rolldown#11444).
+- The internal callbacks capture `pluginContextData`, which reaches every plugin of the build. So without the release, every plugin of the build stayed alive when one plugin kept `this`. Before rolldown/rolldown#11623, one empty `buildStart` hook had the same effect (rolldown/rolldown#11444).
 
 ### The rule
 
@@ -486,7 +527,7 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
   The release does not make them wait, because a wait deadlocks when a `closeBundle` hook awaits that close. Only the release waits for that work.
 
 - Plugin hooks are not in the group. `PluginDriver` keeps them, and the plugin context keeps the driver only as a `Weak` pointer. `ClassicBundler::close()` removes `last_bundle_handle`, so a plugin that keeps the build object does not keep the driver after the close. But a plugin that keeps the dev engine object makes a cycle. The JS dev engine keeps the native engine, and the native engine keeps the plugin driver.
-- A build that the user never closes never releases its callbacks. If JS keeps a native object that keeps its options alive, the GC never frees its plugins. An example of such an object is the `BindingPluginContext` of `this` in a hook. Without such an object, the GC frees the callbacks with the build object.
+- A build that the user never closes never releases its callbacks. If JS keeps a native object that keeps its options alive, the GC never frees its plugins. A hook's `this` is not such an object, because `BindingPluginContext` holds the plugin context weakly. Without such an object, the GC frees the callbacks with the build object.
 - The watcher event listener is not an option callback, so the release does not cover it.
 
 ### Tests

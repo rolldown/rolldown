@@ -1,18 +1,22 @@
+use std::sync::Mutex;
+
 use derive_more::Debug;
 use napi::{
-  Either,
-  bindgen_prelude::{FnArgs, Uint8Array},
+  Either, Env,
+  bindgen_prelude::{FnArgs, Uint8Array, Unknown},
 };
 use rolldown::ChunkingContext;
+use rolldown_common::WeakChunkingContext;
 
 use crate::{
   options::plugin::types::binding_hook_side_effects::BindingHookSideEffects,
   types::{
     binding_module_info::{
-      BindingModuleInfo, BindingModuleSideEffectsOptionFn, call_module_side_effects_option,
-      to_binding_module_side_effects,
+      BindingModuleInfoField, BindingModuleSideEffectsOptionFn, call_module_side_effects_option,
+      module_info_field, to_binding_module_side_effects,
     },
     binding_string_or_regex::BindingStringOrRegex,
+    build_scope::ModuleKeys,
     js_callback_release::UntrackedJsCallback,
   },
 };
@@ -80,23 +84,58 @@ pub struct BindingMatchGroup {
   pub include_dependencies_recursively: Option<bool>,
 }
 
+/// Weak, so a context that JS has not collected yet does not keep every module of the build. It
+/// works until the build finishes, as a plugin context does.
 #[napi_derive::napi]
 #[derive(Debug)]
 pub struct BindingChunkingContext {
-  inner: ChunkingContext,
+  inner: WeakChunkingContext,
+  #[debug(skip)]
+  module_keys: Mutex<ModuleKeys>,
 }
 
 impl BindingChunkingContext {
-  pub fn new(inner: ChunkingContext) -> Self {
-    Self { inner }
+  pub fn new(inner: &ChunkingContext) -> Self {
+    Self { inner: inner.downgrade(), module_keys: Mutex::default() }
+  }
+
+  fn ctx(&self) -> napi::Result<ChunkingContext> {
+    self.inner.upgrade().ok_or_else(|| {
+      napi::Error::new(
+        napi::Status::Closing,
+        "This chunking context can no longer be used because its build has finished",
+      )
+    })
   }
 }
 
 #[napi_derive::napi]
 impl BindingChunkingContext {
+  /// The key of `getModuleInfo(moduleId)` for `getModuleInfoField`, or `null` when there is no
+  /// such module.
   #[napi]
-  pub fn get_module_info(&self, module_id: String) -> Option<BindingModuleInfo> {
-    self.inner.get_module_info(&module_id).map(BindingModuleInfo::new)
+  pub fn get_module_info_key(&self, module_id: String) -> napi::Result<Option<u32>> {
+    Ok(self.ctx()?.get_module_info(&module_id).map(|info| {
+      self
+        .module_keys
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .key(info.id.as_arc_str())
+    }))
+  }
+
+  /// One field of a module info, read when JS reads it. `key` is from `getModuleInfoKey`.
+  #[napi(ts_return_type = "string | Array<string> | boolean | null | undefined")]
+  pub fn get_module_info_field<'env>(
+    &self,
+    env: &'env Env,
+    key: u32,
+    field: BindingModuleInfoField,
+  ) -> napi::Result<Unknown<'env>> {
+    let ctx = self.ctx()?;
+    let id =
+      self.module_keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).id(key).cloned();
+    module_info_field(env, id.and_then(|id| ctx.get_module_info(&id)).as_deref(), field)
   }
 
   /// `getModuleInfo(moduleId)?.moduleSideEffects`, without copying the rest of the info. See
@@ -111,7 +150,7 @@ impl BindingChunkingContext {
     call_option: Option<BindingModuleSideEffectsOptionFn<'_>>,
   ) -> napi::Result<Option<Either<bool, &'static str>>> {
     let side_effects =
-      self.inner.get_module_side_effects_or_call(&module_id, |raw_id, external| {
+      self.ctx()?.get_module_side_effects_or_call(&module_id, |raw_id, external| {
         call_module_side_effects_option(call_option.as_ref(), raw_id, external)
       })?;
     Ok(side_effects.map(to_binding_module_side_effects))
@@ -131,9 +170,10 @@ impl BindingChunkingContext {
     call_option: Option<BindingModuleSideEffectsOptionFn<'_>>,
   ) -> napi::Result<bool> {
     let side_effects = side_effects.map(TryInto::try_into).transpose()?;
-    let should_warn = self.inner.set_module_side_effects(&module_id, side_effects);
+    let inner = self.ctx()?;
+    let should_warn = inner.set_module_side_effects(&module_id, side_effects);
     if side_effects.is_none() && call_option.is_some() {
-      self.inner.get_module_side_effects_or_call(&module_id, |raw_id, external| {
+      inner.get_module_side_effects_or_call(&module_id, |raw_id, external| {
         call_module_side_effects_option(call_option.as_ref(), raw_id, external)
       })?;
     }

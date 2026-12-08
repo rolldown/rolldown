@@ -39,6 +39,7 @@ import {
 } from '../utils/plugin-timings';
 import type { Plugin, RolldownPlugin } from './index';
 import type { PluginWithInternalHooks } from './internal-hooks';
+import type { PluginContextImpl } from './plugin-context';
 import type { PluginContextData } from './plugin-context-data';
 import {
   createPluginContextSharedParts,
@@ -58,6 +59,8 @@ export interface BindingifyPluginArgs {
   normalizedOutputPlugins: RolldownPlugin[];
   /** Built once per plugin and given to the plugin context of every hook call. */
   contextSharedParts: PluginContextSharedParts;
+  /** The plugin's context of its current build. See `createPluginContext`. */
+  sharedContext?: PluginContextImpl;
 }
 
 // Note: because napi not catch error, so we need to catch error and print error to debugger in adapter.

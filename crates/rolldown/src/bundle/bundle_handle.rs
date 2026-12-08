@@ -2,7 +2,7 @@ use std::{
   panic::AssertUnwindSafe,
   sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
   },
 };
 
@@ -51,7 +51,12 @@ pub struct BundleHandle {
   pub(crate) plugin_driver: SharedPluginDriver,
   pub(crate) closed: Arc<AtomicBool>,
   pub(crate) close_hooks_completed: Arc<AtomicBool>,
+  /// [`CLOSING`] and [`FINISH_AFTER_CLOSE`].
+  pub(crate) build_end: Arc<AtomicU8>,
 }
+
+const CLOSING: u8 = 1;
+const FINISH_AFTER_CLOSE: u8 = 2;
 
 impl BundleHandle {
   /// Get the bundler options used in this bundle.
@@ -100,10 +105,33 @@ impl BundleHandle {
     if self.closed.swap(true, Ordering::SeqCst) {
       return Ok(());
     }
+    self.build_end.fetch_or(CLOSING, Ordering::SeqCst);
     let result = self.run_close_bundle_hooks().await;
     self.plugin_driver.clear();
+    if self.build_end.swap(0, Ordering::SeqCst) & FINISH_AFTER_CLOSE != 0 {
+      self.plugin_driver.finish();
+    }
     crate::utils::build_activity::notify_memory_released();
     result
+  }
+
+  /// Ends the build for what JS keeps, such as a plugin context, once no hook of it runs anymore:
+  /// right away, or at the end of a running `close`. The owner calls it when it starts the next
+  /// build or closes. See internal-docs/bundler-data-lifecycle/implementation.md.
+  pub fn finish(&self) {
+    let mut state = self.build_end.load(Ordering::SeqCst);
+    while state & CLOSING != 0 {
+      match self.build_end.compare_exchange(
+        state,
+        state | FINISH_AFTER_CLOSE,
+        Ordering::SeqCst,
+        Ordering::SeqCst,
+      ) {
+        Ok(_) => return,
+        Err(current) => state = current,
+      }
+    }
+    self.plugin_driver.finish();
   }
 }
 

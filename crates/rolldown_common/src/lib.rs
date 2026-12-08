@@ -57,6 +57,7 @@ pub mod bundler_options {
       make_absolute_externals_relative::MakeAbsoluteExternalsRelative,
       manual_code_splitting_options::{
         ChunkingContext, ManualCodeSplittingOptions, MatchGroup, MatchGroupName, MatchGroupTest,
+        WeakChunkingContext,
       },
       minify_options::{
         EnabledMinifyOptions, ManglePropertiesPattern, ManglePropertiesPatterns, MinifyOptions,

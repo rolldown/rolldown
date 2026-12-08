@@ -25,6 +25,10 @@ impl Bundler {
     if let Some(invalidate_js_side_cache) = &self.options().invalidate_js_side_cache {
       invalidate_js_side_cache.call().await?;
     }
+    // The previous build ends for what JS keeps of it. See `BundleHandle::finish`.
+    if let Some(handle) = &self.last_bundle_handle {
+      handle.finish();
+    }
     let cache = mem::take(&mut self.cache);
     let mut bundle = self.bundle_factory.create_bundle(bundle_mode, Some(cache))?;
     // Do NOT `?` the build result here. The cache must be moved back into the

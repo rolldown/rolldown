@@ -130,7 +130,10 @@ HMR factories, keyed by each module's stamp (see
 `Bundler::incremental_bundle` updates it before the scan
 (`forget_rendered_factories`): a full scan clears it, and a partial scan drops
 the factories of its changed paths and of both queues of failed scans
-(`pending_rescans`, `pending_build_rescans`).
+(`pending_rescans`, `pending_build_rescans`). After a partial scan,
+`forget_refetched_marked_modules` drops the factories of the modules of
+`fetch_when_reached` that the scan fetched again (see "Files that no entry
+reaches").
 
 ### Cache integrity on a failed build
 
@@ -331,7 +334,8 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   the graph. Examples: the missing import of a marked broken file is created;
   an edit of a marked module comes in an update that fails on another file,
   so the revert marks the module again; a `hotUpdate` hook kept the edit out
-  of the update. The visiting tab still runs the route once before the reload
+  of the update; the visit comes after a save and before its watch event
+  runs. The visiting tab still runs the route once before the reload
   arrives. A tab that never held the module reloads too.
 - The reload comes with a full build. When another reached file is broken at
   that time, the full build fails and empties the cache, so every lazy visit
@@ -354,6 +358,11 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   any kind, which a pull also queues (see "Costs and gaps" of
   "Pulls before the rebuild" in
   [dev-engine/implementation.md](../dev-engine/implementation.md)).
+- The HMR stage, a lazy pull and a partial rebuild each keep the stamp of a
+  marked module they fetch again, unless the HMR stage finds that its code
+  changed. So each of them drops the kept HMR factory of every marked module
+  it fetched again (see [hmr/design.md](../hmr/design.md), "Render cache").
+  Otherwise a pull could carry the factory of the graph's old copy.
 - An edit of a module that no entry reaches fetches it, as before. When it
   imports a marked broken file, that update fetches the file and fails once,
   although a fresh build would not load either file. The failed scan marks
@@ -373,8 +382,11 @@ Tests in `crates/rolldown_dev/src/dev_engine.rs`:
 `dropped_file_fetched_again_is_patched`,
 `lazy_compile_reloads_when_a_marked_module_changed`,
 `lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`,
-`a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients` and
-`lazy_pull_of_a_marked_target_scans_and_reloads`.
+`a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients`,
+`lazy_pull_of_a_marked_target_scans_and_reloads`,
+`a_lazy_scan_drops_the_cached_factory_of_a_marked_module_it_fetches_again`,
+`an_update_drops_the_cached_factory_of_a_marked_module_it_fetches_again` and
+`a_build_drops_the_cached_factory_of_a_marked_module_it_fetches_again`.
 
 ## BundleMode
 

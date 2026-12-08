@@ -831,14 +831,26 @@ every line of the sourcemap moved, so a kept factory of `a.js` is wrong.
 So:
 
 - Before a partial scan, the cache drops the factories of every module
-  the scan reads again:
+  the scan reads again (`HmrRenderCache::forget`):
   - the HMR stage: its changed modules, which include the files in
     `pending_rescans`
   - a partial build: its changed paths, `pending_rescans` and
     `pending_build_rescans`
-  - the lazy route scan (`scan_lazy_routes`): it reads again only the
-    proxies it lists, and drops nothing. No pull and no payload uses the
+  - the lazy route scan (`scan_lazy_routes`): nothing. It reads again
+    only the proxies it lists, and no pull and no payload uses the
     factory of a proxy, because `requestLazy` runs the real module.
+- After each of these partial scans, the cache drops the factories of
+  the modules of `ScanStageCache::fetch_when_reached` that the scan
+  fetched again. Only the scan shows which ones it reaches. A lazy scan
+  and a partial build move no stamp. The HMR stage moves the stamp only
+  when the module's code changed, not when only its sourcemap changed.
+  The HMR stage and `scan_lazy_routes` drop the modules that the scan
+  output holds. A partial build drops the modules whose source string is
+  a new one after the build (`Bundler::forget_refetched_marked_modules`).
+  Example: `b.js` is marked, and a tab pulled it before, so its factory
+  is kept. `b.js` is saved, and before its watch event runs, a tab visits
+  a new route that imports `b.js`. The scan of that route fetches the new
+  `b.js` under the old stamp.
 - These clear the whole cache:
   - a full scan, which reads every module again
   - `begin_hmr_full_reload`, which follows graph changes that no stamp

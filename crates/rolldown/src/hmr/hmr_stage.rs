@@ -413,6 +413,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         &hook_selected_modules,
         &mut pre_rebuild,
       );
+      // The stamp of a refetched module moves only when its output changed, but its sourcemap
+      // can change without that.
+      let input = &mut self.input;
+      input.render_cache.forget(input.cache, refetched_modules.iter().copied());
 
       let new_added_modules = module_loader_output.new_added_modules_from_partial_scan.clone();
 
@@ -792,6 +796,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .collect::<Vec<_>>();
     let mut pre_rebuild = PreRebuildCapture::default();
     self.capture_pre_rebuild(&refetched_modules, false, &FxHashSet::default(), &mut pre_rebuild);
+    // The fetch keeps their stamps, so a cached factory would be of the graph's copy.
+    let input = &mut self.input;
+    input.render_cache.forget(input.cache, refetched_modules.iter().copied());
 
     *merged = true;
     let plugin_driver = Arc::clone(&self.plugin_driver);

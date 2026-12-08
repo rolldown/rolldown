@@ -132,7 +132,8 @@ impl Bundler {
   /// Call right before the scan of a partial rebuild, in the same hold of the bundler lock.
   /// Records the graph's source of each module in `ScanStageCache::fetch_when_reached`. Pass the
   /// record to `mark_lost_hmr_update_if_marked_modules_changed` after the build. The record is by
-  /// index, because a partial scan keeps the index of every module.
+  /// index, because a partial scan keeps the index of every module. `incremental_bundle` takes
+  /// its own record to update the render cache.
   pub fn record_marked_modules(&self) -> Vec<(ModuleIdx, ArcStr)> {
     let Some(snapshot) = self.cache.snapshot() else { return Vec::new() };
     self

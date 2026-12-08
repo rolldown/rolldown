@@ -978,7 +978,9 @@ Then, across all files of the batch:
 6. **Refetch** — one partial scan and cache merge. Before the scan, the
    render cache drops the factories of the modules it reads again
    (`HmrRenderCache::forget` on `changed_modules`, which include the
-   queued rescans). The merge sets
+   queued rescans). After the scan, it also drops those of the modules of
+   `ScanStageCache::fetch_when_reached` that the scan fetched again. The
+   merge sets
    `Bundler::lost_hmr_update`. The update sets it back to its earlier
    value after the last step that can fail, right before it stamps
    (§9b). A module of `ScanStageCache::fetch_when_reached` that the scan
@@ -1092,7 +1094,8 @@ some time (see "Pulls before the rebuild" under `rebuild`).
    waits in `pending_rescans`; or a delete removed its file
    (`ScanStageCache::is_deleted_module`). It marks the proxy as fetched, scans with
    `retry_pending_rescans: false`, undoes the mark when the scan fails,
-   and sets `merged` just before `merge`. See
+   drops the render cache factories of the marked modules that the scan
+   fetched again, and sets `merged` just before `merge`. See
    [lazy-compilation/design.md](../lazy-compilation/design.md) ("Repeat
    Visits").
 4. **Carried set** — every root the client does not hold current

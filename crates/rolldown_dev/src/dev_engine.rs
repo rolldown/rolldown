@@ -5277,6 +5277,119 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     );
   }
 
+  #[cfg(feature = "testing")]
+  const MARKED_APP: &str = "export const load1 = () => import('./r1.js');\n\
+    export const load2 = () => import('./r2.js');\nimport.meta.hot.accept();\n";
+  #[cfg(feature = "testing")]
+  const MARKED_B: &str = "import { c } from './c.js';\nexport const b = 'old-b' + c;\n";
+
+  /// `app.js` lazily imports `r1.js` and `r2.js`. Both import `b.js`, and `b.js` imports
+  /// `c.js`. A visit of `r1.js` caches the factory of `b.js`. Then an update drops the import of
+  /// `r1.js` and breaks `c.js`. It fails, and no entry reaches `c.js`, so `c.js` and the modules
+  /// above it (`b.js`, `r1.js` and its proxy) are marked. That scan did not read `b.js`, so its
+  /// factory stays cached. A second update fixes `c.js`. Returns the first visit of `r1.js`.
+  #[cfg(feature = "testing")]
+  async fn marked_module_with_a_cached_factory(
+    name: &str,
+  ) -> (std::path::PathBuf, super::DevEngine, HmrPatch) {
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      name,
+      &[
+        ("main.js", "import './app.js';\n"),
+        ("app.js", MARKED_APP),
+        ("r1.js", "import { b } from './b.js';\nexport const r1 = b;\n"),
+        ("r2.js", "import { b } from './b.js';\nexport const r2 = b;\n"),
+        ("b.js", MARKED_B),
+        ("c.js", "export const c = 1;\n"),
+      ],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    let first = visit(&engine, "r1.js").await.unwrap();
+
+    let (_, load2) = MARKED_APP.split_once('\n').unwrap();
+    let marked = edit_and_update(
+      &engine,
+      &reported,
+      &dir,
+      &[("app.js", Some(load2)), ("c.js", Some("export const c = ;\n"))],
+    )
+    .await;
+    let fixed =
+      edit_and_update(&engine, &reported, &dir, &[("c.js", Some("export const c = 1;\n"))]).await;
+    assert!(!marked.is_empty() && fixed.is_empty(), "{marked:#?} {fixed:#?}");
+    assert!(first.code.contains("old-b"), "{}", first.code);
+    (dir, engine, first)
+  }
+
+  /// A lazy visit of `r2.js` scans, and the scan fetches the marked `b.js` again. The fetch keeps
+  /// the stamp of `b.js`, so the payload must not use the factory cached from its old copy.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_lazy_scan_drops_the_cached_factory_of_a_marked_module_it_fetches_again() {
+    let (dir, engine, _) =
+      marked_module_with_a_cached_factory("render-cache-marked-lazy-scan").await;
+    // Saved, but its watch event has not run yet.
+    std::fs::write(dir.join("b.js"), MARKED_B.replace("old-b", "new-b")).unwrap();
+    let visited = visit(&engine, "r2.js").await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let visited = visited.unwrap();
+    assert!(visited.code.contains("new-b") && !visited.code.contains("old-b"), "{}", visited.code);
+  }
+
+  /// An update adds the import of `r1.js` back, so its scan fetches the marked `b.js` again.
+  /// Only lines moved in `b.js`, so its output is the same and the update does not stamp it. The
+  /// sourcemap changed all the same, so a later visit must not use the cached factory.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn an_update_drops_the_cached_factory_of_a_marked_module_it_fetches_again() {
+    let (dir, engine, first) =
+      marked_module_with_a_cached_factory("render-cache-marked-update").await;
+    // Saved, but its watch event has not run yet.
+    std::fs::write(dir.join("b.js"), format!("\n\n{MARKED_B}")).unwrap();
+    std::fs::write(dir.join("app.js"), MARKED_APP).unwrap();
+    let update = update_of(&engine, &dir, "app.js").await;
+    let visited = visit(&engine, "r1.js").await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let update = update.unwrap();
+    let HmrUpdate::Changed { stale_ids, .. } = &update else { panic!("{update:?}") };
+    assert!(!stale_ids.iter().any(|id| id == "b.js"), "{stale_ids:?}");
+    let visited = visited.unwrap();
+    assert!(first.sourcemap.is_some());
+    assert_ne!(visited.sourcemap, first.sourcemap);
+  }
+
+  /// A partial build reads `app.js`, which imports `r1.js` again, so the build fetches the marked
+  /// `b.js` again. A build stamps nothing, so a later visit must not use the cached factory.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_build_drops_the_cached_factory_of_a_marked_module_it_fetches_again() {
+    use rolldown_common::ScanMode;
+
+    let (dir, engine, _) = marked_module_with_a_cached_factory("render-cache-marked-build").await;
+    // Changed with no watch event: only the build reads them again.
+    std::fs::write(dir.join("b.js"), MARKED_B.replace("old-b", "new-b")).unwrap();
+    std::fs::write(dir.join("app.js"), MARKED_APP).unwrap();
+    let path = dir.join("app.js").to_string_lossy().into_owned();
+    let build =
+      engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![path.into()])).await;
+    let visited = visit(&engine, "r1.js").await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    build.unwrap();
+    let visited = visited.unwrap();
+    assert!(visited.code.contains("new-b") && !visited.code.contains("old-b"), "{}", visited.code);
+  }
+
   /// Fails `buildEnd` while the flag is set.
   #[cfg(feature = "testing")]
   #[derive(Debug)]

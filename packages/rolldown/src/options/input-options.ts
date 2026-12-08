@@ -173,7 +173,12 @@ export interface WatcherOptions {
   /**
    * Filter to prevent files from being watched.
    *
-   * Strings are treated as glob patterns.
+   * Strings are treated as glob patterns, with relative globs resolved against
+   * the build's {@linkcode InputOptions.cwd | cwd}.
+   *
+   * `exclude` is also passed to the underlying file watcher: a matching file,
+   * or a directory whose contents all match a glob (such as
+   * `'node_modules/**'`), is never watched or reported.
    *
    * @example
    * ```js

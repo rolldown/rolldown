@@ -1079,9 +1079,11 @@ some time (see "Pulls before the rebuild" under `rebuild`).
    left out, and an empty `changedIds` left out.
 3. **Lazy routes** — only when the query has `l`. `lazy_routes` maps
    each number to its target and its proxy in the module table; neither
-   in the graph is an error. `scan_lazy_routes` scans a proxy whose
-   target is not in the graph, or whose own entry waits in
-   `pending_rescans`. It marks the proxy as fetched, scans with
+   in the graph is an error. `scan_lazy_routes` scans a proxy in these
+   cases: its target is not in the graph, or is in the graph only as a
+   marked module (`ScanStageCache::fetch_when_reached`); its own entry
+   waits in `pending_rescans`; or a delete removed its file
+   (`ScanStageCache::is_deleted_module`). It marks the proxy as fetched, scans with
    `retry_pending_rescans: false`, undoes the mark when the scan fails,
    and sets `merged` just before `merge`. See
    [lazy-compilation/design.md](../lazy-compilation/design.md) ("Repeat

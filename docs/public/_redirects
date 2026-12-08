@@ -72,3 +72,7 @@
 /in-depth/code-splitting/ /in-depth/automatic-code-splitting 301
 /options/output-clean-dir /reference/OutputOptions.cleanDir 301
 /options/output-clean-dir/ /reference/OutputOptions.cleanDir 301
+/in-depth/inline-common-chunks /in-depth/inline-chunks 301
+/in-depth/inline-common-chunks/ /in-depth/inline-chunks 301
+/in-depth/inline-common-chunks.html /in-depth/inline-chunks 301
+/in-depth/inline-common-chunks.md /in-depth/inline-chunks.md 301

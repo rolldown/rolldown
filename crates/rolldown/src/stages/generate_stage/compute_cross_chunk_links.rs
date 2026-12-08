@@ -196,7 +196,7 @@ impl GenerateStage<'_> {
   /// The final cross-chunk link pass is `compute_cross_chunk_link_state` followed by this commit,
   /// the single writer of the cross-chunk facts: symbol ownership, export names, and every
   /// chunk's import and export tables come from `state` and nothing else. `generate()` keeps the
-  /// two halves apart because `experimentalInlineCommonChunks` decides on the derived state and
+  /// two halves apart because `inlineChunks` decides on the derived state and
   /// registers runtime demand in between; see internal-docs/inline-common-chunks/implementation.md.
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn commit_cross_chunk_links(

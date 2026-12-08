@@ -1,4 +1,4 @@
-//! Rendering for `experimentalInlineCommonChunks`: the registrations and bridges a file prints
+//! Rendering for `inlineChunks`: the registrations and bridges a file prints
 //! right after its imports. See internal-docs/inline-common-chunks/implementation.md.
 
 use rolldown_common::ChunkIdx;

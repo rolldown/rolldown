@@ -572,7 +572,11 @@ in three cases, which no patch or partial scan can express:
   the imports it added, so the engine reloads instead. Such failures are
   rare (a throwing plugin callback), so one reload is cheap. A failure
   before the merge (a syntax error) is not lost: nothing merged, and
-  `pending_rescans` retries the file. For the reasons behind this
+  `pending_rescans` retries the file. A lazy compile marks a loss too,
+  when it fetches a module of `ScanStageCache::fetch_when_reached` again
+  and the module's code changed (see
+  [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+  "Files that no entry reaches"). For the reasons behind this
   design, see [design.md](./design.md#lost-hmr-updates).
 - **An HMR task finds no snapshot** (`Hmr` or `HmrRebuild`,
   `!Bundler::has_snapshot`). Some failed full builds empty the cache (see
@@ -808,8 +812,70 @@ Per changed file:
    again — the same contract as `watchChange`.
    The builtin `import.meta.glob` plugin uses this chain. See
    [import-meta-glob](../import-meta-glob/implementation.md).
-3. **Delete handling** — a deleted module cannot be re-fetched; the
-   update starts from its importers instead.
+3. **Delete handling** — `ScanStageCache::deleted_paths` holds the
+   files that a delete removed, until a create or update event brings
+   them back. The stage updates it from the whole batch before it
+   handles any file, so a folder delete is handled as one. A delete of
+   an earlier batch still counts. A watcher can report a folder delete
+   in several batches. The deleted modules stay in the graph with their
+   last code, so a later batch can reach them from a file they import.
+   A module counts as deleted (`ScanStageCache::is_deleted_module`)
+   when its id is such a path, or such a path plus a query or fragment:
+   the file's own module, its `?query` variants (`dep.js?split`,
+   rolldown#11970) and the lazy proxies of both. A configured entry
+   never counts: the config still needs it, so the update fetches it and
+   reports the missing file until the file is back. An entry that a
+   plugin emitted counts like any other module, because the cache keeps
+   it after the plugin stops emitting it.
+   - A deleted module is not fetched again. The update starts from its
+     importers instead, and an importer that counts as deleted too
+     passes this on to its own importers.
+   - A missing file still reports its error when an importer still
+     imports it, because the importer's resolution fails.
+   - A deleted module leaves `pending_rescans`, and
+     `ScanStageCache::still_needed` keeps none, so a failed scan never
+     queues one. A partial scan that retries `pending_rescans` drops a
+     deleted module too: a rebuild can queue one from
+     `pending_build_rescans`.
+   - A failed scan queues only the files that an entry still reaches
+     (`ScanStageCache::still_needed`). It marks the other files, and the
+     modules above them, to be fetched again when an import reaches them
+     (`ScanStageCache::fetch_when_reached`, see
+     [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+     "Cache integrity on a failed build"). The walk passes through a
+     deleted module, because an importer that fails to resolve it keeps its
+     old edges. So a broken file that only a deleted module imports stays
+     queued while an entry still imports the deleted file. Otherwise the
+     broken file is marked, and its error comes back when the deleted file
+     comes back and an entry imports it.
+   - The update fetches the live importers of a deleted file also when no
+     entry reaches them. An importer that still imports the file then
+     fails the update once. The failed scan does not queue it, so the next
+     update works. Example: `main.js` lazily imports `x.js`, `x.js` lazily
+     imports `y.js`, `y.js` lazily imports `dep.js?split`, and all routes
+     were visited. A batch deletes `dep.js`, and the same batch or an
+     earlier one removes the import from `main.js`. The update fetches
+     `y.js` and fails once.
+   - A partial rebuild does not fetch a deleted file either. It fetches
+     the file's live importers in its place, as the HMR stage does
+     (`changed_resolved_ids` in `crates/rolldown/src/stages/scan_stage.rs`,
+     `ScanStageCache::add_live_importers_of_deleted`). So an importer
+     that still imports the file reports it, also when a `hotUpdate` hook
+     kept the HMR stage from fetching it.
+   - The next compile of a deleted lazy route scans and reports the
+     missing file (see
+     [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).
+   - A watcher can report a file's delete in a later batch than the
+     delete of a file it imports. The first batch then fetches the
+     importer from a missing file and fails once. The next batch
+     handles the delete.
+   - Tests: the `delete_query_variant_*` fixtures in
+     `crates/rolldown/tests/rolldown/topics/hmr/`,
+     `lazy_deleted_variant_behind_two_routes`,
+     `lazy_deleted_variant_behind_three_routes` and
+     `deleted_variant_behind_two_unused_modules` in
+     `crates/rolldown_dev/src/dev_engine.rs`, and
+     `packages/rolldown/tests/dev/dev-delete-query-variant.test.ts`.
 
 Then, across all files of the batch:
 
@@ -826,7 +892,11 @@ Then, across all files of the batch:
    content for them after an HMR update, see §10).
 6. **Refetch and stamp** — one partial scan and cache merge. The
    merge sets `Bundler::lost_hmr_update`, and the update clears it only
-   when it returns its patches (§9b). Then the stamp table starts a
+   when it returns its patches (§9b). A module of
+   `ScanStageCache::fetch_when_reached` that the scan reached comes back
+   with the code of its file, so it counts as changed from here on. Its
+   graph copy is captured before the merge, so step 5 still leaves it
+   out when its output is the same. Then the stamp table starts a
    new rebuild number and stamps every changed or newly added module
    with it. When an edit changes a module's `exports_kind` or lazy
    export, it also stamps and carries every importer of that module,

@@ -30,6 +30,8 @@ pub struct BundlingTask {
   /// when deriving the final stage — see `final_error_stage`.
   rebuild_errored: bool,
   has_rebuild_happen: bool,
+  /// The reason of the reload that this task sent to every client, if it sent one. See `rebuild`.
+  full_reload_reason: Option<&'static str>,
   /// The watch list the HMR stage added its loaded files to, kept when the rebuild that
   /// followed replaced it. See `rebuild`.
   hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>,
@@ -52,6 +54,7 @@ impl BundlingTask {
       dev_context,
       next_hmr_patch_id,
       has_rebuild_happen: false,
+      full_reload_reason: None,
       hmr_errored: false,
       rebuild_errored: false,
       hmr_stage_watch_files: None,
@@ -176,6 +179,7 @@ impl BundlingTask {
       }
     };
     if let Some(reload_reason) = reload_reason {
+      self.full_reload_reason = Some(reload_reason);
       if let Some(on_hmr_updates) = self.dev_context.options.on_hmr_updates.as_ref() {
         let mut changed_files = self
           .input
@@ -434,6 +438,12 @@ impl BundlingTask {
     let mut build_result = bundler
       .incremental_bundle_with_scan_warnings_mode(!skip_write, scan_mode, scan_warnings_mode)
       .await;
+    // A lost update that this task did not reload for survives a full build: a lazy compile can
+    // mark one after `run_inner` decided not to reload, and this task's HMR stage can lose its
+    // edit. A full build clears the flag, so mark it again: no client got that reload yet.
+    if lost_before && self.full_reload_reason.is_none() {
+      bundler.mark_lost_hmr_update();
+    }
     self.hmr_stage_watch_files =
       hmr_stage_watch_files.filter(|list| !Arc::ptr_eq(list, bundler.watch_files()));
     if self.input.require_generate_hmr_update() {
@@ -456,7 +466,10 @@ impl BundlingTask {
       if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
         build_result = Err(err.into());
         if was_full_scan {
-          self.bundler.lock().await.reset_cache_after_failed_full_build(lost_before);
+          // A lazy compile can mark a lost update while the lock is free; keep that mark too.
+          let mut bundler = self.bundler.lock().await;
+          let lost = lost_before || bundler.has_lost_hmr_update();
+          bundler.reset_cache_after_failed_full_build(lost);
         }
       }
     }

@@ -26,6 +26,7 @@ Bundler (long-lived)
   │     ├── importers
   │     ├── modules_with_changed_importers
   │     ├── pending_rescans
+  │     ├── deleted_paths
   │     ├── barrel_state
   │     ├── module_idx_by_abs_path
   │     └── module_idx_by_stable_id
@@ -89,13 +90,17 @@ Bundler.cache (ScanStageCache) ──(move)──> Bundle.cache (temporary holde
 | `importers`                      | Reverse dependency graph                                                                      |
 | `modules_with_changed_importers` | Modules whose `importers` records a partial scan mutated; drained by `merge`                  |
 | `pending_rescans`                | Work queue: files of an aborted (and reverted) partial scan; retried by the next partial scan |
+| `deleted_paths`                  | Files a delete removed; updates and rebuilds skip their modules                               |
 | `barrel_state`                   | Barrel export optimization state                                                              |
 | `module_idx_by_abs_path`         | Path-based lookup for watcher                                                                 |
 | `module_idx_by_stable_id`        | Stable ID lookup for HMR                                                                      |
 
 `Bundler::lost_hmr_update` lives next to the cache, not in it. An HMR update
 sets it before it merges its rescan into the graph, and clears it when it
-returns its patches. If the update fails in between, no client ran an edit
+returns its patches. A lazy compile sets it too (see "Files that no entry
+reaches"). It can do so after a task decided not to reload. A full build of
+that task clears the flag, so `BundlingTask::rebuild` marks it again, and the
+next task reloads every client. If the update fails in between, no client ran an edit
 that the graph already has, and the next patch would not re-run it. The
 dev engine then reloads every client and runs a full build instead of the
 next task, whatever its kind (`BundlingTask::run_inner`). It lives outside
@@ -163,7 +168,8 @@ master copy everything else is recovered from:
 
 - existing `module_id_to_idx` entries end the scan at their pre-scan values
   (`Seen` -> `Invalidate` -> `Seen`); only the keys inserted for newly
-  discovered modules are removed;
+  discovered modules are removed. The modules of
+  `ScanStageCache::fetch_when_reached` end at `Invalidate` (see below);
 - the `importers` edge list is re-derived from the snapshot
   (`ScanStageCache::derive_importers_from_snapshot`), since every edge is a
   resolved import record of some module;
@@ -174,17 +180,28 @@ master copy everything else is recovered from:
   inherit them;
 - the scanned files go into `ScanStageCache::pending_rescans`, a work queue
   the next partial scan drains, so their errors keep surfacing until the
-  files are fixed. Only files the graph still needs are queued — entries, or
-  files something still imports on the freshest edge state. A broken file
-  whose last import was removed by this very scan is dropped, otherwise its
-  retry would fail every later build that a fresh build of the same tree
-  would pass. A lazy compile's scan
+  files are fixed. Only files the graph still needs are queued
+  (`ScanStageCache::still_needed`): configured entries, and files that an
+  entry, configured or emitted, still reaches on the freshest edge state,
+  but never a deleted file (see "Delete handling" in
+  [dev-engine/implementation.md](../dev-engine/implementation.md)). The check
+  walks the imports once for each failed scan. A broken file that no entry
+  reaches is not queued: its retry would fail every later build that a
+  fresh build of the same tree would pass. A lazy compile's scan
   (`ModuleLoader::set_retry_pending_rescans(false)`) takes from the queue
   only the proxy it fetches, and on failure adds that proxy back next to the
-  files that were already queued (see
-  [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).
+  files that were already queued, unless the route's file is deleted (see
+  [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits));
+- a file that is not queued because no entry reaches it, and every module
+  above it, go into `ScanStageCache::fetch_when_reached`
+  (`ScanStageCache::mark_fetch_when_reached`). A deleted module is left out:
+  an event fetches it when its file comes back. The code of these modules in
+  the graph can be older than their files, so they stay
+  `VisitState::Invalidate`. A later scan that resolves an import to one of
+  them fetches it again (`ModuleLoader::try_spawn_new_task`; see "Files that
+  no entry reaches" below).
 
-Two consumers depend on that queue's contents:
+Two consumers depend on the contents of `pending_rescans`:
 
 - `HmrStage::compute_hmr_update` folds the pending files into its stale and
   changed sets before computing client boundaries, so an edit that was rolled
@@ -194,7 +211,7 @@ Two consumers depend on that queue's contents:
   revert, while the failed scan's modules still exist in `module_id_to_idx`
   and the live edge list.
 
-A build that fails after its scan updated the cache has merged the scanned modules, so a later build would not fetch them again, and an error that depends on fetching them would not come back: a problem a plugin collects while transforming and reports in `buildEnd`, for example. `repair_cache_after_failed_build` therefore queues the files the scan fetched in `ScanStageCache::pending_build_rescans`, again only those the graph still needs (`ScanStageCache::still_needed`), and every build fetches them again, through `pending_rescans`, until one gets through its scan. HMR updates leave that queue alone, because they do not run `buildEnd`.
+A build that fails after its scan updated the cache has merged the scanned modules, so a later build would not fetch them again, and an error that depends on fetching them would not come back: a problem a plugin collects while transforming and reports in `buildEnd`, for example. `repair_cache_after_failed_build` therefore queues the files the scan fetched in `ScanStageCache::pending_build_rescans`, again only those the graph still needs (`ScanStageCache::still_needed`), and every build fetches them again, through `pending_rescans`, until one gets through its scan. It marks the other files like a failed scan does. A file deleted since then is dropped instead. HMR updates leave that queue alone, because they do not run `buildEnd`.
 
 The invariant this buys: **between builds the cache is either empty or a
 valid graph any partial scan can build on.** The cache is empty (`snapshot`
@@ -249,6 +266,84 @@ a stale value is still a valid value, and the next successful build updates it a
 The general rule for a torn-window repair: restore a _structurally consistent_
 cache; where content freshness can't be guaranteed under partial failure,
 confine the staleness to fields that are safe to be stale.
+
+### Files that no entry reaches
+
+A file that a failed build does not queue keeps the code of its last
+successful scan in the graph. `ScanStageCache::fetch_when_reached` makes sure
+that this code is not used again without a new fetch: a scan that resolves an
+import to a marked module fetches it again. So an import that comes back
+fetches the chain down to the broken file, and its error comes back. Example:
+`main.js` imports `a.js`, `a.js` imports `b.js`, and `b.js` is broken, so it
+waits in `pending_rescans`.
+
+```mermaid
+flowchart LR
+  main["main.js (entry)"] -. "import removed, then added back" .-> a["a.js (marked)"]
+  a --> b["b.js (broken, marked)"]
+```
+
+1. An edit removes the import of `a.js`. The update retries `b.js` and fails
+   once. No entry reaches `b.js` any more, so `b.js` is not queued, and
+   `a.js` and `b.js` are marked. Later updates work, as a fresh build does.
+2. An edit adds the import back. The scan meets `a.js` as `Invalidate` and
+   fetches it, then `b.js`, so the update reports the error of `b.js` again.
+   The edited `main.js` is queued, so every later update reports the error
+   too, until `b.js` is fixed.
+
+`ScanStageCache::merge` removes the modules that a scan fetched from
+`fetch_when_reached`. The HMR stage counts them as changed, so a patch carries
+their code, unless their output is the same (see "Refetch and stamp" in
+[dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
+
+- A module fetched this way skips the resets that a changed module gets before
+  its scan: the module options from its hooks (`module_side_effects_overrides`,
+  `reset_js_module_options`) and `refresh_package_json`. No event changed its
+  file since its last fetch, so its hooks see the same input, and the import
+  that reaches it gives a fresh resolution. `ModuleLoader::fetch_modules` still
+  drops the `barrel_infos` and the `this.load` state of every marked module.
+  It does this before any task starts, because a reset after a `this.load`
+  call would drop the call's waiter.
+- A lazy compile that fetches a marked module again renders the module before
+  and after the fetch. When the code changed, the compile counts as a lost HMR
+  update (`Bundler::lost_hmr_update`), so every client reloads through the next
+  full build. A lazy chunk cannot give the new code to a client that already
+  ran the module: the runtime keeps the exports of the first run (`initModule`
+  in `crates/rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js`). The
+  compile gets new code only after a change that no successful scan brought
+  into the graph. Examples: the missing import of a marked broken file is
+  created; an edit of a marked module comes in an update that fails on another
+  file, so the revert marks the module again; a `hotUpdate` hook kept the edit
+  out of the update. The visiting tab still runs the route once with its old
+  copy, before the reload arrives. A tab that never held the module reloads
+  too.
+- The reload comes with a full build. When another reached file is broken at
+  that time, the full build fails and empties the cache, so every lazy visit
+  fails with "the last full build failed" until that file is fixed. Any lost
+  HMR update works this way.
+- A rebuild usually fetches a marked module only after the HMR stage of its
+  task fetched it. In rare cases a rebuild fetches one on its own: a
+  `hotUpdate` hook kept the edited file out of the HMR stage, the HMR stage
+  failed before its fetch, a save landed between the HMR stage and the
+  rebuild, or a file that a partial rebuild retries imports it. A rebuild
+  retries the files of `pending_build_rescans`, and the files of
+  `pending_rescans` when no HMR stage ran before it (for example the proxy
+  of a failed visit). Then no patch carries the new code, and no reload
+  follows.
+- An edit of a module that no entry reaches fetches it, as before. When it
+  imports a marked broken file, that update fetches the file and fails once,
+  although a fresh build would not load either file. The failed scan marks
+  both again.
+- A visit of a lazy route whose proxy is marked serves the graph's copy
+  without a scan (`HmrStage::compile_lazy_entry`). Only a tab that runs old
+  code visits such a route: when an import of the route comes back, the HMR
+  update fetches the proxy and the route first.
+
+Tests in `crates/rolldown_dev/src/dev_engine.rs`:
+`dropped_file_reports_its_error_when_its_import_comes_back`,
+`dropped_file_fetched_again_is_patched`,
+`lazy_compile_reloads_when_a_marked_module_changed` and
+`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`.
 
 ## BundleMode
 

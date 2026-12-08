@@ -25,9 +25,11 @@ pub struct Bundler {
   ///
   /// A failure in step 1 leaves the graph unchanged, so the next update retries the edit. A
   /// failure in step 2 or 3 loses the edit: no client ran it, and the graph already has it.
-  /// This flag records that loss. While it is set, the dev engine reloads every client and
-  /// runs a full build. A successful full build clears it. It lives outside `cache` because
-  /// a full scan drops `cache`, even when the scan fails.
+  /// This flag records that loss. A lazy compile sets it too, when it fetches a module of
+  /// `ScanStageCache::fetch_when_reached` again and the module's code changed. A client that holds
+  /// the old copy keeps it. While the flag is set, the dev engine reloads every client and runs a
+  /// full build. A successful full build clears it. It lives outside `cache` because a full scan
+  /// drops `cache`, even when the scan fails.
   pub(super) lost_hmr_update: bool,
   /// The modules that the last successful `compute_hmr_update_for_file_changes` merged, by
   /// module id. See `mark_hmr_merged_modules_read_again`.

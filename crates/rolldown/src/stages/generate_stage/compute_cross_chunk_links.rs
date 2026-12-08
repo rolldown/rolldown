@@ -1791,7 +1791,10 @@ impl GenerateStage<'_> {
   pub(super) fn entry_can_export_bindings(&self, entry: ModuleIdx) -> bool {
     // With a dropped signature, a CommonJS entry runs its dependencies through its wrapper.
     !matches!(self.link_output.metas[entry].wrap_kind(), WrapKind::Cjs)
-      || (matches!(self.options.format, OutputFormat::Esm) && self.entry_preserves_signature(entry))
+      || (self.entry_preserves_signature(entry)
+        && !self.link_output.entries.get(&entry).is_some_and(|entry_points| {
+          entry_points.iter().any(|ep| self.cjs_entry_returns_module_exports(ep.kind, entry))
+        }))
   }
 
   pub(super) fn entry_exports_requiring_bindings(
@@ -1810,7 +1813,14 @@ impl GenerateStage<'_> {
       if full_signature { EntryPointKind::UserDefined } else { EntryPointKind::DynamicImport };
     let usage = &self.link_output.dynamic_import_exports_usage_map;
     let exports = meta.referenced_canonical_exports_symbols(entry, kind, usage, false);
-    itertools::Either::Right(exports.filter(|(name, _)| name.as_str() != "default"))
+    // Outside ESM, importing an external's binding here would `require` the external without the
+    // interop the chunk's own imports decide, so those names stay unregistered.
+    let symbols = &self.link_output.symbol_db;
+    itertools::Either::Right(exports.filter(move |(name, export)| {
+      let owner = symbols.canonical_ref_resolving_namespace(export.symbol_ref).owner;
+      name.as_str() != "default"
+        && (self.options.format.is_esm() || !self.link_output.module_table[owner].is_external())
+    }))
   }
 
   /// Register what the entry's export signature makes the chunk depend on: the canonical

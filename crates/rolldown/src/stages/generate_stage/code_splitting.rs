@@ -1196,6 +1196,19 @@ impl GenerateStage<'_> {
     }
   }
 
+  /// A user-defined wrapped CommonJS entry in `cjs` output with `exports` "auto" or "default":
+  /// its chunk renders `module.exports = require_x()` and none of the entry's other exports.
+  pub(super) fn cjs_entry_returns_module_exports(
+    &self,
+    kind: EntryPointKind,
+    entry: ModuleIdx,
+  ) -> bool {
+    matches!(kind, EntryPointKind::UserDefined)
+      && matches!(self.options.format, OutputFormat::Cjs)
+      && matches!(self.options.exports, OutputExports::Auto | OutputExports::Default)
+      && matches!(self.link_output.metas[entry].wrap_kind(), WrapKind::Cjs)
+  }
+
   fn init_entry_point(
     &self,
     chunk_graph: &mut ChunkGraph,
@@ -1232,11 +1245,7 @@ impl GenerateStage<'_> {
         match finalized_preserve_entry_signatures {
           // A CJS default entry returns module.exports; extra exports would overwrite that value.
           // See internal-docs/code-splitting/implementation.md.
-          _ if matches!(entry_point.kind, EntryPointKind::UserDefined)
-            && matches!(self.options.format, OutputFormat::Cjs)
-            && matches!(self.options.exports, OutputExports::Auto | OutputExports::Default)
-            && matches!(self.link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs) =>
-          {
+          _ if self.cjs_entry_returns_module_exports(entry_point.kind, module.idx) => {
             Some(PreserveEntrySignatures::Strict)
           }
           PreserveEntrySignatures::AllowExtension

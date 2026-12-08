@@ -7,7 +7,7 @@ use futures::channel::mpsc::unbounded;
 use futures::{FutureExt, future::Shared};
 #[cfg(feature = "testing")]
 use rolldown_common::WatcherChangeKind;
-use rolldown_common::{ClientHave, HmrLazyChunkOutput, HmrPatch, HmrPullResponse};
+use rolldown_common::{ClientHave, ClientHaveError, HmrLazyChunkOutput, HmrPatch, HmrPullResponse};
 use rolldown_error::{BuildResult, ResultExt};
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
 use rolldown_utils::{dashmap::FxDashSet, futures::try_spawn};
@@ -82,11 +82,7 @@ impl DevEngine {
 
     let (coordinator_tx, coordinator_rx) = unbounded::<CoordinatorMsg>();
 
-    let ctx = Arc::new(DevContext {
-      options: normalized_options,
-      coordinator_tx: coordinator_tx.clone(),
-      last_task_errored: std::sync::atomic::AtomicBool::new(false),
-    });
+    let ctx = Arc::new(DevContext::new(normalized_options, coordinator_tx.clone()));
 
     let watcher_config = FsWatcherConfig {
       enabled: !ctx.options.disable_watcher,
@@ -298,22 +294,38 @@ impl DevEngine {
     Ok(())
   }
 
+  /// The have-set of a pull, or the reason the client must reload.
+  fn pull_have(&self, bundler: &Bundler, query: &str) -> Result<ClientHave, String> {
+    let session = bundler.hmr_session().lock();
+    let output_generation = self.dev_context.output_generation();
+    let have = match ClientHave::parse_query(query, session.num_count(), output_generation) {
+      Ok(have) => have,
+      Err(ClientHaveError::Malformed(reason)) => return Err(reason),
+      Err(ClientHaveError::NoGeneration { epoch }) => {
+        // The session's own generation passes every generation check, so only the epoch check
+        // runs. A client of another engine gets that reason.
+        let have = ClientHave { epoch, generation: session.generation(), ..ClientHave::default() };
+        return Err(session.reload_reason(&have).unwrap_or_else(|| {
+          "the query has no `g`, and no build produced an output yet".to_owned()
+        }));
+      }
+    };
+    session.reload_reason(&have).map_or(Ok(have), Err)
+  }
+
   /// Renders the patch a client asks for. `query` is the query string of the patch request
-  /// (see `ClientHave::parse_query`). A query that does not parse gets a reload.
+  /// (see `ClientHave::parse_query`). A query with no `g` is read as of the generation of the
+  /// last output. A query that does not parse gets a reload.
   pub async fn render_patch(&self, query: &str) -> BuildResult<HmrPullResponse<HmrPatch>> {
     self.create_error_if_closed()?;
     let mut bundler = self.bundler.lock().await;
-    let num_count = bundler.hmr_session().lock().num_count();
-    let have = match ClientHave::parse_query(query, num_count) {
+    // The reload check comes before the lost update: a recovery that started, even one whose
+    // full build failed, makes every older client too old. So only the first pull of each lost
+    // update queues a task, and a failed full build is not retried on every pull.
+    let have = match self.pull_have(&bundler, query) {
       Ok(have) => have,
       Err(reason) => return Ok(HmrPullResponse::Reload { reason }),
     };
-    // Checked before the lost update: a recovery that started, even one whose full build
-    // failed, makes every older client too old. So only the first pull of each lost update
-    // queues a task, and a failed full build is not retried on every pull.
-    if let Some(reason) = bundler.hmr_reload_reason(&have) {
-      return Ok(HmrPullResponse::Reload { reason });
-    }
     // The graph holds an edit that no stamp records, so a payload could mix it with modules
     // that the client already ran. Reload instead, and start the task that reloads every
     // client onto a full build. This does not loop: Vite sends the reload only after a
@@ -336,7 +348,8 @@ impl DevEngine {
   /// # Arguments
   /// * `proxy_module_id` - The proxy module ID (with ?rolldown-lazy=1 suffix)
   /// * `query` - The query string of the lazy request, which describes what the client holds
-  ///   (see `ClientHave::parse_query`). A query that does not parse gets a reload.
+  ///   (see `ClientHave::parse_query`). A query with no `g` is read as of the generation of
+  ///   the last output. A query that does not parse gets a reload.
   ///
   /// # Errors
   /// - If the module is not a lazy proxy from an earlier build
@@ -351,16 +364,12 @@ impl DevEngine {
   ) -> BuildResult<HmrPullResponse<HmrLazyChunkOutput>> {
     self.create_error_if_closed()?;
     let mut bundler = self.bundler.lock().await;
-    let num_count = bundler.hmr_session().lock().num_count();
-    let have = match ClientHave::parse_query(query, num_count) {
+    // Checked before the proxy is marked as fetched, so a client that must reload changes
+    // nothing.
+    let have = match self.pull_have(&bundler, query) {
       Ok(have) => have,
       Err(reason) => return Ok(HmrPullResponse::Reload { reason }),
     };
-    // Checked before the proxy is marked as fetched, so a client that must reload changes
-    // nothing.
-    if let Some(reason) = bundler.hmr_reload_reason(&have) {
-      return Ok(HmrPullResponse::Reload { reason });
-    }
 
     // Mark the proxy module as fetched BEFORE compilation.
     // This changes the content returned by the lazy compilation plugin's load hook
@@ -921,7 +930,7 @@ mod tests {
     name: &str,
     files: &[(&str, &str)],
     on_hmr_updates: Option<crate::OnHmrUpdatesCallback>,
-    on_output: crate::OnOutputCallback,
+    on_output: Option<crate::OnOutputCallback>,
     rebuild_strategy: crate::RebuildStrategy,
   ) -> (std::path::PathBuf, super::DevEngine) {
     use rolldown::{DevModeOptions, ExperimentalOptions};
@@ -947,7 +956,7 @@ mod tests {
       BundlerConfig::new(options, vec![]),
       crate::DevOptions {
         on_hmr_updates,
-        on_output: Some(on_output),
+        on_output,
         rebuild_strategy: Some(rebuild_strategy),
         watch: Some(crate::DevWatchOptions {
           enabled: Some(false),
@@ -994,7 +1003,7 @@ mod tests {
         ("dep.js", "export const value = 1;\n"),
       ],
       None,
-      on_output,
+      Some(on_output),
       crate::RebuildStrategy::Always,
     );
     engine.run().await.unwrap();
@@ -1050,7 +1059,7 @@ mod tests {
         ("dep.js", "export const value = 0;\n"),
       ],
       Some(on_hmr_updates),
-      on_output,
+      Some(on_output),
       crate::RebuildStrategy::Never,
     );
     let dep = dir.join("dep.js");
@@ -1099,6 +1108,89 @@ mod tests {
     std::fs::remove_dir_all(&dir).unwrap();
   }
 
+  /// A client that does not know the generation of its output leaves out `g`, and the engine
+  /// reads the query as of the generation of its last output. The engine has no `on_output`, so
+  /// it must keep that generation by itself.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_pull_with_no_generation_gets_the_generation_of_the_last_output() {
+    use rolldown_common::{ClientHave, HmrNumSet, HmrPatch, HmrPullResponse, WatcherChangeKind};
+    use rolldown_utils::indexmap::FxIndexMap;
+
+    let (dir, engine) = rebuild_fixture_with_files(
+      "pull-no-generation",
+      &[
+        ("main.js", "import { value } from './dep.js';\nconsole.log(value);\n"),
+        ("dep.js", "export const value = 0;\n"),
+      ],
+      None,
+      None,
+      crate::RebuildStrategy::Never,
+    );
+    let dep = dir.join("dep.js");
+    engine.set_hmr_epoch_for_testing(7).await;
+    let pull = async |epoch: u32| {
+      let executed = {
+        let bundler = engine.bundler.lock().await;
+        let session = bundler.hmr_session().lock();
+        HmrNumSet::from_nums(["main.js", "dep.js"].iter().filter_map(|id| session.num_of(id)))
+      };
+      let query = ClientHave { epoch, executed, ..ClientHave::default() }.to_query();
+      let query = query.replace("&g=0", "");
+      assert!(!query.contains("g="), "{query}");
+      engine.render_patch(&query).await.unwrap()
+    };
+    let expect_patch = |response: HmrPullResponse<HmrPatch>| match response {
+      HmrPullResponse::Payload(HmrPatch { code, .. }) => code,
+      HmrPullResponse::Reload { reason } => panic!("unexpected reload: {reason}"),
+    };
+    let expect_reload = |response: HmrPullResponse<HmrPatch>| match response {
+      HmrPullResponse::Reload { reason } => reason,
+      HmrPullResponse::Payload(_) => panic!("expected a reload"),
+    };
+
+    // No output yet. A client of another engine still learns that it belongs to another engine.
+    assert_eq!(expect_reload(pull(8).await), "the client belongs to another dev engine");
+    assert_eq!(
+      expect_reload(pull(7).await),
+      "the query has no `g`, and no build produced an output yet"
+    );
+
+    engine.run().await.unwrap();
+    let code = expect_patch(pull(7).await);
+    assert!(code.starts_with("const __rolldown_payload__ = __rolldown_runtime__.beginPayload(0);"));
+    assert!(!code.contains("catchUp("), "{code}");
+
+    // The update of generation 1 writes no output, so the client still runs the output of
+    // generation 0 and gets the catch-up.
+    let edit = async |value: u32| {
+      std::fs::write(&dep, format!("export const value = {value};\n")).unwrap();
+      engine
+        .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+          dep.clone(),
+          WatcherChangeKind::Update,
+        )]))
+        .await;
+    };
+    edit(1).await;
+    let code = expect_patch(pull(7).await);
+    assert!(
+      code.contains(r#"catchUp([{gen:1,changedIds:["dep.js"],staleIds:["dep.js"]}]);"#),
+      "{code}"
+    );
+
+    // An engine full reload (generation 2) makes every older client too old. Its full build
+    // writes the output of generation 2, and a client of that output is served.
+    engine.bundler.lock().await.lose_hmr_update_for_testing();
+    edit(2).await;
+    let code = expect_patch(pull(7).await);
+    assert!(code.starts_with("const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2);"));
+    assert!(!code.contains("catchUp("), "{code}");
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
   #[cfg(feature = "testing")]
   type RecordedUpdates =
     Arc<std::sync::Mutex<Vec<Result<(rolldown_common::HmrUpdate, Vec<String>), ()>>>>;
@@ -1136,7 +1228,7 @@ mod tests {
         ("dep.js", "export const value = 0;\n"),
       ],
       Some(on_hmr_updates),
-      on_output,
+      Some(on_output),
       crate::RebuildStrategy::Never,
     );
     engine.set_hmr_epoch_for_testing(7).await;
@@ -1401,7 +1493,7 @@ mod tests {
       &format!("save-after-hmr-stage-{}", case.name),
       case.initial,
       Some(on_hmr_updates),
-      Arc::new(|_: BuildResult<BundleOutput>| {}) as crate::OnOutputCallback,
+      None,
       crate::RebuildStrategy::Always,
     );
     *save.lock().unwrap() = case.save.map(|(file, content)| (dir.join(file), content));
@@ -4142,6 +4234,13 @@ mod tests {
     engine.bundler.lock().await.begin_hmr_full_reload();
     let response = engine.compile_lazy_entry(proxy.clone(), &have(0).to_query()).await;
     assert!(matches!(response.unwrap(), HmrPullResponse::Reload { .. }));
+    assert!(!is_fetched().await);
+    // A query with no `g` is read as of the last output, which is still the one of generation 0.
+    let no_generation = have(0).to_query().replace("&g=0", "");
+    let response = engine.compile_lazy_entry(proxy.clone(), &no_generation).await;
+    assert!(
+      matches!(response.unwrap(), HmrPullResponse::Reload { reason } if reason == "generation 0 is too old to catch up")
+    );
     assert!(!is_fetched().await);
 
     std::fs::write(dir.join("utils.js"), "export const u = 2;\n").unwrap();

@@ -1,7 +1,10 @@
 use std::{
   future::Future,
   pin::Pin,
-  sync::{Arc, atomic::AtomicBool},
+  sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+  },
 };
 
 use futures::future::Shared;
@@ -25,4 +28,27 @@ pub struct DevContext {
   /// (`BundlingTask::should_clear_resolver_cache`). Written at the end of every
   /// task; tasks are serialized by the coordinator.
   pub last_task_errored: AtomicBool,
+  /// See `output_generation`. `u64::MAX` until the first successful build.
+  output_generation: AtomicU64,
+}
+
+impl DevContext {
+  pub fn new(options: NormalizedDevOptions, coordinator_tx: CoordinatorSender) -> Self {
+    Self {
+      options,
+      coordinator_tx,
+      last_task_errored: AtomicBool::new(false),
+      output_generation: AtomicU64::new(u64::MAX),
+    }
+  }
+
+  /// The HMR generation of the last successful build's output. A pull that has no `g` gets
+  /// it (see `ClientHave::parse_query`).
+  pub fn output_generation(&self) -> Option<u32> {
+    u32::try_from(self.output_generation.load(Ordering::SeqCst)).ok()
+  }
+
+  pub fn set_output_generation(&self, generation: u32) {
+    self.output_generation.store(u64::from(generation), Ordering::SeqCst);
+  }
 }

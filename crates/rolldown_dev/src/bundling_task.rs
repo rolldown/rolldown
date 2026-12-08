@@ -388,9 +388,16 @@ impl BundlingTask {
       }
     }
 
-    if let Err(err) = &build_result {
-      tracing::error!("[BundlingTask] rebuild failed: {:?}", err);
-      self.rebuild_errored = true;
+    match &build_result {
+      Ok(output) => {
+        if let Some(generation) = output.hmr_generation {
+          self.dev_context.set_output_generation(generation);
+        }
+      }
+      Err(err) => {
+        tracing::error!("[BundlingTask] rebuild failed: {:?}", err);
+        self.rebuild_errored = true;
+      }
     }
 
     // Call on_output callback if provided

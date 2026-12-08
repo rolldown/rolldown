@@ -212,15 +212,25 @@ before the first push:
   stale. The entry can be older than such a push. So when the entry ran
   and `missedUpdate()` holds, `ModuleRunner#import` pulls the catch-up
   and applies it before it returns (principle 4).
-- **No generation.** A page whose HTML Vite did not serve (backend
-  integration) has `knownGen = -1`. Its requests leave out `g`, and Vite
-  fills in the generation of the output it serves now, which is most
-  likely the output the page loaded. The client takes the generation from
-  the answer's `beginPayload(G)`. After a push the client pulls once even
-  when it can run the update, so it learns the generation early. Limit:
-  an update pushed after the page loaded and before it connected,
-  followed by a rebuild of the output before the first request, is not
-  caught up.
+- **No generation.** A client that cannot learn the generation of its
+  output has `knownGen = -1`, and its requests leave out `g`. Two clients
+  do this: a Vite page whose HTML Vite did not serve (backend
+  integration), and the default client of `dev()`
+  (`runtime-extra-dev-default.js`). The dev engine reads such a request
+  as of the generation of its last successful output
+  (`DevContext::output_generation`, filled in by `ClientHave::parse_query`),
+  which is most likely the output the page loaded. A `g` in the request
+  always wins, and Vite adds the same value itself before the engine sees
+  the request. Before the first successful build there is no such value,
+  and the request gets Reload; the epoch check still runs first. The
+  client takes the generation from the answer's `beginPayload(G)`. After a
+  push the client pulls once even when it can run the update, so it
+  learns the generation early. Limit: if the page missed updates and the
+  output was built again before its first request, the request names a
+  newer output than the one the page runs, and the changes in between are
+  not caught up. Updates are missed when they are pushed after the page
+  loaded and before it connected. The default client also misses them
+  while its socket is closed (see principle 8).
 
 Example: the page loads the output of gen 3, and its HTML says 3. The
 user saves `a.js` before the page connects. The push of gen 4 does not
@@ -523,8 +533,9 @@ export {};
 ```
 
 `reloadNeeded` calls `hooks.onReloadNeeded(reason)` once. The Vite
-hook requests a reload (Failure policy), and the standalone runtime
-calls `location.reload()`. After that, the runtime sends no more
+hook requests a reload (Failure policy), and the default client of
+`dev()` calls `location.reload()` unless it just reloaded for the same
+reason (principle 8). After that, the runtime sends no more
 requests: `ensureRunnable` returns `reload`, and a `requestLazy` or
 `loadDynamic` call rejects.
 
@@ -685,6 +696,25 @@ reload. So after a Reload answer or a missing factory, its next
 `import()` replaces the runtime in the same way, and Vite builds the
 output first when it is stale. The Node test client overrides
 `importPatch` too.
+
+The default client of `dev()` (`runtime-extra-dev-default.js`) is for
+hosts that bring no client. It has no walk and no hooks: every push
+reloads the page, and a Reload answer reloads it too. A page that already
+reloaded for the same reason in the last 5 seconds (kept in
+`sessionStorage`) does not reload again. It logs a warning and waits for
+the next push, so a full build that keeps failing does not reload the
+page forever. Its limits:
+
+- It does not handle a closed socket, a reconnect, or a page restored
+  from the back/forward cache. It also ignores the changes a catch-up
+  brings (`notifyCaughtUp` does nothing without hooks). So a page that
+  missed pushes while the same engine kept updating can run old code
+  without a reload. A page of a restarted engine still reloads, because
+  its epoch does not match.
+- A reload gets new code only when the server rebuilds a stale output
+  before it serves the page (`ensureLatestBundleOutput`).
+
+Hosts that need more use their own client, as Vite does.
 
 The runtime is a plain export (`rolldown/experimental/runtime`), and
 Vite extends the class instead of patching it. The `vite:beforeUpdate`

@@ -61,11 +61,47 @@ function reload(reason) {
   }
 }
 
-// Limit: this client never learns the generation of the output it runs, so its requests say
-// `g=0`. Once the session no longer catches up from generation 0 (after an engine full reload,
-// or after 64 updates), a pull gets Reload. It reloads on every update anyway, and dev servers
-// that serve pulls use their own client (Vite's reads the generation from the page).
+const RELOAD_GUARD_KEY = '__rolldown_hmr_reload__';
+const RELOAD_GUARD_MS = 5000;
+
+/**
+ * Reloads, unless the page already reloaded for the same reason in the last few seconds. Such a
+ * page would only get the same answer again, for example while the full build after an engine
+ * full reload keeps failing, and it would reload forever.
+ * @param {string} reason
+ */
+function reloadUnlessRepeated(reason) {
+  const now = Date.now();
+  /** @type {{ reason: string, time: number } | null} */
+  let last = null;
+  try {
+    last = JSON.parse(sessionStorage.getItem(RELOAD_GUARD_KEY) ?? 'null');
+  } catch {}
+  if (last?.reason === reason && now - last.time < RELOAD_GUARD_MS) {
+    console.warn(
+      `[hmr]: Full reload required (${reason}), but the page just reloaded for it. Waiting for the next update.`,
+    );
+    return;
+  }
+  try {
+    sessionStorage.setItem(RELOAD_GUARD_KEY, JSON.stringify({ reason, time: now }));
+  } catch {}
+  reload(reason);
+}
+
+// The client that `dev()` uses when no `implement` is given. It has no boundary walk, so every
+// push reloads the page. It cannot learn the generation of the output it loaded, so its requests
+// leave out `g`, and the engine fills in the generation of its last output.
+// Limits:
+// - It does not handle a closed socket, a reconnect, or a page restored from the back/forward
+//   cache, and it ignores the changes a catch-up brings (`notifyCaughtUp` does nothing here). So
+//   a page that missed pushes while the same engine kept updating can run old code without a
+//   reload. A page of a restarted engine still reloads: its epoch does not match.
+// - A reload gets new code only when the server rebuilds a stale output before it serves the
+//   page (`ensureLatestBundleOutput`).
+// Hosts that need more use their own client, as Vite does.
 class DefaultDevRuntime extends BaseDevRuntime {
+  knownGen = -1;
   /**
    * @type {Map<string, ModuleHotContext>}
    */
@@ -87,7 +123,7 @@ class DefaultDevRuntime extends BaseDevRuntime {
   reloadNeeded(reason) {
     const first = this.reloadReason === undefined;
     super.reloadNeeded(reason);
-    if (first) reload(reason);
+    if (first) reloadUnlessRepeated(reason);
   }
 }
 

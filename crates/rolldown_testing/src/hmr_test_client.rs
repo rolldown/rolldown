@@ -317,8 +317,8 @@ async fn decode_request(
   let bundler = dev_engine.bundler();
   let bundler = bundler.lock().await;
   let session = bundler.hmr_session().lock();
-  let have =
-    ClientHave::parse_query(query, session.num_count()).expect("the runtime builds valid queries");
+  let have = ClientHave::parse_query(query, session.num_count(), None)
+    .expect("the runtime builds valid queries");
   let ids = |set: &rolldown_common::HmrNumSet| {
     let mut ids = set
       .iter()

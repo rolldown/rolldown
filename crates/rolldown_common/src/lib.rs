@@ -143,7 +143,7 @@ pub use crate::{
     SharedFileEmitter,
   },
   hmr::{
-    client_have::{ClientHave, HmrNumSet},
+    client_have::{ClientHave, ClientHaveError, HmrNumSet},
     hmr_patch::{HmrPatch, HmrPullResponse},
     hmr_session::{HMR_CATCH_UP_RING_SIZE, HmrCatchUp, HmrRingEntry, HmrSession, SharedHmrSession},
     hmr_update::HmrUpdate,

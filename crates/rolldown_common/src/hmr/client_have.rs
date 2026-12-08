@@ -75,8 +75,8 @@ pub struct ClientHave {
   pub epoch: u32,
   /// `g`: the generation up to which the client heard of every update. Every factory it holds
   /// is fresh as of it. A client that does not know the generation of its output leaves `g` out,
-  /// and the dev server fills in the generation of the output it serves before the query gets
-  /// here.
+  /// and `parse_query` fills in the generation of the last output instead. A dev server that
+  /// knows a better value (Vite reads it from the page) adds `g` before the query gets here.
   pub generation: u32,
   /// `u`: the modules the client's update removes and runs again.
   pub update: HmrNumSet,
@@ -87,21 +87,45 @@ pub struct ClientHave {
   pub factories: HmrNumSet,
 }
 
+/// Why `ClientHave::parse_query` gave no have-set.
+#[derive(Debug)]
+pub enum ClientHaveError {
+  /// The query is not in the wire format.
+  Malformed(String),
+  /// The query has no `g`, and there is no output generation to fill in. `epoch` is the
+  /// query's `s`.
+  NoGeneration { epoch: u32 },
+}
+
 impl ClientHave {
   /// Accepts the query with or without the leading `?`, or a whole URL. `num_count` is the
   /// number of module numbers the session gave out; a set that names a higher number is
-  /// rejected.
-  pub fn parse_query(query: &str, num_count: u32) -> Result<Self, String> {
+  /// rejected. A missing `g` becomes `output_generation`, the generation of the last output.
+  ///
+  /// Limit of that fill: the client may run an older output than the last one. It then holds
+  /// factories that changed in between, and the session treats them as current. This happens
+  /// only when the client missed the updates in between, for example when its socket was
+  /// closed.
+  pub fn parse_query(
+    query: &str,
+    num_count: u32,
+    output_generation: Option<u32>,
+  ) -> Result<Self, ClientHaveError> {
     let query = query.split_once('?').map_or(query, |(_, query)| query);
     let mut epoch = None;
     let mut generation = None;
     let mut have = Self::default();
     for pair in query.split('&') {
       let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-      let number = || value.parse::<u32>().map_err(|_| format!("`{key}` is not a number"));
+      let number = || {
+        value
+          .parse::<u32>()
+          .map_err(|_| ClientHaveError::Malformed(format!("`{key}` is not a number")))
+      };
       let set = || {
-        HmrNumSet::decode(value, num_count)
-          .ok_or_else(|| format!("`{key}` is not a set of known module numbers"))
+        HmrNumSet::decode(value, num_count).ok_or_else(|| {
+          ClientHaveError::Malformed(format!("`{key}` is not a set of known module numbers"))
+        })
       };
       match key {
         "s" => epoch = Some(number()?),
@@ -112,8 +136,10 @@ impl ClientHave {
         _ => {}
       }
     }
-    have.epoch = epoch.ok_or("the query has no `s`")?;
-    have.generation = generation.ok_or("the query has no `g`")?;
+    have.epoch = epoch.ok_or(ClientHaveError::Malformed("the query has no `s`".to_owned()))?;
+    have.generation = generation
+      .or(output_generation)
+      .ok_or(ClientHaveError::NoGeneration { epoch: have.epoch })?;
     Ok(have)
   }
 
@@ -173,24 +199,39 @@ mod tests {
 
   #[test]
   fn parses_the_patch_query() {
-    let have = ClientHave::parse_query("/__rolldown_hmr_patch.js?s=42&g=3&u=bAg&f=bAQ&n=x1", 2)
-      .expect("valid query");
+    let have =
+      ClientHave::parse_query("/__rolldown_hmr_patch.js?s=42&g=3&u=bAg&f=bAQ&n=x1", 2, None)
+        .expect("valid query");
     assert_eq!((have.epoch, have.generation), (42, 3));
     assert_eq!(have.update.iter().collect::<Vec<_>>(), [1]);
     assert!(have.executed.is_empty());
     assert_eq!(have.factories.iter().collect::<Vec<_>>(), [0]);
     assert_eq!(have.to_query(), "s=42&g=3&u=bAg&f=bAQ");
-    assert_eq!(ClientHave::parse_query(&have.to_query(), 2).unwrap().factories, have.factories);
+    assert_eq!(
+      ClientHave::parse_query(&have.to_query(), 2, None).unwrap().factories,
+      have.factories
+    );
+  }
+
+  #[test]
+  fn a_missing_generation_takes_the_output_generation() {
+    assert_eq!(ClientHave::parse_query("s=1&n=x", 10, Some(4)).unwrap().generation, 4);
+    // A `g` in the query wins.
+    assert_eq!(ClientHave::parse_query("s=1&g=2", 10, Some(4)).unwrap().generation, 2);
+    assert!(matches!(
+      ClientHave::parse_query("s=1", 10, None),
+      Err(ClientHaveError::NoGeneration { epoch: 1 })
+    ));
   }
 
   #[test]
   fn rejects_bad_queries() {
-    ClientHave::parse_query("g=1", 10).unwrap_err();
-    ClientHave::parse_query("s=1", 10).unwrap_err();
-    ClientHave::parse_query("s=x&g=1", 10).unwrap_err();
-    ClientHave::parse_query("s=1&g=1&u=b***", 10).unwrap_err();
-    ClientHave::parse_query("s=1&g=1&u=dAA", 10).unwrap_err();
-    ClientHave::parse_query("s=1&g=1&e=", 10).unwrap_err();
-    ClientHave::parse_query("s=1&g=1&f=bAQ", 0).unwrap_err();
+    ClientHave::parse_query("g=1", 10, None).unwrap_err();
+    ClientHave::parse_query("s=1", 10, None).unwrap_err();
+    ClientHave::parse_query("s=x&g=1", 10, None).unwrap_err();
+    ClientHave::parse_query("s=1&g=1&u=b***", 10, None).unwrap_err();
+    ClientHave::parse_query("s=1&g=1&u=dAA", 10, None).unwrap_err();
+    ClientHave::parse_query("s=1&g=1&e=", 10, None).unwrap_err();
+    ClientHave::parse_query("s=1&g=1&f=bAQ", 0, None).unwrap_err();
   }
 }

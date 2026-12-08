@@ -2,6 +2,7 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 
 import { RUNTIME_MODULE_ID } from 'rolldown';
 import { dev } from 'rolldown/experimental';
@@ -106,6 +107,64 @@ test(
     expect(runtimeModuleCode?.split('class DevRuntime')).toHaveLength(2);
   },
 );
+
+/** Runs the default client as a page would, with `now` as the time. */
+function loadDefaultClient(storage: Map<string, string>, now: number) {
+  const read = (file: string) =>
+    fs.readFileSync(new URL(`../../../../crates/${file}`, import.meta.url), 'utf8');
+  // Without `export`, the files run as one script.
+  const source = [
+    'rolldown/src/runtime/runtime-base.js',
+    'rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js',
+    'rolldown_plugin_hmr/src/runtime/runtime-extra-dev-default.js',
+  ]
+    .map(read)
+    .join('\n')
+    .replaceAll('$ADDR', 'example.test:1234')
+    .replace(/^export /gm, '');
+  const page = {
+    location: { reload: vi.fn() },
+    console: { log() {}, debug() {}, warn: vi.fn() },
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    WebSocket: class {},
+    crypto: { randomUUID: () => 'client' },
+    URL,
+    Date: { now: () => now },
+  } as Record<string, any>;
+  vm.runInNewContext(source, page);
+  return page;
+}
+
+test('the default client leaves out the generation it does not know', () => {
+  const { __rolldown_runtime__: runtime } = loadDefaultClient(new Map(), 0);
+  expect(runtime.encodeHave(new Set())).not.toContain('g=');
+});
+
+test('the default client does not reload again for the same reason right after a reload', () => {
+  const storage = new Map<string, string>();
+  const reason = 'generation 0 is too old to catch up';
+
+  const first = loadDefaultClient(storage, 10_000);
+  first.__rolldown_runtime__.reloadNeeded(reason);
+  expect(first.location.reload).toHaveBeenCalledTimes(1);
+
+  // The reloaded page gets the same answer: it waits for the next push instead.
+  const second = loadDefaultClient(storage, 11_000);
+  second.__rolldown_runtime__.reloadNeeded(reason);
+  expect(second.location.reload).not.toHaveBeenCalled();
+  expect(second.console.warn).toHaveBeenCalledTimes(1);
+
+  const otherReason = loadDefaultClient(storage, 11_000);
+  otherReason.__rolldown_runtime__.reloadNeeded('the client belongs to another dev engine');
+  expect(otherReason.location.reload).toHaveBeenCalledTimes(1);
+
+  const later = loadDefaultClient(storage, 30_000);
+  later.__rolldown_runtime__.reloadNeeded(reason);
+  expect(later.location.reload).toHaveBeenCalledTimes(1);
+});
 
 test('registerGraph maintains static + dynamic reverse indexes; getImporters unions them', async () => {
   const { runtime } = await createRuntime();

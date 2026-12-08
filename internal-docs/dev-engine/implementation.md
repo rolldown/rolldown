@@ -76,6 +76,7 @@ pub struct DevContext {
   pub options: NormalizedDevOptions,
   pub coordinator_tx: CoordinatorSender,   // clone to send messages in
   pub last_task_errored: AtomicBool,
+  output_generation: AtomicU64,            // read through `output_generation()`
 }
 ```
 
@@ -83,6 +84,11 @@ pub struct DevContext {
   (`BundlingTask::run`); the next HMR compute reads it as
   `last_build_errored` to turn off unchanged-output suppression, and the
   next task reads it to clear the resolver cache (§9c).
+- `output_generation` — the HMR generation of the last successful
+  build's output (`BundleOutput::hmr_generation`). `BundlingTask::rebuild`
+  writes it after the warnings are emitted and before `on_output`, also
+  when there is no `on_output`. A pull with no `g` is read as of it
+  (see "Inside `render_patch`").
 
 The engine keeps **no state per client**. The HMR state that all clients
 share is the **HMR session** (`HmrSession`,
@@ -656,7 +662,7 @@ client runs the new `a.js` next to the old `b.js`.
 
 ```mermaid
 flowchart TD
-  R[patch request] --> C{hmr_reload_reason}
+  R[patch request] --> C{pull_have: reload reason?}
   C -->|Some| A[Reload, queue nothing]
   C -->|None| L{lost update pending?}
   L -->|yes| B[Reload + RecoverLostHmrUpdate]
@@ -688,8 +694,9 @@ triggers above:
 - Only the first patch request of each lost update queues a task. The
   recovery task calls `begin_hmr_full_reload` before it builds, so every
   client from before it is too old. `DevEngine::render_patch` checks
-  `hmr_reload_reason` before the lost-update flag, so such a request gets
-  `Reload` and queues nothing, also after the full build failed.
+  the reload reason (`DevEngine::pull_have`) before the lost-update
+  flag, so such a request gets `Reload` and queues nothing, also after
+  the full build failed.
 - A `Reload` answer to a patch request does not reload the tab at once.
   Vite's runtime sends `vite:bundled-dev:reload-needed`, and Vite sends
   the reload only after a successful build. So the reloaded page cannot
@@ -1016,10 +1023,14 @@ Known gap, kept on purpose for now:
 `DevEngine::render_patch(query)` takes the bundler lock, like
 `compile_lazy_entry`, and parses the query with the session's number
 count (`ClientHave::parse_query`,
-`crates/rolldown_common/src/hmr/client_have.rs`). A query that does not
-parse gets `HmrPullResponse::Reload`: a set that is not a `b…` bitset,
-or a number at or above the count. A pull that arrives during a rebuild
-waits for it.
+`crates/rolldown_common/src/hmr/client_have.rs`, called from
+`DevEngine::pull_have`). A query that does not parse gets
+`HmrPullResponse::Reload`: a set that is not a `b…` bitset, or a number
+at or above the count. A query with no `g` gets the generation of the
+last output (`DevContext::output_generation`); before the first
+successful build it gets `Reload`, after the epoch check. See
+[hmr/design.md](../hmr/design.md) ("No generation") for the limit of
+that value. A pull that arrives during a rebuild waits for it.
 
 `HmrStage::render_patch(&have)`:
 

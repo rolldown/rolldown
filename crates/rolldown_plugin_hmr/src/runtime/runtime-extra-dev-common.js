@@ -211,7 +211,7 @@ export class DevRuntime {
    * is fresh as of this generation. It starts at the generation of the output the page loaded
    * (`setOutputGeneration`). A push raises it only to the next generation, and a catch-up to the
    * server's generation. -1 means the client does not know the generation of its output: then a
-   * request leaves out `g`, and the server uses the generation of the output it serves.
+   * request leaves out `g`, and the dev engine uses the generation of its last output.
    */
   knownGen = 0;
   /**

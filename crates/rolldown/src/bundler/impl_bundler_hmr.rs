@@ -120,11 +120,6 @@ impl Bundler {
     hmr_stage.compile_lazy_entry(&module_id, have, merged).await
   }
 
-  /// The reason the session cannot serve this client, if any.
-  pub fn hmr_reload_reason(&self, have: &ClientHave) -> Option<String> {
-    self.bundle_factory.hmr_session.lock().reload_reason(have)
-  }
-
   /// Starts a new session with `epoch`. Call it before the first build.
   pub fn set_hmr_epoch(&self, epoch: u32) {
     *self.bundle_factory.hmr_session.lock() = HmrSession::new(epoch);

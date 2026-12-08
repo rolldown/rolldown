@@ -59,14 +59,14 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
   If any of these does not hold, leave inlining off and report which setting.
 - Check whether code outside the bundle uses any browser entry exports.
   Look for another project, a framework loader, or a script on the host page that depends on them.
-  `preserveEntrySignatures: false` lets Rolldown remove unused entry exports.
-  Leave inlining off if consumers need those exports and explain why.
-- Inlining requires an effective `preserveEntrySignatures: false`.
+  `preserveEntrySignatures: false` lets Rolldown remove unused entry exports, and `'exports-only'` keeps them.
+- Inlining requires `preserveEntrySignatures` set explicitly to `false` or `'exports-only'`.
   For a standalone Rolldown browser app with no entry export consumers, set it to `false` in the trials if it is unset.
-  Keep that setting if you enable inlining.
-  Vite normally sets it to `false` for a browser app.
-  If the build uses a different signature mode, keep it and leave inlining off.
-  Report the unsupported mode, such as `'exports-only'` in React Router framework mode.
+  If consumers need entry exports, use `'exports-only'`.
+  It inlines fewer chunks than `false`, because a common chunk keeps its own file when an entry exports a binding declared in it.
+  Keep the setting you used if you enable inlining.
+  Vite normally sets it to `false` for a browser app, and React Router framework mode uses `'exports-only'`.
+  If the build uses `'strict'` or `'allow-extension'`, keep it, leave inlining off, and report the mode.
 - In Rolldown, the option goes under `output.codeSplitting`.
   In a Vite app that only builds for the browser, use `build.rolldownOptions.output.codeSplitting`.
   If the Vite config also builds for SSR, use `environments.client.build.rolldownOptions.output.codeSplitting`.

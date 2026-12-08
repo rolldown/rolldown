@@ -836,9 +836,12 @@ So:
     `pending_rescans`
   - a partial build: its changed paths, `pending_rescans` and
     `pending_build_rescans`
-  - the lazy route scan (`scan_lazy_routes`): nothing. It reads again
-    only the proxies it lists, and no pull and no payload uses the
-    factory of a proxy, because `requestLazy` runs the real module.
+  - the lazy route scan (`scan_lazy_routes`): nothing. Of the modules
+    already in the graph, it reads again the proxies it lists and the
+    marked modules it reaches, such as a target that is in the graph only
+    as a marked module. No pull and no payload uses the factory of a
+    proxy, because `requestLazy` runs the real module. The next point
+    covers the marked modules.
 - After each of these partial scans, the cache drops the factories of
   the modules of `ScanStageCache::fetch_when_reached` that the scan
   fetched again. Only the scan shows which ones it reaches. A lazy scan
@@ -846,7 +849,7 @@ So:
   when the module's code changed, not when only its sourcemap changed.
   The HMR stage and `scan_lazy_routes` drop the modules that the scan
   output holds. A partial build drops the modules whose source string is
-  a new one after the build (`Bundler::forget_refetched_marked_modules`).
+  a new one after the build (`Bundler::after_marked_modules_refetch`).
   Example: `b.js` is marked, and a tab pulled it before, so its factory
   is kept. `b.js` is saved, and before its watch event runs, a tab visits
   a new route that imports `b.js`. The scan of that route fetches the new

@@ -131,7 +131,7 @@ HMR factories, keyed by each module's stamp (see
 (`forget_rendered_factories`): a full scan clears it, and a partial scan drops
 the factories of its changed paths and of both queues of failed scans
 (`pending_rescans`, `pending_build_rescans`). After a partial scan,
-`forget_refetched_marked_modules` drops the factories of the modules of
+`after_marked_modules_refetch` drops the factories of the modules of
 `fetch_when_reached` that the scan fetched again (see "Files that no entry
 reaches").
 
@@ -348,10 +348,10 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   rebuild, or a file that a partial rebuild retries imports it. A rebuild
   retries the files of `pending_build_rescans`, and the files of
   `pending_rescans` when no HMR stage ran before it (for example the proxy
-  of a failed visit). No patch carries the new code then. So a partial
-  rebuild records the graph's source of each marked module before its scan
-  (`Bundler::record_marked_modules`), and compares it with the graph's after
-  the build (`Bundler::mark_lost_hmr_update_if_marked_modules_changed`).
+  of a failed visit). No patch carries the new code then. So
+  `Bundler::incremental_bundle` records the graph's source of each marked
+  module before a partial scan (`record_marked_modules`), and compares it
+  with the graph's after the build (`after_marked_modules_refetch`).
   When a source changed, the rebuild counts a lost HMR update, and the next
   task reloads every client through a full build. With a save in the window,
   the save queues that task. Otherwise the reload waits for the next task of

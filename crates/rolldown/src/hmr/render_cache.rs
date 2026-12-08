@@ -168,9 +168,12 @@ impl HmrRenderCache {
     self.clear_payloads();
   }
 
-  /// Call before a partial scan that reads `modules` again. It removes their factories: a
-  /// module read again can change without a new stamp. Example: an edit that moves code down
-  /// one line renders the same code, so the HMR stage stamps nothing, but the sourcemap changes.
+  /// Removes the factories of `modules`: a module that a scan reads again can change without a
+  /// new stamp. Example: an edit that moves code down one line renders the same code, so the HMR
+  /// stage stamps nothing, but the sourcemap changes. Call it at two points of a partial scan:
+  /// - before the scan, for the modules that it reads again
+  /// - after the fetch, for the modules of `ScanStageCache::fetch_when_reached` that it fetched
+  ///   again. Only the fetch shows which of them it reaches.
   pub fn forget(&mut self, cache: &ScanStageCache, modules: impl IntoIterator<Item = ModuleIdx>) {
     if !cache.has_snapshot() {
       self.clear();

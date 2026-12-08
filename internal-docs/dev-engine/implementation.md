@@ -1308,13 +1308,13 @@ task of the save                                              -> lost update, re
 ```
 
 The save's task changes only `x.js`, so `hmr_resend_modules` cannot help:
-it acts only on a module that the next update changes. So `rebuild` calls
-`Bundler::record_marked_modules` before the scan, under the same lock as
-the build. It records the graph's source of each marked module, by index,
-because a partial scan keeps the index of every module. A full scan, or
-an empty set, records nothing. After the build,
-`Bundler::mark_lost_hmr_update_if_marked_modules_changed` compares each
-recorded source with the graph's. When one differs, it sets
+it acts only on a module that the next update changes. So the build that
+`rebuild` runs (`Bundler::incremental_bundle`) calls
+`record_marked_modules` before a partial scan. It records the graph's
+source of each marked module, by index, because a partial scan keeps the
+index of every module. A full scan, or an empty set, records nothing.
+After the build, `after_marked_modules_refetch` compares each recorded
+source with the graph's. When one differs, it sets
 `lost_hmr_update`, as a lazy compile does for a marked module it fetches.
 The next task then reloads every client through a full build (§9b). Like
 `mark_hmr_merged_modules_read_again`, it compares source, not rendered

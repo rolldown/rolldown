@@ -5,7 +5,7 @@ use crate::{Bundle, types::bundle_output::BundleOutput};
 #[cfg(feature = "experimental")]
 use arcstr::ArcStr;
 #[cfg(feature = "experimental")]
-use rolldown_common::{BundleMode, Module, ModuleIdx, ScanMode};
+use rolldown_common::{BundleMode, ModuleIdx, ScanMode};
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
 #[cfg(feature = "experimental")]
@@ -110,14 +110,14 @@ impl Bundler {
       // internal-docs/bundler-data-lifecycle/implementation.md.
       self.lost_hmr_update = false;
     }
-    self.forget_refetched_marked_modules(marked_modules);
+    self.after_marked_modules_refetch(marked_modules);
     output
   }
 
   /// A full scan can change any module without a stamp, so every rendered HMR factory goes. A
   /// partial scan reads again its paths and both queues of earlier failures, so their factories
   /// go before it. It also fetches again the marked modules that it reaches; only the scan tells
-  /// which, so `forget_refetched_marked_modules` drops those after it.
+  /// which, so `after_marked_modules_refetch` drops those after it.
   fn forget_rendered_factories(&mut self, scan_mode: &ScanMode<ArcStr>) {
     let ScanMode::Partial(paths) = scan_mode else {
       self.hmr_render_cache.clear();
@@ -133,23 +133,50 @@ impl Bundler {
     self.hmr_render_cache.forget_rescanned(cache, changed.chain(failed_builds));
   }
 
-  /// Drops the factories of the modules of `ScanStageCache::fetch_when_reached` that a partial
-  /// scan fetched again: the fetch moves no stamp. `recorded` is from `record_marked_modules`
-  /// before the scan. The source is compared by pointer, because a fetch of the same source can
-  /// still bring a new sourcemap chain from the plugins.
-  fn forget_refetched_marked_modules(&mut self, recorded: Vec<(ModuleIdx, ArcStr)>) {
+  /// Records the graph's source of each module of `ScanStageCache::fetch_when_reached`, for
+  /// `after_marked_modules_refetch`. The record is by index, because a partial scan keeps the
+  /// index of every module.
+  fn record_marked_modules(&self) -> Vec<(ModuleIdx, ArcStr)> {
+    let Some(snapshot) = self.cache.snapshot() else { return Vec::new() };
+    self
+      .cache
+      .fetch_when_reached
+      .iter()
+      .filter_map(|&idx| {
+        let module = snapshot.module_table.modules.get(idx)?.as_normal()?;
+        Some((idx, module.ecma_view.source.clone()))
+      })
+      .collect()
+  }
+
+  /// A partial scan fetches again each marked module that an import reaches. The fetch moves no
+  /// stamp, so:
+  /// - The factory of such a module goes. A new source string counts as a fetch, even with the
+  ///   same text, because the plugins can still bring a new sourcemap chain.
+  /// - When the text changed, this counts a lost HMR update: a client that ran the graph's old
+  ///   copy keeps it, so the dev engine reloads every client through a full build. Only a dev
+  ///   rebuild scans partially.
+  ///
+  /// `recorded` is from `record_marked_modules` before the scan.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Files that no entry reaches").
+  fn after_marked_modules_refetch(&mut self, recorded: Vec<(ModuleIdx, ArcStr)>) {
     let Some(snapshot) = self.cache.snapshot() else { return };
     let modules = &snapshot.module_table.modules;
+    let mut text_changed = false;
     let refetched = recorded
       .into_iter()
-      .filter(|(idx, source)| {
-        modules
-          .get(*idx)
-          .and_then(Module::as_normal)
-          .is_some_and(|module| !ArcStr::ptr_eq(&module.ecma_view.source, source))
+      .filter_map(|(idx, source)| {
+        let module = modules.get(idx)?.as_normal()?;
+        if ArcStr::ptr_eq(&module.ecma_view.source, &source) {
+          return None;
+        }
+        text_changed |= module.ecma_view.source != source;
+        Some(idx)
       })
-      .map(|(idx, _)| idx)
       .collect::<Vec<_>>();
+    if text_changed {
+      self.lost_hmr_update = true;
+    }
     self.hmr_render_cache.forget(&self.cache, refetched);
   }
 }

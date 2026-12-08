@@ -8,7 +8,7 @@ use rolldown_common::SourceMapGenMsg;
 use rolldown_common::{
   EntryPoint, FlatOptions, HybridIndexVec, Module, ModuleId, ModuleIdx, ModuleTable,
   PreserveEntrySignatures, ResolvedId, RuntimeModuleBrief, ScanMode, StmtInfos, SymbolRefDb,
-  dynamic_import_usage::DynamicImportExportsUsage, side_effects::HookSideEffects,
+  side_effects::HookSideEffects,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_error::{BuildDiagnostic, BuildResult};
@@ -51,8 +51,6 @@ pub struct NormalizedScanStageOutput {
   pub symbol_ref_db: SymbolRefDb,
   pub runtime: RuntimeModuleBrief,
   pub warnings: Vec<BuildDiagnostic>,
-  pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
-  // TODO: merge the preserve_entry_signatures_map in incremental build
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
   /// Modules with static deferred requests lowered by an async-order fallback. Chunking
   /// checks whether their independent async dependencies can start in the eager layout.
@@ -83,7 +81,6 @@ impl NormalizedScanStageOutput {
       symbol_ref_db: self.symbol_ref_db.clone_without_scoping(),
       runtime: self.runtime.clone(),
       warnings: vec![],
-      dynamic_import_exports_usage_map: self.dynamic_import_exports_usage_map.clone(),
       overrode_preserve_entry_signature_map: self.overrode_preserve_entry_signature_map.clone(),
       async_fallback_importers: self.async_fallback_importers.clone(),
       entry_point_to_reference_ids: self.entry_point_to_reference_ids.clone(),
@@ -122,7 +119,6 @@ impl TryFrom<ScanStageOutput> for NormalizedScanStageOutput {
       symbol_ref_db: value.symbol_ref_db,
       runtime: value.runtime,
       warnings: value.warnings,
-      dynamic_import_exports_usage_map: value.dynamic_import_exports_usage_map,
       overrode_preserve_entry_signature_map: value.overrode_preserve_entry_signature_map,
       async_fallback_importers: Vec::new(),
       entry_point_to_reference_ids: value.entry_point_to_reference_ids,
@@ -143,7 +139,6 @@ pub struct ScanStageOutput {
   pub symbol_ref_db: SymbolRefDb,
   pub runtime: RuntimeModuleBrief,
   pub warnings: Vec<BuildDiagnostic>,
-  pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
   pub flat_options: FlatOptions,
@@ -347,7 +342,6 @@ impl From<ModuleLoaderOutput> for ScanStageOutput {
       warnings,
       index_ecma_ast,
       stmt_infos,
-      dynamic_import_exports_usage_map,
       new_added_modules_from_partial_scan: _,
       overrode_preserve_entry_signature_map,
       entry_point_to_reference_ids,
@@ -364,7 +358,6 @@ impl From<ModuleLoaderOutput> for ScanStageOutput {
       symbol_ref_db,
       runtime,
       warnings,
-      dynamic_import_exports_usage_map,
       overrode_preserve_entry_signature_map,
       entry_point_to_reference_ids,
       flat_options,

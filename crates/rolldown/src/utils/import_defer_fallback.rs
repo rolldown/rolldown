@@ -76,7 +76,7 @@ impl UnsupportedReason {
   fn messages(&self, modules: &IndexModules) -> (String, String) {
     let condition = match self {
       Self::InlineCommonChunks => {
-        "`output.codeSplitting.experimentalInlineCommonChunks` is on".to_string()
+        "`output.codeSplitting.inlineChunks` is on".to_string()
       }
       Self::NonRecursiveGroups => {
         "a code splitting group sets `includeDependenciesRecursively: false`, so the chunks can import each other in a cycle"

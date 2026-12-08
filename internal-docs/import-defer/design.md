@@ -230,7 +230,7 @@ The bench has one chunk, so no chunk runs a deferred module at load (see the dec
 
 ## Unresolved questions
 
-- Which steps remove which conditions: `experimentalInlineCommonChunks`, `includeDependenciesRecursively: false`, the CommonJS files that run their module at load, and the `import.defer()` calls of CommonJS modules.
+- Which steps remove which conditions: `inlineChunks`, `includeDependenciesRecursively: false`, the CommonJS files that run their module at load, and the `import.defer()` calls of CommonJS modules.
 - Can the check of `esm` output skip an external module that an eager importer outside the closures, in the same chunk, also imports? The check runs before the chunks exist.
 - Can the file of an entry get a facade with `preserveModules`, as without `preserveModules`? A deferred importer of the entry module in another file then does not run the module at load. With `strictExecutionOrder`, the order wrappers already move the module out of the file of the entry.
 - Can `esm` output keep `import.defer()` for a call that the build does not process: a call with a `/* @vite-ignore */` comment, or with a specifier that is not static? The runtime then defers the module, but it must support `import.defer()`.

@@ -41,7 +41,7 @@ pub struct GenerateContext<'a> {
   /// Pre-resolved paths for external modules (always a `FxHashMap` variant).
   /// Used instead of `options.paths` in sync rendering code to avoid deadlocks.
   pub resolved_paths: Option<&'a PathsOutputOption>,
-  /// `experimentalInlineCommonChunks` decisions: which chunks are records, who carries and reads
+  /// `inlineChunks` decisions: which chunks are records, who carries and reads
   /// them, and the bridge names.
   pub inline_state: &'a InlineCommonChunksState,
   /// The records this file carries, each finalized and printed for this file, dependencies first.

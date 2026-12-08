@@ -178,7 +178,7 @@ fn verify_raw_options(
   if errors.is_empty() { Ok(warnings) } else { Err(errors.into()) }
 }
 
-/// `experimentalInlineCommonChunks` only works on one output shape. Any other shape is a
+/// `inlineChunks` only works on one output shape. Any other shape is a
 /// configuration error, so `maxSize > 0` either applies the selection rules or fails, never
 /// silently does nothing. See internal-docs/inline-common-chunks/design.md.
 fn verify_inline_common_chunks_options(

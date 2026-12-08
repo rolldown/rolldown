@@ -537,8 +537,8 @@ fn normalize_code_splitting(
                     .map(|test| {
                       normalize_match_group_test(
                         test,
-                        "`codeSplitting.experimentalInlineCommonChunks.exclude`",
-                        "codeSplitting.experimentalInlineCommonChunks.exclude option",
+                        "`codeSplitting.inlineChunks.exclude`",
+                        "codeSplitting.inlineChunks.exclude option",
                         callbacks,
                       )
                     })

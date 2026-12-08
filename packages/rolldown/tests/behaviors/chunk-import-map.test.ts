@@ -49,9 +49,7 @@ function options(inline: boolean, extra: OutputOptions = {}): OutputOptions {
     strictExecutionOrder: true,
     entryFileNames: '[name].js',
     chunkFileNames: 'shared-[hash].js',
-    codeSplitting: inline
-      ? { experimentalInlineCommonChunks: { maxSize: Infinity, exclude: /\/[abc]\// } }
-      : {},
+    codeSplitting: inline ? { inlineChunks: { maxSize: Infinity, exclude: /\/[abc]\// } } : {},
     ...extra,
   };
 }

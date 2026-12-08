@@ -3,7 +3,7 @@ import type { Modules } from './harness';
 
 /**
  * A seeded generator of module graphs and option sets for the differential test of
- * `experimentalInlineCommonChunks`. Every graph has 2-4 entries and 3-10 shared modules with
+ * `inlineChunks`. Every graph has 2-4 entries and 3-10 shared modules with
  * random static import edges (mostly forward, sometimes backward, so cycles occur), entries that
  * import other entries, exports of every kind (`let`, `const`, function, class, default, an
  * export named `__proto__`), `export *` and named re-exports of other shared modules, namespace

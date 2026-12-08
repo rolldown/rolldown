@@ -1,0 +1,14 @@
+{
+  "_comment": "Regression test for https://github.com/rolldown/rolldown/issues/11092 with `experimental.importDefer` enabled - `main.js` imports `lib.js` only for its side effects, and `lib.js` only does `export * from 'ext'`. `has_evaluation_phase_import` must keep the bare import of `ext`.",
+  "config": {
+    "external": ["ext"],
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

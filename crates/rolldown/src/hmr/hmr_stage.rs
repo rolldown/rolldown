@@ -576,8 +576,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
   /// `collect_unheld_sync_deps` finds. When the client is behind the session, the payload tells
   /// it about the updates it missed (`render_catch_up`).
   ///
-  /// A lazy target that is not in the graph yet, or whose own proxy waits in `pending_rescans`,
-  /// is scanned first (`scan_lazy_routes`).
+  /// A lazy target that is not in the graph yet, or is in `ScanStageCache::fetch_when_reached`,
+  /// or whose own proxy waits in `pending_rescans`, or whose file a delete removed
+  /// (`ScanStageCache::is_deleted_module`), is scanned first (`scan_lazy_routes`).
   /// `merged` becomes `true` once that scan merges into the graph. It stays `true` when a later
   /// step fails, because the graph keeps the route.
   /// See internal-docs/lazy-compilation/design.md ("Repeat Visits").
@@ -614,7 +615,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           // again, so a deleted route file reports its error.
           let queued = self.cache.pending_rescans.iter().any(|queued| queued.id == *proxy_id);
           let deleted = self.cache.is_deleted_module(proxy_id);
-          (route.target.is_none() || queued || deleted).then_some(proxy)
+          // The graph's copy of a marked target can be older than its file, so the scan fetches
+          // it again.
+          let missing_or_marked =
+            route.target.is_none_or(|target| self.cache.fetch_when_reached.contains(&target));
+          (missing_or_marked || queued || deleted).then_some(proxy)
         })
         .collect::<Vec<_>>();
       if !to_scan.is_empty() {

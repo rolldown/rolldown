@@ -170,7 +170,7 @@ The dev server passes the query to `DevEngine.renderPatch(query)` (TS) / `DevEng
 
 1. Parses the query and checks the epoch and generation first. A bad query, another engine's epoch, or a generation the session cannot catch up gives `{ type: 'Reload', reason }` and changes nothing on the server.
 2. **Security gate**: maps each number of `l` to its module through the session, and looks up the target and its proxy (target id plus `?rolldown-lazy=1`) in the module table. The parser already rejected every number the session did not give out. A number whose target and proxy are both missing fails with `Lazy entry module not found in cache`. The server never resolves a string from the client, so a request cannot bundle an arbitrary file (analogous to Vite's `server.fs.strict`, pinned by tests, #9969).
-3. Scans the route only on a first visit, or when the route's own proxy waits in `pending_rescans` (see [Repeat Visits](#6-repeat-visits)). The scan starts at the proxy, marked as fetched: the plugin returns the fetched template, whose `import($MODULE_ID)` loads the actual module.
+3. Scans the route only on a first visit, when the target's graph copy is a marked one, when the route's own proxy waits in `pending_rescans`, or when a delete removed the route's file (see [Repeat Visits](#6-repeat-visits)). The scan starts at the proxy, marked as fetched: the plugin returns the fetched template, whose `import($MODULE_ID)` loads the actual module.
 4. Renders the payload like any pull, with the lazy target as a root. The payload carries `registerFactory` calls only; `requestLazy` runs the module once the payload has evaluated. It starts with the `beginPayload(G)` prelude, and with a `catchUp` statement when the client's `g` is behind the session.
 5. After a scan that merged, delivers the assets emitted during the scan through `onAdditionalAssets` **before** it returns, so they are servable when the payload runs (#9815). A scan that fails after its merge delivers them too.
 6. Unless it failed before any scan merged, sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }` and waits for the reply. The coordinator watches the files the lazy scans loaded, then replies: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen. A repeat visit sends it too, because another pull may have merged the route just before, and the coordinator answers in order. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits)).
@@ -207,23 +207,24 @@ flowchart TD
   C -- reload --> RB["reloadNeeded body"]
   C -- ok --> L{"n → target / proxy in the graph?"}
   L -- neither --> E["Err: not found (500)"]
-  L -- found --> S{"target missing OR a delete removed the route file<br/>OR own proxy in pending_rescans?"}
+  L -- found --> S{"target missing or marked OR a delete removed the route file<br/>OR own proxy in pending_rescans?"}
   S -- "no (repeat visit)" --> W["walk + render"]
-  S -- "yes (first visit, a retry, a deleted route file)" --> M["mark fetched, scan the proxy only, merge"]
+  S -- "yes (first visit, a marked target, a retry, a deleted route file)" --> M["mark fetched, scan the proxy only, merge"]
   M -- scan failed --> U["unmark fetched, Err (500)"]
   M --> W
   W --> P["LazyCompiled, wait until watched;<br/>then the payload"]
 ```
 
-The rule, in `HmrStage::render_patch`. A lazy pull scans in two cases:
+The rule, in `HmrStage::render_patch`. A lazy pull scans in three cases:
 
 1. **The target is not in the graph (first visit).** This reads the graph, never `fetched_entries`. A failed scan is reverted and never reaches `merge`, so after a failed scan the target is still missing, and the next pull scans again.
-2. **A delete removed the route's file, or the route's own proxy waits in `pending_rescans`.** The modules of the deleted file and their proxies count as deleted, and the HMR stage does not fetch them again (see [dev-engine/implementation.md](../dev-engine/implementation.md), "Delete handling"). It cannot: the fetched proxy imports the deleted file, so the fetch would fail even when no module imports the route anymore. So while the file counts as deleted (`ScanStageCache::is_deleted_module` on the proxy id), the next pull scans and reports the missing file. When the file comes back, its create event ends the delete, and the HMR stage fetches its modules again. A failed scan of a deleted route does not queue the proxy in `pending_rescans`, because `ScanStageCache::still_needed` keeps no deleted module. The delete already makes the next pull scan.
+2. **The target is in the graph only as a marked module (`ScanStageCache::fetch_when_reached`).** No entry reaches it any more, so the graph's copy can be older than its file. Example: `a.js` imports `r.js`, and a route lazily imports `r.js`. An edit makes `r.js` import a missing file and fails, then the import of `a.js` goes away, so `r.js` is marked with its old code. The missing file is created. The scan fetches `r.js` again, and when its code changed, the pull counts as a lost HMR update (see [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md), "Files that no entry reaches").
+3. **A delete removed the route's file, or the route's own proxy waits in `pending_rescans`.** The modules of the deleted file and their proxies count as deleted, and the HMR stage does not fetch them again (see [dev-engine/implementation.md](../dev-engine/implementation.md), "Delete handling"). It cannot: the fetched proxy imports the deleted file, so the fetch would fail even when no module imports the route anymore. So while the file counts as deleted (`ScanStageCache::is_deleted_module` on the proxy id), the next pull scans and reports the missing file. When the file comes back, its create event ends the delete, and the HMR stage fetches its modules again. A failed scan of a deleted route does not queue the proxy in `pending_rescans`, because `ScanStageCache::still_needed` keeps no deleted module. The delete already makes the next pull scan.
 
 Every other visit renders from the graph. Examples:
 
 - an earlier visit, or another tab, merged the route
-- the target is in the graph through a static import. Then the proxy stays a stub.
+- the target is in the graph through a static import, and is not marked. Then the proxy stays a stub.
 - an unrelated file waits in `pending_rescans`
 - a lost HMR update waits. That needs no scan.
 

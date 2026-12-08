@@ -307,19 +307,24 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   drops the `barrel_infos` and the `this.load` state of every marked module.
   It does this before any task starts, because a reset after a `this.load`
   call would drop the call's waiter.
-- A lazy compile that fetches a marked module again renders the module before
-  and after the fetch. When the code changed, the compile counts as a lost HMR
-  update (`Bundler::lost_hmr_update`), so every client reloads through the next
-  full build. A lazy chunk cannot give the new code to a client that already
-  ran the module: the runtime keeps the exports of the first run (`initModule`
-  in `crates/rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js`). The
-  compile gets new code only after a change that no successful scan brought
-  into the graph. Examples: the missing import of a marked broken file is
-  created; an edit of a marked module comes in an update that fails on another
-  file, so the revert marks the module again; a `hotUpdate` hook kept the edit
-  out of the update. The visiting tab still runs the route once with its old
-  copy, before the reload arrives. A tab that never held the module reloads
-  too.
+- A lazy pull scans a route whose target is marked, as it scans a route whose
+  target is not in the graph (the `to_scan` filter in
+  `HmrStage::render_patch`). The graph's copy of a marked target can be older
+  than its file.
+- A lazy pull that fetches a marked module again renders the module before
+  and after the fetch (`HmrStage::scan_lazy_routes`). When the code changed,
+  the pull counts as a lost HMR update (`Bundler::lost_hmr_update`), so every
+  client reloads through the next full build. A tab that already ran the
+  module cannot get the new code from a payload: the fetch does not move the
+  module's stamp, so no payload carries the module again to a tab that holds
+  it. The runtime also keeps the exports of the first run (`initModule` in
+  `crates/rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js`). The
+  pull gets new code only after a change that no successful scan brought into
+  the graph. Examples: the missing import of a marked broken file is created;
+  an edit of a marked module comes in an update that fails on another file,
+  so the revert marks the module again; a `hotUpdate` hook kept the edit out
+  of the update. The visiting tab still runs the route once before the reload
+  arrives. A tab that never held the module reloads too.
 - The reload comes with a full build. When another reached file is broken at
   that time, the full build fails and empties the cache, so every lazy visit
   fails with "the last full build failed" until that file is fixed. Any lost
@@ -345,17 +350,23 @@ in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
   imports a marked broken file, that update fetches the file and fails once,
   although a fresh build would not load either file. The failed scan marks
   both again.
-- A visit of a lazy route whose proxy is marked serves the graph's copy
-  without a scan (`HmrStage::compile_lazy_entry`). Only a tab that runs old
-  code visits such a route: when an import of the route comes back, the HMR
-  update fetches the proxy and the route first.
+- A visit of a lazy route whose proxy is marked, and whose target is in the
+  graph and not marked, serves the graph's copy without a scan
+  (`HmrStage::render_patch`). That copy is current: a failed build leaves old
+  code only in the files it fetched, and `ScanStageCache::still_needed` queues
+  each of them in `pending_rescans`, so the next update fetches it again, or
+  marks it. Marks go up the importers, not down, so the mark of the proxy does
+  not reach the target that it imports. Only a tab that runs old code visits
+  such a route: when an import of the route comes back, the HMR update fetches
+  the proxy and the route first.
 
 Tests in `crates/rolldown_dev/src/dev_engine.rs`:
 `dropped_file_reports_its_error_when_its_import_comes_back`,
 `dropped_file_fetched_again_is_patched`,
 `lazy_compile_reloads_when_a_marked_module_changed`,
-`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged` and
-`a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients`.
+`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`,
+`a_marked_module_that_only_the_rebuild_fetches_again_reloads_the_clients` and
+`lazy_pull_of_a_marked_target_scans_and_reloads`.
 
 ## BundleMode
 

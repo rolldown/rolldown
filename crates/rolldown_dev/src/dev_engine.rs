@@ -2818,6 +2818,51 @@ mod tests {
     assert_eq!(reported.builds(), 1, "only the initial build");
   }
 
+  /// `app.js` imports `a.js` and lazily imports `r.js`, and `a.js` imports `r.js`, so the proxy
+  /// of `r.js` stays a stub. An edit makes `r.js` import a missing `c.js`, then `app.js` drops its
+  /// import of `a.js`, so `a.js` and `r.js` are marked and the graph keeps the old `r.js`. `c.js`
+  /// is created. A visit of `r.js` must scan, because the graph's copy is stale. The scan fetches
+  /// `r.js` again, and its code changed, so every client reloads through a full build.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_pull_of_a_marked_target_scans_and_reloads() {
+    let app = "export const load = () => import('./r.js');\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "lazy-marked-target",
+      &[
+        ("main.js", "import './app.js';\n"),
+        ("app.js", &format!("import './a.js';\n{app}")),
+        ("a.js", "import './r.js';\n"),
+        ("r.js", "export const r = 'old-r';\n"),
+      ],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("r.js", Some("import './c.js';\nexport const r = 'new-r';\n"))],
+      [("app.js", Some(app))],
+      [("c.js", Some("export const c = 1;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    let visited = visit(&engine, "r.js").await;
+    // Wait for the task that the visit queued.
+    engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false], "{errors:#?}");
+    let payload = visited.unwrap();
+    assert!(payload.code.contains("new-r") && !payload.code.contains("old-r"), "{}", payload.code);
+    assert!(reported.has_full_reload(), "every client reloads");
+    assert_eq!(reported.builds(), 2, "the initial build and the full build");
+  }
+
   /// Runs one HMR task for `edits`, each a file and its new content, or `None` for a delete.
   /// Returns the errors of that task.
   #[cfg(feature = "testing")]

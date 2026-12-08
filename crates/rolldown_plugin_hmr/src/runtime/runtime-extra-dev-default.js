@@ -98,7 +98,7 @@ function reloadUnlessRepeated(reason) {
 //   a page that missed pushes while the same engine kept updating can run old code without a
 //   reload. A page of a restarted engine still reloads: its epoch does not match.
 // - A reload gets new code only when the server rebuilds a stale output before it serves the
-//   page (`ensureLatestBundleOutput`).
+//   page (`ensureLatestBuildOutput`).
 // - After it skips a repeated reload, the page waits for the next push. A page whose socket is
 //   closed then keeps its old code until the user reloads it.
 // Hosts that need more use their own client, as Vite does.

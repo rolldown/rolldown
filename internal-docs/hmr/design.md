@@ -712,7 +712,7 @@ page forever. Its limits:
   without a reload. A page of a restarted engine still reloads, because
   its epoch does not match.
 - A reload gets new code only when the server rebuilds a stale output
-  before it serves the page (`ensureLatestBundleOutput`).
+  before it serves the page (`ensureLatestBuildOutput`).
 - After it skips a repeated reload, the page waits for the next push. A
   page whose socket is closed then keeps its old code until the user
   reloads it.

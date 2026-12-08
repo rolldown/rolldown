@@ -296,8 +296,9 @@ flowchart LR
 
 `ScanStageCache::merge` removes the modules that a scan fetched from
 `fetch_when_reached`. The HMR stage counts them as changed, so a patch carries
-their code, unless their output is the same (see "Refetch and stamp" in
-[dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
+their code, unless their output is the same (see steps 5 "Unchanged-output
+suppression" and 6 "Refetch" of "Inside `compute_hmr_update_for_file_changes`"
+in [dev-engine/implementation.md](../dev-engine/implementation.md)). Limits:
 
 - A module fetched this way skips the resets that a changed module gets before
   its scan: the module options from its hooks (`module_side_effects_overrides`,

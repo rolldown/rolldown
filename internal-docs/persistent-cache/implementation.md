@@ -47,7 +47,7 @@ flowchart TD
 | Giving the saved `meta` back to JS   | `createModuleOptions` in `packages/rolldown/src/plugin/plugin-context-data.ts`                                                |
 | Module meta of Rust plugins          | `ModuleMetaStore` in `crates/rolldown_plugin/src/types/module_meta_store.rs`                                                  |
 | Keys, lookup, save, flush            | `PersistentScanCache`, `ScanCacheSession` in `crates/rolldown/src/persistent_cache/mod.rs`                                    |
-| Saved result format                  | `SavedResult` in `crates/rolldown/src/persistent_cache/saved_result.rs`                                                       |
+| What a saved result holds            | `SavedResult` in `crates/rolldown/src/persistent_cache/saved_result.rs`                                                       |
 | Files on disk                        | `CacheStore` in `crates/rolldown_cache_store`                                                                                 |
 
 ## Lifetimes
@@ -494,9 +494,8 @@ only when at least half of its data is expired.
   work together.
 - The runtime module specifier is never saved in resolve results. A saved
   result without a key for an import falls back to resolving it normally.
-- A saved result has no format number of its own. Instead the module key
-  hashes three inputs that say which Rolldown made it
-  (`hash_rolldown_identity` in `persistent_cache/mod.rs`):
+- The module key hashes three inputs that say which Rolldown made a saved
+  result (`hash_rolldown_identity` in `persistent_cache/mod.rs`):
   - the Rolldown crate version (`ROLLDOWN_VERSION`)
   - the `rolldown` package version (`cache_options.package_version`). A
     pkg.pr.new preview has the package version `X.Y.Z+commit.<sha>`.

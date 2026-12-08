@@ -619,9 +619,9 @@ fn hash_str(hasher: &mut Xxh3Default, value: &str) {
   hasher.update(value.as_bytes());
 }
 
-/// These inputs stand in for a cache version: another Rolldown can change the result of a module
-/// in ways that no other input shows. The versions tell releases and previews apart. The content
-/// hash of the binary also tells apart local builds, which keep one version.
+/// Another Rolldown can change the result of a module in ways that no other input shows. The
+/// versions tell releases and previews apart. The content hash of the binary also tells apart
+/// local builds, which keep one version.
 fn hash_rolldown_identity(
   hasher: &mut Xxh3Default,
   package_version: Option<&str>,

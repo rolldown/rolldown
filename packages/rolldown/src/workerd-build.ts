@@ -7,6 +7,7 @@ import { build as rolldownBuild } from './api/build';
 import type { InputOptions } from './options/input-options';
 import type { OutputOptions } from './options/output-options';
 import { getLazyFields } from './types/plain-object-like';
+import { RolldownOutputImpl } from './types/rolldown-output-impl';
 import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minify';
 import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
 import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
@@ -32,9 +33,11 @@ export interface WorkerdMinifyOptions extends MinifyOptions, WorkerdInstanceTarg
 
 /**
  * Read every lazy output field into plain data. The fields read from the instance, which can be
- * disposed before the result, and the wrappers behind them keep its memory alive.
+ * disposed before the result. The data is moved out of the binding objects first, so the Wasm
+ * memory of the outputs is free when this returns, not when the GC collects those objects.
  */
-function toPlainOutput(result: RolldownOutput): RolldownOutput {
+function toPlainOutput(output: RolldownOutput): RolldownOutput {
+  const result = output instanceof RolldownOutputImpl ? RolldownOutputImpl.take(output) : output;
   const plain = { output: result.output.map(toPlainOutputItem) } as RolldownOutput;
   if (result.mangleCache !== undefined) plain.mangleCache = result.mangleCache;
   return plain;

@@ -4,14 +4,14 @@ use std::sync::Arc;
 use napi::bindgen_prelude::BufferSlice;
 use napi::bindgen_prelude::ObjectFinalize;
 use napi::{
-  Either, Env, JsValue,
+  Env, JsValue,
   bindgen_prelude::{JsObjectValue, Object, ToNapiValue, Unknown},
 };
 use napi_derive::napi;
-use rolldown_common::OutputAsset;
+use rolldown_common::{BuildScope, OutputAsset};
 
 use super::{
-  build_scope::{BuildRef, DataRef, to_unknown},
+  build_scope::{DataRef, build_finished, retained, to_unknown},
   output_external_memory::ExternalMemory,
 };
 use crate::options::plugin::types::binding_asset_source::BindingAssetSource;
@@ -29,9 +29,10 @@ impl BindingOutputAsset {
     Self { inner: DataRef::Owned(inner), external_memory: ExternalMemory::new(bytes) }
   }
 
-  /// An asset that a hook gets. It reads the asset until the build finishes.
-  pub fn for_hook(inner: BuildRef<OutputAsset>) -> Self {
-    Self { inner: DataRef::Build(inner), external_memory: ExternalMemory::new(0) }
+  /// An asset that a hook gets. It reads the asset until the build finishes, and also after that
+  /// while the output that the build returned keeps the same asset.
+  pub fn for_hook(scope: &BuildScope, inner: &Arc<OutputAsset>) -> Self {
+    Self { inner: DataRef::Weak(retained(scope, inner)), external_memory: ExternalMemory::new(0) }
   }
 }
 
@@ -183,7 +184,7 @@ fn js_owned_uint8_array<'env>(
   slice_fn.apply(view, ())
 }
 
-/// An asset that a wasm build returns, as plain data. See `BindingOutputChunkData`.
+/// All of an output asset as plain data. See `BindingOutputChunk.takeData`.
 #[napi(object, object_from_js = false)]
 pub struct BindingOutputAssetData {
   pub file_name: String,
@@ -207,22 +208,23 @@ impl ToNapiValue for PlainAssetSource {
   }
 }
 
-/// An asset that the build returns: an object that owns it on native, plain data on wasm.
-pub fn output_asset_for_js(
-  inner: Arc<OutputAsset>,
-) -> Either<BindingOutputAsset, BindingOutputAssetData> {
-  if !cfg!(target_family = "wasm") {
-    return Either::A(BindingOutputAsset::new(inner));
+#[napi]
+impl BindingOutputAsset {
+  /// @internal Every field as plain data. See `BindingOutputChunk.takeData`.
+  #[napi]
+  pub fn take_data(&mut self, env: &Env) -> napi::Result<BindingOutputAssetData> {
+    let inner = self.inner.release().ok_or_else(build_finished)?;
+    self.external_memory.untrack(env)?;
+    Ok(BindingOutputAssetData {
+      file_name: inner.filename.to_string(),
+      original_file_names: inner.original_file_names.clone(),
+      names: inner.names.clone(),
+      immutable: inner.immutable,
+      content_byte_length: i64::try_from(inner.source.as_bytes().len())
+        .expect("allocation fits in isize"),
+      source: PlainAssetSource(inner),
+    })
   }
-  Either::B(BindingOutputAssetData {
-    file_name: inner.filename.to_string(),
-    original_file_names: inner.original_file_names.clone(),
-    names: inner.names.clone(),
-    immutable: inner.immutable,
-    content_byte_length: i64::try_from(inner.source.as_bytes().len())
-      .expect("allocation fits in isize"),
-    source: PlainAssetSource(inner),
-  })
 }
 
 #[napi_derive::napi(object, object_to_js = false)]

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use napi::{Either, Env, bindgen_prelude::Unknown};
 use napi_derive::napi;
@@ -6,12 +6,15 @@ use rolldown_common::{ExportsKind, side_effects::DeterminedSideEffects};
 
 use crate::{
   options::plugin::types::binding_shared_string::BindingSharedString,
-  types::build_scope::to_unknown,
+  types::build_scope::{to_unknown, upgrade},
 };
 
+/// A module info of the dev engine's module graph. Its fields are copied when it is made; `code`
+/// is read from the engine while the engine keeps this version of the module, so a kept info does
+/// not keep the code until the GC collects it.
 #[napi]
 pub struct BindingModuleInfo {
-  inner: Arc<rolldown_common::ModuleInfo>,
+  inner: Weak<rolldown_common::ModuleInfo>,
   #[napi(ts_type = "string")]
   pub id: BindingSharedString,
   #[napi(ts_type = "Array<string>")]
@@ -57,13 +60,13 @@ impl BindingModuleInfo {
       is_entry: inner.is_entry,
       exports: inner.exports.iter().map(ToString::to_string).collect(),
       input_format: input_format.to_string(),
-      inner,
+      inner: Arc::downgrade(&inner),
     }
   }
 
-  #[napi(getter)]
-  pub fn code(&self) -> Option<&str> {
-    self.inner.code.as_deref()
+  #[napi(getter, ts_return_type = "string | null")]
+  pub fn code<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    to_unknown(env, upgrade(&self.inner)?.code.as_deref())
   }
 }
 

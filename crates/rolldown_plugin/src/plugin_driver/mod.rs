@@ -6,14 +6,17 @@ mod watch_hooks;
 
 pub use plugin_driver_factory::PluginDriverFactory;
 
-use std::{ops::Deref, sync::Arc};
+use std::{
+  ops::Deref,
+  sync::{Arc, Weak},
+};
 
 use arcstr::ArcStr;
 use dashmap::DashMap;
 use event_listener::Event;
 use parking_lot::Mutex;
 use rolldown_common::{
-  ModuleId, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
+  BuildScope, ModuleId, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
   NormalizedBundlerOptions, PluginIdx, SharedFileEmitter, SharedModuleInfoDashMap,
   SharedModuleSideEffectsOverrides, WatchPath,
   side_effects::{DeterminedSideEffects, HookSideEffects},
@@ -24,7 +27,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{
   __inner::SharedPluginable,
-  HookFilterArgs, PluginContext, PluginHookMeta, Pluginable,
+  HookFilterArgs, PluginContext, PluginContextMeta, PluginHookMeta, Pluginable,
   plugin_driver::hook_orders::PluginHookOrders,
   type_aliases::{IndexPluginContext, IndexPluginable},
   types::{
@@ -79,6 +82,8 @@ pub struct PluginDriver {
   pub(crate) module_meta: SharedModuleMetaStore,
   /// The number of this build in `module_meta`.
   pub(crate) module_meta_build: u64,
+  /// What every plugin context of this build shares.
+  meta: Arc<PluginContextMeta>,
 }
 
 /// For each hook, the plugins whose result the persistent cache may reuse.
@@ -143,9 +148,16 @@ impl PluginDriver {
   /// that hooks got stop working. Call it once no hook of the build runs anymore.
   /// See internal-docs/bundler-data-lifecycle/implementation.md ("Build data that hooks get").
   pub fn finish(&self) {
-    if let Some(PluginContext::Native(ctx)) = self.contexts.iter().next() {
-      ctx.meta.finish();
-    }
+    self.meta.finish();
+  }
+
+  pub fn meta(&self) -> &PluginContextMeta {
+    &self.meta
+  }
+
+  /// The scope of this build, for JS objects that read build data.
+  pub fn build_scope(&self) -> Weak<BuildScope> {
+    self.meta.weak_scope()
   }
 
   /// Await all pending `onLog` callback tasks and return the errors they produced.

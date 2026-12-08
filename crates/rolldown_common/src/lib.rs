@@ -164,6 +164,7 @@ pub use crate::{
   types::asset::Asset,
   types::asset_meta::{InstantiationKind, SourcemapAssetMeta},
   types::ast_scopes::AstScopes,
+  types::build_scope::BuildScope,
   types::bundle_mode::BundleMode,
   types::chunk_idx::ChunkIdx,
   types::chunk_kind::ChunkKind,

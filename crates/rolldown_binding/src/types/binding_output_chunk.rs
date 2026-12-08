@@ -5,6 +5,7 @@ use napi::{
   bindgen_prelude::{Null, ObjectFinalize, ToNapiValue, Unknown},
 };
 use napi_derive::napi;
+use rolldown_common::BuildScope;
 use rolldown_common::OutputChunk;
 use rolldown_sourcemap::SourceMap;
 
@@ -13,7 +14,7 @@ use super::{
     BindingModulesData, module_code, module_keys, module_rendered_exports, module_rendered_length,
   },
   binding_sourcemap::BindingSourcemap,
-  build_scope::{BuildRef, DataRef, to_unknown},
+  build_scope::{DataRef, build_finished, retained, to_unknown},
   output_external_memory::ExternalMemory,
 };
 
@@ -30,9 +31,10 @@ impl BindingOutputChunk {
     Self { inner: DataRef::Owned(inner), external_memory: ExternalMemory::new(bytes) }
   }
 
-  /// A chunk that a hook gets. It reads the chunk until the build finishes.
-  pub fn for_hook(inner: BuildRef<OutputChunk>) -> Self {
-    Self { inner: DataRef::Build(inner), external_memory: ExternalMemory::new(0) }
+  /// A chunk that a hook gets. It reads the chunk until the build finishes, and also after that
+  /// while the output that the build returned keeps the same chunk.
+  pub fn for_hook(scope: &BuildScope, inner: &Arc<OutputChunk>) -> Self {
+    Self { inner: DataRef::Weak(retained(scope, inner)), external_memory: ExternalMemory::new(0) }
   }
 }
 
@@ -159,8 +161,8 @@ impl BindingOutputChunk {
   }
 }
 
-/// A chunk that a wasm build returns, as plain data. The GC of the JS engine does not see Wasm
-/// memory, so a native object could keep the chunk in Wasm memory for a long time.
+/// All of an output chunk as plain data, for a caller that reads every field at once. See
+/// `BindingOutputChunk.takeData`.
 #[napi(object, object_from_js = false, use_nullable = true)]
 pub struct BindingOutputChunkData {
   pub name: String,
@@ -203,35 +205,38 @@ impl ToNapiValue for PlainChunkModules {
     env: napi::sys::napi_env,
     val: Self,
   ) -> napi::Result<napi::sys::napi_value> {
-    unsafe { BindingModulesData::to_napi_value(env, (&val.0.modules).into()) }
+    unsafe { BindingModulesData::to_napi_value(env, (&*val.0.modules).into()) }
   }
 }
 
-/// A chunk that the build returns: an object that owns it on native, plain data on wasm.
-pub fn output_chunk_for_js(
-  inner: Arc<OutputChunk>,
-) -> Either<BindingOutputChunk, BindingOutputChunkData> {
-  if !cfg!(target_family = "wasm") {
-    return Either::A(BindingOutputChunk::new(inner));
+#[napi]
+impl BindingOutputChunk {
+  /// @internal Every field as plain data, for a caller that reads all of them now. This object
+  /// gives up the chunk, so its memory is freed when the data has reached JS, not when the GC
+  /// collects this object; a later read of this object fails.
+  #[napi]
+  pub fn take_data(&mut self, env: &Env) -> napi::Result<BindingOutputChunkData> {
+    let inner = self.inner.release().ok_or_else(build_finished)?;
+    self.external_memory.untrack(env)?;
+    Ok(BindingOutputChunkData {
+      name: inner.name.to_string(),
+      is_entry: inner.is_entry,
+      is_dynamic_entry: inner.is_dynamic_entry,
+      facade_module_id: inner.facade_module_id.as_deref().map(ToString::to_string),
+      module_ids: inner.module_ids.iter().map(ToString::to_string).collect(),
+      exports: inner.exports.iter().map(ToString::to_string).collect(),
+      file_name: inner.filename.to_string(),
+      imports: inner.imports.iter().map(ToString::to_string).collect(),
+      dynamic_imports: inner.dynamic_imports.iter().map(ToString::to_string).collect(),
+      content_byte_length: i64::try_from(inner.code.len()).expect("allocation fits in isize"),
+      map: inner.map.as_ref().map(SourceMap::to_json_string),
+      sourcemap_file_name: inner.sourcemap_filename.clone(),
+      preliminary_file_name: inner.preliminary_filename.clone(),
+      immutable: inner.immutable,
+      modules: PlainChunkModules(Arc::clone(&inner)),
+      code: PlainChunkCode(inner),
+    })
   }
-  Either::B(BindingOutputChunkData {
-    name: inner.name.to_string(),
-    is_entry: inner.is_entry,
-    is_dynamic_entry: inner.is_dynamic_entry,
-    facade_module_id: inner.facade_module_id.as_deref().map(ToString::to_string),
-    module_ids: inner.module_ids.iter().map(ToString::to_string).collect(),
-    exports: inner.exports.iter().map(ToString::to_string).collect(),
-    file_name: inner.filename.to_string(),
-    imports: inner.imports.iter().map(ToString::to_string).collect(),
-    dynamic_imports: inner.dynamic_imports.iter().map(ToString::to_string).collect(),
-    content_byte_length: i64::try_from(inner.code.len()).expect("allocation fits in isize"),
-    map: inner.map.as_ref().map(SourceMap::to_json_string),
-    sourcemap_file_name: inner.sourcemap_filename.clone(),
-    preliminary_file_name: inner.preliminary_filename.clone(),
-    immutable: inner.immutable,
-    modules: PlainChunkModules(Arc::clone(&inner)),
-    code: PlainChunkCode(inner),
-  })
 }
 
 /// What a `generateBundle` or `writeBundle` hook changed in an output chunk. Rust fills omitted
@@ -295,7 +300,7 @@ pub fn update_output_chunk(
       exports: old_chunk.exports.clone(),
       filename,
       immutable,
-      modules: old_chunk.modules.clone(),
+      modules: Arc::clone(&old_chunk.modules),
       imports: imports.unwrap_or_else(|| old_chunk.imports.clone()),
       dynamic_imports: dynamic_imports.unwrap_or_else(|| old_chunk.dynamic_imports.clone()),
       code: js_chunk.code.unwrap_or_else(|| old_chunk.code.clone()),

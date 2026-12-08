@@ -4,25 +4,20 @@ use std::{
 };
 
 use super::{
-  binding_output_asset::{
-    BindingOutputAsset, BindingOutputAssetData, JsOutputAsset, output_asset_for_js,
-  },
-  binding_output_chunk::{
-    BindingOutputChunk, BindingOutputChunkData, JsOutputChunk, output_chunk_for_js,
-    update_output_chunk,
-  },
-  build_scope::{BuildRef, BuildScope},
+  binding_output_asset::{BindingOutputAsset, JsOutputAsset},
+  binding_output_chunk::{BindingOutputChunk, JsOutputChunk, update_output_chunk},
   error::BindingError,
 };
 use napi::Either;
 use napi_derive::napi;
+use rolldown_common::BuildScope;
 use rolldown_error::{BuildDiagnostic, DiagnosticOptions};
 use rustc_hash::FxBuildHasher;
 
 #[napi(object, object_from_js = false)]
 pub struct BindingOutputs {
-  pub chunks: Vec<Either<BindingOutputChunk, BindingOutputChunkData>>,
-  pub assets: Vec<Either<BindingOutputAsset, BindingOutputAssetData>>,
+  pub chunks: Vec<BindingOutputChunk>,
+  pub assets: Vec<BindingOutputAsset>,
   #[napi(ts_type = "Record<string, string | false>")]
   pub mangle_cache: Option<BTreeMap<String, Either<String, bool>>>,
 }
@@ -36,10 +31,10 @@ impl BindingOutputs {
     let mut assets = vec![];
     outputs.into_iter().for_each(|o| match o {
       rolldown_common::Output::Chunk(chunk) => {
-        chunks.push(output_chunk_for_js(chunk));
+        chunks.push(BindingOutputChunk::new(chunk));
       }
       rolldown_common::Output::Asset(asset) => {
-        assets.push(output_asset_for_js(asset));
+        assets.push(BindingOutputAsset::new(asset));
       }
     });
     let mangle_cache = mangle_cache.map(|cache| {
@@ -54,17 +49,18 @@ impl BindingOutputs {
     Self { chunks, assets, mangle_cache }
   }
 
-  /// The bundle that a `generateBundle` or `writeBundle` hook gets. It reads the outputs until the
-  /// build finishes.
-  pub fn for_hook(outputs: &[rolldown_common::Output], scope: &Arc<BuildScope>) -> Self {
+  /// The bundle that a `generateBundle` or `writeBundle` hook gets.
+  pub fn for_hook(outputs: &[rolldown_common::Output], scope: &BuildScope) -> Self {
     let mut chunks = vec![];
     let mut assets = vec![];
     for output in outputs {
       match output {
-        rolldown_common::Output::Chunk(chunk) => chunks
-          .push(Either::A(BindingOutputChunk::for_hook(BuildRef::new(scope, Arc::clone(chunk))))),
-        rolldown_common::Output::Asset(asset) => assets
-          .push(Either::A(BindingOutputAsset::for_hook(BuildRef::new(scope, Arc::clone(asset))))),
+        rolldown_common::Output::Chunk(chunk) => {
+          chunks.push(BindingOutputChunk::for_hook(scope, chunk));
+        }
+        rolldown_common::Output::Asset(asset) => {
+          assets.push(BindingOutputAsset::for_hook(scope, asset));
+        }
       }
     }
     Self { chunks, assets, mangle_cache: None }

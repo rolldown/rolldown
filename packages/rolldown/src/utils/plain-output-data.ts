@@ -1,23 +1,32 @@
-import {
-  type BindingAssetSource,
-  type BindingOutputAsset,
-  type BindingOutputAssetData,
-  type BindingOutputChunk,
-  type BindingOutputChunkData,
-  type BindingOutputs,
-  trackOutputExternalMemory,
+import type {
+  BindingAssetSource,
+  BindingOutputAsset,
+  BindingOutputAssetData,
+  BindingOutputChunk,
+  BindingOutputChunkData,
+  BindingOutputs,
 } from '../binding.cjs';
 
-// A wasm build returns its outputs as plain data, because the GC does not see Wasm memory (see
-// `output_chunk_for_js` in `crates/rolldown_binding`). These classes give the plain data the
-// methods of the binding objects, so the rest of the code reads both the same way. Like the
-// binding methods, they return a new array or object on each call, because a plugin can change a
-// returned value in place.
+/** What the output transforms read of a `BindingOutputChunk`. */
+export type OutputChunkAccess = Omit<BindingOutputChunk, 'takeData'>;
+/** What the output transforms read of a `BindingOutputAsset`. */
+export type OutputAssetAccess = Omit<BindingOutputAsset, 'takeData'>;
+/** What the output transforms read of `BindingOutputs`. */
+export interface OutputsAccess {
+  chunks: OutputChunkAccess[];
+  assets: OutputAssetAccess[];
+  mangleCache?: BindingOutputs['mangleCache'];
+}
+
+// `takeData()` moves the data of an output out of its binding object, for a caller that reads every
+// field at once (see `takeOutputs`). These classes give the plain data the methods of the binding
+// objects, so the rest of the code reads both the same way. Like the binding methods, they return
+// a new array or object on each call, because a plugin can change a returned value in place.
 
 // Native identities are addresses, so negative numbers never match one.
 let lastCodeIdentity = 0;
 
-class PlainOutputChunk implements BindingOutputChunk {
+class PlainOutputChunk implements OutputChunkAccess {
   readonly #chunk: BindingOutputChunkData;
   readonly #codeIdentity = --lastCodeIdentity;
 
@@ -106,7 +115,7 @@ class PlainOutputChunk implements BindingOutputChunk {
   }
 }
 
-class PlainOutputAsset implements BindingOutputAsset {
+class PlainOutputAsset implements OutputAssetAccess {
   readonly #asset: BindingOutputAssetData;
 
   constructor(data: BindingOutputAssetData) {
@@ -147,24 +156,14 @@ class PlainOutputAsset implements BindingOutputAsset {
   }
 }
 
-export function toBindingOutputChunk(
-  chunk: BindingOutputChunk | BindingOutputChunkData,
-): BindingOutputChunk {
-  return 'code' in chunk ? new PlainOutputChunk(chunk) : chunk;
-}
-
-export function toBindingOutputAsset(
-  asset: BindingOutputAsset | BindingOutputAssetData,
-): BindingOutputAsset {
-  return 'source' in asset ? new PlainOutputAsset(asset) : asset;
-}
-
 /**
- * `trackOutputExternalMemory` for the outputs that are binding objects. Plain data is already in
- * the JS heap, and the binding takes only its own objects.
+ * The outputs as plain data, moved out of the binding objects: their memory is freed now, not when
+ * the GC collects the objects. The binding objects cannot be read after this.
  */
-export function trackNativeOutputMemory({ chunks, assets }: BindingOutputs): void {
-  const nativeChunks = chunks.filter((chunk): chunk is BindingOutputChunk => !('code' in chunk));
-  const nativeAssets = assets.filter((asset): asset is BindingOutputAsset => !('source' in asset));
-  trackOutputExternalMemory(nativeChunks, nativeAssets);
+export function takeOutputs({ chunks, assets, mangleCache }: BindingOutputs): OutputsAccess {
+  return {
+    chunks: chunks.map((chunk) => new PlainOutputChunk(chunk.takeData())),
+    assets: assets.map((asset) => new PlainOutputAsset(asset.takeData())),
+    mangleCache,
+  };
 }

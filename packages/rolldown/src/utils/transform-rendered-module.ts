@@ -7,19 +7,23 @@ export type ChunkModulesAccess = Pick<
   'getModuleKeys' | 'getModuleCode' | 'getModuleRenderedLength' | 'getModuleRenderedExports'
 >;
 
+/** Each field is read when it is first read and keeps that value. */
 export function transformToRenderedModule(
   chunk: ChunkModulesAccess,
   index: number,
 ): RenderedModule {
+  let code: string | null | undefined;
+  let renderedLength: number | undefined;
+  let renderedExports: string[] | undefined;
   return {
     get code() {
-      return chunk.getModuleCode(index);
+      return code === undefined ? (code = chunk.getModuleCode(index)) : code;
     },
     get renderedLength() {
-      return chunk.getModuleRenderedLength(index);
+      return (renderedLength ??= chunk.getModuleRenderedLength(index));
     },
     get renderedExports() {
-      return chunk.getModuleRenderedExports(index);
+      return (renderedExports ??= chunk.getModuleRenderedExports(index));
     },
   };
 }

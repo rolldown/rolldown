@@ -22,8 +22,7 @@ use crate::{
 use crate::{
   options::plugin::JsPlugin,
   types::{
-    binding_rendered_chunk::BindingRenderedChunk,
-    build_scope::{BuildRef, BuildScope},
+    binding_rendered_chunk::BindingRenderedChunk, build_scope::upgrade,
     js_callback::MaybeAsyncJsCallbackExt,
   },
 };
@@ -78,15 +77,15 @@ fn normalize_addon_option(
     // Dynamic function
     Either::B(fn_js) => {
       let fn_js = callbacks.track(fn_js);
-      AddonOutputOption::Fn(Arc::new(move |chunk| {
+      AddonOutputOption::Fn(Arc::new(move |chunk, build| {
         let fn_js = fn_js.clone();
         Box::pin(async move {
-          // No build scope reaches an output option, so the chunk is readable during this call.
-          let scope = Arc::new(BuildScope::default());
-          let chunk = BindingRenderedChunk::new(BuildRef::new(&scope, chunk));
-          let result = fn_js.await_call(FnArgs { data: (chunk,) }).await;
-          drop(scope);
-          result.context(name).map_err(anyhow::Error::from)
+          upgrade(&build)?.retain(&chunk);
+          fn_js
+            .await_call(FnArgs { data: (BindingRenderedChunk::new(&chunk),) })
+            .await
+            .context(name)
+            .map_err(anyhow::Error::from)
         })
       }))
     }

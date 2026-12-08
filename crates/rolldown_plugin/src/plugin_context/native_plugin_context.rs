@@ -8,7 +8,7 @@ use anyhow::Context;
 use arcstr::ArcStr;
 use derive_more::Debug;
 use rolldown_common::{
-  FilenameTemplate, ImportAttributes, JsModuleMetaEntry, LogLevel, LogWithoutPlugin,
+  BuildScope, FilenameTemplate, ImportAttributes, JsModuleMetaEntry, LogLevel, LogWithoutPlugin,
   ModuleDefFormat, ModuleIdx, ModuleLoaderMsg, PackageJson, PluginIdx, ResolvedId,
   SharedFileEmitter, SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides,
   SharedNormalizedBundlerOptions, WatchPath, log_module_side_effects_write_after_build_end,
@@ -69,6 +69,7 @@ pub struct NativePluginContextImpl {
 #[derive(Debug, Clone)]
 pub struct WeakPluginContext {
   ctx: Weak<NativePluginContextImpl>,
+  build: Weak<BuildScope>,
   skipped_resolve_calls: Vec<Arc<HookResolveIdSkipped>>,
   /// Weak too: once the module task is done, nothing reads what it records.
   cache_recorder: Option<Weak<ModuleCacheRecorder>>,
@@ -76,7 +77,10 @@ pub struct WeakPluginContext {
 
 impl WeakPluginContext {
   pub fn upgrade(&self) -> Option<SharedNativePluginContext> {
-    let ctx = self.ctx.upgrade().filter(|ctx| !ctx.meta.is_finished())?;
+    if !BuildScope::is_live(&self.build) {
+      return None;
+    }
+    let ctx = self.ctx.upgrade()?;
     let cache_recorder = self.cache_recorder.as_ref().and_then(Weak::upgrade);
     if self.skipped_resolve_calls.is_empty() && cache_recorder.is_none() {
       return Some(ctx);
@@ -119,6 +123,7 @@ impl NativePluginContextImpl {
     };
     WeakPluginContext {
       ctx,
+      build: self.meta.weak_scope(),
       skipped_resolve_calls: self.skipped_resolve_calls.clone(),
       cache_recorder: self.cache_recorder.as_ref().map(Arc::downgrade),
     }

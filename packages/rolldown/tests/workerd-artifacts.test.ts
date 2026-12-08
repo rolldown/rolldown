@@ -14,7 +14,6 @@ import {
 } from '../src/wasip1/rolldown-binding.wasip1-deferred.js';
 import type { PluginContext } from '../src/plugin/plugin-context';
 import type { OutputChunk } from '../src/types/rolldown-output';
-import { toBindingOutputAsset } from '../src/utils/plain-output-data';
 import * as sourceWorkerd from '../src/workerd';
 import { instanceExports, runOperation } from '../src/workerd-managed-instance';
 
@@ -214,7 +213,7 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
           throw new Error(JSON.stringify(result.errors));
         }
 
-        const source = toBindingOutputAsset(result.assets[0]).getSource().inner;
+        const source = result.assets[0].getSource().inner;
         expect(globalThis.Buffer).toBeUndefined();
         expect(source.constructor).toBe(Uint8Array);
         if (!(source instanceof Uint8Array)) throw new TypeError('Expected a binary asset');
@@ -871,7 +870,8 @@ console.log(JSON.stringify(memory))
           graph.plugin(),
         ],
       });
-      const finished = 'This plugin context can no longer be used because its build has finished';
+      const finished =
+        'This plugin context or build data can no longer be used because its build has finished';
       expect(() => kept!.getModuleIds()).toThrow(finished);
       expect(() => kept!.getModuleInfo('virt:entry.js')).toThrow(finished);
       await expect(kept!.resolve('virt:entry.js')).rejects.toThrow(finished);
@@ -955,11 +955,12 @@ describe('workerd output ownership against the built dist', () => {
       expect(firstChunk.code).toContain('// stamped-by-generate-bundle');
 
       // A kept chunk keeps what the hook read or wrote. `modules`, which nothing read during the
-      // hook, needs the build, which has finished.
+      // hook, needs data that ended with the build: the hook changed the chunk, so the output has
+      // a new one, and the workerd build moved the outputs out to plain data.
       expect(stashedChunk).toBeDefined();
       expect(stashedChunk!.code).toContain('// stamped-by-generate-bundle');
       expect(() => stashedChunk!.modules).toThrow(
-        'This data can no longer be read because its build has finished',
+        'This plugin context or build data can no longer be used because its build has finished',
       );
 
       // A rebuild on the same instance must invoke the hook with a fresh,

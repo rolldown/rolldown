@@ -3,7 +3,6 @@ use napi::{
   Either, Env,
   bindgen_prelude::{FnArgs, Uint8Array, Unknown},
 };
-use parking_lot::Mutex;
 use rolldown::ChunkingContext;
 use rolldown_common::WeakChunkingContext;
 
@@ -15,7 +14,7 @@ use crate::{
       module_info_field, to_binding_module_side_effects,
     },
     binding_string_or_regex::BindingStringOrRegex,
-    build_scope::ModuleKeys,
+    build_scope::{build_finished, upgrade},
     js_callback_release::UntrackedJsCallback,
   },
 };
@@ -89,22 +88,15 @@ pub struct BindingMatchGroup {
 #[derive(Debug)]
 pub struct BindingChunkingContext {
   inner: WeakChunkingContext,
-  #[debug(skip)]
-  module_keys: Mutex<ModuleKeys>,
 }
 
 impl BindingChunkingContext {
   pub fn new(inner: &ChunkingContext) -> Self {
-    Self { inner: inner.downgrade(), module_keys: Mutex::default() }
+    Self { inner: inner.downgrade() }
   }
 
   fn ctx(&self) -> napi::Result<ChunkingContext> {
-    self.inner.upgrade().ok_or_else(|| {
-      napi::Error::new(
-        napi::Status::Closing,
-        "This chunking context can no longer be used because its build has finished",
-      )
-    })
+    self.inner.upgrade().ok_or_else(build_finished)
   }
 }
 
@@ -114,12 +106,9 @@ impl BindingChunkingContext {
   /// such module.
   #[napi]
   pub fn get_module_info_key(&self, module_id: String) -> napi::Result<Option<u32>> {
-    Ok(
-      self
-        .ctx()?
-        .get_module_info(&module_id)
-        .map(|info| self.module_keys.lock().key(info.id.as_arc_str())),
-    )
+    let ctx = self.ctx()?;
+    let Some(info) = ctx.get_module_info(&module_id) else { return Ok(None) };
+    Ok(Some(upgrade(ctx.build())?.module_key(info.id.as_arc_str())))
   }
 
   /// One field of a module info, read when JS reads it. `key` is from `getModuleInfoKey`.
@@ -131,7 +120,7 @@ impl BindingChunkingContext {
     field: BindingModuleInfoField,
   ) -> napi::Result<Unknown<'env>> {
     let ctx = self.ctx()?;
-    let id = self.module_keys.lock().id(key).cloned();
+    let id = upgrade(ctx.build())?.module_id(key);
     module_info_field(env, id.and_then(|id| ctx.get_module_info(&id)).as_deref(), field)
   }
 

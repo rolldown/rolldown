@@ -2008,6 +2008,11 @@ export declare class BindingMagicString {
   generateDecodedMap(options?: BindingSourceMapOptions | undefined | null): BindingDecodedMap
 }
 
+/**
+ * A module info of the dev engine's module graph. Its fields are copied when it is made; `code`
+ * is read from the engine while the engine keeps this version of the module, so a kept info does
+ * not keep the code until the GC collects it.
+ */
 export declare class BindingModuleInfo {
   id: string
   importers: Array<string>
@@ -2073,6 +2078,8 @@ export declare class BindingOutputAsset {
   getSource(): BindingAssetSource
   getName(): string | null
   getNames(): Array<string>
+  /** @internal Every field as plain data. See `BindingOutputChunk.takeData`. */
+  takeData(): BindingOutputAssetData
 }
 
 export declare class BindingOutputChunk {
@@ -2103,6 +2110,12 @@ export declare class BindingOutputChunk {
   getSourcemapFileName(): string | null
   getPreliminaryFileName(): string
   getName(): string
+  /**
+   * @internal Every field as plain data, for a caller that reads all of them now. This object
+   * gives up the chunk, so its memory is freed when the data has reached JS, not when the GC
+   * collects this object; a later read of this object fails.
+   */
+  takeData(): BindingOutputChunkData
 }
 
 export declare class BindingPluginContext {
@@ -2177,7 +2190,10 @@ export declare class BindingPluginContext {
   __testHoldLock(lock: string): Promise<BindingTestLockHold>
 }
 
-/** A rendered chunk that a hook gets. It reads the chunk until the build finishes. */
+/**
+ * A rendered chunk that a hook gets. It reads the chunk until the build finishes, and the
+ * modules also after that while the output chunk that shares them is alive.
+ */
 export declare class BindingRenderedChunk {
   get name(): string
   get isEntry(): boolean
@@ -3083,7 +3099,7 @@ export interface BindingOptimization {
   pifeForModuleWrappers?: boolean
 }
 
-/** An asset that a wasm build returns, as plain data. See `BindingOutputChunkData`. */
+/** All of an output asset as plain data. See `BindingOutputChunk.takeData`. */
 export interface BindingOutputAssetData {
   fileName: string
   originalFileNames: Array<string>
@@ -3094,8 +3110,8 @@ export interface BindingOutputAssetData {
 }
 
 /**
- * A chunk that a wasm build returns, as plain data. The GC of the JS engine does not see Wasm
- * memory, so a native object could keep the chunk in Wasm memory for a long time.
+ * All of an output chunk as plain data, for a caller that reads every field at once. See
+ * `BindingOutputChunk.takeData`.
  */
 export interface BindingOutputChunkData {
   name: string
@@ -3170,8 +3186,8 @@ export interface BindingOutputOptions {
 }
 
 export interface BindingOutputs {
-  chunks: Array<BindingOutputChunk | BindingOutputChunkData>
-  assets: Array<BindingOutputAsset | BindingOutputAssetData>
+  chunks: Array<BindingOutputChunk>
+  assets: Array<BindingOutputAsset>
   mangleCache?: Record<string, string | false>
 }
 

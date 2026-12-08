@@ -1,5 +1,5 @@
-import type { BindingOutputChunk } from '../binding.cjs';
 import { lazyProp } from '../decorators/lazy';
+import type { OutputChunkAccess } from '../utils/plain-output-data';
 import { transformChunkModules } from '../utils/transform-rendered-chunk';
 import { transformToRollupSourceMap } from '../utils/transform-to-rollup-output';
 import { PlainObjectLike } from './plain-object-like';
@@ -8,7 +8,7 @@ import type { OutputChunk, RenderedModule, SourceMap } from './rolldown-output';
 export class OutputChunkImpl extends PlainObjectLike implements OutputChunk {
   readonly type = 'chunk' as const;
 
-  constructor(private bindingChunk: BindingOutputChunk) {
+  constructor(private bindingChunk: OutputChunkAccess) {
     super();
   }
 

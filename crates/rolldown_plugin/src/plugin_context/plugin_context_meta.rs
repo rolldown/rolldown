@@ -1,17 +1,28 @@
 use std::{
   any::{Any, TypeId},
-  sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-  },
+  sync::{Arc, Weak},
 };
 
+use parking_lot::Mutex;
+use rolldown_common::BuildScope;
 use rolldown_utils::dashmap::FxDashMap;
 
-#[derive(Debug, Default)]
+/// The values of one build that every plugin context of the build shares. The plugin driver
+/// keeps it, also when the build has no plugin.
+#[derive(Debug)]
 pub struct PluginContextMeta {
   inner: FxDashMap<TypeId, Arc<dyn Any + Send + Sync>>,
-  finished: AtomicBool,
+  /// The only strong reference to the scope of the build. [`Self::finish`] drops it.
+  scope: Mutex<Option<Arc<BuildScope>>>,
+  weak_scope: Weak<BuildScope>,
+}
+
+impl Default for PluginContextMeta {
+  fn default() -> Self {
+    let scope = Arc::new(BuildScope::default());
+    let weak_scope = Arc::downgrade(&scope);
+    Self { inner: FxDashMap::default(), scope: Mutex::new(Some(scope)), weak_scope }
+  }
 }
 
 impl PluginContextMeta {
@@ -23,19 +34,19 @@ impl PluginContextMeta {
     self.inner.get(&TypeId::of::<T>()).and_then(|v| v.clone().downcast::<T>().ok())
   }
 
-  /// Ends the build of these contexts: a context that JS keeps stops working, and the values of
-  /// the build drop. See [`crate::PluginDriver::finish`].
+  /// The scope of the build, or `None` once the build has finished.
+  pub fn scope(&self) -> Option<Arc<BuildScope>> {
+    self.weak_scope.upgrade()
+  }
+
+  pub fn weak_scope(&self) -> Weak<BuildScope> {
+    Weak::clone(&self.weak_scope)
+  }
+
+  /// Ends the build of these contexts: what JS keeps of it stops working, and the values of the
+  /// build drop. See [`crate::PluginDriver::finish`].
   pub fn finish(&self) {
-    self.finished.store(true, Ordering::Release);
+    drop(self.scope.lock().take());
     self.inner.clear();
-  }
-
-  pub fn is_finished(&self) -> bool {
-    self.finished.load(Ordering::Acquire)
-  }
-
-  pub fn get_or_insert_with<T: Any + Send + Sync>(&self, init: impl FnOnce() -> Arc<T>) -> Arc<T> {
-    let value = Arc::clone(self.inner.entry(TypeId::of::<T>()).or_insert_with(|| init()).value());
-    value.downcast::<T>().expect("the entry of `T` holds a `T`")
   }
 }

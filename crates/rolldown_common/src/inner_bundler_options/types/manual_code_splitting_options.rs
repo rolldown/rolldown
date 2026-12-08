@@ -13,8 +13,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 
 use crate::{
-  InvalidateJsSideCache, ModuleInfo, ModuleInfoMap, ModuleSideEffectsOverrides, ModuleTag,
-  SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides,
+  BuildScope, InvalidateJsSideCache, ModuleInfo, ModuleInfoMap, ModuleSideEffectsOverrides,
+  ModuleTag, SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 
@@ -184,36 +184,44 @@ where
 pub struct ChunkingContext(Arc<ChunkingContextImpl>);
 
 impl ChunkingContext {
+  /// `build` is the scope of the build that calls the chunking functions. See
+  /// [`WeakChunkingContext`].
   pub fn new(
     module_infos: SharedModuleInfoDashMap,
     module_side_effects_overrides: SharedModuleSideEffectsOverrides,
+    build: Weak<BuildScope>,
   ) -> Self {
-    Self(Arc::new(ChunkingContextImpl { module_infos, module_side_effects_overrides }))
+    Self(Arc::new(ChunkingContextImpl { module_infos, module_side_effects_overrides, build }))
   }
-}
 
-impl ChunkingContext {
-  /// A reference that does not keep the module infos of the build alive.
+  /// A reference that does not keep the module infos alive.
   pub fn downgrade(&self) -> WeakChunkingContext {
     WeakChunkingContext {
       module_infos: Arc::downgrade(&self.module_infos),
       module_side_effects_overrides: Arc::downgrade(&self.module_side_effects_overrides),
+      build: Weak::clone(&self.build),
     }
   }
 }
 
-/// Works while the plugin driver of the build keeps the module infos.
+/// Works until its build finishes. A watch or dev bundler keeps the module infos across builds,
+/// so the maps alone would give the data of a later build.
 #[derive(Debug, Clone)]
 pub struct WeakChunkingContext {
   module_infos: Weak<ModuleInfoMap>,
   module_side_effects_overrides: Weak<ModuleSideEffectsOverrides>,
+  build: Weak<BuildScope>,
 }
 
 impl WeakChunkingContext {
   pub fn upgrade(&self) -> Option<ChunkingContext> {
+    if !BuildScope::is_live(&self.build) {
+      return None;
+    }
     Some(ChunkingContext::new(
       self.module_infos.upgrade()?,
       self.module_side_effects_overrides.upgrade()?,
+      Weak::clone(&self.build),
     ))
   }
 }
@@ -230,9 +238,15 @@ impl Deref for ChunkingContext {
 pub struct ChunkingContextImpl {
   module_infos: SharedModuleInfoDashMap,
   module_side_effects_overrides: SharedModuleSideEffectsOverrides,
+  build: Weak<BuildScope>,
 }
 
 impl ChunkingContextImpl {
+  /// The scope of the build that calls the chunking functions.
+  pub fn build(&self) -> &Weak<BuildScope> {
+    &self.build
+  }
+
   pub fn get_module_info(&self, module_id: &str) -> Option<Arc<ModuleInfo>> {
     let info = self.module_infos.get(module_id).map(|v| Arc::<ModuleInfo>::clone(v.value()))?;
     Some(self.module_side_effects_overrides.apply_to_info(info))

@@ -2,7 +2,7 @@ use std::sync::{Arc, Weak};
 
 use itertools::Itertools;
 use napi::{
-  Env, Status,
+  Env,
   bindgen_prelude::{PromiseRaw, ToNapiValue, Unknown},
 };
 use napi_derive::napi;
@@ -29,7 +29,7 @@ use super::types::{
   binding_resolved_external::BindingResolvedExternal,
 };
 
-use crate::types::build_scope::BuildScope;
+use crate::types::build_scope::{build_finished, build_scope};
 use crate::{
   types::{
     binding_log_level::BindingLogLevel,
@@ -41,9 +41,6 @@ use crate::{
   utils::{napi_error, spawn_boxed_future},
 };
 
-const BUILD_FINISHED_ERROR: &str =
-  "This plugin context can no longer be used because its build has finished";
-
 #[napi]
 pub struct BindingPluginContext {
   // Weak, so a context that JS has not collected yet does not keep a finished build alive.
@@ -54,7 +51,7 @@ pub struct BindingPluginContext {
 
 impl BindingPluginContext {
   pub(crate) fn ctx(&self) -> napi::Result<SharedNativePluginContext> {
-    self.inner.upgrade().ok_or_else(|| napi::Error::new(Status::Closing, BUILD_FINISHED_ERROR))
+    self.inner.upgrade().ok_or_else(build_finished)
   }
 }
 
@@ -285,11 +282,8 @@ impl BindingPluginContext {
   #[napi]
   pub fn get_module_info_key(&self, module_id: String) -> napi::Result<Option<u32>> {
     let ctx = self.ctx()?;
-    Ok(
-      ctx
-        .get_module_info(&module_id)
-        .map(|info| BuildScope::of_meta(ctx.meta()).module_key(info.id.as_arc_str())),
-    )
+    let Some(info) = ctx.get_module_info(&module_id) else { return Ok(None) };
+    Ok(Some(build_scope(ctx.meta())?.module_key(info.id.as_arc_str())))
   }
 
   /// One field of a module info, read when JS reads it. `key` is from `getModuleInfoKey` or the
@@ -302,8 +296,7 @@ impl BindingPluginContext {
     field: BindingModuleInfoField,
   ) -> napi::Result<Unknown<'env>> {
     let ctx = self.ctx()?;
-    let info =
-      BuildScope::of_meta(ctx.meta()).module_id(key).and_then(|id| ctx.get_module_info(&id));
+    let info = build_scope(ctx.meta())?.module_id(key).and_then(|id| ctx.get_module_info(&id));
     module_info_field(env, info.as_deref(), field)
   }
 

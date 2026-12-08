@@ -98,6 +98,7 @@ impl PluginDriverFactory {
       });
 
       crate::plugin_driver::PluginDriver {
+        meta,
         cacheable_hooks: crate::plugin_driver::CacheableHooks::new(&index_plugins, options),
         hook_orders: PluginHookOrders::new(&index_plugins, &plugin_usage_vec),
         plugins: index_plugins,

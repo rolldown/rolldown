@@ -1,7 +1,6 @@
 use crate::{
-  AddEntryModuleMsg, FilenameTemplate, ModuleId, ModuleLoaderMsg, Modules,
-  NormalizedBundlerOptions, Output, OutputAsset, OutputChunk, PreserveEntrySignatures, StrOrBytes,
-  is_path_fragment,
+  AddEntryModuleMsg, FilenameTemplate, ModuleId, ModuleLoaderMsg, NormalizedBundlerOptions, Output,
+  OutputAsset, OutputChunk, PreserveEntrySignatures, StrOrBytes, is_path_fragment,
 };
 use anyhow::Context;
 use arcstr::ArcStr;
@@ -528,7 +527,7 @@ impl FileEmitter {
         exports: value.exports.iter().map(|s| s.as_str().into()).collect(),
         filename: value.file_name.clone(),
         immutable: value.immutable,
-        modules: Modules { keys: vec![], values: vec![] },
+        modules: Arc::default(),
         imports: vec![],
         dynamic_imports: vec![],
         code: value.code.clone(),

@@ -3370,36 +3370,37 @@ impl GenerateStage<'_> {
           continue;
         }
         let (later_direct_exts, reachable_mods) = &after_reach[idx];
-        if later_direct_exts.is_empty() && reachable_mods.is_empty() {
-          continue;
-        }
+        let allow_body = !self.chunk_has_earlier_inline_external_star(
+          chunk_graph,
+          chunk_idx,
+          module_idx,
+          external_idx,
+          format,
+        );
+        let mut loads_later_external =
+          allow_body && self.module_has_eager_side_effect_body(module_idx, order_state);
         let chunk_emits_star_ext = |c: ChunkIdx, ext: ModuleIdx| {
           index_chunk_direct_imports_from_external_modules[c].contains_key(&ext)
             && self.chunk_star_added_external(chunk_graph, c, ext)
         };
-        let mut loads_later_external = later_direct_exts
-          .iter()
-          .any(|&ext| ext != external_idx && chunk_emits_star_ext(chunk_idx, ext));
+        if !loads_later_external {
+          loads_later_external = later_direct_exts
+            .iter()
+            .any(|&ext| ext != external_idx && chunk_emits_star_ext(chunk_idx, ext));
+        }
         if !loads_later_external && !reachable_mods.is_empty() {
-          let mut reachable_chunks = FxHashSet::default();
-          let mut stack = vec![chunk_idx];
-          while let Some(curr) = stack.pop() {
-            if !reachable_chunks.insert(curr) {
-              continue;
-            }
-            stack.extend(
-              index_cross_chunk_imports[curr]
-                .iter()
-                .copied()
-                .chain(chunk_graph.chunk_table[curr].imports_from_other_chunks.keys().copied()),
-            );
-          }
+          let reachable_chunks =
+            Self::collect_reachable_chunks(chunk_graph, index_cross_chunk_imports, chunk_idx);
           'mods: for &target_mod in reachable_mods {
             let Some(target_chunk) = chunk_graph.module_to_chunk[target_mod] else {
               continue;
             };
             if !reachable_chunks.contains(&target_chunk) {
               continue;
+            }
+            if allow_body && self.module_has_eager_side_effect_body(target_mod, order_state) {
+              loads_later_external = true;
+              break 'mods;
             }
             let Some(target_normal) = self.link_output.module_table[target_mod].as_normal() else {
               continue;
@@ -3433,6 +3434,84 @@ impl GenerateStage<'_> {
         break;
       }
     }
+  }
+
+  fn collect_reachable_chunks(
+    chunk_graph: &ChunkGraph,
+    index_cross_chunk_imports: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
+    start_chunk: ChunkIdx,
+  ) -> FxHashSet<ChunkIdx> {
+    let mut reachable_chunks = FxHashSet::default();
+    let mut stack = vec![start_chunk];
+    while let Some(curr) = stack.pop() {
+      if !reachable_chunks.insert(curr) {
+        continue;
+      }
+      stack.extend(
+        index_cross_chunk_imports[curr]
+          .iter()
+          .copied()
+          .chain(chunk_graph.chunk_table[curr].imports_from_other_chunks.keys().copied()),
+      );
+    }
+    reachable_chunks
+  }
+
+  fn module_has_eager_side_effect_body(
+    &self,
+    module_idx: ModuleIdx,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) -> bool {
+    let Some(normal) = self.link_output.module_table[module_idx].as_normal() else {
+      return false;
+    };
+    let meta = &self.link_output.metas[module_idx];
+    if !meta.wrap_kind().is_none() || order_state.has_order_wrapper(module_idx) {
+      return false;
+    }
+    self.link_output.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt().any(
+      |(stmt_idx, stmt_info)| {
+        meta.stmt_info_included.has_bit(stmt_idx)
+          && stmt_info.eval_flags.has_side_effect_for_tree_shaking()
+          && !stmt_info
+            .eval_flags
+            .contains(rolldown_common::StmtEvalFlags::ReadsOnlyFreshObjectLiterals)
+          && !stmt_info
+            .import_records
+            .iter()
+            .any(|&r| normal.import_records[r].kind == ImportKind::Import)
+      },
+    )
+  }
+
+  fn chunk_has_earlier_inline_external_star(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    module_idx: ModuleIdx,
+    external_idx: ModuleIdx,
+    format: OutputFormat,
+  ) -> bool {
+    chunk_graph.chunk_table[chunk_idx]
+      .modules
+      .iter()
+      .copied()
+      .take_while(|&m_idx| m_idx != module_idx)
+      .any(|m_idx| {
+        let Some(normal) = self.link_output.module_table[m_idx].as_normal() else {
+          return false;
+        };
+        let meta = &self.link_output.metas[m_idx];
+        normal.import_records.iter_enumerated().any(|(r_idx, rec)| {
+          rec.kind == ImportKind::Import
+            && rec.meta.contains(ImportRecordMeta::IsExportStar)
+            && rec.resolved_module.is_some_and(|ext| {
+              ext != external_idx
+                && self.link_output.module_table[ext].is_external()
+                && chunk_graph.namespace_renders_external_star(meta, m_idx, r_idx, rec.meta, format)
+            })
+        })
+      })
   }
 
   /// Marks entry-level external re-exports on ESM/CJS entry chunks that precede a side-effectful

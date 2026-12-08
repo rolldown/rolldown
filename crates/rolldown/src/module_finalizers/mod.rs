@@ -479,15 +479,87 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     true
   }
 
+  /// `init_bar`, the init symbol of this module, when the module is tracked (`import defer`).
+  fn tracked_caller_ref(&self) -> Option<SymbolRef> {
+    self.ctx.linking_info.import_defer_tracked_deps.as_ref().and(self.ctx.linking_info.wrapper_ref)
+  }
+
   /// `init_bar`, the init function of this module, when the module is tracked (`import defer`).
   fn tracked_caller_expr(&self) -> Option<ast::Expression<'ast>> {
-    let caller_ref = self
-      .ctx
-      .linking_info
-      .import_defer_tracked_deps
-      .as_ref()
-      .and(self.ctx.linking_info.wrapper_ref)?;
+    let caller_ref = self.tracked_caller_ref()?;
     Some(self.finalized_expr_for_symbol_ref(caller_ref, false, false).0)
+  }
+
+  /// Call expression for a wrapped ESM initializer or a shared deferred eager initializer,
+  /// passing `caller_ref` when both sides are tracked (`import defer`) and guarding TLA with
+  /// `__esmDepDone(...) || await ...`.
+  pub(super) fn tracked_init_call_expr(
+    &self,
+    init_ref: SymbolRef,
+    is_tracked: bool,
+    tla_tainted: bool,
+    caller_ref: Option<SymbolRef>,
+    mark_pure: bool,
+    span: Span,
+  ) -> ast::Expression<'ast> {
+    let make_call = |pure: bool| {
+      let (callee, _) = self.finalized_expr_for_symbol_ref(init_ref, false, false);
+      let mut call =
+        ast::Expression::new_call_expression_with_pure(span, callee, None, [], false, pure, self);
+      if is_tracked && let Some(caller_ref) = caller_ref {
+        let (caller_expr, _) = self.finalized_expr_for_symbol_ref(caller_ref, false, false);
+        if let ast::Expression::CallExpression(call_expr) = &mut call {
+          call_expr.arguments.push(caller_expr.into());
+        }
+      }
+      call
+    };
+    let init_call = make_call(mark_pure && !is_tracked);
+    if !tla_tainted {
+      return init_call;
+    }
+    let (true, Some(caller_ref)) = (is_tracked, caller_ref) else {
+      return ast::Expression::new_await_expression(SPAN, init_call, self);
+    };
+    let (importee_init, _) = self.finalized_expr_for_symbol_ref(init_ref, false, false);
+    let (caller_expr, _) = self.finalized_expr_for_symbol_ref(caller_ref, false, false);
+    let dep_done = ast::Expression::new_call_expression(
+      SPAN,
+      self.finalized_expr_for_runtime_symbol("__esmDepDone"),
+      None,
+      [init_call.into(), importee_init.into(), caller_expr.into()],
+      false,
+      self,
+    );
+    let await_call = make_call(false);
+    ast::Expression::new_logical_expression(
+      SPAN,
+      dep_done,
+      ast::LogicalOperator::Or,
+      ast::Expression::new_await_expression(SPAN, await_call, self),
+      self,
+    )
+  }
+
+  /// Call expression for a removed tracked barrel's shared eager initializer (`eager_*`).
+  fn shared_deferred_eager_init_call_expr(
+    &self,
+    importee_idx: ModuleIdx,
+    span: Span,
+  ) -> ast::Expression<'ast> {
+    let importee_meta = &self.ctx.linking_infos[importee_idx];
+    let eager_init = importee_meta
+      .shared_deferred_eager_init
+      .as_ref()
+      .expect("shared deferred eager init target should have metadata");
+    self.tracked_init_call_expr(
+      eager_init.symbol,
+      true,
+      importee_meta.is_tla_or_contains_tla_dependency,
+      self.tracked_caller_ref(),
+      false,
+      span,
+    )
   }
 
   /// The init call of an eager import in the body of this module `bar`: an import statement
@@ -1005,6 +1077,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           .expect("CJS carrier init target should have a wrapper")
           .wrapper_ref
       }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+        self.ctx.linking_infos[module_idx]
+          .shared_deferred_eager_init
+          .as_ref()
+          .expect("shared deferred eager init target should have metadata")
+          .symbol
+      }
     }
   }
 
@@ -1019,6 +1098,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
       WrappedEsmInitTarget::CjsCarrier(key) => {
         self.order_cjs_carrier_init_call_expr(key, call_span)
+      }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+        self.shared_deferred_eager_init_call_expr(module_idx, call_span)
       }
     }
   }
@@ -1245,6 +1327,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           return None;
         }
         Some(self.order_cjs_carrier_init_call_expr(key, SPAN))
+      }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+        if !self.generated_init_esm_importee_ids.insert(module_idx) {
+          return None;
+        }
+        Some(self.shared_deferred_eager_init_call_expr(module_idx, SPAN))
       }
     });
     // Drive the iterator by hand. Every branch consumes it to exhaustion, so both the module and
@@ -3418,6 +3506,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     continue;
                   }
                   self.order_cjs_carrier_init_call_expr(key, SPAN)
+                }
+                WrappedEsmInitTarget::SharedDeferredEagerInit(importee_idx) => {
+                  if !self.generated_init_esm_importee_ids.insert(importee_idx) {
+                    continue;
+                  }
+                  let init_expr = self.shared_deferred_eager_init_call_expr(importee_idx, SPAN);
+                  self.record_group_call(&init_expr);
+                  init_expr
                 }
               };
               let init_stmt = ast::Statement::new_expression_statement(SPAN, init_expr, self);

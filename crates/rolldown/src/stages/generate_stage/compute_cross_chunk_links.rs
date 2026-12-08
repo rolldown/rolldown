@@ -2062,6 +2062,13 @@ impl GenerateStage<'_> {
           depended_symbols.insert(carrier.wrapper_ref);
         }
       }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(target_idx) => {
+        if let Some(eager_init) = &self.link_output.metas[target_idx].shared_deferred_eager_init
+          && chunk_graph.module_is_in_live_chunk(target_idx)
+        {
+          depended_symbols.insert(eager_init.symbol);
+        }
+      }
     }
   }
 
@@ -2426,6 +2433,13 @@ impl GenerateStage<'_> {
                       .order_cjs_carrier(key)
                       .expect("dynamic-entry CJS carrier should have a wrapper")
                       .wrapper_ref
+                  }
+                  WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+                    self.link_output.metas[module_idx]
+                      .shared_deferred_eager_init
+                      .as_ref()
+                      .expect("shared deferred eager init target should have metadata")
+                      .symbol
                   }
                 };
                 index_chunk_exported_symbols[chunk_id].entry(wrapper_ref).or_default();

@@ -1,0 +1,118 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// events.js
+globalThis.events = [];
+// a.js
+function init_a() {
+	return (init_a = __esmState((() => {
+		globalThis.events.push("a");
+	}), () => [init_c]))(arguments[0]);
+}
+function init_t() {
+	return (init_t = __esmState((() => {
+		init_a(init_t);
+	}), () => [init_a]))(arguments[0]);
+}
+// c.js
+var result;
+function init_c() {
+	return (init_c = __esmState((() => {
+		try {
+			result = (__esmDefer(init_t), "T");
+		} catch (error) {
+			result = error.name;
+		}
+		globalThis.events.push("c reads " + result);
+	}), () => [init_t]))(arguments[0]);
+}
+// main.js
+init_c();
+
+```
+
+# Variant: preserve: [preserve_modules: true]
+
+## Assets
+
+### _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmDefer, __esmState };
+
+```
+
+### a.js
+
+```js
+import { __esmState } from "./_virtual/_rolldown/runtime.js";
+import { init_c } from "./c.js";
+// a.js
+function init_a() {
+	return (init_a = __esmState((() => {
+		globalThis.events.push("a");
+	}), () => [init_c]))(arguments[0]);
+}
+export { init_a };
+
+```
+
+### c.js
+
+```js
+import { __esmDefer, __esmState } from "./_virtual/_rolldown/runtime.js";
+import { init_t } from "./t.js";
+// c.js
+var result;
+function init_c() {
+	return (init_c = __esmState((() => {
+		try {
+			result = (__esmDefer(init_t), "T");
+		} catch (error) {
+			result = error.name;
+		}
+		globalThis.events.push("c reads " + result);
+	}), () => [init_t]))(arguments[0]);
+}
+export { init_c };
+
+```
+
+### events.js
+
+```js
+// events.js
+globalThis.events = [];
+
+```
+
+### main.js
+
+```js
+import "./events.js";
+import { init_c } from "./c.js";
+// main.js
+init_c();
+
+```
+
+### t.js
+
+```js
+import { __esmState } from "./_virtual/_rolldown/runtime.js";
+import { init_a } from "./a.js";
+function init_t() {
+	return (init_t = __esmState((() => {
+		init_a(init_t);
+	}), () => [init_a]))(arguments[0]);
+}
+export { init_t };
+
+```

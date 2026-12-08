@@ -1,0 +1,57 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] streams.js is dynamically imported by protocol.js but also statically imported by client.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// types.js
+var kind;
+function init_types() {
+	return (init_types = __esmMin((() => {
+		kind = "event";
+	})))();
+}
+// protocol.js
+var load;
+// streams.js
+var streams_exports = /* @__PURE__ */ __exportAll({ serde: () => serde });
+var serde;
+function init_streams() {
+	return (init_streams = __esmState((() => {
+		init_types();
+		serde = `${kind}-serde`;
+	}), () => []))(arguments[0]);
+}
+// client.js
+var send$1;
+function init_client() {
+	return (init_client = __esmState((() => {
+		// protocol.js
+		load = () => Promise.resolve().then(() => (init_streams(), streams_exports));
+		// client.js
+		init_streams(init_client);
+		init_types();
+		send$1 = async () => [
+			kind,
+			serde,
+			(await load()).serde
+		];
+	}), () => [init_streams]))(arguments[0]);
+}
+// main.js
+const send = () => (__esmDefer(init_client), send$1)();
+export { send };
+
+```

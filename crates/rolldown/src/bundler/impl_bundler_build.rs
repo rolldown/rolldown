@@ -67,7 +67,7 @@ impl Bundler {
       persistent_cache.wait_for_flush(&self.bundle_factory.options).await;
     }
     if let Some(handle) = &self.last_bundle_handle {
-      let result = handle.close().await;
+      let result = handle.close_unless_closing().await;
       handle.finish();
       result?;
     }

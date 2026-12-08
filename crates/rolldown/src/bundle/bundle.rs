@@ -1,4 +1,7 @@
-use crate::{bundle::bundle_handle::BundleHandle, persistent_cache::SharedPersistentScanCache};
+use crate::{
+  bundle::bundle_handle::{BundleHandle, CloseState},
+  persistent_cache::SharedPersistentScanCache,
+};
 
 use super::super::{
   SharedOptions, SharedResolver,
@@ -31,7 +34,7 @@ use std::{
   path::{Path, PathBuf},
   sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU8, Ordering},
+    atomic::{AtomicBool, Ordering},
   },
 };
 use sugar_path::SugarPath;
@@ -52,7 +55,7 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
   pub(crate) close_hooks_completed: Arc<AtomicBool>,
   /// See [`BundleHandle::close`].
-  pub(crate) close_state: Arc<AtomicU8>,
+  pub(crate) close_state: Arc<CloseState>,
   pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
   pub(crate) hmr_session: SharedHmrSession,
 }

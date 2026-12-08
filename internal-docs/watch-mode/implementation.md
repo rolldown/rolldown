@@ -263,13 +263,17 @@ File change detected by per-task FsWatcher
       4. handler.on_event(START)
       5. For each task with needs_rebuild:
          a. handler.on_event(BUNDLE_START)
-         b. task.build():
+         b. task.close_last_build() (close-aware, like a callback):
+            - on its own task: close the previous result unless the user did, or wait for a
+              close that runs; then clear the driver and finish the build
+            - a closeBundle error goes to onLog as a PLUGIN_ERROR warning
+         c. task.build():
             - bundler.with_cached_bundle_experimental(FullBuild, |bundle| { ... })
               1. bundle.scan_modules() → discover module graph
               2. bundle.get_watch_files() → register FS watches (before render, before checking scan result for error recovery)
               3. bundle.bundle_write() or bundle.bundle_generate() (if skip_write)
             - update_watch_files() again with any render-phase files
-         c. handler.on_event(BUNDLE_END or ERROR)
+         d. handler.on_event(BUNDLE_END or ERROR)
       6. handler.on_event(END)
       7. drain_buffered_events() → process events that arrived during build
 ```
@@ -283,7 +287,8 @@ watcher.close() sends WatcherMsg::Close (fire-and-forget)
   → handle_close():
       1. State → Closing
       2. task.call_hook_close_watcher() for each task (plugin hook, awaited)
-      3. task.close() for each task (bundler cleanup)
+      3. task.close() for each task: close the last result unless a close runs (a closeBundle
+         error goes to onLog as a warning), then bundler cleanup
       4. handler.on_close() (awaited)
       5. State → Closed
       6. coordinator future completes → all wait_for_close() callers resolve
@@ -295,7 +300,10 @@ dedicated close signal. If an `event`, `change`, or `restart` listener calls and
 for that callback. The JavaScript callback and its promise continue running. The coordinator then
 runs the normal close hooks, closes every bundler, and emits `close`; only after that does the
 original `watcher.close()` promise resolve. This breaks the self-wait cycle without weakening the
-meaning of a resolved close promise.
+meaning of a resolved close promise. The close of the previous build before a rebuild is waited
+for the same way, so a `closeBundle` hook there can await `watcher.close()` too. That close runs on
+its own task and still finishes the build when its hooks end. See
+[Build data that hooks get](../bundler-data-lifecycle/implementation.md#build-data-that-hooks-get).
 
 The JavaScript `Watcher` (`api/watch/watcher.ts`) awaits `BindingWatcher.close()`,
 and frees the option boxes on every outcome. A second `close()` returns at once.

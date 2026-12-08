@@ -145,8 +145,8 @@ fn write_varint(out: &mut Vec<u8>, mut value: u32) {
 }
 
 /// What one client tab holds, as it describes itself in the query of a pull request:
-/// `s=<epoch>&g=<generation>&u=<set>&l=<set>&e=<set>&f=<set>`. Other keys (the nonce `n`) are
-/// ignored, and a missing set is empty.
+/// `s=<epoch>&g=<generation>&u=<set>&l=<set>&e=<set>&f=<set>&n=<nonce>`. Other keys are ignored,
+/// and a missing set is empty.
 #[derive(Debug, Default, Clone)]
 pub struct ClientHave {
   /// `s`: the epoch of the engine whose output the client runs.
@@ -166,6 +166,10 @@ pub struct ClientHave {
   /// `f`: the modules whose factory the client holds, except those in `e`. The server never
   /// reads a factory of a module in `e`, because such a module keeps its exports.
   pub factories: HmrNumSet,
+  /// `n`: the number that makes the request URL unique. The payload passes it to
+  /// `beginPayload`, so the runtime knows which of its requests the payload answers. A `n` that
+  /// is not a number is left out.
+  pub nonce: Option<u32>,
 }
 
 /// Why `ClientHave::parse_query` gave no have-set.
@@ -215,6 +219,7 @@ impl ClientHave {
         "l" => have.lazy = set()?,
         "e" => have.executed = set()?,
         "f" => have.factories = set()?,
+        "n" => have.nonce = value.parse().ok(),
         _ => {}
       }
     }
@@ -225,7 +230,7 @@ impl ClientHave {
     Ok(have)
   }
 
-  /// The query the runtime builds for this have-set, without the nonce. Empty sets are left out.
+  /// The query the runtime builds for this have-set. Empty sets and a missing nonce are left out.
   pub fn to_query(&self) -> String {
     let mut query = format!("s={}&g={}", self.epoch, self.generation);
     for (key, set) in
@@ -237,6 +242,10 @@ impl ClientHave {
         query.push('=');
         query.push_str(&set.encode());
       }
+    }
+    if let Some(nonce) = self.nonce {
+      query.push_str("&n=");
+      query.push_str(&nonce.to_string());
     }
     query
   }
@@ -329,11 +338,16 @@ mod tests {
     assert_eq!(have.lazy.iter().collect::<Vec<_>>(), [1]);
     assert!(have.executed.is_empty());
     assert_eq!(have.factories.iter().collect::<Vec<_>>(), [0]);
+    assert_eq!(have.nonce, None);
     assert_eq!(have.to_query(), "s=42&g=3&u=bAg&l=bAg&f=bAQ");
     assert_eq!(
       ClientHave::parse_query(&have.to_query(), 2, None).unwrap().factories,
       have.factories
     );
+    let with_nonce = ClientHave::parse_query("s=42&g=3&n=12", 2, None).expect("valid query");
+    assert_eq!(with_nonce.nonce, Some(12));
+    assert_eq!(with_nonce.to_query(), "s=42&g=3&n=12");
+    assert_eq!(ClientHave::parse_query(&with_nonce.to_query(), 2, None).unwrap().nonce, Some(12));
   }
 
   #[test]

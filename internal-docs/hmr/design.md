@@ -132,7 +132,8 @@ for it. The client tells it, inside the GET it makes to load that code:
   factory. In lazy mode almost every factory belongs to a module that ran,
   so `f` is short.
 - `n` — a nonce, so each URL is new (the browser keeps one module record
-  per URL)
+  per URL). The payload passes it back to `beginPayload`, so the runtime
+  knows which of its pulls the payload answers
 
 An empty set is left out. So is `g` while the client does not know it
 (principle 3). A query longer than 6000 characters goes to the server in
@@ -683,7 +684,7 @@ the last patch". So patches have no order among themselves. Vite's
 Payload layout:
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(5);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(5, 12);
 __rolldown_payload__.catchUp([{gen:5,changedIds:["b.js"],staleIds:["b.js"]}]);
 __rolldown_payload__.registerGraph({ids:["b.js","c.js"],localCount:1,edges:[[1]],nums:[4,9]});
 //#region b.js
@@ -691,9 +692,13 @@ __rolldown_payload__.registerFactory("b.js", (function(__rolldown_module_id__) {
 //#endregion
 ```
 
-- **Prelude.** `beginPayload(G)` is the first statement of every payload
-  that is not a Reload body, also of one that carries nothing. `G` is the
-  session's generation, read while the payload renders.
+- **Prelude.** `beginPayload(G, N)` is the first statement of every
+  payload that is not a Reload body, also of one that carries nothing. `G`
+  is the session's generation, read while the payload renders. `N` is the
+  request's nonce `n`, left out when the request has none. The render
+  cache keeps payloads without `N`, and the engine adds it to the
+  returned code. The prelude is a line of its own with no mappings, so the
+  sourcemap does not change.
 - **Catch-up.** Optional, right after the prelude (principle 6).
 - **Rows.** Optional. They carry no generation, no stamps and no epoch.
 - **Factories.** One `//#region` per carried module, sorted by module id.
@@ -777,7 +782,7 @@ last finished payloads (`HmrRenderCache`, `render_cache.rs`).
 ```mermaid
 flowchart TD
   P["pull: carried modules, G, catch-up, rows"] --> K{"payload key kept?"}
-  K -- yes --> R["return the kept code and map"]
+  K -- yes --> R["return the kept code and map, with the request's nonce"]
   K -- no --> F["look up each factory by (stable id, stamp, render_inputs)"]
   F --> M["render the misses in parallel, keep them"]
   M --> J["join prelude, catch-up, rows, factories; keep the payload"]
@@ -885,10 +890,19 @@ sources.
   `l<n>` and `p<n>`). Vite reads `l` from the query after it resolved a
   token. A lazy payload's code runs for as long as the page uses its
   route, so many patches must not drop its map.
-- The module runner keeps a payload's map while a module that the payload
-  installed is still installed (`beginPayload` lists the installed ids),
-  so a later, smaller payload for the same route does not drop the map
-  of the code an earlier one brought.
+- The module runner keeps a payload's map until the runtime releases the
+  payload (`hooks.onPayloadReleased(url)`), so a later, smaller payload
+  for the same route does not drop the map of the code an earlier one
+  brought. The runtime records which pull installed each factory, by the
+  nonce the prelude passes. It releases a payload once its import settled
+  and none of the factories it installed is installed any more: a newer
+  payload replaced them, or `markStale` dropped them. A failed import is
+  released when it settles. An import that ran no prelude with its nonce
+  (a reload body, or a server that dropped `n`) is never released: the
+  runtime cannot know what it installed, and a missed release only keeps
+  a map. Two pulls can overlap (the module runner awaits a payload's
+  external imports before its prelude runs), so "the payload that started
+  last" would credit the wrong pull.
 - A map that is already stored keeps its id. Tabs in the same state get
   the same payload, so N tabs cost one entry.
 
@@ -1151,11 +1165,12 @@ The first request, decoded:
 | `u` | `bDg` | bitset byte `0b1110` → `{1, 2, 3}` = `U`  |
 | `e` | `bAQ` | bitset byte `0b0001` → `{0}` = `app` only |
 | `f` | —     | left out: no factories                    |
+| `n` | `1`   | the nonce; the patch passes it back       |
 
 The first patch (factory bodies left out):
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["bar.js","baz.js","foo.js"],localCount:3,edges:[[1],[],[0]],nums:[1,2,3]});
 //#region bar.js
 __rolldown_payload__.registerFactory("bar.js", (function(__rolldown_module_id__) { … }));
@@ -1175,7 +1190,7 @@ shrinks to the changed module.
 
 If the second request had said `g=1` (the gen-2 push was still on the
 way), the patch would start with
-`const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2);` and
+`const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);` and
 `__rolldown_payload__.catchUp([{gen:2,changedIds:["baz.js"],staleIds:["baz.js"]}]);`.
 
 ## Unresolved Questions
@@ -1227,7 +1242,8 @@ way), the patch would start with
   `importPatch`; request URLs `patchUrl`, `haveUrl`;
   read-only queries `getImporters`, `isEntry`, `isExecuted`,
   `hasFactory`, `canRun`; hooks `createModuleHotContext`,
-  `onModuleCacheRemoval`, `onMissingFactory`, `onReloadNeeded`, `onCaughtUp`
+  `onModuleCacheRemoval`, `onMissingFactory`, `onReloadNeeded`, `onCaughtUp`,
+  `onPayloadReleased`
 - Key code: `crates/rolldown_common/src/hmr/hmr_session.rs` (epoch,
   generation, stamps, numbers, catch-up),
   `crates/rolldown_common/src/hmr/client_have.rs` (the request format

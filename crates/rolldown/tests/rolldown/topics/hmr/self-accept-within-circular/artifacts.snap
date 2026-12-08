@@ -82,7 +82,7 @@ assert.strictEqual(a.b.c, "c");
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["c.js","b.js"],localCount:1,edges:[[1]],nums:[2,1]});
 //#region c.js
 import * as import$c$2ejs_0_node_assert from "node:assert";

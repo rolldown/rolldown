@@ -544,6 +544,172 @@ test('markStale drops older factories and keeps a late older payload out', async
   expect(runtime.hasFactory('a.js')).toBe(true);
 });
 
+/**
+ * Holds each pull of `runtime` until the test answers it, and records the URLs that
+ * `onPayloadReleased` releases. `pull()` starts a pull and returns its `url`, `run(gen)`, which
+ * calls `beginPayload` with the pull's nonce as the prelude does and returns the scope, and
+ * `settle(error?)`, which ends the import.
+ */
+function holdPulls(runtime: any) {
+  const pulls: { url: string; settle: (error?: Error) => void }[] = [];
+  const released: string[] = [];
+  runtime.hooks = {
+    createModuleHotContext() {},
+    onModuleCacheRemoval() {},
+    onPayloadReleased: (url: string) => released.push(url),
+  };
+  runtime.importPatch = (url: string) =>
+    new Promise<void>((resolve, reject) => {
+      pulls.push({ url, settle: (error) => (error ? reject(error) : resolve()) });
+    });
+  /** Starts a pull and waits until it imports its payload. */
+  const pull = async () => {
+    const count = pulls.length;
+    const settled = runtime.pullPatch(new Set()).catch(() => {});
+    await vi.waitFor(() => expect(pulls).toHaveLength(count + 1));
+    const { url, settle } = pulls[count];
+    const nonce = Number(new URLSearchParams(url.split('?')[1]).get('n'));
+    return {
+      url,
+      run: (gen: number) => runtime.beginPayload(gen, nonce),
+      settle: async (error?: Error) => {
+        settle(error);
+        await settled;
+      },
+    };
+  };
+  return { pull, released };
+}
+
+test('a payload is released once newer payloads replaced every factory it installed', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js', 'b.js'], [[], []], 1);
+  const { pull, released } = holdPulls(runtime);
+
+  const first = await pull();
+  const firstScope = first.run(1);
+  firstScope.registerFactory('a.js', () => {});
+  firstScope.registerFactory('b.js', () => {});
+  await first.settle();
+
+  const second = await pull();
+  second.run(1).registerFactory('a.js', () => {});
+  await second.settle();
+  // The factory of `b.js` from the first payload is still installed.
+  expect(released).toStrictEqual([]);
+
+  const third = await pull();
+  third.run(2).registerFactory('b.js', () => {});
+  expect(released).toStrictEqual([first.url]);
+  await third.settle();
+  expect(released).toStrictEqual([first.url]);
+  expect(runtime.pulledPayloads.size).toBe(0);
+});
+
+test('a payload is not released while one factory it installed is still installed', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js', 'b.js', 'c.js'], [[], [], []], 1);
+  const { pull, released } = holdPulls(runtime);
+
+  const first = await pull();
+  const scope = first.run(1);
+  for (const id of ['a.js', 'b.js', 'c.js']) scope.registerFactory(id, () => {});
+  await first.settle();
+
+  runtime.markStale(['a.js'], 2);
+  runtime.registerFactory('b.js', () => {}, 2);
+  expect(released).toStrictEqual([]);
+  expect(runtime.factoryPayloads.size).toBe(1);
+});
+
+test('a payload is released when markStale drops the last factory it installed', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js', 'b.js'], [[], []], 1);
+  const { pull, released } = holdPulls(runtime);
+
+  const first = await pull();
+  const scope = first.run(1);
+  scope.registerFactory('a.js', () => {});
+  scope.registerFactory('b.js', () => {});
+  await first.settle();
+
+  runtime.markStale(['a.js'], 2);
+  expect(released).toStrictEqual([]);
+  // A push at an older generation keeps the factory.
+  runtime.markStale(['b.js'], 1);
+  expect(released).toStrictEqual([]);
+  runtime.markStale(['b.js'], 2);
+  expect(released).toStrictEqual([first.url]);
+  expect(runtime.factoryPayloads.size).toBe(0);
+});
+
+// In Vite's module runner, a payload awaits its hoisted external imports before its prelude
+// runs, so the payload that started last is not the one that runs next.
+test('two overlapping payloads each keep the factories they installed', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js', 'b.js'], [[], []], 1);
+  const { pull, released } = holdPulls(runtime);
+
+  const first = await pull();
+  const second = await pull();
+  expect(second.url).not.toBe(first.url);
+  second.run(1).registerFactory('b.js', () => {});
+  first.run(1).registerFactory('a.js', () => {});
+  await second.settle();
+  await first.settle();
+
+  runtime.registerFactory('b.js', () => {}, 2);
+  expect(released).toStrictEqual([second.url]);
+  runtime.registerFactory('a.js', () => {}, 2);
+  expect(released).toStrictEqual([second.url, first.url]);
+});
+
+test('a payload that installs no factory is released when its import settles', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js'], [[]], 1);
+  runtime.markStale(['a.js'], 2);
+  const { pull, released } = holdPulls(runtime);
+
+  const empty = await pull();
+  empty.run(2);
+  expect(released).toStrictEqual([]);
+  await empty.settle();
+  expect(released).toStrictEqual([empty.url]);
+
+  // A payload rendered before the push carries an older factory, which is not installed.
+  const late = await pull();
+  late.run(1).registerFactory('a.js', () => {});
+  expect(runtime.hasFactory('a.js')).toBe(false);
+  await late.settle();
+  expect(released).toStrictEqual([empty.url, late.url]);
+
+  // An import that fails is released too.
+  const failed = await pull();
+  await failed.settle(new Error('network'));
+  expect(released).toStrictEqual([empty.url, late.url, failed.url]);
+  expect(runtime.pulledPayloads.size).toBe(0);
+});
+
+// A reload body runs no prelude. A server that did not get `n` renders a prelude with no nonce.
+// The runtime cannot know what such a payload installed, so it never releases it.
+test('a payload whose prelude did not name its nonce is never released', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js'], [[]], 1);
+  const { pull, released } = holdPulls(runtime);
+
+  const reloadBody = await pull();
+  await reloadBody.settle();
+
+  const noNonce = await pull();
+  runtime.beginPayload(1).registerFactory('a.js', () => {});
+  await noNonce.settle();
+  expect(released).toStrictEqual([]);
+
+  runtime.markStale(['a.js'], 2);
+  expect(released).toStrictEqual([]);
+  expect(runtime.pulledPayloads.size).toBe(0);
+});
+
 test('canRun counts the update as not executed and follows static imports', async () => {
   const { runtime } = await createRuntime();
   // main -> parent -> child
@@ -1453,15 +1619,4 @@ test('a failed lazy pull keeps the dropped deps, and the next pull asks for them
   // `b.js` is 1 and `lazy.js` is 2.
   // spellchecker:ignore-next-line
   expect([query.get('u'), query.get('l')]).toEqual(['bAg', 'bBA']);
-});
-
-test('a payload lists the modules whose factory it installed', async () => {
-  const { runtime } = await createRuntime();
-  const newer = runtime.beginPayload(2);
-  newer.registerFactory('a.js', () => {});
-  const older = runtime.beginPayload(1);
-  older.registerFactory('a.js', () => {});
-  older.registerFactory('b.js', () => {});
-  expect(newer.ids).toEqual(['a.js']);
-  expect(older.ids).toEqual(['b.js']);
 });

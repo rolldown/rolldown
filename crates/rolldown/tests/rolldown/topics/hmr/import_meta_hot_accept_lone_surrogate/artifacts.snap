@@ -108,7 +108,7 @@ process.on("beforeExit", (code) => {
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["a�.js"],localCount:1,edges:[[]],nums:[0]});
 //#region a�.js
 __rolldown_payload__.registerFactory("a�.js", (function(__rolldown_module_id__) {
@@ -153,7 +153,7 @@ __rolldown_payload__.registerFactory("a�.js", (function(__rolldown_module_id__
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);
 __rolldown_payload__.registerGraph({ids:["b�.js"],localCount:1,edges:[[]],nums:[1]});
 //#region b�.js
 __rolldown_payload__.registerFactory("b�.js", (function(__rolldown_module_id__) {

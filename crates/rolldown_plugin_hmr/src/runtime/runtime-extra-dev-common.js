@@ -47,19 +47,45 @@ class Module {
  * `setOutputGeneration`.
  * `entries` lists the rows whose module is an entry.
  * @typedef {{ ids: string[], localCount: number, edges: number[][], bindings?: Record<number, (string[] | null)[]>, dynamicEdges?: Record<number, number[]>, nums?: number[], epoch?: number, entries?: number[] }} ModuleGraphDelta
- * @typedef {{ createModuleHotContext(moduleId: string): any, onModuleCacheRemoval(moduleId: string): void, onMissingFactory?(moduleId: string): void, onReloadNeeded?(reason: string): void, onCaughtUp?(): void }} DevRuntimeHooks
- *
+ */
+
+/**
+ * @typedef {Object} DevRuntimeHooks
+ * @property {(moduleId: string) => any} createModuleHotContext
+ * @property {(moduleId: string) => void} onModuleCacheRemoval
+ * @property {(moduleId: string) => void} [onMissingFactory]
+ * @property {(reason: string) => void} [onReloadNeeded]
+ * @property {() => void} [onCaughtUp]
+ * @property {(url: string) => void} [onPayloadReleased] Called at most once for each URL that
+ * `pullPatch` imported. A host that keeps something per payload, such as its sourcemap, can drop
+ * it then. It is called when the payload ran with this request's nonce, its import settled, and
+ * none of the factories it installed is installed any more: a newer factory replaced them, or
+ * `markStale` dropped them. A failed import is released when it settles. An import that ran no
+ * payload for this nonce (a reload body, or a server that did not get `n`) is never released,
+ * because the runtime cannot know what it installed.
+ */
+
+/**
  * One update a client missed, sent at the start of a payload when the server is at a newer
  * generation than the request's `g`. It acts like the push the client did not get. A missing
  * `changedIds` is empty.
  * @typedef {{ gen: number, changedIds?: string[], staleIds: string[] }} HmrMissedUpdate
- *
+ */
+
+/**
  * The object `beginPayload` returns. A payload calls these instead of the runtime's own methods,
- * so its rows, factories and catch-up all carry the payload's generation. `ids` lists the
- * modules whose factory the payload installed, so a client can tell when none of them is
- * installed any more (Vite's module runner then releases the payload's sourcemap).
- * @typedef {{ ids: string[], catchUp(missed: HmrMissedUpdate[]): void, registerGraph(delta: ModuleGraphDelta): void, registerFactory(id: string, fn: (id: string) => void): void }} PayloadScope
- *
+ * so its rows, factories and catch-up all carry the payload's generation.
+ * @typedef {{ catchUp(missed: HmrMissedUpdate[]): void, registerGraph(delta: ModuleGraphDelta): void, registerFactory(id: string, fn: (id: string) => void): void }} PayloadScope
+ */
+
+/**
+ * A payload that `pullPatch` imports. `installed` counts the installed factories it registered,
+ * `loading` is true until its import settled, and `ran` is true once a payload called
+ * `beginPayload` with its nonce.
+ * @typedef {{ url: string, installed: number, loading: boolean, ran: boolean }} PulledPayload
+ */
+
+/**
  * What `ensureRunnable` found. `caught-up`: a payload brought news of updates the client
  * missed, so the caller walks again with `changedIds` added to its changed modules.
  * @typedef {{ type: 'ready' } | { type: 'caught-up', changedIds: string[] } | { type: 'reload', reason: string }} EnsureRunnableResult
@@ -247,6 +273,18 @@ export class DevRuntime {
    * @type {Map<string, number>}
    */
   factoryGens = new Map();
+  /**
+   * The payloads that `pullPatch` is importing, by the nonce of their request. A payload passes
+   * its nonce to `beginPayload`. Two imports can overlap, so "the payload that started last" is not
+   * enough to tell them apart.
+   * @type {Map<number, PulledPayload>}
+   */
+  pulledPayloads = new Map();
+  /**
+   * The payload that registered each installed factory, for factories from `pullPatch` imports.
+   * @type {Map<string, PulledPayload>}
+   */
+  factoryPayloads = new Map();
   /** The generation of the newest payload that ran. */
   lastPayloadGen = -1;
   /**
@@ -325,23 +363,25 @@ export class DevRuntime {
 
   /**
    * The first statement of every payload: `const __rolldown_payload__ =
-   * __rolldown_runtime__.beginPayload(gen)`. `gen` is the server's generation when it rendered
-   * the payload, and every row, factory and catch-up of the payload is as of `gen`.
+   * __rolldown_runtime__.beginPayload(gen, nonce)`. `gen` is the server's generation when it
+   * rendered the payload, and every row, factory and catch-up of the payload is as of `gen`.
+   * `nonce` is the `n` of the request, so the runtime knows which of its pulls the payload
+   * answers. The server leaves it out when the request has no `n`.
    * @param {number} gen
+   * @param {number} [nonce]
    * @returns {PayloadScope}
    */
-  beginPayload(gen) {
+  beginPayload(gen, nonce) {
     // A client with no known generation asked without `g`; this payload answers as of `gen`.
     if (this.knownGen < 0) this.knownGen = gen;
     if (gen > this.lastPayloadGen) this.lastPayloadGen = gen;
-    /** @type {string[]} */
-    const ids = [];
+    const payload = nonce === undefined ? undefined : this.pulledPayloads.get(nonce);
+    if (payload) payload.ran = true;
     return {
-      ids,
       catchUp: (missed) => this.catchUp(gen, missed),
       registerGraph: (delta) => this.registerGraph(delta, gen),
       registerFactory: (id, fn) => {
-        if (this.registerFactory(id, fn, gen)) ids.push(id);
+        this.registerFactory(id, fn, gen, payload);
       },
     };
   }
@@ -412,18 +452,53 @@ export class DevRuntime {
   }
 
   /**
-   * Payloads call this through `beginPayload`, which passes the payload's generation.
+   * Payloads call this through `beginPayload`, which passes the payload's generation and, for a
+   * payload that `pullPatch` imports, the payload.
    * @param {string} id
    * @param {(id: string) => void} fn
    * @param {number} [gen]
+   * @param {PulledPayload} [payload]
    * @returns {boolean} whether the factory was installed
    */
-  registerFactory(id, fn, gen = 0) {
+  registerFactory(id, fn, gen = 0, payload = undefined) {
     if (gen < (this.factoryGens.get(id) ?? 0)) return false;
     this.factoryGens.set(id, gen);
     this.factories.set(id, fn);
     if (!this.moduleCache.has(id)) this.factoriesNotRun.add(id);
+    this.setFactoryPayload(id, payload);
     return true;
+  }
+
+  /**
+   * Records `payload` as the payload of the factory of `id` now installed, or no payload when
+   * the factory was dropped. The payload of the factory it replaced is released when that was
+   * its last installed factory.
+   * @internal
+   * @param {string} id
+   * @param {PulledPayload | undefined} payload
+   */
+  setFactoryPayload(id, payload) {
+    const previous = this.factoryPayloads.get(id);
+    if (payload) {
+      payload.installed++;
+      this.factoryPayloads.set(id, payload);
+    } else {
+      this.factoryPayloads.delete(id);
+    }
+    if (previous) {
+      previous.installed--;
+      this.releaseIfUnused(previous);
+    }
+  }
+
+  /**
+   * @internal
+   * @param {PulledPayload} payload
+   */
+  releaseIfUnused(payload) {
+    if (!payload.loading && payload.ran && payload.installed === 0) {
+      this.hooks?.onPayloadReleased?.(payload.url);
+    }
   }
 
   /**
@@ -799,6 +874,7 @@ export class DevRuntime {
       this.factoriesNotRun.delete(id);
       this.factoryGens.set(id, gen);
       if (this.isDroppedDep(id)) this.droppedDeps.add(id);
+      this.setFactoryPayload(id, undefined);
     }
   }
 
@@ -956,8 +1032,9 @@ export class DevRuntime {
    * while the client does not know it.
    * @param {Set<string>} updateIds
    * @param {Set<string>} [lazyIds]
+   * @param {number} [nonce]
    */
-  encodeHave(updateIds, lazyIds = new Set()) {
+  encodeHave(updateIds, lazyIds = new Set(), nonce = ++this.requestNonce) {
     let query = `s=${this.epoch ?? 0}`;
     if (this.knownGen >= 0) query += `&g=${this.knownGen}`;
     const update = new NumSet(this.maxNum);
@@ -982,7 +1059,7 @@ export class DevRuntime {
     for (const [key, value] of sets) {
       if (value) query += `&${key}=${value}`;
     }
-    return `${query}&n=${++this.requestNonce}`;
+    return `${query}&n=${nonce}`;
   }
 
   /**
@@ -990,13 +1067,12 @@ export class DevRuntime {
    * that is longer than `maxQueryLength`. A failed POST rejects, like a failed request.
    * @param {Set<string>} updateIds
    * @param {Set<string>} [lazyIds]
+   * @param {number} [nonce]
    * @returns {Promise<string>}
    */
-  async requestQuery(updateIds, lazyIds) {
-    const query = this.encodeHave(updateIds, lazyIds);
+  async requestQuery(updateIds, lazyIds, nonce = ++this.requestNonce) {
+    const query = this.encodeHave(updateIds, lazyIds, nonce);
     if (query.length <= this.maxQueryLength) return query;
-    // Read before the POST: a request that starts while it runs moves the nonce on.
-    const nonce = this.requestNonce;
     const response = await fetch(this.haveUrl(), {
       method: 'POST',
       // Not a CORS-safelisted type, so a page on another origin can only post after a preflight.
@@ -1042,7 +1118,8 @@ export class DevRuntime {
    * passes its target as a lazy root (`lazyIds`). The dropped factories of `droppedDeps` are
    * roots too. When the pull settles, with a payload, a reload body or a failure, each dropped
    * module that still has no factory goes back to `droppedDeps`, and so does each dropped dep
-   * below the dropped modules it brought (`recordDroppedDepsBelow`).
+   * below the dropped modules it brought (`recordDroppedDepsBelow`). See `onPayloadReleased` in
+   * `DevRuntimeHooks` for when the payload is released.
    * @internal
    * @param {Set<string>} updateIds
    * @param {Set<string>} [lazyIds]
@@ -1053,8 +1130,16 @@ export class DevRuntime {
     this.droppedDeps.clear();
     const roots = taken.length > 0 ? new Set([...updateIds, ...taken]) : updateIds;
     let putBack = 0;
+    /** @type {PulledPayload | undefined} */
+    let payload;
+    let failed = true;
+    const nonce = ++this.requestNonce;
     try {
-      await this.importPatch(this.patchUrl(await this.requestQuery(roots, lazyIds)));
+      const url = this.patchUrl(await this.requestQuery(roots, lazyIds, nonce));
+      payload = { url, installed: 0, loading: true, ran: false };
+      this.pulledPayloads.set(nonce, payload);
+      await this.importPatch(url);
+      failed = false;
     } finally {
       for (const id of taken) {
         if (this.isDroppedDep(id)) {
@@ -1063,6 +1148,12 @@ export class DevRuntime {
         }
       }
       this.recordDroppedDepsBelow(taken);
+      if (payload) {
+        this.pulledPayloads.delete(nonce);
+        payload.loading = false;
+        if (payload.ran) this.releaseIfUnused(payload);
+        else if (failed) this.hooks?.onPayloadReleased?.(payload.url);
+      }
     }
     return putBack;
   }

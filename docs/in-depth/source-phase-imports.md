@@ -90,7 +90,7 @@ As in Rollup, the `resolveId` and `resolveDynamicImport` hooks do not receive th
 Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `phase: 'source'` for the module that holds the source, and `phase: 'evaluation'` for other modules (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?source`, so read the file from it.
 
 ::: warning Avoid `?source`
-Only Rolldown sets the phase. A `?source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?source'` does not import the source. If such an id equals the id of a module that holds a source, both imports get the module that Rolldown creates first, and that module can change between two builds.
+Only Rolldown sets the phase. A `?source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?source'` does not import the source.
 :::
 
 To load the source of a `.wasm` file in your own way, use a `load` hook:

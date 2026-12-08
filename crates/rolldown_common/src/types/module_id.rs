@@ -208,9 +208,8 @@ impl ModuleId {
   /// [`is_source_phase`](Self::is_source_phase) tells the two modules of one file apart.
   ///
   /// Only this constructor sets the phase. A `?source` that a resolved id already has,
-  /// for example from a specifier, is a normal query. If such an id equals the id of a source
-  /// module, the module that Rolldown creates first decides: a known limit, which import
-  /// attributes also have. See internal-docs/source-phase-imports/design.md.
+  /// for example from a specifier, is a normal query.
+  /// See internal-docs/source-phase-imports/design.md.
   pub fn new_source_phase(original: &Self, attributes: &ImportAttributes) -> Self {
     let raw_id = original.raw_id();
     let separator = if raw_id.contains('?') { '&' } else { '?' };

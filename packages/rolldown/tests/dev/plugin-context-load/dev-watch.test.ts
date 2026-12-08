@@ -2,9 +2,11 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import type { InputOptions, ModuleInfo, OutputOptions } from 'rolldown';
 import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev } from 'rolldown/experimental';
+import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { sleep } from 'rolldown-tests/utils';
 import { expect, test, vi } from 'vitest';
 
@@ -34,6 +36,20 @@ function dev(
 async function editFile(filePath: string, content: string) {
   await sleep(1000);
   fs.writeFileSync(filePath, content);
+}
+
+/** The query of a tab that loaded the output in `dir/dist` and holds nothing else. */
+async function tabQuery(dir: string): Promise<string> {
+  const { DevRuntime }: typeof DevRuntimeModule = await import(
+    import.meta.resolve('rolldown/experimental/runtime')
+  );
+  const runtime = new DevRuntime();
+  runtime.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
+  const code = fs.readFileSync(path.join(dir, 'dist', 'main.js'), 'utf8');
+  for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
+    vm.runInThisContext(`(__rolldown_runtime__) => {\n${graph}\n}`)(runtime);
+  }
+  return runtime.encodeHave(new Set());
 }
 
 function createDir(label: string, files: Record<string, string>): string {
@@ -191,7 +207,8 @@ test(
     await engine.run();
     expect(loaded).toEqual([]);
 
-    await engine.compileEntry(`${lazy}?rolldown-lazy=1`, 'client');
+    const response = await engine.compileEntry(`${lazy}?rolldown-lazy=1`, await tabQuery(dir));
+    expect(response.type).toBe('Chunk');
     expect(loaded).toMatchObject([{ code: expect.stringContaining('DEP_CODE') }]);
   },
 );

@@ -1776,18 +1776,14 @@ test.concurrent(
     });
 
     await engine.run();
-    await engine.registerClient('client');
     await expect.poll(() => outputs.length).toBeGreaterThan(0);
+    const client = await createClient(cwd);
 
     await editFile(dep, `export const value = 'after';\nimport.meta.hot.accept();\n`);
 
-    const findPatch = () =>
-      onHmrUpdates.mock.calls
-        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
-        .find((u) => u.clientId === 'client' && u.update.type === 'Patch');
-    await expect.poll(findPatch, { timeout: 20_000 }).toBeTruthy();
-    const patch = findPatch()!.update as { type: 'Patch'; code: string };
-    expect(patch.code).toMatch(/value = ["']after["']/);
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    const code = await pullLatestPatch(engine, client, onHmrUpdates, ['dep.js']);
+    expect(code).toMatch(/value = ["']after["']/);
 
     const chunkCode = (output: RolldownOutput) =>
       output.output.flatMap((o) => (o.type === 'chunk' ? [o.code] : [])).join('\n');

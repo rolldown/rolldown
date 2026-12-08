@@ -1516,8 +1516,8 @@ describe('preconditions', () => {
       /preserveEntrySignatures/,
     ],
     [
-      'preserveEntrySignatures exports-only',
-      { preserveEntrySignatures: 'exports-only' },
+      'preserveEntrySignatures allow-extension',
+      { preserveEntrySignatures: 'allow-extension' },
       {},
       /preserveEntrySignatures/,
     ],

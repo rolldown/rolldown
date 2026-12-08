@@ -39,18 +39,15 @@ An [`exclude`](/reference/TypeAlias.InlineChunksOptions#exclude) match for any m
 When `maxSize` is greater than `0`, the build fails unless all of these conditions hold.
 
 - ESM output ([`output.format: 'es'`](/reference/OutputOptions.format)).
-- [`preserveEntrySignatures: false`](/reference/InputOptions.preserveEntrySignatures), which lets Rolldown remove unused entry exports.
+- [`preserveEntrySignatures`](/reference/InputOptions.preserveEntrySignatures) explicitly set to `false`, which lets Rolldown remove unused entry exports, or to `'exports-only'`, which keeps them.
 - [`output.preserveModules`](/reference/OutputOptions.preserveModules) and `experimental.onDemandWrapping` both off.
 - [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) enabled.
 
 Inlining turns on `strictExecutionOrder` when you leave it unset.
 Under strict execution order, a static import cycle that reaches a module with top-level `await` can get stuck during initialization. [#9548](https://github.com/rolldown/rolldown/issues/9548)
 
-React Router framework mode uses `preserveEntrySignatures: 'exports-only'`, so the build fails with a positive `maxSize`.
-
-> [INVALID_OPTION] Invalid option combination for "output.codeSplitting.inlineChunks" - a `maxSize` greater than 0 requires `preserveEntrySignatures` to be explicitly set to `false`.
-
-Support for `'exports-only'` is planned.
+With `'exports-only'`, a common chunk keeps its own file if an entry exports a binding declared in it, so `false` lets Rolldown inline more chunks.
+React Router framework mode uses `'exports-only'`, which works with inlining.
 
 ## Migration
 
@@ -210,7 +207,7 @@ With `maxSize: Infinity`, the same tradeoff applies to the large library shared 
 
 Several files can carry copies of a chunk that fits `maxSize`.
 Rolldown keeps the chunk separate if the total source size of its copies beyond the first reaches [`maxDuplicatedSize`](/reference/TypeAlias.InlineChunksOptions#maxduplicatedsize).
-That limit defaults to `Infinity`.
+That limit defaults to 50 KiB, and `Infinity` removes it.
 Fewer chunks do not guarantee faster loading.
 Compare initial loads and later navigation with and without inlining before choosing `maxSize` and `maxDuplicatedSize`.
 

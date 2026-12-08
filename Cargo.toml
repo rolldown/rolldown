@@ -284,7 +284,7 @@ napi-build = { version = "2.7.0" }
 napi-derive = { version = "3.7.0", default-features = false, features = ["type-def", "tracing"] }
 
 # oxc crates with the same version
-oxc = { version = "0.161.0", features = [
+oxc = { version = "0.162.0", features = [
   "ast_visit",
   "transformer",
   "minifier",
@@ -295,14 +295,14 @@ oxc = { version = "0.161.0", features = [
   "isolated_declarations",
   "regular_expression",
 ] }
-oxc_allocator = { version = "0.161.0", features = ["pool"] }
-oxc_ecmascript = { version = "0.161.0" }
-oxc_napi = { version = "0.161.0" }
-oxc_str = { version = "0.161.0" }
-oxc_minify_napi = { version = "0.161.0" }
-oxc_parser_napi = { version = "0.161.0" }
-oxc_transform_napi = { version = "0.161.0" }
-oxc_traverse = { version = "0.161.0" }
+oxc_allocator = { version = "0.162.0", features = ["pool"] }
+oxc_ecmascript = { version = "0.162.0" }
+oxc_napi = { version = "0.162.0" }
+oxc_str = { version = "0.162.0" }
+oxc_minify_napi = { version = "0.162.0" }
+oxc_parser_napi = { version = "0.162.0" }
+oxc_transform_napi = { version = "0.162.0" }
+oxc_traverse = { version = "0.162.0" }
 
 # oxc crates in their own repos
 # Versions must be relaxed for usage in oxc.
@@ -315,7 +315,7 @@ oxc_resolver = { version = "11.24.3", features = [
   "yarn_pnp",
 ] } # https://github.com/oxc-project/oxc-resolver
 oxc_resolver_napi = { version = "11.24.3", default-features = false, features = ["yarn_pnp"] }
-oxc_sourcemap = { version = "10.0.0" } # https://github.com/oxc-project/oxc-sourcemap
+oxc_sourcemap = { version = "11.0.0" } # https://github.com/oxc-project/oxc-sourcemap
 
 [profile.dev]
 # Minimal debug info to speed up local and CI builds.

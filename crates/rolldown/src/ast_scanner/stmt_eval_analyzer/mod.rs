@@ -667,7 +667,11 @@ impl<'a> StmtEvalAnalyzer<'a> {
             }
             BindingPattern::ArrayPattern(pat)
               if pat.elements.iter().any(|p| {
-                p.as_ref().is_some_and(|pat| !matches!(pat, BindingPattern::BindingIdentifier(_)))
+                !matches!(
+                  p,
+                  ast::ArrayPatternElement::Elision(_)
+                    | ast::ArrayPatternElement::BindingIdentifier(_)
+                )
               }) || pat
                 .rest
                 .as_ref()

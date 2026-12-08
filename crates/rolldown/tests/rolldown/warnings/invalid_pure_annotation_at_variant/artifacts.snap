@@ -26,7 +26,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // main.js
-/* @__PURE__ */ globalThis.createElement;
+globalThis.createElement;
 console.log("entry");
 
 ```

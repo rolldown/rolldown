@@ -27,7 +27,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // main.js
 const a = /* #__PURE__ */ (() => 1)();
-/* #__PURE__ */ globalThis.foo;
+globalThis.foo;
 console.log(a);
 
 ```

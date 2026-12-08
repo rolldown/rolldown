@@ -68,7 +68,7 @@ export class OutputChunkImpl extends PlainObjectLike implements OutputChunk {
 
   @lazyProp
   get modules(): { [id: string]: RenderedModule } {
-    return transformChunkModules(this.bindingChunk.getModules());
+    return transformChunkModules(this.bindingChunk);
   }
 
   @lazyProp

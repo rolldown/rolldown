@@ -1,4 +1,9 @@
-use std::{borrow::Cow, ops::Deref, pin::Pin, sync::Arc};
+use std::{
+  borrow::Cow,
+  ops::Deref,
+  pin::Pin,
+  sync::{Arc, Weak},
+};
 
 use rolldown_error::BuildResult;
 use rolldown_utils::js_regex::HybridRegex;
@@ -8,8 +13,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 
 use crate::{
-  InvalidateJsSideCache, ModuleInfo, ModuleTag, SharedModuleInfoDashMap,
-  SharedModuleSideEffectsOverrides,
+  InvalidateJsSideCache, ModuleInfo, ModuleInfoMap, ModuleSideEffectsOverrides, ModuleTag,
+  SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 
@@ -184,6 +189,32 @@ impl ChunkingContext {
     module_side_effects_overrides: SharedModuleSideEffectsOverrides,
   ) -> Self {
     Self(Arc::new(ChunkingContextImpl { module_infos, module_side_effects_overrides }))
+  }
+}
+
+impl ChunkingContext {
+  /// A reference that does not keep the module infos of the build alive.
+  pub fn downgrade(&self) -> WeakChunkingContext {
+    WeakChunkingContext {
+      module_infos: Arc::downgrade(&self.module_infos),
+      module_side_effects_overrides: Arc::downgrade(&self.module_side_effects_overrides),
+    }
+  }
+}
+
+/// Works while the plugin driver of the build keeps the module infos.
+#[derive(Debug, Clone)]
+pub struct WeakChunkingContext {
+  module_infos: Weak<ModuleInfoMap>,
+  module_side_effects_overrides: Weak<ModuleSideEffectsOverrides>,
+}
+
+impl WeakChunkingContext {
+  pub fn upgrade(&self) -> Option<ChunkingContext> {
+    Some(ChunkingContext::new(
+      self.module_infos.upgrade()?,
+      self.module_side_effects_overrides.upgrade()?,
+    ))
   }
 }
 

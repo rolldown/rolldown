@@ -9,8 +9,10 @@ vi.mock('../src/binding.cjs', async () => {
 });
 
 // These are the arguments the native side supplies. The hooks below only use
-// the plain data and inner context, so no active native bundler is needed.
-const ctx = { inner: () => ({}) };
+// the plain data, so no active native bundler is needed. The context is one of a
+// single hook call: `ack()` returns `false`, so each call gets it again.
+const ctx = { ack: () => false };
+const transformCtx = {};
 const opts = { comments: {} };
 const chunk = {};
 const bundle = { chunks: [], assets: [] };
@@ -23,9 +25,9 @@ const cases = [
   ['buildEnd', [ctx, undefined], 'ignored', undefined],
   ['resolveId', [ctx, 'entry', null, {}], id, { id, normalizeExternalId: false }],
   ['resolveDynamicImport', [ctx, 'entry', null, {}], id, { id }],
-  ['load', [ctx, id, undefined], code, { code }],
-  ['transform', [ctx, code, id, { moduleType: 'js' }], code, { code }],
-  ['moduleParsed', [ctx, { id }], 'ignored', undefined],
+  ['load', [ctx, 0, id, undefined], code, { code }],
+  ['transform', [transformCtx, code, id, { moduleType: 'js' }, ctx], code, { code }],
+  ['moduleParsed', [ctx, id, 0], 'ignored', undefined],
   ['renderStart', [ctx, opts], 'ignored', undefined],
   ['renderChunk', [ctx, code, chunk, opts, { chunks: {} }], code, { code }],
   ['augmentChunkHash', [ctx, chunk], 'hash', 'hash'],

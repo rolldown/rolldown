@@ -35,7 +35,7 @@ import type {
   TransformResult,
 } from './index';
 import { LoadPluginContextImpl } from './load-plugin-context';
-import { createPluginContext, type PluginContextImpl } from './plugin-context';
+import { createPluginContext, nativePluginContext, type PluginContextImpl } from './plugin-context';
 import { TransformPluginContextImpl } from './transform-plugin-context';
 
 export function bindingifyBuildStart(
@@ -103,18 +103,14 @@ export function bindingifyResolveId(
       options.attributes ??= {};
       options.importerRawId ??= importer ?? undefined;
       options.importerAttributes ??= {};
-      const ret = handler.call(
-        createPluginContext(args, ctx),
-        specifier,
-        importer ?? undefined,
-        options,
-      );
+      const context = createPluginContext(args, ctx);
+      const ret = handler.call(context, specifier, importer ?? undefined, options);
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyResolveIdResult(args, ret, ctx, specifier),
+          bindingifyResolveIdResult(args, ret, context.nativeContext, specifier),
         );
       }
-      return bindingifyResolveIdResult(args, ret, ctx, specifier);
+      return bindingifyResolveIdResult(args, ret, context.nativeContext, specifier);
     },
     filter: bindingifyResolveIdFilter(options.filter),
   }));
@@ -158,17 +154,18 @@ export function bindingifyResolveDynamicImport(
   return bindingifyHook(args.plugin.resolveDynamicImport, ({ handler }) => ({
     plugin: (ctx, specifier, importer, extraOptions) => {
       const attributes = extraOptions.attributes ?? {};
-      const ret = handler.call(createPluginContext(args, ctx), specifier, importer ?? undefined, {
+      const context = createPluginContext(args, ctx);
+      const ret = handler.call(context, specifier, importer ?? undefined, {
         attributes,
         importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
         importerAttributes: extraOptions.importerAttributes ?? {},
       });
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyResolveDynamicImportResult(args, ret, ctx, specifier),
+          bindingifyResolveDynamicImportResult(args, ret, context.nativeContext, specifier),
         );
       }
-      return bindingifyResolveDynamicImportResult(args, ret, ctx, specifier);
+      return bindingifyResolveDynamicImportResult(args, ret, context.nativeContext, specifier);
     },
   }));
 }
@@ -258,17 +255,23 @@ export function bindingifyTransform(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['transform'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.transform, ({ handler, options }) => ({
-    plugin: (ctx, code, id, bindingMeta) => {
+    plugin: (inner, code, id, bindingMeta, ctx) => {
       const meta = createTransformHookMeta(bindingMeta, id, code);
-      const transformCtx = new TransformPluginContextImpl(args, ctx, id, code);
+      const transformCtx = new TransformPluginContextImpl(
+        args,
+        inner,
+        nativePluginContext(args, ctx),
+        id,
+        code,
+      );
       const ret = handler.call(transformCtx, code, id, meta);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyTransformResult(args, ret, ctx, transformCtx, id),
+          bindingifyTransformResult(args, ret, inner, transformCtx, id),
         );
       }
-      return bindingifyTransformResult(args, ret, ctx, transformCtx, id);
+      return bindingifyTransformResult(args, ret, inner, transformCtx, id);
     },
     filter: bindingifyTransformFilter(options.filter),
   }));
@@ -326,9 +329,14 @@ export function bindingifyLoad(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['load'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.load, ({ handler, options }) => ({
-    plugin: (ctx, id, bindingExtraOptions) => {
+    plugin: (ctx, moduleIdx, id, bindingExtraOptions) => {
       const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {} };
-      const loadCtx = new LoadPluginContextImpl(args, ctx, id);
+      const loadCtx = new LoadPluginContextImpl(
+        args,
+        nativePluginContext(args, ctx),
+        moduleIdx,
+        id,
+      );
       const ret = handler.call(loadCtx, id, extraOptions);
 
       if (isPromiseLike(ret)) {
@@ -420,15 +428,16 @@ export function bindingifyModuleParsed(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['moduleParsed']> {
   return bindingifyHook(args.plugin.moduleParsed, ({ handler }) => ({
-    plugin: (ctx, moduleInfo) => {
+    plugin: (ctx, moduleId, moduleKey) => {
       const pluginContext = createPluginContext(args, ctx);
       return discardResult(
         handler.call(
           pluginContext,
           transformModuleInfo(
-            moduleInfo,
-            args.pluginContextData.getModuleOption(moduleInfo.id),
-            ctx,
+            pluginContext.nativeContext,
+            moduleKey,
+            moduleId,
+            args.pluginContextData.getModuleOption(moduleId),
             args.pluginContextData.moduleSideEffectsOption,
             (moduleId) =>
               args.pluginContextData.warnWriteAfterBuildEnd(moduleId, pluginContext.pluginName),

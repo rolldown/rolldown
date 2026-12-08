@@ -85,14 +85,22 @@ result into plain data (`toPlainOutput` in `workerd-build.ts`), so a retained
 result stays readable after disposal and keeps no instance alive.
 
 What a plugin keeps still holds its binding wrapper, whose methods close over
-the instance's emnapi env, so it keeps that instance's Memory alive. The native
-data behind a wrapper waits for its GC finalizer, as on every other build.
+the instance's emnapi env, so it keeps that instance's Memory alive. The build's
+data does not wait for the wrapper's GC finalizer: what JS gets during a build
+reaches the build's data only weakly, and the build drops the data when it
+finishes (see [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+"Build data that hooks get"). So the next build reuses that memory. Before, each
+build's data waited for a GC that workerd may not run between requests: two
+copies of three.js with `minify` and source maps on a 128 MiB instance went
+87.2, 106.8, 110.1, 126 MiB and ran out of memory on build 7 (workerd
+2026-07-30; build 5 on 2026-11-23); now they stay at 86.9 to 88.1 MiB over 10 builds.
+Each plugin has one context per build, so a hook call creates no native object
+that waits for the GC.
 V8 counts wasm memory as external memory, next to about 7.4 MiB for the
 compiled module and 7.5 MiB for an instance. In workerd 2026-11-23 (V8 15.8.62)
 grown memory is counted rounded up to a power of two (67 MiB counts as 128 MiB);
 workerd 2026-07-30 (V8 15.0) counts the exact size. Wasm memory never shrinks,
-so rebuilds on one instance keep its peak until the instance is dropped.
-Freeing that data earlier is a separate change (#11899).
+so an instance keeps the peak of its largest build until it is dropped.
 
 `build()` waits one macrotask before it returns. emnapi releases a threadsafe
 function's references (the plugin hooks, and through them the build's plugin
@@ -219,7 +227,9 @@ broken instance. In workerd the request ended as hung.
   dist, and fails when either is missing, so `test:main` leaves it out and
   `test:workerd` runs it; `just test-workerd` runs it before `suite.mjs`. Its
   trap cases run out of memory with an overlapping build, and overflow the
-  stack in `transform()`. `exports-consistency.test.ts` pins the export map.
+  stack in `transform()`. Its memory case runs six builds in a child process that
+  keeps every object a `FinalizationRegistry` watches, so no finalizer frees Wasm
+  memory, and checks that builds 2 to 6 grow the memory by at most 1 MiB. `exports-consistency.test.ts` pins the export map.
 - CI: `reusable-wasi.yml` builds the glue after `just build-rolldown-wasi-single`
   and runs `test:workerd`, `suite.mjs` and `memory.mjs`. The
   `build-rolldown-workerd` job of `reusable-release-build.yml` builds the

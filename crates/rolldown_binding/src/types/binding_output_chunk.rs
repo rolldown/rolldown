@@ -1,121 +1,237 @@
 use std::sync::Arc;
 
 use napi::{
-  Either, Env,
-  bindgen_prelude::{Null, ObjectFinalize},
+  Either, Env, JsString,
+  bindgen_prelude::{Null, ObjectFinalize, ToNapiValue, Unknown},
 };
 use napi_derive::napi;
+use rolldown_common::OutputChunk;
 use rolldown_sourcemap::SourceMap;
 
 use super::{
-  binding_rendered_chunk::BindingModules, binding_sourcemap::BindingSourcemap,
+  binding_rendered_module::{
+    BindingModulesData, module_code, module_keys, module_rendered_exports, module_rendered_length,
+  },
+  binding_sourcemap::BindingSourcemap,
+  build_scope::{BuildRef, DataRef, to_unknown},
   output_external_memory::ExternalMemory,
 };
 
 #[napi(custom_finalize)]
 pub struct BindingOutputChunk {
-  inner: Arc<rolldown_common::OutputChunk>,
+  inner: DataRef<OutputChunk>,
   pub(crate) external_memory: ExternalMemory,
+}
+
+impl BindingOutputChunk {
+  /// A chunk that the build returned. The object owns it.
+  pub fn new(inner: Arc<OutputChunk>) -> Self {
+    let bytes = inner.code.len() + inner.map.as_ref().map_or(0, sourcemap_bytes);
+    Self { inner: DataRef::Owned(inner), external_memory: ExternalMemory::new(bytes) }
+  }
+
+  /// A chunk that a hook gets. It reads the chunk until the build finishes.
+  pub fn for_hook(inner: BuildRef<OutputChunk>) -> Self {
+    Self { inner: DataRef::Build(inner), external_memory: ExternalMemory::new(0) }
+  }
 }
 
 #[napi]
 impl BindingOutputChunk {
-  pub fn new(inner: Arc<rolldown_common::OutputChunk>) -> Self {
-    let bytes = inner.code.len() + inner.map.as_ref().map_or(0, sourcemap_bytes);
-    Self { inner, external_memory: ExternalMemory::new(bytes) }
+  #[napi]
+  pub fn get_is_entry(&self) -> napi::Result<bool> {
+    self.inner.with(|chunk| chunk.is_entry)
   }
 
   #[napi]
-  pub fn get_is_entry(&self) -> bool {
-    self.inner.is_entry
+  pub fn get_is_dynamic_entry(&self) -> napi::Result<bool> {
+    self.inner.with(|chunk| chunk.is_dynamic_entry)
   }
 
   #[napi]
-  pub fn get_is_dynamic_entry(&self) -> bool {
-    self.inner.is_dynamic_entry
+  pub fn get_facade_module_id(&self) -> napi::Result<Option<String>> {
+    self.inner.with(|chunk| chunk.facade_module_id.as_deref().map(ToString::to_string))
   }
 
-  #[napi]
-  pub fn get_facade_module_id(&self) -> Option<&str> {
-    self.inner.facade_module_id.as_deref()
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_module_ids<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|chunk| {
+      to_unknown(env, chunk.module_ids.iter().map(AsRef::as_ref).collect::<Vec<&str>>())
+    })?
   }
 
-  #[napi]
-  pub fn get_module_ids(&self) -> Vec<&str> {
-    self.inner.module_ids.iter().map(AsRef::as_ref).collect()
-  }
-
-  #[napi]
-  pub fn get_exports(&self) -> Vec<&str> {
-    self.inner.exports.iter().map(AsRef::as_ref).collect()
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_exports<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|chunk| {
+      to_unknown(env, chunk.exports.iter().map(AsRef::as_ref).collect::<Vec<&str>>())
+    })?
   }
 
   // RenderedChunk
   #[napi]
-  pub fn get_content_byte_length(&self) -> i64 {
-    i64::try_from(self.inner.code.len()).expect("allocation fits in isize")
+  pub fn get_content_byte_length(&self) -> napi::Result<i64> {
+    self.inner.with(|chunk| i64::try_from(chunk.code.len()).expect("allocation fits in isize"))
   }
 
   #[napi]
-  pub fn get_file_name(&self) -> &str {
-    &self.inner.filename
+  pub fn get_file_name(&self) -> napi::Result<String> {
+    self.inner.with(|chunk| chunk.filename.to_string())
+  }
+
+  /// The keys of `modules`. JS reads each module by its index in them.
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_module_keys<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|chunk| module_keys(env, &chunk.modules))?
   }
 
   #[napi]
-  pub fn get_modules(&self) -> BindingModules {
-    (&self.inner.modules).into()
+  pub fn get_module_code(&self, index: u32) -> napi::Result<Option<String>> {
+    self.inner.with(|chunk| module_code(&chunk.modules, index))?
   }
 
   #[napi]
-  pub fn get_imports(&self) -> Vec<&str> {
-    self.inner.imports.iter().map(AsRef::as_ref).collect()
+  pub fn get_module_rendered_length(&self, index: u32) -> napi::Result<u32> {
+    self.inner.with(|chunk| module_rendered_length(&chunk.modules, index))?
   }
 
-  #[napi]
-  pub fn get_dynamic_imports(&self) -> Vec<&str> {
-    self.inner.dynamic_imports.iter().map(AsRef::as_ref).collect()
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_module_rendered_exports<'env>(
+    &self,
+    env: &'env Env,
+    index: u32,
+  ) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|chunk| module_rendered_exports(env, &chunk.modules, index))?
+  }
+
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_imports<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|chunk| {
+      to_unknown(env, chunk.imports.iter().map(AsRef::as_ref).collect::<Vec<&str>>())
+    })?
+  }
+
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_dynamic_imports<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|chunk| {
+      to_unknown(env, chunk.dynamic_imports.iter().map(AsRef::as_ref).collect::<Vec<&str>>())
+    })?
   }
 
   // OutputChunk
   #[napi]
-  pub fn get_immutable(&self) -> bool {
-    self.inner.immutable
+  pub fn get_immutable(&self) -> napi::Result<bool> {
+    self.inner.with(|chunk| chunk.immutable)
   }
 
   #[napi]
-  pub fn get_code(&self) -> &str {
-    &self.inner.code
+  pub fn get_code<'env>(&self, env: &'env Env) -> napi::Result<JsString<'env>> {
+    self.inner.with(|chunk| env.create_string(&chunk.code))?
   }
 
   /// Identity of the shared chunk data behind this object. Two `BindingOutputChunk` objects with the same
   /// identity share the same data, so a JavaScript string made from `getCode()` of one is valid for the other.
-  /// The identity is the address of that data. It stays unique while a `BindingOutputChunk` keeps the data alive.
+  /// The identity is the address of that data. It stays unique while the data is alive: an object
+  /// that a hook gets has its build keep the data until the build finishes.
   #[napi]
   pub fn get_code_identity(&self) -> i64 {
-    let address = Arc::as_ptr(&self.inner).addr();
-    i64::try_from(address).unwrap_or(i64::MAX)
+    i64::try_from(self.inner.identity()).unwrap_or(i64::MAX)
   }
 
   #[napi]
   // TODO: claude code - Cannot change to Option<&str>: performs JSON serialization via to_json_string()
-  pub fn get_map(&self) -> Option<String> {
-    self.inner.map.as_ref().map(SourceMap::to_json_string)
+  pub fn get_map(&self) -> napi::Result<Option<String>> {
+    self.inner.with(|chunk| chunk.map.as_ref().map(SourceMap::to_json_string))
   }
 
   #[napi]
-  pub fn get_sourcemap_file_name(&self) -> Option<&str> {
-    self.inner.sourcemap_filename.as_deref()
+  pub fn get_sourcemap_file_name(&self) -> napi::Result<Option<String>> {
+    self.inner.with(|chunk| chunk.sourcemap_filename.clone())
   }
 
   #[napi]
-  pub fn get_preliminary_file_name(&self) -> &str {
-    &self.inner.preliminary_filename
+  pub fn get_preliminary_file_name(&self) -> napi::Result<String> {
+    self.inner.with(|chunk| chunk.preliminary_filename.clone())
   }
 
   #[napi]
-  pub fn get_name(&self) -> &str {
-    &self.inner.name
+  pub fn get_name(&self) -> napi::Result<String> {
+    self.inner.with(|chunk| chunk.name.to_string())
   }
+}
+
+/// A chunk that a wasm build returns, as plain data. The GC of the JS engine does not see Wasm
+/// memory, so a native object could keep the chunk in Wasm memory for a long time.
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct BindingOutputChunkData {
+  pub name: String,
+  pub is_entry: bool,
+  pub is_dynamic_entry: bool,
+  pub facade_module_id: Option<String>,
+  pub module_ids: Vec<String>,
+  pub exports: Vec<String>,
+  pub file_name: String,
+  #[napi(ts_type = "BindingModulesData")]
+  pub modules: PlainChunkModules,
+  pub imports: Vec<String>,
+  pub dynamic_imports: Vec<String>,
+  #[napi(ts_type = "string")]
+  pub code: PlainChunkCode,
+  pub map: Option<String>,
+  pub sourcemap_file_name: Option<String>,
+  pub preliminary_file_name: String,
+  pub immutable: bool,
+  pub content_byte_length: i64,
+}
+
+/// `code` of `BindingOutputChunkData`, copied from the chunk when it reaches JS.
+pub struct PlainChunkCode(Arc<OutputChunk>);
+
+impl ToNapiValue for PlainChunkCode {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    val: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    unsafe { <&str>::to_napi_value(env, val.0.code.as_str()) }
+  }
+}
+
+/// `modules` of `BindingOutputChunkData`, copied from the chunk when it reaches JS.
+pub struct PlainChunkModules(Arc<OutputChunk>);
+
+impl ToNapiValue for PlainChunkModules {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    val: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    unsafe { BindingModulesData::to_napi_value(env, (&val.0.modules).into()) }
+  }
+}
+
+/// A chunk that the build returns: an object that owns it on native, plain data on wasm.
+pub fn output_chunk_for_js(
+  inner: Arc<OutputChunk>,
+) -> Either<BindingOutputChunk, BindingOutputChunkData> {
+  if !cfg!(target_family = "wasm") {
+    return Either::A(BindingOutputChunk::new(inner));
+  }
+  Either::B(BindingOutputChunkData {
+    name: inner.name.to_string(),
+    is_entry: inner.is_entry,
+    is_dynamic_entry: inner.is_dynamic_entry,
+    facade_module_id: inner.facade_module_id.as_deref().map(ToString::to_string),
+    module_ids: inner.module_ids.iter().map(ToString::to_string).collect(),
+    exports: inner.exports.iter().map(ToString::to_string).collect(),
+    file_name: inner.filename.to_string(),
+    imports: inner.imports.iter().map(ToString::to_string).collect(),
+    dynamic_imports: inner.dynamic_imports.iter().map(ToString::to_string).collect(),
+    content_byte_length: i64::try_from(inner.code.len()).expect("allocation fits in isize"),
+    map: inner.map.as_ref().map(SourceMap::to_json_string),
+    sourcemap_file_name: inner.sourcemap_filename.clone(),
+    preliminary_file_name: inner.preliminary_filename.clone(),
+    immutable: inner.immutable,
+    modules: PlainChunkModules(Arc::clone(&inner)),
+    code: PlainChunkCode(inner),
+  })
 }
 
 /// What a `generateBundle` or `writeBundle` hook changed in an output chunk. Rust fills omitted
@@ -194,7 +310,7 @@ pub fn update_output_chunk(
 impl ObjectFinalize for BindingOutputChunk {
   fn finalize(mut self, env: Env) -> napi::Result<()> {
     self.external_memory.untrack(&env)?;
-    let Self { inner, .. } = self;
+    let Self { inner: DataRef::Owned(inner), .. } = self else { return Ok(()) };
     if let Ok(chunk) = Arc::try_unwrap(inner) {
       rolldown::spawn_deferred_drop(chunk);
     } else {

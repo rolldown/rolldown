@@ -139,6 +139,15 @@ impl PluginDriver {
     self.log_hook_tasks.lock().clear();
   }
 
+  /// Ends the build of this driver for what JS keeps: a kept plugin context and the build data
+  /// that hooks got stop working. Call it once no hook of the build runs anymore.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Build data that hooks get").
+  pub fn finish(&self) {
+    if let Some(PluginContext::Native(ctx)) = self.contexts.iter().next() {
+      ctx.meta.finish();
+    }
+  }
+
   /// Await all pending `onLog` callback tasks and return the errors they produced.
   /// Drains the collector, so it is safe to call more than once
   pub async fn await_log_hook_tasks(&self) -> Vec<anyhow::Error> {
@@ -292,6 +301,10 @@ impl PluginDriver {
       }
     }
     Ok(())
+  }
+
+  pub(crate) fn context(&self, plugin_idx: PluginIdx) -> &PluginContext {
+    &self.contexts[plugin_idx]
   }
 
   pub fn add_transform_dependency(&self, module_idx: ModuleIdx, dependency: WatchPath) {

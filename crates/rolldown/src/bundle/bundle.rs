@@ -31,7 +31,7 @@ use std::{
   path::{Path, PathBuf},
   sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
   },
 };
 use sugar_path::SugarPath;
@@ -51,6 +51,8 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) bundle_span: tracing::Span,
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
   pub(crate) close_hooks_completed: Arc<AtomicBool>,
+  /// See [`BundleHandle::finish`].
+  pub(crate) build_end: Arc<AtomicU8>,
   pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
   pub(crate) hmr_session: SharedHmrSession,
 }
@@ -332,6 +334,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       plugin_driver: Arc::clone(&self.plugin_driver),
       closed: Arc::default(),
       close_hooks_completed: Arc::clone(&self.close_hooks_completed),
+      build_end: Arc::clone(&self.build_end),
     }
   }
 

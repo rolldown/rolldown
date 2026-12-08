@@ -12,7 +12,9 @@ import {
   getDeferredRuntimeStats,
   WASM_MEMORY,
 } from '../src/wasip1/rolldown-binding.wasip1-deferred.js';
+import type { PluginContext } from '../src/plugin/plugin-context';
 import type { OutputChunk } from '../src/types/rolldown-output';
+import { toBindingOutputAsset } from '../src/utils/plain-output-data';
 import * as sourceWorkerd from '../src/workerd';
 import { instanceExports, runOperation } from '../src/workerd-managed-instance';
 
@@ -135,7 +137,7 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
                   resolveId(_ctx, id) {
                     if (id.startsWith('virtual:')) return { id };
                   },
-                  load(_ctx, id) {
+                  load(_ctx, _moduleIdx, id) {
                     if (!id.startsWith('virtual:')) return;
                     const index = Number(id.slice('virtual:'.length));
                     return index + 1 < moduleCount
@@ -186,7 +188,7 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
                 name: 'binary-asset',
                 hookUsage: 11,
                 buildStart(ctx) {
-                  ctx.emitFile({
+                  ctx!.emitFile({
                     fileName: 'asset.bin',
                     source: { inner: NodeBuffer.from([0, 1, 255]) },
                   });
@@ -194,7 +196,7 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
                 resolveId(_ctx, id) {
                   if (id === 'virtual:entry') return { id };
                 },
-                load(_ctx, id) {
+                load(_ctx, _moduleIdx, id) {
                   if (id === 'virtual:entry') return { code: 'export default 1' };
                 },
               },
@@ -212,7 +214,7 @@ describe.sequential('managed workerd loader with the single-thread wasm', () => 
           throw new Error(JSON.stringify(result.errors));
         }
 
-        const source = result.assets[0].getSource().inner;
+        const source = toBindingOutputAsset(result.assets[0]).getSource().inner;
         expect(globalThis.Buffer).toBeUndefined();
         expect(source.constructor).toBe(Uint8Array);
         if (!(source instanceof Uint8Array)) throw new TypeError('Expected a binary asset');
@@ -784,6 +786,106 @@ describe('workerd build() against the built dist', () => {
     expect(bin?.source).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(assets.find((asset) => asset.fileName === 'note.txt')?.source).toBe('text asset');
   }, 180_000);
+
+  // workerd may not collect garbage between requests, and Wasm memory never shrinks. The child
+  // keeps every object that a FinalizationRegistry watches, so no finalizer can free Wasm memory.
+  test('repeated builds reuse the Wasm memory of the first ones without any GC', () => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `
+import { readFile } from 'node:fs/promises'
+
+const kept = []
+globalThis.FinalizationRegistry = class extends FinalizationRegistry {
+  register(target, ...rest) {
+    kept.push(target)
+    return super.register(target, ...rest)
+  }
+}
+
+const workerd = await import(${JSON.stringify(pathToFileURL(distWorkerdPath).href)})
+const wasmModule = await WebAssembly.compile(await readFile(${JSON.stringify(distWasmPath)}))
+const files = new Map()
+for (let i = 0; i < 100; i++) {
+  const body = Array.from({ length: 20 }, (_, j) =>
+    'export function f' + j + '(items) { let total = ' + i + '; for (const item of items) { total += item.value * ' + j + '; } return { total, label: "module ' + i + ' function ' + j + '" }; }',
+  ).join('\\n')
+  const next = i + 1 < 100 ? "export * from './m" + (i + 1) + ".js';\\n" : ''
+  files.set('/m' + i + '.js', next + body.replaceAll('export function f', 'export function m' + i + '_f'))
+}
+const vfs = {
+  name: 'vfs',
+  resolveId: (source, importer) =>
+    source === '/m0.js' ? source : importer && files.has('/' + source.slice(2)) ? '/' + source.slice(2) : null,
+  load: (id) => files.get(id) ?? null,
+}
+const instance = await workerd.createInstance(wasmModule)
+const memory = []
+for (let i = 0; i < 6; i++) {
+  const { output } = await workerd.build({
+    instance,
+    input: '/m0.js',
+    plugins: [vfs],
+    output: { minify: true, sourcemap: true },
+  })
+  if (!output[0].code.includes('module 99 function 19')) throw new Error('incomplete output')
+  memory.push(instance.memoryBytes)
+}
+await instance.dispose()
+console.log(JSON.stringify(memory))
+`,
+      ],
+      { encoding: 'utf8', timeout: 170_000 },
+    );
+    expect(child.stderr).toBe('');
+    expect(child.status).toBe(0);
+    const memory: number[] = JSON.parse(child.stdout);
+    expect(memory).toHaveLength(6);
+    // Before each build freed its data at the end, the memory grew by several MiB per build.
+    expect(memory[5] - memory[1]).toBeLessThanOrEqual(1024 * 1024);
+  }, 180_000);
+
+  test('a plugin context kept from a finished build throws a clear error', async () => {
+    const { workerd, wasmModule } = await loadDistWorkerd();
+    const graph = makeVirtualGraph(3);
+    const instance = await workerd.createInstance(wasmModule);
+    let kept: Pick<PluginContext, 'getModuleIds' | 'getModuleInfo' | 'resolve'> | undefined;
+    try {
+      await workerd.build({
+        instance,
+        input: 'virt:entry.js',
+        plugins: [
+          {
+            name: 'keep-context',
+            buildStart() {
+              kept = {
+                getModuleIds: this.getModuleIds.bind(this),
+                getModuleInfo: this.getModuleInfo.bind(this),
+                resolve: this.resolve.bind(this),
+              };
+            },
+          },
+          graph.plugin(),
+        ],
+      });
+      const finished = 'This plugin context can no longer be used because its build has finished';
+      expect(() => kept!.getModuleIds()).toThrow(finished);
+      expect(() => kept!.getModuleInfo('virt:entry.js')).toThrow(finished);
+      await expect(kept!.resolve('virt:entry.js')).rejects.toThrow(finished);
+      // A new build on the same instance is not affected.
+      const result = await workerd.build({
+        instance,
+        input: 'virt:entry.js',
+        plugins: [graph.plugin()],
+      });
+      expect(result.output[0].type).toBe('chunk');
+    } finally {
+      await instance.dispose();
+    }
+  }, 180_000);
 });
 
 describe('workerd output ownership against the built dist', () => {
@@ -852,10 +954,13 @@ describe('workerd output ownership against the built dist', () => {
       const firstChunk = first.output[0] as OutputChunk;
       expect(firstChunk.code).toContain('// stamped-by-generate-bundle');
 
-      // `modules`, which nothing read during the hook, stays readable on the kept chunk.
+      // A kept chunk keeps what the hook read or wrote. `modules`, which nothing read during the
+      // hook, needs the build, which has finished.
       expect(stashedChunk).toBeDefined();
       expect(stashedChunk!.code).toContain('// stamped-by-generate-bundle');
-      expect(Object.keys(stashedChunk!.modules)).toContain('virt:entry.js');
+      expect(() => stashedChunk!.modules).toThrow(
+        'This data can no longer be read because its build has finished',
+      );
 
       // A rebuild on the same instance must invoke the hook with a fresh,
       // readable copy.

@@ -7,7 +7,13 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import nodePath from 'node:path';
-import { rolldown } from 'rolldown';
+import {
+  type ModuleInfo,
+  type OutputChunk,
+  type PluginContext,
+  type RenderedChunk,
+  rolldown,
+} from 'rolldown';
 import { expect, test } from 'vitest';
 
 const ENTRY_ID = 'virt:entry.js';
@@ -101,3 +107,130 @@ for (const bindingHook of ['buildStart', 'buildEnd'] as const) {
     }
   });
 }
+
+test('a kept plugin context throws once its build has finished', async () => {
+  let kept: Pick<PluginContext, 'getModuleIds' | 'emitFile' | 'parse' | 'meta'> | undefined;
+  const bundle = await rolldown({
+    input: ENTRY_ID,
+    plugins: [
+      {
+        name: 'retained-build-context',
+        resolveId(id) {
+          kept ??= {
+            getModuleIds: this.getModuleIds.bind(this),
+            emitFile: this.emitFile.bind(this),
+            parse: this.parse.bind(this),
+            meta: this.meta,
+          };
+          return id in MODULES ? id : undefined;
+        },
+        load: (id) => MODULES[id],
+        buildEnd() {
+          expect([...kept!.getModuleIds()].sort()).toEqual([DEP_ID, ENTRY_ID].sort());
+        },
+      },
+    ],
+  });
+  await bundle.generate({ format: 'esm' });
+  await bundle.close();
+
+  const finished = 'This plugin context can no longer be used because its build has finished';
+  expect(() => kept!.getModuleIds()).toThrow(finished);
+  expect(() => kept!.emitFile({ type: 'asset', fileName: 'late.txt', source: '' })).toThrow(
+    finished,
+  );
+  // These do not need the build.
+  expect(kept!.parse('let a = 1').type).toBe('Program');
+  expect(kept!.meta.watchMode).toBe(false);
+});
+
+test('a plugin has one context per build, as in Rollup', async () => {
+  const contexts = new Set<unknown>();
+  const builds: Set<unknown>[] = [];
+  const bundle = await rolldown({
+    input: ENTRY_ID,
+    plugins: [
+      {
+        name: 'one-context',
+        buildStart() {
+          contexts.add(this);
+        },
+        resolveId(id) {
+          contexts.add(this);
+          return id in MODULES ? id : undefined;
+        },
+        load: (id) => MODULES[id],
+        moduleParsed() {
+          contexts.add(this);
+        },
+        buildEnd() {
+          contexts.add(this);
+        },
+        renderChunk() {
+          contexts.add(this);
+          return null;
+        },
+        generateBundle() {
+          contexts.add(this);
+          builds.push(new Set(contexts));
+          contexts.clear();
+        },
+      },
+    ],
+  });
+  await bundle.generate({ format: 'esm' });
+  await bundle.generate({ format: 'esm' });
+  await bundle.close();
+
+  expect(builds.map((build) => build.size)).toEqual([1, 1]);
+  expect([...builds[0]][0]).not.toBe([...builds[1]][0]);
+});
+
+test('build data that hooks got can be read until the build finishes', async () => {
+  const finished = 'This data can no longer be read because its build has finished';
+  let chunk: RenderedChunk | undefined;
+  let output: OutputChunk | undefined;
+  let info: ModuleInfo | undefined;
+  let chunkName: string | undefined;
+  let chunkFileNameInGenerateBundle: string | undefined;
+  const bundle = await rolldown({
+    input: ENTRY_ID,
+    plugins: [
+      {
+        name: 'keep-build-data',
+        resolveId: (id) => (id in MODULES ? id : undefined),
+        load: (id) => MODULES[id],
+        moduleParsed(moduleInfo) {
+          if (moduleInfo.id !== DEP_ID) return;
+          info = moduleInfo;
+          expect(info.code).toBe(MODULES[DEP_ID]);
+        },
+        renderChunk(_code, renderedChunk) {
+          chunk = renderedChunk;
+          chunkName = chunk.name;
+          return null;
+        },
+        generateBundle(_options, bundle) {
+          // Kept from `renderChunk`, read for the first time in a later hook of the same build.
+          chunkFileNameInGenerateBundle = chunk!.fileName;
+          output = Object.values(bundle).find((item) => item.type === 'chunk');
+          expect(output!.code).toContain('42');
+        },
+      },
+    ],
+  });
+  await bundle.generate({ format: 'esm' });
+  await bundle.close();
+
+  expect(chunkFileNameInGenerateBundle).toBe(output!.fileName);
+  // A value read during the build stays readable. Others need the build.
+  expect(chunk!.name).toBe(chunkName);
+  expect(() => chunk!.exports).toThrow(finished);
+  expect(() => Object.values(chunk!.modules)[0].code).toThrow(finished);
+  expect(output!.code).toContain('42');
+  expect(() => output!.map).toThrow(finished);
+  expect(info!.code).toBe(MODULES[DEP_ID]);
+  expect(() => info!.importers).toThrow(
+    'This plugin context can no longer be used because its build has finished',
+  );
+});

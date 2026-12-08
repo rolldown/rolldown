@@ -7,7 +7,6 @@ import {
   type BindingPatchResponse,
   BindingRebuildStrategy,
   type BindingResult,
-  trackOutputExternalMemory,
 } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
@@ -15,6 +14,7 @@ import { PluginDriver } from '../../plugin/plugin-driver';
 import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { normalizeBindingResult, unwrapBindingResult } from '../../utils/error';
 import { normalizedStringOrRegex } from '../../utils/normalize-string-or-regex';
+import { trackNativeOutputMemory } from '../../utils/plain-output-data';
 import { transformToRollupOutput } from '../../utils/transform-to-rollup-output';
 import { assertRuntimeFeature } from '../../runtime-support';
 import type { DevOptions } from './dev-options';
@@ -104,7 +104,7 @@ export class DevEngine {
             userOnOutput(result);
             return;
           }
-          trackOutputExternalMemory(result.chunks, result.assets);
+          trackNativeOutputMemory(result);
           userOnOutput(
             transformToRollupOutput(result),
             hmrGeneration == null ? undefined : { hmrGeneration },
@@ -116,7 +116,7 @@ export class DevEngine {
     const bindingOnAdditionalAssets: BindingDevOptions['onAdditionalAssets'] =
       userOnAdditionalAssets
         ? function (output) {
-            trackOutputExternalMemory(output.chunks, output.assets);
+            trackNativeOutputMemory(output);
             userOnAdditionalAssets(transformToRollupOutput(output));
           }
         : undefined;

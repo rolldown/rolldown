@@ -20,13 +20,14 @@ export class ChunkingContextImpl {
     if (cached) {
       return cached;
     }
-    const bindingInfo = this.context.getModuleInfo(moduleId);
-    if (bindingInfo) {
+    const key = this.context.getModuleInfoKey(moduleId);
+    if (key != null) {
       const option = this.pluginContextData.getModuleOption(moduleId);
       const info = transformModuleInfo(
-        bindingInfo,
-        option,
         this.context,
+        key,
+        moduleId,
+        option,
         this.pluginContextData.moduleSideEffectsOption,
         (id) => this.pluginContextData.warnWriteAfterBuildEnd(id),
       );

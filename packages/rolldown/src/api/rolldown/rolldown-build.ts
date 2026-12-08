@@ -1,4 +1,4 @@
-import { BindingBundler, trackOutputExternalMemory } from '../../binding.cjs';
+import { BindingBundler } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
 import type { HasProperty, TypeAssert } from '../../types/assert';
@@ -7,6 +7,7 @@ import { RolldownOutputImpl } from '../../types/rolldown-output-impl';
 import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { unwrapBindingResult } from '../../utils/error';
 import { noop } from '../../utils/misc';
+import { trackNativeOutputMemory } from '../../utils/plain-output-data';
 import { validateOption } from '../../utils/validator';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { rolldown } from './index';
@@ -133,7 +134,7 @@ export class RolldownBuild {
       ? await this.#bundler.write(bundlerOptions)
       : await this.#bundler.generate(bundlerOptions);
     const bindingOutputs = unwrapBindingResult(output);
-    trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
+    trackNativeOutputMemory(bindingOutputs);
     return new RolldownOutputImpl(bindingOutputs);
   }
 }

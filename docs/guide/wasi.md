@@ -197,18 +197,22 @@ By default the memory can grow to 4 GiB (65536 pages), more than a Worker can
 use. Set `maximumMemoryPages` below your platform's limit, with room left for
 the JavaScript heap. A build that needs more memory then fails and breaks only
 its instance (see [below](#when-an-instance-breaks)), instead of running into
-the platform's limit. To choose the value, run several builds of your largest
-expected input on one instance, read `instance.memoryBytes` after them, and add
-about 25%. One build is not enough, because memory keeps growing over the first
-builds. In one test, a large module needed 115 MiB after one build and
-131.5 MiB after ten. A maximum 10% above the one-build size failed after four
-builds; 25% above passed 20 builds out of 20. For example, 1024 pages is 64 MiB.
+the platform's limit. To choose the value, build your largest expected input a
+few times on one instance, read `instance.memoryBytes`, and leave room for
+larger inputs. For example, 1024 pages is 64 MiB.
 
-Native data behind the objects that plugins receive is freed when JavaScript
-collects those objects. Wasm memory does not make the host collect sooner, so
-many builds on one instance can grow its memory. Dispose the instance and create
-a new one to release it. A plugin must not use an object from a build after the
-build's instance is disposed.
+A build frees its Wasm memory when it finishes, so the next builds reuse it and
+the instance stays close to the size of its largest build. Two copies of
+three.js with `minify` and source maps needed 86.9 MiB after the first build
+and 88.1 MiB after the tenth, in workerd. Wasm memory never shrinks, so an
+instance keeps that size until you dispose it.
+
+Results are plain JavaScript data. The data that hooks get, such as module info,
+rendered chunks and the bundle in `generateBundle`, is read from the build when
+a hook reads it. A value read during the build stays readable, but one read for
+the first time after the build finishes throws, and so does a plugin context
+that a plugin keeps: `This plugin context can no longer be used because its
+build has finished`.
 
 Cloudflare Workers limits the JavaScript heap and Wasm memory of an isolate to
 128 MB. Test representative bundles with `wrangler dev` before production, and

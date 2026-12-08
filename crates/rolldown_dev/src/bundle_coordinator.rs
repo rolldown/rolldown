@@ -188,6 +188,8 @@ impl BundleCoordinator {
   /// build (`BundlingTask::run_inner`). So a queued task of any kind already recovers, and only
   /// an empty queue needs a new one. The new task is an empty `Rebuild`, not a `FullBuild`: if a
   /// running task recovers first, the `Rebuild` costs only a partial rebuild with no changes.
+  /// While a task runs, the queued task starts when that task completes
+  /// (`handle_bundle_completed`).
   /// See internal-docs/dev-engine/implementation.md ("The lost-update window").
   async fn queue_lost_update_recovery(&mut self) {
     if self.queued_tasks.is_empty() {
@@ -290,23 +292,29 @@ impl BundleCoordinator {
         let _ = self.update_watch_paths(hmr_stage_watch_files).await;
 
         if error_stage.is_some() {
-          // FullBuildFailed always recovers via FullBuild on next file change,
-          // so the originating stage is not tracked.
+          // FullBuildFailed always recovers via a full build, so the originating stage is not
+          // tracked.
           self.set_initial_build_state(CoordinatorState::FullBuildFailed);
           self.has_stale_bundle_output = true;
         } else {
-          self.has_stale_bundle_output = false;
+          // A task queued while the full build ran has not run yet.
+          self.has_stale_bundle_output = !self.queued_tasks.is_empty();
 
           self.set_initial_build_state(CoordinatorState::Idle);
+          // The file changes queue behind the tasks queued during the full build.
           if !self.queued_file_changes_waited_for_full_build.is_empty() {
             let queued_changes =
               std::mem::take(&mut self.queued_file_changes_waited_for_full_build);
             self.handle_file_changes(queued_changes).await;
           }
         }
-        // We wouldn't try to schedule next build for FullBuildInProgress
-        // - If it failed, we wait for external trigger
-        // - If it succeeded, we already handled queued file changes above
+        // Start the tasks queued while the full build ran (a lost-update recovery, the rebuild
+        // of a lazy compile, a manual full build), also after a failure. Each runs once: this
+        // queues nothing, so a failing full build does not repeat itself. With an empty queue
+        // nothing runs, and after a failure the next file change starts the full build.
+        if !self.queued_tasks.is_empty() {
+          let _ = self.schedule_build_if_stale().await;
+        }
       }
       CoordinatorState::InProgress => {
         // Clear current build

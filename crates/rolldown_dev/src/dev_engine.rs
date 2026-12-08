@@ -4143,6 +4143,75 @@ mod tests {
     std::fs::remove_dir_all(&dir).unwrap();
   }
 
+  /// Starts a full build and queues a lost-update recovery while it runs, then waits for every
+  /// task that starts with no further event. Returns the events of those tasks.
+  #[cfg(feature = "testing")]
+  async fn recover_during_full_build(
+    engine: &super::DevEngine,
+    events: &DevEvents,
+  ) -> Vec<DevEvent> {
+    // The coordinator reads its messages in order, so the recovery arrives while the full build
+    // runs (`FullBuildInProgress`).
+    engine.trigger_full_build().unwrap();
+    engine
+      .coordinator_sender
+      .unbounded_send(crate::types::coordinator_msg::CoordinatorMsg::RecoverLostHmrUpdate)
+      .unwrap();
+    // A task sends `BundleCompleted` before its future resolves, so each wait reads the state
+    // after the last task completed. The waits start no task.
+    engine.wait_for_ongoing_bundle().await.unwrap();
+    engine.wait_for_ongoing_bundle().await.unwrap();
+    engine.wait_for_ongoing_bundle().await.unwrap();
+    events.take()
+  }
+
+  /// A recovery queued while a full build runs starts when that build completes.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn recovery_queued_during_a_full_build_runs_after_it() {
+    let control = Arc::new(WatchDepControl::default());
+    let (dir, engine, events) =
+      watch_dep_fixture("recovery-during-full-build", Arc::clone(&control), |_| {}).await;
+
+    let all = recover_during_full_build(&engine, &events).await;
+    assert_eq!(all.len(), 2, "the full build and the recovery: {all:?}");
+    assert_output_ok(&all[0], "b1");
+    assert_output_ok(&all[1], "b1");
+    let state = engine.get_bundle_state().await.unwrap();
+    assert!(!state.last_build_errored);
+    assert!(!state.has_stale_output);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  /// The same as `recovery_queued_during_a_full_build_runs_after_it`, but every build fails and
+  /// an update is lost. The recovery still runs once, as a full build that reloads the clients,
+  /// and then no build starts again.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn recovery_queued_during_a_failing_full_build_runs_once() {
+    let control = Arc::new(WatchDepControl::default());
+    let (dir, engine, events) =
+      watch_dep_fixture("recovery-during-failing-full-build", Arc::clone(&control), |_| {}).await;
+    control.fail_build_end.store(true, std::sync::atomic::Ordering::SeqCst);
+    engine.bundler().lock().await.lose_hmr_update_for_testing();
+
+    let all = recover_during_full_build(&engine, &events).await;
+    assert_eq!(all.len(), 4, "the full build and the recovery: {all:?}");
+    let any_file = [std::path::PathBuf::from("*")];
+    assert_full_reload(&all[0], "an earlier hot update failed", &any_file);
+    assert_output_err(&all[1], "buildEnd failed");
+    assert_full_reload(&all[2], "an earlier hot update failed", &any_file);
+    assert_output_err(&all[3], "buildEnd failed");
+    let state = engine.get_bundle_state().await.unwrap();
+    assert!(state.last_build_errored);
+    assert!(state.has_stale_output);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
   /// A module the client holds a current factory of but never ran is not carried, but the walk
   /// goes on to its static deps: running the factory runs them too.
   #[cfg(feature = "testing")]

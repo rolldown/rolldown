@@ -310,8 +310,8 @@ stateDiagram-v2
     Idle --> InProgress : schedule pops Rebuild / Hmr / HmrRebuild
 
     %% completion: BundleCompleted
-    FullBuildInProgress --> Idle : completed ok
-    FullBuildInProgress --> FullBuildFailed : completed err
+    FullBuildInProgress --> Idle : completed ok → schedule if queued
+    FullBuildInProgress --> FullBuildFailed : completed err → schedule if queued
     InProgress --> Idle : completed ok → schedule
     InProgress --> Failed : completed err<br/>(records stage)
 
@@ -478,7 +478,8 @@ Notes:
 - During `FullBuildInProgress`, file changes are not turned into tasks;
   they are stashed and replayed when the full build succeeds
   (`handle_bundle_completed` `:269-273` calls `handle_file_changes` with
-  the drained set).
+  the drained set). Their task queues behind any task queued during the
+  full build (§11).
 - `Idle` and `InProgress` behave identically — both queue `Hmr`
   (or `HmrRebuild` under `Always`).
 - `Failed` discriminates on `last_error_stage`. An `Hmr`-stage failure
@@ -672,7 +673,8 @@ flowchart TD
 Before it answers, the request sends `RecoverLostHmrUpdate`, and the
 coordinator queues the recovery (`queue_lost_update_recovery`). A queued
 task of any kind already recovers, so the coordinator adds the empty
-`Rebuild` only to an empty queue. The task decides at run time: if an
+`Rebuild` only to an empty queue. If a task is running, also a full
+build, the queued task starts when that task completes (§11). The task decides at run time: if an
 earlier task recovered first, the `Rebuild` is a partial rebuild with
 no changes, not a second full build.
 
@@ -1214,21 +1216,44 @@ the second one.
 current_bundling_future = None;
 update_watch_paths(hmr_stage_watch_files);  // even on failure
 if error_stage.is_some() {
-  // FullBuildFailed always recovers via FullBuild on next file change,
+  // FullBuildFailed always recovers via a full build,
   // so the originating stage is discarded here.
   state = FullBuildFailed;
   has_stale_bundle_output = true;
 } else {
-  has_stale_bundle_output = false;
+  // a task queued during the full build has not run yet
+  has_stale_bundle_output = !queued_tasks.is_empty();
   state = Idle;
-  // replay file changes stashed during the full build
+  // replay file changes stashed during the full build, behind the
+  // tasks queued during it
   if !queued_file_changes_waited_for_full_build.is_empty() {
     handle_file_changes(drained_changes);
   }
 }
-// No schedule_build_if_stale here — on failure we wait for an
-// external trigger; on success queued changes were already handled.
+if !queued_tasks.is_empty() {
+  schedule_build_if_stale();                // on success or failure
+}
 ```
+
+Most triggers do not queue a task during a full build: file changes go
+to the stash. Three do: `RecoverLostHmrUpdate`, `ModuleChanged { rebuild:
+true }` and `TriggerFullBuild`. Their `schedule_build_if_stale` call does
+nothing while the full build runs, so this arm starts their task when
+the full build completes. Without that, the task would wait in the queue
+until the next unrelated event, for example the next file save.
+
+The arm queues nothing itself, so a failing full build does not repeat:
+
+- With an empty queue nothing runs. After a failure, the next file
+  change starts the full build (§7).
+- After a failure, each queued task runs once. A lost-update recovery
+  becomes a full build with a full reload (`run_inner`, §9b). If that
+  build fails too, the task completes as `Failed { Rebuild }`, and the
+  `InProgress` arm finds an empty queue.
+
+Tests: `recovery_queued_during_a_full_build_runs_after_it` and
+`recovery_queued_during_a_failing_full_build_runs_once` in
+`dev_engine.rs`.
 
 ### `InProgress`
 

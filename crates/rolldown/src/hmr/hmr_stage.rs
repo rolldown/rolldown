@@ -835,12 +835,32 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       let module_loader_output = fetch_result?;
       drop(module_loader);
 
+      // The modules of `ScanStageCache::fetch_when_reached` that this compile fetched again. A
+      // client that ran one of them ran the graph's copy. Render that copy before the merge
+      // replaces it.
+      let refetched_modules = self
+        .cache
+        .fetch_when_reached
+        .iter()
+        .copied()
+        .filter(|module_idx| module_loader_output.module_table.try_get(*module_idx).is_some())
+        .collect::<Vec<_>>();
+      let mut pre_rebuild = PreRebuildCapture::default();
+      self.capture_pre_rebuild(&refetched_modules, false, &FxHashSet::default(), &mut pre_rebuild);
+
       *merged = true;
       let plugin_driver = Arc::clone(&self.plugin_driver);
       self
         .cache
         .merge(module_loader_output.into(), &plugin_driver)
         .map_err(|e| vec![anyhow::anyhow!(e).into()])?;
+      // A client that holds the graph's copy of a refetched module keeps it: the chunk does not
+      // carry the module again, and `initModule` returns the exports of the first run. So when the
+      // code changed, count a lost update: every client then reloads through a full build.
+      // See internal-docs/bundler-data-lifecycle/implementation.md ("Files that no entry reaches").
+      if self.render_changed(&refetched_modules, &pre_rebuild.renders) {
+        *self.lost_hmr_update = true;
+      }
     }
     let scan_time = phase_start.elapsed();
 
@@ -1233,6 +1253,34 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       let recorded = self.resend_modules.get(&module.id).copied().unwrap_or(graph);
       capture.interop.insert(*module_idx, (graph, recorded));
     }
+  }
+
+  /// Whether the render of a module of `module_idxs` differs from its render in `before`, or
+  /// `before` has none. `capture_pre_rebuild` does not render a module of `resend_modules`, so
+  /// such a module counts as changed: no patch carried the graph's copy. Lazy proxies never run
+  /// in a client, so they do not count.
+  fn render_changed(
+    &self,
+    module_idxs: &[ModuleIdx],
+    before: &FxHashMap<ModuleIdx, String>,
+  ) -> bool {
+    let modules = &self.module_table().modules;
+    let render_inputs = module_idxs
+      .iter()
+      .filter_map(|module_idx| {
+        let module = modules[*module_idx].as_normal()?;
+        if lazy_proxy_target(module.stable_id.as_str()).is_some() {
+          return None;
+        }
+        let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
+        Some(ModuleRenderInput { idx: *module_idx, ecma_ast: ecma_ast.clone_with_another_arena() })
+      })
+      .collect::<Vec<_>>();
+    render_inputs.into_par_iter().any(|render_input| {
+      let module_idx = render_input.idx;
+      let (code, _) = self.render_module_code(render_input, 0, false);
+      before.get(&module_idx) != Some(&code)
+    })
   }
 
   fn module_render_input(&self, idx: ModuleIdx) -> ModuleRenderInput {

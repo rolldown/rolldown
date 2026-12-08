@@ -97,7 +97,10 @@ Bundler.cache (ScanStageCache) ──(move)──> Bundle.cache (temporary holde
 
 `Bundler::lost_hmr_update` lives next to the cache, not in it. An HMR update
 sets it before it merges its rescan into the graph, and clears it when it
-returns its patches. If the update fails in between, no client ran an edit
+returns its patches. A lazy compile sets it too (see "Files that no entry
+reaches"). It can do so after a task decided not to reload. A full build of
+that task clears the flag, so `BundlingTask::rebuild` marks it again, and the
+next task reloads every client. If the update fails in between, no client ran an edit
 that the graph already has, and the next patch would not re-run it. The
 dev engine then reloads every client and runs a full build instead of the
 next task, whatever its kind (`BundlingTask::run_inner`). It lives outside
@@ -301,10 +304,32 @@ their code, unless their output is the same (see "Refetch and stamp" in
   drops the `barrel_infos` and the `this.load` state of every marked module.
   It does this before any task starts, because a reset after a `this.load`
   call would drop the call's waiter.
-- A lazy compile does not stamp the modules it fetches this way, so a client
-  that already holds such a module keeps its copy. The code of such a module
-  changes only through an input that no event ties to the module, for example
-  a missing import target that is created.
+- A lazy compile that fetches a marked module again renders the module before
+  and after the fetch. When the code changed, the compile counts as a lost HMR
+  update (`Bundler::lost_hmr_update`), so every client reloads through the next
+  full build. A lazy chunk cannot give the new code to a client that already
+  ran the module: the runtime keeps the exports of the first run (`initModule`
+  in `crates/rolldown_plugin_hmr/src/runtime/runtime-extra-dev-common.js`). The
+  compile gets new code only after a change that no successful scan brought
+  into the graph. Examples: the missing import of a marked broken file is
+  created; an edit of a marked module comes in an update that fails on another
+  file, so the revert marks the module again; a `hotUpdate` hook kept the edit
+  out of the update. The visiting tab still runs the route once with its old
+  copy, before the reload arrives. A tab that never held the module reloads
+  too.
+- The reload comes with a full build. When another reached file is broken at
+  that time, the full build fails and empties the cache, so every lazy visit
+  fails with "the last full build failed" until that file is fixed. Any lost
+  HMR update works this way.
+- A rebuild usually fetches a marked module only after the HMR stage of its
+  task fetched it. In rare cases a rebuild fetches one on its own: a
+  `hotUpdate` hook kept the edited file out of the HMR stage, the HMR stage
+  failed before its fetch, a save landed between the HMR stage and the
+  rebuild, or a file that a partial rebuild retries imports it. A rebuild
+  retries the files of `pending_build_rescans`, and the files of
+  `pending_rescans` when no HMR stage ran before it (for example the proxy
+  of a failed visit). Then no patch carries the new code, and no reload
+  follows.
 - An edit of a module that no entry reaches fetches it, as before. When it
   imports a marked broken file, that update fetches the file and fails once,
   although a fresh build would not load either file. The failed scan marks
@@ -314,8 +339,11 @@ their code, unless their output is the same (see "Refetch and stamp" in
   code visits such a route: when an import of the route comes back, the HMR
   update fetches the proxy and the route first.
 
-Tests: `dropped_file_reports_its_error_when_its_import_comes_back` and
-`dropped_file_fetched_again_is_patched` in `crates/rolldown_dev/src/dev_engine.rs`.
+Tests in `crates/rolldown_dev/src/dev_engine.rs`:
+`dropped_file_reports_its_error_when_its_import_comes_back`,
+`dropped_file_fetched_again_is_patched`,
+`lazy_compile_reloads_when_a_marked_module_changed` and
+`lazy_compile_keeps_clients_when_a_marked_module_is_unchanged`.
 
 ## BundleMode
 

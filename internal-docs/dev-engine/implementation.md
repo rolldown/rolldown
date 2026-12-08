@@ -572,7 +572,11 @@ in three cases, which no patch or partial scan can express:
   the imports it added, so the engine reloads instead. Such failures are
   rare (a throwing plugin callback), so one reload is cheap. A failure
   before the merge (a syntax error) is not lost: nothing merged, and
-  `pending_rescans` retries the file. For the reasons behind this
+  `pending_rescans` retries the file. A lazy compile marks a loss too,
+  when it fetches a module of `ScanStageCache::fetch_when_reached` again
+  and the module's code changed (see
+  [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+  "Files that no entry reaches"). For the reasons behind this
   design, see [design.md](./design.md#lost-hmr-updates).
 - **An HMR task finds no snapshot** (`Hmr` or `HmrRebuild`,
   `!Bundler::has_snapshot`). Some failed full builds empty the cache (see

@@ -117,11 +117,16 @@ A later edit to `Footer.tsx` sends a patch with `Footer` only, and the
 tabs keep the old `Header`.
 
 So the engine records the loss (`Bundler::lost_hmr_update`). Its next
-task reloads every client and runs a full build (§9b).
+task reloads every client and runs a full build (§9b). A lazy compile
+records a loss too, when it gives new code to a module that a client may
+already have run (see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+"Files that no entry reaches").
 
 ```mermaid
 flowchart LR
   F[patch fails after the merge] --> P[lost update pending]
+  L[lazy compile changes a marked module] --> P
   P -->|next trigger| U[reload every client<br/>+ full build]
   U -->|succeeds| D[flag cleared]
   U -->|fails| P

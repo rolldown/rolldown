@@ -1882,6 +1882,99 @@ mod tests {
     assert!(reported.patched("main.js"), "the later update patches main.js");
   }
 
+  /// `app.js` imports `a.js`, `a.js` imports `b.js`, and the lazy route `r.js` imports `b.js`.
+  /// Tab c1 ran `b.js`. An edit makes `b.js` import a missing `c.js`, then `app.js` drops its
+  /// import of `a.js`, so `b.js` is marked. `c.js` is created. When c1 visits `r.js`, the
+  /// compile fetches `b.js` again, and its code changed. The lazy chunk cannot make c1 run
+  /// `b.js` again, so every client reloads through a full build.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_compile_reloads_when_a_marked_module_changed() {
+    let app = "export const load = () => import('./r.js');\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "lazy-marked-module-changed",
+      &[
+        ("main.js", "import './app.js';\n"),
+        ("app.js", &format!("import './a.js';\n{app}")),
+        ("a.js", "import './b.js';\n"),
+        ("b.js", "export const b = 'old';\n"),
+        ("r.js", "import { b } from './b.js';\nexport const r = b;\n"),
+      ],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.register_client("c1".to_string()).await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("import './c.js';\nexport const b = 'new';\n"))],
+      [("app.js", Some(app))],
+      [("c.js", Some("export const c = 1;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    let proxy = format!("{}?rolldown-lazy=1", dir.join("r.js").to_string_lossy());
+    let visit = engine.compile_lazy_entry(proxy, "c1".to_string()).await;
+    // Wait for the task that the visit queued.
+    engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false], "{errors:#?}");
+    visit.unwrap();
+    assert!(reported.has_full_reload(), "every client reloads");
+    assert_eq!(reported.builds(), 2, "the initial build and the full build");
+  }
+
+  /// `app.js` imports `a.js`, `a.js` imports `b.js`, and the lazy route `r.js` imports `a.js`. An
+  /// edit breaks `b.js`, then `app.js` drops its import of `a.js`, so `a.js` and `b.js` are
+  /// marked. The edit that fixes `b.js` fetches it, so only `a.js` stays marked. The visit fetches
+  /// `a.js` again with the same code, so no client reloads.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn lazy_compile_keeps_clients_when_a_marked_module_is_unchanged() {
+    let app = "export const load = () => import('./r.js');\nimport.meta.hot.accept();\n";
+    let (dir, engine, reported) = lazy_fixture_with_plugins(
+      "lazy-marked-module-unchanged",
+      &[
+        ("main.js", "import './app.js';\n"),
+        ("app.js", &format!("import './a.js';\n{app}")),
+        ("a.js", "import './b.js';\nexport const a = 1;\n"),
+        ("b.js", "export const b = 1;\n"),
+        ("r.js", "import { a } from './a.js';\nexport const r = a;\n"),
+      ],
+      |_| {},
+      Vec::new(),
+    );
+    engine.run().await.unwrap();
+    engine.register_client("c1".to_string()).await;
+
+    let mut errors = Vec::new();
+    for edits in [
+      [("b.js", Some("export const b = ;\n"))],
+      [("app.js", Some(app))],
+      [("b.js", Some("export const b = 2;\n"))],
+    ] {
+      errors.push(edit_and_update(&engine, &reported, &dir, &edits).await);
+    }
+    let proxy = format!("{}?rolldown-lazy=1", dir.join("r.js").to_string_lossy());
+    let visit = engine.compile_lazy_entry(proxy, "c1".to_string()).await;
+    // Run any task that the visit queued.
+    engine.ensure_task_with_changed_files(rolldown_utils::indexmap::FxIndexMap::default()).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let failed = errors.iter().map(|errors| !errors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(failed, [true, true, false], "{errors:#?}");
+    visit.unwrap();
+    assert!(!reported.has_full_reload(), "no client reloads");
+    assert_eq!(reported.builds(), 1, "only the initial build");
+  }
+
   /// Runs one HMR task for `edits`, each a file and its new content, or `None` for a delete.
   /// Returns the errors of that task.
   #[cfg(feature = "testing")]

@@ -6,12 +6,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## UNLOADABLE_DEPENDENCY
 
 ```text
-[UNLOADABLE_DEPENDENCY] Could not load add.wasm?rolldown-source
+[UNLOADABLE_DEPENDENCY] Could not load add.wasm?source
    ╭─[ main.js:2:18 ]
    │
- 2 │ import wasm from './add.wasm?rolldown-source';
-   │                  ──────────────┬─────────────  
-   │                                ╰─────────────── No such file or directory (os error 2)
+ 2 │ import wasm from './add.wasm?source';
+   │                  ─────────┬─────────  
+   │                           ╰─────────── No such file or directory (os error 2)
 ───╯
 
 ```
@@ -19,12 +19,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## UNLOADABLE_DEPENDENCY
 
 ```text
-[UNLOADABLE_DEPENDENCY] Could not load dep.js?rolldown-source
+[UNLOADABLE_DEPENDENCY] Could not load dep.js?source
    ╭─[ main.js:1:17 ]
    │
- 1 │ import dep from './dep.js?rolldown-source';
-   │                 ─────────────┬────────────  
-   │                              ╰────────────── No such file or directory (os error 2)
+ 1 │ import dep from './dep.js?source';
+   │                 ────────┬────────  
+   │                         ╰────────── No such file or directory (os error 2)
 ───╯
 
 ```

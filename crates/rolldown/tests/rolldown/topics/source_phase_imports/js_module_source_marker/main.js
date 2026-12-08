@@ -1,2 +1,2 @@
-import source dep from './dep.js?rolldown-source';
+import source dep from './dep.js?source';
 console.log(dep);

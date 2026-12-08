@@ -12,11 +12,11 @@ use sugar_path::SugarPath as _;
 use super::{import_attributes::ImportAttributes, stable_module_id::StableModuleId};
 
 const EMPTY_MODULE_PREFIX: &str = "\0rolldown/empty.js?";
-const SOURCE_PHASE_MARKER: &str = "rolldown-source";
+const SOURCE_PHASE_MARKER: &str = "source";
 
 /// Splits the source phase marker off the end of `id`, which has no import attributes:
-/// `/a.wasm?rolldown-source` gives `/a.wasm`. Only the form that
-/// [`ModuleId::new_source_phase`] builds counts, so `/a&rolldown-source` stays a file name.
+/// `/a.wasm?source` gives `/a.wasm`. Only the form that
+/// [`ModuleId::new_source_phase`] builds counts, so `/a&source` stays a file name.
 fn strip_source_phase_marker(id: &str) -> Option<&str> {
   let rest = id.strip_suffix(SOURCE_PHASE_MARKER)?;
   match rest.strip_suffix('&') {
@@ -93,7 +93,7 @@ pub struct ModuleId {
 
 const NO_SUFFIX: u32 = u32::MAX;
 
-/// `?rolldown-source` or `&rolldown-source`.
+/// `?source` or `&source`.
 const SOURCE_PHASE_SUFFIX_LEN: usize = 1 + SOURCE_PHASE_MARKER.len();
 
 fn to_raw_len(len: usize) -> u32 {
@@ -203,11 +203,11 @@ impl ModuleId {
   /// file can also be imported in the evaluation phase. The marker is a query, so the id keeps
   /// the kind of `original` and its stable id stays relative.
   ///
-  /// The import attributes come after the marker: `<raw id>?rolldown-source&attributes=...`.
+  /// The import attributes come after the marker: `<raw id>?source&attributes=...`.
   /// [`raw_id`](Self::raw_id) strips both, as it strips the attributes of any other module, and
   /// [`is_source_phase`](Self::is_source_phase) tells the two modules of one file apart.
   ///
-  /// Only this constructor sets the phase. A `?rolldown-source` that a resolved id already has,
+  /// Only this constructor sets the phase. A `?source` that a resolved id already has,
   /// for example from a specifier, is a normal query. If such an id equals the id of a source
   /// module, the module that Rolldown creates first decides: a known limit, which import
   /// attributes also have. See internal-docs/source-phase-imports/design.md.
@@ -376,9 +376,9 @@ mod tests {
   fn source_phase_id_strips_the_marker_from_the_raw_id() {
     let attributes = ImportAttributes::from_entries([("type", "x")]);
     for (original, without_attributes) in [
-      (ModuleId::new("/src/a.wasm"), "/src/a.wasm?rolldown-source"),
-      (ModuleId::new("/src/a.wasm?v=1"), "/src/a.wasm?v=1&rolldown-source"),
-      (ModuleId::with_attributes("/src/a.wasm", &attributes), "/src/a.wasm?rolldown-source"),
+      (ModuleId::new("/src/a.wasm"), "/src/a.wasm?source"),
+      (ModuleId::new("/src/a.wasm?v=1"), "/src/a.wasm?v=1&source"),
+      (ModuleId::with_attributes("/src/a.wasm", &attributes), "/src/a.wasm?source"),
     ] {
       let id = ModuleId::new_source_phase(&original, &attributes);
       assert!(id.is_source_phase());
@@ -400,25 +400,31 @@ mod tests {
 
     let id =
       ModuleId::new_source_phase(&ModuleId::new("/src/a.wasm"), &ImportAttributes::default());
-    assert_eq!(id.as_str(), "/src/a.wasm?rolldown-source");
-    assert_eq!(id.raw_id_suffix(), "?rolldown-source");
+    assert_eq!(id.as_str(), "/src/a.wasm?source");
+    assert_eq!(id.raw_id_suffix(), "?source");
 
     // Only `new_source_phase` sets the phase. The same string from anywhere else, for example a
     // written specifier, is a normal id.
-    let written = ModuleId::new("/src/a.wasm?rolldown-source");
+    let written = ModuleId::new("/src/a.wasm?source");
     assert!(!written.is_source_phase());
-    assert_eq!(written.raw_id(), "/src/a.wasm?rolldown-source");
+    assert_eq!(written.raw_id(), "/src/a.wasm?source");
     assert_eq!(written, id);
-    let written = ModuleId::with_attributes("/src/a.wasm?rolldown-source", &attributes);
+    let written = ModuleId::with_attributes("/src/a.wasm?source", &attributes);
     assert!(!written.is_source_phase());
-    assert_eq!(written.raw_id(), "/src/a.wasm?rolldown-source");
-    // The source module of such an id is the source module of the file `a.wasm?rolldown-source`.
+    assert_eq!(written.raw_id(), "/src/a.wasm?source");
+    // The source module of such an id is the source module of the file `a.wasm?source`.
     let id = ModuleId::new_source_phase(&written, &ImportAttributes::default());
-    assert_eq!(id.as_str(), "/src/a.wasm?rolldown-source&rolldown-source");
-    assert_eq!(id.raw_id(), "/src/a.wasm?rolldown-source");
+    assert_eq!(id.as_str(), "/src/a.wasm?source&source");
+    assert_eq!(id.raw_id(), "/src/a.wasm?source");
 
     // `split_module_id` reads only the form that `new_source_phase` builds.
-    for opaque in ["/src/a&rolldown-source", "/src/a.wasm?v=1?rolldown-source"] {
+    for opaque in [
+      "/src/a&source",
+      "/src/a.wasm?v=1?source",
+      // A query that only ends with the marker text.
+      "/src/a.wasm?resource",
+      "/src/a.wasm?v=1&resource",
+    ] {
       assert!(!split_module_id(opaque).source_phase);
     }
 

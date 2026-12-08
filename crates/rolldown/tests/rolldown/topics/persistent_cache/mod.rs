@@ -627,10 +627,10 @@ async fn a_reused_wasm_source_module_emits_its_asset_again() {
   assert_eq!(
     calls.take(),
     [
-      "load a.wasm?rolldown-source",
+      "load a.wasm?source",
       "load main.js",
       "resolveId ./a.wasm",
-      "transform a.wasm?rolldown-source",
+      "transform a.wasm?source",
       "transform main.js",
     ]
   );

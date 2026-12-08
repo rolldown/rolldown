@@ -48,7 +48,7 @@ pub fn check_source_phase_importee(
     return None;
   }
   // A bundled `.wasm` file: the module task gave it the derived id, and the source phase wasm
-  // plugin loads it. Check the raw id too: a specifier such as `./a.js?rolldown-source` gives an
+  // plugin loads it. Check the raw id too: a specifier such as `./a.js?source` gives an
   // id with the marker, but `./a.js` is still a JavaScript module.
   if resolved_id.id.is_source_phase() && has_bundled_source(resolved_id.id.raw_id()) {
     return None;

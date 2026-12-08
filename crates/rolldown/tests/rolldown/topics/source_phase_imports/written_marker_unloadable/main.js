@@ -1,4 +1,4 @@
-import dep from './dep.js?rolldown-source';
-import wasm from './add.wasm?rolldown-source';
+import dep from './dep.js?source';
+import wasm from './add.wasm?source';
 
 console.log(dep, wasm);

@@ -1,4 +1,4 @@
 {
-  "_comment": "The `rolldown-source` marker in a specifier does not make a JavaScript module a source module.",
+  "_comment": "The `source` marker in a specifier does not make a JavaScript module a source module.",
   "expectError": true
 }

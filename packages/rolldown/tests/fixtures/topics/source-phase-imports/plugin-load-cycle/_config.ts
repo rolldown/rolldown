@@ -9,7 +9,7 @@ export default defineTest({
         // The source module imports `x.js` back, so the two dynamic entries form a cycle.
         name: 'load-source-in-cycle',
         load(id) {
-          if (id.endsWith('a.wasm?rolldown-source')) {
+          if (id.endsWith('a.wasm?source')) {
             return 'console.log("loader"); export default 1; export const back = () => import("./x.js");';
           }
         },

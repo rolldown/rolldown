@@ -9,9 +9,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { readFileSync } from "node:fs";
-import ext from "pkg/a.js?rolldown-source";
-import source extSource from "pkg/b.wasm?rolldown-source";
-// add.wasm?rolldown-source&rolldown-source
+import ext from "pkg/a.js?source";
+import source extSource from "pkg/b.wasm?source";
+// add.wasm?source&source
 var add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)));
 export { ext, extSource, add_default as wasm };
 

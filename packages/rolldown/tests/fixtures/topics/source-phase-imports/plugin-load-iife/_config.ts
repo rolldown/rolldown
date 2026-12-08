@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import { defineTest } from 'rolldown-tests';
 import { expect } from 'vitest';
 
-const MARKER = '?rolldown-source';
+const MARKER = '?source';
 
 export default defineTest({
   config: {

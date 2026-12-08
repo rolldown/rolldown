@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## UNLOADABLE_DEPENDENCY
 
 ```text
-[UNLOADABLE_DEPENDENCY] Could not load not-wasm.wasm?rolldown-source
+[UNLOADABLE_DEPENDENCY] Could not load not-wasm.wasm?source
    ╭─[ main.js:1:27 ]
    │
  1 │ import source unused from './not-wasm.wasm';

@@ -226,6 +226,31 @@ impl ChunkGraph {
   ///
   /// See internal-docs/external-star-exports/implementation.md.
   #[expect(clippy::too_many_arguments)]
+  pub fn external_star_needs_chunk_import_for_chunk(
+    chunk: &Chunk,
+    meta: &LinkingMetadata,
+    importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+    rec_meta: ImportRecordMeta,
+    external_idx: ModuleIdx,
+    format: OutputFormat,
+    entry_level_star_records: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+    entry_level_star_records_needing_chunk_import: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  ) -> bool {
+    if !rec_meta.contains(ImportRecordMeta::IsExportStar) {
+      return true;
+    }
+    let is_entry_level = entry_level_star_records.contains(&(importer_idx, rec_idx));
+    let namespace_renders =
+      meta.namespace_included && meta.ns_star_external_re_export_emitted(is_entry_level, format);
+    if namespace_renders || chunk.is_entry_level_external(external_idx) {
+      return false;
+    }
+    !is_entry_level
+      || entry_level_star_records_needing_chunk_import.contains(&(importer_idx, rec_idx))
+  }
+
+  #[expect(clippy::too_many_arguments)]
   pub fn external_star_needs_chunk_import(
     &self,
     chunk_idx: ChunkIdx,
@@ -236,16 +261,17 @@ impl ChunkGraph {
     external_idx: ModuleIdx,
     format: OutputFormat,
   ) -> bool {
-    if !rec_meta.contains(ImportRecordMeta::IsExportStar) {
-      return true;
-    }
-    if self.namespace_renders_external_star(meta, importer_idx, rec_idx, rec_meta, format)
-      || self.chunk_table[chunk_idx].is_entry_level_external(external_idx)
-    {
-      return false;
-    }
-    !self.is_entry_level_star_record(importer_idx, rec_idx)
-      || self.entry_level_star_records_needing_chunk_import.contains(&(importer_idx, rec_idx))
+    Self::external_star_needs_chunk_import_for_chunk(
+      &self.chunk_table[chunk_idx],
+      meta,
+      importer_idx,
+      rec_idx,
+      rec_meta,
+      external_idx,
+      format,
+      &self.entry_level_star_records,
+      &self.entry_level_star_records_needing_chunk_import,
+    )
   }
   /// This method groups the reference IDs of emitted entries by the index of the output chunk.
   ///

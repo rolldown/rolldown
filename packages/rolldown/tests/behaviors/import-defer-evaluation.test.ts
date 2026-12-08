@@ -1308,3 +1308,201 @@ test.each(
     );
   },
 );
+
+test.each([false, 'dce-only', true] as const)(
+  'unused import defer of an external stays in esm output, minify %j',
+  async (minify) => {
+    const sources: Record<string, string> = {
+      'main.mjs': [
+        "import 'first';",
+        "import './a.mjs';",
+        "import './b.mjs';",
+        "import './c.mjs';",
+        "import defer * as inClosure from './closure.mjs';",
+        "import defer * as unusedWithEager from 'ext-eager';",
+        "import 'ext-eager';",
+        "import defer * as unusedWithUsed from 'ext-used';",
+        "import defer * as usedNs from 'ext-used';",
+        "import defer * as pureUnused from 'ext-pure';",
+        "import defer * as withAttrs from 'ext-json' with { type: 'json' };",
+        "import 'last';",
+        'export const ns = 1;',
+        'export const read = () => [usedNs.value, inClosure.value];',
+      ].join('\n'),
+      'a.mjs': "import defer * as ns from 'ext1';",
+      'b.mjs': "import defer * as ns from 'ext2';",
+      'c.mjs': "import defer * as dup from 'ext1';",
+      'closure.mjs': "import defer * as extInClosure from 'ext-closure';\nexport const value = 1;",
+    };
+    const warnings: string[] = [];
+    const build = await rolldown({
+      input: 'main.mjs',
+      external: [
+        'first',
+        'last',
+        'ext1',
+        'ext2',
+        'ext-closure',
+        'ext-eager',
+        'ext-used',
+        'ext-pure',
+        'ext-json',
+      ],
+      experimental: { importDefer: true },
+      treeshake: {
+        moduleSideEffects: (id) => id !== 'ext-pure',
+      },
+      onLog(level, log) {
+        if (level === 'warn') warnings.push(log.message);
+      },
+      plugins: [
+        {
+          name: 'sources',
+          resolveId: (id) => {
+            const key = id.replace(/^\.\//, '');
+            return key in sources ? key : null;
+          },
+          load: (id) => sources[id],
+        },
+      ],
+    });
+    try {
+      const { output } = await build.generate({ format: 'esm', minify });
+      expect(warnings).toEqual([]);
+      const chunk = output.find((item) => item.type === 'chunk')!;
+      const code = chunk.code;
+
+      const deferMatches = [
+        ...code.matchAll(/import defer\s*\*\s*as\s+([^\s]+)\s+from\s*"([^"]+)"([^;]*);/g),
+      ];
+      const bySpecifier = new Map<string, Array<{ alias: string; tail: string }>>();
+      for (const [, alias, spec, tail] of deferMatches) {
+        const list = bySpecifier.get(spec) ?? [];
+        list.push({ alias, tail });
+        bySpecifier.set(spec, list);
+      }
+
+      // Each unused side-effectful deferred external stays once (never duplicated or turned into eager).
+      expect(bySpecifier.get('ext1')).toHaveLength(1);
+      expect(bySpecifier.get('ext2')).toHaveLength(1);
+      expect(bySpecifier.get('ext-closure')).toHaveLength(1);
+      expect(bySpecifier.get('ext-used')).toHaveLength(1);
+      expect(bySpecifier.get('ext-json')).toHaveLength(1);
+      expect(bySpecifier.get('ext-json')![0].tail).toContain('with');
+      expect(bySpecifier.get('ext-json')![0].tail).toContain('json');
+
+      // No redundant `import defer` when an eager import already exists, and side-effect-free externals drop.
+      expect(bySpecifier.has('ext-eager')).toBe(false);
+      expect(bySpecifier.has('ext-pure')).toBe(false);
+      expect(code).not.toContain('ext-pure');
+      expect(code).toMatch(/import\s*"ext-eager"/);
+      expect(code).not.toMatch(/import\s*"ext1"/);
+      expect(code).not.toMatch(/import\s*"ext2"/);
+      expect(code).not.toMatch(/import\s*"ext-closure"/);
+
+      // Unused deferred bindings are deconflicted against each other and against `const ns = 1`.
+      const aliases = deferMatches.map(([, alias]) => alias);
+      expect(new Set(aliases).size).toBe(aliases.length);
+      if (minify !== true) {
+        expect(aliases).not.toContain('ns');
+      }
+
+      // Chunk import metadata agrees with emitted imports.
+      expect(chunk.imports).toEqual(
+        expect.arrayContaining([
+          'first',
+          'last',
+          'ext1',
+          'ext2',
+          'ext-closure',
+          'ext-eager',
+          'ext-used',
+          'ext-json',
+        ]),
+      );
+      expect(chunk.imports).not.toContain('ext-pure');
+
+      // Relative order with surrounding eager imports is preserved.
+      const firstPos = code.indexOf('"first"');
+      const ext1Pos = code.indexOf('"ext1"');
+      const lastPos = code.indexOf('"last"');
+      expect(firstPos).toBeGreaterThanOrEqual(0);
+      expect(lastPos).toBeGreaterThan(firstPos);
+      expect(ext1Pos).toBeGreaterThan(firstPos);
+    } finally {
+      await build.close();
+    }
+  },
+);
+
+test('unused import defer of an external stays in preserveModules esm output', async () => {
+  const sources: Record<string, string> = {
+    'main.mjs': "import './dep.mjs';\n",
+    'dep.mjs': "import defer * as ns from 'ext';\n",
+  };
+  const build = await rolldown({
+    input: 'main.mjs',
+    external: ['ext'],
+    experimental: { importDefer: true },
+    plugins: [
+      {
+        name: 'sources',
+        resolveId: (id) => {
+          const key = id.replace(/^\.\//, '');
+          return key in sources ? key : null;
+        },
+        load: (id) => sources[id],
+      },
+    ],
+  });
+  try {
+    const { output } = await build.generate({ format: 'esm', preserveModules: true });
+    const chunks = output.filter((item) => item.type === 'chunk');
+    const dep = chunks.find((c) => c.fileName.endsWith('dep.js'))!;
+    const main = chunks.find((c) => c.fileName.endsWith('main.js'))!;
+    expect(dep.code).toContain('import defer * as ns from "ext";');
+    expect(dep.imports).toEqual(['ext']);
+    expect(main.imports).toContain(dep.fileName);
+  } finally {
+    await build.close();
+  }
+});
+
+test.each([false, 'dce-only', true] as const)(
+  'unused import defer stays after an earlier re-export banner in esm output, minify %j',
+  async (minify) => {
+    const sources: Record<string, string> = {
+      'main.mjs': "import defer * as ns from './ext.mjs';\nconsole.log('entry');\n",
+    };
+    const build = await rolldown({
+      input: 'main.mjs',
+      experimental: { importDefer: true },
+      plugins: [
+        {
+          name: 'sources',
+          resolveId: (id) => {
+            if (id === './ext.mjs') return { id, external: true };
+            const key = id.replace(/^\.\//, '');
+            return key in sources ? key : null;
+          },
+          load: (id) => sources[id],
+        },
+      ],
+    });
+    try {
+      const { output } = await build.generate({
+        format: 'esm',
+        banner: "export * from './before.mjs';",
+        minify,
+      });
+      const chunk = output.find((item) => item.type === 'chunk')!;
+      const beforePos = chunk.code.indexOf('./before.mjs');
+      const deferPos = chunk.code.indexOf('./ext.mjs');
+      expect(beforePos).toBeGreaterThanOrEqual(0);
+      expect(deferPos).toBeGreaterThan(beforePos);
+      expect(chunk.code).toMatch(/import defer\s*\*\s*as\s+\S+\s+from\s*["']\.\/ext\.mjs["']/);
+    } finally {
+      await build.close();
+    }
+  },
+);

@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use rolldown_common::{
-  AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, ExportsKind,
-  ExternalModule, ImportKind, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY, Specifier, StaticImport,
-  SymbolRef, WrapKind,
+  AddonRenderContext, Chunk, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent,
+  ExportsKind, ExternalModule, ImportKind, ImportRecordIdx, ModuleIdx, NamedImport, OutputFormat,
+  RUNTIME_MODULE_KEY, Specifier, StaticImport, SymbolRef, UsedSymbolRefs, WrapKind,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -14,13 +14,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
   share_factory::render_inline_records,
   utils::{
-    external_import_kind, is_use_strict_directive, render_chunk_directives,
-    render_hoisted_keep_names, render_module_keep_names,
+    external_import_kind, is_esm_external_binding_used, is_use_strict_directive,
+    render_chunk_directives, render_hoisted_keep_names, render_module_keep_names,
   },
 };
 use crate::{
+  chunk_graph::ChunkGraph,
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
   hmr::module_graph_delta::RowsSession,
+  stages::link_stage::LinkStageOutput,
   types::generator::GenerateContext,
   utils::{
     chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
@@ -608,64 +610,155 @@ fn render_lazy_host_init_call(ctx: &GenerateContext<'_>) -> Option<String> {
 
 /// Whether `named_import` comes from `import defer * as ns from '...'`.
 fn is_defer_phase_import(
-  ctx: &GenerateContext<'_>,
+  link_output: &LinkStageOutput,
   importer: ModuleIdx,
   named_import: &NamedImport,
 ) -> bool {
-  ctx.link_output.module_table[importer]
+  link_output.module_table[importer]
     .as_normal()
     .is_some_and(|module| module.import_records[named_import.record_idx].is_defer_phase())
 }
 
 /// Whether `named_import` comes from `import source x from '...'`.
 fn is_source_phase_import(
-  ctx: &GenerateContext<'_>,
+  link_output: &LinkStageOutput,
   importer: ModuleIdx,
   named_import: &NamedImport,
 ) -> bool {
-  ctx.link_output.module_table[importer]
+  link_output.module_table[importer]
     .as_normal()
     .is_some_and(|module| module.import_records[named_import.record_idx].is_source_phase())
 }
 
-/// Whether this chunk imports the external in the evaluation phase. A source phase import never
+/// Whether `chunk` imports `external_idx` in the evaluation phase. A source phase import never
 /// evaluates the external, and `import defer` does not evaluate it when the chunk loads. Thus, an
 /// external that this chunk imports only in these phases gets no bare `import 'ext'` for its side
 /// effects. See internal-docs/source-phase-imports/implementation.md.
-fn has_evaluation_phase_import(
-  ctx: &GenerateContext<'_>,
+pub fn has_evaluation_phase_import_for_chunk(
+  chunk: &Chunk,
+  link_output: &LinkStageOutput,
+  format: OutputFormat,
+  entry_level_star_records: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  entry_level_star_records_needing_chunk_import: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   external_idx: ModuleIdx,
   named_imports: &[(ModuleIdx, NamedImport)],
 ) -> bool {
   // Only an evaluation phase record adds an external without named imports.
   if named_imports.is_empty()
     || named_imports.iter().any(|(importer, named_import)| {
-      !is_source_phase_import(ctx, *importer, named_import)
-        && !is_defer_phase_import(ctx, *importer, named_import)
+      !is_source_phase_import(link_output, *importer, named_import)
+        && !is_defer_phase_import(link_output, *importer, named_import)
     })
   {
     return true;
   }
-  ctx.chunk.modules.iter().any(|&module_idx| {
-    ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
-      let meta = &ctx.link_output.metas[module_idx];
+  chunk.modules.iter().any(|&module_idx| {
+    link_output.module_table[module_idx].as_normal().is_some_and(|module| {
+      let meta = &link_output.metas[module_idx];
       module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
         rec.kind == ImportKind::Import
           && rec.resolved_module == Some(external_idx)
           && !rec.is_source_phase()
           && !rec.is_defer_phase()
-          && ctx.chunk_graph.external_star_needs_chunk_import(
-            ctx.chunk_idx,
+          && ChunkGraph::external_star_needs_chunk_import_for_chunk(
+            chunk,
             meta,
             module_idx,
             rec_idx,
             rec.meta,
             external_idx,
-            ctx.options.format,
+            format,
+            entry_level_star_records,
+            entry_level_star_records_needing_chunk_import,
           )
       })
     })
   })
+}
+
+fn has_evaluation_phase_import(
+  ctx: &GenerateContext<'_>,
+  external_idx: ModuleIdx,
+  named_imports: &[(ModuleIdx, NamedImport)],
+) -> bool {
+  has_evaluation_phase_import_for_chunk(
+    ctx.chunk,
+    ctx.link_output,
+    ctx.options.format,
+    &ctx.chunk_graph.entry_level_star_records,
+    &ctx.chunk_graph.entry_level_star_records_needing_chunk_import,
+    external_idx,
+    named_imports,
+  )
+}
+
+/// Returns the first deferred namespace binding of `importee` that must stay in `esm` output even
+/// when unused, so the runtime still links `importee` and executes its top-level `await`.
+///
+/// Only applies when `importee` may have side effects, the chunk has no evaluation-phase import of
+/// `importee`, and no deferred import binding of `importee` is already used.
+/// See internal-docs/import-defer/implementation.md ("External modules").
+#[expect(clippy::too_many_arguments)]
+pub fn unused_deferred_external_import(
+  chunk: &Chunk,
+  link_output: &LinkStageOutput,
+  used_symbol_refs: &UsedSymbolRefs,
+  format: OutputFormat,
+  import_defer_enabled: bool,
+  entry_level_star_records: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  entry_level_star_records_needing_chunk_import: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  importee: &ExternalModule,
+  named_imports: &[(ModuleIdx, NamedImport)],
+) -> Option<SymbolRef> {
+  if !import_defer_enabled
+    || !matches!(format, OutputFormat::Esm)
+    || !importee.side_effects.has_side_effects()
+    || has_evaluation_phase_import_for_chunk(
+      chunk,
+      link_output,
+      format,
+      entry_level_star_records,
+      entry_level_star_records_needing_chunk_import,
+      importee.idx,
+      named_imports,
+    )
+  {
+    return None;
+  }
+  let mut first_deferred = None;
+  for (importer, named_import) in named_imports {
+    if !is_defer_phase_import(link_output, *importer, named_import) {
+      continue;
+    }
+    if is_esm_external_binding_used(link_output, used_symbol_refs, named_import.imported_as) {
+      return None;
+    }
+    if first_deferred.is_none() {
+      first_deferred = Some(named_import.imported_as);
+    }
+  }
+  first_deferred
+}
+
+fn push_deferred_import_decl(
+  s: &mut String,
+  ctx: &GenerateContext<'_>,
+  importee: &ExternalModule,
+  rendered_alias: &str,
+  ascii_only: bool,
+) {
+  s.push_str("import defer * as ");
+  s.push_str(rendered_alias);
+  s.push_str(" from ");
+  s.push_str(&to_ecma_string_literal(
+    &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+    ascii_only,
+  ));
+  if let Some(with_clause) = importee.attributes.to_with_clause(ascii_only) {
+    s.push(' ');
+    s.push_str(&with_clause);
+  }
+  s.push_str(";\n");
 }
 
 fn create_import_declaration(
@@ -745,10 +838,15 @@ where
   let mut default_alias = vec![];
   let mut rendered_deferred_aliases = FxHashSet::default();
   let mut rendered_source_aliases = FxHashSet::default();
+  let mut first_unused_deferred = None;
   let specifiers = named_imports
     .filter_map(|(importer, named_import)| {
+      let is_deferred = is_defer_phase_import(ctx.link_output, *importer, named_import);
       let kind = external_import_kind(ctx, importee, std::iter::once(named_import.imported_as));
       if !kind.is_some_and(|kind| kind.is_used()) {
+        if is_deferred && first_unused_deferred.is_none() {
+          first_unused_deferred = Some(named_import.imported_as);
+        }
         return None;
       }
       let alias = ctx
@@ -756,26 +854,15 @@ where
         .symbol_db
         .canonical_name_for_or_original(named_import.imported_as, &ctx.chunk.canonical_names);
       let rendered_alias = escape_non_ascii(alias, ascii_only);
-      if is_defer_phase_import(ctx, *importer, named_import) {
+      if is_deferred {
         // `import defer * as ns from 'ext'`. It is a separate declaration, and it does not
         // evaluate the external.
         if rendered_deferred_aliases.insert(rendered_alias.to_string()) {
-          s.push_str("import defer * as ");
-          s.push_str(&rendered_alias);
-          s.push_str(" from ");
-          s.push_str(&to_ecma_string_literal(
-            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
-            ascii_only,
-          ));
-          if let Some(with_clause) = importee.attributes.to_with_clause(ascii_only) {
-            s.push(' ');
-            s.push_str(&with_clause);
-          }
-          s.push_str(";\n");
+          push_deferred_import_decl(&mut s, ctx, importee, &rendered_alias, ascii_only);
         }
         return None;
       }
-      if is_source_phase_import(ctx, *importer, named_import) {
+      if is_source_phase_import(ctx.link_output, *importer, named_import) {
         // `import source x from 'ext'` has exactly one binding, so it is a separate declaration.
         // It does not count as an import of the external: it does not evaluate it.
         if rendered_source_aliases.insert(rendered_alias.to_string()) {
@@ -843,6 +930,20 @@ where
       importee.attributes.to_with_clause(ascii_only),
       ascii_only,
     ));
+  } else if !*is_importee_rendered
+    && rendered_deferred_aliases.is_empty()
+    && !has_evaluation_phase_import
+    && external_import_kind(ctx, importee, std::iter::empty()).is_some()
+    && let Some(unused_deferred) = first_unused_deferred
+  {
+    // Keep one `import defer * as ns from 'ext'` even when `ns` is unused so the runtime still
+    // gathers and runs any top-level `await` in `ext` without evaluating its synchronous body.
+    let alias = ctx
+      .link_output
+      .symbol_db
+      .canonical_name_for_or_original(unused_deferred, &ctx.chunk.canonical_names);
+    let rendered_alias = escape_non_ascii(alias, ascii_only);
+    push_deferred_import_decl(&mut s, ctx, importee, &rendered_alias, ascii_only);
   }
   s
 }

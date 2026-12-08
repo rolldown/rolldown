@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use oxc_str::CompactStr;
 
 use crate::{
+  ecmascript::format::esm::unused_deferred_external_import,
   stages::{
     generate_stage::{
       FileInlineNames, namespace_star_external_imports, order_wrap_state::OrderWrapState,
@@ -22,8 +23,8 @@ use crate::{
 use arcstr::ArcStr;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, GetLocalDb, ImportKind, ModuleIdx, NormalModule,
-  OutputFormat, StmtInfo, StmtInfos, SymbolRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, GetLocalDb, ImportKind, ImportRecordIdx,
+  ModuleIdx, NormalModule, OutputFormat, StmtInfo, StmtInfos, SymbolRef, UsedSymbolRefs, WrapKind,
 };
 use rolldown_utils::{concat_string, ecmascript::legitimize_identifier_name};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -55,13 +56,17 @@ pub fn deconflict_chunk_symbols(
   chunk_idx: ChunkIdx,
   chunk: &mut Chunk,
   link_output: &LinkStageOutput,
+  used_symbol_refs: &UsedSymbolRefs,
   order_wrap_state: &OrderWrapState,
   format: OutputFormat,
+  import_defer_enabled: bool,
   chunk_modules_order: ChunkModulesOrderBy,
   node_require_ref: Option<SymbolRef>,
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
   chunk_assignments: ChunkAssignments<'_>,
   finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
+  entry_level_star_records: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  entry_level_star_records_needing_chunk_import: &FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   inline: Option<&InlineNamingInput>,
 ) -> Option<FileInlineNames> {
   // The modules and chunks whose root-scope declarations land in this file.
@@ -238,7 +243,7 @@ pub fn deconflict_chunk_symbols(
   // Import bindings are top-level bindings too. They are named after the modules' declarations,
   // as in Rollup: a declaration's name shows in `.name` and .d.ts output; an import alias does not.
   if matches!(format, OutputFormat::Esm) {
-    chunk.direct_imports_from_external_modules.iter().for_each(|(module, _)| {
+    chunk.direct_imports_from_external_modules.iter().for_each(|(module, named_imports)| {
       let db = link_output.symbol_db.local_db(*module);
       db.classic_data.iter_enumerated().for_each(|(symbol, _)| {
         let symbol_ref = (*module, symbol).into();
@@ -246,6 +251,21 @@ pub fn deconflict_chunk_symbols(
           renamer.add_symbol_in_root_scope(symbol_ref, RootBindingKind::Authored);
         }
       });
+      if let Some(importee) = link_output.module_table[*module].as_external()
+        && let Some(unused_deferred) = unused_deferred_external_import(
+          chunk,
+          link_output,
+          used_symbol_refs,
+          format,
+          import_defer_enabled,
+          entry_level_star_records,
+          entry_level_star_records_needing_chunk_import,
+          importee,
+          named_imports,
+        )
+      {
+        renamer.add_symbol_in_root_scope(unused_deferred, RootBindingKind::Authored);
+      }
     });
   }
   let imports_node_require =

@@ -2753,6 +2753,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_str",
  "rolldown_error",
+ "rustc-hash",
  "self_cell",
 ]
 

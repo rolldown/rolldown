@@ -238,7 +238,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           options: &self.ctx.options,
           warnings: &mut warnings,
           module_type: module_type.clone(),
-          replace_global_define_config: self.ctx.meta.replace_global_define_config.clone(),
+          replace_global_define_config: self.ctx.meta.replace_global_define_config.as_ref(),
           flat_options: self.flat_options,
         },
         CreateModuleViewArgs { source, sourcemap_chain, hook_side_effects, declared_module_size },

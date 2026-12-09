@@ -107,6 +107,7 @@ pub async fn parse_to_ecma_ast(
     _ => EcmaCompiler::parse(resolved_id.id.as_str(), source, oxc_source_type)?,
   };
 
+  let has_transform_ast_plugins = !plugin_driver.order_by_transform_ast_meta.is_empty();
   ecma_ast = plugin_driver
     .transform_ast(HookTransformAstArgs {
       ast: ecma_ast,
@@ -126,9 +127,10 @@ pub async fn parse_to_ecma_ast(
     &resolved_id.id,
     should_warn_on_invalid_annotation,
     &parsed_type,
-    replace_global_define_config.as_ref(),
+    *replace_global_define_config,
     options,
     has_lazy_export,
+    has_transform_ast_plugins,
   )
 }
 

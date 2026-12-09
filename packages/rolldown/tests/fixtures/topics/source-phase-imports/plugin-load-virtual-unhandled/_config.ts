@@ -3,7 +3,7 @@ import { defineTest } from 'rolldown-tests';
 import { expect } from 'vitest';
 
 // The plugin of `plugin-load-virtual`, but its `load` hook knows only the id that `resolveId` gives.
-// So no plugin loads the source module `\0foo.wasm?source`. The builtin loader cannot read a virtual
+// So no plugin loads the source module `\0foo.wasm?phase=source`. The builtin loader cannot read a virtual
 // module from disk, so the build fails at the import.
 export default defineTest({
   config: {
@@ -33,7 +33,7 @@ export default defineTest({
     expect(e.errors).toEqual([
       expect.objectContaining({
         kind: 'UNLOADABLE_DEPENDENCY',
-        message: expect.stringContaining('Could not load \\0foo.wasm?source'),
+        message: expect.stringContaining('Could not load \\0foo.wasm?phase=source'),
       }),
     ]);
   },

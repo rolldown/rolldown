@@ -1,7 +1,7 @@
 import { defineTest } from 'rolldown-tests';
 import { expect } from 'vitest';
 
-const MARKER = '?source';
+const MARKER = '?phase=source';
 
 export default defineTest({
   config: {

@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```text
 [EMPTY_IMPORT_META] `import.meta` may not be a valid syntax with the `iife` output format.
-   ╭─[ add.wasm?source:2:60 ]
+   ╭─[ add.wasm?phase=source:2:60 ]
    │
  2 │ export default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_o63vfz2fQu0S814VipL5qw)));
    │                                                            ──────────────────────────┬─────────────────────────  
@@ -33,7 +33,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 (function(node_fs) {
-	// add.wasm?source
+	// add.wasm?phase=source
 	var add_default = new WebAssembly.Module((0, node_fs.readFileSync)(new URL(new URL("assets/add-DkMAU0Nf.wasm", {}.url).href)));
 	// main.js
 	console.log(add_default);

@@ -55,7 +55,7 @@ Some things to keep in mind:
 - `fetch` uses `WebAssembly.compileStreaming`, so the server must send `.wasm` files with the `application/wasm` MIME type.
 - A source phase import of a bundled file has no side effects. If nothing reads the imported source, Rolldown removes the generated code, also when a [plugin](#plugins) loads the source without `moduleSideEffects: false`. The `.wasm` asset is still emitted. With `treeshake: false`, an unused source phase import stays, also a bare `import.source()` call.
 - Rolldown checks that each bundled `.wasm` file starts with the header of a WebAssembly module: the magic number `\0asm` and the version 1. A wrong header is a build error, also when tree shaking removes the import, because a native source phase import compiles the file before any module runs. Rolldown does not validate the rest of the file, so an unused file with a correct header and a broken body gives no error. A [plugin](#plugins) that loads the source itself skips this check.
-- A source phase import and a regular import of the same file are different modules. Internally, the module that holds the source has the id `<path>?source`. With [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes), the attributes come after it (`<path>?source&attributes=...`). See [Plugins](#plugins) for what plugins see.
+- A source phase import and a regular import of the same file are different modules. Internally, the module that holds the source has the id `<path>?phase=source`. With [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes), the attributes come after it (`<path>?phase=source&attributes=...`). See [Plugins](#plugins) for what plugins see.
 
 ## External Modules
 
@@ -86,12 +86,12 @@ JavaScript modules have no source representation, so the specification makes a s
 
 ## Plugins
 
-As in Rollup, the `resolveId` and `resolveDynamicImport` hooks do not receive the phase of an import. A source phase import and a regular import of the same specifier resolve to the same id. If that id is a `.wasm` file in the bundle, the source phase import then goes to a separate module with the id `<path>?source`.
+As in Rollup, the `resolveId` and `resolveDynamicImport` hooks do not receive the phase of an import. A source phase import and a regular import of the same specifier resolve to the same id. If that id is a `.wasm` file in the bundle, the source phase import then goes to a separate module with the id `<path>?phase=source`.
 
-Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `phase: 'source'` for the module that holds the source, and `phase: 'evaluation'` for other modules (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?source`, so read the file from it.
+Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `phase: 'source'` for the module that holds the source, and `phase: 'evaluation'` for other modules (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?phase=source`, so read the file from it.
 
-::: warning Avoid `?source`
-Only Rolldown sets the phase. A `?source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?source'` does not import the source.
+::: warning Avoid `?phase=source`
+Only Rolldown sets the phase. A `?phase=source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?phase=source'` does not import the source.
 :::
 
 To load the source of a `.wasm` file in your own way, use a `load` hook:

@@ -38,7 +38,9 @@ export default defineTest({
   },
   async afterTest() {
     // Nothing imports `\0foo.wasm` in the evaluation phase, so only its source module is loaded.
-    expect(loadCalls).toEqual([{ id: '\0foo.wasm?source', rawId: '\0foo.wasm', phase: 'source' }]);
+    expect(loadCalls).toEqual([
+      { id: '\0foo.wasm?phase=source', rawId: '\0foo.wasm', phase: 'source' },
+    ]);
     const { stdout } = await promisify(execFile)(process.execPath, [
       path.join(import.meta.dirname, 'dist/main.mjs'),
     ]);

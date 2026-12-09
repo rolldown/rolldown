@@ -1,4 +1,4 @@
-// The same file as a source and as an asset URL: two modules, `add.wasm?source` and
+// The same file as a source and as an asset URL: two modules, `add.wasm?phase=source` and
 // `add.wasm`. They emit the same bytes, so the output has one asset.
 import source wasm from './add.wasm';
 

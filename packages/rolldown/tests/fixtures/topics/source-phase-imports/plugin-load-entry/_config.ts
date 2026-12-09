@@ -3,11 +3,11 @@ import path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { expect } from 'vitest';
 
-const MARKER = '?source';
+const MARKER = '?phase=source';
 
 export default defineTest({
   config: {
-    // `a.wasm?source` is a user-defined entry, and `b.wasm?source` is emitted.
+    // `a.wasm?phase=source` is a user-defined entry, and `b.wasm?phase=source` is emitted.
     // A written marker is a normal query, but these ids equal the ids of the source modules of
     // `main.js`. The entries are created first, so the source calls get them: a known limit.
     input: ['./main.js', `./a.wasm${MARKER}`],

@@ -32,6 +32,9 @@ function runEntry(entryName) {
 for (const entry of ['e1', 'e2']) {
   const res = runEntry(entry);
   assert.strictEqual(res.order[0], 'polyfill');
-  assert.ok(res.order.includes('ext:polyfilled'), `expected ext to see polyfill, got ${JSON.stringify(res.order)}`);
+  assert.ok(
+    res.order.includes('ext:polyfilled'),
+    `expected ext to see polyfill, got ${JSON.stringify(res.order)}`,
+  );
   assert.deepStrictEqual(res.keys, ['extVal']);
 }

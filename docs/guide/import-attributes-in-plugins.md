@@ -1,5 +1,12 @@
 # Import Attributes in Plugins
 
+::: info About this page
+- **Read this page when** you write or port a plugin that reads import attributes, or one that treats module IDs as file paths.
+- **Read first:** [Import Attributes](/in-depth/import-attributes), for the built-in attribute types and what reaches the runtime.
+:::
+
+Plugins can read an import’s attributes to decide how to load the imported file.
+The attributes are the key-value pairs after `with` in the import statement.
 To let an app import the word count of a Markdown file, add this plugin and turn on [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes).
 
 ```js [note-count.mjs]
@@ -35,6 +42,7 @@ With `experimental.importAttributes` off, hooks receive empty attributes for bun
 
 ## Module IDs
 
+Imports of one file with different attributes become separate modules.
 Rolldown appends the encoded attributes to the module’s `id` as an `attributes` query parameter. `rawId` has no attributes suffix.
 
 For a file on disk, use `rawId` in `load` and `transform` to read or watch it.
@@ -46,6 +54,7 @@ Use [`parseModuleId(id)`](/reference/Function.parseModuleId) from `rolldown/util
 
 ## Match the extension
 
+Hook filters on `load` and `transform` match the full ID, including any attributes query after the file extension.
 The Markdown filter allows a query suffix so it matches IDs with attributes.
 For a specifier such as `./icon.svg?raw`, check the original query on `rawId` because attributes can add another parameter to `id`.
 
@@ -54,6 +63,7 @@ If the attribute determines the module type, an import `with { type: 'bytes' }` 
 
 ## Forward and load a variant
 
+Inside `resolveId`, `this.resolve` resolves without attributes unless you pass on the hook’s `options`.
 Add this resolver to the same build and set [`moduleTypes: { '.md': 'text' }`](/reference/InputOptions.moduleTypes) for Markdown imports that have no custom loader.
 
 ```js [starter-note.mjs]
@@ -100,6 +110,7 @@ The `rawId` check makes this hook load the variant only while transforming `src/
 
 ## Add an attribute to an external import
 
+In ES output, an external import keeps its attributes for the runtime to read.
 To load an external JSON file in Node.js, add the required `type` attribute in a resolver.
 
 ```js

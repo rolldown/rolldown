@@ -45,8 +45,6 @@ export interface ChecksOptions {
    *
    * By default, warnings are emitted only for local project files inside `cwd` and outside
    * `node_modules`. Set this option to `false` to disable the warning entirely.
-   *
-   * @since 1.0.2
    * @default true
    * */
   invalidAnnotation?: boolean;
@@ -81,8 +79,6 @@ export interface ChecksOptions {
 
   /**
    * Whether to emit warnings for module-level directives other than `use strict`.
-   *
-   * @since 1.2.9
    * @default true
    * */
   moduleLevelDirective?: boolean;
@@ -159,8 +155,6 @@ export interface ChecksOptions {
    * Whether to emit warnings when plugins and option callbacks take significant time during the build process.
    *
    * {@include ../docs/checks-plugin-timings.md}
-   *
-   * @since 1.2.10
    * @default true
    * */
   bundlerTimings?: boolean;
@@ -198,48 +192,36 @@ export interface ChecksOptions {
    * to rewrite barrel imports at the source level so the barrel file is never loaded.
    *
    * See [Large barrel modules](https://rolldown.rs/in-depth/lazy-barrel-optimization#large-barrel-modules) for more details.
-   *
-   * @since 1.0.1
    * @default true
    * */
   largeBarrelModules?: boolean;
 
   /**
    * Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-   *
-   * @since 1.1.0
    * @default true
    * */
   sourcemapBroken?: boolean;
 
   /**
    * Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-   *
-   * @since 1.2.5
    * @default true
    * */
   namespaceConflict?: boolean;
 
   /**
    * Whether to emit warnings when a missing export is replaced with an undefined binding.
-   *
-   * @since 1.2.14
    * @default true
    * */
   shimmedExport?: boolean;
 
   /**
    * Whether to emit warnings when an import uses the legacy `assert` keyword instead of `with`.
-   *
-   * @since 1.3.0
    * @default true
    * */
   deprecatedImportAssertion?: boolean;
 
   /**
    * Whether to emit warnings when the options of a dynamic import are not statically analyzable while `experimental.importAttributes` is on.
-   *
-   * @since 1.3.0
    * @default true
    * */
   invalidImportAttribute?: boolean;
@@ -248,8 +230,6 @@ export interface ChecksOptions {
    * Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
    *
    * See [Import attributes in Non-ESM Output Formats page](https://rolldown.rs/in-depth/non-esm-output-formats#import-attributes) for more details.
-   *
-   * @since 1.3.4
    * @default true
    * */
   droppedImportAttribute?: boolean;
@@ -260,8 +240,6 @@ export interface ChecksOptions {
    * The cycle is usually closed by a re-export that nothing uses: a module loaded as an entry keeps every re-export, so it still counts as an import of the module it re-exports from. Removing the re-export, or dynamically importing the module that declares the value instead of the re-exporting one, breaks the cycle.
    *
    * {@include ../docs/checks-ineffective-chunk-optimization.md}
-   *
-   * @since unreleased
    * @default true
    * */
   ineffectiveChunkOptimization?: boolean;

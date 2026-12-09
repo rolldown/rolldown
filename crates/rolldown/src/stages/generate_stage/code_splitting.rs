@@ -626,7 +626,7 @@ impl GenerateStage<'_> {
     chunk_graph: &mut ChunkGraph,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) {
-    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<ModuleIdx, Vec<SymbolRef>>> =
+    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<(ModuleIdx, bool), Vec<SymbolRef>>> =
       index_vec![FxHashMap::default(); chunk_graph.chunk_table.len()];
     for (k, info) in &self.link_output.safely_merge_cjs_ns_map {
       for symbol_ref in info
@@ -657,7 +657,13 @@ impl GenerateStage<'_> {
         if !self.link_output.metas[owner].wrap_kind().is_none() {
           continue;
         }
-        chunk_list[chunk_idx].entry(*k).or_default().push(*symbol_ref);
+        // Without `__toESM`, the namespace is `module.exports` in both interop modes.
+        let node_mode = info.needs_interop
+          && self.link_output.module_table[owner]
+            .as_normal()
+            .expect("namespace owner is a normal module")
+            .should_consider_node_esm_spec_for_static_import();
+        chunk_list[chunk_idx].entry((*k, node_mode)).or_default().push(*symbol_ref);
       }
     }
 
@@ -670,8 +676,8 @@ impl GenerateStage<'_> {
           &self.link_output.symbol_db,
           symbol_refs,
         );
-        // The import statement of the first importer declares the namespace, under the name of
-        // the root.
+        // The namespace takes the name of the root. The import statement of the first importer
+        // in the chunk declares it, also for the group of the other interop mode.
         for &symbol_ref in symbol_refs.iter() {
           if symbol_ref != root {
             self.link_output.symbol_db.link(symbol_ref, root);

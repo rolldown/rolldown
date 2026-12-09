@@ -4,6 +4,8 @@
 
 Rolldown is a JavaScript and TypeScript bundler written in Rust. It runs build work in parallel and supports Rollup’s plugin API. Vite uses it for production builds.
 
+Rolldown follows the imports in your code and combines the modules it finds into a small number of output files.
+Code that your app loads only through `import()` goes into a separate file, so users who never trigger that import don’t download it.
 In a notes app, everyone needs the list of notes. Only someone editing a note needs the Markdown parser.
 
 ```ts

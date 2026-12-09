@@ -1,5 +1,12 @@
 # Build Diagnostics
 
+::: info About this page
+- **Read this page when** you want a warning to fail CI, or want to hide log messages you don’t need.
+:::
+
+During a build, Rolldown and its plugins log warnings and other messages called diagnostics.
+Your config can show them, hide them, or turn them into errors.
+
 ## Fail CI on a diagnostic
 
 To warn about circular dependencies locally and fail CI on the same diagnostic, enable the check and handle its log code.
@@ -24,6 +31,8 @@ export default defineConfig({
 See the [available checks](/reference/InputOptions.checks) for diagnostics you can enable.
 
 ## Filter logs by plugin
+
+Each log from a plugin carries the plugin’s name.
 
 ```ts
 import { defineConfig } from 'rolldown';

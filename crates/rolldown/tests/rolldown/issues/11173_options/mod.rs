@@ -6,12 +6,20 @@ use std::{
 };
 
 use rolldown::{
-  Bundler, BundlerOptions, GlobalsOutputOption, InputItem, IsExternal, ModuleSideEffects,
-  OutputFormat, TreeshakeOptions,
+  BundleOutput, Bundler, BundlerOptions, GlobalsOutputOption, InputItem, IsExternal,
+  ModuleSideEffects, OutputFormat, TreeshakeOptions,
 };
-use rolldown_common::Output;
+use rolldown_common::{InnerOptions, Output};
 use rolldown_error::EventKind;
 use rustc_hash::FxHashMap;
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
 
 fn fixture_dir() -> PathBuf {
   PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rolldown/issues/11173_options"))
@@ -25,6 +33,38 @@ fn first_chunk_code(outputs: &[Output]) -> &str {
       Output::Asset(_) => None,
     })
     .expect("expected a chunk output")
+}
+
+fn vue_globals_map() -> GlobalsOutputOption {
+  let mut globals_map = FxHashMap::default();
+  globals_map.insert("vue".to_string(), "Vue".to_string());
+  GlobalsOutputOption::FxHashMap(globals_map)
+}
+
+async fn generate_vue_bundle(
+  entry: &str,
+  format: OutputFormat,
+  globals: Option<GlobalsOutputOption>,
+  configure: impl FnOnce(&mut BundlerOptions),
+) -> BundleOutput {
+  let mut options = BundlerOptions {
+    cwd: Some(fixture_dir()),
+    input: Some(vec![InputItem { name: Some("main".into()), import: entry.into() }]),
+    external: Some(IsExternal::from(vec!["vue".into()])),
+    format: Some(format),
+    name: Some("Demo".into()),
+    globals,
+    ..Default::default()
+  };
+  configure(&mut options);
+  let mut bundler = Bundler::new(options).expect("failed to create bundler");
+  bundler.generate().await.expect("build should succeed")
+}
+
+fn assert_iife_no_require(format: OutputFormat, code: &str) {
+  if matches!(format, OutputFormat::Iife) {
+    assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
+  }
 }
 
 /// Runs `code` inside a fresh `node:vm` context with no `require` binding and asserts the
@@ -63,9 +103,8 @@ fn assert_runs_without_require(code: &str, ctx_setup_js: &str, expected_json: &s
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
+async fn globals_fn_resolves_external_star_reexport() {
   for format in [OutputFormat::Iife, OutputFormat::Umd] {
-    // 1. `output.globals` as function
     let globals_fn = GlobalsOutputOption::Fn(Arc::new(|id: &str| {
       let mapped = match id {
         "vue" => "CustomVue".to_string(),
@@ -73,17 +112,7 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       };
       Box::pin(async move { Ok(mapped) })
     }));
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      globals: Some(globals_fn),
-      ..Default::default()
-    })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+    let output = generate_vue_bundle("./main.js", format, Some(globals_fn), |_| {}).await;
     assert!(
       output.warnings.is_empty(),
       "expected no warnings when globals fn resolves vue ({format:?}): {:?}",
@@ -96,7 +125,7 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
     );
     match format {
       OutputFormat::Iife => {
-        assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
+        assert_iife_no_require(format, code);
         assert!(code.contains("})(CustomVue);"), "IIFE should pass CustomVue:\n{code}");
       }
       OutputFormat::Umd => {
@@ -106,18 +135,13 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       _ => unreachable!(),
     }
     assert_runs_without_require(code, "{ CustomVue: { ref: (v) => v } }", "[1, true]");
+  }
+}
 
-    // 2. Missing `output.globals` emits `MISSING_GLOBAL_NAME` warning and guesses `vue`
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      ..Default::default()
-    })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_globals_emits_warning_and_guesses_vue() {
+  for format in [OutputFormat::Iife, OutputFormat::Umd] {
+    let output = generate_vue_bundle("./main.js", format, None, |_| {}).await;
     assert!(
       output.warnings.iter().any(|w| matches!(w.kind(), EventKind::MissingGlobalName)),
       "expected MISSING_GLOBAL_NAME warning ({format:?}): {:?}",
@@ -128,58 +152,42 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       code.contains("__reExport(demi_exports, vue)"),
       "expected __reExport to use guessed param ({format:?}):\n{code}"
     );
-    if matches!(format, OutputFormat::Iife) {
-      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
-    }
+    assert_iife_no_require(format, code);
     assert_runs_without_require(code, "{ vue: { ref: (v) => v } }", "[1, true]");
+  }
+}
 
-    // 3. `externalLiveBindings: false` + `moduleSideEffects: false`
-    let mut globals_map = FxHashMap::default();
-    globals_map.insert("vue".to_string(), "Vue".to_string());
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      globals: Some(GlobalsOutputOption::FxHashMap(globals_map.clone())),
-      external_live_bindings: Some(false),
-      treeshake: TreeshakeOptions::Option(rolldown_common::InnerOptions {
+#[tokio::test(flavor = "multi_thread")]
+async fn external_live_bindings_false_and_side_effect_free() {
+  for format in [OutputFormat::Iife, OutputFormat::Umd] {
+    let output = generate_vue_bundle("./main.js", format, Some(vue_globals_map()), |options| {
+      options.external_live_bindings = Some(false);
+      options.treeshake = TreeshakeOptions::Option(InnerOptions {
         module_side_effects: ModuleSideEffects::Boolean(false),
         ..Default::default()
-      }),
-      ..Default::default()
+      });
     })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+    .await;
     let code = first_chunk_code(&output.assets);
     assert!(
       code.contains("__reExport(demi_exports, vue)"),
       "expected __reExport to use wrapper param with externalLiveBindings:false ({format:?}):\n{code}"
     );
     if matches!(format, OutputFormat::Iife) {
-      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
+      assert_iife_no_require(format, code);
       assert!(code.contains("})(Vue);"), "IIFE should pass Vue:\n{code}");
     } else {
       assert!(code.contains("global.Vue"), "UMD should pass global.Vue:\n{code}");
     }
     assert_runs_without_require(code, "{ Vue: { ref: (v) => v } }", "[1, true]");
+  }
+}
 
-    // 4. Default import (`__toESM` interop) combined with `export * from 'vue'`
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem {
-        name: Some("main".into()),
-        import: "./main_default.js".into(),
-      }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      globals: Some(GlobalsOutputOption::FxHashMap(globals_map.clone())),
-      ..Default::default()
-    })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+#[tokio::test(flavor = "multi_thread")]
+async fn default_import_interop_with_external_star_reexport() {
+  for format in [OutputFormat::Iife, OutputFormat::Umd] {
+    let output =
+      generate_vue_bundle("./main_default.js", format, Some(vue_globals_map()), |_| {}).await;
     let code = first_chunk_code(&output.assets);
     assert!(
       code.contains("function(vue$1)"),
@@ -193,30 +201,21 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       code.contains("__reExport(demi_exports, vue$1)"),
       "expected __reExport to copy from raw external parameter instead of __toESM wrapper ({format:?}):\n{code}"
     );
-    if matches!(format, OutputFormat::Iife) {
-      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
-    }
+    assert_iife_no_require(format, code);
     assert_runs_without_require(
       code,
       "{ Vue: { tag: 'vue-default', ref: (v) => v } }",
       "['vue-default', 1, true]",
     );
+  }
+}
 
-    // 5. Unresolved global `vue` forces the wrapper parameter itself to deconflict to `vue$1`
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem {
-        name: Some("main".into()),
-        import: "./main_global_conflict.js".into(),
-      }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      globals: Some(GlobalsOutputOption::FxHashMap(globals_map.clone())),
-      ..Default::default()
-    })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+#[tokio::test(flavor = "multi_thread")]
+async fn unresolved_global_vue_deconflicts_wrapper_param() {
+  for format in [OutputFormat::Iife, OutputFormat::Umd] {
+    let output =
+      generate_vue_bundle("./main_global_conflict.js", format, Some(vue_globals_map()), |_| {})
+        .await;
     let code = first_chunk_code(&output.assets);
     assert!(
       code.contains("function(vue$1)"),
@@ -226,30 +225,25 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       code.contains("__reExport(demi_exports, vue$1)"),
       "expected __reExport to use deconflicted vue$1 parameter ({format:?}):\n{code}"
     );
-    if matches!(format, OutputFormat::Iife) {
-      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
-    }
+    assert_iife_no_require(format, code);
     assert_runs_without_require(
       code,
       "{ Vue: { ref: (v) => v }, vue: 'raw-global-vue' }",
       "[1, true, 'raw-global-vue']",
     );
+  }
+}
 
-    // 6. Default import + unresolved global `vue` + `export * from 'vue'`
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem {
-        name: Some("main".into()),
-        import: "./main_default_global_conflict.js".into(),
-      }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      globals: Some(GlobalsOutputOption::FxHashMap(globals_map.clone())),
-      ..Default::default()
-    })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+#[tokio::test(flavor = "multi_thread")]
+async fn default_import_and_unresolved_global_vue_deconflicts_wrapper_param() {
+  for format in [OutputFormat::Iife, OutputFormat::Umd] {
+    let output = generate_vue_bundle(
+      "./main_default_global_conflict.js",
+      format,
+      Some(vue_globals_map()),
+      |_| {},
+    )
+    .await;
     let code = first_chunk_code(&output.assets);
     assert!(
       code.contains("function(vue$2)"),
@@ -263,30 +257,20 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       code.contains("__reExport(demi_exports, vue$2)"),
       "expected __reExport to use raw parameter vue$2 ({format:?}):\n{code}"
     );
-    if matches!(format, OutputFormat::Iife) {
-      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
-    }
+    assert_iife_no_require(format, code);
     assert_runs_without_require(
       code,
       "{ Vue: { tag: 'vue-default', ref: (v) => v }, vue: 'raw-global-vue' }",
       "['vue-default', 1, true, 'raw-global-vue']",
     );
+  }
+}
 
-    // 7. Mixed-mode interop (.mjs + .js default imports) + late mutation + `export * from 'vue'`
-    let mut bundler = Bundler::new(BundlerOptions {
-      cwd: Some(fixture_dir()),
-      input: Some(vec![InputItem {
-        name: Some("main".into()),
-        import: "./main_mixed_mode.js".into(),
-      }]),
-      external: Some(IsExternal::from(vec!["vue".into()])),
-      format: Some(format),
-      name: Some("Demo".into()),
-      globals: Some(GlobalsOutputOption::FxHashMap(globals_map)),
-      ..Default::default()
-    })
-    .expect("failed to create bundler");
-    let output = bundler.generate().await.expect("build should succeed");
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_mode_interop_and_external_star_reexport() {
+  for format in [OutputFormat::Iife, OutputFormat::Umd] {
+    let output =
+      generate_vue_bundle("./main_mixed_mode.js", format, Some(vue_globals_map()), |_| {}).await;
     let code = first_chunk_code(&output.assets);
     assert!(
       code.contains("function(vue$4)"),
@@ -304,9 +288,7 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       code.contains("__reExport(demi_exports, vue$4)"),
       "expected __reExport to copy from raw parameter in mixed-mode ({format:?}):\n{code}"
     );
-    if matches!(format, OutputFormat::Iife) {
-      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
-    }
+    assert_iife_no_require(format, code);
     assert_runs_without_require(
       code,
       "{ Vue: { __esModule: true, tag: 'raw', default: { tag: 'esm-default' } } }",
@@ -333,12 +315,6 @@ async fn umd_loaded_via_real_node_cjs_require_sees_late_external_property() {
   let output = bundler.generate().await.expect("build should succeed");
   let code = first_chunk_code(&output.assets);
 
-  struct TempDirGuard(PathBuf);
-  impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-      let _ = std::fs::remove_dir_all(&self.0);
-    }
-  }
   let temp_dir = TempDirGuard(std::env::temp_dir().join(format!(
     "rolldown-11173-umd-cjs-{}-{}",
     std::process::id(),

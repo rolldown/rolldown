@@ -59,10 +59,13 @@ class Module {
  * @property {(url: string) => void} [onPayloadReleased] Called at most once for each URL that
  * `pullPatch` imported. A host that keeps something per payload, such as its sourcemap, can drop
  * it then. It is called when the payload ran with this request's nonce, its import settled, and
- * none of the factories it installed is installed any more: a newer factory replaced them, or
- * `markStale` dropped them. A failed import is released when it settles. An import that ran no
- * payload for this nonce (a reload body, or a server that did not get `n`) is never released,
- * because the runtime cannot know what it installed.
+ * nothing from it is left: no factory it installed is installed (a newer factory replaced it, or
+ * `markStale` dropped it), and no module that one of its factories ran is in the module cache. A
+ * closure that outlives its module, such as an event handler, is not tracked. A failed import is
+ * released when it settles. An import that ran no payload for this nonce (a reload body, or a
+ * server that did not get `n`) is never released, because the runtime cannot know what it
+ * installed. An error the hook throws is logged, so it cannot stop the payload or the update that
+ * released it.
  */
 
 /**
@@ -79,10 +82,10 @@ class Module {
  */
 
 /**
- * A payload that `pullPatch` imports. `installed` counts the installed factories it registered,
- * `loading` is true until its import settled, and `ran` is true once a payload called
- * `beginPayload` with its nonce.
- * @typedef {{ url: string, installed: number, loading: boolean, ran: boolean }} PulledPayload
+ * A payload that `pullPatch` imports. `uses` counts its installed factories and the modules in the
+ * module cache that its factories ran. `loading` is true until its import settled, and `ran` is
+ * true once a payload called `beginPayload` with its nonce.
+ * @typedef {{ url: string, uses: number, loading: boolean, ran: boolean }} PulledPayload
  */
 
 /**
@@ -293,6 +296,12 @@ export class DevRuntime {
    * @type {Map<string, PulledPayload>}
    */
   factoryPayloads = new Map();
+  /**
+   * The payload whose factory ran each module in the module cache, for factories from `pullPatch`
+   * imports. A module keeps running that code after its factory is replaced or dropped.
+   * @type {Map<string, PulledPayload>}
+   */
+  modulePayloads = new Map();
   /** The generation of the newest payload that ran. */
   lastPayloadGen = -1;
   /**
@@ -471,28 +480,28 @@ export class DevRuntime {
     this.factoryGens.set(id, gen);
     this.factories.set(id, fn);
     if (!this.moduleCache.has(id)) this.factoriesNotRun.add(id);
-    this.setFactoryPayload(id, payload);
+    this.setPayloadOf(this.factoryPayloads, id, payload);
     return true;
   }
 
   /**
-   * Records `payload` as the payload of the factory of `id` now installed, or no payload when
-   * the factory was dropped. The payload of the factory it replaced is released when that was
-   * its last installed factory.
+   * Records `payload` for `id` in `payloads` (`factoryPayloads` or `modulePayloads`), or no
+   * payload. The payload recorded before is released when that was its last use.
    * @internal
+   * @param {Map<string, PulledPayload>} payloads
    * @param {string} id
    * @param {PulledPayload | undefined} payload
    */
-  setFactoryPayload(id, payload) {
-    const previous = this.factoryPayloads.get(id);
+  setPayloadOf(payloads, id, payload) {
+    const previous = payloads.get(id);
     if (payload) {
-      payload.installed++;
-      this.factoryPayloads.set(id, payload);
+      payload.uses++;
+      payloads.set(id, payload);
     } else {
-      this.factoryPayloads.delete(id);
+      payloads.delete(id);
     }
     if (previous) {
-      previous.installed--;
+      previous.uses--;
       this.releaseIfUnused(previous);
     }
   }
@@ -502,8 +511,20 @@ export class DevRuntime {
    * @param {PulledPayload} payload
    */
   releaseIfUnused(payload) {
-    if (!payload.loading && payload.ran && payload.installed === 0) {
-      this.hooks?.onPayloadReleased?.(payload.url);
+    if (!payload.loading && payload.ran && payload.uses === 0) this.releasePayload(payload.url);
+  }
+
+  /**
+   * The release runs inside a payload, a push or an update, so an error from the host's hook is
+   * logged instead of stopping them.
+   * @internal
+   * @param {string} url
+   */
+  releasePayload(url) {
+    try {
+      this.hooks?.onPayloadReleased?.(url);
+    } catch (error) {
+      console.error(error);
     }
   }
 
@@ -591,6 +612,7 @@ export class DevRuntime {
    */
   removeModuleCache(id) {
     this.moduleCache.delete(id);
+    this.setPayloadOf(this.modulePayloads, id, undefined);
     if (this.factories.has(id)) this.factoriesNotRun.add(id);
     // `registerModule` installs a fresh namespace on every run, so a kept memo would hand a
     // later `import()` the pre-edit exports forever.
@@ -612,6 +634,9 @@ export class DevRuntime {
       this.hooks?.onMissingFactory?.(id);
       throw new MissingFactoryError(id);
     }
+    // Recorded before the run: the factory registers the module first, and a body that throws
+    // leaves it registered.
+    this.setPayloadOf(this.modulePayloads, id, this.factoryPayloads.get(id));
     factory(id);
     return this.loadExports(id);
   }
@@ -880,7 +905,7 @@ export class DevRuntime {
       this.factoriesNotRun.delete(id);
       this.factoryGens.set(id, gen);
       if (this.isDroppedDep(id)) this.droppedDeps.add(id);
-      this.setFactoryPayload(id, undefined);
+      this.setPayloadOf(this.factoryPayloads, id, undefined);
     }
   }
 
@@ -1142,7 +1167,7 @@ export class DevRuntime {
     const nonce = ++lastRequestNonce;
     try {
       const url = this.patchUrl(await this.requestQuery(roots, lazyIds, nonce));
-      payload = { url, installed: 0, loading: true, ran: false };
+      payload = { url, uses: 0, loading: true, ran: false };
       this.pulledPayloads.set(nonce, payload);
       await this.importPatch(url);
       failed = false;
@@ -1158,7 +1183,7 @@ export class DevRuntime {
         this.pulledPayloads.delete(nonce);
         payload.loading = false;
         if (payload.ran) this.releaseIfUnused(payload);
-        else if (failed) this.hooks?.onPayloadReleased?.(payload.url);
+        else if (failed) this.releasePayload(payload.url);
       }
     }
     return putBack;

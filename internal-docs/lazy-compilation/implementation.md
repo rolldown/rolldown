@@ -128,7 +128,7 @@ No file is kept for a pulled payload, so there is no map file to point at. `HmrS
 - `'inline'`: the engine appends `//# sourceMappingURL=data:...` to the code. The consumer must not add its own comment.
 - `sourcemap: true` / `'file'` and `'hidden'`: no comment; the map comes back as JSON in `HmrPatch::sourcemap` (`crates/rolldown_common/src/hmr/hmr_patch.rs`), and the napi layer forwards it in `BindingPatchResponse` (`binding_dev_engine.rs`). For `true` / `'file'`, the consumer serves the map and adds the comment that points to it. So the browser downloads the map only when devtools asks for it, and the server does not take an inline map out of the code again.
 
-The map is prepared for the fixed name `__rolldown_hmr_patch.js` in the out dir, so its `sources` are relative to the out dir. Vite keeps the maps it served lately in two `PayloadMapStore`s (`bundledDevPayload.ts`): `BundledDev#lazyMaps` for a pull whose query has `l`, and `patchMaps` for the others, so many HMR updates cannot push out the map of a route that stays in use. Each store holds at most 256 maps and 64 MiB, the least recently used go first, one entry for each distinct map. Vite serves each map at `<base>__rolldown_payload_map_<id>.map`, next to the output files, so the sources resolve as they do for an output chunk. Vite reads `l` from the query after it resolved a token, because a token URL has no `l`. The module runner gets the map with the payload and passes it to `ssrTransform`. It keeps a payload's map until the runtime releases the payload (`hooks.onPayloadReleased(url)`: no factory the payload installed is installed any more), so stack traces of lazy route code stay mapped. Pinned by the lazy sourcemap test in `dev-lazy-compile.test.ts` (`'inline'`, `true` and `'hidden'`) and by `server-source-maps.spec.ts` in Vite.
+The map is prepared for the fixed name `__rolldown_hmr_patch.js` in the out dir, so its `sources` are relative to the out dir. Vite keeps the maps it served lately in two `PayloadMapStore`s (`bundledDevPayload.ts`): `BundledDev#lazyMaps` for a pull whose query has `l`, and `patchMaps` for the others, so many HMR updates cannot push out the map of a route that stays in use. Each store holds at most 256 maps and 64 MiB, the least recently used go first, one entry for each distinct map. Vite serves each map at `<base>__rolldown_payload_map_<id>.map`, next to the output files, so the sources resolve as they do for an output chunk. Vite reads `l` from the query after it resolved a token, because a token URL has no `l`. The module runner gets the map with the payload and passes it to `ssrTransform`. It keeps a payload's map until the runtime releases the payload (`hooks.onPayloadReleased(url)`: no factory the payload installed is installed, and no module one of its factories ran is in the module cache), so stack traces of lazy route code stay mapped. Pinned by the lazy sourcemap test in `dev-lazy-compile.test.ts` (`'inline'`, `true` and `'hidden'`) and by `server-source-maps.spec.ts` in Vite.
 
 ## Implementation Details
 
@@ -324,8 +324,8 @@ After the first lazy pull, the real module and its sync deps are ordinary watche
 │  - resolve_id sees importer is a fetched proxy → resolves the real one  │
 │  - Actual module + sync deps carried — minus modules the client ran     │
 │    or holds current (e / f in the query); never the proxy               │
-│  - beginPayload(G), catchUp (if g is behind), registerGraph rows, then  │
-│    registerFactory(stableId, fn) per module; no execute-entry tail      │
+│  - beginPayload(G, N), catchUp (if g is behind), registerGraph rows,    │
+│    then registerFactory(stableId, fn) per module; no execute-entry tail │
 └─────────────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -552,7 +552,7 @@ For future debugging, these files handle lazy compilation:
 
 16. **`packages/vite/src/node/server/middlewares/bundledDevPayload.ts`** - `bundledDevPatchMiddleware`, the one pull route (500 with no error overlay on error, `text/javascript` on success and for a Reload body, through `sendPayload`, which ends every payload with `; export {}` so it cannot load as a classic script; the map store follows `lazy`)
 17. **`packages/vite/src/node/server/bundledDev.ts`** - `renderPatch` (resolves a token once, fills in `g` when the query has none, then `devEngine.renderPatch(query)`; returns `{ payload, lazy }`, with `lazy` from the resolved query's `l`; a `Reload` becomes the `reloadNeeded` body), `onAdditionalAssets` storage, rebuild/reload handling
-18. **`packages/vite/src/module-runner/runner.ts`** - `_importPayload` and `releasePayloadMaps`: a payload's sourcemap stays while a module it installed is installed
+18. **`packages/vite/src/module-runner/runner.ts`** - `_importPayload` and the runtime's `onPayloadReleased` hook: a payload's sourcemap stays until no factory it installed and no module it ran is left
 19. **`packages/vite/src/node/plugins/asset.ts`** - the bundled-dev branch resolves asset imports eagerly at `load`
 
 ## References

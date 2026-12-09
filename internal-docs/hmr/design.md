@@ -897,10 +897,16 @@ sources.
   payload (`hooks.onPayloadReleased(url)`), so a later, smaller payload
   for the same route does not drop the map of the code an earlier one
   brought. The runtime records which pull installed each factory, by the
-  nonce the prelude passes. It releases a payload once its import settled
-  and none of the factories it installed is installed any more: a newer
-  payload replaced them, or `markStale` dropped them. A failed import is
-  released when it settles. An import that ran no prelude with its nonce
+  nonce the prelude passes, and which pull's factory ran each module in
+  the module cache. It releases a payload once its import settled and
+  nothing from it is left: no factory it installed is installed (a newer
+  payload replaced it, or `markStale` dropped it), and no module that one
+  of its factories ran is still in the module cache. A module stays in the
+  cache after `markStale` drops its factory until an update runs it again,
+  for example an importer that accepts the changed module. A closure that
+  outlives its module, such as an event handler, is not tracked. A failed
+  import is released when it settles. An error the hook throws is logged,
+  because the release runs inside a payload, a push or an update. An import that ran no prelude with its nonce
   (a reload body, or a server that dropped `n`) is never released: the
   runtime cannot know what it installed, and a missed release only keeps
   a map. Two pulls can overlap (the module runner awaits a payload's

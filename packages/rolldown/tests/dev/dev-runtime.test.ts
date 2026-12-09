@@ -710,6 +710,111 @@ test('a payload whose prelude did not name its nonce is never released', async (
   expect(runtime.pulledPayloads.size).toBe(0);
 });
 
+test('a payload is not released while a module it ran still runs its code', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['watcher.js', 'dep.js'], [[1], []], 1);
+  const { pull, released } = holdPulls(runtime);
+  const run = (id: string) => runtime.registerModule(id);
+
+  const first = await pull();
+  const scope = first.run(1);
+  scope.registerFactory('watcher.js', run);
+  scope.registerFactory('dep.js', run);
+  await first.settle();
+  runtime.initModule('dep.js');
+  runtime.initModule('watcher.js');
+
+  // As in restamp_importer_on_interop_change: the push marks watcher.js stale, but it
+  // accepts dep.js, so only dep.js runs again.
+  runtime.markStale(['dep.js', 'watcher.js'], 2);
+  runtime.registerFactory('dep.js', run, 2);
+  runtime.removeModuleCache('dep.js');
+  runtime.initModule('dep.js');
+  expect(runtime.isExecuted('watcher.js')).toBe(true);
+  expect(released).toStrictEqual([]);
+
+  // A later update runs watcher.js again, and only then is the first payload unused.
+  runtime.markStale(['watcher.js'], 3);
+  runtime.registerFactory('watcher.js', run, 3);
+  runtime.removeModuleCache('watcher.js');
+  expect(released).toStrictEqual([first.url]);
+});
+
+test('a payload is released when its factory is replaced after the module it ran left the cache', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js'], [[]], 1);
+  const { pull, released } = holdPulls(runtime);
+  const run = (id: string) => runtime.registerModule(id);
+
+  const first = await pull();
+  first.run(1).registerFactory('a.js', run);
+  await first.settle();
+  runtime.initModule('a.js');
+
+  // The factory is still installed.
+  runtime.removeModuleCache('a.js');
+  expect(released).toStrictEqual([]);
+  runtime.registerFactory('a.js', run, 2);
+  expect(released).toStrictEqual([first.url]);
+
+  // The module now runs a factory of no payload, so nothing is released again.
+  runtime.initModule('a.js');
+  runtime.removeModuleCache('a.js');
+  expect(released).toStrictEqual([first.url]);
+  expect(runtime.modulePayloads.size).toBe(0);
+});
+
+test('a throwing onPayloadReleased does not stop the payload that caused the release', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['a.js', 'b.js'], [[], []], 1);
+  const { pull } = holdPulls(runtime);
+  runtime.hooks.onPayloadReleased = () => {
+    throw new Error('host bug');
+  };
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const first = await pull();
+    first.run(1).registerFactory('a.js', () => {});
+    await first.settle();
+
+    const second = await pull();
+    // The payload's statements, in order. Replacing a.js releases the first payload.
+    const evaluate = () => {
+      const scope = second.run(2);
+      scope.registerFactory('a.js', () => {});
+      scope.registerFactory('b.js', () => {});
+    };
+    expect(evaluate).not.toThrow();
+    expect(runtime.hasFactory('b.js')).toBe(true);
+    await second.settle();
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: 'host bug' }));
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+test('a throwing onPayloadReleased does not replace the error of a failed import', async () => {
+  const { runtime } = await createRuntime();
+  registerBuildRows(runtime, ['main.js'], [[]], 1);
+  runtime.hooks = {
+    createModuleHotContext() {},
+    onModuleCacheRemoval() {},
+    onPayloadReleased: () => {
+      throw new Error('host bug');
+    },
+  };
+  runtime.importPatch = async () => {
+    throw new Error('network');
+  };
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(runtime.pullPatch(new Set())).rejects.toThrow('network');
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: 'host bug' }));
+  } finally {
+    logged.mockRestore();
+  }
+});
+
 // Vite's module runner makes a new runtime on a full reload, and code from before the reload can
 // still pull through the old one. Both runtimes hold the same state here, so only `n` tells their
 // URLs apart.

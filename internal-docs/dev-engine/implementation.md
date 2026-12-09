@@ -1112,8 +1112,8 @@ some time (see "Pulls before the rebuild" under `rebuild`).
    the render cache, and so does each factory with the same key. The
    misses render in parallel and go into the cache (see
    [hmr/design.md](../hmr/design.md), "Render cache"). The payload is the prelude
-   `const __rolldown_payload__ = __rolldown_runtime__.beginPayload(G)`,
-   the catch-up statement (when needed), the rows, then one `//#region`
+   `const __rolldown_payload__ = __rolldown_runtime__.beginPayload(G, N)`
+   (`N` is the request's nonce, added after the cache lookup), the catch-up statement (when needed), the rows, then one `//#region`
    factory per module (`__rolldown_payload__.registerFactory(id, fn)`).
    No tail statement. The sourcemaps of the factories are joined per
    response. The caller holds the bundler, so

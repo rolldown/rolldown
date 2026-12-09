@@ -5083,6 +5083,48 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     assert!(after_other_state.factories > after_same_state.factories);
   }
 
+  /// The runtime matches a payload to its request by the nonce. Two tabs in the same state share
+  /// the cached payload, and each still gets its own nonce in the prelude.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn a_cached_payload_names_the_nonce_of_each_request() {
+    use rolldown_common::{ClientHave, HmrNumSet};
+
+    let (dir, engine) = lazy_fixture("lazy-render-cache-nonce");
+    engine.run().await.unwrap();
+    // The first visit compiles the route and fills the cache.
+    visit(&engine, "lazy.js").await.unwrap();
+
+    let (generation, query) = {
+      let bundler = engine.bundler.lock().await;
+      let session = bundler.hmr_session().lock();
+      let have = ClientHave {
+        epoch: session.epoch(),
+        generation: session.generation(),
+        lazy: HmrNumSet::from_nums([session.num_of("lazy.js").unwrap()]),
+        ..ClientHave::default()
+      };
+      (session.generation(), move |nonce| ClientHave { nonce, ..have.clone() }.to_query())
+    };
+    let first = expect_payload(engine.render_patch(&query(Some(3))).await.unwrap());
+    let second = expect_payload(engine.render_patch(&query(Some(4))).await.unwrap());
+    let no_nonce = expect_payload(engine.render_patch(&query(None)).await.unwrap());
+    let hits = render_cache_hits(&engine).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let prelude = |args: &str| {
+      format!("const __rolldown_payload__ = __rolldown_runtime__.beginPayload({args});\n")
+    };
+    let body = |code: &str, args: &str| code.strip_prefix(&prelude(args)).map(str::to_owned);
+    assert_eq!(hits.payloads, 3);
+    let first_body = body(&first.code, &format!("{generation}, 3")).expect(&first.code);
+    assert_eq!(body(&second.code, &format!("{generation}, 4")).as_ref(), Some(&first_body));
+    assert_eq!(body(&no_nonce.code, &generation.to_string()).as_ref(), Some(&first_body));
+    assert_eq!(second.sourcemap, first.sourcemap);
+  }
+
   /// The check for unchanged output renders the changed modules after the merge. The cache keeps
   /// those renders, so the first pull after the push does not render them again.
   #[cfg(feature = "testing")]

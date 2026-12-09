@@ -325,12 +325,14 @@ impl<'a> EcmaGenerator<'a> {
     let post_banner = match ctx.options.post_banner.as_ref() {
       Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
       None => None,
-    };
+    }
+    .filter(|banner| !banner.is_empty());
 
     let post_footer = match ctx.options.post_footer.as_ref() {
       Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
       None => None,
-    };
+    }
+    .filter(|footer| !footer.is_empty());
 
     // Warn when multiple shebang sources would produce duplicate shebangs in the output.
     // UMD format silently drops the entry hashbang, so it doesn't count as a shebang source.

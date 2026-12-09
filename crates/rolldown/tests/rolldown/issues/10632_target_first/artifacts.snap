@@ -1,0 +1,39 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## b.js
+
+```js
+export { t as b } from "./group.js";
+
+```
+
+## group.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+function init_a() {
+	return (init_a = __esmMin((() => {
+		a_exports = /* @__PURE__ */ __exportAll({ d: () => "d" });
+		globalThis.events.push("a");
+	})))();
+}
+// b.js
+globalThis.events.push("b start");
+const m = await Promise.resolve().then(() => (init_a(), a_exports));
+globalThis.events.push(`b got:${m.d}`);
+const b = "b";
+export { b as t };
+
+```
+
+## main.js
+
+```js
+// main.js
+const b = await import("./b.js");
+globalThis.events.push(`main:${b.b}`);
+
+```

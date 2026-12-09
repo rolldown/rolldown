@@ -10,7 +10,7 @@ use std::any::Any;
 use std::{future::Future, pin::Pin};
 
 use napi::{
-  Env, JsValue,
+  Env,
   bindgen_prelude::{PromiseRaw, ToNapiValue},
 };
 use napi_derive::napi;
@@ -56,6 +56,7 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
   }
   #[cfg(not(all(target_family = "wasm", tokio_unstable)))]
   {
+    use napi::JsValue;
     let promise = env.spawn_future(fut)?;
     Ok(PromiseRaw::new(env.raw(), promise.raw()))
   }

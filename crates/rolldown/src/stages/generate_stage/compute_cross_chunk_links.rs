@@ -1663,6 +1663,12 @@ impl GenerateStage<'_> {
               );
             }
 
+            // An empty dynamic facade can re-export a namespace declared in its implementation
+            // chunk. Absorbed entries instead declare their namespace in the host chunk.
+            if chunk_graph.entry_facade_forwards_namespace(chunk_id, *entry_id) {
+              depended_symbols.insert(entry.namespace_object_ref);
+            }
+
             if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
               depended_symbols
                 .insert(entry_meta.wrapper_ref.expect("CJS entry should have a wrapper"));
@@ -2130,7 +2136,9 @@ impl GenerateStage<'_> {
       return;
     };
     for dynamic_entry in dynamic_entries {
-      if let Some(targets) = order_state.consumer_local_namespace_targets(*dynamic_entry) {
+      if !chunk_graph.entry_facade_forwards_namespace(chunk_idx, *dynamic_entry)
+        && let Some(targets) = order_state.consumer_local_namespace_targets(*dynamic_entry)
+      {
         for &target in targets {
           self.add_wrapped_esm_init_target_depended_symbol(
             chunk_graph,
@@ -2424,12 +2432,9 @@ impl GenerateStage<'_> {
           }
         }
 
-        // A chunk that absorbed a dynamic-entry facade must publish that absorbed
-        // entry's namespace/wrapper so the importer's rewritten dynamic import can
-        // extract it via `.then(n => n.<ns>)`. Applies regardless of chunk kind:
-        // a `DynamicEntryMergedIntoUserDefinedEntry` elimination puts the entry
-        // into a `ChunkKind::EntryPoint`, while a `DynamicEntryMergedIntoCommonChunk`
-        // elimination puts it into a `ChunkKind::Common`.
+        // Publish the namespace or wrapper needed by a rewritten `import()`. The export
+        // can come from a host that absorbed the dynamic entry or from a retained facade
+        // forwarding the implementation chunk's namespace object.
         //
         // We only publish the export when at least one dynamic importer lives in
         // a different chunk. Same-chunk dynamic imports take the
@@ -2449,14 +2454,17 @@ impl GenerateStage<'_> {
               continue;
             }
             let meta = &self.link_output.metas[*dynamic_entry_module];
+            let forwards_namespace =
+              chunk_graph.entry_facade_forwards_namespace(chunk_id, *dynamic_entry_module);
             if matches!(meta.wrap_kind(), WrapKind::Cjs) {
               // For CJS modules, export only wrapper_ref (require_xxx)
               // Generated code: `import('./chunk.js').then((n) => __toESM(n.require_xxx()))`
               if let Some(wrapper_ref) = meta.wrapper_ref {
                 index_chunk_exported_symbols[chunk_id].entry(wrapper_ref).or_default();
               }
-            } else if let Some(targets) =
-              order_state.consumer_local_namespace_targets(*dynamic_entry_module)
+            } else if let Some(targets) = order_state
+              .consumer_local_namespace_targets(*dynamic_entry_module)
+              .filter(|_| !forwards_namespace)
             {
               // A consumer-local namespace is activated by its complete leaf/carrier target list,
               // never by the intentionally empty shared barrel wrapper.
@@ -2488,7 +2496,10 @@ impl GenerateStage<'_> {
                 .namespace_object_ref()
                 .expect("dynamic entry should be normal module");
               index_chunk_exported_symbols[chunk_id].entry(ns_ref).or_default();
-            } else if let Some(target) = order_state.esm_init_target(*dynamic_entry_module, meta) {
+            } else if let Some(target) = order_state
+              .esm_init_target(*dynamic_entry_module, meta)
+              .filter(|_| !forwards_namespace)
+            {
               // For ESM modules, export both wrapper_ref (init_xxx) and namespace
               // Generated code: `import('./chunk.js').then((n) => (n.init_xxx(), n.namespace))`
               index_chunk_exported_symbols[chunk_id].entry(target.wrapper_ref).or_default();

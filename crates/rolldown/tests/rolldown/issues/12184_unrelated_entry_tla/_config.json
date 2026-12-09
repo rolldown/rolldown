@@ -1,0 +1,9 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "second", "import": "./second.js" }
+    ]
+  },
+  "snapshot": false
+}

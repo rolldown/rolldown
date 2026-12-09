@@ -4336,11 +4336,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       let wrap_kind = importee_meta.wrap_kind();
       // Interop `WrapKind::Esm` wrappers and execution-order wrappers share the same
       // `.then(n => (n.init_xxx(), n.namespace))` shape via the `esm_init_target` view.
-      let consumer_local_targets =
-        self.ctx.order_wrap_state.consumer_local_namespace_targets(importee_idx);
-      let init_target = (!matches!(wrap_kind, WrapKind::Cjs) && consumer_local_targets.is_none())
-        .then(|| self.ctx.order_wrap_state.esm_init_target(importee_idx, importee_meta))
-        .flatten();
+      let forwards_namespace =
+        self.ctx.chunk_graph.entry_facade_forwards_namespace(importee_chunk_idx, importee_idx);
+      let consumer_local_targets = self
+        .ctx
+        .order_wrap_state
+        .consumer_local_namespace_targets(importee_idx)
+        .filter(|_| !forwards_namespace);
+      let init_target = (!forwards_namespace
+        && !matches!(wrap_kind, WrapKind::Cjs)
+        && consumer_local_targets.is_none())
+      .then(|| self.ctx.order_wrap_state.esm_init_target(importee_idx, importee_meta))
+      .flatten();
 
       // For wrapped modules, look up the wrapper_ref; for others, look up the namespace symbol
       let primary_export_symbol = if matches!(wrap_kind, WrapKind::Cjs) {

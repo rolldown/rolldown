@@ -805,7 +805,8 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         match self.generate_finalized_expr_for_reference(id_ref, false) {
           Some(expr) => {
             prop.value = expr;
-            prop.shorthand = false;
+            // Oxc codegen prints `__proto__: value`, which sets the prototype, unless this flag stays set.
+            prop.shorthand = prop.key.is_specific_id("__proto__");
           }
           None => {
             id_ref.reference_id.get_mut().take();

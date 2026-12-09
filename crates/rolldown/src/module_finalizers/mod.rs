@@ -1588,19 +1588,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     )
   }
 
-  /// `__reExport(x_exports, require("ext"))` for `export * from 'ext'` in CommonJS, IIFE and UMD
-  /// output.
-  fn cjs_external_re_export_stmt(
-    &self,
-    importee: &rolldown_common::ExternalModule,
-  ) -> Statement<'ast> {
+  /// `__reExport(x_exports, importee_expr)` for `export * from 'ext'` in non-ESM output.
+  fn external_re_export_stmt(&self, importee_expr: Expression<'ast>) -> Statement<'ast> {
     let (importer_namespace_ref_expr, _) =
       self.finalized_expr_for_symbol_ref(self.ctx.module.namespace_object_ref, false, false);
     let re_export_call_expr = CallExpression::new_re_export_call(
-      // Insert `__reExport(importer_exports, require('ext'))`
       self.finalized_expr_for_runtime_symbol("__reExport"),
       importer_namespace_ref_expr,
-      self.external_require_expr(importee, false),
+      importee_expr,
       self,
     );
     ast::Statement::new_expression_statement(
@@ -1608,6 +1603,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       Expression::CallExpression(re_export_call_expr.into_in(self.allocator())),
       self,
     )
+  }
+
+  /// `__reExport(x_exports, require("ext"))` for `export * from 'ext'` in CommonJS output.
+  fn cjs_external_re_export_stmt(
+    &self,
+    importee: &rolldown_common::ExternalModule,
+  ) -> Statement<'ast> {
+    self.external_re_export_stmt(self.external_require_expr(importee, false))
   }
 
   /// Whether this module loads its external modules lazily: CommonJS output, and the module is in
@@ -2439,7 +2442,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           });
           re_export_external_stmts = Some(stmts.collect::<Vec<_>>());
         }
-        OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd => {
+        OutputFormat::Cjs => {
           // A module that loads its externals lazily calls `__reExport` at the position of the
           // `export *` statement, in its init.
           let lazy = self.loads_externals_lazily();
@@ -2452,6 +2455,22 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             let importee = self.ctx.modules[importee_idx].as_external()?;
             self.rendered_external_imports.push(importee_idx);
             Some(self.cjs_external_re_export_stmt(importee))
+          });
+          re_export_external_stmts = Some(stmts.collect());
+        }
+        OutputFormat::Iife | OutputFormat::Umd => {
+          let stmts = export_all_externals_rec_ids.iter().copied().filter_map(|idx| {
+            let rec = &self.ctx.module.import_records[idx];
+            let importee_idx = rec.resolved_module?;
+            let importee = self.ctx.modules[importee_idx].as_external()?;
+            let canonical_ref = self.ctx.symbol_db.canonical_ref_for(importee.namespace_ref);
+            let importee_name =
+              self.ctx.chunk.raw_external_ns_names.get(&canonical_ref).map_or_else(
+                || self.canonical_name_for(importee.namespace_ref),
+                CompactStr::as_str,
+              );
+            let importee_expr = Expression::new_id_ref_expr(SPAN, importee_name, self);
+            Some(self.external_re_export_stmt(importee_expr))
           });
           re_export_external_stmts = Some(stmts.collect());
         }

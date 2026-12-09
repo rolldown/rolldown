@@ -125,6 +125,7 @@ mod chunk_ext;
 mod chunk_optimizer;
 mod code_splitting;
 mod compute_cross_chunk_links;
+pub use compute_cross_chunk_links::namespace_star_external_imports;
 mod compute_wrapped_esm_init_metadata;
 mod deferred_groups;
 mod deferred_import_facades;

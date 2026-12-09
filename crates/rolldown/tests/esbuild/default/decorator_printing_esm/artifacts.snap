@@ -57,7 +57,7 @@ _ = class Outer {
 			@foo.ヿ unicode;
 		},
 		class {
-			@((() => {})) arrow;
+			@(() => {}) arrow;
 		}
 	];
 };

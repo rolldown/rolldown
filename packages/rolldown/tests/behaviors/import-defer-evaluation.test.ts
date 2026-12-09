@@ -1217,7 +1217,8 @@ test.each(
       {
         'lib/package.json': '{"sideEffects":false}',
         'gate.mjs':
-          'let resolve; export const promise = new Promise((r) => { resolve = r; }); export const open = () => resolve(); export const log = [];',
+          'let resolve, waiting, started; export const promise = new Promise((r) => { resolve = r; }); export const open = () => resolve(); export const f3Waiting = new Promise((r) => { waiting = r; }); export const markF3Waiting = () => waiting(); export const secondStarted = new Promise((r) => { started = r; }); export const markSecondStarted = () => started(); export const log = [];',
+        'second.mjs': "import { markSecondStarted } from './gate.mjs'; markSecondStarted();",
         'before_t0.mjs': "import { log } from './gate.mjs'; log.push('before_t0');",
         'lib/b.mjs': [0, 1, 2, 3].map((i) => `export { f${i} } from '../f${i}.mjs';`).join('\n'),
         'lib/c.mjs': `${[0, 1, 2].map((i) => `export { g${i} } from '../g${i}.mjs';`).join('\n')}\nexport { ${isPrepare ? 'f0, f1, f2, f3' : 'f0'} } from './b.mjs';`,
@@ -1232,7 +1233,7 @@ test.each(
           leafNames.map((name) => [
             `${name}.mjs`,
             name === 'f3'
-              ? "import { promise, log } from './gate.mjs'; await promise; log.push('f3'); export const f3 = 3;"
+              ? "import { promise, log, markF3Waiting } from './gate.mjs'; markF3Waiting(); await promise; log.push('f3'); export const f3 = 3;"
               : `import { log } from './gate.mjs'; log.push('${name}'); export const ${name} = ${name[1]};`,
           ]),
         ),
@@ -1245,9 +1246,9 @@ test.each(
           ]),
         ),
         'other.mjs': leafNames.map((name) => `import './${name}.mjs';`).join('\n'),
-        'trigger.mjs':
-          "import { v } from './t5.mjs'; import { log } from './gate.mjs'; log.push('trigger:' + v); export { v };",
+        'trigger.mjs': `${isPrepare ? '' : "import './second.mjs'; "}import { v } from './t5.mjs'; import { log } from './gate.mjs'; log.push('trigger:' + v); export { v };`,
         'runner.mjs': `import { log } from './gate.mjs';
+          ${isPrepare ? "import './second.mjs';" : ''}
           ${runnerTargets.map((i) => `import defer * as t${i} from './t${i}.mjs';`).join('\n')}
           log.push('runner-body');
           try { log.push('in-runner:t0=' + t0.v); } catch (e) { log.push('in-runner:ERR:' + e.name + ':' + e.message); }
@@ -1255,12 +1256,12 @@ test.each(
             .slice(1)
             .map((i) => `t${i}.v`)
             .join(', ')}];`,
-        'main.mjs': `import { open, log } from './gate.mjs';
+        'main.mjs': `import { open, log, f3Waiting, secondStarted } from './gate.mjs';
           export const keep = () => ${isPrepare ? "[import('./holder.mjs'), import('./other.mjs')]" : "import('./other.mjs')"};
           const ${isPrepare ? "pTrig = import('./trigger.mjs')" : "pRunner = import('./runner.mjs')"};
-          await new Promise((r) => setTimeout(r, 10));
+          await f3Waiting;
           const ${isPrepare ? "pRunner = import('./runner.mjs')" : "pTrig = import('./trigger.mjs')"};
-          await new Promise((r) => setTimeout(r, 10));
+          await secondStarted;
           open();
           const [r] = await Promise.all([pRunner, pTrig]);
           await new Promise((r) => setTimeout(r, 10));

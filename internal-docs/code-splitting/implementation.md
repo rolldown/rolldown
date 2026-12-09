@@ -687,6 +687,9 @@ pub struct ChunkGraph {
   - If `apply_common_chunk_merges` merges that chunk into another chunk, it stores the index of the destination chunk.
   - `restore_order_wrap_entry_facades` stores the index of a restored facade.
 
+  In multi-file ESM and CommonJS output, an emitted entry whose ESM-wrapped module is merged into a manual group keeps its own facade.
+  `getFileName()` returns the filename of that facade.
+
   The optimizer keeps the facade of an emitted entry with an explicit `fileName`.
   `getFileName()` returns that filename, so the facade must write the file.
   The facade re-exports from the group chunk, so the output has one more file than Rollup's output.

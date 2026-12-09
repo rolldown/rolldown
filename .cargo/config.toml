@@ -27,3 +27,12 @@ rustflags = [
 
 [target.wasm32-wasip1-threads]
 rustflags = ["-C", "target-feature=+simd128", "--cfg", "tokio_unstable"]
+
+[target.wasm32-unknown-emscripten]
+rustflags = [
+  # Hosted Tokio LocalEventLoop (napi-rs#3781, tokio-rs/tokio#8479).
+  "--cfg",
+  "tokio_unstable",
+  "--cfg",
+  "napi_unstable_emscripten_tokio",
+]

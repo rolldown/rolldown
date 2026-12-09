@@ -10,6 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(__dirname, 'src');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
+const EMSCRIPTEN_TARGET = 'wasm32-unknown-emscripten';
 
 const args = process.argv.slice(2);
 
@@ -30,8 +31,11 @@ const napiArgs = {
   // The napi-rs cache key covers build inputs (target, profile, features,
   // flags, cargo config, dependency graph) but never the Rust source, so the
   // cache can retain declarations after the Rust binding metadata changes.
-  // WASI builds must regenerate their exact declaration surface.
-  dtsCache: argsOptions.target === WASI_THREADS_TARGET ? false : argsOptions.dtsCache,
+  // WASI and emscripten builds must regenerate their exact declaration surface.
+  dtsCache:
+    argsOptions.target === WASI_THREADS_TARGET || argsOptions.target === EMSCRIPTEN_TARGET
+      ? false
+      : argsOptions.dtsCache,
   constEnum: false,
 };
 

@@ -1,5 +1,10 @@
 # <span id="typescript-and-jsx">Source Transforms</span> {#source-transforms}
 
+::: info About this page
+- **Read this page when** you bundle TypeScript or JSX, target an older runtime, or replace constants and remove debug code at build time.
+:::
+
+You can bundle TypeScript and JSX source without compiling it first.
 Rolldown strips TypeScript annotations as it bundles.
 Run `tsc --noEmit` separately to check types.
 
@@ -28,12 +33,14 @@ export function WordCount({ text }: { text: string }) {
 }
 ```
 
+The component imports `countWords` from the [Getting Started](./getting-started) project.
 Use `src/WordCount.tsx` as an entry. Rolldown turns the JSX into calls to the React runtime.
 When publishing this component, keep the runtime with the consumer’s copy of React.
 See [Building a Library](./libraries).
 
 ## Set a syntax target
 
+Without a target, Rolldown keeps newer JavaScript syntax as you wrote it.
 Set [`transform.target`](/reference/InputOptions.transform#target) to lower syntax for your oldest supported runtime. For example, with `es2019` Rolldown lowers optional chaining. Provide polyfills separately for missing APIs such as `Array.fromAsync`.
 
 ```ts [rolldown.config.ts]
@@ -49,6 +56,7 @@ Rolldown’s generated helpers can use ES2015 syntax even with the `'es5'` gener
 
 ## <span id="replace-a-build-time-constant">Replace constants and remove debug statements</span> {#replace-constants-and-remove-debug-statements}
 
+Some code should change from build to build, such as a version string or logging you want only in development.
 Set a global identifier or a property access to a JavaScript expression with [`transform.define`](/reference/InputOptions.transform#define). Use `JSON.stringify` for a string literal.
 
 ```ts [rolldown.config.ts]

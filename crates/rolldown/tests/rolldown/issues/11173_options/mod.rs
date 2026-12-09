@@ -182,16 +182,16 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
     let output = bundler.generate().await.expect("build should succeed");
     let code = first_chunk_code(&output.assets);
     assert!(
-      code.contains("function(vue)"),
-      "expected single vue factory parameter without duplicates ({format:?}):\n{code}"
+      code.contains("function(vue$1)"),
+      "expected single raw factory parameter vue$1 without duplicates ({format:?}):\n{code}"
     );
     assert!(
-      code.contains("__toESM(vue)"),
-      "expected __toESM interop for default import ({format:?}):\n{code}"
+      code.contains("let vue = __toESM(vue$1)"),
+      "expected __toESM interop binding from raw parameter ({format:?}):\n{code}"
     );
     assert!(
-      code.contains("__reExport(demi_exports, vue)"),
-      "expected __reExport to reuse vue parameter ({format:?}):\n{code}"
+      code.contains("__reExport(demi_exports, vue$1)"),
+      "expected __reExport to copy from raw external parameter instead of __toESM wrapper ({format:?}):\n{code}"
     );
     if matches!(format, OutputFormat::Iife) {
       assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
@@ -212,7 +212,7 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       external: Some(IsExternal::from(vec!["vue".into()])),
       format: Some(format),
       name: Some("Demo".into()),
-      globals: Some(GlobalsOutputOption::FxHashMap(globals_map)),
+      globals: Some(GlobalsOutputOption::FxHashMap(globals_map.clone())),
       ..Default::default()
     })
     .expect("failed to create bundler");
@@ -234,5 +234,134 @@ async fn globals_fn_and_external_live_bindings_false_and_side_effect_free() {
       "{ Vue: { ref: (v) => v }, vue: 'raw-global-vue' }",
       "[1, true, 'raw-global-vue']",
     );
+
+    // 6. Default import + unresolved global `vue` + `export * from 'vue'`
+    let mut bundler = Bundler::new(BundlerOptions {
+      cwd: Some(fixture_dir()),
+      input: Some(vec![InputItem {
+        name: Some("main".into()),
+        import: "./main_default_global_conflict.js".into(),
+      }]),
+      external: Some(IsExternal::from(vec!["vue".into()])),
+      format: Some(format),
+      name: Some("Demo".into()),
+      globals: Some(GlobalsOutputOption::FxHashMap(globals_map.clone())),
+      ..Default::default()
+    })
+    .expect("failed to create bundler");
+    let output = bundler.generate().await.expect("build should succeed");
+    let code = first_chunk_code(&output.assets);
+    assert!(
+      code.contains("function(vue$2)"),
+      "expected raw wrapper parameter to deconflict past global and interop binding ({format:?}):\n{code}"
+    );
+    assert!(
+      code.contains("let vue$1 = __toESM(vue$2)"),
+      "expected interop binding vue$1 from raw parameter vue$2 ({format:?}):\n{code}"
+    );
+    assert!(
+      code.contains("__reExport(demi_exports, vue$2)"),
+      "expected __reExport to use raw parameter vue$2 ({format:?}):\n{code}"
+    );
+    if matches!(format, OutputFormat::Iife) {
+      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
+    }
+    assert_runs_without_require(
+      code,
+      "{ Vue: { tag: 'vue-default', ref: (v) => v }, vue: 'raw-global-vue' }",
+      "['vue-default', 1, true, 'raw-global-vue']",
+    );
+
+    // 7. Mixed-mode interop (.mjs + .js default imports) + late mutation + `export * from 'vue'`
+    let mut bundler = Bundler::new(BundlerOptions {
+      cwd: Some(fixture_dir()),
+      input: Some(vec![InputItem {
+        name: Some("main".into()),
+        import: "./main_mixed_mode.js".into(),
+      }]),
+      external: Some(IsExternal::from(vec!["vue".into()])),
+      format: Some(format),
+      name: Some("Demo".into()),
+      globals: Some(GlobalsOutputOption::FxHashMap(globals_map)),
+      ..Default::default()
+    })
+    .expect("failed to create bundler");
+    let output = bundler.generate().await.expect("build should succeed");
+    let code = first_chunk_code(&output.assets);
+    assert!(
+      code.contains("function(vue$4)"),
+      "expected raw wrapper parameter vue$4 in mixed-mode ({format:?}):\n{code}"
+    );
+    assert!(
+      code.contains("let vue$3 = __toESM(vue$4, 1)"),
+      "expected node-mode interop binding from raw parameter ({format:?}):\n{code}"
+    );
+    assert!(
+      code.contains("let vue = __toESM(vue$4)"),
+      "expected non-node-mode interop binding from raw parameter ({format:?}):\n{code}"
+    );
+    assert!(
+      code.contains("__reExport(demi_exports, vue$4)"),
+      "expected __reExport to copy from raw parameter in mixed-mode ({format:?}):\n{code}"
+    );
+    if matches!(format, OutputFormat::Iife) {
+      assert!(!code.contains("require("), "IIFE must not call require():\n{code}");
+    }
+    assert_runs_without_require(
+      code,
+      "{ Vue: { __esModule: true, tag: 'raw', default: { tag: 'esm-default' } } }",
+      "['raw', 'esm-default', 42, true]",
+    );
   }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn umd_loaded_via_real_node_cjs_require_sees_late_external_property() {
+  let late_dir = PathBuf::from(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/rolldown/issues/11173_late_external_property"
+  ));
+  let mut bundler = Bundler::new(BundlerOptions {
+    cwd: Some(late_dir),
+    input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
+    external: Some(IsExternal::from(vec!["vue".into()])),
+    format: Some(OutputFormat::Umd),
+    name: Some("Demo".into()),
+    ..Default::default()
+  })
+  .expect("failed to create bundler");
+  let output = bundler.generate().await.expect("build should succeed");
+  let code = first_chunk_code(&output.assets);
+
+  struct TempDirGuard(PathBuf);
+  impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+  let temp_dir = TempDirGuard(std::env::temp_dir().join(format!(
+    "rolldown-11173-umd-cjs-{}-{}",
+    std::process::id(),
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+  )));
+  let vue_dir = temp_dir.0.join("node_modules").join("vue");
+  std::fs::create_dir_all(&vue_dir).expect("failed to create node_modules/vue");
+  std::fs::write(vue_dir.join("index.js"), "module.exports = {};\n")
+    .expect("failed to write vue mock");
+  std::fs::write(temp_dir.0.join("bundle.cjs"), code).expect("failed to write umd bundle");
+
+  let output = Command::new("node")
+    .current_dir(&temp_dir.0)
+    .args([
+      "-e",
+      "const assert = require('node:assert/strict'); require('./bundle.cjs'); assert.equal(globalThis.result, 42);",
+    ])
+    .output()
+    .expect("failed to run node");
+  assert!(
+    output.status.success(),
+    "real Node CJS require() of UMD bundle failed:\nstdout:\n{}\nstderr:\n{}\ncode:\n{code}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr),
+  );
 }

@@ -4,7 +4,9 @@ use oxc_str::CompactStr;
 
 use crate::{
   stages::{
-    generate_stage::{FileInlineNames, order_wrap_state::OrderWrapState},
+    generate_stage::{
+      FileInlineNames, namespace_star_external_imports, order_wrap_state::OrderWrapState,
+    },
     link_stage::LinkStageOutput,
   },
   utils::{
@@ -24,7 +26,7 @@ use rolldown_common::{
   OutputFormat, StmtInfo, StmtInfos, SymbolRef, WrapKind,
 };
 use rolldown_utils::{concat_string, ecmascript::legitimize_identifier_name};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What `experimentalInlineCommonChunks` adds to one file's naming. The modules and synthetic
 /// statements of every record the file carries are named in the file's namespace, because their
@@ -265,10 +267,30 @@ pub fn deconflict_chunk_symbols(
     })
     .collect();
 
-  // Detect mixed-mode external imports: both ESM (node-mode) and non-ESM importers
-  // needing interop on the same external. Create a separate binding name for node-mode.
+  // Detect mixed-mode external imports (both ESM node-mode and non-ESM importers needing interop)
+  // and IIFE/UMD externals that need both `__toESM` interop and the un-wrapped factory parameter
+  // for non-entry `__reExport`.
   if matches!(format, OutputFormat::Iife | OutputFormat::Umd | OutputFormat::Cjs) {
     let mut node_mode_names = FxHashMap::default();
+    let mut raw_external_ns_names = FxHashMap::default();
+    let namespace_star_externals: FxHashSet<ModuleIdx> =
+      if matches!(format, OutputFormat::Iife | OutputFormat::Umd) {
+        modules
+          .iter()
+          .copied()
+          .filter_map(|idx| link_output.module_table[idx].as_normal())
+          .flat_map(|module| {
+            namespace_star_external_imports(
+              format,
+              &link_output.module_table.modules,
+              &link_output.metas,
+              module,
+            )
+          })
+          .collect()
+      } else {
+        FxHashSet::default()
+      };
     // Externals the chunk only *references* (their importing module lives in another chunk or was
     // tree-shaken away) carry no `named_imports`, but the inclusion pass still recorded how they
     // are observed — so they can be mixed-mode too. See `chunk_recorded_external_interop`.
@@ -297,6 +319,7 @@ pub fn deconflict_chunk_symbols(
       ) else {
         continue;
       };
+      let canonical_ref = link_output.symbol_db.canonical_ref_for(ext.namespace_ref);
       // Both modes are needed *and* some module here will actually read the node one. Without the
       // second test the binding is dead on arrival and only its `__toESM(mod, 1)` call survives DCE.
       if modes.node_esm
@@ -309,13 +332,23 @@ pub fn deconflict_chunk_symbols(
           named_imports,
         )
       {
-        let canonical_ref = link_output.symbol_db.canonical_ref_for(ext.namespace_ref);
         let original_name = canonical_ref.name(&link_output.symbol_db);
         let node_name = renamer.create_conflictless_name(original_name);
         node_mode_names.insert(canonical_ref, node_name);
       }
+      // Keep the raw external parameter untouched when non-entry `__reExport` reads it alongside
+      // `__toESM` interop, so late properties added to the external before `__reExport` runs are
+      // still copied instead of reading the stale `__toESM` wrapper.
+      if namespace_star_externals.contains(&ext_idx)
+        && link_output.used_external_symbols.contains(&ext.namespace_ref)
+      {
+        let original_name = canonical_ref.name(&link_output.symbol_db);
+        let raw_name = renamer.create_conflictless_name(original_name);
+        raw_external_ns_names.insert(canonical_ref, raw_name);
+      }
     }
     chunk.node_mode_external_ns_names = node_mode_names;
+    chunk.raw_external_ns_names = raw_external_ns_names;
   }
 
   let inline_names = inline.map(|inline| name_inline_bindings(&mut renamer, inline));

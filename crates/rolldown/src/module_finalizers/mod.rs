@@ -2369,11 +2369,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             let rec = &self.ctx.module.import_records[idx];
             let importee_idx = rec.resolved_module?;
             let importee = self.ctx.modules[importee_idx].as_external()?;
-            let importee_expr = Expression::new_id_ref_expr(
-              SPAN,
-              self.canonical_name_for(importee.namespace_ref),
-              self,
-            );
+            let canonical_ref = self.ctx.symbol_db.canonical_ref_for(importee.namespace_ref);
+            let importee_name =
+              self.ctx.chunk.raw_external_ns_names.get(&canonical_ref).map_or_else(
+                || self.canonical_name_for(importee.namespace_ref),
+                CompactStr::as_str,
+              );
+            let importee_expr = Expression::new_id_ref_expr(SPAN, importee_name, self);
             Some(self.external_re_export_stmt(importee_expr))
           });
           re_export_external_stmts = Some(stmts.collect());

@@ -3878,14 +3878,16 @@ fn generate_minified_names(mut value: u32) -> CompactStr {
 /// External modules referenced by `__reExport(x_exports, <binding>)` in `module`'s namespace
 /// declaration for formats (IIFE, UMD) that pass external dependencies as wrapper parameters
 /// instead of calling `require()`.
-fn namespace_star_external_imports<'a>(
+pub fn namespace_star_external_imports<'a>(
   format: OutputFormat,
   modules: &'a rolldown_common::IndexModules,
   metas: &'a crate::types::linking_metadata::LinkingMetadataVec,
   module: &'a NormalModule,
 ) -> impl Iterator<Item = ModuleIdx> + 'a {
   let meta = &metas[module.idx];
-  (matches!(format, OutputFormat::Iife | OutputFormat::Umd) && meta.namespace_included)
+  (matches!(format, OutputFormat::Iife | OutputFormat::Umd)
+    && meta.namespace_included
+    && !meta.native_chunk_namespace)
     .then_some(meta.star_exports_from_external_modules.as_slice())
     .into_iter()
     .flatten()

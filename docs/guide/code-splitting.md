@@ -118,7 +118,7 @@ See [how chunk groups pull in dependencies](/in-depth/manual-code-splitting#why-
 
 ## Run a module on first use {#load-code-before-evaluating-it}
 
-The sections above decide which chunk holds each module and when the browser downloads that chunk.
+Some modules do setup work at the top level that the app does not need right away.
 Normally, a module runs before any code can read its exports.
 
 Use `import defer` to load a module and delay its evaluation until code reads one of its exports.

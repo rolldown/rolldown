@@ -1,6 +1,7 @@
 # Getting Started
 
 Write a TypeScript word counter, bundle it, and run the JavaScript in Node.js.
+Keep this project, because Core Concepts and several other guide pages extend it.
 
 ## Install Rolldown {#installation}
 
@@ -34,6 +35,9 @@ vp add -D rolldown
 
 ## Write the entry
 
+An entry is a file where Rolldown starts following imports.
+Here the entry is `src/main.ts`, which imports the word counter from `src/words.ts`.
+
 ```ts [src/words.ts]
 export function countWords(text: string) {
   return text.trim().split(/\s+/u).filter(Boolean).length;
@@ -57,6 +61,7 @@ Node prints `4`. Open `dist/main.mjs` to see the word counter and its caller in 
 
 ## Use a config file {#using-the-config-file}
 
+Typing the entry and output path for every build gets repetitive.
 Create a configuration file next to `package.json`.
 
 ```ts [rolldown.config.ts]

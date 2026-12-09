@@ -1,5 +1,12 @@
 # Building a Library
 
+::: info About this page
+- **Read this page when** you publish your code as an npm package.
+- **Read first:** [Core Concepts](./core-concepts), for the reading-time entry that the subpath example publishes.
+- **Go deeper:** [Non-ESM Output Formats](/in-depth/non-esm-output-formats), for what changes in CommonJS output, such as top-level `await` and `import.meta`.
+:::
+
+Library builds produce the files that other projects import from your package.
 Package the [word counter](./getting-started) so consumers can load it with either `import` or `require`.
 
 ## Build ES module and CommonJS outputs
@@ -80,6 +87,7 @@ See [how to write `sideEffects`](/guide/tree-shaking#describe-a-packages-side-ef
 
 ## Keep a peer dependency external
 
+Rolldown bundles the packages that your code imports unless you mark them external.
 If the package exposes a React component, declare `react` as a peer dependency and tell Rolldown to keep React imports in the output.
 
 ```ts

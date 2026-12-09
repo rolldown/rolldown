@@ -1,0 +1,7 @@
+{
+  "_comment": "Without tree shaking, a bare `import.source()` of a bundled `.wasm` file keeps the derived module, so the output compiles the file, as Node.js does.",
+  "config": {
+    "platform": "node",
+    "treeshake": false
+  }
+}

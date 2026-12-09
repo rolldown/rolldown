@@ -6,6 +6,7 @@ use crate::esm_init_obligations::{
   for_each_init_obligation_record,
 };
 use crate::utils::chunk::conflict_resolver::{ConflictResolver, deconflict_order_key};
+use crate::utils::chunk::determine_export_mode::classify_export_mode;
 use crate::utils::chunk::normalize_preserve_entry_signature;
 use crate::utils::external_import_interop::external_import_needs_interop;
 use itertools::{Itertools, multizip};
@@ -14,10 +15,10 @@ use oxc_str::CompactStr;
 use rolldown_common::{
   ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EcmaViewMeta, EntryPointKind, ExportsKind,
   ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason,
-  NamedImport, NormalModule, OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures,
-  RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord, RuntimeHelper, StaticImport,
-  StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedSymbolRefs,
-  UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  NamedImport, NormalModule, OutputExports, OutputFormat, PostChunkOptimizationOperation,
+  PreserveEntrySignatures, RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord,
+  RuntimeHelper, StaticImport, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
+  SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -224,6 +225,7 @@ impl GenerateStage<'_> {
     // rendering CJS cross-chunk references — sees exactly this pass's derivation; the what-if
     // passes (prediction, the entry-facade edge query) never write at all.
     self.commit_symbol_chunk_table(&symbol_chunk_table);
+    self.mark_namespace_star_externals_used(chunk_graph);
 
     #[cfg(debug_assertions)]
     self.debug_assert_module_level_static_import_prediction(
@@ -1264,7 +1266,8 @@ impl GenerateStage<'_> {
     }
     // Ensure the external module is imported in case it has side effects. An `export * from`
     // record is imported by its chunk when `external_star_needs_chunk_import` is true (unless a
-    // deferred CJS closure loads it lazily).
+    // deferred CJS closure loads it lazily). A source phase import never evaluates the external,
+    // so its side effects do not count.
     if matches!(import_record.kind, ImportKind::Import)
       && chunk_graph.external_star_needs_chunk_import(
         chunk_idx,
@@ -1276,6 +1279,7 @@ impl GenerateStage<'_> {
         self.options.format,
       )
       && !self.is_lazy_external_import(importer_idx, import_record)
+      && !import_record.is_source_phase()
     {
       imports_from_external_modules.entry(external_module_idx).or_default();
     }
@@ -1455,6 +1459,15 @@ impl GenerateStage<'_> {
               }
             });
 
+          for external_idx in namespace_star_external_imports(
+            self.options.format,
+            &self.link_output.module_table.modules,
+            &self.link_output.metas,
+            module,
+          ) {
+            imports_from_external_modules.entry(external_idx).or_default();
+          }
+
           let module_is_in_this_chunk = chunk_graph.module_to_chunk[module.idx] == Some(chunk_id);
           let mut local_declared = SmallSymbolBitSet::default();
 
@@ -1485,7 +1498,7 @@ impl GenerateStage<'_> {
                 }
               }
 
-              // A module served by its chunk's native ESM namespace never renders
+              // A module served by its chunk's native namespace never renders
               // `var x_exports = __exportAll(...)`. Its exports are already registered as entry
               // export dependencies, so skip the namespace statement's references (notably
               // `__exportAll`) to avoid spurious runtime chunk imports.
@@ -1791,6 +1804,33 @@ impl GenerateStage<'_> {
     let symbols = &mut self.link_output.symbol_db;
     for (&symbol_ref, &chunk_idx) in &table.overrides {
       symbols.get_mut(symbol_ref).chunk_idx = Some(chunk_idx);
+    }
+  }
+
+  fn mark_namespace_star_externals_used(&mut self, chunk_graph: &ChunkGraph) {
+    if !matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd) {
+      return;
+    }
+    let link_output = &mut *self.link_output;
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if !chunk_graph.chunk_is_live(chunk_idx) {
+        continue;
+      }
+      for &module_idx in &chunk.modules {
+        if let Some(module) = link_output.module_table[module_idx].as_normal() {
+          for external_idx in namespace_star_external_imports(
+            self.options.format,
+            &link_output.module_table.modules,
+            &link_output.metas,
+            module,
+          ) {
+            let external = link_output.module_table[external_idx]
+              .as_external()
+              .expect("should be external module");
+            link_output.used_external_symbols.insert(external.namespace_ref);
+          }
+        }
+      }
     }
   }
 
@@ -2555,11 +2595,8 @@ impl GenerateStage<'_> {
             });
           // Check if the import is from another chunk
           if chunk_id != importee_chunk_idx {
-            let import_chunk_namespace =
-              self.link_output.module_table[import_ref.owner].as_normal().is_some_and(|module| {
-                module.namespace_object_ref == import_ref
-                  && self.link_output.metas[module.idx].native_chunk_namespace
-              });
+            let import_chunk_namespace = self.link_output.metas[import_ref.owner]
+              .is_native_namespace(&self.link_output.module_table[import_ref.owner], import_ref);
             index_cross_chunk_imports[chunk_id].insert(importee_chunk_idx);
             let imports_from_other_chunks = &mut index_imports_from_other_chunks[chunk_id];
             imports_from_other_chunks
@@ -2930,11 +2967,11 @@ impl GenerateStage<'_> {
     }
   }
 
-  /// Decide which preserved ESM modules can expose their own chunk's native module namespace
-  /// (`import * as ns from './module.js'`) instead of synthesizing and exporting a
-  /// `var module_exports = __exportAll(...)` object.
+  /// Decide which preserved modules can expose their own chunk's native module namespace
+  /// (`import * as ns from './module.js'` or `require('./module.cjs')`) instead of synthesizing
+  /// and exporting a `var module_exports = __exportAll(...)` object.
   ///
-  /// Native namespace imports are sound only when the preserved chunk's emitted ESM exports match
+  /// Native namespace imports are sound only when the preserved chunk's emitted exports match
   /// the module's exact static namespace interface:
   /// - **Completeness**: every canonical export of the module is live and emitted on the chunk
   ///   (no exports lost to constant inlining, JSON key inlining, or dynamic star re-exports).
@@ -2953,7 +2990,9 @@ impl GenerateStage<'_> {
       meta.native_chunk_namespace = false;
     }
     if !self.options.preserve_modules
-      || !matches!(self.options.format, OutputFormat::Esm)
+      || !matches!(self.options.format, OutputFormat::Esm | OutputFormat::Cjs)
+      || (matches!(self.options.format, OutputFormat::Cjs)
+        && matches!(self.options.preserve_entry_signatures, PreserveEntrySignatures::False))
       || self.options.is_dev_mode_enabled()
     {
       return;
@@ -3025,6 +3064,19 @@ impl GenerateStage<'_> {
         || !matches!(chunk.kind, ChunkKind::EntryPoint { module, .. } if module == module_idx)
         || chunk_graph.common_chunk_exported_facade_chunk_namespace.contains_key(&chunk_idx)
         || order_state.synthetic_statements_for_chunk(chunk_idx).next().is_some()
+      {
+        continue;
+      }
+      // Namespace reuse requires a named CJS exports object. In automatic default mode,
+      // `require()` returns the default value directly.
+      if matches!(self.options.format, OutputFormat::Cjs)
+        && !matches!(
+          classify_export_mode(
+            self.options.exports,
+            meta.canonical_exports(false).map(|(name, _)| name.as_str()),
+          ),
+          OutputExports::Named
+        )
       {
         continue;
       }
@@ -3172,7 +3224,9 @@ impl GenerateStage<'_> {
 
   #[cfg(debug_assertions)]
   fn debug_assert_native_chunk_namespaces(&self, chunk_graph: &ChunkGraph) {
-    if !self.options.preserve_modules || !matches!(self.options.format, OutputFormat::Esm) {
+    if !self.options.preserve_modules
+      || !matches!(self.options.format, OutputFormat::Esm | OutputFormat::Cjs)
+    {
       return;
     }
     for chunk in chunk_graph.chunk_table.iter() {
@@ -3861,4 +3915,26 @@ fn generate_minified_names(mut value: u32) -> CompactStr {
   }
   // SAFETY: every byte written comes from `FREQUENT_CHARS`, which is ASCII.
   CompactStr::new(unsafe { std::str::from_utf8_unchecked(&buffer[..len]) })
+}
+
+/// External modules referenced by `__reExport(x_exports, <binding>)` in `module`'s namespace
+/// declaration for formats (IIFE, UMD) that pass external dependencies as wrapper parameters
+/// instead of calling `require()`.
+pub fn namespace_star_external_imports<'a>(
+  format: OutputFormat,
+  modules: &'a rolldown_common::IndexModules,
+  metas: &'a crate::types::linking_metadata::LinkingMetadataVec,
+  module: &'a NormalModule,
+) -> impl Iterator<Item = ModuleIdx> + 'a {
+  let meta = &metas[module.idx];
+  (matches!(format, OutputFormat::Iife | OutputFormat::Umd)
+    && meta.namespace_included
+    && !meta.native_chunk_namespace)
+    .then_some(meta.star_exports_from_external_modules.as_slice())
+    .into_iter()
+    .flatten()
+    .filter_map(|&rec_idx| {
+      let importee_idx = module.import_records[rec_idx].resolved_module?;
+      modules[importee_idx].is_external().then_some(importee_idx)
+    })
 }

@@ -105,7 +105,7 @@ __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["dep.js","hmr.js","reexport.js","shadow.js"],localCount:4,edges:[[],[2,3],[0],[0]],nums:[0,1,3,4]});
 //#region dep.js
 __rolldown_payload__.registerFactory("dep.js", (function(__rolldown_module_id__) {

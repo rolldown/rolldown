@@ -120,7 +120,7 @@ export { value };
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["hmr.js","route.js"],localCount:1,edges:[[]],dynamicEdges:{0:[1]},nums:[1,4]});
 //#region hmr.js
 import * as import$hmr$2ejs_0_node_assert_strict from "node:assert/strict";
@@ -152,7 +152,7 @@ __rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__)
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 2);
 __rolldown_payload__.registerGraph({ids:["dep.js","route.js","shared.js"],localCount:2,edges:[[],[2,0]],nums:[0,4,5]});
 //#region dep.js
 __rolldown_payload__.registerFactory("dep.js", (function(__rolldown_module_id__) {

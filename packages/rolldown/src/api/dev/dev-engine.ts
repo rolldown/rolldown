@@ -185,15 +185,17 @@ export class DevEngine {
    * `import()` in a pulled module.
    *
    * @param query - The query string of the client's request,
-   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>`. Each set is `b` and a
-   * base64url bitset, or `d` and base64url gap varints. `l` names the targets
-   * of lazy `import()` calls: a route that is not in the module graph yet is
-   * compiled first. Other keys are ignored. A query longer than the runtime's
-   * `maxQueryLength` reaches the dev server first as the body of
-   * `POST <haveUrl()>`, and the request then carries only
-   * `t=<token>&n=<nonce>`. The dev server stores the body and passes the stored
-   * query here, not the token. A query with no `g` is read as of the generation
-   * of the last output.
+   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>&n=<nonce>`. Each set is
+   * `b` and a base64url bitset, or `d` and base64url gap varints. `l` names the
+   * targets of lazy `import()` calls: a route that is not in the module graph
+   * yet is compiled first. The payload passes `n` back to the runtime, which
+   * uses it to know which pull a payload answers and when to release it
+   * (`onPayloadReleased`). So pass `n` through unchanged. Other keys are
+   * ignored. A query longer than the runtime's `maxQueryLength` reaches the dev
+   * server first as the body of `POST <haveUrl()>`, and the request then
+   * carries only `t=<token>&n=<nonce>`. The dev server stores the body, which
+   * holds the same `n`, and passes the stored query here, not the token. A
+   * query with no `g` is read as of the generation of the last output.
    * @returns The payload, or `{ type: 'Reload' }` when the client must reload
    * (it belongs to another engine, its generation is too old to catch up, or
    * the query is bad). With `sourcemap: true` or `'hidden'`, `sourcemap` is the

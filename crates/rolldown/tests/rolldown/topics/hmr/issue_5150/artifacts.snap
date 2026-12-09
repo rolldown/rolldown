@@ -106,7 +106,7 @@ sayMessage();
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["bar.js","common.js","foo.js","messenger.js"],localCount:4,edges:[[1],[],[1],[2,0,1]],nums:[0,1,2,4]});
 //#region bar.js
 __rolldown_payload__.registerFactory("bar.js", (function(__rolldown_module_id__) {

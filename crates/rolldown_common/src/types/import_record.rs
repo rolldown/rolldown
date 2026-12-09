@@ -83,6 +83,9 @@ bitflags::bitflags! {
     const UseCachedEsmRequire = 1 << 13;
     /// Binding redeclarations or direct eval can expose more namespace keys.
     const DynamicImportNamespaceUncertain = 1 << 14;
+    /// The record is a source phase import: `import source x from 'mod'` or `import.source('mod')`.
+    /// See internal-docs/source-phase-imports/implementation.md.
+    const SourcePhase = 1 << 15;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }
@@ -115,6 +118,10 @@ impl<State: Debug + Clone> ImportRecord<State> {
 
   pub fn is_defer_phase(&self) -> bool {
     self.meta.contains(ImportRecordMeta::DeferPhase)
+  }
+
+  pub fn is_source_phase(&self) -> bool {
+    self.meta.contains(ImportRecordMeta::SourcePhase)
   }
 }
 

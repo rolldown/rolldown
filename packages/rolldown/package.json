@@ -176,10 +176,14 @@
     ],
     "wasm": {
       "initialMemory": 16384,
+      "threadlessInitialMemory": 128,
       "browser": {
         "fs": true,
         "asyncInit": true,
         "errorEvent": true
+      },
+      "emscripten": {
+        "stackSizeBytes": 4194304
       }
     }
   },

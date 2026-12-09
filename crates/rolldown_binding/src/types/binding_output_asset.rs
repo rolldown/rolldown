@@ -131,7 +131,12 @@ fn js_owned_uint8_array<'env>(
   let mut array_buffer = std::ptr::null_mut();
   napi::check_status!(
     unsafe {
-      emnapi_create_arraybuffer_copy(env.raw(), data.as_ptr().cast(), data.len(), &mut array_buffer)
+      emnapi_create_arraybuffer_copy(
+        env.raw(),
+        data.as_ptr().cast(),
+        data.len(),
+        &raw mut array_buffer,
+      )
     },
     "Failed to create the JS-owned ArrayBuffer copy of an asset source"
   )?;
@@ -144,7 +149,7 @@ fn js_owned_uint8_array<'env>(
         data.len(),
         array_buffer,
         0,
-        &mut typed_array,
+        &raw mut typed_array,
       )
     },
     "Failed to create the Uint8Array view over the JS-owned asset source"

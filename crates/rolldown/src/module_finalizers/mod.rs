@@ -1774,12 +1774,22 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         // ```js
         // import React from './node_modules/react/index.js';
         // ```
-        if merge_info.is_some() {
-          let chunk_idx = self.ctx.chunk_idx;
-          if let Some(symbol_ref_to_be_merged) =
-            self.ctx.chunk_graph.finalized_cjs_ns_map_idx_vec[chunk_idx].get(&rec.namespace_ref)
-          {
+        // The first importer in the chunk declares the namespace of each interop mode.
+        let mut other_mode_namespace = None;
+        if let Some(info) = merge_info {
+          let cjs_ns_map = &self.ctx.chunk_graph.finalized_cjs_ns_map_idx_vec[self.ctx.chunk_idx];
+          if let Some(symbol_ref_to_be_merged) = cjs_ns_map.get(&rec.namespace_ref) {
             if symbol_ref_to_be_merged != &rec.namespace_ref {
+              return true;
+            }
+            other_mode_namespace = info
+              .namespace_refs
+              .iter()
+              .copied()
+              .find(|ns| *ns != rec.namespace_ref && cjs_ns_map.get(ns) == Some(ns));
+            if other_mode_namespace.is_some_and(|ns| {
+              self.ctx.modules[ns.owner].exec_order() < self.ctx.module.exec_order
+            }) {
               return true;
             }
           }
@@ -1806,6 +1816,21 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           };
           let init_expr = self.cjs_import_init_expr(resolved_module_idx, needs_toesm);
           *stmt = Statement::new_var_decl(binding_name_for_wrapper_call_ret, init_expr, self);
+          if let Some(ns) = other_mode_namespace
+            && let Statement::VariableDeclaration(decl) = stmt
+          {
+            let node_mode = self.ctx.modules[ns.owner]
+              .as_normal()
+              .expect("namespace owner is a normal module")
+              .should_consider_node_esm_spec_for_static_import();
+            let to_esm = self.finalized_expr_for_runtime_symbol("__toESM");
+            let require_call = self.cjs_import_init_expr(resolved_module_idx, false);
+            let init = Expression::new_to_esm_wrapper(to_esm, require_call, node_mode, self);
+            let name = ast::Str::from_str_in(self.canonical_name_for(ns), self);
+            let id = ast::BindingPattern::new_binding_identifier(SPAN, name, self);
+            let declarator = ast::VariableDeclarator::new(SPAN, id, None, Some(init), false, self);
+            decl.declarations.push(declarator);
+          }
           if rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) {
             self.declare_cjs_star_named_exports(stmt, rec_idx, binding_name_for_wrapper_call_ret);
           }

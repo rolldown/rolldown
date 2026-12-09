@@ -6,8 +6,12 @@ import vm from 'node:vm';
 import type { InputOptions, OutputOptions, Plugin } from 'rolldown';
 import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev, viteLoadFallbackPlugin } from 'rolldown/experimental';
+import { isSingleThread } from '@tests/runtime-flavor';
 import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
-import { expect, test, vi } from 'vitest';
+import { expect, test as vitestTest, vi } from 'vitest';
+
+// `dev()` needs MultiThread (`devSupported`).
+const test = vitestTest.skipIf(isSingleThread);
 
 const TEST_TIMEOUT = 60_000;
 

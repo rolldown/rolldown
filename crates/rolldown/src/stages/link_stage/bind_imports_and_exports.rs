@@ -18,7 +18,6 @@ use rolldown_error::{
   AmbiguousExternalNamespaceModule, BuildDiagnostic, Diagnostics, EventKindSwitcher,
   NamespaceConflictExporter,
 };
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
   ecmascript::{
@@ -370,36 +369,41 @@ impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn bind_imports_and_exports(&mut self) {
     // Initialize `resolved_exports` to prepare for matching imports with exports
-    self.metas.par_iter_mut_enumerated().for_each(|(module_id, meta)| {
-      let Module::Normal(module) = &self.module_table[module_id] else {
-        return;
-      };
-      let mut resolved_exports = module
-        .named_exports
-        .iter()
-        .map(|(name, local)| {
-          (name.clone(), ResolvedExport::new(local.referenced, local.came_from_commonjs))
-        })
-        .collect::<FxHashMap<_, _>>();
+    self
+      .metas
+      .par_iter_mut_enumerated()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
+      .for_each(|(module_id, meta)| {
+        let Module::Normal(module) = &self.module_table[module_id] else {
+          return;
+        };
+        let mut resolved_exports = module
+          .named_exports
+          .iter()
+          .map(|(name, local)| {
+            (name.clone(), ResolvedExport::new(local.referenced, local.came_from_commonjs))
+          })
+          .collect::<FxHashMap<_, _>>();
 
-      let mut module_stack = vec![];
-      // Strict initialization routing and retained-path tracking share this star-export origin map.
-      let mut star_export_record_by_name =
-        self.options.is_strict_execution_order_enabled().then(FxHashMap::default);
-      if module.has_star_export() || module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
-        Self::add_exports_for_export_star(
-          &self.module_table.modules,
-          &mut resolved_exports,
-          star_export_record_by_name.as_mut(),
-          module_id,
-          &mut module_stack,
-          None,
-          None,
-        );
-      }
-      meta.resolved_exports = resolved_exports;
-      meta.star_export_record_by_name = star_export_record_by_name.unwrap_or_default();
-    });
+        let mut module_stack = vec![];
+        // Strict initialization routing and retained-path tracking share this star-export origin map.
+        let mut star_export_record_by_name =
+          self.options.is_strict_execution_order_enabled().then(FxHashMap::default);
+        if module.has_star_export() || module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
+        {
+          Self::add_exports_for_export_star(
+            &self.module_table.modules,
+            &mut resolved_exports,
+            star_export_record_by_name.as_mut(),
+            module_id,
+            &mut module_stack,
+            None,
+            None,
+          );
+        }
+        meta.resolved_exports = resolved_exports;
+        meta.star_export_record_by_name = star_export_record_by_name.unwrap_or_default();
+      });
     let side_effects_modules = self
       .module_table
       .modules
@@ -477,7 +481,7 @@ impl LinkStage<'_> {
       self.shim_missing_namespace_exports();
     }
 
-    self.metas.par_iter_mut().for_each(|meta| {
+    self.metas.par_iter_mut().with_min_len(rolldown_utils::rayon::MIN_LEN_HEAVY).for_each(|meta| {
       let mut sorted_and_non_ambiguous_resolved_exports = vec![];
       'next_export: for (exported_name, resolved_export) in &meta.resolved_exports {
         if let Some(potentially_ambiguous_symbol_refs) =
@@ -666,7 +670,7 @@ impl LinkStage<'_> {
 
     let idx_to_symbol_ref_to_module_idx_map = self
       .module_table
-      .par_iter_enumerated()
+      .par_iter_enumerated().with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .filter_map(|(idx, module)| {
         // a cjs module could only be referenced by normal modules.
         let module = module.as_normal()?;
@@ -1006,6 +1010,7 @@ impl LinkStage<'_> {
         .modules
         .par_iter()
         .zip(self.stmt_infos.par_iter())
+        .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
         .map(|(module, stmt_infos)| match module {
           Module::Normal(_) => self.collect_non_splittable_json_defaults(stmt_infos),
           Module::External(_) => FxHashSet::default(),
@@ -1023,6 +1028,7 @@ impl LinkStage<'_> {
       .modules
       .par_iter()
       .zip(self.stmt_infos.par_iter())
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .map(|(module, stmt_infos)| match module {
         Module::Normal(module) => {
           let mut resolved_map = FxHashMap::default();

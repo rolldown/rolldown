@@ -1,9 +1,10 @@
 use std::sync::{
-  Arc, Mutex,
+  Arc,
   atomic::{AtomicBool, Ordering},
 };
 
 use arcstr::ArcStr;
+use parking_lot::Mutex;
 use rolldown_common::{
   EmittedAsset, EmittedChunk, EmittedPrebuiltChunk, JsModuleMeta, JsModuleMetaEntry, Log, LogLevel,
   side_effects::HookSideEffects,
@@ -28,6 +29,7 @@ pub struct ModuleCacheRecorder {
   /// whatever importer they get.
   module_id: ArcStr,
   not_cacheable: AtomicBool,
+  // The JS thread takes these locks, and a std lock would trap on a browser's main thread.
   not_cacheable_reason: Mutex<Option<String>>,
   effects: Mutex<RecordedEffects>,
   #[debug(skip)]
@@ -100,9 +102,7 @@ impl ModuleCacheRecorder {
   /// The module gets no saved result. The first reason is kept for debugging.
   pub fn mark_not_cacheable(&self, reason: impl FnOnce() -> String) {
     if !self.not_cacheable.swap(true, Ordering::Relaxed) {
-      if let Ok(mut slot) = self.not_cacheable_reason.lock() {
-        *slot = Some(reason());
-      }
+      *self.not_cacheable_reason.lock() = Some(reason());
     }
   }
 
@@ -111,7 +111,7 @@ impl ModuleCacheRecorder {
   }
 
   pub fn not_cacheable_reason(&self) -> Option<String> {
-    self.not_cacheable_reason.lock().ok().and_then(|slot| slot.clone())
+    self.not_cacheable_reason.lock().clone()
   }
 
   pub fn record(&self, action: RecordedAction) {
@@ -123,30 +123,33 @@ impl ModuleCacheRecorder {
     {
       observer.registered(&self.module_id, path);
     }
-    if let Ok(mut effects) = self.effects.lock() {
-      effects.actions.push(action);
-    }
+    self.effects.lock().actions.push(action);
   }
 
   pub fn record_hook_side_effects(&self, value: HookSideEffects) {
-    if let Ok(mut effects) = self.effects.lock() {
-      effects.hook_side_effects = Some(value);
-    }
+    self.effects.lock().hook_side_effects = Some(value);
   }
 
   pub fn record_js_meta(&self, entries: Vec<JsModuleMetaEntry>) {
-    if let Ok(mut effects) = self.effects.lock() {
-      effects.js_meta.merge(entries);
-    }
+    self.effects.lock().js_meta.merge(entries);
   }
 
   /// The number of actions recorded so far. The module task reads it when `transform` has
   /// ended, to tell the actions of `load` and `transform` from the actions of the resolve hooks.
   pub fn action_count(&self) -> usize {
-    self.effects.lock().map_or(0, |effects| effects.actions.len())
+    self.effects.lock().actions.len()
+  }
+
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds both
+  /// locks.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, then: impl FnOnce()) {
+    let _reason = self.not_cacheable_reason.lock();
+    let _effects = self.effects.lock();
+    then();
   }
 
   pub fn take_effects(&self) -> RecordedEffects {
-    self.effects.lock().map(|mut effects| std::mem::take(&mut *effects)).unwrap_or_default()
+    std::mem::take(&mut *self.effects.lock())
   }
 }

@@ -9,6 +9,7 @@ import { globSync } from 'glob';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(__dirname, 'src');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
+const WASI_SINGLE_TARGET = 'wasm32-wasip1';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
 
 const args = process.argv.slice(2);
@@ -19,9 +20,15 @@ const buildCommand = createBuildCommand(args);
 const argsOptions = buildCommand.getOptions();
 configureWasiRustc(argsOptions.target);
 
+// `napi.targets` lists only the threaded WASI flavor, and napi deletes an unlisted
+// flavor's files from its output directory, so the threadless flavor
+// (`@rolldown/workerd`) builds into its own one.
+// See internal-docs/workerd-managed-instance/implementation.md.
+const outputDir = argsOptions.target === WASI_SINGLE_TARGET ? 'src/wasip1' : 'src';
+
 const napiArgs = {
   ...argsOptions,
-  outputDir: './src',
+  outputDir: `./${outputDir}`,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
   platform: true,
   package: 'rolldown_binding',
@@ -31,7 +38,10 @@ const napiArgs = {
   // flags, cargo config, dependency graph) but never the Rust source, so the
   // cache can retain declarations after the Rust binding metadata changes.
   // WASI builds must regenerate their exact declaration surface.
-  dtsCache: argsOptions.target === WASI_THREADS_TARGET ? false : argsOptions.dtsCache,
+  dtsCache:
+    argsOptions.target === WASI_THREADS_TARGET || argsOptions.target === WASI_SINGLE_TARGET
+      ? false
+      : argsOptions.dtsCache,
   constEnum: false,
 };
 
@@ -42,11 +52,16 @@ try {
   await task;
   if (argsOptions.target === WASI_THREADS_TARGET) {
     validateWasiReactorArtifacts();
+  } else if (argsOptions.target === WASI_SINGLE_TARGET) {
+    // napi also writes its root loaders here; nothing loads them.
+    for (const name of ['binding.cjs', 'binding.d.cts', 'browser.js']) {
+      rmSync(join(__dirname, outputDir, name), { force: true });
+    }
   }
 } catch (error) {
   // remove previous build artifacts
   console.error(error);
-  for (const file of globSync('src/rolldown-binding.*.{node,wasm}', {
+  for (const file of globSync(`${outputDir}/rolldown-binding.*.{node,wasm}`, {
     absolute: true,
     cwd: __dirname,
   })) {
@@ -56,7 +71,7 @@ try {
 }
 
 function configureWasiRustc(target: unknown): void {
-  if (target !== WASI_THREADS_TARGET) return;
+  if (target !== WASI_THREADS_TARGET && target !== WASI_SINGLE_TARGET) return;
 
   // RUSTC must be the real toolchain binary, not the rustup shim, so the wasi
   // link step can locate crt1-reactor.o.

@@ -9,7 +9,7 @@ use rolldown_common::{BundleMode, ModuleIdx, ScanMode};
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
 #[cfg(feature = "experimental")]
-use std::{mem, sync::atomic::Ordering};
+use std::mem;
 #[cfg(feature = "experimental")]
 use sugar_path::SugarPath;
 
@@ -24,6 +24,10 @@ impl Bundler {
     // cache. Load promises must not outlive the build whose native module infos they refer to.
     if let Some(invalidate_js_side_cache) = &self.options().invalidate_js_side_cache {
       invalidate_js_side_cache.call().await?;
+    }
+    // The previous build ends for what JS keeps of it. See `BundleHandle::finish`.
+    if let Some(handle) = &self.last_bundle_handle {
+      handle.finish();
     }
     let cache = mem::take(&mut self.cache);
     let mut bundle = self.bundle_factory.create_bundle(bundle_mode, Some(cache))?;
@@ -47,7 +51,7 @@ impl Bundler {
     if let Some(handle) = &self.last_bundle_handle
       && handle.close_hooks_completed()
     {
-      handle.closed.store(true, Ordering::SeqCst);
+      handle.mark_closed();
     }
     result
   }

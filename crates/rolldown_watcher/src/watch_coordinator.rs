@@ -205,6 +205,10 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
         return false;
       }
 
+      if !self.await_handler_or_close(self.tasks[task_index].close_last_build()).await {
+        return false;
+      }
+
       let task = &mut self.tasks[task_index];
       match task.build(task_index).await {
         Ok(BuildOutcome::Success(data)) => {
@@ -249,12 +253,13 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
     self.await_handler_or_close(self.handler.on_restart()).await
   }
 
-  /// Await a consumer event callback while keeping close re-entrant.
+  /// Await a consumer event callback, or the close of the previous build, while keeping close
+  /// re-entrant.
   ///
-  /// A callback may call and await `watcher.close()`. Waiting only for the callback would deadlock:
-  /// close waits for this coordinator, while the coordinator waits for the callback. On close, drop
-  /// only the Rust-side wait for the callback; the JavaScript promise keeps running, and the
-  /// coordinator performs the complete close sequence before `watcher.close()` resolves.
+  /// A callback or a `closeBundle` hook may call and await `watcher.close()`. Waiting only for it
+  /// would deadlock: close waits for this coordinator, while the coordinator waits for the callback.
+  /// On close, drop only the Rust-side wait for the callback; the JavaScript promise keeps running,
+  /// and the coordinator performs the complete close sequence before `watcher.close()` resolves.
   async fn await_handler_or_close<F>(&self, handler: F) -> bool
   where
     F: Future<Output = ()>,
@@ -336,9 +341,7 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
 
       // Close all bundlers
       for task in &self.tasks {
-        if let Err(e) = task.close().await {
-          tracing::error!("Error closing bundler: {e:?}");
-        }
+        task.close().await;
       }
 
       self.handler.on_close().await;
@@ -421,8 +424,8 @@ mod tests {
     async fn on_close(&self) {}
   }
 
-  #[tokio::test]
-  async fn zero_build_delay_builds_queued_changes_together() {
+  #[test]
+  fn zero_build_delay_builds_queued_changes_together() {
     let dir = TestDir::new("rolldown-watcher-zero-delay");
     let entry = dir.path().join("main.js");
     std::fs::write(&entry, "export const value = 1;\n").unwrap();
@@ -466,7 +469,7 @@ mod tests {
       closed,
       Arc::new(Event::new()),
     );
-    coordinator.run().await;
+    rolldown_utils::futures::block_on(coordinator.run());
 
     // One rebuild, started only after all three messages were taken.
     assert_eq!(*taken_at_restart.lock().unwrap(), vec![3]);

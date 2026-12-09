@@ -1,3 +1,4 @@
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use std::sync::OnceLock;
 
 use oxc::semantic::SymbolId;
@@ -191,6 +192,7 @@ impl LinkStage<'_> {
     let refined_flags: Vec<(ModuleIdx, Vec<(StmtInfoIdx, StmtEvalFlags)>)> = self
       .ast_table
       .par_iter_mut_enumerated()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .filter_map(|(module_idx, ast)| {
         let module = self.module_table[module_idx].as_normal()?;
         let lookup_for_stmt = |stmt_idx| LinkedConstantLookup {

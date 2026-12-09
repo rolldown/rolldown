@@ -8,9 +8,12 @@ import type { DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev } from 'rolldown/experimental';
 import { parseSync } from 'rolldown/utils';
 import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
-import { isWasiTest } from 'rolldown-tests/utils';
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
-import { expect, test } from 'vitest';
+import { isSingleThread, isWasiTest } from '@tests/runtime-flavor';
+import { expect, test as vitestTest } from 'vitest';
+
+// `dev()` needs MultiThread (`devSupported`).
+const test = vitestTest.skipIf(isSingleThread);
 
 const TEST_TIMEOUT = 60_000;
 

@@ -10,7 +10,7 @@ use std::any::Any;
 use std::{future::Future, pin::Pin};
 
 use napi::{
-  Env,
+  Env, JsValue,
   bindgen_prelude::{PromiseRaw, ToNapiValue},
 };
 use napi_derive::napi;
@@ -24,37 +24,46 @@ pub use normalize_binding_transform_options::normalize_binding_transform_options
 
 /// Spawn the future of an async binding method and return its promise.
 ///
-/// Boxing gives every async body one tokio task harness per output type, at one heap allocation
+/// Boxing gives every async body one task harness per output type, at one heap allocation
 /// per call.
-/// On wasm, the call also holds the shared runtime until its promise settles, so every async
-/// binding method that spawns, including the per-hook `this.resolve()` and `this.load()`, goes
-/// through here.
 pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
   env: &Env,
   fut: impl 'static + Send + Future<Output = napi::Result<T>>,
 ) -> napi::Result<PromiseRaw<'_, T>> {
-  let fut: Pin<Box<dyn Future<Output = napi::Result<T>> + Send>> = Box::pin(fut);
-  #[cfg(all(target_family = "wasm", tokio_unstable))]
-  {
-    // Calls retain the runtime until their JS promise settles.
-    // See internal-docs/rust-classic-bundler/implementation.md.
-    crate::start_async_runtime();
-    let result = napi::bindgen_prelude::execute_tokio_future_with_finalize_callback(
-      env.raw(),
-      fut,
-      |env, value| unsafe { T::to_napi_value(env, value) },
-      Some(Box::new(|_| crate::shutdown_async_runtime())),
-    );
-    match result {
-      Ok(promise) => Ok(PromiseRaw::new(env.raw(), promise)),
-      Err(error) => {
-        crate::shutdown_async_runtime();
-        Err(error)
+  let fut: Pin<Box<dyn Future<Output = napi::Result<ResolvedValue<T>>> + Send>> =
+    Box::pin(async move { fut.await.map(ResolvedValue) });
+  let promise = env.spawn_future(fut)?;
+  Ok(PromiseRaw::new(env.raw(), promise.raw()))
+}
+
+/// The value of a settled binding future, converted for its promise. If the conversion throws,
+/// napi-rs settles while the exception is pending, which Node-API refuses, so the promise never
+/// settles: take the exception and reject with the thrown value instead. Remove once napi-rs does
+/// this itself (napi-rs/napi-rs#3768).
+struct ResolvedValue<T>(T);
+
+impl<T: ToNapiValue> ToNapiValue for ResolvedValue<T> {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    value: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    unsafe { T::to_napi_value(env, value.0) }.map_err(|error| {
+      let mut pending = false;
+      let mut exception = std::ptr::null_mut();
+      if unsafe { napi::sys::napi_is_exception_pending(env, &raw mut pending) }
+        == napi::sys::Status::napi_ok
+        && pending
+        && unsafe { napi::sys::napi_get_and_clear_last_exception(env, &raw mut exception) }
+          == napi::sys::Status::napi_ok
+      {
+        napi::Error::from_unknown_without_coercion(unsafe {
+          napi::bindgen_prelude::Unknown::from_raw_unchecked(env, exception)
+        })
+      } else {
+        error
       }
-    }
+    })
   }
-  #[cfg(not(all(target_family = "wasm", tokio_unstable)))]
-  env.spawn_future(fut)
 }
 
 #[napi]

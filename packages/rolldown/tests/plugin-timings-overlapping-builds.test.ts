@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
-import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../src/binding.cjs';
+import { BindingBundler } from '../src/binding.cjs';
 import { createBundlerOptions } from '../src/utils/create-bundler-option';
 import { unwrapBindingResult } from '../src/utils/error';
 
@@ -74,15 +74,10 @@ it('counts a build that is still running when the next build starts', async () =
     await setTimeout(Math.max(3_100, Math.ceil(linkStagesMs * 110)));
   });
 
-  startAsyncRuntime();
   try {
     unwrapBindingResult(await bundler.generate(earlier));
   } finally {
-    try {
-      await bundler.close();
-    } finally {
-      shutdownAsyncRuntime();
-    }
+    await bundler.close();
   }
 
   expect(getTimings).toHaveBeenCalledOnce();

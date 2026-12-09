@@ -6,7 +6,8 @@ import {
   WASI as __WASI,
 } from '@napi-rs/wasm-runtime'
 import { createContext as __emnapiCreateContext } from '@emnapi/runtime'
-import { memfs } from '@napi-rs/wasm-runtime/fs'
+import { installCurrentThreadHosts as __installCurrentThreadHosts } from '@napi-rs/async-runtime'
+import { memfs, Buffer } from '@napi-rs/wasm-runtime/fs'
 
 export const __napiBindingTarget = 'wasm32-wasi'
 function __napiStampBindingTarget(exportsObject, target) {
@@ -156,6 +157,132 @@ let __completeWasiDisposal = function () {}
 // that stopped short of destroying the context. See
 // `__rollbackWasiInitialization`.
 let __retainWasiRollbackForRetry = function () {}
+
+let __currentThreadHostsDisposer
+
+function __reportCurrentThreadHostDisposalError(error) {
+  try {
+    const consoleHost = globalThis.console
+    if (consoleHost && typeof consoleHost.error === 'function') {
+      consoleHost.error(error)
+    }
+  } catch {}
+}
+
+/**
+ * Unregister the CurrentThread task and timer hosts this loader installed.
+ * Idempotent, and never throws: an unregister failure must not abort
+ * `Context.destroy()`, which would retain the whole environment over a
+ * bookkeeping error. The failure is reported instead.
+ */
+function __disposeCurrentThreadHosts() {
+  const dispose = __currentThreadHostsDisposer
+  if (dispose === undefined) {
+    return
+  }
+  __currentThreadHostsDisposer = undefined
+  try {
+    dispose()
+  } catch (error) {
+    __reportCurrentThreadHostDisposalError(error)
+  }
+}
+
+/**
+ * The CurrentThread timer host arms one referenced `setTimeout` per sleep in
+ * flight, so a long sleep holds the event loop open until it fires.
+ * `__disposeCurrentThreadHosts` releases them, but only
+ * `__destroyEmnapiContext` calls it, and the crash disposal never gets there:
+ * after a wasm thread died it must not enter wasm, and both the host
+ * unregister calls and a settled timer promise do. A dispose() that rejected
+ * after a crash then left the process alive until the longest sleep ended.
+ *
+ * So the loader keeps the package's own `cancel` for every timer in flight,
+ * and `__releaseCurrentThreadHostTimers` calls them after a crash. `cancel`
+ * is plain JavaScript: it clears the host timeout and resolves the package's
+ * promise. The promise the addon holds is the one below, and once released it
+ * never settles, so nothing is handed back to wasm. A sleep armed after that
+ * is never armed at all.
+ *
+ * A crash counts as a release on its own, before any dispose(): the crash
+ * latch is up from the moment a worker raises the flag, and a timer that
+ * fires in between must not settle into wasm either, the same way
+ * `__wasiSetImmediate` drops emnapi's deferred calls then.
+ */
+const __currentThreadHostTimerCancels = new Set()
+let __currentThreadHostTimersReleased = false
+
+function __scheduleCurrentThreadHostTimer(schedule, cancel, id, ms) {
+  if (__currentThreadHostTimersReleased || __hasWasiThreadCrashed()) {
+    return new Promise(() => {})
+  }
+  const scheduled = schedule(id, ms)
+  if (!__isThenable(scheduled)) {
+    return scheduled
+  }
+  const release = () => cancel(id)
+  __currentThreadHostTimerCancels.add(release)
+  const settle = (settleUnreleased) => (outcome) => {
+    __currentThreadHostTimerCancels.delete(release)
+    return __currentThreadHostTimersReleased || __hasWasiThreadCrashed()
+      ? new Promise(() => {})
+      : settleUnreleased(outcome)
+  }
+  return Promise.resolve(scheduled).then(
+    settle((value) => value),
+    settle((error) => {
+      throw error
+    }),
+  )
+}
+
+/**
+ * The binding as `installCurrentThreadHosts` should see it: every export
+ * reads through, and `registerTimerHost` hands the addon a `schedule` that
+ * records its `cancel`. A binding without a callable `registerTimerHost` is
+ * passed through, so the package reports the mismatch as before.
+ */
+function __trackCurrentThreadHostTimers(binding) {
+  let registerTimerHost
+  try {
+    registerTimerHost = binding.registerTimerHost
+  } catch {
+    return binding
+  }
+  if (typeof registerTimerHost !== 'function') {
+    return binding
+  }
+  const view = Object.create(binding)
+  Object.defineProperty(view, 'registerTimerHost', {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: function (...args) {
+      const [, , schedule, cancel] = args
+      if (typeof schedule === 'function' && typeof cancel === 'function') {
+        args[2] = (id, ms) =>
+          __scheduleCurrentThreadHostTimer(schedule, cancel, id, ms)
+      }
+      return Reflect.apply(registerTimerHost, this, args)
+    },
+  })
+  return view
+}
+
+/**
+ * Clears every CurrentThread host timeout without entering wasm. Idempotent;
+ * a `cancel` that fails has already reported itself.
+ */
+function __releaseCurrentThreadHostTimers() {
+  __currentThreadHostTimersReleased = true
+  const releases = [...__currentThreadHostTimerCancels]
+  __currentThreadHostTimerCancels.clear()
+  for (const release of releases) {
+    try {
+      release()
+    } catch {}
+  }
+}
 
 function __isThenable(value) {
   return (
@@ -819,6 +946,7 @@ function __destroyEmnapiContext() {
     return __emnapiContextDestroyPromise
   }
 
+  __disposeCurrentThreadHosts()
   __prepareWasmEnvCleanup()
   if (__isPreparingWasmEnvCleanup()) {
     // Reached from inside the synchronous barrier — a promise hook one of the
@@ -1714,6 +1842,7 @@ function __disposeWasiBindingAfterThreadCrash() {
     return __wasiThreadCrashDisposePromise
   }
   __abortEmnapiContextAfterThreadCrash()
+  __releaseCurrentThreadHostTimers()
   // No call into wasm after this: see `__wasiSetImmediate`.
   __wasiReentryClosed = true
   let workerResult
@@ -1830,7 +1959,8 @@ try {
     __isPreparingWasmEnvCleanup,
   )
   __emnapiContext.suppressDestroy()
-  
+    __emnapiContext.features.Buffer = Buffer
+
   ;({
     instance: __napiInstance,
     module: __wasiModule,
@@ -1919,6 +2049,9 @@ try {
     },
   }))
   __publishWasiDispose(__napiModule.exports)
+  __currentThreadHostsDisposer = __installCurrentThreadHosts(
+    __trackCurrentThreadHostTimers(__napiModule.exports),
+  )
   // The default export hands out this object; a named module export does not
   // travel with it, so carry the marker on the binding itself too. After the
   // host install, which hands the same object to addon-provided registration
@@ -1930,6 +2063,14 @@ try {
   throw __attachCleanupErrors(error, cleanupErrors)
 }
 export default __napiModule.exports
+export const BindingRuntimeFlavor = __napiModule.exports.BindingRuntimeFlavor
+export const getCurrentThreadTaskHostContractVersion = __napiModule.exports.getCurrentThreadTaskHostContractVersion
+export const isCurrentThreadHostRegistrationActive = __napiModule.exports.isCurrentThreadHostRegistrationActive
+export const registerCurrentThreadTaskHost = __napiModule.exports.registerCurrentThreadTaskHost
+export const registerTimerHost = __napiModule.exports.registerTimerHost
+export const reserveCurrentThreadHostRegistration = __napiModule.exports.reserveCurrentThreadHostRegistration
+export const unregisterCurrentThreadTaskHost = __napiModule.exports.unregisterCurrentThreadTaskHost
+export const unregisterTimerHost = __napiModule.exports.unregisterTimerHost
 export const LegalCommentsMode = __napiModule.exports.LegalCommentsMode
 export const minify = __napiModule.exports.minify
 export const minifySync = __napiModule.exports.minifySync
@@ -1961,7 +2102,6 @@ export const BindingCallableBuiltinPlugin = __napiModule.exports.BindingCallable
 export const BindingChunkingContext = __napiModule.exports.BindingChunkingContext
 export const BindingDecodedMap = __napiModule.exports.BindingDecodedMap
 export const BindingDevEngine = __napiModule.exports.BindingDevEngine
-export const BindingLoadPluginContext = __napiModule.exports.BindingLoadPluginContext
 export const BindingMagicString = __napiModule.exports.BindingMagicString
 export const BindingModuleInfo = __napiModule.exports.BindingModuleInfo
 export const BindingNormalizedOptions = __napiModule.exports.BindingNormalizedOptions
@@ -1970,8 +2110,8 @@ export const BindingOutputChunk = __napiModule.exports.BindingOutputChunk
 export const BindingPluginContext = __napiModule.exports.BindingPluginContext
 export const BindingRenderedChunk = __napiModule.exports.BindingRenderedChunk
 export const BindingRenderedChunkMeta = __napiModule.exports.BindingRenderedChunkMeta
-export const BindingRenderedModule = __napiModule.exports.BindingRenderedModule
 export const BindingSourceMap = __napiModule.exports.BindingSourceMap
+export const BindingTestLockHold = __napiModule.exports.BindingTestLockHold
 export const BindingTransformPluginContext = __napiModule.exports.BindingTransformPluginContext
 export const BindingWatcher = __napiModule.exports.BindingWatcher
 export const BindingWatcherBundler = __napiModule.exports.BindingWatcherBundler
@@ -1984,6 +2124,7 @@ export const BindingBuiltinPluginName = __napiModule.exports.BindingBuiltinPlugi
 export const BindingChunkModuleOrderBy = __napiModule.exports.BindingChunkModuleOrderBy
 export const BindingErrorStage = __napiModule.exports.BindingErrorStage
 export const BindingLogLevel = __napiModule.exports.BindingLogLevel
+export const BindingModuleInfoField = __napiModule.exports.BindingModuleInfoField
 export const BindingPluginOrder = __napiModule.exports.BindingPluginOrder
 export const BindingPropertyReadSideEffects = __napiModule.exports.BindingPropertyReadSideEffects
 export const BindingPropertyWriteSideEffects = __napiModule.exports.BindingPropertyWriteSideEffects
@@ -1993,9 +2134,9 @@ export const enhancedTransform = __napiModule.exports.enhancedTransform
 export const enhancedTransformSync = __napiModule.exports.enhancedTransformSync
 export const FilterTokenKind = __napiModule.exports.FilterTokenKind
 export const getNativeMemoryStats = __napiModule.exports.getNativeMemoryStats
+export const getRuntimeCapabilities = __napiModule.exports.getRuntimeCapabilities
 export const initTraceSubscriber = __napiModule.exports.initTraceSubscriber
+export const markProcessExiting = __napiModule.exports.markProcessExiting
 export const resetNativeMemoryStats = __napiModule.exports.resetNativeMemoryStats
 export const resolveTsconfig = __napiModule.exports.resolveTsconfig
-export const shutdownAsyncRuntime = __napiModule.exports.shutdownAsyncRuntime
-export const startAsyncRuntime = __napiModule.exports.startAsyncRuntime
 export const trackOutputExternalMemory = __napiModule.exports.trackOutputExternalMemory

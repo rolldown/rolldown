@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { test } from 'vitest';
 
 // A dynamic import like `@data/${name}.js` is resolved with the JS `resolver`. If the transform

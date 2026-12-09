@@ -480,7 +480,7 @@ mod tests {
   use std::{
     sync::{
       Arc,
-      atomic::{AtomicU64, Ordering},
+      atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
   };
@@ -502,9 +502,9 @@ mod tests {
     let counter = Arc::new(AtomicU64::new(0));
     let pulls = {
       let counter = Arc::clone(&counter);
-      tokio::spawn(async move {
+      rolldown_utils::futures::spawn(async move {
         for _ in 0..3 {
-          tokio::time::sleep(Duration::from_millis(20)).await;
+          rolldown_utils::time::sleep_until(Instant::now() + Duration::from_millis(20)).await;
           counter.fetch_add(1, Ordering::Relaxed);
         }
       })
@@ -521,11 +521,17 @@ mod tests {
   #[tokio::test]
   async fn the_limit_ends_a_wait_that_never_gets_quiet() {
     let counter = Arc::new(AtomicU64::new(0));
+    // The runtime's `JoinHandle` has no `abort`, so the pulls stop at this flag.
+    let stop = Arc::new(AtomicBool::new(false));
     let pulls = {
       let counter = Arc::clone(&counter);
-      tokio::spawn(async move {
+      let stop = Arc::clone(&stop);
+      rolldown_utils::futures::spawn(async move {
         for _ in 0..1000 {
-          tokio::time::sleep(Duration::from_millis(5)).await;
+          if stop.load(Ordering::Relaxed) {
+            break;
+          }
+          rolldown_utils::time::sleep_until(Instant::now() + Duration::from_millis(5)).await;
           counter.fetch_add(1, Ordering::Relaxed);
         }
       })
@@ -536,6 +542,7 @@ mod tests {
     assert!(waited >= Duration::from_millis(150));
     // Without the limit, the wait would last as long as the pulls: 5 seconds.
     assert!(waited < Duration::from_secs(2), "waited {waited:?}");
-    pulls.abort();
+    stop.store(true, Ordering::Relaxed);
+    pulls.await.unwrap();
   }
 }

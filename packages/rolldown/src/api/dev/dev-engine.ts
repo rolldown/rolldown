@@ -7,8 +7,6 @@ import {
   type BindingPatchResponse,
   BindingRebuildStrategy,
   type BindingResult,
-  shutdownAsyncRuntime,
-  startAsyncRuntime,
   trackOutputExternalMemory,
 } from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
@@ -18,6 +16,7 @@ import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { normalizeBindingResult, unwrapBindingResult } from '../../utils/error';
 import { normalizedStringOrRegex } from '../../utils/normalize-string-or-regex';
 import { transformToRollupOutput } from '../../utils/transform-to-rollup-output';
+import { assertRuntimeFeature } from '../../runtime-support';
 import type { DevOptions } from './dev-options';
 
 /**
@@ -62,7 +61,6 @@ export class DevEngineModuleGraph {
 export class DevEngine {
   #inner: BindingDevEngine;
   #cachedBuildFinishPromise: Promise<void> | null = null;
-  #asyncRuntimeReleased = false;
 
   readonly moduleGraph: DevEngineModuleGraph;
 
@@ -71,6 +69,7 @@ export class DevEngine {
     outputOptions: OutputOptions = {},
     devOptions: DevOptions = {},
   ): Promise<DevEngine> {
+    assertRuntimeFeature('dev');
     inputOptions = await PluginDriver.callOptionsHook(inputOptions);
     const bundlerOptions = await createBundlerOptions(inputOptions, outputOptions, false);
 
@@ -143,8 +142,6 @@ export class DevEngine {
 
     const inner = new BindingDevEngine(bundlerOptions, bindingDevOptions);
 
-    startAsyncRuntime();
-
     return new DevEngine(inner);
   }
 
@@ -207,15 +204,6 @@ export class DevEngine {
   }
 
   async close(): Promise<void> {
-    // Claim the release before the first await so a second `close` cannot release twice.
-    const shouldRelease = !this.#asyncRuntimeReleased;
-    this.#asyncRuntimeReleased = true;
-    try {
-      await this.#inner.close();
-    } finally {
-      if (shouldRelease) {
-        shutdownAsyncRuntime();
-      }
-    }
+    await this.#inner.close();
   }
 }

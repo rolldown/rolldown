@@ -1,4 +1,5 @@
 import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
+import { isSingleThread } from '@tests/runtime-flavor';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +39,9 @@ function dev(
 //
 // Fix: after `close()`, `ensureCurrentBuildFinish()` is a no-op rather than
 // an error — there is no ongoing bundle to wait for.
-test(
+//
+// Dev needs MultiThread (`devSupported`).
+test.skipIf(isSingleThread)(
   'ensureCurrentBuildFinish after close resolves instead of rejecting',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -126,7 +129,7 @@ const resolveExternal = (context: {
     (error: Error) => (error.cause as Error | undefined)?.message ?? error.message,
   );
 
-test(
+test.skipIf(isSingleThread)(
   'a closeBundle hook that awaits engine.close() does not hang',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -160,7 +163,7 @@ test(
   },
 );
 
-test(
+test.skipIf(isSingleThread)(
   'a second close does not release the option functions while closeBundle runs',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -202,11 +205,10 @@ test(
   },
 );
 
-// The dev engine keeps its plugin driver after its close, so a kept plugin context can still reach
-// an option function. After `bundle.close()`, the same call fails earlier, because that close drops
-// the plugin driver.
-test(
-  'a kept plugin context gets a clear error when an option function runs after close',
+// The close ends the last build, so a kept plugin context fails before it reaches an option
+// function, as after `bundle.close()`.
+test.skipIf(isSingleThread)(
+  'a kept plugin context gets a clear error after close',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { input, outDir } = createInput('dev-close-kept-context', onTestFinished);
@@ -236,17 +238,14 @@ test(
     await expect(context!.resolve('ext')).resolves.toMatchObject({ id: 'ext', external: true });
     await withTimeout(engine.close(), 'The close');
 
-    const error = await context!.resolve('ext').catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe('Errored while resolving "ext" in `this.resolve`.');
-    expect(((error as Error).cause as Error).message).toContain(
-      'external option: A JS function of the bundler options was called after the bundle closed.',
+    await expect(context!.resolve('ext')).rejects.toThrow(
+      'This plugin context or build data can no longer be used because its build has finished',
     );
   },
 );
 
-test(
-  'a kept plugin context can settle a load after close',
+test.skipIf(isSingleThread)(
+  'a load through a kept plugin context settles after close',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { input, outDir } = createInput('dev-close-kept-load', onTestFinished);
@@ -273,11 +272,13 @@ test(
     await engine.ensureCurrentBuildFinish();
     await withTimeout(engine.close(), 'The close');
 
-    await expect(withTimeout(load(), 'The load')).resolves.toBeNull();
+    await expect(withTimeout(load(), 'The load')).rejects.toThrow(
+      'This plugin context or build data can no longer be used because its build has finished',
+    );
   },
 );
 
-test(
+test.skipIf(isSingleThread)(
   'closeBundle runs once when the initial build fails',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
@@ -311,7 +312,7 @@ test(
   },
 );
 
-test(
+test.skipIf(isSingleThread)(
   'triggerFullBuild after close throws instead of aborting the process',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {

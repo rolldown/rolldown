@@ -1,20 +1,21 @@
 use std::{
   fs,
+  io::{BufRead as _, BufReader, Read as _, Write as _},
   path::{Path, PathBuf},
-  process::Stdio,
+  process::{Child, ChildStdin, Command, Stdio},
   sync::{Arc, Mutex},
-  time::Duration,
+  time::{Duration, Instant},
 };
 
+use futures::{
+  StreamExt as _,
+  channel::{mpsc, oneshot},
+  future::Either,
+};
 use rolldown_common::{ClientHave, HmrNumSet, HmrPatch, HmrPullResponse};
 use rolldown_dev::DevEngine;
 use rolldown_error::BuildResult;
 use serde_json::{Value, json};
-use tokio::{
-  io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
-  process::{Child, ChildStdin, ChildStdout, Command},
-  task::JoinHandle,
-};
 
 /// Marks the stdout lines of `hmr-client-driver.js` that carry a message.
 const MESSAGE_PREFIX: &str = "@@rolldown-hmr-client@@ ";
@@ -49,14 +50,20 @@ impl HmrClientStepRecord {
 /// A node process that runs the output like one client tab: it loads the entries, then handles
 /// each push the way the FBM client does, and pulls patches through `DevEngine::render_patch`.
 /// See `hmr-client-driver.js` for the other side.
+///
+/// No tokio: the harness runs on the async runtime's `block_on`. A plain thread reads each pipe,
+/// so it waits only for node, and the waits here use the runtime's timer. See
+/// internal-docs/async-runtime/design.md, "Rules for code on the runtime".
 pub struct HmrTestClient {
   child: Child,
   stdin: Option<ChildStdin>,
-  stdout: Lines<BufReader<ChildStdout>>,
+  /// The stdout lines, from the reader thread. Ends at the end of stdout.
+  stdout: mpsc::UnboundedReceiver<std::io::Result<String>>,
   /// Fixture logs and protocol lines, for failure messages.
   stdout_log: Vec<String>,
   stderr_log: Arc<Mutex<String>>,
-  stderr_reader: Option<JoinHandle<()>>,
+  /// Settles when the stderr reader thread ends.
+  stderr_reader: Option<oneshot::Receiver<()>>,
   /// A copy of the output the client loaded. Later builds overwrite the output directory, and
   /// a client keeps running what it loaded until it reloads.
   dir: PathBuf,
@@ -98,25 +105,35 @@ impl HmrTestClient {
       .env("ROLLDOWN_HMR_CLIENT_GENERATION", output_generation.to_string())
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .kill_on_drop(true);
+      .stderr(Stdio::piped());
     let mut child = command.spawn().expect("failed to spawn node");
 
-    // Drained all the time, so a full pipe cannot block node.
+    // Both pipes are drained all the time, so a full pipe cannot block node.
     let stderr_log = Arc::new(Mutex::new(String::new()));
     let mut stderr = child.stderr.take().unwrap();
     let stderr_sink = Arc::clone(&stderr_log);
-    let stderr_reader = tokio::spawn(async move {
+    let (stderr_done, stderr_reader) = oneshot::channel();
+    std::thread::spawn(move || {
       let mut buf = vec![0; 4096];
-      while let Ok(n) = stderr.read(&mut buf).await {
+      while let Ok(n) = stderr.read(&mut buf) {
         if n == 0 {
           break;
         }
         stderr_sink.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
       }
+      let _ = stderr_done.send(());
     });
 
-    let stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+    let child_stdout = child.stdout.take().unwrap();
+    let (stdout_sink, stdout) = mpsc::unbounded();
+    std::thread::spawn(move || {
+      for line in BufReader::new(child_stdout).lines() {
+        let failed = line.is_err();
+        if stdout_sink.unbounded_send(line).is_err() || failed {
+          break;
+        }
+      }
+    });
     let stdin = child.stdin.take();
     let mut client = Self {
       child,
@@ -137,21 +154,21 @@ impl HmrTestClient {
   /// reports what it did.
   pub async fn push(
     &mut self,
-    dev_engine: &DevEngine,
+    dev_engine: &Arc<DevEngine>,
     changed_ids: &[String],
     stale_ids: &[String],
     generation: u32,
   ) -> HmrClientStepRecord {
-    self
-      .send(&json!({ "t": "push", "changedIds": changed_ids, "staleIds": stale_ids, "gen": generation }))
-      .await;
+    self.send(
+      &json!({ "t": "push", "changedIds": changed_ids, "staleIds": stale_ids, "gen": generation }),
+    );
     let mut pulls = vec![];
     loop {
       let message = self.next_message().await;
       match message["t"].as_str() {
         Some("request") => {
           let query = message["query"].as_str().expect("a request has a query");
-          let response = dev_engine.render_patch(query).await;
+          let response = render_patch_on_runtime(dev_engine, query).await;
           let reply = match &response {
             Ok(HmrPullResponse::Payload(patch)) => {
               let file = self.dir.join(format!("__rolldown_hmr_patch_{}.js", self.pulls));
@@ -175,7 +192,7 @@ impl HmrTestClient {
             Err(errs) => json!({ "t": "error", "reason": format!("{errs:?}") }),
           };
           pulls.push(decode_request(dev_engine, query, response).await);
-          self.send(&reply).await;
+          self.send(&reply);
         }
         Some("result") => {
           let status = message["status"].as_str().expect("a result has a status");
@@ -196,38 +213,44 @@ impl HmrTestClient {
 
   /// Ends the client and waits for it to exit, so the fixture's `beforeExit` checks run.
   pub async fn finish(mut self) {
-    self.send(&json!({ "t": "done" })).await;
+    self.send(&json!({ "t": "done" }));
     self.stdin.take();
     // Read the rest of stdout, so the failure message has the fixture logs.
-    while let Ok(Ok(Some(line))) =
-      tokio::time::timeout(MESSAGE_TIMEOUT, self.stdout.next_line()).await
-    {
+    while let Some(Some(Ok(line))) = timeout(MESSAGE_TIMEOUT, self.stdout.next()).await {
       self.stdout_log.push(line);
     }
-    let status = match tokio::time::timeout(MESSAGE_TIMEOUT, self.child.wait()).await {
-      Ok(status) => status.expect("failed to wait for node"),
-      Err(_) => self.fail("the client did not exit"),
+    let deadline = Instant::now() + MESSAGE_TIMEOUT;
+    let status = loop {
+      match self.child.try_wait().expect("failed to wait for node") {
+        Some(status) => break status,
+        None if Instant::now() < deadline => {
+          rolldown_utils::time::sleep_until(Instant::now() + Duration::from_millis(10)).await;
+        }
+        None => self.fail("the client did not exit"),
+      }
     };
     if !status.success() {
       self.fail_after_exit(&format!("the client exited with {status}")).await;
     }
   }
 
-  async fn send(&mut self, message: &Value) {
+  /// A plain write: the stdout thread always drains, so node is never stuck writing while
+  /// this waits.
+  fn send(&mut self, message: &Value) {
     let stdin = self.stdin.as_mut().expect("stdin is open until `finish`");
     let line = format!("{message}\n");
-    if let Err(err) = stdin.write_all(line.as_bytes()).await {
+    if let Err(err) = stdin.write_all(line.as_bytes()) {
       self.fail(&format!("failed to write to the client: {err}"));
     }
   }
 
   async fn next_message(&mut self) -> Value {
     loop {
-      let line = match tokio::time::timeout(MESSAGE_TIMEOUT, self.stdout.next_line()).await {
-        Ok(Ok(Some(line))) => line,
-        Ok(Ok(None)) => self.fail_after_exit("the client exited early").await,
-        Ok(Err(err)) => self.fail(&format!("failed to read from the client: {err}")),
-        Err(_) => self.fail("timed out waiting for the client"),
+      let line = match timeout(MESSAGE_TIMEOUT, self.stdout.next()).await {
+        Some(Some(Ok(line))) => line,
+        Some(None) => self.fail_after_exit("the client exited early").await,
+        Some(Some(Err(err))) => self.fail(&format!("failed to read from the client: {err}")),
+        None => self.fail("timed out waiting for the client"),
       };
       let message = line.strip_prefix(MESSAGE_PREFIX).map(serde_json::from_str::<Value>);
       self.stdout_log.push(line);
@@ -255,7 +278,7 @@ impl HmrTestClient {
   /// have the error that made the client exit.
   async fn fail_after_exit(&mut self, reason: &str) -> ! {
     if let Some(reader) = self.stderr_reader.take() {
-      let _ = tokio::time::timeout(STDERR_DRAIN_TIMEOUT, reader).await;
+      let _ = timeout(STDERR_DRAIN_TIMEOUT, reader).await;
     }
     self.fail(reason)
   }
@@ -266,6 +289,25 @@ impl HmrTestClient {
       "HMR test client: {reason}\n⬇️⬇️ stderr ⬇️⬇️\n{stderr}\n⬇️⬇️ stdout ⬇️⬇️\n{}\n⬆️⬆️ end ⬆️⬆️",
       self.stdout_log.join("\n")
     );
+  }
+}
+
+/// Kills a client that is still running, as a reloaded page stops: it runs no `beforeExit`.
+impl Drop for HmrTestClient {
+  fn drop(&mut self) {
+    if matches!(self.child.try_wait(), Ok(None)) {
+      let _ = self.child.kill();
+      let _ = self.child.wait();
+    }
+  }
+}
+
+/// `None` when `limit` passed first.
+async fn timeout<T>(limit: Duration, future: impl Future<Output = T>) -> Option<T> {
+  let deadline = rolldown_utils::time::sleep_until(Instant::now() + limit);
+  match futures::future::select(std::pin::pin!(future), std::pin::pin!(deadline)).await {
+    Either::Left((output, _)) => Some(output),
+    Either::Right(_) => None,
   }
 }
 
@@ -281,7 +323,7 @@ pub async fn numbered_ids(dev_engine: &DevEngine) -> Vec<String> {
 /// The pull of a page that ran `executed` and holds no factories, for the update of
 /// `changed_ids` at `generation`. For a fixture that runs no client.
 pub async fn harness_pull(
-  dev_engine: &DevEngine,
+  dev_engine: &Arc<DevEngine>,
   changed_ids: &[String],
   generation: u32,
   executed: &[String],
@@ -302,11 +344,25 @@ pub async fn harness_pull(
     }
     .to_query()
   };
-  let response = dev_engine.render_patch(&query).await;
+  let response = render_patch_on_runtime(dev_engine, &query).await;
   HmrClientStepRecord {
     pulls: vec![decode_request(dev_engine, &query, response).await],
     result: "not run: the fixture runs no client, so the harness made this pull".to_owned(),
   }
+}
+
+/// Renders the pull on a runtime worker, as the binding does, so the payload's Rayon calls run on
+/// the runtime's pool. See `build_on_runtime`.
+async fn render_patch_on_runtime(
+  dev_engine: &Arc<DevEngine>,
+  query: &str,
+) -> BuildResult<HmrPullResponse<HmrPatch>> {
+  crate::integration_test::report_worker_panics_on_stderr();
+  let dev_engine = Arc::clone(dev_engine);
+  let query = query.to_owned();
+  rolldown_utils::futures::spawn(async move { dev_engine.render_patch(&query).await })
+    .await
+    .unwrap_or_else(|err| panic!("the pull panicked: {err} (where: see stderr)"))
 }
 
 async fn decode_request(

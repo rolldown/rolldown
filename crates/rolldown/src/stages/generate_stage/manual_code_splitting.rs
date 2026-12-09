@@ -231,6 +231,7 @@ impl GroupPlanner<'_> {
     let ctx = ChunkingContext::new(
       Arc::clone(&self.plugin_driver.module_infos),
       Arc::clone(&self.plugin_driver.module_side_effects_overrides),
+      self.plugin_driver.build_scope(),
     );
 
     for (match_group_index, match_group) in self.match_groups.iter().copied().enumerate() {

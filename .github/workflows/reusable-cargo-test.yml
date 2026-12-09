@@ -70,6 +70,17 @@ jobs:
           path: scripts/tmp/esbuild-tests/snapshots
           key: esbuild-snapshots-${{ hashFiles('scripts/src/esbuild-tests/urls.ts') }}
 
+      # The Windows cache keeps the whole target dir. Every run compiles the workspace crates
+      # again, so their cached copies are never used, and copies left with older hashes can fill
+      # the Dev Drive.
+      - name: Remove cached workspace crates
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          packages=$(cargo metadata --no-deps --format-version 1 | jq -j '.packages[] | " -p " + .name')
+          test -n "$packages"
+          cargo clean $packages
+
       - name: Run Test
         run: just test-rust
         env:

@@ -1,3 +1,4 @@
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use std::{borrow::Cow, cmp::Ordering, collections::VecDeque, path::Path};
 
 use crate::{
@@ -856,6 +857,7 @@ impl GenerateStage<'_> {
     let walks = graph
       .chunk_table
       .par_iter_enumerated()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .filter_map(|(chunk_idx, chunk)| {
         let ChunkKind::EntryPoint { module, .. } = &chunk.kind else {
           return None;

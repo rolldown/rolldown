@@ -57,17 +57,18 @@ Prebuilt binaries are distributed for the following platforms (grouped by [Node.
   - Android armv7 (`armv7-linux-androideabi`)
   - Wasm + Wasi (`wasm32-wasip1-threads`)
 
+For web pages and Cloudflare Workers, use `@rolldown/browser` or `@rolldown/workerd`. See [WASI and workerd](/guide/wasi).
+
 If you are using a platform that a prebuilt binary is not distributed, you have the following options:
 
 - Use the Wasm build
-  1. Download the Wasm build.
-     - For npm, you can run `npm install --cpu wasm32 --os wasip1-threads`.
-     - For yarn or pnpm, you need to add the following content to your `.yarnrc.yaml` or `pnpm-workspace.yaml`:
+  1. Install the Wasm build. `rolldown` lists the Wasm package (`@rolldown/binding-wasm32-wasi`) as an optional dependency for the `wasm32` CPU, so package managers skip it unless asked:
+     - For npm, run `npm install --cpu=wasm32`. npm then installs packages for the `wasm32` CPU only, so other packages' native binaries are skipped too. Put `cpu=wasm32` in `.npmrc` to keep this for later installs.
+     - For yarn or pnpm, add the following content to your `.yarnrc.yml` or `pnpm-workspace.yaml`, which keeps the native binaries for your CPU as well:
        ```yaml
        supportedArchitectures:
-         os:
-           - wasip1-threads
          cpu:
+           - current
            - wasm32
        ```
   2. Make Rolldown load the Wasm build.

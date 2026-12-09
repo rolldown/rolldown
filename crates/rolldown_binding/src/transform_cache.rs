@@ -15,6 +15,11 @@ use rolldown_utils::dashmap::FxDashMap;
 #[derive(Clone)]
 pub struct TsconfigCache {
   resolver: Arc<Resolver>,
+  /// The resolver of async `transform()` tasks. On wasm the sync calls on the JS thread must not
+  /// share one with them: a task reads files while it fills a resolver cache entry, and in a
+  /// browser page a worker's file read waits for the main thread.
+  #[cfg(target_family = "wasm")]
+  task_resolver: Arc<Resolver>,
   cache: Arc<FxDashMap<PathBuf, Arc<TsConfig>>>,
 }
 
@@ -23,17 +28,20 @@ impl TsconfigCache {
   /// Create a new transform cache with auto or manual tsconfig discovery enabled.
   #[napi(constructor)]
   pub fn new(yarn_pnp: bool, path_to_tsconfig: Option<String>) -> Self {
-    Self {
-      resolver: Arc::new(Resolver::new(ResolveOptions {
-        tsconfig: Some(path_to_tsconfig.map_or(TsconfigDiscovery::AutoStrict, |config_file| {
-          TsconfigDiscovery::Manual(TsconfigOptions {
-            config_file: PathBuf::from(config_file),
-            references: TsconfigReferences::Auto,
-          })
-        })),
-        yarn_pnp,
-        ..Default::default()
+    let options = ResolveOptions {
+      tsconfig: Some(path_to_tsconfig.map_or(TsconfigDiscovery::AutoStrict, |config_file| {
+        TsconfigDiscovery::Manual(TsconfigOptions {
+          config_file: PathBuf::from(config_file),
+          references: TsconfigReferences::Auto,
+        })
       })),
+      yarn_pnp,
+      ..Default::default()
+    };
+    Self {
+      #[cfg(target_family = "wasm")]
+      task_resolver: Arc::new(Resolver::new(options.clone())),
+      resolver: Arc::new(Resolver::new(options)),
       cache: Arc::default(),
     }
   }
@@ -44,6 +52,8 @@ impl TsconfigCache {
   #[napi]
   pub fn clear(&self) {
     self.resolver.clear_cache();
+    #[cfg(target_family = "wasm")]
+    self.task_resolver.clear_cache();
     self.cache.clear();
   }
 
@@ -55,6 +65,20 @@ impl TsconfigCache {
 }
 
 impl TsconfigCache {
+  /// The cache for an async `transform()` task.
+  #[cfg(target_family = "wasm")]
+  #[must_use]
+  pub fn for_task(&self) -> Self {
+    Self { resolver: Arc::clone(&self.task_resolver), ..self.clone() }
+  }
+
+  /// The cache for an async `transform()` task.
+  #[cfg(not(target_family = "wasm"))]
+  #[must_use]
+  pub fn for_task(&self) -> Self {
+    self.clone()
+  }
+
   /// Find and cache tsconfig for a given file path.
   ///
   /// Returns None if no tsconfig is found for the file.

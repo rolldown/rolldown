@@ -96,8 +96,8 @@ impl<Fs: FileSystem + Clone + 'static> HmrStage<'_, Fs> {
   }
 }
 
-/// The update does not wait for the write. The next scan or `Bundler::close` waits for it and
-/// reports a failure.
+/// The update does not wait for the write, except on wasm, where it is written inline. The next
+/// scan or `Bundler::close` waits for it and reports a failure.
 async fn finish_persistent_cache_scan<Fs: FileSystem + Clone + 'static>(
   cache_session: Option<&ScanCacheSession>,
   fs: &Fs,

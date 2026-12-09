@@ -192,7 +192,7 @@ export function bindingifyRenderError(
 
 function createOutputBundle(
   args: BindingifyPluginArgs,
-  ctx: BindingPluginContext,
+  ctx: BindingPluginContext | null,
   bundle: BindingResult<BindingOutputs>,
 ) {
   const changed: ChangedOutputs = {

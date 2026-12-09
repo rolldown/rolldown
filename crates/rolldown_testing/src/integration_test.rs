@@ -67,18 +67,14 @@ impl IntegrationTest {
   pub async fn bundle(&self, mut options: BundlerOptions) -> BuildResult<BundleOutput> {
     self.apply_test_defaults(&mut options);
 
-    let mut bundler = Bundler::new(options)?;
+    let bundler = Bundler::new(options)?;
 
-    if self.test_meta.write_to_disk {
-      if bundler.options().out_dir.as_path().is_dir() {
-        std::fs::remove_dir_all(&bundler.options().out_dir)
-          .context(bundler.options().out_dir.clone())
-          .expect("Failed to clean the output directory");
-      }
-      bundler.write().await
-    } else {
-      bundler.generate().await
+    if self.test_meta.write_to_disk && bundler.options().out_dir.as_path().is_dir() {
+      std::fs::remove_dir_all(&bundler.options().out_dir)
+        .context(bundler.options().out_dir.clone())
+        .expect("Failed to clean the output directory");
     }
+    build_on_runtime(bundler, self.test_meta.write_to_disk).await.1
   }
 
   pub async fn run(&self, options: BundlerOptions) {
@@ -227,7 +223,8 @@ impl IntegrationTest {
       ) {
         Ok(engine) => {
           build_snapshot.cwd = Some(engine.bundler_options().await.cwd.clone());
-          engine
+          // An `Arc`, so the HMR test client can render its pulls on a runtime worker.
+          Arc::new(engine)
         }
         Err(errs) => {
           // Set cwd and error, then skip this build round
@@ -391,12 +388,13 @@ impl IntegrationTest {
               || build_results.last().is_some_and(|step| step.iter().any(Result::is_err))
           };
           if !step_failed {
-            let mut fresh_bundler = BundlerBuilder::default()
+            let fresh_bundler = BundlerBuilder::default()
               .with_options(named_options.options.clone())
               .with_plugins(plugins.clone())
               .build()
               .expect("failed to build the state parity bundler");
-            if fresh_bundler.generate().await.is_ok() {
+            let (fresh_bundler, fresh_output) = build_on_runtime(fresh_bundler, false).await;
+            if fresh_output.is_ok() {
               let incremental_bundler = dev_engine.bundler();
               let incremental_bundler = incremental_bundler.lock().await;
               incremental_bundler.assert_scan_state_parity_with(&fresh_bundler);
@@ -522,7 +520,7 @@ impl IntegrationTest {
 
       let bundler_result = Bundler::with_plugins(named_options.options, plugins.clone());
 
-      let mut bundler = match bundler_result {
+      let bundler = match bundler_result {
         Ok(bundler) => {
           build_snapshot.cwd = Some(bundler.options().cwd.clone());
           bundler
@@ -541,17 +539,15 @@ impl IntegrationTest {
       };
 
       let cwd = bundler.options().cwd.clone();
-      let bundle_output = if self.test_meta.write_to_disk {
+      if self.test_meta.write_to_disk {
         let abs_output_dir = cwd.join(&bundler.options().out_dir);
         if abs_output_dir.is_dir() {
           std::fs::remove_dir_all(&abs_output_dir)
             .context(format!("{}", abs_output_dir.display()))
             .expect("Failed to clean the output directory");
         }
-        bundler.write().await
-      } else {
-        bundler.generate().await
-      };
+      }
+      let (bundler, bundle_output) = build_on_runtime(bundler, self.test_meta.write_to_disk).await;
 
       // Verify result and execute output if needed
       match &bundle_output {
@@ -931,6 +927,54 @@ impl IntegrationTest {
     )
     .await
   }
+}
+
+/// Runs a build on a runtime worker, as production does, so its Rayon calls run on the runtime's
+/// pool and other work can stack on them. The checks stay on the test thread, where the test
+/// harness captures their output. See internal-docs/async-runtime/design.md, "Rules for code on
+/// the runtime".
+pub async fn build_on_runtime(
+  mut bundler: Bundler,
+  write: bool,
+) -> (Bundler, BuildResult<BundleOutput>) {
+  report_worker_panics_on_stderr();
+  rolldown_utils::futures::spawn(Box::pin(async move {
+    let output = if write { bundler.write().await } else { bundler.generate().await };
+    (bundler, output)
+  }))
+  .await
+  .unwrap_or_else(|err| panic!("the build panicked: {err} (where: see stderr)"))
+}
+
+/// libtest captures a thread's output into the test that spawned it, and the first test spawns the
+/// runtime workers (and they spawn the reader and helper threads), so a later build's panic report
+/// would be lost and its `JoinError` keeps only the message. Write panics on those threads to the
+/// real stderr, which libtest does not capture. libtest names every test thread after its test.
+pub(crate) fn report_worker_panics_on_stderr() {
+  static INSTALL: std::sync::Once = std::sync::Once::new();
+  INSTALL.call_once(|| {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+      let thread = std::thread::current();
+      let name = thread.name();
+      if name
+        .is_none_or(|name| name.starts_with("napi-async-runtime") || name.starts_with("rolldown-"))
+      {
+        use std::io::Write as _;
+        let backtrace = if std::env::var_os("RUST_BACKTRACE").is_some_and(|value| value != "0") {
+          std::backtrace::Backtrace::force_capture()
+        } else {
+          std::backtrace::Backtrace::capture()
+        };
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "thread '{}' {info}", name.unwrap_or("<unnamed>"));
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+          let _ = writeln!(stderr, "{backtrace}");
+        }
+      }
+      previous(info);
+    }));
+  });
 }
 
 /// The HMR generation of the newest successful build output.

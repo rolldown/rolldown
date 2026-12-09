@@ -2,7 +2,6 @@ use rolldown_common::{
   ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, Module, OutputFormat, RuntimeHelper,
   StmtInfoMeta, SymbolOrMemberExprRef, SymbolRefDb, TaggedSymbolRef, WrapKind,
 };
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
   concat_string,
@@ -52,6 +51,7 @@ impl LinkStage<'_> {
       .zip(symbols_inner.par_iter_mut())
       .zip(self.depended_runtime_helper.par_iter_mut())
       .zip(self.stmt_infos.par_iter_mut())
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .filter_map(|(((module, symbol_db), depended_helper), stmt_infos)| {
         module.as_normal().map(|importer| (importer, symbol_db, depended_helper, stmt_infos))
       })

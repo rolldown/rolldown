@@ -66,6 +66,7 @@ build/Release
 .napi-rs-filesystem-reconciliation.*
 .napi-rs-filesystem-transaction.*
 .src.napi-stage-*
+.wasip1.napi-stage-*
 
 # Dependency directories
 node_modules/

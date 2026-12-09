@@ -18,6 +18,7 @@ pub mod binding_resolve_extension_alias;
 pub mod binding_sourcemap;
 pub mod binding_string_or_regex;
 pub mod binding_watcher_event;
+pub mod build_scope;
 pub mod error;
 pub mod js_callback;
 pub mod js_callback_release;

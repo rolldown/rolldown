@@ -1,5 +1,5 @@
 import { viteJsonPlugin } from 'rolldown/experimental';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { expect, test } from 'vitest';
 import type { BindingCallableBuiltinPlugin } from '../../src/binding.cjs';
 

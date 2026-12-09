@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { test } from 'vitest';
 
 // A glob like `@data/*.js` is resolved with `this.resolve`. If the transform blocked a

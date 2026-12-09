@@ -268,7 +268,9 @@ impl<'a> EcmaGenerator<'a> {
 
     let banner = {
       let injection = match ctx.options.banner.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
+        Some(hook) => {
+          hook.call(Arc::clone(&self.rendered_chunk), ctx.plugin_driver.build_scope()).await?
+        }
         None => None,
       };
       ctx
@@ -282,7 +284,9 @@ impl<'a> EcmaGenerator<'a> {
 
     let intro = {
       let injection = match ctx.options.intro.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
+        Some(hook) => {
+          hook.call(Arc::clone(&self.rendered_chunk), ctx.plugin_driver.build_scope()).await?
+        }
         None => None,
       };
       ctx
@@ -296,7 +300,9 @@ impl<'a> EcmaGenerator<'a> {
 
     let outro = {
       let injection = match ctx.options.outro.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
+        Some(hook) => {
+          hook.call(Arc::clone(&self.rendered_chunk), ctx.plugin_driver.build_scope()).await?
+        }
         None => None,
       };
       ctx
@@ -310,7 +316,9 @@ impl<'a> EcmaGenerator<'a> {
 
     let footer = {
       let injection = match ctx.options.footer.as_ref() {
-        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
+        Some(hook) => {
+          hook.call(Arc::clone(&self.rendered_chunk), ctx.plugin_driver.build_scope()).await?
+        }
         None => None,
       };
       ctx
@@ -323,12 +331,16 @@ impl<'a> EcmaGenerator<'a> {
     };
 
     let post_banner = match ctx.options.post_banner.as_ref() {
-      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
+      Some(hook) => {
+        hook.call(Arc::clone(&self.rendered_chunk), ctx.plugin_driver.build_scope()).await?
+      }
       None => None,
     };
 
     let post_footer = match ctx.options.post_footer.as_ref() {
-      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk)).await?,
+      Some(hook) => {
+        hook.call(Arc::clone(&self.rendered_chunk), ctx.plugin_driver.build_scope()).await?
+      }
       None => None,
     };
 

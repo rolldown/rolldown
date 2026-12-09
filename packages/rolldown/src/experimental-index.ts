@@ -7,6 +7,8 @@ export {
   type BindingNativeMemoryStats,
   type BindingPatchResponse,
   BindingRebuildStrategy,
+  type BindingRuntimeCapabilities,
+  type BindingRuntimeFlavor as AsyncRuntimeFlavor,
   getNativeMemoryStats,
   isolatedDeclaration,
   type IsolatedDeclarationsOptions,
@@ -19,6 +21,12 @@ export {
   ResolverFactory,
 } from './binding.cjs';
 export { resolveTsconfig } from './utils/resolve-tsconfig';
+export {
+  getRuntimeSupport,
+  type RuntimeFeature,
+  type RuntimeSupport,
+  UnsupportedRuntimeFeatureError,
+} from './runtime-support';
 
 // Builtin plugin factory
 export {

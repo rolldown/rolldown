@@ -9,7 +9,7 @@
 
 use std::{
   fmt,
-  sync::{Arc, Mutex, PoisonError, RwLock, Weak},
+  sync::{Arc, Weak},
 };
 
 use futures::Future;
@@ -19,6 +19,8 @@ use napi::{
   sys,
   threadsafe_function::ThreadsafeFunctionCallMode,
 };
+// The JS thread takes these locks, and a std lock would trap on a browser's main thread.
+use parking_lot::{Mutex, MutexGuard, RwLock};
 
 use super::js_callback::{
   InvalidReturnValue, JsCallback, JsCallbackExt, MaybeAsyncJsCallback, MaybeAsyncJsCallbackExt,
@@ -98,7 +100,7 @@ impl<T> fmt::Debug for Releasable<T> {
 
 impl<T: Clone> Releasable<T> {
   fn get(&self) -> Option<T> {
-    self.slot.read().unwrap_or_else(PoisonError::into_inner).clone()
+    self.slot.read().clone()
   }
 
   fn get_or_err(&self) -> napi::Result<T> {
@@ -174,7 +176,7 @@ trait ReleaseSlot: Send + Sync {
 impl<T: Send + Sync> ReleaseSlot for RwLock<Option<T>> {
   fn release(&self) {
     // Take the callback out of the slot first. Then the callback drops after the lock guard drops.
-    let released = self.write().unwrap_or_else(PoisonError::into_inner).take();
+    let released = self.write().take();
     drop(released);
   }
 }
@@ -202,13 +204,13 @@ impl JsCallbackRelease {
   pub fn track<T: Send + Sync + 'static>(&self, callback: Untracked<T>) -> Releasable<T> {
     let slot = Arc::new(RwLock::new(Some(callback.0)));
     let release_slot: Arc<dyn ReleaseSlot> = Arc::clone(&slot) as Arc<dyn ReleaseSlot>;
-    self.slots.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&release_slot));
+    self.slots.lock().push(Arc::downgrade(&release_slot));
     Releasable { slot }
   }
 
   /// Releases each JS function of the group. A second call does nothing.
   pub fn release_all(&self) {
-    let slots = std::mem::take(&mut *self.slots.lock().unwrap_or_else(PoisonError::into_inner));
+    let slots = std::mem::take(&mut *self.slots.lock());
     for slot in slots.iter().filter_map(Weak::upgrade) {
       slot.release();
     }
@@ -303,8 +305,8 @@ impl SharedJsCallbackRelease {
     release_groups(groups);
   }
 
-  fn lock(&self) -> std::sync::MutexGuard<'_, SharedReleaseState> {
-    self.state.lock().unwrap_or_else(PoisonError::into_inner)
+  fn lock(&self) -> MutexGuard<'_, SharedReleaseState> {
+    self.state.lock()
   }
 }
 

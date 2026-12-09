@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { isWasiTest, testsDir } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
+import { testsDir } from 'rolldown-tests/utils';
 import { test } from 'vitest';
 import { getBindingPath } from '../src/load-binding';
 

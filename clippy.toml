@@ -52,3 +52,31 @@ reason = "holding dashmap references will cause deadlocks, if the same thread tr
 [[await-holding-invalid-types]]
 path = "dashmap::iter::OwningIter"
 reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::mapref::one::MappedRefMut"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::mapref::entry::OccupiedEntry"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::mapref::entry::VacantEntry"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::iter_set::Iter"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::iter_set::OwningIter"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::setref::one::Ref"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"
+
+[[await-holding-invalid-types]]
+path = "dashmap::setref::multiple::RefMulti"
+reason = "holding dashmap references will cause deadlocks, if the same thread tries to acquire a reference"

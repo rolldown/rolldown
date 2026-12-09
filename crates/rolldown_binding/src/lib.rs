@@ -18,13 +18,7 @@
 // already `FxBuildHasher` at every use site).
 #![allow(clippy::disallowed_types)]
 
-#[cfg(all(target_family = "wasm", tokio_unstable))]
-use std::sync::{
-  LazyLock,
-  atomic::{AtomicU32, Ordering},
-};
-
-use napi_derive::napi;
+pub mod async_runtime;
 
 // `use_mimalloc` is set by `build.rs`.
 #[cfg(all(use_mimalloc, not(feature = "tracking_allocator")))]
@@ -39,6 +33,12 @@ static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 static ALLOC: rolldown_tracking_allocator::TrackingAllocator =
   rolldown_tracking_allocator::TrackingAllocator;
 
+#[cfg(all(target_family = "wasm", not(rolldown_wasi_threads)))]
+mod wasm_allocator;
+#[cfg(all(target_family = "wasm", not(rolldown_wasi_threads)))]
+#[global_allocator]
+static ALLOC: wasm_allocator::WasmAllocator = wasm_allocator::WasmAllocator;
+
 pub mod binding_bundler;
 pub mod binding_dev_engine;
 pub mod binding_dev_options;
@@ -48,8 +48,6 @@ mod generated;
 pub mod memory_reclaim;
 pub mod native_memory;
 pub mod options;
-#[cfg(not(target_family = "wasm"))]
-mod runtime;
 pub mod transform;
 pub mod transform_cache;
 pub mod types;
@@ -61,72 +59,9 @@ pub use notify_napi;
 pub use oxc_parser_napi;
 pub use oxc_resolver_napi;
 
-/// Number of live holders of the shared tokio runtime.
-///
-/// Starts at 0 so the runtime is torn down exactly when the last holder releases it.
-/// Every JS object that outlives a single call and spawns onto the runtime
-/// (`RolldownBuild`, `Watcher`, `DevEngine`, the `scan` bundler) must acquire on
-/// create and release on close. Each async binding call also holds it until its
-/// promise settles (`spawn_boxed_future`). An unpaired release drops the runtime
-/// out from under the remaining holders (#8411, #8747).
-#[cfg(all(target_family = "wasm", tokio_unstable))]
-pub static ACTIVE_TASK_COUNT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(0));
-
-#[napi]
-/// Release one holder of the tokio runtime, shutting it down once none are left.
-///
-/// This is required for the wasm target with `tokio_unstable` cfg.
-/// In the wasm runtime, the `park` threads will hang there until the tokio::Runtime is shutdown.
-pub fn shutdown_async_runtime() {
-  #[cfg(all(target_family = "wasm", tokio_unstable))]
-  {
-    if ACTIVE_TASK_COUNT.load(Ordering::Relaxed) > 0 {
-      if ACTIVE_TASK_COUNT.fetch_sub(1, Ordering::Relaxed) == 1 {
-        napi::bindgen_prelude::shutdown_async_runtime();
-      }
-    }
-  }
-}
-
-#[napi]
-/// Acquire one holder of the tokio runtime, starting it if it is not running.
-pub fn start_async_runtime() {
-  #[cfg(all(target_family = "wasm", tokio_unstable))]
-  {
-    napi::bindgen_prelude::start_async_runtime();
-    ACTIVE_TASK_COUNT.fetch_add(1, Ordering::Relaxed);
-  }
-}
-
 #[napi_derive::module_init]
 fn init() {
-  #[cfg(not(target_family = "wasm"))]
-  {
-    use napi::{bindgen_prelude::create_custom_tokio_runtime, tokio};
-    let max_blocking_threads = std::env::var("ROLLDOWN_MAX_BLOCKING_THREADS")
-      .ok()
-      .and_then(|v| v.parse::<usize>().ok())
-      // default value in tokio implementation is **512**
-      // it's too high for us
-      // we don't have that many `blocking` tasks to run at this moment
-      .unwrap_or(4);
-    let mut builder = tokio::runtime::Builder::new_multi_thread();
-    let reclaim_memory = crate::memory_reclaim::configure();
-
-    let rt = builder
-      .max_blocking_threads(max_blocking_threads)
-      .worker_threads(runtime::worker_threads())
-      .thread_name("rolldown-worker")
-      .on_thread_stop(crate::memory_reclaim::collect_exiting_thread)
-      .enable_all()
-      .build()
-      .expect("Failed to create tokio runtime");
-    if reclaim_memory {
-      crate::memory_reclaim::init(rt.handle().clone());
-    }
-    create_custom_tokio_runtime(rt);
-  }
-
+  // First, so a panic in the steps below also prints the banner.
   // The published binding is stripped; its debug info ships separately.
   // See internal-docs/panic-symbolication/implementation.md
   #[cfg(not(feature = "disable_panic_hook"))]
@@ -140,4 +75,10 @@ fn init() {
       );
     }));
   }
+
+  // The binding loads on the JS thread.
+  rolldown_utils::js_thread::mark();
+  #[cfg(not(target_family = "wasm"))]
+  crate::memory_reclaim::init();
+  crate::async_runtime::install_async_runtime_backend();
 }

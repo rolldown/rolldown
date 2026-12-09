@@ -4,6 +4,7 @@ use rolldown_common::{
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_error::{BuildResult, Severity};
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator as _};
 use rustc_hash::FxHashMap;
 use tracing::debug_span;
@@ -68,6 +69,7 @@ impl GenerateStage<'_> {
     let finalized = debug_span!("finalize_modules").in_scope(|| {
       ast_table
         .par_iter_mut_enumerated()
+        .with_min_len(rolldown_utils::rayon::MIN_LEN_HEAVY)
         .filter(|(idx, _ast)| {
           self.link_output.module_table[*idx].as_normal().is_some_and(|m| {
             let is_required_order_runtime =

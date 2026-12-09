@@ -1,75 +1,202 @@
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
+use napi::bindgen_prelude::BufferSlice;
 use napi::bindgen_prelude::ObjectFinalize;
 use napi::{
-  Env,
-  bindgen_prelude::{BufferSlice, JsObjectValue, Object},
+  Env, JsValue,
+  bindgen_prelude::{JsObjectValue, Object, ToNapiValue, Unknown},
 };
 use napi_derive::napi;
+use rolldown_common::{BuildScope, OutputAsset};
 
-use super::output_external_memory::ExternalMemory;
+use super::{
+  build_scope::{DataRef, build_finished, retained, to_unknown},
+  output_external_memory::ExternalMemory,
+};
 use crate::options::plugin::types::binding_asset_source::BindingAssetSource;
 
 #[napi(custom_finalize)]
 pub struct BindingOutputAsset {
-  inner: Arc<rolldown_common::OutputAsset>,
+  inner: DataRef<OutputAsset>,
   pub(crate) external_memory: ExternalMemory,
+}
+
+impl BindingOutputAsset {
+  /// An asset that the build returned. The object owns it.
+  pub fn new(inner: Arc<OutputAsset>) -> Self {
+    let bytes = inner.source.as_bytes().len();
+    Self { inner: DataRef::Owned(inner), external_memory: ExternalMemory::new(bytes) }
+  }
+
+  /// An asset that a hook gets. It reads the asset until the build finishes, and also after that
+  /// while the output that the build returned keeps the same asset.
+  pub fn for_hook(scope: &BuildScope, inner: &Arc<OutputAsset>) -> Self {
+    Self { inner: DataRef::Weak(retained(scope, inner)), external_memory: ExternalMemory::new(0) }
+  }
 }
 
 #[napi]
 impl BindingOutputAsset {
-  pub fn new(inner: Arc<rolldown_common::OutputAsset>) -> Self {
-    let bytes = inner.source.as_bytes().len();
-    Self { inner, external_memory: ExternalMemory::new(bytes) }
+  #[napi]
+  pub fn get_content_byte_length(&self) -> napi::Result<i64> {
+    self
+      .inner
+      .with(|asset| i64::try_from(asset.source.as_bytes().len()).expect("allocation fits in isize"))
   }
 
   #[napi]
-  pub fn get_content_byte_length(&self) -> i64 {
-    i64::try_from(self.inner.source.as_bytes().len()).expect("allocation fits in isize")
+  pub fn get_file_name(&self) -> napi::Result<String> {
+    self.inner.with(|asset| asset.filename.to_string())
   }
 
   #[napi]
-  pub fn get_file_name(&self) -> &str {
-    &self.inner.filename
+  pub fn get_immutable(&self) -> napi::Result<bool> {
+    self.inner.with(|asset| asset.immutable)
   }
 
   #[napi]
-  pub fn get_immutable(&self) -> bool {
-    self.inner.immutable
+  pub fn get_original_file_name(&self) -> napi::Result<Option<String>> {
+    self.inner.with(|asset| asset.original_file_names.first().cloned())
   }
 
-  #[napi]
-  pub fn get_original_file_name(&self) -> Option<&str> {
-    self.inner.original_file_names.first().map(AsRef::as_ref)
-  }
-
-  #[napi]
-  pub fn get_original_file_names(&self) -> Vec<&str> {
-    self.inner.original_file_names.iter().map(AsRef::as_ref).collect()
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_original_file_names<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self.inner.with(|asset| {
+      to_unknown(env, asset.original_file_names.iter().map(String::as_str).collect::<Vec<_>>())
+    })?
   }
 
   #[napi(ts_return_type = "BindingAssetSource")]
   pub fn get_source<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
-    let mut source = Object::new(env)?;
-    match &self.inner.source {
-      rolldown_common::StrOrBytes::Str(value) => {
-        source.set_named_property("inner", env.create_string(value)?)?;
-      }
-      rolldown_common::StrOrBytes::Bytes(value) => {
-        source.set_named_property("inner", BufferSlice::copy_from(env, value)?)?;
-      }
+    self.inner.with(|asset| asset_source_for_js(env, &asset.source))?
+  }
+
+  #[napi]
+  pub fn get_name(&self) -> napi::Result<Option<String>> {
+    self.inner.with(|asset| asset.names.first().cloned())
+  }
+
+  #[napi(ts_return_type = "Array<string>")]
+  pub fn get_names<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    self
+      .inner
+      .with(|asset| to_unknown(env, asset.names.iter().map(String::as_str).collect::<Vec<_>>()))?
+  }
+}
+
+fn asset_source_for_js<'env>(
+  env: &'env Env,
+  source: &rolldown_common::StrOrBytes,
+) -> napi::Result<Object<'env>> {
+  let mut object = Object::new(env)?;
+  match source {
+    rolldown_common::StrOrBytes::Str(value) => {
+      object.set_named_property("inner", env.create_string(value)?)?;
     }
-    Ok(source)
+    rolldown_common::StrOrBytes::Bytes(value) => {
+      #[cfg(not(target_family = "wasm"))]
+      object.set_named_property("inner", BufferSlice::copy_from(env, value)?)?;
+      // Wasm needs a JS-owned copy; see `js_owned_uint8_array`.
+      #[cfg(target_family = "wasm")]
+      object.set_named_property("inner", js_owned_uint8_array(env, value.as_slice())?)?;
+    }
+  }
+  Ok(object)
+}
+
+/// Create a `Uint8Array` holding a JS-owned copy of `data`, with no native memory handed to
+/// a GC finalizer (a threadless WASI host may never run GC finalizers, so it would leak).
+///
+/// `emnapi_create_arraybuffer_copy` copies the bytes once into a new `ArrayBuffer` that emnapi keeps
+/// no record of, so `data` only needs to live for this call and the result can be passed back into
+/// the binding after `data` is freed. `napi_create_external_arraybuffer` records the address it
+/// was created from, and `napi_create_arraybuffer` hands back a Wasm-side mirror.
+#[cfg(target_family = "wasm")]
+fn js_owned_uint8_array<'env>(
+  env: &'env Env,
+  data: &[u8],
+) -> napi::Result<napi::bindgen_prelude::Unknown<'env>> {
+  use napi::bindgen_prelude::{FromNapiValue, Unknown};
+
+  unsafe extern "C" {
+    fn emnapi_create_arraybuffer_copy(
+      env: napi::sys::napi_env,
+      data: *const std::ffi::c_void,
+      byte_length: usize,
+      result: *mut napi::sys::napi_value,
+    ) -> napi::sys::napi_status;
   }
 
-  #[napi]
-  pub fn get_name(&self) -> Option<&str> {
-    self.inner.names.first().map(AsRef::as_ref)
-  }
+  let mut array_buffer = std::ptr::null_mut();
+  napi::check_status!(
+    unsafe {
+      emnapi_create_arraybuffer_copy(
+        env.raw(),
+        data.as_ptr().cast(),
+        data.len(),
+        &raw mut array_buffer,
+      )
+    },
+    "Failed to create the JS-owned ArrayBuffer copy of an asset source"
+  )?;
+  let mut typed_array = std::ptr::null_mut();
+  napi::check_status!(
+    unsafe {
+      napi::sys::napi_create_typedarray(
+        env.raw(),
+        napi::sys::TypedarrayType::uint8_array,
+        data.len(),
+        array_buffer,
+        0,
+        &raw mut typed_array,
+      )
+    },
+    "Failed to create the Uint8Array view over the JS-owned asset source"
+  )?;
+  unsafe { Unknown::from_napi_value(env.raw(), typed_array) }
+}
 
+/// All of an output asset as plain data. See `BindingOutputChunk.takeData`.
+#[napi(object, object_from_js = false)]
+pub struct BindingOutputAssetData {
+  pub file_name: String,
+  pub original_file_names: Vec<String>,
+  #[napi(ts_type = "BindingAssetSource")]
+  pub source: PlainAssetSource,
+  pub names: Vec<String>,
+  pub immutable: bool,
+  pub content_byte_length: i64,
+}
+
+/// The source of `BindingOutputAssetData`, made as `getSource()` makes it.
+pub struct PlainAssetSource(Arc<OutputAsset>);
+
+impl ToNapiValue for PlainAssetSource {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    val: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    Ok(asset_source_for_js(&Env::from_raw(env), &val.0.source)?.raw())
+  }
+}
+
+#[napi]
+impl BindingOutputAsset {
+  /// @internal Every field as plain data. See `BindingOutputChunk.takeData`.
   #[napi]
-  pub fn get_names(&self) -> Vec<&str> {
-    self.inner.names.iter().map(AsRef::as_ref).collect()
+  pub fn take_data(&mut self, env: &Env) -> napi::Result<BindingOutputAssetData> {
+    let inner = self.inner.release().ok_or_else(build_finished)?;
+    self.external_memory.untrack(env)?;
+    Ok(BindingOutputAssetData {
+      file_name: inner.filename.to_string(),
+      original_file_names: inner.original_file_names.clone(),
+      names: inner.names.clone(),
+      immutable: inner.immutable,
+      content_byte_length: i64::try_from(inner.source.as_bytes().len())
+        .expect("allocation fits in isize"),
+      source: PlainAssetSource(inner),
+    })
   }
 }
 
@@ -85,7 +212,7 @@ pub struct JsOutputAsset {
 impl ObjectFinalize for BindingOutputAsset {
   fn finalize(mut self, env: Env) -> napi::Result<()> {
     self.external_memory.untrack(&env)?;
-    let Self { inner, .. } = self;
+    let Self { inner: DataRef::Owned(inner), .. } = self else { return Ok(()) };
     if let Ok(asset) = Arc::try_unwrap(inner) {
       rolldown::spawn_deferred_drop(asset);
     } else {

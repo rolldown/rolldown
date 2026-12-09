@@ -1,11 +1,11 @@
 use crate::{
-  AddEntryModuleMsg, FilenameTemplate, ModuleId, ModuleLoaderMsg, Modules,
-  NormalizedBundlerOptions, Output, OutputAsset, OutputChunk, PreserveEntrySignatures, StrOrBytes,
-  is_path_fragment,
+  AddEntryModuleMsg, FilenameTemplate, ModuleId, ModuleLoaderMsg, NormalizedBundlerOptions, Output,
+  OutputAsset, OutputChunk, PreserveEntrySignatures, StrOrBytes, is_path_fragment,
 };
 use anyhow::Context;
 use arcstr::ArcStr;
 use dashmap::{DashMap, DashSet, Entry};
+use parking_lot::Mutex;
 use rolldown_error::{BuildDiagnostic, InvalidOptionType};
 use rolldown_std_utils::normalize_path_buf_to_slash;
 use rolldown_utils::dashmap::{FxDashMap, FxDashSet};
@@ -15,7 +15,6 @@ use rolldown_utils::xxhash::{xxhash_base64_url, xxhash_with_base};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Default, Clone)]
@@ -75,6 +74,15 @@ pub struct EmittedPrebuiltChunk {
 }
 
 #[derive(Debug)]
+struct EmittedFile {
+  asset: OutputAsset,
+  /// The hash of `asset.source` that `emit_file` computed, so a flush does not hash it again.
+  source_hash: ArcStr,
+}
+
+// The JS thread takes these locks in sync plugin context calls, such as `this.emitFile`, so a
+// worker must never hold one while it waits: no `.await`, no JS call, no fs call.
+#[derive(Debug)]
 pub struct FileEmitter {
   tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
   /// Maps the dedup key of an asset without an explicit file name to its reference id. The key is
@@ -82,7 +90,7 @@ pub struct FileEmitter {
   /// (see `emit_dev_asset`).
   dedup_key_to_reference_id: FxDashMap<ArcStr, ArcStr>,
   names: FxDashMap<ArcStr, u32>,
-  files: FxDashMap<ArcStr, OutputAsset>,
+  files: FxDashMap<ArcStr, EmittedFile>,
   chunks: FxDashMap<ArcStr, Arc<EmittedChunk>>,
   prebuilt_chunks: FxDashMap<ArcStr, Arc<EmittedPrebuiltChunk>>,
   /// True during the build phase (buildStart through buildEnd), false during the output
@@ -134,13 +142,7 @@ impl FileEmitter {
     // capacity — but the consumer draining the channel itself needs the JS thread
     // to run plugin hooks. That cycle is the emit-chunk deadlock. Keep the channel
     // unbounded (so `send()` never waits) and release the lock before the send.
-    let sender = self
-      .tx
-      .lock()
-      .ok()
-      .context("Failed to acquire FileEmitter tx lock")?
-      .clone()
-      .context(
+    let sender = self.tx.lock().clone().context(
         "The `PluginContext.emitFile` with `type: 'chunk'` only work at `buildStart/resolveId/load/transform/moduleParsed` hooks.",
       )?;
     // Emits that resolve to different modules or output files need distinct ids.
@@ -201,7 +203,8 @@ impl FileEmitter {
       match self.dedup_key_to_reference_id.entry(hash.clone()) {
         Entry::Occupied(entry) => {
           let reference_id = entry.get().clone();
-          if let Some(mut output) = self.files.get_mut(&reference_id) {
+          if let Some(mut file_entry) = self.files.get_mut(&reference_id) {
+            let output = &mut file_entry.asset;
             // Re-pick the shortest name (ties broken lexicographically) only while building and
             // before the asset is flushed to a bundle. Afterwards its name may already have been
             // read via `get_file_name` and cached by a consumer (Vite does this in renderChunk),
@@ -271,7 +274,7 @@ impl FileEmitter {
 
   pub fn get_file_name(&self, reference_id: &str) -> anyhow::Result<ArcStr> {
     if let Some(file) = self.files.get(reference_id) {
-      return Ok(file.filename.clone());
+      return Ok(file.asset.filename.clone());
     }
     if let Some(chunk) = self.chunks.get(reference_id) {
       if let Some(filename) = chunk.file_name.as_ref() {
@@ -318,7 +321,8 @@ impl FileEmitter {
     match self.dedup_key_to_reference_id.entry(key.clone()) {
       Entry::Occupied(entry) => {
         let reference_id = entry.get().clone();
-        if let Some(mut output) = self.files.get_mut(&reference_id) {
+        if let Some(mut file_entry) = self.files.get_mut(&reference_id) {
+          let output = &mut file_entry.asset;
           if let Some(name) = file.name {
             output.names.push(name);
           }
@@ -432,20 +436,23 @@ impl FileEmitter {
     }
     self.files.insert(
       reference_id,
-      OutputAsset {
-        filename: file.file_name.clone().unwrap(),
-        immutable: file.immutable,
-        source: std::mem::take(&mut file.source),
-        names: std::mem::take(&mut file.name).map_or(vec![], |name| vec![name]),
-        original_file_names: std::mem::take(&mut file.original_file_name)
-          .map_or(vec![], |original_file_name| vec![original_file_name]),
+      EmittedFile {
+        asset: OutputAsset {
+          filename: file.file_name.clone().unwrap(),
+          immutable: file.immutable,
+          source: std::mem::take(&mut file.source),
+          names: std::mem::take(&mut file.name).map_or(vec![], |name| vec![name]),
+          original_file_names: std::mem::take(&mut file.original_file_name)
+            .map_or(vec![], |original_file_name| vec![original_file_name]),
+        },
+        source_hash: hash.clone(),
       },
     );
     Ok(())
   }
 
   pub fn asset_and_prebuilt_chunk_filenames(&self) -> impl Iterator<Item = ArcStr> + '_ {
-    let assets = self.files.iter().map(|file| file.filename.clone());
+    let assets = self.files.iter().map(|file| file.asset.filename.clone());
     assets.chain(self.prebuilt_chunks.iter().map(|chunk| chunk.file_name.clone()))
   }
 
@@ -456,7 +463,7 @@ impl FileEmitter {
   ) {
     let mut additional_assets = Vec::new();
     self.files.iter_mut().for_each(|mut file| {
-      let (key, value) = file.pair_mut();
+      let (key, EmittedFile { asset: value, source_hash }) = file.pair_mut();
       if self.emitted_files.contains(key) {
         return;
       }
@@ -476,9 +483,7 @@ impl FileEmitter {
 
       // Record the hash of the flushed source, so that a re-emission with unchanged
       // content stays deduplicated and a changed one is flushed again.
-      let source_hash: ArcStr =
-        xxhash_with_base(value.source.as_bytes(), self.options.hash_characters.base()).into();
-      self.emitted_file_source_hashes.insert(key.clone(), source_hash);
+      self.emitted_file_source_hashes.insert(key.clone(), source_hash.clone());
 
       let mut names = std::mem::take(&mut value.names);
       names.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
@@ -522,7 +527,7 @@ impl FileEmitter {
         exports: value.exports.iter().map(|s| s.as_str().into()).collect(),
         filename: value.file_name.clone(),
         immutable: value.immutable,
-        modules: Modules { keys: vec![], values: vec![] },
+        modules: Arc::default(),
         imports: vec![],
         dynamic_imports: vec![],
         code: value.code.clone(),
@@ -536,9 +541,8 @@ impl FileEmitter {
   pub fn set_context_load_modules_tx(
     &self,
     tx: Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>,
-  ) -> anyhow::Result<()> {
-    *self.tx.lock().ok().context("Failed to acquire FileEmitter tx lock")? = tx;
-    Ok(())
+  ) {
+    *self.tx.lock() = tx;
   }
 
   /// Enter the build phase, where dedup outside dev mode re-picks the shortest same-source name
@@ -560,6 +564,21 @@ impl FileEmitter {
   /// Get the emitted file reference ID for a given module ID.
   pub fn file_ref_for_module(&self, module_id: &str) -> Option<ArcStr> {
     self.module_to_file_ref.get(module_id).map(|v| v.value().clone())
+  }
+
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds every
+  /// lock of the emitter, in the order `emit_file` takes them.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, then: impl FnOnce()) {
+    use crate::test_lock_hold::hold_shards;
+    let _tx = self.tx.lock();
+    hold_shards(&self.dedup_key_to_reference_id, || {
+      hold_shards(&self.files, || {
+        hold_shards(&self.names, || {
+          hold_shards(&self.chunks, || hold_shards(&self.prebuilt_chunks, then));
+        });
+      });
+    });
   }
 
   pub fn clear(&self) {
@@ -606,7 +625,7 @@ mod tests {
       let options = NormalizedBundlerOptions { cwd: cwd.to_path_buf(), ..Default::default() };
       let emitter = FileEmitter::new(Arc::new(options));
       let (tx, _rx) = futures::channel::mpsc::unbounded();
-      emitter.set_context_load_modules_tx(Some(tx)).unwrap();
+      emitter.set_context_load_modules_tx(Some(tx));
       emitter
         .emit_chunk(Arc::new(EmittedChunk { id: id.to_string(), ..Default::default() }))
         .unwrap()

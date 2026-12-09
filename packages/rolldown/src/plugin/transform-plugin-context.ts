@@ -56,18 +56,14 @@ export class TransformPluginContextImpl extends PluginContextImpl {
   constructor(
     args: BindingifyPluginArgs,
     private inner: BindingTransformPluginContext,
+    context: BindingPluginContext,
     private moduleId: string,
     private moduleSource: string,
   ) {
-    super(args, args.pluginContextData.persistentCache ? inner.inner() : undefined, moduleId);
+    super(args, context, moduleId);
     this.debug = withModule(this.debug, moduleSource, moduleId);
     this.warn = withModule(this.warn, moduleSource, moduleId);
     this.info = withModule(this.info, moduleSource, moduleId);
-  }
-
-  /** Created when a method first needs it, as most hook calls never do. */
-  get nativeContext(): BindingPluginContext {
-    return (this.context ??= this.inner.inner());
   }
 
   error(e: RolldownError | string, pos?: number | { column: number; line: number }): never {

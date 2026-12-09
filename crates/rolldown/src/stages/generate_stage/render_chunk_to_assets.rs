@@ -1,3 +1,4 @@
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use std::{ops::Deref, sync::Arc};
 
 use futures::future::try_join_all;
@@ -128,7 +129,7 @@ impl GenerateStage<'_> {
                 rc.is_entry,
                 rc.is_dynamic_entry,
                 rc.facade_module_id.clone(),
-                rc.modules.clone(),
+                Arc::clone(&rc.modules),
                 rc.exports.clone(),
                 rc.module_ids.clone(),
               ),
@@ -313,6 +314,7 @@ impl GenerateStage<'_> {
 
     let prepared: Vec<(usize, usize, RenderEcmaModuleOutput)> = jobs
       .into_par_iter()
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .map(|(ci, slot_idx, mod_idx, codegen_ret)| {
         let m = self.link_output.module_table[mod_idx].as_normal().expect("checked normal above");
         let render = if matches!(

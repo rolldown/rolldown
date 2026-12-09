@@ -17,9 +17,9 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 
 - Accepts a single config or an array of configs.
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
-- Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
+- Returns a `RolldownWatcher` immediately. The first build is deferred with `queueMicrotask` so the caller can attach event listeners first. Rollup's constructor uses `process.nextTick(() => this.run())`, which a web page does not have. The order of events is the same: `run()` only starts the coordinator, and each event reaches JS through a `ThreadsafeFunction` call in a later event loop task.
 - A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
-- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or on `process.nextTick` when all tasks fail), unless `close()` has already been called.
+- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or with `queueMicrotask`, like the first build, when all tasks fail), unless `close()` has already been called.
 
 ```typescript
 interface RolldownWatcher {
@@ -64,11 +64,11 @@ running, and `watcher.close()` still waits for the complete close sequence.
 
 ```rust
 let watcher = Watcher::new(configs, handler, &watcher_config)?;
-watcher.run();       // spawns the coordinator (non-blocking)
+watcher.run()?;      // submits the coordinator (non-blocking)
 watcher.close().await?;  // sends Close, awaits completion
 ```
 
-Follows the same `new → run → close` pattern as `DevEngine`. `new()` creates the coordinator future but doesn't spawn it. `run()` spawns it on the tokio runtime. `close()` sets the shared close signal, sends a fire-and-forget `Close` message, and awaits the shared completion future. `wait_for_close()` gives consumers a reliable way to await the watcher's completion without closing it.
+Follows the same `new → run → close` pattern as `DevEngine`. `new()` creates the coordinator future but doesn't spawn it. `run()` submits it with `rolldown_utils::futures::try_spawn` on the [shared async runtime](../async-runtime/implementation.md); if the runtime rejects the task, `run()` returns `WatcherStartError` and restores the coordinator so a later `run()` or `close()` can retry (or dropping `Watcher` releases it). `close()` sets the shared close signal and sends a fire-and-forget `Close` message (the private `publish_close()`), starts a not-yet-started coordinator, and awaits the shared completion future. Publishing first means a same-tick close never enters the initial build. `wait_for_close()` gives consumers a reliable way to await the watcher's completion without closing it.
 
 ### Known Divergences from Rollup
 
@@ -86,8 +86,8 @@ Follows the same `new → run → close` pattern as `DevEngine`. `new()` creates
 
 ```
 Watcher (public API)
-  ├── tx: mpsc::Sender ──→ WatchCoordinator (actor, owns everything)
-  └── close_notify ──────→ wakes the coordinator while it awaits a consumer callback
+  ├── tx: futures mpsc::UnboundedSender ──→ WatchCoordinator (actor, owns everything)
+  └── close_notify (event_listener::Event) ──→ wakes the coordinator while it awaits a consumer callback
                                ├── handler: H (WatcherEventHandler impl)
                                ├── state: WatcherState
                                └── tasks: IndexVec<WatchTaskIdx, WatchTask>
@@ -110,7 +110,7 @@ Data flow:
 - `Watcher` only holds lifecycle state (`tx`, the close signal, and `coordinator_state`) — lightweight, no bundler access.
 - `WatchCoordinator` owns ALL mutable state. No external mutation.
 - Each `WatchTask` owns its `FsWatcher`. Per-task watchers mean isolated watch sets and simpler ownership.
-- Bundler is `Arc<TokioMutex<>>` because event data structs carry a clone for consumer access (e.g. `BUNDLE_END.result`).
+- Bundler is `Arc<async_lock::Mutex<Bundler>>` (imported as `TokioMutex` in `watch_task.rs`) because event data structs carry a clone for consumer access (e.g. `BUNDLE_END.result`).
 
 ### Three-Layer Stack
 
@@ -166,7 +166,7 @@ Debouncing ──(timeout)──→ run rebuild sequence → drain buffered → 
 Any ──(Close)──→ Closing → Closed
 ```
 
-**No explicit Building state.** The coordinator's event loop blocks during build (it `await`s). Fs events buffer in the mpsc channel. After build, `drain_buffered_events()` via `try_recv()` picks them up.
+**No explicit Building state.** The coordinator's event loop blocks during build (it `await`s). Fs events buffer in the unbounded `futures::channel::mpsc` channel. After build, `drain_buffered_events()` via `try_recv()` picks them up.
 
 ```rust
 enum WatcherState {
@@ -206,13 +206,13 @@ Changes accumulate in an `invalidatedIds` Map during the delay window — both p
 
 ### Rolldown's Approach
 
-The `WatcherState::Debouncing` state does the same thing with a deadline reset. `wait_for_debounce_input()` uses a biased `tokio::select!` over the mpsc receiver (polled first) and `tokio::time::sleep_until(deadline)`:
+The `WatcherState::Debouncing` state does the same thing with a deadline reset. `wait_for_debounce_input()` runs a biased `futures::select_biased!` over the mpsc receiver (polled first) and a `rolldown_utils::time::sleep_until(deadline)` timer. A message already in the channel wins over a deadline that is already due, so every part of a notification that has arrived joins the current build:
 
 - File change → `Idle` becomes `Debouncing { changes, deadline }`
 - More changes → deadline resets, changes accumulate with kind consolidation per path
 - Deadline fires → if changes are non-empty, passed to `run_build_sequence()`; if empty (all cancelled out by kind consolidation), silently return to Idle
 
-One OS notification can reach the coordinator as several `FileChanges` messages, one per change kind of the file. A message already in the channel wins over a deadline that is already due, so all parts of the notification that have arrived join the current build instead of being drained after `END` into a follow-up build.
+One OS notification can reach the coordinator as several `FileChanges` messages: notify splits it into one event per change kind of the file (create, metadata, content) and hands them over one at a time, microseconds apart. A build must not start on part of one notification: the rest would be drained after `END` and start a second build of the same save, and an edit made during that second build would get its `END` from the wrong build. The debounce floor keeps the parts together: the deadline is `now + max(buildDelay, MIN_DEBOUNCE)` (1 ms, `watcher_state.rs`), so even `buildDelay: 0` leaves time for the rest of the notification to arrive.
 
 #### Kind Consolidation
 
@@ -231,7 +231,7 @@ The fs-watcher layer (`notify-debouncer-full`) is available as an option for use
 
 ### Default Delay
 
-Rollup defaults `buildDelay` to 0ms. The new `rolldown_watcher` defaults to 0ms (`DEFAULT_DEBOUNCE_MS`), matching Rollup.
+Rollup defaults `buildDelay` to 0ms. The new `rolldown_watcher` defaults to 0ms (`DEFAULT_DEBOUNCE_MS`), matching Rollup; the debounce floor above still applies.
 
 ## Event Lifecycle
 
@@ -255,7 +255,7 @@ File change detected by per-task FsWatcher
       - task.invalidate(path) → sets needs_rebuild = true
       - task.call_on_invalidate(path) → fires immediately, before debounce
       - State: Idle → Debouncing, or extends deadline
-  → Debounce timer fires (tokio::select!)
+  → Debounce deadline fires (`sleep_until`)
   → run_build_sequence(changes):
       1. handler.on_change(path, kind) for each change
       2. task.call_watch_change(path, kind) for each task × each change
@@ -263,13 +263,17 @@ File change detected by per-task FsWatcher
       4. handler.on_event(START)
       5. For each task with needs_rebuild:
          a. handler.on_event(BUNDLE_START)
-         b. task.build():
+         b. task.close_last_build() (close-aware, like a callback):
+            - on its own task: close the previous result unless the user did, or wait for a
+              close that runs; then clear the driver and finish the build
+            - a closeBundle error goes to onLog as a PLUGIN_ERROR warning
+         c. task.build():
             - bundler.with_cached_bundle_experimental(FullBuild, |bundle| { ... })
               1. bundle.scan_modules() → discover module graph
               2. bundle.get_watch_files() → register FS watches (before render, before checking scan result for error recovery)
               3. bundle.bundle_write() or bundle.bundle_generate() (if skip_write)
             - update_watch_files() again with any render-phase files
-         c. handler.on_event(BUNDLE_END or ERROR)
+         d. handler.on_event(BUNDLE_END or ERROR)
       6. handler.on_event(END)
       7. drain_buffered_events() → process events that arrived during build
 ```
@@ -283,7 +287,8 @@ watcher.close() sends WatcherMsg::Close (fire-and-forget)
   → handle_close():
       1. State → Closing
       2. task.call_hook_close_watcher() for each task (plugin hook, awaited)
-      3. task.close() for each task (bundler cleanup)
+      3. task.close() for each task: close the last result unless a close runs (a closeBundle
+         error goes to onLog as a warning), then bundler cleanup
       4. handler.on_close() (awaited)
       5. State → Closed
       6. coordinator future completes → all wait_for_close() callers resolve
@@ -295,7 +300,13 @@ dedicated close signal. If an `event`, `change`, or `restart` listener calls and
 for that callback. The JavaScript callback and its promise continue running. The coordinator then
 runs the normal close hooks, closes every bundler, and emits `close`; only after that does the
 original `watcher.close()` promise resolve. This breaks the self-wait cycle without weakening the
-meaning of a resolved close promise.
+meaning of a resolved close promise. The close of the previous build before a rebuild is waited
+for the same way, so a `closeBundle` hook there can await `watcher.close()` too. That close runs on
+its own task and still finishes the build when its hooks end. See
+[Build data that hooks get](../bundler-data-lifecycle/implementation.md#build-data-that-hooks-get).
+
+The JavaScript `Watcher` (`api/watch/watcher.ts`) awaits `BindingWatcher.close()`,
+and frees the option boxes on every outcome. A second `close()` returns at once.
 
 ### Error Recovery
 
@@ -481,9 +492,11 @@ impl WatcherEventHandler for NapiWatcherEventHandler {
 
 `ThreadsafeFunction` uses `Weak = true` (unref'd), so it doesn't prevent Node.js from exiting. `Watcher::wait_for_close()` returns a `Shared<Future>` that resolves when the coordinator finishes — idempotent, so multiple callers (or late callers after completion) all resolve immediately. The NAPI binding exposes this as `waitForClose()` — the pending JS Promise keeps the event loop alive. This replaces the old `setInterval(() => {}, 1e9)` hack.
 
+`wait_for_close()`'s future always returns `Ok`, so the Promise rejects only when the runtime drops the task (for example, the WASI binding is disposed while a watcher is live). `Watcher.run()` ignores that rejection.
+
 ```
 constructor(options, listener)  // creates Watcher with handler, ready to run
-run()   → inner.run()           // spawns coordinator (non-blocking)
+run()   → inner.run()           // submits or rejects; never silently succeeds
         → inner.waitForClose()  // pending Promise keeps Node alive
 close() → inner.close()         // sends Close msg, awaits shared future
                                 // waitForClose() resolves, event loop free to exit
@@ -491,7 +504,7 @@ close() → inner.close()         // sends Close msg, awaits shared future
 
 ### Binding as Thin Wrapper
 
-`BindingWatcher` is intentionally a thin wrapper — it holds a `rolldown_watcher::Watcher` and delegates directly. No state machine, no locking. All lifecycle management lives in the Rust core. The constructor takes both `options` and `listener`, creates the `NapiWatcherEventHandler`, and passes it to `Watcher::new()`. Each NAPI method (`run`, `waitForClose`, `close`) is a direct delegation to the inner watcher. Its only logic beyond type conversion is the `buildDelay` fold below.
+`BindingWatcher` is intentionally a thin wrapper — it holds a `rolldown_watcher::Watcher` and delegates directly. No state machine, no locking. All lifecycle management lives in the Rust core. The constructor takes both `options` and `listener`, creates the `NapiWatcherEventHandler`, and passes it to `Watcher::new()`. Each NAPI method (`run`, `waitForClose`, `close`) is a direct delegation to the inner watcher. Its only logic beyond type conversion is the `buildDelay` fold below. `run()` calls `Watcher::run()` synchronously, so a stopped runtime returns a rejected Promise (`WatcherStartError`) while keeping the coordinator intact for a later retry or drop.
 
 ### Multi-Config Watcher Options
 
@@ -562,7 +575,6 @@ Tracks progress from old watcher → new `rolldown_watcher`. Items link to [#648
 
 ### Cleanup
 
-- [ ] Remove `reset_closed_for_watch_mode()` hack — see [rust-bundler.md](../rust-bundler/implementation.md) for the `Bundle.close()` design that replaces it
 - [ ] Rename `WatcherChangeKind` → `FileChangeEventKind` (type stays in `rolldown_common`)
 - [ ] CLI `--watch` mode working with new watcher ([#7759](https://github.com/rolldown/rolldown/issues/7759))
 
@@ -581,6 +593,7 @@ Tracks progress from old watcher → new `rolldown_watcher`. Items link to [#648
 ## Related
 
 - [design.md](./design.md) — watch-mode design principles and open questions
+- [async-runtime](../async-runtime/implementation.md) — the shared async runtime the coordinator is spawned on (`try_spawn`, `sleep_until`)
 - [rust-bundler](../rust-bundler/implementation.md) — Core Bundler struct and `Bundle.close()` design
 - [rust-classic-bundler](../rust-classic-bundler/implementation.md) — Rollup API compatibility wrapper
 - [module-id](../module-id/implementation.md) — Module ID, path identity, and normalization

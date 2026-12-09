@@ -16,12 +16,6 @@ pub struct Fixture {
   fixture_path: PathBuf,
 }
 
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-
-fn shared_runtime() -> &'static tokio::runtime::Runtime {
-  RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap())
-}
-
 // Using std once lock to store env variable
 static NEEDS_EXTENDED_TESTS: OnceLock<bool> = OnceLock::new();
 /// A function to get the API key.
@@ -42,11 +36,11 @@ impl Fixture {
   }
 
   pub fn run_integration_test(self) {
-    shared_runtime().block_on(self.run_inner(vec![]));
+    rolldown_utils::futures::block_on(self.run_inner(vec![]));
   }
 
   pub fn run_integration_test_with_plugins(self, plugins: Vec<SharedPluginable>) {
-    shared_runtime().block_on(self.run_inner(plugins));
+    rolldown_utils::futures::block_on(self.run_inner(plugins));
   }
 
   async fn run_inner(self, plugins: Vec<SharedPluginable>) {

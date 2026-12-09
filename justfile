@@ -119,6 +119,12 @@ test-webcontainer-fallback:
 test-browser:
   vp run --filter browser-tests test:browser
 
+# Test `@rolldown/workerd` against its built artifacts, then inside real workerd.
+# Requires `just build-workerd` first.
+test-workerd:
+  vp run --filter rolldown-tests test:workerd
+  vp run --filter workerd-tests test:suite
+
 # --- `t` series commands provide scenario-specific shortcut commands for testing compared to `test` series commands.
 
 # Run both Rolldown's tests and Rollup's test suite without building Rolldown.
@@ -175,6 +181,35 @@ lint-rust: clippy
 clippy:
   cargo clippy --workspace --all-targets -- --deny warnings
 
+# Check that the shipped binding (every target) and the bench harness never reach
+# tokio. `cargo tree -i tokio` printing nothing or failing with "did not match any
+# packages" both count as tokio-free.
+[unix]
+check-no-tokio:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  check() {
+    local out status=0
+    out=$(cargo tree -i tokio "$@" 2>&1) || status=$?
+    if [ "$status" -ne 0 ]; then
+      if grep -q 'did not match any packages' <<<"$out"; then
+        return 0
+      fi
+      printf '%s\n' "$out" >&2
+      return "$status"
+    fi
+    if grep -q '^tokio ' <<<"$out"; then
+      echo "error: tokio is reachable (cargo tree -i tokio $*):" >&2
+      printf '%s\n' "$out" >&2
+      return 1
+    fi
+    return 0
+  }
+  check -e no-dev -p rolldown_binding
+  check -e no-dev -p rolldown_binding --target wasm32-wasip1
+  check -e no-dev -p rolldown_binding --target wasm32-wasip1-threads
+  check -p bench
+
 lint-node:
   vp check
   vp run lint-knip
@@ -203,6 +238,12 @@ build-rolldown-binding:
   vp run --filter rolldown build-binding
 
 # Build `rolldown` located in `packages/rolldown` itself and its `.node` binding.
+#
+# Native builds never refresh either WASI `.d.cts`; after binding-surface changes
+# run `just build-rolldown-wasi` and `just build-rolldown-wasi-single`, in any
+# order, then this recipe last (`wasi-declaration-consistency.test.ts` catches
+# drift). See
+# internal-docs/async-runtime/implementation.md, "Declaration regen order".
 build-rolldown:
   vp run --filter rolldown build-native:debug
 
@@ -213,6 +254,15 @@ build-rolldown-test-dev-server:
 # Build `rolldown` located in `packages/rolldown` itself and its `.wasm` binding for WASI.
 build-rolldown-wasi:
   vp run --filter rolldown build-wasi:debug
+
+# Build `rolldown` with the non-threaded `.wasm` binding
+# (`rolldown-binding.wasm32-wasip1.wasm` + `rolldown-binding.wasip1.*`
+# loaders in `packages/rolldown/src/wasip1`; the dist is wired to the
+# single-thread flavor).
+[env('TARGET', 'rolldown-wasi-single')]
+build-rolldown-wasi-single:
+  vp run --filter rolldown build-binding:wasi-single
+  vp run --filter rolldown build-node
 
 # Build `rolldown` located in `packages/rolldown` itself and its `.node` binding in release mode.
 build-rolldown-release:
@@ -237,6 +287,14 @@ build-browser:
 # Build `@rolldown/browser` located in `packages/browser` itself and its `.wasm` binding in release mode.
 build-browser-release:
   vp run --filter "@rolldown/browser" build:release
+
+# Build `@rolldown/workerd` located in `packages/workerd` and its single-thread `.wasm` binding.
+build-workerd:
+  vp run --filter "@rolldown/workerd" build:debug
+
+# Build `@rolldown/workerd` located in `packages/workerd` and its single-thread `.wasm` binding in release mode.
+build-workerd-release:
+  vp run --filter "@rolldown/workerd" build:release
 
 # Build `@rolldown/test-dev-server` located in `packages/test-dev-server`.
 build-test-dev-server:

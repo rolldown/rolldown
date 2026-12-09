@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chokidar, FSWatcher, watch, Watcher } from 'rolldown/utils';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { expect, onTestFinished, test, vi } from 'vitest';
 
 test.skipIf(isWasiTest)('watch files through the native binding', async () => {

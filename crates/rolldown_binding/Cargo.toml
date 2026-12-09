@@ -23,7 +23,11 @@ derive_more = { workspace = true }
 futures = { workspace = true }
 indexmap = { workspace = true }
 itertools = { workspace = true }
-napi = { workspace = true }
+# `async-runtime` is the pluggable async-runtime SPI; `napi/async` stays off because it
+# pulls in tokio.
+napi = { workspace = true, features = ["async-runtime"] }
+# The napi backend and the CurrentThread host exports, without the JS config and metrics API.
+napi-async-runtime = { workspace = true, features = ["napi-task-host", "napi-timer-host-stub"] }
 napi-derive = { workspace = true }
 oxc = { workspace = true }
 oxc_napi = { workspace = true }
@@ -33,6 +37,7 @@ oxc_resolver = { workspace = true }
 oxc_resolver_napi = { workspace = true }
 oxc_sourcemap = { workspace = true }
 oxc_transform_napi = { workspace = true }
+parking_lot = { workspace = true }
 rayon = { workspace = true }
 rolldown = { workspace = true, features = ["experimental"] }
 rolldown_common = { workspace = true }
@@ -74,6 +79,11 @@ sugar_path = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 
+# `once_cell::sync` cells, such as oxc_resolver's path cache, then wait like a DashMap does, so a
+# browser's main thread spins instead of trapping.
+[target.'cfg(target_family = "wasm")'.dependencies]
+once_cell = { workspace = true, features = ["parking_lot"] }
+
 [target.'cfg(all(not(target_os = "linux"), not(target_os = "freebsd"), not(target_family = "wasm")))'.dependencies]
 mimalloc-safe = { workspace = true, optional = true, features = ["skip_collect_on_exit", "v3"] }
 rolldown_tracking_allocator = { workspace = true, optional = true }
@@ -109,3 +119,7 @@ mimalloc = ["dep:mimalloc-safe"]
 # Wrap mimalloc with allocation counters exposed via `getNativeMemoryStats()`.
 # Costs a few atomic ops per allocation, so it is off by default.
 tracking_allocator = ["mimalloc", "dep:rolldown_tracking_allocator"]
+
+[package.metadata.cargo-shear]
+# `once_cell` is only here to turn on its `parking_lot` feature on wasm.
+ignored = ["once_cell"]

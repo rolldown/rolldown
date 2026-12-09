@@ -7,7 +7,6 @@ use oxc_ecmascript::constant_evaluation::ConstantEvaluation;
 use rolldown_common::{
   EcmaViewMeta, GetLocalDb, MemberExprRefResolutionMap, ModuleIdx, SymbolOrMemberExprRef, SymbolRef,
 };
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{IntoParallelRefMutIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -53,6 +52,7 @@ impl LinkStage<'_> {
       .par_iter_mut()
       .zip(self.metas.par_iter_mut())
       .zip(self.ast_table.par_iter_mut())
+      .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
       .enumerate()
       .for_each(|(idx, ((stmt_infos, meta), ast))| {
         let module_idx = ModuleIdx::new(idx);

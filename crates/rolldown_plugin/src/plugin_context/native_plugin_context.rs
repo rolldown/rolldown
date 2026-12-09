@@ -1,17 +1,17 @@
 use std::{
   borrow::Cow,
   path::{Path, PathBuf},
-  sync::{Arc, Mutex, Weak},
+  sync::{Arc, Weak},
 };
 
 use anyhow::Context;
 use arcstr::ArcStr;
 use derive_more::Debug;
 use rolldown_common::{
-  FilenameTemplate, ImportAttributes, JsModuleMetaEntry, LogLevel, LogWithoutPlugin,
-  ModuleDefFormat, ModuleLoaderMsg, PackageJson, PluginIdx, ResolvedId, SharedFileEmitter,
-  SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides, SharedNormalizedBundlerOptions,
-  WatchPath, log_module_side_effects_write_after_build_end,
+  BuildScope, FilenameTemplate, ImportAttributes, JsModuleMetaEntry, LogLevel, LogWithoutPlugin,
+  ModuleDefFormat, ModuleIdx, ModuleLoaderMsg, PackageJson, PluginIdx, ResolvedId,
+  SharedFileEmitter, SharedModuleInfoDashMap, SharedModuleSideEffectsOverrides,
+  SharedNormalizedBundlerOptions, WatchPath, log_module_side_effects_write_after_build_end,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 use rolldown_resolver::{ResolveError, Resolver};
@@ -19,11 +19,11 @@ use rolldown_utils::dashmap::FxDashSet;
 use tracing::Instrument;
 
 use crate::{
-  PluginDriver,
+  PluginContext, PluginDriver,
   plugin_context::PluginContextMeta,
   types::{
     hook_resolve_id_skipped::HookResolveIdSkipped,
-    module_cache_recorder::{RecordedAction, SharedModuleCacheRecorder},
+    module_cache_recorder::{ModuleCacheRecorder, RecordedAction, SharedModuleCacheRecorder},
     module_meta_store::SharedModuleMetaStore,
     plugin_context_resolve_options::PluginContextResolveOptions,
   },
@@ -45,7 +45,8 @@ pub struct NativePluginContextImpl {
   pub(crate) watch_files: Arc<FxDashSet<ArcStr>>,
   pub(crate) module_infos: SharedModuleInfoDashMap,
   pub(crate) module_side_effects_overrides: SharedModuleSideEffectsOverrides,
-  pub(crate) tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
+  pub(crate) tx:
+    Arc<parking_lot::Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
   pub(crate) session: rolldown_devtools::Session,
   /// Shared handle to the owning `PluginDriver`'s `onLog` task collector
   #[debug(skip)]
@@ -63,7 +64,82 @@ pub struct NativePluginContextImpl {
   pub(crate) module_meta_build: u64,
 }
 
+/// A plugin context that does not keep its build alive. It stops working when the build finishes:
+/// when its plugin driver is cleared or dropped.
+#[derive(Debug, Clone)]
+pub struct WeakPluginContext {
+  ctx: Weak<NativePluginContextImpl>,
+  build: Weak<BuildScope>,
+  skipped_resolve_calls: Vec<Arc<HookResolveIdSkipped>>,
+  /// Weak too: once the module task is done, nothing reads what it records.
+  cache_recorder: Option<Weak<ModuleCacheRecorder>>,
+}
+
+impl WeakPluginContext {
+  pub fn upgrade(&self) -> Option<SharedNativePluginContext> {
+    if !BuildScope::is_live(&self.build) {
+      return None;
+    }
+    let ctx = self.ctx.upgrade()?;
+    let cache_recorder = self.cache_recorder.as_ref().and_then(Weak::upgrade);
+    if self.skipped_resolve_calls.is_empty() && cache_recorder.is_none() {
+      return Some(ctx);
+    }
+    match PluginContext::Native(ctx)
+      .fork_for_call(Some(&self.skipped_resolve_calls), cache_recorder.as_ref())
+    {
+      PluginContext::Native(ctx) => Some(ctx),
+      PluginContext::Napi(_) => None,
+    }
+  }
+}
+
 impl NativePluginContextImpl {
+  /// The meta that every plugin context of the build shares.
+  pub fn meta(&self) -> &PluginContextMeta {
+    &self.meta
+  }
+
+  /// Whether this context was forked for one hook call. See [`PluginContext::fork_for_call`].
+  pub fn is_fork(&self) -> bool {
+    !self.skipped_resolve_calls.is_empty() || self.cache_recorder.is_some()
+  }
+
+  /// A context forked for one hook call is dropped after that call, so the weak reference points
+  /// to the context that the plugin driver keeps, and keeps the skipped calls and the cache
+  /// recorder of the fork itself.
+  pub fn downgrade(self: &Arc<Self>) -> WeakPluginContext {
+    let ctx = if self.is_fork() {
+      self
+        .plugin_driver
+        .upgrade()
+        .and_then(|plugin_driver| match plugin_driver.context(self.plugin_idx) {
+          PluginContext::Native(ctx) => Some(Arc::downgrade(ctx)),
+          PluginContext::Napi(_) => None,
+        })
+        .unwrap_or_default()
+    } else {
+      Arc::downgrade(self)
+    };
+    WeakPluginContext {
+      ctx,
+      build: self.meta.weak_scope(),
+      skipped_resolve_calls: self.skipped_resolve_calls.clone(),
+      cache_recorder: self.cache_recorder.as_ref().map(Arc::downgrade),
+    }
+  }
+
+  /// `addWatchFile` of a load or transform context, which also records the file as a dependency
+  /// of the module.
+  pub fn add_module_watch_file(&self, module_idx: ModuleIdx, file: &str) {
+    self.add_watch_file(file);
+    let dependency = WatchPath::new(file, &self.options.cwd);
+    self.record(|| RecordedAction::TransformDependency(dependency.to_string().into()));
+    if let Some(plugin_driver) = self.plugin_driver.upgrade() {
+      plugin_driver.add_transform_dependency(module_idx, dependency);
+    }
+  }
+
   pub async fn load(
     &self,
     raw_id: &str,
@@ -77,7 +153,7 @@ impl NativePluginContextImpl {
     self.mark_not_cacheable(|| format!("plugin `{}` called `this.load`", self.plugin_name));
     // Clone out the sender under the lock, then drop the lock before awaiting.
     let sender = {
-      let guard = self.tx.lock().ok().context("Failed to acquire PluginDriver tx lock")?.clone();
+      let guard = self.tx.lock().clone();
       guard.context("The `PluginContext.load` only work at `resolveId/load/transform/moduleParsed` hooks. If you using it at resolveId hook, please make sure it could not load the entry module.")?
     };
     let resolved_id = ResolvedId {
@@ -406,6 +482,33 @@ impl NativePluginContextImpl {
     self.module_side_effects_overrides.write(module_id, side_effects)
   }
 
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds `lock`,
+  /// one of the structures that the sync context methods lock.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, lock: &str, then: impl FnOnce()) -> anyhow::Result<()> {
+    use rolldown_common::test_lock_hold::{hold_set_shards, hold_shards};
+    match lock {
+      "moduleInfos" => hold_shards(&self.module_infos, then),
+      "moduleSideEffectsOverrides" => self.module_side_effects_overrides.hold_locks_for_test(then),
+      "watchFiles" => hold_set_shards(&self.watch_files, then),
+      "transformDependencies" => {
+        let plugin_driver =
+          self.plugin_driver.upgrade().context("Plugin driver is already dropped.")?;
+        hold_shards(&plugin_driver.transform_dependencies, then);
+      }
+      "fileEmitter" => self.file_emitter.hold_locks_for_test(then),
+      "cacheRecorder" => {
+        self
+          .cache_recorder
+          .as_ref()
+          .context("This hook call is not recorded.")?
+          .hold_locks_for_test(then);
+      }
+      _ => anyhow::bail!("Unknown lock: {lock}"),
+    }
+    Ok(())
+  }
+
   pub fn get_module_ids(&self) -> Vec<ArcStr> {
     self.module_infos.iter().map(|v| v.key().clone()).collect()
   }
@@ -429,7 +532,7 @@ impl NativePluginContextImpl {
       let result = on_log.call(level, log);
       // Keep the handle so the build can await it at a barrier and fail if the callback errored.
       let handle = rolldown_utils::futures::spawn(result);
-      self.log_hook_tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
+      self.log_hook_tasks.lock().push(handle);
     }
   }
 

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { defineTest } from 'rolldown-tests';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { expect } from 'vitest';
 
 export default defineTest({

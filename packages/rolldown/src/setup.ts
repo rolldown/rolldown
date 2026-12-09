@@ -1,5 +1,6 @@
 import { isMainThread } from 'node:worker_threads';
 import { initTraceSubscriber } from './binding.cjs';
+import './process-exit';
 import { onExit } from './utils/signal-exit';
 
 if (!import.meta.browserBuild && isMainThread) {

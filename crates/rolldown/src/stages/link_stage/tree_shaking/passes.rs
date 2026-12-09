@@ -11,7 +11,6 @@ use rolldown_common::{
 // so `zip_eq` resolves via `Itertools` there and via `IndexedParallelIterator` natively.
 #[cfg(target_family = "wasm")]
 use itertools::Itertools as _;
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::FxHashSet;
@@ -49,12 +48,16 @@ pub(super) fn collect_depended_runtime_helpers(
   metas: &LinkingMetadataVec,
   is_module_included_vec: &ModuleInclusionVec,
 ) -> RuntimeHelper {
-  let iter = modules.par_iter().zip_eq(metas.par_iter()).filter_map(|(module, meta)| {
-    module
-      .as_normal()
-      .filter(|m| is_module_included_vec.has_bit(m.idx))
-      .map(|_| meta.depended_runtime_helper)
-  });
+  let iter = modules
+    .par_iter()
+    .zip_eq(metas.par_iter())
+    .with_min_len(rolldown_utils::rayon::MIN_LEN_TRIVIAL)
+    .filter_map(|(module, meta)| {
+      module
+        .as_normal()
+        .filter(|m| is_module_included_vec.has_bit(m.idx))
+        .map(|_| meta.depended_runtime_helper)
+    });
 
   #[cfg(not(target_family = "wasm"))]
   let depended_runtime_helper = iter.reduce(RuntimeHelper::default, |a, b| a | b);

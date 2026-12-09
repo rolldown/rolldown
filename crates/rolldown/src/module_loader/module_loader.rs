@@ -1,3 +1,4 @@
+use rolldown_utils::rayon::IndexedParallelIterator as _;
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::panic::AssertUnwindSafe;
@@ -204,16 +205,15 @@ impl ContextLoadSender {
   fn set(
     plugin_driver: SharedPluginDriver,
     tx: futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>,
-  ) -> anyhow::Result<Self> {
-    plugin_driver.set_context_load_modules_tx(Some(tx))?;
-    Ok(Self(plugin_driver))
+  ) -> Self {
+    plugin_driver.set_context_load_modules_tx(Some(tx));
+    Self(plugin_driver)
   }
 }
 
 impl Drop for ContextLoadSender {
   fn drop(&mut self) {
-    // It fails only when a panic poisoned the lock, and then no `this.load` can read it either.
-    let _ = self.0.set_context_load_modules_tx(None);
+    self.0.set_context_load_modules_tx(None);
   }
 }
 
@@ -632,7 +632,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let _context_load_sender = ContextLoadSender::set(
       Arc::clone(&self.shared_context.plugin_driver),
       self.shared_context.tx.clone(),
-    )?;
+    );
 
     let mut all_warnings = vec![];
 
@@ -1223,7 +1223,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     };
     let module_table = match std::mem::take(&mut self.intermediate_normal_modules.modules) {
       HybridIndexVec::IndexVec(modules) => HybridIndexVec::IndexVec(IndexVec::from_vec(
-        modules.raw.into_par_iter().map(finish_module).collect(),
+        modules
+          .raw
+          .into_par_iter()
+          .with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT)
+          .map(finish_module)
+          .collect(),
       )),
       HybridIndexVec::Map(modules) => {
         HybridIndexVec::Map(modules.into_iter().map(|(idx, m)| (idx, finish_module(m))).collect())
@@ -1652,7 +1657,7 @@ mod tests {
       "a module task dropped before its first poll must unblock `this.load()` waiters"
     );
 
-    let message = futures::executor::block_on(async { rx.next().await })
+    let message = rolldown_utils::futures::block_on(async { rx.next().await })
       .expect("a module task dropped before its first poll must retire loader accounting");
     match message {
       ModuleLoaderMsg::BuildErrors(errors) => assert_eq!(errors.len(), 1),
@@ -1665,7 +1670,7 @@ mod tests {
   fn started_module_task_leaves_reporting_to_its_own_guard() {
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
     let plugin_driver = test_plugin_driver();
-    futures::executor::block_on(supervised_module_task(
+    rolldown_utils::futures::block_on(supervised_module_task(
       async {
         panic!("module task probe");
       },

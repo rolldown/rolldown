@@ -8,15 +8,15 @@ pub use plugin_driver_factory::PluginDriverFactory;
 
 use std::{
   ops::Deref,
-  sync::{Arc, Mutex},
+  sync::{Arc, Weak},
 };
 
-use anyhow::Context;
 use arcstr::ArcStr;
 use dashmap::DashMap;
 use event_listener::Event;
+use parking_lot::Mutex;
 use rolldown_common::{
-  ModuleId, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
+  BuildScope, ModuleId, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
   NormalizedBundlerOptions, PluginIdx, SharedFileEmitter, SharedModuleInfoDashMap,
   SharedModuleSideEffectsOverrides, WatchPath,
   side_effects::{DeterminedSideEffects, HookSideEffects},
@@ -27,7 +27,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{
   __inner::SharedPluginable,
-  HookFilterArgs, PluginContext, PluginHookMeta, Pluginable,
+  HookFilterArgs, PluginContext, PluginContextMeta, PluginHookMeta, Pluginable,
   plugin_driver::hook_orders::PluginHookOrders,
   type_aliases::{IndexPluginContext, IndexPluginable},
   types::{
@@ -82,6 +82,8 @@ pub struct PluginDriver {
   pub(crate) module_meta: SharedModuleMetaStore,
   /// The number of this build in `module_meta`.
   pub(crate) module_meta_build: u64,
+  /// What every plugin context of this build shares.
+  meta: Arc<PluginContextMeta>,
 }
 
 /// For each hook, the plugins whose result the persistent cache may reuse.
@@ -139,16 +141,29 @@ impl PluginDriver {
     self.context_load_completion_manager.clear();
     self.file_emitter.clear();
     // A task left over from the previous build must not fail the next one.
-    self.log_hook_tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    self.log_hook_tasks.lock().clear();
+  }
+
+  /// Ends the build of this driver for what JS keeps: a kept plugin context and the build data
+  /// that hooks got stop working. Call it once no hook of the build runs anymore.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md ("Build data that hooks get").
+  pub fn finish(&self) {
+    self.meta.finish();
+  }
+
+  pub fn meta(&self) -> &PluginContextMeta {
+    &self.meta
+  }
+
+  /// The scope of this build, for JS objects that read build data.
+  pub fn build_scope(&self) -> Weak<BuildScope> {
+    self.meta.weak_scope()
   }
 
   /// Await all pending `onLog` callback tasks and return the errors they produced.
   /// Drains the collector, so it is safe to call more than once
   pub async fn await_log_hook_tasks(&self) -> Vec<anyhow::Error> {
-    let handles = {
-      let mut guard = self.log_hook_tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-      std::mem::take(&mut *guard)
-    };
+    let handles = std::mem::take(&mut *self.log_hook_tasks.lock());
     let mut errors = Vec::new();
     for handle in handles {
       match handle.await {
@@ -205,9 +220,8 @@ impl PluginDriver {
   pub fn set_context_load_modules_tx(
     &self,
     tx: Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>,
-  ) -> anyhow::Result<()> {
-    *self.tx.lock().ok().context("Failed to acquire PluginDriver tx lock")? = tx;
-    Ok(())
+  ) {
+    *self.tx.lock() = tx;
   }
 
   pub fn mark_context_load_progress(&self, module_id: ModuleId, progress: ContextLoadProgress) {
@@ -283,11 +297,7 @@ impl PluginDriver {
           // As in `NativePluginContextImpl::log`: the build awaits the result at a barrier.
           if let Some(on_log) = &ctx.options.on_log {
             let handle = rolldown_utils::futures::spawn(on_log.call(level, log));
-            self
-              .log_hook_tasks
-              .lock()
-              .unwrap_or_else(std::sync::PoisonError::into_inner)
-              .push(handle);
+            self.log_hook_tasks.lock().push(handle);
           }
         }
         RecordedAction::JsLog { level, json } => {
@@ -303,6 +313,10 @@ impl PluginDriver {
       }
     }
     Ok(())
+  }
+
+  pub(crate) fn context(&self, plugin_idx: PluginIdx) -> &PluginContext {
+    &self.contexts[plugin_idx]
   }
 
   pub fn add_transform_dependency(&self, module_idx: ModuleIdx, dependency: WatchPath) {
@@ -333,14 +347,14 @@ struct ProgressWatchState {
 }
 
 struct ProgressWatch {
-  state: std::sync::Mutex<ProgressWatchState>,
+  state: Mutex<ProgressWatchState>,
   event: Event,
 }
 
 impl ProgressWatch {
   fn new(initial: Option<ContextLoadProgress>) -> Arc<Self> {
     Arc::new(Self {
-      state: std::sync::Mutex::new(ProgressWatchState { progress: initial, closed: false }),
+      state: Mutex::new(ProgressWatchState { progress: initial, closed: false }),
       event: Event::new(),
     })
   }
@@ -351,7 +365,7 @@ struct ProgressSender(Arc<ProgressWatch>);
 impl ProgressSender {
   fn advance(&self, progress: ContextLoadProgress) {
     let changed = {
-      let mut guard = self.0.state.lock().expect("progress watch lock poisoned");
+      let mut guard = self.0.state.lock();
       if guard.progress.is_some_and(|current| current >= progress) {
         false
       } else {
@@ -367,10 +381,7 @@ impl ProgressSender {
 
 impl Drop for ProgressSender {
   fn drop(&mut self) {
-    {
-      let mut guard = self.0.state.lock().expect("progress watch lock poisoned");
-      guard.closed = true;
-    }
+    self.0.state.lock().closed = true;
     self.0.event.notify(usize::MAX);
   }
 }
@@ -405,7 +416,7 @@ impl ContextLoadCompletionManager {
     };
     loop {
       let listener = {
-        let guard = watch.state.lock().expect("progress watch lock poisoned");
+        let guard = watch.state.lock();
         if guard.progress.is_some_and(|current| current >= progress) {
           return;
         }

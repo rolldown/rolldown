@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import v8 from 'node:v8';
 import vm from 'node:vm';
-import { isWasiTest } from 'rolldown-tests/utils';
+import { isWasiTest } from '@tests/runtime-flavor';
 import { transform, transformSync, TsconfigCache } from 'rolldown/utils';
 import { expect, describe, it } from 'vitest';
 import { loadBinding } from '../src/load-binding';

@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 anyhow = { workspace = true }
 dunce = { workspace = true }
+futures = { workspace = true }
 glob = { workspace = true }
 insta = { workspace = true }
 json-strip-comments = { workspace = true }
@@ -31,19 +32,11 @@ rolldown_dev = { workspace = true, features = ["testing"] }
 rolldown_error = { workspace = true }
 rolldown_sourcemap = { workspace = true }
 rolldown_testing_config = { workspace = true }
+rolldown_utils = { workspace = true }
 rolldown_workspace = { workspace = true }
 rustc-hash = { workspace = true }
 serde_json = { workspace = true }
 sugar_path = { workspace = true }
-tokio = { workspace = true, features = [
-  "rt",
-  "macros",
-  "sync",
-  "rt-multi-thread",
-  "process",
-  "io-util",
-  "time",
-] }
 
 [dev-dependencies]
 rolldown_plugin_vite_alias = { workspace = true }
@@ -57,7 +50,7 @@ rolldown_plugin_vite_react_refresh_wrapper = { workspace = true }
 rolldown_plugin_vite_reporter = { workspace = true }
 rolldown_plugin_vite_resolve = { workspace = true }
 rolldown_plugin_vite_transform = { workspace = true }
-rolldown_utils = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "rt-multi-thread"] }
 
 [build-dependencies]
 rolldown_testing_config = { workspace = true }

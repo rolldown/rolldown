@@ -1,4 +1,7 @@
-use crate::{bundle::bundle_handle::BundleHandle, persistent_cache::SharedPersistentScanCache};
+use crate::{
+  bundle::bundle_handle::{BundleHandle, CloseState},
+  persistent_cache::SharedPersistentScanCache,
+};
 
 use super::super::{
   SharedOptions, SharedResolver,
@@ -51,6 +54,8 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) bundle_span: tracing::Span,
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
   pub(crate) close_hooks_completed: Arc<AtomicBool>,
+  /// See [`BundleHandle::close`].
+  pub(crate) close_state: Arc<CloseState>,
   pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
   pub(crate) hmr_session: SharedHmrSession,
 }
@@ -123,7 +128,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   }
 
   /// The cache data of a build is written in the background while the build links and
-  /// generates. A one-time build waits for it, so that the process does not exit first.
+  /// generates (inline on wasm). A one-time build waits for it, so that the process does not
+  /// exit first.
   pub async fn wait_for_persistent_cache_flush(&self) {
     if let Some(persistent_cache) = &self.persistent_cache {
       persistent_cache.wait_for_flush(&self.options).await;
@@ -329,8 +335,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     BundleHandle {
       options: Arc::clone(&self.options),
       plugin_driver: Arc::clone(&self.plugin_driver),
-      closed: Arc::default(),
       close_hooks_completed: Arc::clone(&self.close_hooks_completed),
+      close_state: Arc::clone(&self.close_state),
     }
   }
 
@@ -428,6 +434,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       // Large builds emit tens of thousands of files; writing them one at a time leaves the
       // output stage bound by per-file syscall latency. Distinct paths are independent, so write
       // them in parallel and report the first failure in output order to keep errors stable.
+      rolldown_utils::js_thread::assert_may_block("joining the output writer");
       std::thread::scope(|scope| {
         let odd =
           scope.spawn(|| destinations.iter().skip(1).step_by(2).map(write).collect::<Vec<_>>());

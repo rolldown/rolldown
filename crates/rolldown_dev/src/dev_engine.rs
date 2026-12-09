@@ -566,6 +566,8 @@ mod tests {
   use std::sync::Arc;
 
   #[cfg(feature = "testing")]
+  use arcstr::ArcStr;
+  #[cfg(feature = "testing")]
   use futures::channel::mpsc::unbounded;
   use rolldown::{BundlerConfig, BundlerOptions};
   #[cfg(feature = "testing")]
@@ -667,78 +669,193 @@ mod tests {
   /// `LazyCompiled` begins with an empty list, and no later build loads those cached
   /// modules again, so the coordinator must still end up watching them.
   #[cfg(feature = "testing")]
-  #[tokio::test]
-  async fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
-    use rolldown_common::ScanMode;
+  #[test]
+  fn lazy_compile_files_stay_watched_when_a_build_starts_first() {
+    rolldown_utils::futures::block_on(async {
+      use rolldown_common::ScanMode;
 
-    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch");
-    engine.run().await.unwrap();
-    let watched = engine.get_watched_files().await.unwrap();
-    assert!(!watched.contains(&lazy) && !watched.contains(&dep), "not loaded before the compile");
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch");
+      engine.run().await.unwrap();
+      let watched = engine.get_watched_files().await.unwrap();
+      assert!(!watched.contains(&lazy) && !watched.contains(&dep), "not loaded before the compile");
 
-    // `join` polls the compile first, so the compile takes the bundler lock first. The build
-    // takes the lock when the compile releases it. The test runs on one thread, so the
-    // coordinator handles `LazyCompiled` only after that, when both futures wait.
-    let compile = visit(&engine, "lazy.js");
-    let build = async {
-      engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
-    };
-    let (compiled, ()) = futures::future::join(compile, build).await;
-    compiled.unwrap();
-    engine.ensure_latest_bundle_output().await.unwrap();
+      // `join` polls the compile first, so the compile takes the bundler lock first and the build
+      // takes it when the compile releases it. The coordinator runs on a runtime worker, so it can
+      // handle the compile's `LazyCompiled` before or after the build replaces the watch list;
+      // the files must end up watched in both orders.
+      let compile = visit(&engine, "lazy.js");
+      let build = async {
+        engine.bundler.lock().await.incremental_generate(ScanMode::Partial(vec![])).await.unwrap();
+      };
+      let (compiled, ()) = futures::future::join(compile, build).await;
+      compiled.unwrap();
+      engine.ensure_latest_bundle_output().await.unwrap();
 
-    let watched = engine.get_watched_files().await.unwrap();
-    engine.close().await.unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert!(watched.contains(&lazy) && watched.contains(&dep), "{watched:#?}");
+      let watched = engine.get_watched_files().await.unwrap();
+      engine.close().await.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert!(watched.contains(&lazy) && watched.contains(&dep), "{watched:#?}");
+    });
+  }
+
+  /// Runs `future` while it polls `coordinator`, which must not stop first.
+  #[cfg(feature = "testing")]
+  async fn with_coordinator<T>(
+    coordinator: std::pin::Pin<&mut impl Future<Output = ()>>,
+    future: impl Future<Output = T>,
+  ) -> T {
+    match futures::future::select(coordinator, std::pin::pin!(future)).await {
+      futures::future::Either::Left(_) => panic!("the coordinator stopped"),
+      futures::future::Either::Right((output, _)) => output,
+    }
   }
 
   /// The page runs a lazy route as soon as it gets the code, and an edit made before the
   /// coordinator watches the route's files is never seen. So the compile returns only once
   /// they are watched.
+  ///
+  /// The test polls the coordinator itself. First it polls the compile alone for 500 ms: a
+  /// compile that does not wait for the coordinator's reply returns in that time, even if it
+  /// awaits a yield or a timer after the send. `coordinator_watches_lazy_files_before_it_replies`
+  /// checks that the reply comes after the watch.
   #[cfg(feature = "testing")]
-  #[tokio::test]
-  async fn lazy_compile_returns_after_its_files_are_watched() {
-    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
-    engine.run().await.unwrap();
+  #[test]
+  fn lazy_compile_returns_after_its_files_are_watched() {
+    rolldown_utils::futures::block_on(async {
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-before-return");
+      let coordinator = engine.coordinator_state.lock().await.coordinator.take().unwrap();
+      let mut coordinator = std::pin::pin!(coordinator.run());
+      with_coordinator(coordinator.as_mut(), engine.ensure_latest_bundle_output()).await.unwrap();
 
-    visit(&engine, "lazy.js").await.unwrap();
-    // Read the watcher itself: a coordinator message would wait behind `LazyCompiled`. The
-    // test runs on one thread, so the coordinator has handled `LazyCompiled` here only if
-    // the compile waited for it.
-    let watched = {
-      let watcher = engine.watcher.lock().unwrap();
-      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
-    };
+      let mut compile = std::pin::pin!(visit(&engine, "lazy.js"));
+      let alone = rolldown_utils::time::sleep_until(
+        std::time::Instant::now() + std::time::Duration::from_millis(500),
+      );
+      let (returned_alone, compiled) = match futures::future::select(compile.as_mut(), alone).await
+      {
+        futures::future::Either::Left((compiled, _)) => (true, compiled),
+        futures::future::Either::Right(_) => {
+          (false, with_coordinator(coordinator.as_mut(), compile).await)
+        }
+      };
+      compiled.unwrap();
+      let watched = {
+        let watcher = engine.watcher.lock().unwrap();
+        [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+      };
 
-    engine.close().await.unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(watched, [true, true]);
+      let ((), closed) = futures::future::join(coordinator, engine.close()).await;
+      closed.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert!(!returned_alone, "the compile returned without the coordinator");
+      assert_eq!(watched, [true, true]);
+    });
+  }
+
+  /// The compile returns the code as soon as the coordinator replies to `LazyCompiled`, so the
+  /// coordinator watches the files before it replies. The reply wakes a waker that reads the
+  /// watcher, so the test sees the watcher at the moment of the reply.
+  #[cfg(feature = "testing")]
+  #[test]
+  fn coordinator_watches_lazy_files_before_it_replies() {
+    struct ReadWatcherOnWake {
+      watcher: Arc<std::sync::Mutex<super::FsWatcher>>,
+      files: [std::path::PathBuf; 2],
+      watched: std::sync::Mutex<Option<[bool; 2]>>,
+    }
+    impl std::task::Wake for ReadWatcherOnWake {
+      fn wake(self: Arc<Self>) {
+        let watcher = self.watcher.lock().unwrap();
+        *self.watched.lock().unwrap() = Some(self.files.each_ref().map(|f| watcher.is_watched(f)));
+      }
+    }
+
+    rolldown_utils::futures::block_on(async {
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-reply");
+      let coordinator = engine.coordinator_state.lock().await.coordinator.take().unwrap();
+      let mut coordinator = std::pin::pin!(coordinator.run());
+      with_coordinator(coordinator.as_mut(), engine.ensure_latest_bundle_output()).await.unwrap();
+
+      let probe = Arc::new(ReadWatcherOnWake {
+        watcher: Arc::clone(&engine.watcher),
+        files: [lazy.clone().into(), dep.clone().into()],
+        watched: std::sync::Mutex::default(),
+      });
+      let (reply, mut replied) = futures::channel::oneshot::channel();
+      // Nothing polls `replied` again before the reply, so it keeps this waker.
+      let waker = std::task::Waker::from(Arc::clone(&probe));
+      let mut cx = std::task::Context::from_waker(&waker);
+      assert!(std::pin::Pin::new(&mut replied).poll(&mut cx).is_pending());
+      let watch_files = Arc::new([&lazy, &dep].into_iter().map(ArcStr::from).collect());
+      engine
+        .coordinator_sender
+        .unbounded_send(super::CoordinatorMsg::LazyCompiled {
+          watch_files,
+          recover_lost_update: false,
+          reply,
+        })
+        .unwrap();
+      // Only the coordinator's poll can run the probe, and `with_coordinator` polls it first.
+      let reply_seen = futures::future::poll_fn(|_| {
+        if probe.watched.lock().unwrap().is_some() {
+          std::task::Poll::Ready(())
+        } else {
+          std::task::Poll::Pending
+        }
+      });
+      with_coordinator(coordinator.as_mut(), reply_seen).await;
+      let replied = replied.try_recv();
+
+      let ((), closed) = futures::future::join(coordinator, engine.close()).await;
+      closed.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert_eq!(replied, Ok(Some(())));
+      assert_eq!(*probe.watched.lock().unwrap(), Some([true, true]));
+    });
   }
 
   /// A repeat visit scans nothing, but it returns only once the files of an earlier visit's scan
   /// are watched: that visit may still wait for the coordinator when the repeat visit renders.
+  ///
+  /// The test polls the coordinator itself, as `lazy_compile_returns_after_its_files_are_watched`
+  /// does: it polls the two visits alone for 500 ms, so the coordinator handles the first visit's
+  /// `LazyCompiled` only when both visits wait.
   #[cfg(feature = "testing")]
-  #[tokio::test]
-  async fn a_repeat_visit_returns_after_the_first_visit_files_are_watched() {
-    let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-repeat-visit");
-    engine.run().await.unwrap();
+  #[test]
+  fn a_repeat_visit_returns_after_the_first_visit_files_are_watched() {
+    rolldown_utils::futures::block_on(async {
+      let (engine, dir, lazy, dep) = lazy_watch_fixture("lazy-watch-repeat-visit");
+      let coordinator = engine.coordinator_state.lock().await.coordinator.take().unwrap();
+      let mut coordinator = std::pin::pin!(coordinator.run());
+      with_coordinator(coordinator.as_mut(), engine.ensure_latest_bundle_output()).await.unwrap();
 
-    // `join` polls the first visit first, so it scans while the second visit waits for the
-    // bundler lock. The test runs on one thread, so the coordinator handles the first visit's
-    // `LazyCompiled` only when both visits wait.
-    let first = visit(&engine, "lazy.js");
-    let second = async {
-      visit(&engine, "lazy.js").await.unwrap();
-      let watcher = engine.watcher.lock().unwrap();
-      [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
-    };
-    let (first, watched) = futures::future::join(first, second).await;
-    first.unwrap();
+      // `join` polls the first visit first, so it scans while the second visit waits for the
+      // bundler lock.
+      let first = visit(&engine, "lazy.js");
+      let second = async {
+        visit(&engine, "lazy.js").await.unwrap();
+        let watcher = engine.watcher.lock().unwrap();
+        [&lazy, &dep].map(|file| watcher.is_watched(std::path::Path::new(file)))
+      };
+      let mut visits = std::pin::pin!(futures::future::join(first, second));
+      let alone = rolldown_utils::time::sleep_until(
+        std::time::Instant::now() + std::time::Duration::from_millis(500),
+      );
+      let (returned_alone, (first, watched)) =
+        match futures::future::select(visits.as_mut(), alone).await {
+          futures::future::Either::Left((visited, _)) => (true, visited),
+          futures::future::Either::Right(_) => {
+            (false, with_coordinator(coordinator.as_mut(), visits).await)
+          }
+        };
+      first.unwrap();
 
-    engine.close().await.unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(watched, [true, true]);
+      let ((), closed) = futures::future::join(coordinator, engine.close()).await;
+      closed.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert!(!returned_alone, "the visits returned without the coordinator");
+      assert_eq!(watched, [true, true]);
+    });
   }
 
   /// The modules of a lazy entry are not in memory before the entry is compiled, so the compile
@@ -847,66 +964,68 @@ mod tests {
   /// new, empty list and does not load those cached modules again, so the coordinator must
   /// still end up watching them.
   #[cfg(feature = "testing")]
-  #[tokio::test]
-  async fn hmr_stage_files_stay_watched_when_the_same_task_rebuilds() {
-    use rolldown::{DevModeOptions, ExperimentalOptions};
-    use rolldown_common::WatcherChangeKind;
-    use rolldown_utils::indexmap::FxIndexMap;
+  #[test]
+  fn hmr_stage_files_stay_watched_when_the_same_task_rebuilds() {
+    rolldown_utils::futures::block_on(async {
+      use rolldown::{DevModeOptions, ExperimentalOptions};
+      use rolldown_common::WatcherChangeKind;
+      use rolldown_utils::indexmap::FxIndexMap;
 
-    let dir =
-      std::env::temp_dir().join(format!("rolldown-dev-hmr-rebuild-watch-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    // The resolver returns real paths, and the temp dir can sit behind a symlink.
-    let dir = dunce::canonicalize(&dir).unwrap();
-    std::fs::write(dir.join("main.js"), "export const main = 1;\n").unwrap();
-    std::fs::write(dir.join("dep.js"), "export const dep = 1;\n").unwrap();
-    let main = dir.join("main.js").to_string_lossy().into_owned();
-    let dep = dir.join("dep.js").to_string_lossy().into_owned();
+      let dir =
+        std::env::temp_dir().join(format!("rolldown-dev-hmr-rebuild-watch-{}", std::process::id()));
+      std::fs::create_dir_all(&dir).unwrap();
+      // The resolver returns real paths, and the temp dir can sit behind a symlink.
+      let dir = dunce::canonicalize(&dir).unwrap();
+      std::fs::write(dir.join("main.js"), "export const main = 1;\n").unwrap();
+      std::fs::write(dir.join("dep.js"), "export const dep = 1;\n").unwrap();
+      let main = dir.join("main.js").to_string_lossy().into_owned();
+      let dep = dir.join("dep.js").to_string_lossy().into_owned();
 
-    let engine = super::DevEngine::new(
-      BundlerConfig::new(
-        BundlerOptions {
-          input: Some(vec!["./main.js".to_string().into()]),
-          cwd: Some(dir.clone()),
-          experimental: Some(ExperimentalOptions {
-            dev_mode: Some(DevModeOptions::default()),
+      let engine = super::DevEngine::new(
+        BundlerConfig::new(
+          BundlerOptions {
+            input: Some(vec!["./main.js".to_string().into()]),
+            cwd: Some(dir.clone()),
+            experimental: Some(ExperimentalOptions {
+              dev_mode: Some(DevModeOptions::default()),
+              ..Default::default()
+            }),
+            ..Default::default()
+          },
+          vec![],
+        ),
+        crate::DevOptions {
+          rebuild_strategy: Some(crate::RebuildStrategy::Always),
+          watch: Some(crate::DevWatchOptions {
+            enabled: Some(false),
+            skip_write: true,
             ..Default::default()
           }),
           ..Default::default()
         },
-        vec![],
-      ),
-      crate::DevOptions {
-        rebuild_strategy: Some(crate::RebuildStrategy::Always),
-        watch: Some(crate::DevWatchOptions {
-          enabled: Some(false),
-          skip_write: true,
-          ..Default::default()
-        }),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-    engine.run().await.unwrap();
-    let watched = engine.get_watched_files().await.unwrap();
-    assert!(watched.contains(&main) && !watched.contains(&dep), "{watched:#?}");
+      )
+      .unwrap();
+      engine.run().await.unwrap();
+      let watched = engine.get_watched_files().await.unwrap();
+      assert!(watched.contains(&main) && !watched.contains(&dep), "{watched:#?}");
 
-    std::fs::write(
-      dir.join("main.js"),
-      "import { dep } from './dep.js';\nexport const main = dep;\n",
-    )
-    .unwrap();
-    engine
-      .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+      std::fs::write(
         dir.join("main.js"),
-        WatcherChangeKind::Update,
-      )]))
-      .await;
+        "import { dep } from './dep.js';\nexport const main = dep;\n",
+      )
+      .unwrap();
+      engine
+        .ensure_task_with_changed_files(FxIndexMap::from_iter([(
+          dir.join("main.js"),
+          WatcherChangeKind::Update,
+        )]))
+        .await;
 
-    let watched = engine.get_watched_files().await.unwrap();
-    engine.close().await.unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert!(watched.contains(&dep), "{watched:#?}");
+      let watched = engine.get_watched_files().await.unwrap();
+      engine.close().await.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      assert!(watched.contains(&dep), "{watched:#?}");
+    });
   }
 
   /// A temp dir with `files` and a dev engine. With `RebuildStrategy::Always` every edit also
@@ -1090,7 +1209,7 @@ mod tests {
     }
 
     /// Saves `dep.js` and starts its task. Returns the task when the task pushed its update.
-    async fn edit(&mut self) -> tokio::task::JoinHandle<()> {
+    async fn edit(&mut self) -> rolldown_utils::futures::JoinHandle<()> {
       use futures::StreamExt;
       use rolldown_common::WatcherChangeKind;
       use rolldown_utils::indexmap::FxIndexMap;
@@ -1098,7 +1217,9 @@ mod tests {
       std::fs::write(self.dir.join("dep.js"), "export const value = 2;\n").unwrap();
       let engine = Arc::clone(&self.engine);
       let changed = FxIndexMap::from_iter([(self.dir.join("dep.js"), WatcherChangeKind::Update)]);
-      let task = tokio::spawn(async move { engine.ensure_task_with_changed_files(changed).await });
+      let task = rolldown_utils::futures::spawn(async move {
+        engine.ensure_task_with_changed_files(changed).await;
+      });
       let update = self.push_rx.next().await.unwrap();
       assert!(matches!(update, HmrUpdate::Changed { generation: 1, .. }), "{update:?}");
       task
@@ -1155,7 +1276,11 @@ mod tests {
   #[tokio::test]
   async fn the_pull_wait_starts_when_the_consumer_handled_the_push() {
     use futures::channel::oneshot;
-    use std::{sync::Mutex, time::Duration};
+    use rolldown_utils::time::sleep_until;
+    use std::{
+      sync::Mutex,
+      time::{Duration, Instant},
+    };
 
     let (handled_tx, handled_rx) = oneshot::channel::<()>();
     let handled_rx = Mutex::new(Some(handled_rx));
@@ -1167,9 +1292,9 @@ mod tests {
     })
     .await;
     let task = fixture.edit().await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    sleep_until(Instant::now() + Duration::from_millis(200)).await;
     let _ = handled_tx.send(());
-    tokio::time::sleep(Duration::from_millis(25)).await;
+    sleep_until(Instant::now() + Duration::from_millis(25)).await;
     fixture.pull_patch().await;
     task.await.unwrap();
     assert_eq!(fixture.finish().await, ["output", "pull", "output"]);
@@ -1180,13 +1305,13 @@ mod tests {
   /// the rebuild would start about 50 ms after the push, and the later pulls would wait for it.
   #[cfg(feature = "testing")]
   async fn each_pull_delays_the_rebuild(name: &str, lazy: bool) {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     let mut fixture = PullWaitFixture::new(name, || Box::pin(std::future::ready(()))).await;
     let task = fixture.edit().await;
-    let start = tokio::time::Instant::now();
+    let start = Instant::now();
     for i in 0..6 {
-      tokio::time::sleep_until(start + Duration::from_millis(20 * i)).await;
+      rolldown_utils::time::sleep_until(start + Duration::from_millis(20 * i)).await;
       if lazy {
         fixture.pull_lazy().await;
       } else {
@@ -1217,15 +1342,16 @@ mod tests {
   #[cfg(feature = "testing")]
   #[tokio::test]
   async fn close_ends_the_wait_for_the_consumer() {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     let mut fixture =
       PullWaitFixture::new("close-during-consumer-wait", || Box::pin(std::future::pending())).await;
     let task = fixture.edit().await;
-    tokio::time::timeout(Duration::from_secs(5), fixture.engine.close())
-      .await
-      .expect("close ends without the consumer")
-      .unwrap();
+    let limit = rolldown_utils::time::sleep_until(Instant::now() + Duration::from_secs(5));
+    match futures::future::select(std::pin::pin!(fixture.engine.close()), limit).await {
+      futures::future::Either::Left((closed, _)) => closed.unwrap(),
+      futures::future::Either::Right(_) => panic!("close ends without the consumer"),
+    }
     task.await.unwrap();
     assert_eq!(fixture.finish().await, ["output"]);
   }

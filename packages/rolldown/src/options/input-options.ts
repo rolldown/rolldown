@@ -90,7 +90,8 @@ export interface WatcherFileWatcherOptions {
   /**
    * Interval between each poll in milliseconds.
    *
-   * This option is only used when {@linkcode usePolling} is `true`.
+   * This option is only used when {@linkcode usePolling} is `true`, or on WASI, where the
+   * watcher always polls.
    *
    * @default 100
    */
@@ -99,7 +100,8 @@ export interface WatcherFileWatcherOptions {
    * Whether to compare file contents for poll-based watchers.
    * When enabled, poll watchers will check file contents to determine if they actually changed.
    *
-   * This option is only used when {@linkcode usePolling} is `true`.
+   * This option is only used when {@linkcode usePolling} is `true`, or on WASI, where the
+   * watcher always polls.
    *
    * @default false
    */

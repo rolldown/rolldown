@@ -124,6 +124,13 @@ impl ModuleSideEffectsOverrides {
     self.option_fn_results.clear();
   }
 
+  /// Debug builds only, for the JS thread lock tests: runs `then` while this thread holds both maps.
+  #[cfg(debug_assertions)]
+  pub fn hold_locks_for_test(&self, then: impl FnOnce()) {
+    use crate::test_lock_hold::hold_shards;
+    hold_shards(&self.values, || hold_shards(&self.option_fn_results, then));
+  }
+
   /// The result of the `treeshake.moduleSideEffects` function for `module_id`, if it ran.
   pub fn option_fn_result(&self, module_id: &str) -> Option<OptionFnResult> {
     self.option_fn_results.get(self.key(module_id)).map(|value| *value)

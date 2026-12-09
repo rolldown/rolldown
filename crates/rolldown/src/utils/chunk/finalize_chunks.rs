@@ -9,7 +9,6 @@ use rolldown_common::{
   NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
 };
 use rolldown_error::BuildResult;
-#[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
   base64::to_url_safe_base64,
@@ -224,7 +223,7 @@ pub async fn finalize_assets(
   let index_ins_chunk_to_filename: IndexVec<InsChunkIdx, ArcStr> =
     assets.iter().map(|ins_chunk| ins_chunk.filename.clone()).collect::<Vec<_>>().into();
 
-  assets.par_iter_mut().for_each(|ins_chunk| {
+  assets.par_iter_mut().with_min_len(rolldown_utils::rayon::MIN_LEN_LIGHT).for_each(|ins_chunk| {
     if let (InstantiationKind::Ecma(ecma_meta), Some(originate_from)) =
       (&mut ins_chunk.meta, ins_chunk.originate_from)
     {

@@ -1,6 +1,8 @@
 #[cfg(debug_assertions)]
-use rolldown_common::{ChunkIdx, ChunkKind, WrapKind};
-use rolldown_common::{UsedSymbolRefsBuilder, UsedSymbolRefsView};
+use rolldown_common::{ChunkIdx, ChunkKind};
+use rolldown_common::{
+  OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+};
 use rolldown_error::BuildResult;
 #[cfg(debug_assertions)]
 use rustc_hash::FxHashSet;
@@ -128,6 +130,38 @@ impl GenerateStage<'_> {
       drop((final_esm_init_metadata, link_state));
       (final_esm_init_metadata, link_state) =
         self.compute_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);
+    }
+
+    // An emitted entry's facade calls its ESM initializer when the file returned by `getFileName()` loads.
+    if self.options.file.is_none()
+      && matches!(self.options.format, OutputFormat::Esm | OutputFormat::Cjs)
+    {
+      let chunks = &chunk_graph.chunk_table;
+      let destinations = &chunk_graph.entry_module_to_entry_chunk;
+      let operations = &mut chunk_graph.post_chunk_optimization_operations;
+      let before = operations.len();
+      operations.retain(|idx, operation| {
+        if !matches!(operation, PostChunkOptimizationOperation::RemovedWithPreservedExports)
+          || !chunk_graph.chunk_idx_to_reference_ids.contains_key(idx)
+        {
+          return true;
+        }
+        let Some(module) = chunks[*idx].entry_module_idx() else { return true };
+        let Some(&host) = destinations.get(&module) else { return true };
+        chunks[host].entry_module_idx() == Some(module)
+          || !matches!(self.link_output.metas[module].wrap_kind(), WrapKind::Esm)
+      });
+      if operations.len() != before {
+        chunk_graph.rebuild_sorted_chunk_idx_vec(true);
+        self.find_entry_level_external_module(chunk_graph);
+        self.finalized_module_namespace_ref_usage(chunk_graph, &order_state);
+        drop((final_esm_init_metadata, link_state));
+        (final_esm_init_metadata, link_state) = self.compute_final_chunk_links(
+          chunk_graph,
+          used_symbol_refs_builder.view(),
+          &order_state,
+        );
+      }
     }
 
     #[cfg(debug_assertions)]

@@ -63,11 +63,10 @@ describe('inlineChunks registration for a merged emitted entry', () => {
     expect(emittedFiles).toHaveLength(2);
     const [offFile, onFile] = emittedFiles;
 
-    expect(runRoot(pair.on, onFile).error).toBeNull();
-    expect(pair.on.chunks.find((chunk) => chunk.fileName === onFile)).toMatchObject({
-      isEntry: false,
-      moduleIds: expect.arrayContaining(['./entry.js']),
-    });
+    const emitted = runRoot(pair.on, onFile);
+    expect(emitted.error).toBeNull();
+    expect(emitted.logs).toEqual(['entry:string 1:number']);
+    expect(emitted.exports).toEqual({});
 
     const mainFirst = runRoot(pair.off, 'load.js');
     expect(mainFirst.error).toBeNull();
@@ -76,6 +75,7 @@ describe('inlineChunks registration for a merged emitted entry', () => {
 
     const emittedFirst = runRoots(pair.off, [offFile, 'load.js']);
     expect(emittedFirst.error).toBeNull();
+    expect(emittedFirst.logs).toEqual(['entry:string 1:number', 'main:string 2:number']);
     expect(runRoots(pair.on, [onFile, 'load.js'])).toMatchObject({
       error: null,
       logs: emittedFirst.logs,

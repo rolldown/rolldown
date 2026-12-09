@@ -463,7 +463,8 @@ queued results into the store's pending data, and `start_flush` writes the
 pending data on a background thread while the build links and generates. `Bundle::write`, `generate` and `scan` wait for it
 before they return, so a one-time build does not exit first. Incremental
 builds and HMR do not wait. The next scan or `Bundler::close` waits and
-prints a failed write as a warning; `Drop` only waits.
+prints a failed write as a warning; `Drop` only waits. Emscripten builds have
+no threads, so there `start_flush` writes inline.
 
 `CacheStore::flush` writes one new segment file. It never copies large
 segments: it only merges many small ones, and copies a segment for `maxAge`

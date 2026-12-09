@@ -1,0 +1,16 @@
+{
+  "config": {
+    "format": "cjs",
+    "preserveModules": true,
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "barrel",
+        "import": "./barrel.js"
+      }
+    ]
+  }
+}

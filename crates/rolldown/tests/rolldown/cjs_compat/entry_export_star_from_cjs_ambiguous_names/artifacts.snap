@@ -1,0 +1,50 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## NAMESPACE_CONFLICT
+
+```text
+[NAMESPACE_CONFLICT] Conflicting namespaces: "main.js" re-exports "x" from one of the modules "left.js" and "right.js" (will be ignored).
+   ╭─[ left.js:1:14 ]
+   │
+ 1 │ export const x = 1;
+   │              ┬  
+   │              ╰── One matching export is here.
+   │
+   ├─[ right.js:1:14 ]
+   │
+ 1 │ export const x = 2;
+   │              ┬  
+   │              ╰── One matching export is here.
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+}));
+// left.js
+var left_exports = /* @__PURE__ */ __exportAll({ x: () => 1 }, 2);
+__reExport(left_exports, /* @__PURE__ */ __toESM(require_cjs()));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(main_exports, left_exports);
+Object.keys(main_exports).forEach(function(k) {
+	if (k !== "default" && k !== "x" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return main_exports[k];
+		}
+	});
+});
+
+```

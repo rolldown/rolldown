@@ -306,12 +306,6 @@ pub fn render_chunk_exports(
     }
     OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd => {
       let mut s = String::new();
-      // CommonJS output always has `exports`. An IIFE or UMD wrapper gets it only for named
-      // exports. `exports: 'default'` replaces it with the default export.
-      let has_exports_object = match options.format {
-        OutputFormat::Cjs => !matches!(export_mode, Some(OutputExports::Default)),
-        _ => matches!(export_mode, Some(OutputExports::Named)) && !export_items.is_empty(),
-      };
       match chunk.kind {
         ChunkKind::EntryPoint { module, .. } => {
           let module =
@@ -472,7 +466,7 @@ pub fn render_chunk_exports(
             .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
           let import_stmt = if ctx.options.external_live_bindings {
-            render_re_export_getters(&binding_ref_name, options.format)
+            render_re_export_getters(&binding_ref_name, &[], options.format, ascii_only)
           } else {
             // Assigning `exports['__proto__']` would replace the prototype instead of adding an export.
             concat_string!(
@@ -499,16 +493,30 @@ pub fn render_chunk_exports(
 
           // The names of a bundled CommonJS module reached through `export *` are known only at
           // runtime, so copy them from the namespace object, as for an external module above.
-          if meta.entry_copies_namespace_to_exports && has_exports_object {
+          // Names that are ambiguous between `export *` targets are not exports, so skip them.
+          // See internal-docs/linking/reference-needed-symbols/implementation.md.
+          let namespace_ref = link_output.symbol_db.canonical_ref_for(module.namespace_object_ref);
+          if meta.entry_copies_namespace_to_exports
+            && !matches!(export_mode, Some(OutputExports::Default))
+            && link_output.symbol_db.get(namespace_ref).chunk_idx == Some(ctx.chunk_idx)
+          {
             let namespace_name = ctx.finalized_string_pattern_for_symbol_ref(
-              module.namespace_object_ref,
+              namespace_ref,
               ctx.chunk_idx,
               &chunk.canonical_names,
             );
+            let mut ambiguous_names = meta
+              .resolved_exports
+              .keys()
+              .filter(|name| !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(*name))
+              .collect::<Vec<_>>();
+            ambiguous_names.sort_unstable();
             s.push('\n');
             s.push_str(&render_re_export_getters(
               &escape_non_ascii(&namespace_name, ascii_only),
+              &ambiguous_names,
               options.format,
+              ascii_only,
             ));
           }
         }
@@ -542,18 +550,29 @@ pub fn render_chunk_exports(
 }
 
 /// Defines a getter on `exports` for each name of `source` that `exports` does not have yet.
-fn render_re_export_getters(source: &str, format: OutputFormat) -> String {
+fn render_re_export_getters(
+  source: &str,
+  skipped_names: &[&CompactStr],
+  format: OutputFormat,
+  ascii_only: bool,
+) -> String {
   // The CommonJS lexer recognizes this re-export pattern with function syntax.
   let (getter_start, getter_end) = if matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
     ("function () { return ", "; }\n")
   } else {
     ("() => ", ",\n")
   };
+  let skipped = skipped_names
+    .iter()
+    .map(|name| concat_string!(" && k !== ", to_ecma_string_literal(name, ascii_only)))
+    .collect::<String>();
   concat_string!(
     "Object.keys(",
     source,
     re_export_for_each(format),
-    "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
+    "  if (k !== 'default'",
+    skipped,
+    " && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
     "    enumerable: true,\n",
     "    get: ",
     getter_start,

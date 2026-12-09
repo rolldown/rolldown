@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// other.js
+var other_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(other_exports, main_exports);
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = 1;
+}));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(main_exports, other_exports);
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_cjs()));
+
+```
+
+## other.js
+
+```js
+require("./main.js");
+
+```

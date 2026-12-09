@@ -2,9 +2,10 @@ use std::collections::hash_map::Entry;
 
 use rolldown_common::{
   DeclaredSymbols, EntryPoint, ExportsKind, ImportKind, ImportRecordMeta, Module, ModuleIdx,
-  ModuleTable, OutputFormat, PreserveEntrySignatures, SharedNormalizedBundlerOptions, StmtInfo,
-  StmtInfoMeta, SymbolRef, SymbolRefFlags, TaggedSymbolRef, WrapKind,
-  dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
+  ModuleTable, OutputExports, OutputFormat, PreserveEntrySignatures,
+  SharedNormalizedBundlerOptions, StmtInfo, StmtInfoMeta, SymbolRef, SymbolRefFlags,
+  TaggedSymbolRef, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -75,16 +76,19 @@ fn init_entry_point_stmt_info(
 }
 
 /// Returns `true` when `entry_idx` is an ES module whose chain of `export *` reaches a CommonJS
-/// module in the bundle.
+/// module in the bundle, and no other user-defined entry is on that chain. The namespace object
+/// of such an entry would be exported from the chunk of that other entry.
 fn star_export_chain_reaches_commonjs(
   module_table: &ModuleTable,
   metas: &LinkingMetadataVec,
+  user_entries: &FxHashSet<ModuleIdx>,
   entry_idx: ModuleIdx,
 ) -> bool {
   let Some(entry) = module_table[entry_idx].as_normal() else { return false };
   if !matches!(entry.exports_kind, ExportsKind::Esm) || !metas[entry_idx].has_dynamic_exports {
     return false;
   }
+  let mut reaches_commonjs = false;
   let mut visited = FxHashSet::from_iter([entry_idx]);
   let mut stack = vec![entry];
   while let Some(module) = stack.pop() {
@@ -92,14 +96,18 @@ fn star_export_chain_reaches_commonjs(
       if !metas[importee_idx].has_dynamic_exports || !visited.insert(importee_idx) {
         continue;
       }
+      if user_entries.contains(&importee_idx) {
+        return false;
+      }
       let Some(importee) = module_table[importee_idx].as_normal() else { continue };
       if matches!(importee.exports_kind, ExportsKind::CommonJs) {
-        return true;
+        reaches_commonjs = true;
+      } else {
+        stack.push(importee);
       }
-      stack.push(importee);
     }
   }
-  false
+  reaches_commonjs
 }
 
 impl LinkStage<'_> {
@@ -193,9 +201,23 @@ impl LinkStage<'_> {
     }
 
     // See internal-docs/linking/reference-needed-symbols/implementation.md.
-    if !matches!(self.options.format, OutputFormat::Esm) {
-      for (&idx, entries) in &self.entries {
-        if !entries.iter().any(|entry| entry.kind.is_user_defined())
+    if matches!(self.options.format, OutputFormat::Cjs)
+      && matches!(self.options.exports, OutputExports::Auto | OutputExports::Named)
+      && !self.options.preserve_modules
+    {
+      let user_entries = self
+        .entries
+        .iter()
+        .filter(|(_, entries)| entries.iter().any(|entry| entry.kind.is_user_defined()))
+        .map(|(idx, _)| *idx)
+        .collect::<FxHashSet<_>>();
+      for &idx in &user_entries {
+        let names = &self.metas[idx].sorted_and_non_ambiguous_resolved_exports;
+        // `exports: 'auto'` turns an entry that only exports `default` into `module.exports = ...`.
+        let default_mode = matches!(self.options.exports, OutputExports::Auto)
+          && names.len() == 1
+          && names.contains_key("default");
+        if default_mode
           || matches!(
             normalize_preserve_entry_signature(
               &self.overrode_preserve_entry_signature_map,
@@ -208,7 +230,7 @@ impl LinkStage<'_> {
           continue;
         }
         self.metas[idx].entry_copies_namespace_to_exports =
-          star_export_chain_reaches_commonjs(&self.module_table, &self.metas, idx);
+          star_export_chain_reaches_commonjs(&self.module_table, &self.metas, &user_entries, idx);
       }
     }
 

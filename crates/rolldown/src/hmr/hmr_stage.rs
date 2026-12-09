@@ -702,7 +702,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
     let modules = carried.len();
     let phase_start = Instant::now();
-    let (code, sourcemap) = self.render_payload(carried, catch_up).await?;
+    let (code, sourcemap) = self.render_payload(carried, catch_up, have.nonce).await?;
     if !have.lazy.is_empty() {
       tracing::debug!(
         target: "hmr",
@@ -857,8 +857,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
   /// Renders a pulled payload:
   ///
-  /// 1. the prelude `const __rolldown_payload__ = __rolldown_runtime__.beginPayload(G)`, where `G`
-  ///    is the session's generation. Every factory and row of the payload is as of `G`.
+  /// 1. the prelude `const __rolldown_payload__ = __rolldown_runtime__.beginPayload(G, N)`, where
+  ///    `G` is the session's generation and `N` the request's nonce (left out when the request has
+  ///    none). Every factory and row of the payload is as of `G`.
   /// 2. the catch-up statement, when the client is behind
   /// 3. the graph rows
   /// 4. one factory registration per carried module
@@ -873,6 +874,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     &mut self,
     mut carried_modules: FxIndexSet<ModuleIdx>,
     catch_up: Option<String>,
+    nonce: Option<u32>,
   ) -> BuildResult<(String, Option<String>)> {
     // External modules have no factory to send.
     carried_modules.retain(|idx| self.module_table().modules[*idx].is_normal());
@@ -917,11 +919,30 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         .map(|plan| (modules[plan.idx].stable_id().as_arc_str().clone(), plan.stamp, plan.inputs))
         .collect(),
     };
+    // The cached payload is shared by every request, so its prelude has no nonce. The nonce is
+    // added as the second argument of `beginPayload` on the way out. The prelude is a line of its
+    // own with no mappings, so the sourcemap stays the same.
+    let prelude_head = concat_string!(
+      "const __rolldown_payload__ = __rolldown_runtime__.beginPayload(",
+      itoa::Buffer::new().format(generation)
+    );
+    let with_nonce = |code: &str| {
+      nonce.map(|nonce| {
+        debug_assert!(code.starts_with(&concat_string!(prelude_head, ");")));
+        concat_string!(
+          prelude_head,
+          ", ",
+          itoa::Buffer::new().format(nonce),
+          &code[prelude_head.len()..]
+        )
+      })
+    };
     let cached_payload = self.input.render_cache.get_payload(&payload_key);
     // Debug builds render the payload again and compare it below.
     #[cfg(not(debug_assertions))]
     if let Some(payload) = cached_payload {
-      return Ok((payload.code.clone(), payload.sourcemap.clone()));
+      let code = with_nonce(&payload.code).unwrap_or_else(|| payload.code.clone());
+      return Ok((code, payload.sourcemap.clone()));
     }
     let cached = plans
       .iter()
@@ -977,11 +998,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .collect::<Vec<_>>();
 
     let mut source_joiner = SourceJoiner::default();
-    source_joiner.append_source(concat_string!(
-      "const __rolldown_payload__ = __rolldown_runtime__.beginPayload(",
-      itoa::Buffer::new().format(generation),
-      ");"
-    ));
+    source_joiner.append_source(concat_string!(prelude_head, ");"));
     if let Some(catch_up) = catch_up {
       source_joiner.append_source(catch_up);
     }
@@ -1006,10 +1023,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         cached.sourcemap, sourcemap,
         "the sourcemap of a cached HMR payload differs from a fresh render"
       );
-      return Ok((code, sourcemap));
+      return Ok((with_nonce(&code).unwrap_or(code), sourcemap));
     }
     self.input.render_cache.insert_payload(payload_key, &code, sourcemap.as_deref());
-    Ok((code, sourcemap))
+    Ok((with_nonce(&code).unwrap_or(code), sourcemap))
   }
 
   /// `Inline` appends the map to the code as a data URL. `File` and `Hidden` return the map as

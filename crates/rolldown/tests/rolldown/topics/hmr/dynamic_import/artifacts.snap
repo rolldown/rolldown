@@ -113,7 +113,7 @@ export { __exportAll as n, __commonJSMin as t };
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["hmr.js","exist-dep-cjs.js","exist-dep-esm.js","new-dep-cjs.js","new-dep-esm.js"],localCount:1,edges:[[]],dynamicEdges:{0:[1,2,3,4]},nums:[2,0,1,4,5]});
 //#region hmr.js
 import * as import$hmr$2ejs_0_node_assert_strict from "node:assert/strict";
@@ -160,7 +160,7 @@ __rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__)
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 2);
 __rolldown_payload__.registerGraph({ids:["exist-dep-cjs.js"],localCount:1,edges:[[]],nums:[0]});
 //#region exist-dep-cjs.js
 __rolldown_payload__.registerFactory("exist-dep-cjs.js", (function(__rolldown_module_id__) {
@@ -186,7 +186,7 @@ __rolldown_payload__.registerFactory("exist-dep-cjs.js", (function(__rolldown_mo
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 3);
 __rolldown_payload__.registerGraph({ids:["exist-dep-esm.js"],localCount:1,edges:[[]],nums:[1]});
 //#region exist-dep-esm.js
 __rolldown_payload__.registerFactory("exist-dep-esm.js", (function(__rolldown_module_id__) {
@@ -211,7 +211,7 @@ __rolldown_payload__.registerFactory("exist-dep-esm.js", (function(__rolldown_mo
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 4);
 __rolldown_payload__.registerGraph({ids:["new-dep-cjs.js"],localCount:1,edges:[[]],nums:[4]});
 //#region new-dep-cjs.js
 __rolldown_payload__.registerFactory("new-dep-cjs.js", (function(__rolldown_module_id__) {
@@ -237,7 +237,7 @@ __rolldown_payload__.registerFactory("new-dep-cjs.js", (function(__rolldown_modu
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 5);
 __rolldown_payload__.registerGraph({ids:["new-dep-esm.js"],localCount:1,edges:[[]],nums:[5]});
 //#region new-dep-esm.js
 __rolldown_payload__.registerFactory("new-dep-esm.js", (function(__rolldown_module_id__) {

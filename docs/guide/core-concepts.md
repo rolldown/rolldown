@@ -1,5 +1,11 @@
 # Core Concepts
 
+::: info About this page
+- **Read this page when** you add a second entry, or when another page mentions entries, the module graph, or chunks.
+- **Read first:** [Getting Started](./getting-started), for the word counter that the examples extend.
+- **Go deeper:** [How Rolldown Splits Code](/in-depth/automatic-code-splitting), for what loads with each entry and why Rolldown can create more than one shared chunk.
+:::
+
 An [**entry**](/glossary/entry) is a starting file. Its imports and their dependencies form a **module graph**. Rolldown groups the code each entry needs into output files called **chunks**.
 
 ## Add a second entry
@@ -46,6 +52,7 @@ You should see `1`. Now add a second, unused function to `src/words.ts`. If noth
 
 ## Choose what to bundle
 
+An entry loads everything it imports statically, even features the user may never open.
 A dynamic `import()` lets you [load a feature on demand](./code-splitting).
 
 Mark a dependency [external](/in-depth/external-modules) when the runtime or your library’s consumer will provide it.

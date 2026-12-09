@@ -33,7 +33,7 @@ The bundle prints `First note`. Open `dist/main.mjs` and look for `toISOString`.
 ## Rolldown keeps side effects on import {#code-that-runs-on-import-stays}
 
 Code with side effects changes what the program does when it runs, for example by logging or by writing a global.
-Rolldown keeps such code unless an annotation or a `sideEffects` setting, both covered below, says otherwise.
+Rolldown keeps such code unless an [annotation](#mark-a-call-as-pure) or a [`sideEffects` setting](#describe-a-packages-side-effects) says otherwise.
 Add `console.log('Formatters loaded')` at the top of `src/format.ts` and build `src/main.ts` again. This time the bundle prints the new message before the title. The log runs when the module loads, even though `formatDate` is still unused.
 
 ## Mark a call as pure

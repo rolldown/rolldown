@@ -39,17 +39,42 @@ a text {
   display: none;
 }
 
-/* Version badges rendered from JSDoc @since tags */
-.VPBadge.since-badge {
-  margin-left: 0;
+/*
+ * Version badges rendered from JSDoc `@since` tags by `scripts/custom-theme-plugin.ts`.
+ * They use the theme's label style (mono, uppercase, tracked) and the inline code radius.
+ * Each badge is its own block below a title, so it takes the paragraph margin. That margin
+ * collapses with the margins of the heading and the list next to it.
+ */
+.vp-doc .VPBadge.since-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin: 16px 0;
   transform: none;
-  border-radius: 6px;
-  padding: 2px 10px;
-  font-size: 13px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 4px;
+  padding: 0 8px;
+  background-color: transparent;
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 22px;
 }
 
-.VPBadge.since-badge.tip {
-  color: var(--vp-c-green-1);
-  background-color: var(--vp-c-green-soft);
+.vp-doc .VPBadge.since-badge .since-badge-label {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vp-c-text-2);
+}
+
+/* `@since unreleased`: brand color, so that it stands out from released versions */
+.vp-doc .VPBadge.since-badge.tip {
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 40%, transparent);
+  background-color: var(--vp-c-brand-soft);
+}
+
+.vp-doc .VPBadge.since-badge.tip .since-badge-label {
+  color: var(--vp-c-brand-1);
 }

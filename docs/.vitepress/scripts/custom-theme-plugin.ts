@@ -248,9 +248,10 @@ function formatKindTag(comment: Comment | undefined): string | undefined {
 }
 
 /**
- * Formats a `@since` tag as a VitePress `<Badge>` component, e.g.:
- * - `@since 1.3.0` -> `<Badge class="since-badge" type="tip" text="Added in v1.3.0" />`
- * - `@since unreleased` -> `<Badge class="since-badge" type="info" text="Unreleased" />`
+ * Formats a `@since` tag as a VitePress `<Badge>` component. `styles.css` styles the
+ * `since-badge-*` parts, e.g.:
+ * - `@since 1.3.0` -> "Added in" label + `v1.3.0` version, neutral (`type="info"`)
+ * - `@since unreleased` -> "Unreleased" label only, brand color (`type="tip"`)
  */
 function formatSinceBadge(comment: Comment | undefined): string | undefined {
   const tag = comment?.getTag(SINCE_TAG);
@@ -265,11 +266,16 @@ function formatSinceBadge(comment: Comment | undefined): string | undefined {
 
   if (/^v?\d/.test(raw)) {
     const version = raw.startsWith('v') ? raw : `v${raw}`;
-    return `<Badge class="since-badge" type="tip" text="${escapeAttr(`Added in ${version}`)}" />`;
+    // The space between the spans keeps "Added in v1.3.0" readable in copied and indexed text
+    return `<Badge class="since-badge" type="info"><span class="since-badge-label">Added in</span> <span class="since-badge-version">${escapeHtml(version)}</span></Badge>`;
   }
 
   const text = raw.toLowerCase() === 'unreleased' ? 'Unreleased' : raw;
-  return `<Badge class="since-badge" type="info" text="${escapeAttr(text)}" />`;
+  return `<Badge class="since-badge" type="tip"><span class="since-badge-label">${escapeHtml(text)}</span></Badge>`;
+}
+
+function escapeHtml(str: string) {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**

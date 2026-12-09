@@ -142,9 +142,9 @@ class PlainOutputAsset implements OutputAssetAccess {
     return [...this.#asset.originalFileNames];
   }
 
+  // The bytes are not copied: the output object reads them once and keeps them.
   getSource(): BindingAssetSource {
-    const { inner } = this.#asset.source;
-    return { inner: typeof inner === 'string' ? inner : inner.slice() };
+    return this.#asset.source;
   }
 
   getName(): string | null {

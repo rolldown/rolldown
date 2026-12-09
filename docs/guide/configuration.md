@@ -1,7 +1,13 @@
 # Configuring a Build
 
-In your Rolldown config file, set [`input`](/reference/InputOptions.input) to the files where the build starts. Use [`output`](/reference/Interface.OutputOptions) to choose the bundle’s format, location, and filenames.
-Run `npx rolldown -c` to load it.
+::: info About this page
+- **Read this page when** you set a build’s platform and output format, or when one set of options no longer fits every build.
+- **Go deeper:** [Non-ESM Output Formats](/in-depth/non-esm-output-formats), for when to choose CommonJS, IIFE, or UMD output.
+:::
+
+A Rolldown config file exports the options for your builds.
+Set [`input`](/reference/InputOptions.input) to the files where the build starts. Use [`output`](/reference/Interface.OutputOptions) to choose the bundle’s format, location, and filenames.
+Run `npx rolldown -c` to load the config file.
 See the [CLI reference](/apis/cli#configuration-files) for config file discovery and loaders.
 
 ## Choose a platform and format {#choose-a-platform}
@@ -30,6 +36,7 @@ On the browser platform, Rolldown replaces `process.env.NODE_ENV` with `'product
 
 ## <span id="change-an-option-while-watching">Use different options in watch mode</span> {#choose-options-for-watch-mode}
 
+You may want source maps while you develop in watch mode and minified output for release.
 Export a function to choose options when the CLI loads the config.
 
 ```ts [rolldown.config.ts]
@@ -49,6 +56,7 @@ Run `npx rolldown -c -w` for source maps or `npx rolldown -c` for minified outpu
 
 ## Build more than one target
 
+Each build has one `platform`, so a browser client and a Node.js server need separate builds.
 Use an array of configurations for targets with different inputs, platforms, or plugins. The CLI runs them in order.
 
 ```ts [rolldown.config.ts]

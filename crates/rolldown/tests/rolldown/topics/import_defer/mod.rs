@@ -558,6 +558,225 @@ async fn lazy_host_init_declined_limit() {
       json!({ "atLoad": [], "value": ["a", "x"], "log": ["a", "x"] }),
     );
   }
+
+  // Sibling importers in a common chunk (no dependency from `m2` to `m1`): `m1`'s `d` staying in
+  // the body after `s` must still block `m2` from hoisting `x` ahead of `d`.
+  let sibling_common_files = [
+    ("d.js", "globalThis.__initLog.push('d'); export const d = 'd';"),
+    ("x.js", "globalThis.__initLog.push('x'); export const x = 'x';"),
+    ("w.js", "globalThis.__initLog.push('w'); export const w = 'w';"),
+    ("s.js", "globalThis.__initLog.push('s'); export const s = 's';"),
+    ("m0.js", "import { w } from './w.js'; globalThis.__initLog.push('m0'); export const m0 = w;"),
+    (
+      "m1.js",
+      "import { s } from './s.js'; import { d } from './d.js'; globalThis.__initLog.push('m1'); export const m1 = [s, d];",
+    ),
+    ("m2.js", "import { x } from './x.js'; globalThis.__initLog.push('m2'); export const m2 = x;"),
+    ("m3.js", "globalThis.__initLog.push('m3'); export const m3 = 'm3';"),
+    (
+      "entry1.js",
+      "import { m0 } from './m0.js'; import { m1 } from './m1.js'; import { m2 } from './m2.js'; import { m3 } from './m3.js'; globalThis.__initLog.push('entry1'); export const result = [m0, m1, m2, m3];",
+    ),
+    (
+      "entry2.js",
+      "import { m0 } from './m0.js'; import { m1 } from './m1.js'; import { m2 } from './m2.js'; import { m3 } from './m3.js'; export const r2 = [m0, m1, m2, m3];",
+    ),
+    ("entry_d.js", "import { d } from './d.js'; export const ed = d;"),
+    ("entry_x.js", "import { x } from './x.js'; export const ex = x;"),
+    ("entry_w.js", "import { w } from './w.js'; export const ew = w;"),
+    ("entry_s.js", "import { s } from './s.js'; export const es = s;"),
+    (
+      "entry_defer.js",
+      "import defer * as d from './d.js'; import defer * as x from './x.js'; import defer * as s from './s.js'; export const read = () => [d.d, x.x, s.s];",
+    ),
+  ];
+  for format in [OutputFormat::Esm, OutputFormat::Cjs] {
+    let bundle = TempBundle::build(
+      "declined-sibling-common",
+      &sibling_common_files,
+      &["entry_d", "entry_x", "entry_w", "entry_s", "entry_defer", "entry1", "entry2"],
+      BundlerOptions { format: Some(format), ..Default::default() },
+    )
+    .await;
+    assert_eq!(bundle.init_files(), Vec::<&str>::new(), "format={format:?}");
+    assert!(
+      bundle.assets.values().any(|code| {
+        code.contains(r#"globalThis.__initLog.push("m0")"#)
+          && code.contains(r#"globalThis.__initLog.push("m1")"#)
+          && code.contains(r#"globalThis.__initLog.push("m2")"#)
+          && code.contains(r#"globalThis.__initLog.push("m3")"#)
+      }),
+      "expected `m0`..`m3` to share one common chunk"
+    );
+    assert_eq!(
+      bundle.run_eager("entry1.js"),
+      json!({ "result": ["w", ["s", "d"], "x", "m3"], "log": ["w", "m0", "s", "d", "m1", "x", "m2", "m3", "entry1"] }),
+    );
+    assert_eq!(
+      bundle.run_defer("entry_defer.js"),
+      json!({ "atLoad": [], "value": ["d", "x", "s"], "log": ["d", "x", "s"] }),
+    );
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lazy_host_init_declined_later_importer() {
+  // Repro from PR #12142: `y` runs before `entry_main` in chunk module order, `s` stays in `y`'s
+  // body, so `a` cannot get an init in `y`; `y` must not block `entry_main`'s init of `a` at pos 0.
+  let same_module_files = [
+    ("a.js", "globalThis.__initLog.push('a'); export const a = 'a';"),
+    ("s.js", "globalThis.__initLog.push('s'); export const s = 's';"),
+    ("w.js", "globalThis.__initLog.push('w'); export const w = 'w';"),
+    (
+      "y.js",
+      "import { s } from './s.js'; import { a } from './a.js'; globalThis.__initLog.push('y'); export const y = [s, a];",
+    ),
+    (
+      "deferred.js",
+      "import { a } from './a.js'; import { s } from './s.js'; globalThis.__initLog.push('deferred'); export const value = [a, s];",
+    ),
+    (
+      "entry_main.js",
+      "import { a } from './a.js'; import { w } from './w.js'; import { y } from './y.js'; globalThis.__initLog.push('entry_main'); export const result = [a, w, y];",
+    ),
+    (
+      "entry_defer.js",
+      "import defer * as d from './deferred.js'; export const read = () => d.value;",
+    ),
+    ("entry_a.js", "import { a } from './a.js'; export const ea = a;"),
+  ];
+  for format in [OutputFormat::Esm, OutputFormat::Cjs] {
+    let bundle = TempBundle::build(
+      "declined-later-same",
+      &same_module_files,
+      &["entry_defer", "entry_a", "entry_main"],
+      BundlerOptions { format: Some(format), ..Default::default() },
+    )
+    .await;
+    let expected_init_files =
+      if matches!(format, OutputFormat::Esm) { vec!["a.init.js"] } else { Vec::<&str>::new() };
+    assert_eq!(bundle.init_files(), expected_init_files, "format={format:?}");
+    assert!(
+      bundle.assets["entry_main.js"].contains(r#"globalThis.__initLog.push("y")"#),
+      "expected `y` in `entry_main.js`:\n{}",
+      bundle.assets["entry_main.js"]
+    );
+    assert_eq!(
+      bundle.run_eager("entry_main.js"),
+      json!({ "result": ["a", "w", ["s", "a"]], "log": ["a", "w", "s", "y", "entry_main"] }),
+    );
+    assert_eq!(
+      bundle.run_defer("entry_defer.js"),
+      json!({ "atLoad": [], "value": ["a", "s"], "log": ["a", "s", "deferred"] }),
+    );
+  }
+
+  // Same shape without `s`: `y` imports `w` (AtLoad) then `a`, so `a` is the first stayed module
+  // in `y`, while `entry_main` initializes `a` before `w`.
+  let after_at_load_files = [
+    ("a.js", "globalThis.__initLog.push('a'); export const a = 'a';"),
+    ("w.js", "globalThis.__initLog.push('w'); export const w = 'w';"),
+    (
+      "y.js",
+      "import { w } from './w.js'; import { a } from './a.js'; globalThis.__initLog.push('y'); export const y = [w, a];",
+    ),
+    (
+      "entry_main.js",
+      "import { a } from './a.js'; import { w } from './w.js'; import { y } from './y.js'; globalThis.__initLog.push('entry_main'); export const result = [a, w, y];",
+    ),
+    ("entry_defer.js", "import defer * as a from './a.js'; export const read = () => a.a;"),
+    ("entry_a.js", "import { a } from './a.js'; export const ea = a;"),
+    ("entry_w.js", "import { w } from './w.js'; export const ew = w;"),
+  ];
+  for format in [OutputFormat::Esm, OutputFormat::Cjs] {
+    let bundle = TempBundle::build(
+      "declined-later-after-at-load",
+      &after_at_load_files,
+      &["entry_defer", "entry_a", "entry_w", "entry_main"],
+      BundlerOptions { format: Some(format), ..Default::default() },
+    )
+    .await;
+    let expected_init_files =
+      if matches!(format, OutputFormat::Esm) { vec!["a.init.js"] } else { Vec::<&str>::new() };
+    assert_eq!(bundle.init_files(), expected_init_files, "format={format:?}");
+    assert!(
+      bundle.assets["entry_main.js"].contains(r#"globalThis.__initLog.push("y")"#),
+      "expected `y` in `entry_main.js`:\n{}",
+      bundle.assets["entry_main.js"]
+    );
+    assert_eq!(
+      bundle.run_eager("entry_main.js"),
+      json!({ "result": ["a", "w", ["w", "a"]], "log": ["a", "w", "y", "entry_main"] }),
+    );
+    assert_eq!(
+      bundle.run_defer("entry_defer.js"),
+      json!({ "atLoad": [], "value": "a", "log": ["a"] }),
+    );
+  }
+
+  // Same shape when `entry_main` imports a sibling `a_other` sharing `a`'s host chunk and `y` is
+  // only reached after `a_other`: `y`'s stayed-in-body `a` must not block `entry_main`'s `a_other`.
+  let shared_host_files = [
+    ("a_other.js", "globalThis.__initLog.push('a_other'); export const a_other = 'a_other';"),
+    ("a.js", "globalThis.__initLog.push('a'); export const a = 'a';"),
+    ("s.js", "globalThis.__initLog.push('s'); export const s = 's';"),
+    ("w.js", "globalThis.__initLog.push('w'); export const w = 'w';"),
+    (
+      "y.js",
+      "import { s } from './s.js'; import { a } from './a.js'; globalThis.__initLog.push('y'); export const y = [s, a];",
+    ),
+    (
+      "deferred.js",
+      "import { a_other } from './a_other.js'; import { a } from './a.js'; import { s } from './s.js'; globalThis.__initLog.push('deferred'); export const value = [a_other, a, s];",
+    ),
+    (
+      "entry_main.js",
+      "import { a_other } from './a_other.js'; import { w } from './w.js'; import { y } from './y.js'; globalThis.__initLog.push('entry_main'); export const result = [a_other, w, y];",
+    ),
+    (
+      "entry_defer.js",
+      "import defer * as d from './deferred.js'; export const read = () => d.value;",
+    ),
+    (
+      "entry_ab.js",
+      "import { a_other } from './a_other.js'; import { a } from './a.js'; export const ab = [a_other, a];",
+    ),
+  ];
+  for format in [OutputFormat::Esm, OutputFormat::Cjs] {
+    let bundle = TempBundle::build(
+      "declined-later-shared-host",
+      &shared_host_files,
+      &["entry_defer", "entry_ab", "entry_main"],
+      BundlerOptions { format: Some(format), ..Default::default() },
+    )
+    .await;
+    let expected_init_files = if matches!(format, OutputFormat::Esm) {
+      vec!["a_other.init.js"]
+    } else {
+      Vec::<&str>::new()
+    };
+    assert_eq!(bundle.init_files(), expected_init_files, "format={format:?}");
+    assert!(
+      bundle.assets["entry_main.js"].contains(r#"globalThis.__initLog.push("y")"#),
+      "expected `y` in `entry_main.js`:\n{}",
+      bundle.assets["entry_main.js"]
+    );
+    assert!(
+      bundle.assets.values().any(|code| {
+        code.contains(r#"globalThis.__initLog.push("a_other")"#)
+          && code.contains(r#"globalThis.__initLog.push("a")"#)
+      }),
+      "expected `a_other` and `a` to share one host chunk"
+    );
+    assert_eq!(
+      bundle.run_eager("entry_main.js"),
+      json!({ "result": ["a_other", "w", ["s", "a"]], "log": ["a_other", "w", "s", "a", "y", "entry_main"] }),
+    );
+    assert_eq!(
+      bundle.run_defer("entry_defer.js"),
+      json!({ "atLoad": [], "value": ["a_other", "a", "s"], "log": ["a_other", "a", "s", "deferred"] }),
+    );
+  }
 }
 
 #[tokio::test(flavor = "multi_thread")]

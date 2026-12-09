@@ -3,7 +3,7 @@ use oxc_index::IndexVec;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, CrossChunkImportItem, ImportKind,
   ImportRecordIdx, ModuleIdx, NormalModule, NormalizedBundlerOptions, OutputExports, OutputFormat,
-  PreliminaryFilename, RuntimeHelper, StaticImport, UsedSymbolRefs, WrapKind,
+  PreliminaryFilename, RuntimeHelper, StaticImport, StmtInfoIdx, UsedSymbolRefs, WrapKind,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
 use rolldown_utils::{concat_string, dashmap::FxDashMap, make_unique_name::make_unique_name};
@@ -62,10 +62,28 @@ pub(super) enum HostPlacement {
 /// An init of `LazyHostInitPlanner::add_declined_inits`, and the call that it moves out of the
 /// body of its importer.
 struct DeclinedInit {
+  importer: ModuleIdx,
+  stmt_idx: StmtInfoIdx,
   /// The position in the `static_imports` of the chunk of the import that the init follows.
   position: usize,
+  /// The raw position in `static_imports` of the host chunk of `init.module`.
+  chunk_pos: usize,
   init: LazyHostInit,
   moved_call: Option<(ModuleIdx, ModuleIdx)>,
+}
+
+/// An import in another chunk whose evaluation stays in the body of its importer only because of
+/// `import defer`: either a deferred module that got no init, or a deferred import with top-level
+/// await preparation (`__esmGather`).
+struct StayedInBody {
+  importer: ModuleIdx,
+  /// `Some(module)` for an eager deferred import (inactive while `module` is initialized at load),
+  /// `None` for a deferred-phase top-level await preparation.
+  module: Option<ModuleIdx>,
+  /// Raw position in `static_imports` of the target module's chunk (`0` if not statically imported).
+  chunk_pos: usize,
+  /// Effective position within `importer` (`max(last_position, chunk_pos)`).
+  effective_pos: usize,
 }
 
 impl GenerateStage<'_> {
@@ -1438,17 +1456,13 @@ impl LazyHostInitPlanner<'_> {
     let chunk_graph = self.chunk_graph;
     let link_output = self.link_output;
     let runtime_idx = link_output.runtime.id();
-    let mut declined: Vec<(ModuleIdx, DeclinedInit)> = vec![];
-    // Per-importer limit (effective position within that importer) and the two smallest raw
-    // `static_imports` positions from distinct importers so every other importer stays bounded by
-    // the raw chunk position (matching the build without `import defer`).
-    let mut importer_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
-    let mut chunk_limit_first: Option<(usize, ModuleIdx)> = None;
-    let mut chunk_limit_second = usize::MAX;
-    let stays_in_body = |module_idx: ModuleIdx,
+    let mut declined: Vec<DeclinedInit> = vec![];
+    let mut stayed: Vec<StayedInBody> = vec![];
+    let record_stayed = |importer_idx: ModuleIdx,
+                         module_idx: ModuleIdx,
+                         eager_module: Option<ModuleIdx>,
                          last_position: &mut Option<usize>,
-                         importer_limit: &mut usize,
-                         importer_chunk_pos_min: &mut usize| {
+                         stayed: &mut Vec<StayedInBody>| {
       let Some(module_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else { return };
       if module_chunk_idx != chunk_idx {
         // A chunk that the chunk does not import runs nothing at load before the body.
@@ -1458,8 +1472,12 @@ impl LazyHostInitPlanner<'_> {
           .get(&module_chunk_idx)
           .copied()
           .map_or(0, |position| last_position.map_or(position, |last| last.max(position)));
-        *importer_limit = (*importer_limit).min(effective_pos);
-        *importer_chunk_pos_min = (*importer_chunk_pos_min).min(chunk_pos);
+        stayed.push(StayedInBody {
+          importer: importer_idx,
+          module: eager_module,
+          chunk_pos,
+          effective_pos,
+        });
         *last_position = Some(last_position.map_or(effective_pos, |last| last.max(effective_pos)));
       }
     };
@@ -1476,8 +1494,6 @@ impl LazyHostInitPlanner<'_> {
       }
       let keeps_call = self.order_state.has_order_wrapper(importer_idx);
       let mut last_position: Option<usize> = None;
-      let mut importer_limit = usize::MAX;
-      let mut importer_chunk_pos_min = usize::MAX;
       for (stmt_idx, stmt_info) in link_output.stmt_infos[importer_idx].iter_enumerated() {
         if !importer_meta.stmt_info_included.has_bit(stmt_idx) {
           for &rec_idx in &stmt_info.import_records {
@@ -1497,12 +1513,7 @@ impl LazyHostInitPlanner<'_> {
           }
           if rec.is_defer_phase() {
             if self.deferred_import_has_preparation(target_idx) {
-              stays_in_body(
-                target_idx,
-                &mut last_position,
-                &mut importer_limit,
-                &mut importer_chunk_pos_min,
-              );
+              record_stayed(importer_idx, target_idx, None, &mut last_position, &mut stayed);
             }
             continue;
           }
@@ -1522,33 +1533,38 @@ impl LazyHostInitPlanner<'_> {
           };
           let mut has_init = false;
           for module_idx in modules {
-            // An init of the plan, or of an earlier importer, already runs the module at load.
-            let has_other_init = inits.iter().any(|(_, other)| other.module == module_idx)
-              || declined.iter().any(|(_, other)| other.init.module == module_idx);
+            // An init of the plan already runs the module at load.
+            let has_plan_init = inits.iter().any(|(_, other)| other.module == module_idx);
+            let has_own_declined_init = declined
+              .iter()
+              .any(|other| other.importer == importer_idx && other.init.module == module_idx);
             if let Some((init, position)) =
               self.lazy_host_to_init(chunk_idx, summary, module_idx, last_position)
             {
-              if !has_other_init {
-                declined.push((
-                  importer_idx,
-                  DeclinedInit {
-                    position,
-                    init,
-                    moved_call: (!keeps_call).then_some((importer_idx, module_idx)),
-                  },
-                ));
+              if !has_plan_init && !has_own_declined_init {
+                let chunk_pos = summary.chunk_positions.get(&init.host).copied().unwrap_or(0);
+                declined.push(DeclinedInit {
+                  importer: importer_idx,
+                  stmt_idx,
+                  position,
+                  chunk_pos,
+                  init,
+                  moved_call: (!keeps_call).then_some((importer_idx, module_idx)),
+                });
               }
               last_position = Some(position);
               has_init = true;
-            } else if !has_other_init
+            } else if !has_plan_init
+              && !has_own_declined_init
               && !self.final_esm_init_metadata.init_is_noop(module_idx)
               && self.init_host(module_idx).is_some_and(|host_idx| host_idx != chunk_idx)
             {
-              stays_in_body(
+              record_stayed(
+                importer_idx,
                 module_idx,
+                Some(module_idx),
                 &mut last_position,
-                &mut importer_limit,
-                &mut importer_chunk_pos_min,
+                &mut stayed,
               );
             }
           }
@@ -1566,34 +1582,230 @@ impl LazyHostInitPlanner<'_> {
           }
         }
       }
-      if importer_limit < usize::MAX {
-        importer_limits.insert(importer_idx, importer_limit);
+    }
+    if declined.is_empty() {
+      return;
+    }
+    let active = self.filter_declined_inits(chunk_idx, inits, &declined, stayed);
+    let mut committed: FxHashSet<ModuleIdx> = inits.iter().map(|(_, init)| init.module).collect();
+    for (cand, is_active) in declined.into_iter().zip(active) {
+      if is_active && committed.insert(cand.init.module) {
+        inits.push((cand.position, cand.init));
+        moved_calls.extend(cand.moved_call);
       }
-      if importer_chunk_pos_min < usize::MAX {
-        match chunk_limit_first {
-          None => chunk_limit_first = Some((importer_chunk_pos_min, importer_idx)),
-          Some((first_pos, _)) if importer_chunk_pos_min < first_pos => {
-            chunk_limit_second = first_pos;
-            chunk_limit_first = Some((importer_chunk_pos_min, importer_idx));
-          }
-          Some(_) => {
-            chunk_limit_second = chunk_limit_second.min(importer_chunk_pos_min);
+    }
+  }
+
+  /// Filters candidate `declined` inits against `stayed` body imports to a fixed point.
+  ///
+  /// A stayed-in-body module only constrains declined inits when it is not initialized at load by
+  /// `inits` or by a surviving declined init, and (across importers) only when its importer can
+  /// execute before the candidate's import statement. Dropped candidates join `stayed` on the next
+  /// pass until no more candidates are blocked.
+  fn filter_declined_inits(
+    &self,
+    chunk_idx: ChunkIdx,
+    inits: &[(usize, LazyHostInit)],
+    declined: &[DeclinedInit],
+    mut stayed: Vec<StayedInBody>,
+  ) -> Vec<bool> {
+    let mut active = vec![true; declined.len()];
+    if stayed.is_empty() {
+      return active;
+    }
+    let mut chunk_roots: Option<FxHashSet<ModuleIdx>> = None;
+    let mut reachable_before_cache: FxHashMap<(ModuleIdx, StmtInfoIdx), FxHashSet<ModuleIdx>> =
+      FxHashMap::default();
+    loop {
+      let mut initialized_modules: FxHashSet<ModuleIdx> =
+        inits.iter().map(|(_, init)| init.module).collect();
+      for (cand, &is_active) in declined.iter().zip(&active) {
+        if is_active {
+          initialized_modules.insert(cand.init.module);
+        }
+      }
+      let mut own_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+      let mut other_min_by_importer: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+      for entry in &stayed {
+        if entry.module.is_some_and(|module| initialized_modules.contains(&module)) {
+          continue;
+        }
+        own_limits
+          .entry(entry.importer)
+          .and_modify(|limit| *limit = (*limit).min(entry.effective_pos))
+          .or_insert(entry.effective_pos);
+        other_min_by_importer
+          .entry(entry.importer)
+          .and_modify(|limit| *limit = (*limit).min(entry.chunk_pos))
+          .or_insert(entry.chunk_pos);
+      }
+      let mut root_limit_first: Option<(usize, ModuleIdx)> = None;
+      let mut root_limit_second = usize::MAX;
+      let mut non_root_others: Vec<(ModuleIdx, usize)> = vec![];
+      if other_min_by_importer.len() > 1
+        || other_min_by_importer
+          .keys()
+          .next()
+          .is_some_and(|imp| declined.iter().zip(&active).any(|(c, &a)| a && c.importer != *imp))
+      {
+        let roots = chunk_roots.get_or_insert_with(|| self.declined_init_chunk_roots(chunk_idx));
+        for (&importer, &chunk_pos) in &other_min_by_importer {
+          if roots.contains(&importer) {
+            match root_limit_first {
+              None => root_limit_first = Some((chunk_pos, importer)),
+              Some((first_pos, _)) if chunk_pos < first_pos => {
+                root_limit_second = first_pos;
+                root_limit_first = Some((chunk_pos, importer));
+              }
+              Some(_) => {
+                root_limit_second = root_limit_second.min(chunk_pos);
+              }
+            }
+          } else {
+            non_root_others.push((importer, chunk_pos));
           }
         }
       }
-    }
-    for (importer_idx, DeclinedInit { position, init, moved_call }) in declined {
-      let own_limit = importer_limits.get(&importer_idx).copied().unwrap_or(usize::MAX);
-      let other_limit = match chunk_limit_first {
-        Some((first_pos, first_importer)) if first_importer != importer_idx => first_pos,
-        Some(_) => chunk_limit_second,
-        None => usize::MAX,
-      };
-      if position < own_limit.min(other_limit) {
-        inits.push((position, init));
-        moved_calls.extend(moved_call);
+      let mut changed = false;
+      for (idx, cand) in declined.iter().enumerate() {
+        if !active[idx] {
+          continue;
+        }
+        let own_limit = own_limits.get(&cand.importer).copied().unwrap_or(usize::MAX);
+        let root_other_limit = match root_limit_first {
+          Some((first_pos, first_importer)) if first_importer != cand.importer => first_pos,
+          Some(_) => root_limit_second,
+          None => usize::MAX,
+        };
+        let blocked = cand.position >= own_limit.min(root_other_limit)
+          || non_root_others.iter().any(|&(other_importer, chunk_pos)| {
+            other_importer != cand.importer
+              && cand.position >= chunk_pos
+              && self.non_root_importer_may_precede_statement(
+                chunk_idx,
+                other_importer,
+                cand.importer,
+                cand.stmt_idx,
+                chunk_roots
+                  .as_ref()
+                  .expect("chunk_roots is populated whenever non_root_others is non-empty"),
+                &mut reachable_before_cache,
+              )
+          });
+        if blocked {
+          active[idx] = false;
+          stayed.push(StayedInBody {
+            importer: cand.importer,
+            module: Some(cand.init.module),
+            chunk_pos: cand.chunk_pos,
+            effective_pos: cand.position,
+          });
+          changed = true;
+        }
+      }
+      if !changed {
+        break;
       }
     }
+    active
+  }
+
+  /// Whether a non-root `other_importer` (in `chunk_idx`, `!= cand_importer`) can execute before
+  /// `cand_importer` evaluates `cand_stmt_idx`, i.e., is reachable from `roots` without following
+  /// imports of `cand_importer` that appear strictly after `cand_stmt_idx`.
+  fn non_root_importer_may_precede_statement(
+    &self,
+    chunk_idx: ChunkIdx,
+    other_importer: ModuleIdx,
+    cand_importer: ModuleIdx,
+    cand_stmt_idx: StmtInfoIdx,
+    roots: &FxHashSet<ModuleIdx>,
+    reachable_before_cache: &mut FxHashMap<(ModuleIdx, StmtInfoIdx), FxHashSet<ModuleIdx>>,
+  ) -> bool {
+    let reachable =
+      reachable_before_cache.entry((cand_importer, cand_stmt_idx)).or_insert_with(|| {
+        self.intra_chunk_reachable_before(chunk_idx, roots, cand_importer, cand_stmt_idx)
+      });
+    reachable.contains(&other_importer)
+  }
+
+  /// Modules of `chunk_idx` that can be entered without first going through another module in
+  /// `chunk_idx` (entry modules, dynamically imported modules, or modules with importers outside
+  /// `chunk_idx`).
+  fn declined_init_chunk_roots(&self, chunk_idx: ChunkIdx) -> FxHashSet<ModuleIdx> {
+    let chunk_graph = self.chunk_graph;
+    let link_output = self.link_output;
+    let chunk = &chunk_graph.chunk_table[chunk_idx];
+    let entry_module = match chunk.kind {
+      ChunkKind::EntryPoint { module, .. } => Some(module),
+      ChunkKind::Common => None,
+    };
+    chunk
+      .modules
+      .iter()
+      .copied()
+      .filter(|&module_idx| {
+        if entry_module == Some(module_idx) || link_output.entries.contains_key(&module_idx) {
+          return true;
+        }
+        let Some(module) = link_output.module_table[module_idx].as_normal() else {
+          return true;
+        };
+        !module.dynamic_importers_idx.is_empty()
+          || module.importers_idx.is_empty()
+          || module
+            .importers_idx
+            .iter()
+            .any(|&imp| chunk_graph.module_to_chunk[imp] != Some(chunk_idx))
+      })
+      .collect()
+  }
+
+  /// Modules in `chunk_idx` reachable from `roots` over intra-chunk imports without following
+  /// import records of `cand_importer` that appear only in statements strictly after
+  /// `cand_stmt_idx`.
+  fn intra_chunk_reachable_before(
+    &self,
+    chunk_idx: ChunkIdx,
+    roots: &FxHashSet<ModuleIdx>,
+    cand_importer: ModuleIdx,
+    cand_stmt_idx: StmtInfoIdx,
+  ) -> FxHashSet<ModuleIdx> {
+    let chunk_graph = self.chunk_graph;
+    let link_output = self.link_output;
+    let mut records_at_or_before = FxHashSet::default();
+    let mut records_after = FxHashSet::default();
+    for (s_idx, s_info) in link_output.stmt_infos[cand_importer].iter_enumerated() {
+      if s_idx <= cand_stmt_idx {
+        records_at_or_before.extend(s_info.import_records.iter().copied());
+      } else {
+        records_after.extend(s_info.import_records.iter().copied());
+      }
+    }
+
+    let mut visited: FxHashSet<ModuleIdx> = roots.clone();
+    let mut stack: Vec<ModuleIdx> = roots.iter().copied().collect();
+    while let Some(cur) = stack.pop() {
+      let Some(module) = link_output.module_table[cur].as_normal() else { continue };
+      for (rec_idx, rec) in module.import_records.iter_enumerated() {
+        if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+          continue;
+        }
+        if cur == cand_importer
+          && records_after.contains(&rec_idx)
+          && !records_at_or_before.contains(&rec_idx)
+        {
+          continue;
+        }
+        if let Some(target) = rec.resolved_module
+          && chunk_graph.module_to_chunk[target] == Some(chunk_idx)
+          && visited.insert(target)
+        {
+          stack.push(target);
+        }
+      }
+    }
+    visited
   }
 
   /// The host of a deferred module (`ChunkGraph::deferred_init_host`). With

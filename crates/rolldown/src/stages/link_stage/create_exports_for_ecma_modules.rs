@@ -65,12 +65,10 @@ fn init_entry_point_stmt_info(
       referenced_symbols.push((resolved_export.symbol_ref, resolved_export.came_from_commonjs));
     }
   }
-  // Entry chunk need to generate exports, so we need reference to all exports to make sure they are included in tree-shaking.
-
-  // The entry chunk copies the namespace object onto `exports`.
   if meta.entry_copies_namespace_to_exports {
     referenced_symbols.push((namespace_object_ref, false));
   }
+  // Entry chunk need to generate exports, so we need reference to all exports to make sure they are included in tree-shaking.
 
   meta.referenced_symbols_by_entry_point_chunk.extend(referenced_symbols);
 }
@@ -205,14 +203,12 @@ impl LinkStage<'_> {
       && matches!(self.options.exports, OutputExports::Auto | OutputExports::Named)
       && !self.options.preserve_modules
     {
-      let user_entries = self
-        .entries
-        .iter()
-        .filter(|(_, entries)| entries.iter().any(|entry| entry.kind.is_user_defined()))
-        .map(|(idx, _)| *idx)
-        .collect::<FxHashSet<_>>();
-      for &idx in &user_entries {
-        let names = &self.metas[idx].sorted_and_non_ambiguous_resolved_exports;
+      for &idx in &self.user_defined_entry_modules {
+        let meta = &self.metas[idx];
+        if !meta.has_dynamic_exports {
+          continue;
+        }
+        let names = &meta.sorted_and_non_ambiguous_resolved_exports;
         // `exports: 'auto'` turns an entry that only exports `default` into `module.exports = ...`.
         let default_mode = matches!(self.options.exports, OutputExports::Auto)
           && names.len() == 1
@@ -229,8 +225,12 @@ impl LinkStage<'_> {
         {
           continue;
         }
-        self.metas[idx].entry_copies_namespace_to_exports =
-          star_export_chain_reaches_commonjs(&self.module_table, &self.metas, &user_entries, idx);
+        self.metas[idx].entry_copies_namespace_to_exports = star_export_chain_reaches_commonjs(
+          &self.module_table,
+          &self.metas,
+          &self.user_defined_entry_modules,
+          idx,
+        );
       }
     }
 

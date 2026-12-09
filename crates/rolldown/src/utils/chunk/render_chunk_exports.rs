@@ -491,14 +491,16 @@ pub fn render_chunk_exports(
           s.push_str(&import_stmt);
         });
 
-          // The names of a bundled CommonJS module reached through `export *` are known only at
-          // runtime, so copy them from the namespace object, as for an external module above.
-          // Names that are ambiguous between `export *` targets are not exports, so skip them.
-          // See internal-docs/linking/reference-needed-symbols/implementation.md.
-          let namespace_ref = link_output.symbol_db.canonical_ref_for(module.namespace_object_ref);
-          if meta.entry_copies_namespace_to_exports
+          // Copy the names of bundled CommonJS modules from the namespace object, except the
+          // ambiguous ones. See internal-docs/linking/reference-needed-symbols/implementation.md.
+          let namespace_ref = meta
+            .entry_copies_namespace_to_exports
+            .then(|| link_output.symbol_db.canonical_ref_for(module.namespace_object_ref))
+            .filter(|namespace_ref| {
+              link_output.symbol_db.get(*namespace_ref).chunk_idx == Some(ctx.chunk_idx)
+            });
+          if let Some(namespace_ref) = namespace_ref
             && !matches!(export_mode, Some(OutputExports::Default))
-            && link_output.symbol_db.get(namespace_ref).chunk_idx == Some(ctx.chunk_idx)
           {
             let namespace_name = ctx.finalized_string_pattern_for_symbol_ref(
               namespace_ref,

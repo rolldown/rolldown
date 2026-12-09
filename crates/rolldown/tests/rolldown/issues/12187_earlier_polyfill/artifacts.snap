@@ -1,0 +1,80 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e1.js
+
+```js
+import "./lib.js";
+export * from "ext";
+
+```
+
+## e2.js
+
+```js
+import "./lib.js";
+export * from "ext";
+
+```
+
+## lib.js
+
+```js
+// polyfill.js
+globalThis.order.push("polyfill");
+globalThis.polyfilled = true;
+// lib.js
+globalThis.order.push("lib");
+globalThis.libLoaded = true;
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### e1.js
+
+```js
+require("./lib.js");
+var ext = require("ext");
+Object.keys(ext).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext[k];
+		}
+	});
+});
+
+```
+
+### e2.js
+
+```js
+require("./lib.js");
+var ext = require("ext");
+Object.keys(ext).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext[k];
+		}
+	});
+});
+
+```
+
+### lib.js
+
+```js
+// polyfill.js
+globalThis.order.push("polyfill");
+globalThis.polyfilled = true;
+// lib.js
+globalThis.order.push("lib");
+globalThis.libLoaded = true;
+
+```

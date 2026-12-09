@@ -582,24 +582,28 @@ fn render_esm_entry_star_reexport(
   ))
 }
 
-/// The call in the init chunk of a deferred module (`plan_lazy_host_inits`): `init_x();`, or
-/// `await init_x();` when the module can evaluate top-level await. The init chunk imports
-/// `init_x` from the host of the module.
+/// The calls in the init chunk of one or more deferred modules (`plan_lazy_host_inits`):
+/// `init_x();`, or `await init_x();` when the module can evaluate top-level await. The init chunk
+/// imports each `init_x` from the host of the modules.
 /// See internal-docs/import-defer/implementation.md ("Init after the import of a host").
 fn render_lazy_host_init_call(ctx: &GenerateContext<'_>) -> Option<String> {
-  let (_, module) = *ctx.chunk_graph.lazy_host_inits.host_by_init_chunk.get(&ctx.chunk_idx)?;
-  let target = ctx.esm_init_target(module)?;
-  let name = ctx.finalized_string_pattern_for_symbol_ref(
-    target.wrapper_ref,
-    ctx.chunk_idx,
-    &ctx.chunk.canonical_names,
-  );
-  let name = escape_non_ascii(&name, ctx.options.charset.is_ascii());
-  Some(if target.tla_tainted {
-    concat_string!("await ", name, "();\n")
-  } else {
-    concat_string!(name, "();\n")
-  })
+  let init_chunk = ctx.chunk_graph.lazy_host_inits.host_by_init_chunk.get(&ctx.chunk_idx)?;
+  let mut code = String::new();
+  for &module in &init_chunk.modules {
+    let Some(target) = ctx.esm_init_target(module) else { continue };
+    let name = ctx.finalized_string_pattern_for_symbol_ref(
+      target.wrapper_ref,
+      ctx.chunk_idx,
+      &ctx.chunk.canonical_names,
+    );
+    let name = escape_non_ascii(&name, ctx.options.charset.is_ascii());
+    if target.tla_tainted {
+      code.push_str("await ");
+    }
+    code.push_str(&name);
+    code.push_str("();\n");
+  }
+  (!code.is_empty()).then_some(code)
 }
 
 /// Whether `named_import` comes from `import defer * as ns from '...'`.

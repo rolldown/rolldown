@@ -99,10 +99,17 @@ pub struct LazyHostInits {
   /// `(importer, module)`: the importer does not call the init of the module in its body. An
   /// importer with an order wrapper keeps its call.
   pub moved_calls: FxHashSet<(ModuleIdx, ModuleIdx)>,
-  /// `esm` output: the host and the module of each init chunk. An init chunk has no modules. It
-  /// imports `init_x` from the host and calls it (`import { init_x } from "./x.js"; init_x();`),
-  /// and each chunk of `inits_by_chunk` imports it right after the import of `LazyHostInit::after`.
-  pub host_by_init_chunk: FxHashMap<ChunkIdx, (ChunkIdx, ModuleIdx)>,
+  /// `esm` output: the host and the modules of each init chunk. An init chunk has no modules. It
+  /// imports `init_x` for each of its modules from the host and calls them in order, and each chunk
+  /// of `inits_by_chunk` imports it right after the import of `LazyHostInit::after`.
+  pub host_by_init_chunk: FxHashMap<ChunkIdx, LazyHostInitChunk>,
+}
+
+/// The host and ordered deferred modules initialized by an `esm` init chunk.
+#[derive(Debug, Clone)]
+pub struct LazyHostInitChunk {
+  pub host: ChunkIdx,
+  pub modules: Vec<ModuleIdx>,
 }
 
 /// A deferred module that a chunk initializes right after one of its imports.

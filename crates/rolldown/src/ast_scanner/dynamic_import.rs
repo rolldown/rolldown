@@ -2,8 +2,11 @@ use oxc::ast::{
   AstKind,
   ast::{self, Argument, IdentifierReference},
 };
+use oxc::semantic::SymbolId;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{ImportRecordIdx, dynamic_import_usage::DynamicImportExportsUsage};
+use rolldown_common::{
+  ImportRecordIdx, ImportRecordMeta, dynamic_import_usage::DynamicImportExportsUsage,
+};
 use rustc_hash::FxHashSet;
 
 use super::AstScanner;
@@ -139,6 +142,27 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
     }
     false
+  }
+
+  /// `import.source('mod')` resolves to the source of `mod`, which is the `default` export of the
+  /// module that holds it, not to a namespace. So only `default` is used, unless the result is
+  /// dropped. Without tree shaking, a dropped result still counts as used, so the source module
+  /// stays. See internal-docs/source-phase-imports/implementation.md.
+  pub fn init_source_phase_dynamic_import_usage_info(
+    &mut self,
+    import_record_idx: ImportRecordIdx,
+  ) {
+    let is_unused = self.immutable_ctx.options.treeshake.is_some()
+      && self.is_root_scope()
+      && matches!(self.visit_path.last(), Some(AstKind::ExpressionStatement(_)));
+    let mut used = FxHashSet::default();
+    if !is_unused {
+      used.insert(CompactStr::new("default"));
+    }
+    self
+      .dynamic_import_usage_info
+      .dynamic_import_exports_usage
+      .insert(import_record_idx, DynamicImportExportsUsage::Partial(used));
   }
 
   pub fn init_dynamic_import_binding_usage_info(&mut self, import_record_idx: ImportRecordIdx) {
@@ -320,15 +344,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         if let Some(rest) = &obj.rest {
           match &rest.argument {
             ast::BindingPattern::BindingIdentifier(id) => {
-              let symbol_id = id.symbol_id();
-              self
-                .dynamic_import_usage_info
-                .dynamic_import_binding_to_import_record_idx
-                .insert(symbol_id, import_record_idx);
-              self
-                .dynamic_import_usage_info
-                .dynamic_import_binding_reference_id
-                .extend(self.result.symbol_ref_db.scoping().get_resolved_reference_ids(symbol_id));
+              self.track_dynamic_import_binding(id.symbol_id(), import_record_idx);
             }
             // If the rest argument is not a BindingIdentifier, this is an unexpected case
             // because '...' must be followed by an identifier in declaration contexts.
@@ -343,6 +359,21 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         return None;
       }
     };
+    self.track_dynamic_import_binding(symbol_id, import_record_idx);
+    Some(FxHashSet::default())
+  }
+
+  fn track_dynamic_import_binding(
+    &mut self,
+    symbol_id: SymbolId,
+    import_record_idx: ImportRecordIdx,
+  ) {
+    let scoping = self.result.symbol_ref_db.scoping();
+    if !scoping.symbol_redeclarations(symbol_id).is_empty() {
+      self.result.import_records[import_record_idx]
+        .meta
+        .insert(ImportRecordMeta::DynamicImportNamespaceUncertain);
+    }
     self
       .dynamic_import_usage_info
       .dynamic_import_binding_to_import_record_idx
@@ -350,7 +381,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     self
       .dynamic_import_usage_info
       .dynamic_import_binding_reference_id
-      .extend(self.result.symbol_ref_db.scoping().get_resolved_reference_ids(symbol_id));
-    Some(FxHashSet::default())
+      .extend(scoping.get_resolved_reference_ids(symbol_id));
   }
 }

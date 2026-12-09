@@ -1255,7 +1255,8 @@ impl LazyHostInitPlanner<'_> {
               .into_iter()
               .filter_map(|target| match target {
                 WrappedEsmInitTarget::Module(module_idx) => Some(module_idx),
-                WrappedEsmInitTarget::CjsCarrier(_) => None,
+                WrappedEsmInitTarget::CjsCarrier(_)
+                | WrappedEsmInitTarget::SharedDeferredEagerInit(_) => None,
               })
               .collect()
           } else {

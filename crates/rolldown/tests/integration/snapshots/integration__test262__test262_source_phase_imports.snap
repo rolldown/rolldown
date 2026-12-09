@@ -1,0 +1,1652 @@
+---
+source: crates/rolldown/tests/integration/test262.rs
+expression: snapshot
+---
+Summary: 217 passed, 24 failed, 241 total
+
+---
+
+# language/expressions/dynamic-import/catch/nested-arrow-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-arrow-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-arrow-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-arrow-function-await-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-arrow-function-await-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-arrow-function-await-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-arrow-function-return-await-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-arrow-function-return-await-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-arrow-function-return-await-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-await-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-await-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-await-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-return-await-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-return-await-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-function-return-await-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-gen-await-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-gen-await-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-gen-await-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-gen-return-await-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-gen-return-await-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-async-gen-return-await-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-block-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-block-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-block-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-block-labeled-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-block-labeled-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-block-labeled-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-do-while-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-do-while-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-do-while-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-else-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-else-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-else-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-function-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-function-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-function-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-if-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-if-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-if-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-while-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-while-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/nested-while-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/top-level-import-catch-import-source-source-text-module.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/top-level-import-catch-import-source-specifier-tostring-abrupt-rejects.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/catch/top-level-import-catch-import-source-specifier-tostring.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-assignment-expression-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-arrow-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-await-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `}`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-arrow-function-return-await-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `)`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-await-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-return-await-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-function-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-async-gen-await-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `}`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-labeled-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-block-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-do-while-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-braceless-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-else-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-return-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-function-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-braceless-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-if-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-while-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-expression-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `)`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/nested-with-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-import-call-unknown.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+The only valid property accesses on import are `import.meta`, `import.source()`, and `import.defer()`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-import-source-assignment-expr-not-optional.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-import-source-no-new-call-expression-prop-access.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-import-source-no-new-call-expression.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Cannot use new with dynamic import
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-import-source-no-rest-param.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Argument of dynamic import cannot be a spread element.
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-typeof-import-call-source-property.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `.`
+---
+
+# language/expressions/dynamic-import/syntax/invalid/top-level-typeof-import-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+Expected `(` but found `;`
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-arrow-assignment-expression-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-arrow-assignment-expression-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-arrow-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-arrow-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-arrow-function-await-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-arrow-function-await-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-arrow-function-return-await-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-arrow-function-return-await-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-function-await-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-function-await-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-function-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-function-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-function-return-await-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-function-return-await-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-gen-await-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-async-gen-await-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-block-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-block-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-block-labeled-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-block-labeled-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-do-while-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-do-while-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-else-braceless-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-else-braceless-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-else-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-else-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-function-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-function-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-function-return-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-function-return-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-if-braceless-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-if-braceless-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-if-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-if-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-while-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-while-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-with-expression-import-source-empty-str-is-valid-assign-expr.js
+Result: FAIL
+Reason: The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict
+Expected: success
+Actual:
+'with' statements are not allowed
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-with-expression-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict
+Expected: success
+Actual:
+'with' statements are not allowed
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-with-import-source-empty-str-is-valid-assign-expr.js
+Result: FAIL
+Reason: The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict
+Expected: success
+Actual:
+'with' statements are not allowed
+---
+
+# language/expressions/dynamic-import/syntax/valid/nested-with-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict
+Expected: success
+Actual:
+'with' statements are not allowed
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/dynamic-import/syntax/valid/top-level-import-source-empty-str-is-valid-assign-expr.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
+---
+
+# language/expressions/dynamic-import/syntax/valid/top-level-import-source-script-code-valid.js
+Result: FAIL
+Reason: The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`
+Expected: success
+Actual:
+Identifier `smoosh` has already been declared
+---
+
+# language/expressions/assignmenttargettype/direct-importcall-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# language/expressions/assignmenttargettype/parenthesized-importcall-source.js
+Result: PASS
+Expected: error (type: SyntaxError, phase: parse)
+Actual:
+import() requires a specifier.
+---
+
+# staging/source-phase-imports/import-source-source-text-module.js
+Result: FAIL
+Reason: Rolldown reports a static source phase import of a JavaScript module as a build error, also in a dynamically imported module, so the dynamic import does not reject at runtime
+Expected: success
+Actual:
+"./modules-simple_FIXTURE.js" has no source representation, so it cannot be imported in the source phase. Rolldown supports source phase imports of WebAssembly (`.wasm`) files and of external modules.
+---
+
+# staging/source-phase-imports/module-source-prototype-chain.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---

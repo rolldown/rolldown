@@ -106,7 +106,7 @@ process.on("beforeExit", (code) => {
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["child.js","parent.js"],localCount:2,edges:[[],[0]],nums:[0,2]});
 //#region child.js
 __rolldown_payload__.registerFactory("child.js", (function(__rolldown_module_id__) {

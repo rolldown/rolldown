@@ -32,6 +32,10 @@ Otherwise, Rolldown counts the UTF-8 bytes in the transformed source.
 The default `0` disables inlining.
 Use `Infinity` to remove the size limit.
 
+::: tip
+The [Configure Inline Chunks prompt](/prompts/inline-chunks) asks a coding agent to build your project at several `maxSize` values and pick a value from the measurements.
+:::
+
 Configured entries, plugin-emitted entries and manual chunks keep their own files.
 A common chunk [loaded with `import()`](#modules-loaded-with-import) can also be inlined.
 An [`exclude`](/reference/TypeAlias.InlineChunksOptions#exclude) match for any module keeps its entire common chunk separate.

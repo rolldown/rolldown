@@ -1,0 +1,9 @@
+{
+  "_comment": "The same as `removed_star_barrel_reentry`, with a chain of side-effect-free barrels. `lib/b2.js` has no record, so `f.js` keeps `lib/b1.js` in the output: the nearest dominator of `f.js` with a record. `q.js` initializes `lib/b1.js` through the removed `lib/r.js`.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

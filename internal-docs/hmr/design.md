@@ -132,7 +132,11 @@ for it. The client tells it, inside the GET it makes to load that code:
   factory. In lazy mode almost every factory belongs to a module that ran,
   so `f` is short.
 - `n` — a nonce, so each URL is new (the browser keeps one module record
-  per URL)
+  per URL). The payload passes it back to `beginPayload`, so the runtime
+  knows which of its pulls the payload answers. Every runtime in the realm
+  takes it from one counter: Vite's module runner makes a new runtime on a
+  full reload, and code from before the reload can still pull through the
+  old one, so per-runtime counters would give two pulls the same URL
 
 An empty set is left out. So is `g` while the client does not know it
 (principle 3). A query longer than 6000 characters goes to the server in
@@ -683,7 +687,7 @@ the last patch". So patches have no order among themselves. Vite's
 Payload layout:
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(5);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(5, 12);
 __rolldown_payload__.catchUp([{gen:5,changedIds:["b.js"],staleIds:["b.js"]}]);
 __rolldown_payload__.registerGraph({ids:["b.js","c.js"],localCount:1,edges:[[1]],nums:[4,9]});
 //#region b.js
@@ -691,9 +695,13 @@ __rolldown_payload__.registerFactory("b.js", (function(__rolldown_module_id__) {
 //#endregion
 ```
 
-- **Prelude.** `beginPayload(G)` is the first statement of every payload
-  that is not a Reload body, also of one that carries nothing. `G` is the
-  session's generation, read while the payload renders.
+- **Prelude.** `beginPayload(G, N)` is the first statement of every
+  payload that is not a Reload body, also of one that carries nothing. `G`
+  is the session's generation, read while the payload renders. `N` is the
+  request's nonce `n`, left out when the request has none. The render
+  cache keeps payloads without `N`, and the engine adds it to the
+  returned code. The prelude is a line of its own with no mappings, so the
+  sourcemap does not change.
 - **Catch-up.** Optional, right after the prelude (principle 6).
 - **Rows.** Optional. They carry no generation, no stamps and no epoch.
 - **Factories.** One `//#region` per carried module, sorted by module id.
@@ -765,11 +773,110 @@ The pulls of that push then run before the rebuild. Details are in
 [dev-engine/implementation.md](../dev-engine/implementation.md) ("Pulls
 before the rebuild").
 
-Each pull renders the factories it carries. The name that holds an
-importee's namespace in a factory depends only on the importer and the
-import record, not on the payload, so a factory's text is the same in
-every payload that carries it (see `hmr_import_binding_name` in
-`hmr_ast_finalizer.rs`).
+The name that holds an importee's namespace in a factory depends only on
+the importer and the import record, not on the payload, so a factory's
+text is the same in every payload that carries it (see
+`hmr_import_binding_name` in `hmr_ast_finalizer.rs`).
+
+**Render cache.** After one edit, many tabs pull the same modules. So
+the engine renders each factory once and keeps it, together with the
+last finished payloads (`HmrRenderCache`, `render_cache.rs`).
+
+```mermaid
+flowchart TD
+  P["pull: carried modules, G, catch-up, rows"] --> K{"payload key kept?"}
+  K -- yes --> R["return the kept code and map, with the request's nonce"]
+  K -- no --> F["look up each factory by (stable id, stamp, render_inputs)"]
+  F --> M["render the misses in parallel, keep them"]
+  M --> J["join prelude, catch-up, rows, factories; keep the payload"]
+```
+
+A factory's text depends on:
+
+- the module's own scanned AST. Its stamp covers it.
+- the module's stable id
+- for each import record, facts about the importee (`render_inputs`):
+  - normal importee: id, stable id, `repr_name`, `exports_kind`, and
+    whether it has a lazy export
+  - external importee: id, stable id, `identifier_name`
+  - an unresolved record
+- the bundler options. They are fixed for the life of a `Bundler`.
+
+The text contains no stamp, no `G`, no payload position and no session
+number. So the keys are:
+
+- **Factory key:** `(stable id, stamp, render_inputs hash)`. The cache
+  keeps one entry per stable id, up to about 64 MiB. The least recently
+  used entries go first.
+- **Payload key:** `PayloadKey { generation, catch-up text, rows text,
+  the factory keys in payload order }`. The cache keeps at most 8
+  payloads and 32 MiB of their code and maps. The keys are not counted:
+  their rows and catch-up text are also in the code, so a key is smaller
+  than its payload. `G` is in the key because the prelude prints it:
+  two pulls with the same rows and factories at another generation get
+  different code. Every payload prepares its sourcemap for the one name
+  `__rolldown_hmr_patch.js`, so the key has no file name.
+
+The HMR stage fills the cache too. To drop the changed modules whose code
+did not change, it renders them again after the merge. When it checks 32
+modules or fewer this way, it renders them with sourcemaps and keeps the
+factories under the new stamp, so the first pull after the push does not
+render these modules again. The first pull still renders the modules
+that skip this check (everything after an errored build, modules a
+`hotUpdate` hook returned, and the modules a rebuild read again after an
+HMR update), newly added modules, re-rendered importers and their unheld
+static deps. A larger change
+set (a branch switch) would build many maps that no pull needs. These
+entries last until the next scan that reads the module again. With
+`rebuildStrategy: 'always'`, and in the task that recovers from a failed
+rebuild, that scan is the task's own rebuild, so a tab that pulls after it
+renders them once more.
+
+A scan that reads a module again can change it without a new stamp.
+Example: an edit adds two empty lines at the top of `a.js`. The code
+renders the same, so the HMR stage stamps nothing and pushes nothing. But
+every line of the sourcemap moved, so a kept factory of `a.js` is wrong.
+So:
+
+- Before a partial scan, the cache drops the factories of every module
+  the scan reads again (`HmrRenderCache::forget`):
+  - the HMR stage: its changed modules, which include the files in
+    `pending_rescans`
+  - a partial build: its changed paths, `pending_rescans` and
+    `pending_build_rescans`
+  - the lazy route scan (`scan_lazy_routes`): nothing. Of the modules
+    already in the graph, it reads again the proxies it lists and the
+    marked modules it reaches, such as a target that is in the graph only
+    as a marked module. No pull and no payload uses the factory of a
+    proxy, because `requestLazy` runs the real module. The next point
+    covers the marked modules.
+- After each of these partial scans, the cache drops the factories of
+  the modules of `ScanStageCache::fetch_when_reached` that the scan
+  fetched again. Only the scan shows which ones it reaches. A lazy scan
+  and a partial build move no stamp. The HMR stage moves the stamp only
+  when the module's code changed, not when only its sourcemap changed.
+  The HMR stage and `scan_lazy_routes` drop the modules that the scan
+  output holds. A partial build drops the modules whose source string is
+  a new one after the build (`Bundler::after_marked_modules_refetch`).
+  Example: `b.js` is marked, and a tab pulled it before, so its factory
+  is kept. `b.js` is saved, and before its watch event runs, a tab visits
+  a new route that imports `b.js`. The scan of that route fetches the new
+  `b.js` under the old stamp.
+- These clear the whole cache:
+  - a full scan, which reads every module again
+  - `begin_hmr_full_reload`, which follows graph changes that no stamp
+    records, such as a lost update
+  - `set_hmr_epoch`, because stamps start again at 0 in a new session
+- Every module that a scan reads again drops the kept payloads too, even
+  when its factory is not in the cache: a payload can carry a factory too
+  large to keep. A factory that a pull inserts or that leaves by eviction
+  keeps them. The payload key names each factory's stamp and inputs, so
+  a kept payload stays right until a scan reads one of its modules again.
+
+In debug builds, every cache hit (a factory or a payload) is rendered
+again and compared, code and sourcemap. The test suites run in debug
+builds, so a key that misses an input fails a test, and the cache changes
+no snapshot.
 
 **Payload sourcemaps.** A payload has no file, so the
 engine returns their map as JSON (`sourcemap: true`), and Vite links it
@@ -786,10 +893,25 @@ sources.
   `l<n>` and `p<n>`). Vite reads `l` from the query after it resolved a
   token. A lazy payload's code runs for as long as the page uses its
   route, so many patches must not drop its map.
-- The module runner keeps a payload's map while a module that the payload
-  installed is still installed (`beginPayload` lists the installed ids),
-  so a later, smaller payload for the same route does not drop the map
-  of the code an earlier one brought.
+- The module runner keeps a payload's map until the runtime releases the
+  payload (`hooks.onPayloadReleased(url)`), so a later, smaller payload
+  for the same route does not drop the map of the code an earlier one
+  brought. The runtime records which pull installed each factory, by the
+  nonce the prelude passes, and which pull's factory ran each module in
+  the module cache. It releases a payload once its import settled and
+  nothing from it is left: no factory it installed is installed (a newer
+  payload replaced it, or `markStale` dropped it), and no module that one
+  of its factories ran is still in the module cache. A module stays in the
+  cache after `markStale` drops its factory until an update runs it again,
+  for example an importer that accepts the changed module. A closure that
+  outlives its module, such as an event handler, is not tracked. A failed
+  import is released when it settles. An error the hook throws is logged,
+  because the release runs inside a payload, a push or an update. An import that ran no prelude with its nonce
+  (a reload body, or a server that dropped `n`) is never released: the
+  runtime cannot know what it installed, and a missed release only keeps
+  a map. Two pulls can overlap (the module runner awaits a payload's
+  external imports before its prelude runs), so "the payload that started
+  last" would credit the wrong pull.
 - A map that is already stored keeps its id. Tabs in the same state get
   the same payload, so N tabs cost one entry.
 
@@ -1052,11 +1174,12 @@ The first request, decoded:
 | `u` | `bDg` | bitset byte `0b1110` → `{1, 2, 3}` = `U`  |
 | `e` | `bAQ` | bitset byte `0b0001` → `{0}` = `app` only |
 | `f` | —     | left out: no factories                    |
+| `n` | `1`   | the nonce; the patch passes it back       |
 
 The first patch (factory bodies left out):
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["bar.js","baz.js","foo.js"],localCount:3,edges:[[1],[],[0]],nums:[1,2,3]});
 //#region bar.js
 __rolldown_payload__.registerFactory("bar.js", (function(__rolldown_module_id__) { … }));
@@ -1076,7 +1199,7 @@ shrinks to the changed module.
 
 If the second request had said `g=1` (the gen-2 push was still on the
 way), the patch would start with
-`const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2);` and
+`const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);` and
 `__rolldown_payload__.catchUp([{gen:2,changedIds:["baz.js"],staleIds:["baz.js"]}]);`.
 
 ## Unresolved Questions
@@ -1090,8 +1213,6 @@ way), the patch would start with
   code, and `missedUpdate()` is false, so nothing catches up until the
   next edit of them.
 
-- **One render per pull** — every tab that pulls after one edit renders
-  the factories it needs again; nothing is kept between pulls.
 - **Cold `__commonJSMin` wrappers** — a CommonJS module that a full-build
   chunk wraps in `__commonJSMin` runs only when first required. How a
   payload's code reaches such a wrapper that has not run yet is not
@@ -1130,7 +1251,8 @@ way), the patch would start with
   `importPatch`; request URLs `patchUrl`, `haveUrl`;
   read-only queries `getImporters`, `isEntry`, `isExecuted`,
   `hasFactory`, `canRun`; hooks `createModuleHotContext`,
-  `onModuleCacheRemoval`, `onMissingFactory`, `onReloadNeeded`, `onCaughtUp`
+  `onModuleCacheRemoval`, `onMissingFactory`, `onReloadNeeded`, `onCaughtUp`,
+  `onPayloadReleased`
 - Key code: `crates/rolldown_common/src/hmr/hmr_session.rs` (epoch,
   generation, stamps, numbers, catch-up),
   `crates/rolldown_common/src/hmr/client_have.rs` (the request format

@@ -22,6 +22,15 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
     ],
   },
   {
+    text: 'Prompts',
+    items: [
+      {
+        text: 'Configure Inline Chunks',
+        link: '/prompts/inline-chunks.md',
+      },
+    ],
+  },
+  {
     text: 'In-Depth',
     collapsed: true,
     items: [
@@ -48,6 +57,7 @@ const sidebarForGuide: DefaultTheme.SidebarItem[] = [
       { text: 'Native MagicString', link: '/in-depth/native-magic-string.md' },
       { text: 'Build Report', link: '/in-depth/build-report.md' },
       { text: 'Perf Kit', link: '/in-depth/perf-kit.md' },
+      { text: 'Source Phase Imports', link: '/in-depth/source-phase-imports.md' },
     ],
   },
   {
@@ -303,7 +313,7 @@ const config = defineConfig({
     nav: [
       {
         text: 'Guide',
-        activeMatch: '/(guide|in-depth|glossary)',
+        activeMatch: '/(guide|prompts|in-depth|glossary)',
         link: '/guide/getting-started.md',
       },
       { text: 'Reference', activeMatch: '/reference', link: '/reference' },
@@ -339,6 +349,7 @@ const config = defineConfig({
     sidebar: {
       // --- Guide (includes In-Depth and Glossary as collapsed sections) ---
       '/guide/': sidebarForGuide,
+      '/prompts/': sidebarForGuide,
       '/in-depth/': sidebarForGuide,
       '/glossary/': sidebarForGuide,
       // --- Reference (options + typedoc dictionary) ---

@@ -2,12 +2,12 @@ use itertools::Itertools;
 use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordMeta,
-  IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
-  NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags,
-  StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy,
-  side_effects::DeterminedSideEffects,
+  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
+  ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
+  ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID,
+  RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
+  WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -26,6 +26,7 @@ use crate::{
 };
 
 use super::{
+  dynamic_entries::is_dropped_source_phase_call,
   on_demand::{
     compute_body_demand_keys, is_gated_side_effect_stmt, side_effects_included_on_demand,
   },
@@ -366,6 +367,7 @@ fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
 
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_lines)]
   pub fn include_statements(
     &mut self,
     unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
@@ -486,9 +488,15 @@ impl LinkStage<'_> {
       _ = module.ecma_view.json_module_none_self_reference_included_symbol.insert(Box::new(set));
     }
 
+    let dropped_source_phase_calls = if self.options.treeshake.is_some() {
+      dropped_source_phase_calls(&self.module_table)
+    } else {
+      vec![]
+    };
+
     // mark those dynamic import records as dead, in case we could eliminate them later in ast
     // visitor.
-    for (mi, record_idx) in unused_record_idxs {
+    for (mi, record_idx) in unused_record_idxs.into_iter().chain(dropped_source_phase_calls) {
       let module = self.module_table[mi].as_normal_mut().expect("should be a normal module");
       let rec = &mut module.import_records[record_idx];
       rec.meta.insert(ImportRecordMeta::DeadDynamicImport);
@@ -586,6 +594,22 @@ impl LinkStage<'_> {
     // Store the final module inclusion results back to metas.
     for (module_idx, meta) in self.metas.iter_mut_enumerated() {
       meta.is_included = is_module_included_vec.has_bit(module_idx);
+      meta.inlined_dynamic_namespace = None;
+      if meta.module_namespace_included_reason
+        == ModuleNamespaceIncludedReason::InlinedDynamicImport
+      {
+        // Keep getters for known reads and for bindings kept by other code.
+        let used = &mut self.used_symbol_refs_builder;
+        self.stmt_infos[module_idx][StmtInfos::NAMESPACE_STMT_IDX].referenced_symbols.retain(
+          |reference| {
+            let symbol_ref = *reference.symbol_ref();
+            if used.contains(&self.symbols.canonical_ref_for(symbol_ref)) {
+              used.insert(symbol_ref);
+            }
+            used.contains(&symbol_ref)
+          },
+        );
+      }
     }
 
     tracing::trace!(
@@ -657,6 +681,26 @@ pub fn include_module(ctx: &mut IncludeContext, module: &NormalModule) {
   debug_assert!(ctx.pending.is_empty(), "public entry points must drain the queue to empty");
 }
 
+/// A call that drops the result of `import.source()` of a bundled module is dead, also when its
+/// importee is a user-defined or emitted entry, which `include_dynamic_entries` does not visit.
+/// See `is_dropped_source_phase_call`. Call it only with tree shaking: without it, no call is
+/// dropped.
+fn dropped_source_phase_calls(module_table: &ModuleTable) -> Vec<(ModuleIdx, ImportRecordIdx)> {
+  module_table
+    .modules
+    .iter()
+    .filter_map(Module::as_normal)
+    .flat_map(|module| {
+      module.import_records.iter_enumerated().filter_map(move |(record_idx, rec)| {
+        (rec.kind == ImportKind::DynamicImport
+          && is_dropped_source_phase_call(true, rec)
+          && rec.resolved_module.is_some_and(|idx| module_table[idx].is_normal()))
+        .then_some((module.idx, record_idx))
+      })
+    })
+    .collect()
+}
+
 fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   let Module::Normal(module) = &ctx.modules[module_idx] else {
     return;
@@ -683,6 +727,24 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   }
 
   include_side_effectful_dependencies(ctx, module);
+
+  // An unused source phase import of an external with side effects stays, as Rollup keeps
+  // `import 'ext'`. Without tree shaking, every unused source phase import stays. The output keeps
+  // `import source x from 'ext'`, which needs its binding. A bundled source also keeps the code of
+  // its derived module, which `LinkingMetadata::dependencies` includes.
+  // See internal-docs/source-phase-imports/design.md, principle 6.
+  module.named_imports.iter().for_each(|(symbol, named_import)| {
+    let rec = &module.import_records[named_import.record_idx];
+    if rec.is_source_phase()
+      && (!ctx.tree_shaking
+        || rec.resolved_module.is_some_and(|idx| {
+          let importee = &ctx.modules[idx];
+          importee.is_external() && importee.side_effects().has_side_effects()
+        }))
+    {
+      push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
+    }
+  });
 
   if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
     // `eval` can observe any module-level binding, so every import must survive.
@@ -850,7 +912,7 @@ fn handle_include_symbol(
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
 
   let is_simulated_facade_chunk =
-    note_namespace_inclusion_reason(ctx, canonical_ref, include_reason);
+    note_namespace_inclusion_reason(ctx, symbol_ref, canonical_ref, include_reason);
 
   ctx.used_symbol_refs_builder.insert(canonical_ref);
   if ctx.modules[canonical_ref.owner].is_external() {
@@ -1169,18 +1231,32 @@ fn external_importer_modes(
 /// included.
 fn note_namespace_inclusion_reason(
   ctx: &mut IncludeContext,
+  symbol_ref: SymbolRef,
   canonical_ref: SymbolRef,
   include_reason: SymbolIncludeReason,
 ) -> bool {
   let is_module_namespace =
     ctx.modules[canonical_ref.owner].namespace_object_ref() == Some(canonical_ref);
   if is_module_namespace {
-    if include_reason.intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport) {
-      ctx.module_namespace_included_reason[canonical_ref.owner]
-        .insert(ModuleNamespaceIncludedReason::Unknown);
+    let owner = canonical_ref.owner;
+    let reasons = &mut ctx.module_namespace_included_reason[owner];
+    let was_partial = *reasons == ModuleNamespaceIncludedReason::InlinedDynamicImport;
+    if ctx.metas[owner]
+      .inlined_dynamic_namespace
+      .as_ref()
+      .is_some_and(|namespace| namespace.alias == symbol_ref)
+    {
+      reasons.insert(ModuleNamespaceIncludedReason::InlinedDynamicImport);
+    } else if include_reason
+      .intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport)
+    {
+      reasons.insert(ModuleNamespaceIncludedReason::Unknown);
     } else if include_reason.contains(SymbolIncludeReason::ReExportDynamicExports) {
-      ctx.module_namespace_included_reason[canonical_ref.owner]
-        .insert(ModuleNamespaceIncludedReason::ReExportDynamicExports);
+      reasons.insert(ModuleNamespaceIncludedReason::ReExportDynamicExports);
+    }
+    if was_partial && *reasons != ModuleNamespaceIncludedReason::InlinedDynamicImport {
+      // A later opaque read must visit the full namespace's dependencies.
+      ctx.is_included_vec[owner].clear_bit(StmtInfos::NAMESPACE_STMT_IDX);
     }
     include_reason.intersects(SymbolIncludeReason::SimulatedFacadeChunk)
   } else {
@@ -1305,7 +1381,16 @@ fn handle_include_statement(
     include_kind |= SymbolIncludeReason::JsonDefaultExportSelfReference;
   }
 
-  stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
+  let referenced_symbols = if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.module_namespace_included_reason[module_idx]
+      == ModuleNamespaceIncludedReason::InlinedDynamicImport
+    && let Some(namespace) = &ctx.metas[module_idx].inlined_dynamic_namespace
+  {
+    &namespace.referenced_symbols
+  } else {
+    &stmt_info.referenced_symbols
+  };
+  referenced_symbols.iter().for_each(|reference_ref| {
     let is_inlined_read =
       ctx.metas[module.idx].is_inlined_constant_read(module.idx, stmt_info_idx, reference_ref);
     if let Some(member_expr_resolution) = match reference_ref {
@@ -1392,8 +1477,11 @@ fn scan_import_records_for_cjs_bailout(
       // `process_and_retain_dynamic_entry`. Without this check, a dead dynamic
       // import's CJS bailout would mark the module as included while the entry
       // is later removed, causing an empty-bits assertion in code splitting.
+      // With tree shaking, an unused `import.source()` is dead even when its importee has side
+      // effects (Principle 6 of internal-docs/source-phase-imports/design.md).
       if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
-        && !m.side_effects.has_side_effects()
+        && (!m.side_effects.has_side_effects()
+          || (ctx.tree_shaking && import_record.is_source_phase()))
       {
         return;
       }

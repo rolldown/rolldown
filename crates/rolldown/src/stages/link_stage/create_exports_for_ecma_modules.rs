@@ -11,7 +11,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
 use crate::{
-  types::linking_metadata::LinkingMetadata, utils::chunk::normalize_preserve_entry_signature,
+  types::linking_metadata::{InlinedDynamicNamespace, LinkingMetadata},
+  utils::chunk::normalize_preserve_entry_signature,
 };
 
 use super::{LinkStage, bind_imports_and_exports::record_star_reexport_path};
@@ -70,6 +71,7 @@ fn init_entry_point_stmt_info(
 
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_lines)]
   pub(super) fn create_exports_for_ecma_modules(&mut self) {
     // A partial scan can leave orphans in the module table, so only reachable importers count.
     let reachable = self.reachable_modules();
@@ -118,6 +120,10 @@ impl LinkStage<'_> {
       .filter(|module| matches!(module.side_effects(), DeterminedSideEffects::UserDefined(false)))
       .map(Module::idx)
       .collect::<FxHashSet<_>>();
+    let prune_inline_exports = self.options.format.is_esm()
+      && self.options.code_splitting.is_disabled()
+      && self.options.treeshake.is_some();
+    let mut uncertain_inline_importees = FxHashSet::default();
     for module in &mut self.module_table.modules {
       let Some(module) = module.as_normal_mut().filter(|module| reachable.has_bit(module.idx))
       else {
@@ -128,10 +134,17 @@ impl LinkStage<'_> {
           continue;
         }
         let Some(importee) = record.resolved_module else { continue };
+        if prune_inline_exports
+          && record.meta.contains(ImportRecordMeta::DynamicImportNamespaceUncertain)
+        {
+          uncertain_inline_importees.insert(importee);
+        }
         // An unused top-level import of a module declared side-effect free is removed even when the
-        // module exports `then`.
+        // module exports `then`. With tree shaking, so is an unused `import.source()` (Principle 6
+        // of internal-docs/source-phase-imports/design.md).
         if record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
-          && declared_side_effect_free.contains(&importee)
+          && (declared_side_effect_free.contains(&importee)
+            || (self.options.treeshake.is_some() && record.is_source_phase()))
         {
           continue;
         }
@@ -189,12 +202,43 @@ impl LinkStage<'_> {
       // module syntax (`ExportsKind::None`) still needs it when `import()` reads its namespace.
       if matches!(ecma_module.exports_kind, ExportsKind::Esm | ExportsKind::None) {
         let meta = &mut self.metas[ecma_module.idx];
+        let dynamically_read = (prune_inline_exports
+          && matches!(meta.wrap_kind(), WrapKind::Esm)
+          && !meta.is_canonical_exports_empty()
+          && !uncertain_inline_importees.contains(&idx))
+        .then(|| {
+          meta.dynamically_read_export_names(self.dynamic_import_exports_usage_map.get(&idx))
+        })
+        .flatten()
+        .filter(|names| {
+          // Reading an unused destructured key can still invoke a CommonJS property getter.
+          meta.canonical_exports(false).all(|(name, export)| {
+            names.contains(name)
+              || self
+                .symbols
+                .get(self.symbols.canonical_ref_for(export.symbol_ref))
+                .namespace_alias
+                .is_none()
+          })
+        });
         let mut referenced_symbols = vec![];
         let mut declared_symbols: DeclaredSymbols = smallvec![];
         if !meta.is_canonical_exports_empty() || self.options.generated_code.symbols {
           referenced_symbols.push(self.runtime.resolve_symbol("__exportAll").into());
           referenced_symbols
             .extend(meta.canonical_exports(false).map(|(_, export)| export.symbol_ref.into()));
+        }
+        if let Some(names) = dynamically_read {
+          let referenced_symbols =
+            std::iter::once(self.runtime.resolve_symbol("__exportAll").into())
+              .chain(meta.canonical_exports(false).filter_map(|(name, export)| {
+                names.contains(name).then_some(export.symbol_ref.into())
+              }))
+              .collect();
+          let alias = self.symbols.create_facade_root_symbol_ref(idx, "dynamic_namespace");
+          self.symbols.link(alias, ecma_module.namespace_object_ref);
+          meta.inlined_dynamic_namespace =
+            Some(Box::new(InlinedDynamicNamespace { alias, referenced_symbols }));
         }
         if !meta.star_exports_from_external_modules.is_empty() {
           referenced_symbols.push(self.runtime.resolve_symbol("__reExport").into());

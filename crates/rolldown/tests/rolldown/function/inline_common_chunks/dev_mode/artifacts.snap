@@ -175,7 +175,7 @@ export { __share_require as a, __share_export as i, __exportAll as n, __share as
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["leaf.js","shared.js"],localCount:2,edges:[[],[0]],nums:[0,3]});
 //#region leaf.js
 __rolldown_payload__.registerFactory("leaf.js", (function(__rolldown_module_id__) {

@@ -1,0 +1,9 @@
+{
+  "_comment": "`lib/b.js` is side-effect free. Native V8 evaluates `f.js` while `lib/b.js` is evaluating, because `t1.js` starts `lib/b.js`. `t2.js` also imports `lib/b.js`, so the read of `t2` in `f.js` throws a `TypeError`. In a build with one chunk, `p1.js` and `q.js` initialize `f.js` directly when tree shaking removes `lib/b.js`. Thus `f.js` keeps `lib/b.js` in the output, because `lib/b.js` is the nearest dominator of `f.js` with a record.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

@@ -128,17 +128,80 @@
   "language/module-code/top-level-await/unobservable-global-async-evaluation-count-reset.js": {
     "reason": "Rolldown does not support preserving TLA semantics perfectly"
   },
-  "language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-source-and-export.js": {
-    "reason": "source phase imports are not supported in Rolldown"
-  },
   "language/module-code/namespace/internals/super-access-to-tdz-binding.js": {
     "reason": "Rolldown does not preserve TDZ semantics"
   },
-  "language/module-code/source-phase-import/reexport-source-binding-named-import.js": {
-    "reason": "source phase imports are not supported in Rolldown"
+  "language/expressions/dynamic-import/syntax/valid/nested-arrow-assignment-expression-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
   },
-  "language/module-code/source-phase-import/reexport-source-binding-namespace-get.js": {
-    "reason": "source phase imports are not supported in Rolldown"
+  "language/expressions/dynamic-import/syntax/valid/nested-arrow-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-async-arrow-function-await-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-async-arrow-function-return-await-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-async-function-await-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-async-function-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-async-function-return-await-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-async-gen-await-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-block-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-block-labeled-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-do-while-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-else-braceless-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-else-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-function-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-function-return-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-if-braceless-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-if-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-while-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-with-expression-import-source-empty-str-is-valid-assign-expr.js": {
+    "reason": "The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-with-expression-import-source-script-code-valid.js": {
+    "reason": "The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-with-import-source-empty-str-is-valid-assign-expr.js": {
+    "reason": "The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict"
+  },
+  "language/expressions/dynamic-import/syntax/valid/nested-with-import-source-script-code-valid.js": {
+    "reason": "The test needs non-strict script code (`with`), but Rolldown parses every input as module code, which is always strict"
+  },
+  "language/expressions/dynamic-import/syntax/valid/top-level-import-source-script-code-valid.js": {
+    "reason": "The test needs script code, but Rolldown parses every input as module code, which does not allow `var smoosh; function smoosh() {}`"
+  },
+  "staging/source-phase-imports/import-source-source-text-module.js": {
+    "reason": "Rolldown reports a static source phase import of a JavaScript module as a build error, also in a dynamically imported module, so the dynamic import does not reject at runtime"
   },
   "language/expressions/dynamic-import/import-defer/import-defer-transitive-async-module/promise-prototype-then-not-called.js": {
     "reason": "The output loads the chunk of the target with a native `import()`, and the `import()` of Node.js calls `Promise.prototype.then`"

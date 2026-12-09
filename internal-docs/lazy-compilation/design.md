@@ -106,7 +106,7 @@ sequenceDiagram
     R->>V: pullPatch: GET __rolldown_hmr_patch.js?s=…&g=…&l=<num of lazy.js>&e=…&f=…&n=…
     V->>E: renderPatch(query)
     E->>E: number → lazy.js and its proxy; scan on a first visit
-    E-->>V: beginPayload(G), catch-up (if needed), rows, then one registerFactory per module the query lacks
+    E-->>V: beginPayload(G, n), catch-up (if needed), rows, then one registerFactory per module the query lacks
     V-->>R: JS
     R->>R: still not runnable → pull once more; then onMissingFactory
   end
@@ -171,7 +171,7 @@ The dev server passes the query to `DevEngine.renderPatch(query)` (TS) / `DevEng
 1. Parses the query and checks the epoch and generation first. A bad query, another engine's epoch, or a generation the session cannot catch up gives `{ type: 'Reload', reason }` and changes nothing on the server.
 2. **Security gate**: maps each number of `l` to its module through the session, and looks up the target and its proxy (target id plus `?rolldown-lazy=1`) in the module table. The parser already rejected every number the session did not give out. A number whose target and proxy are both missing fails with `Lazy entry module not found in cache`. The server never resolves a string from the client, so a request cannot bundle an arbitrary file (analogous to Vite's `server.fs.strict`, pinned by tests, #9969).
 3. Scans the route only on a first visit, when the target's graph copy is a marked one, when the route's own proxy waits in `pending_rescans`, or when a delete removed the route's file (see [Repeat Visits](#6-repeat-visits)). The scan starts at the proxy, marked as fetched: the plugin returns the fetched template, whose `import($MODULE_ID)` loads the actual module.
-4. Renders the payload like any pull, with the lazy target as a root. The payload carries `registerFactory` calls only; `requestLazy` runs the module once the payload has evaluated. It starts with the `beginPayload(G)` prelude, and with a `catchUp` statement when the client's `g` is behind the session.
+4. Renders the payload like any pull, with the lazy target as a root. The payload carries `registerFactory` calls only; `requestLazy` runs the module once the payload has evaluated. It starts with the `beginPayload(G, N)` prelude (`N` is the request's nonce `n`), and with a `catchUp` statement when the client's `g` is behind the session.
 5. After a scan that merged, delivers the assets emitted during the scan through `onAdditionalAssets` **before** it returns, so they are servable when the payload runs (#9815). A scan that fails after its merge delivers them too.
 6. Unless it failed before any scan merged, sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }` and waits for the reply. The coordinator watches the files the lazy scans loaded, then replies: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen. A repeat visit sends it too, because another pull may have merged the route just before, and the coordinator answers in order. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits)).
 
@@ -248,13 +248,14 @@ Trade-offs:
 
 A lazy pull logs whether it scanned, with the payload size (`modules`) and the render time (`tracing` target `hmr`, message `render_patch: lazy request done`). The scan logs its time (message `render_patch: scanned lazy routes`).
 
-**Rejected option: a factory cache.** A repeat visit skips the scan, but it still renders every module of the route. A cache of rendered factories (one entry per module, checked against the module's stamp, dropped by `merge` when a render input changes) would let a repeat visit join the cached factories instead of rendering them. Measured on a route of about 1500 modules:
+**Repeat visits use the render cache.** A repeat visit skips the scan, but its payload still needs every factory of the route. The render cache keeps rendered factories and the last finished payloads for every pull (see [hmr/design.md](../hmr/design.md), "Render cache"). So a repeat visit joins the kept factories, and a tab in the same state as an earlier one gets the kept payload. Measured on a route of about 1500 modules, with cached factories and no payload cache:
 
-- A repeat click goes from about 10 ms to about 2.8 ms. Skipping the scan alone already brings a repeat click from about 60 ms to about 10 ms.
-- The cache holds about 12 MB per 1500 modules with sourcemaps on, and about 3 MB without. Each entry keeps the code and the sourcemap, and the sourcemap's `sourcesContent` is a second copy of the module's text. It grows with every module rendered into a lazy payload until the next full scan.
-- Only lazy payloads after the first one read it. The first visit of a route, HMR patches, and the initial build gain nothing.
+- A repeat click went from about 10 ms to about 2.8 ms. Skipping the scan alone brings a repeat click from about 60 ms to about 10 ms.
+- The factories of 1500 modules took about 12 MB with sourcemaps on, and about 3 MB without. The sourcemap's `sourcesContent` is a second copy of the module's text.
 
-It was rejected because about 7 ms per repeat click does not pay for that memory. It also adds rules that must stay correct: `merge` must drop every entry whose render read a changed module, the module itself or an importee reached through its import records.
+The render cache has size limits: it keeps about 64 MiB of factories and at most 8 finished payloads (32 MiB), and the least recently used entries go first. HMR pulls use the same cache: after one edit, many tabs pull the same factories.
+
+The cache key holds the importee facts that a factory reads (`render_inputs`), so a change in an importee misses the cache, and `merge` needs no rule for it.
 
 ## Related
 

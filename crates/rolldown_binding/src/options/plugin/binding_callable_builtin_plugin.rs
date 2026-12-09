@@ -4,7 +4,7 @@ use arcstr::ArcStr;
 use napi::{Env, bindgen_prelude::PromiseRaw};
 use napi_derive::napi;
 use rolldown::ModuleType;
-use rolldown_common::{ImportAttributes, WatcherChangeKind};
+use rolldown_common::{ImportAttributes, WatcherChangeKind, split_module_id};
 use rolldown_plugin::{
   __inner::SharedPluginable, CustomField, HookLoadArgs, HookResolveIdArgs, HookResolveIdOutput,
   HookTransformArgs, LoadPluginContext, PluginOrder, SharedTransformPluginContext,
@@ -128,10 +128,18 @@ impl BindingCallableBuiltinPlugin {
     spawn_boxed_future(env, async move {
       let module_idx = rolldown_common::ModuleIdx::new(0);
       let load_ctx = Arc::new(LoadPluginContext::new(context.inner.clone(), module_idx));
-      let (raw_id, attributes) =
-        ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
+      let parts = split_module_id(&id);
       plugin
-        .call_load(load_ctx, &HookLoadArgs { id: &id, raw_id, attributes: &attributes, module_idx })
+        .call_load(
+          load_ctx,
+          &HookLoadArgs {
+            id: &id,
+            raw_id: parts.raw_id,
+            attributes: &parts.attributes,
+            source_phase: parts.source_phase,
+            module_idx,
+          },
+        )
         .await
         .map_err(AnyHowMaybeNapiError::into_napi_error)
         .map(|result| result.map(Into::into))
@@ -151,15 +159,15 @@ impl BindingCallableBuiltinPlugin {
     let context = Arc::clone(&self.context);
     spawn_boxed_future(env, async move {
       let code_arc = ArcStr::from(code.as_str());
-      let (raw_id, attributes) =
-        ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
+      let parts = split_module_id(&id);
       plugin
         .call_transform(
           context,
           &HookTransformArgs {
             id: &id,
-            raw_id,
-            attributes: &attributes,
+            raw_id: parts.raw_id,
+            attributes: &parts.attributes,
+            source_phase: parts.source_phase,
             code: &code_arc,
             module_type: &module_type,
           },

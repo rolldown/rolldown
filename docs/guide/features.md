@@ -1,5 +1,7 @@
 # Rolldown Features {#notable-features}
 
+Common build tasks such as compiling TypeScript, bundling CommonJS, and minifying are built into Rolldown.
+Rollup needs a plugin for each of them.
 If you have a Rollup config, start with [Migrating from Rollup](./migrating-from-rollup).
 
 ## Choose a platform {#platform-presets}

@@ -1,5 +1,9 @@
 # Troubleshooting
 
+::: info About this page
+- **Read this page when** Rolldown cannot load its native binding, panics, runs slowly, or produces code that behaves differently from your source.
+:::
+
 ## The native binding is missing
 
 If Node reports `Cannot find module '@rolldown/binding-…'`, reinstall dependencies **on the machine that runs the build**, with optional dependencies enabled.
@@ -68,6 +72,8 @@ Enable [`output.sourcemap`](/reference/OutputOptions.sourcemap). If Rolldown war
 
 ## A module behaves differently after bundling
 
+Bundling can put several modules in one scope and remove the import and export statements between them.
+
 <span id="avoid-relying-on-this-in-exported-functions"></span>
 
 If an exported function called through `namespace.method()` reads values from `this`, pass those values as arguments.
@@ -86,6 +92,7 @@ Reading a binding before its declaration, for example through a circular import,
 
 ## Rolldown panicked {#panic-debug-info}
 
+A panic means a bug in Rolldown, not in your project.
 Report a panic with the installed version, platform, and [panic report template](https://github.com/rolldown/rolldown/issues/new?template=panic_report.yml). To include source locations in the backtrace, unpack the debug symbols for the **same version and platform** next to the installed native binary.
 
 Releases provide symbol archives for macOS arm64, Linux x64 glibc, and Windows x64 MSVC. This example uses macOS arm64 and requires the GitHub CLI and `zstd`.

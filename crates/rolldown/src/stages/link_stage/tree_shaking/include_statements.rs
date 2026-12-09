@@ -2,12 +2,12 @@ use itertools::Itertools;
 use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordMeta,
-  IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
-  NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags,
-  StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy,
-  side_effects::DeterminedSideEffects,
+  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
+  ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
+  ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID,
+  RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
+  WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -26,6 +26,7 @@ use crate::{
 };
 
 use super::{
+  dynamic_entries::is_dropped_source_phase_call,
   on_demand::{
     compute_body_demand_keys, is_gated_side_effect_stmt, side_effects_included_on_demand,
   },
@@ -487,9 +488,15 @@ impl LinkStage<'_> {
       _ = module.ecma_view.json_module_none_self_reference_included_symbol.insert(Box::new(set));
     }
 
+    let dropped_source_phase_calls = if self.options.treeshake.is_some() {
+      dropped_source_phase_calls(&self.module_table)
+    } else {
+      vec![]
+    };
+
     // mark those dynamic import records as dead, in case we could eliminate them later in ast
     // visitor.
-    for (mi, record_idx) in unused_record_idxs {
+    for (mi, record_idx) in unused_record_idxs.into_iter().chain(dropped_source_phase_calls) {
       let module = self.module_table[mi].as_normal_mut().expect("should be a normal module");
       let rec = &mut module.import_records[record_idx];
       rec.meta.insert(ImportRecordMeta::DeadDynamicImport);
@@ -674,6 +681,26 @@ pub fn include_module(ctx: &mut IncludeContext, module: &NormalModule) {
   debug_assert!(ctx.pending.is_empty(), "public entry points must drain the queue to empty");
 }
 
+/// A call that drops the result of `import.source()` of a bundled module is dead, also when its
+/// importee is a user-defined or emitted entry, which `include_dynamic_entries` does not visit.
+/// See `is_dropped_source_phase_call`. Call it only with tree shaking: without it, no call is
+/// dropped.
+fn dropped_source_phase_calls(module_table: &ModuleTable) -> Vec<(ModuleIdx, ImportRecordIdx)> {
+  module_table
+    .modules
+    .iter()
+    .filter_map(Module::as_normal)
+    .flat_map(|module| {
+      module.import_records.iter_enumerated().filter_map(move |(record_idx, rec)| {
+        (rec.kind == ImportKind::DynamicImport
+          && is_dropped_source_phase_call(true, rec)
+          && rec.resolved_module.is_some_and(|idx| module_table[idx].is_normal()))
+        .then_some((module.idx, record_idx))
+      })
+    })
+    .collect()
+}
+
 fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   let Module::Normal(module) = &ctx.modules[module_idx] else {
     return;
@@ -703,7 +730,8 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
 
   // An unused source phase import of an external with side effects stays, as Rollup keeps
   // `import 'ext'`. Without tree shaking, every unused source phase import stays. The output keeps
-  // `import source x from 'ext'`, which needs its binding.
+  // `import source x from 'ext'`, which needs its binding. A bundled source also keeps the code of
+  // its derived module, which `LinkingMetadata::dependencies` includes.
   // See internal-docs/source-phase-imports/design.md, principle 6.
   module.named_imports.iter().for_each(|(symbol, named_import)| {
     let rec = &module.import_records[named_import.record_idx];
@@ -1449,8 +1477,11 @@ fn scan_import_records_for_cjs_bailout(
       // `process_and_retain_dynamic_entry`. Without this check, a dead dynamic
       // import's CJS bailout would mark the module as included while the entry
       // is later removed, causing an empty-bits assertion in code splitting.
+      // With tree shaking, an unused `import.source()` is dead even when its importee has side
+      // effects (Principle 6 of internal-docs/source-phase-imports/design.md).
       if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
-        && !m.side_effects.has_side_effects()
+        && (!m.side_effects.has_side_effects()
+          || (ctx.tree_shaking && import_record.is_source_phase()))
       {
         return;
       }

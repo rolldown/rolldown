@@ -218,6 +218,18 @@ impl<'a> LinkStage<'a> {
           | ImportKind::Require
           | ImportKind::HotAccept
           | ImportKind::NewUrl => None,
+          // A source phase import of a bundled module has no side effects (Principle 6 of
+          // internal-docs/source-phase-imports/design.md). A derived source module runs only
+          // when code reads its `default` export, and then `patch_module_dependencies` adds the
+          // owner of that symbol as a dependency. Without tree shaking, every source phase
+          // import stays, so the edge stays too. An external stays a dependency, as for an
+          // evaluation import.
+          _ if rec.is_source_phase()
+            && options.treeshake.is_some()
+            && rec.resolved_module.is_some_and(|idx| !modules_ref[idx].is_external()) =>
+          {
+            None
+          }
           _ => rec.resolved_module,
         })
         .collect();

@@ -20,6 +20,8 @@ pub struct BindingExperimentalOptions {
   pub import_attributes: Option<bool>,
   pub import_defer: Option<bool>,
   pub cache: Option<BindingExperimentalCacheOptions>,
+  #[napi(ts_type = "'preserve' | 'default-import' | 'fetch' | 'fs'")]
+  pub wasm_source_phase: Option<String>,
 }
 
 #[napi_derive::napi(object, object_to_js = false)]
@@ -92,6 +94,12 @@ impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOption
       import_attributes: value.import_attributes,
       import_defer: value.import_defer,
       cache: value.cache.map(Into::into),
+      wasm_source_phase: value
+        .wasm_source_phase
+        .as_deref()
+        .map(rolldown_common::WasmSourcePhase::try_from)
+        .transpose()
+        .map_err(napi::Error::from_reason)?,
     })
   }
 }

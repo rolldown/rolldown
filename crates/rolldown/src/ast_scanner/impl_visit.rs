@@ -338,6 +338,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     if !self.is_import_expr_ignored_by_comment(expr)
       && let Some(request) = expr.source.as_static_module_request()
     {
+      let is_source_phase = matches!(expr.phase, Some(ast::ImportPhase::Source));
       let import_rec_idx = self.add_import_record(
         &request,
         ImportKind::DynamicImport,
@@ -351,10 +352,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           // The pre-processor keeps the phase only when `experimental.importDefer` is on.
           meta
             .set(ImportRecordMeta::DeferPhase, matches!(expr.phase, Some(ast::ImportPhase::Defer)));
-          meta.set(
-            ImportRecordMeta::SourcePhase,
-            matches!(expr.phase, Some(ast::ImportPhase::Source)),
-          );
+          meta.set(ImportRecordMeta::SourcePhase, is_source_phase);
           meta
         },
         Some(expr.node_id()),
@@ -363,7 +361,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         self.result.import_records[import_rec_idx].attributes =
           self.import_attributes_from_import_options(options);
       }
-      self.init_dynamic_import_binding_usage_info(import_rec_idx);
+      if is_source_phase {
+        self.init_source_phase_dynamic_import_usage_info(import_rec_idx);
+      } else {
+        self.init_dynamic_import_binding_usage_info(import_rec_idx);
+      }
       self.result.imports.insert(expr.node_id(), import_rec_idx);
     } else {
       // No import record - either @vite-ignore or non-static dynamic import

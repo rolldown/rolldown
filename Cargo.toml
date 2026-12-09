@@ -150,6 +150,7 @@ rolldown_plugin_isolated_declaration = { version = "=1.4.0", path = "crates/roll
 rolldown_plugin_lazy_compilation = { version = "=1.4.0", path = "crates/rolldown_plugin_lazy_compilation" }
 rolldown_plugin_oxc_runtime = { version = "=1.4.0", path = "crates/rolldown_plugin_oxc_runtime" }
 rolldown_plugin_replace = { version = "=1.4.0", path = "crates/rolldown_plugin_replace" }
+rolldown_plugin_source_phase_wasm = { version = "=1.4.0", path = "crates/rolldown_plugin_source_phase_wasm" }
 rolldown_plugin_utils = { version = "=1.4.0", path = "crates/rolldown_plugin_utils" }
 rolldown_plugin_vite_alias = { version = "0.1.0", path = "crates/rolldown_plugin_vite_alias" }
 rolldown_plugin_vite_build_import_analysis = { version = "0.1.0", path = "crates/rolldown_plugin_vite_build_import_analysis" }

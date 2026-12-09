@@ -8,6 +8,8 @@ use super::cache_options::CacheOptions;
 use super::chunk_import_map::ChunkImportMap;
 use super::chunk_modules_order::ChunkModulesOrderBy;
 use super::dev_mode_options::DevModeOptions;
+use super::platform::Platform;
+use super::wasm_source_phase::WasmSourcePhase;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(
@@ -83,6 +85,7 @@ pub struct ExperimentalOptions {
   pub import_attributes: Option<bool>,
   pub import_defer: Option<bool>,
   pub cache: Option<CacheOptions>,
+  pub wasm_source_phase: Option<WasmSourcePhase>,
 }
 
 impl ExperimentalOptions {
@@ -127,5 +130,9 @@ impl ExperimentalOptions {
 
   pub fn is_import_defer_enabled(&self) -> bool {
     self.import_defer.unwrap_or(false)
+  }
+
+  pub fn wasm_source_phase(&self, platform: Platform) -> WasmSourcePhase {
+    self.wasm_source_phase.unwrap_or_else(|| WasmSourcePhase::default_for_platform(platform))
   }
 }

@@ -8,7 +8,7 @@ use oxc::semantic::NodeId;
 use petgraph::prelude::DiGraphMap;
 use rolldown_common::{
   EntryPoint, EntryPointKind, ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  ResolvedImportRecord, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -238,13 +238,17 @@ impl LinkStage<'_> {
         // Mark the dynamic entry as lived if at least one statement that create this entry is included
         entry_point.related_stmt_infos.iter().any(
           |(module_idx, stmt_idx, node_id, import_record_idx)| {
+            let module =
+              &self.module_table[*module_idx].as_normal().expect("should be a normal module");
+            let import_record = &module.import_records[*import_record_idx];
+            // `include_statements` marks this call dead.
+            if is_dropped_source_phase_call(self.options.treeshake.is_some(), import_record) {
+              return false;
+            }
             if unreachable_import_expression_node_ids.contains(&(*module_idx, *node_id)) {
               return false;
             }
-            let module =
-              &self.module_table[*module_idx].as_normal().expect("should be a normal module");
             let all_dead_pure_dynamic_import = {
-              let import_record = &module.import_records[*import_record_idx];
               let importee_side_effects = self.module_table[import_record.into_resolved_module()]
                 .side_effects()
                 .has_side_effects();
@@ -269,4 +273,20 @@ impl LinkStage<'_> {
     };
     (!is_lived).then_some(ret)
   }
+}
+
+/// With tree shaking, a call that drops the result of `import.source()` is dead. It does not run
+/// its importee, so the side effects of the importee, a cycle through it, and other calls that read
+/// the same source do not keep it (Principle 6 of internal-docs/source-phase-imports/design.md).
+/// The call's own usage decides, not the usage of all importers, which can come from code that
+/// tree shaking removes. Such a call never keeps a dynamic entry (`is_dynamic_entry_alive`), and
+/// `include_statements` marks each one `DeadDynamicImport`, also when its importee is a user-defined
+/// or emitted entry. `reference_needed_symbols` relies on this flag.
+pub(in crate::stages::link_stage) fn is_dropped_source_phase_call(
+  tree_shaking: bool,
+  import_record: &ResolvedImportRecord,
+) -> bool {
+  tree_shaking
+    && import_record.is_source_phase()
+    && import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
 }

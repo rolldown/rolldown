@@ -40,6 +40,13 @@ impl LinkStage<'_> {
       }
       for import_record in &module.import_records {
         let Some(importee_idx) = import_record.resolved_module else { continue };
+        // A source phase import of a bundled module does not evaluate it, so the effects of the
+        // importee are not effects of the importer. A source phase import of an external follows
+        // the effects of the external, as Rollup keeps `import 'ext'`.
+        // See internal-docs/source-phase-imports/design.md, principle 6.
+        if import_record.is_source_phase() && !self.module_table[importee_idx].is_external() {
+          continue;
+        }
         dependents[importee_idx].push(module.idx);
 
         // Re-exporting a wrapped module must preserve its initialization. Dynamic exports

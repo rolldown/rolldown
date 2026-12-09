@@ -22,9 +22,10 @@ pub struct SourcePhaseImport {
 
 #[derive(Debug, Clone, Copy)]
 pub enum SourcePhaseImportKind {
-  /// The importee is not external. Rolldown keeps source phase imports of externals only.
+  /// The importee is bundled, but it has no source representation (a JavaScript module).
   NonExternal,
-  /// The output format cannot express a static source phase import of an external.
+  /// The output format cannot express a static source phase import of an external, or the
+  /// `experimental.wasmSourcePhase` strategy cannot work in the output.
   FormatUnsupported,
 }
 

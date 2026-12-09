@@ -22,8 +22,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   ///   loader did not load it. The spec rejects the promise with a `SyntaxError`, so the call
   ///   becomes `Promise.reject(new SyntaxError(...))`. `fixed_names_in_module_body` keeps local
   ///   bindings off the name `SyntaxError`.
+  /// - A module: the module whose default export is the source. The call becomes a dynamic import
+  ///   of that module, followed by `.then((m) => m.default)`.
   pub(super) fn try_rewrite_source_phase_import_expression(
-    &self,
+    &mut self,
     node: &mut Expression<'ast>,
   ) -> bool {
     let Expression::ImportExpression(expr) = node else {
@@ -53,8 +55,19 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         }
         false
       }
-      // The module loader keeps no module for a source phase import of a bundled module.
-      Some(Module::Normal(_)) => false,
+      Some(Module::Normal(_)) => {
+        // From here on it is an evaluation phase import of the module that holds the source.
+        expr.phase = None;
+        if let Some(new_expr) = self.try_rewrite_inline_dynamic_import_expr(expr) {
+          *node = new_expr;
+        }
+        if !self.try_rewrite_import_expression(node) {
+          oxc::ast_visit::walk_js_mut::walk_expression(self, node);
+        }
+        let namespace = std::mem::replace(node, Expression::new_null_literal(SPAN, self));
+        *node = self.new_then_pick_default(namespace);
+        true
+      }
     }
   }
 
@@ -82,6 +95,57 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       ),
       None,
       [ast::Argument::from(error)],
+      false,
+      self,
+    )
+  }
+
+  /// `namespace.then((m) => m.default)`
+  fn new_then_pick_default(&self, namespace: Expression<'ast>) -> Expression<'ast> {
+    let m_default = Expression::new_static_member_expression(
+      SPAN,
+      Expression::new_identifier(SPAN, "m", self),
+      ast::IdentifierName::new(SPAN, "default", self),
+      false,
+      self,
+    );
+    let arrow_fn = ast::Argument::new_arrow_function_expression(
+      SPAN,
+      false,
+      None,
+      ast::FormalParameters::boxed(
+        SPAN,
+        ast::FormalParameterKind::ArrowFormalParameters,
+        [ast::FormalParameter::new(
+          SPAN,
+          [],
+          ast::BindingPattern::new_binding_identifier(SPAN, "m", self),
+          None,
+          None,
+          false,
+          None,
+          false,
+          false,
+          self,
+        )],
+        None,
+        self,
+      ),
+      None,
+      ast::ArrowFunctionBody::from(m_default),
+      self,
+    );
+    Expression::new_call_expression(
+      SPAN,
+      Expression::new_static_member_expression(
+        SPAN,
+        namespace,
+        ast::IdentifierName::new(SPAN, "then", self),
+        false,
+        self,
+      ),
+      None,
+      [arrow_fn],
       false,
       self,
     )

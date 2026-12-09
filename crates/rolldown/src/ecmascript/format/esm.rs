@@ -473,7 +473,7 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             named_imports.iter(),
             &mut has_importee_imported,
             &mut rendered_external_import_namespace_modules,
-            has_evaluation_phase_import(ctx, importee_id),
+            has_evaluation_phase_import(ctx, importee_id, named_imports),
           );
         }
         if let Some((_, name)) = factory {
@@ -613,30 +613,55 @@ fn is_defer_phase_import(
     .is_some_and(|module| module.import_records[named_import.record_idx].is_defer_phase())
 }
 
-/// Whether a module of this chunk imports the external in the evaluation phase. `import defer`
-/// does not evaluate the external when the chunk loads. Thus, an external that this chunk imports
-/// only in the defer phase gets no bare `import 'ext'` for its side effects.
-fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
-  !ctx.options.experimental.is_import_defer_enabled()
-    || ctx.chunk.modules.iter().any(|&module_idx| {
-      ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
-        let meta = &ctx.link_output.metas[module_idx];
-        module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
-          rec.kind == ImportKind::Import
-            && rec.resolved_module == Some(external_idx)
-            && !rec.is_defer_phase()
-            && ctx.chunk_graph.external_star_needs_chunk_import(
-              ctx.chunk_idx,
-              meta,
-              module_idx,
-              rec_idx,
-              rec.meta,
-              external_idx,
-              ctx.options.format,
-            )
-        })
+/// Whether `named_import` comes from `import source x from '...'`.
+fn is_source_phase_import(
+  ctx: &GenerateContext<'_>,
+  importer: ModuleIdx,
+  named_import: &NamedImport,
+) -> bool {
+  ctx.link_output.module_table[importer]
+    .as_normal()
+    .is_some_and(|module| module.import_records[named_import.record_idx].is_source_phase())
+}
+
+/// Whether this chunk imports the external in the evaluation phase. A source phase import never
+/// evaluates the external, and `import defer` does not evaluate it when the chunk loads. Thus, an
+/// external that this chunk imports only in these phases gets no bare `import 'ext'` for its side
+/// effects. See internal-docs/source-phase-imports/implementation.md.
+fn has_evaluation_phase_import(
+  ctx: &GenerateContext<'_>,
+  external_idx: ModuleIdx,
+  named_imports: &[(ModuleIdx, NamedImport)],
+) -> bool {
+  // Only an evaluation phase record adds an external without named imports.
+  if named_imports.is_empty()
+    || named_imports.iter().any(|(importer, named_import)| {
+      !is_source_phase_import(ctx, *importer, named_import)
+        && !is_defer_phase_import(ctx, *importer, named_import)
+    })
+  {
+    return true;
+  }
+  ctx.chunk.modules.iter().any(|&module_idx| {
+    ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
+      let meta = &ctx.link_output.metas[module_idx];
+      module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
+        rec.kind == ImportKind::Import
+          && rec.resolved_module == Some(external_idx)
+          && !rec.is_source_phase()
+          && !rec.is_defer_phase()
+          && ctx.chunk_graph.external_star_needs_chunk_import(
+            ctx.chunk_idx,
+            meta,
+            module_idx,
+            rec_idx,
+            rec.meta,
+            external_idx,
+            ctx.options.format,
+          )
       })
     })
+  })
 }
 
 fn create_import_declaration(
@@ -683,6 +708,23 @@ fn create_import_declaration(
   ret
 }
 
+/// `import source x from 'path'`, with the `with` clause of the external when it has one.
+fn create_source_import_declaration(
+  alias: &str,
+  path: &str,
+  with_clause: Option<String>,
+  ascii_only: bool,
+) -> String {
+  concat_string!(
+    "import source ",
+    alias,
+    " from ",
+    to_ecma_string_literal(path, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    ";\n"
+  )
+}
+
 fn render_named_imports<'a, I>(
   ctx: &GenerateContext<'_>,
   importee: &ExternalModule,
@@ -698,6 +740,7 @@ where
   let ascii_only = ctx.options.charset.is_ascii();
   let mut default_alias = vec![];
   let mut rendered_deferred_aliases = FxHashSet::default();
+  let mut rendered_source_aliases = FxHashSet::default();
   let specifiers = named_imports
     .filter_map(|(importer, named_import)| {
       let kind = external_import_kind(ctx, importee, std::iter::once(named_import.imported_as));
@@ -725,6 +768,19 @@ where
             s.push_str(&with_clause);
           }
           s.push_str(";\n");
+        }
+        return None;
+      }
+      if is_source_phase_import(ctx, *importer, named_import) {
+        // `import source x from 'ext'` has exactly one binding, so it is a separate declaration.
+        // It does not count as an import of the external: it does not evaluate it.
+        if rendered_source_aliases.insert(rendered_alias.to_string()) {
+          s.push_str(&create_source_import_declaration(
+            &rendered_alias,
+            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+            importee.attributes.to_with_clause(ascii_only),
+            ascii_only,
+          ));
         }
         return None;
       }

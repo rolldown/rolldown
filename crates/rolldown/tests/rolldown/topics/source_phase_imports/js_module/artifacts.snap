@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Errors
+
+## NON_EXTERNAL_SOURCE_PHASE_IMPORT
+
+```text
+[NON_EXTERNAL_SOURCE_PHASE_IMPORT] "./dep.js" cannot be imported in the source phase. Rolldown supports source phase imports of external modules only.
+   ╭─[ main.js:1:24 ]
+   │
+ 1 │ import source dep from './dep.js';
+   │                        ─────┬────  
+   │                             ╰────── 
+───╯
+
+```

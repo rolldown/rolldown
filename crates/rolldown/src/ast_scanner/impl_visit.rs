@@ -351,6 +351,10 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           // The pre-processor keeps the phase only when `experimental.importDefer` is on.
           meta
             .set(ImportRecordMeta::DeferPhase, matches!(expr.phase, Some(ast::ImportPhase::Defer)));
+          meta.set(
+            ImportRecordMeta::SourcePhase,
+            matches!(expr.phase, Some(ast::ImportPhase::Source)),
+          );
           meta
         },
         Some(expr.node_id()),

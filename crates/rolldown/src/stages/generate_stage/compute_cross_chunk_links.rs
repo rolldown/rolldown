@@ -1265,7 +1265,8 @@ impl GenerateStage<'_> {
     }
     // Ensure the external module is imported in case it has side effects. An `export * from`
     // record is imported by its chunk when `external_star_needs_chunk_import` is true (unless a
-    // deferred CJS closure loads it lazily).
+    // deferred CJS closure loads it lazily). A source phase import never evaluates the external,
+    // so its side effects do not count.
     if matches!(import_record.kind, ImportKind::Import)
       && chunk_graph.external_star_needs_chunk_import(
         chunk_idx,
@@ -1277,6 +1278,7 @@ impl GenerateStage<'_> {
         self.options.format,
       )
       && !self.is_lazy_external_import(importer_idx, import_record)
+      && !import_record.is_source_phase()
     {
       imports_from_external_modules.entry(external_module_idx).or_default();
     }

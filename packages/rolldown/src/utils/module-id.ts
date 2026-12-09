@@ -8,7 +8,7 @@ export type UniqueModuleId =
   | { rawId: string; attributes?: Record<string, string>; phase?: 'evaluation' | 'source' };
 
 const ATTRIBUTES_MARKER_LENGTH = '&attributes='.length;
-const SOURCE_PHASE_MARKER = 'source';
+const SOURCE_PHASE_MARKER = 'phase=source';
 
 function querySeparator(id: string): '&' | '?' {
   return id.includes('?') ? '&' : '?';
@@ -23,7 +23,7 @@ function querySeparator(id: string): '&' | '?' {
  * stringifyModuleId('/src/a.json', { type: 'json' });
  * // → '/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D'
  * stringifyModuleId('/src/a.wasm', undefined, 'source');
- * // → '/src/a.wasm?source'
+ * // → '/src/a.wasm?phase=source'
  * ```
  *
  * @category Utilities
@@ -63,7 +63,7 @@ function stripSourcePhaseMarker(id: string): string | undefined {
  * ```js
  * parseModuleId('/src/a.json?attributes=%7B%22type%22%3A%22json%22%7D');
  * // → { rawId: '/src/a.json', attributes: { type: 'json' }, phase: 'evaluation' }
- * parseModuleId('/src/a.wasm?source');
+ * parseModuleId('/src/a.wasm?phase=source');
  * // → { rawId: '/src/a.wasm', attributes: {}, phase: 'source' }
  * parseModuleId('/src/a.js?raw');
  * // → { rawId: '/src/a.js?raw', attributes: {}, phase: 'evaluation' }

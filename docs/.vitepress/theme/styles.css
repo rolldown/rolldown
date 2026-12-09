@@ -38,3 +38,18 @@ a text {
 .vp-doc .prompt [class*='language-'] > span.lang {
   display: none;
 }
+
+/* Version badges rendered from JSDoc @since tags */
+.VPBadge.since-badge {
+  margin-left: 0;
+  transform: none;
+  border-radius: 6px;
+  padding: 2px 10px;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.VPBadge.since-badge.tip {
+  color: var(--vp-c-green-1);
+  background-color: var(--vp-c-green-soft);
+}

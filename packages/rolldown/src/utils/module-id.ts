@@ -2,6 +2,7 @@
  * A module id, or the raw id and import attributes it is built from.
  *
  * @category Plugin APIs
+ * @since 1.3.0
  */
 export type UniqueModuleId = string | { rawId: string; attributes?: Record<string, string> };
 
@@ -18,6 +19,7 @@ const ATTRIBUTES_MARKER_LENGTH = '&attributes='.length;
  * ```
  *
  * @category Utilities
+ * @since 1.3.0
  */
 export function stringifyModuleId(rawId: string, attributes?: Record<string, string>): string {
   if (!attributes) return rawId;
@@ -46,6 +48,7 @@ export function stringifyModuleId(rawId: string, attributes?: Record<string, str
  * ```
  *
  * @category Utilities
+ * @since 1.3.0
  */
 export function parseModuleId(id: string): {
   rawId: string;

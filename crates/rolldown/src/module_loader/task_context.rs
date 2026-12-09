@@ -1,13 +1,20 @@
 use std::sync::Arc;
 
 use oxc::transformer_plugins::ReplaceGlobalDefinesConfig;
-use rolldown_common::{JsModuleMeta, ModuleId, ModuleInfo, ModuleLoaderMsg, ResolvedId};
+use rolldown_common::{
+  JsModuleMeta, ModuleId, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg, ResolvedId,
+  SideEffectsWithoutHook, side_effects::HookSideEffects,
+};
 use rolldown_error::BuildDiagnostic;
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{ContextLoadProgress, SharedPluginDriver};
 use rolldown_utils::dashmap::FxDashSet;
 
-use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
+use crate::{
+  SharedOptions, SharedResolver,
+  ecmascript::ecma_module_view_factory::declared_side_effects_without_hook,
+  persistent_cache::ScanCacheSession,
+};
 
 /// Used to store common data shared between all tasks.
 pub struct TaskContext<Fs: FileSystem> {
@@ -30,6 +37,28 @@ impl<Fs: FileSystem> TaskContext<Fs> {
     let module_info = Arc::new(module_info);
     entry.insert(Arc::clone(&module_info));
     module_info
+  }
+
+  /// Shows `resolved_id` as a module that is not parsed yet: its info has no code. Without
+  /// `resolveDependencies`, the JS `this.load` returns at once when the info has code, and waits
+  /// for the module otherwise.
+  /// `getModuleInfo` shows the declared side effects from the start, so `load` already sees
+  /// them, as in Rollup. Returns the side effects value without hooks.
+  pub fn set_unparsed_module_info(
+    &self,
+    resolved_id: &ResolvedId,
+    is_entry: bool,
+  ) -> SideEffectsWithoutHook {
+    let without_hook = declared_side_effects_without_hook(&self.options, resolved_id);
+    self.set_module_info(ModuleInfo::placeholder(
+      resolved_id.id.clone(),
+      is_entry,
+      Some(ModuleInfoSideEffects {
+        decided: resolved_id.side_effects.map(HookSideEffects::declared),
+        without_hook,
+      }),
+    ));
+    without_hook
   }
 
   /// Marks a module as an entry after its module task has started as a non-entry.

@@ -738,20 +738,36 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         return Err(err.into());
       }
     }
-    // A module of `fetch_when_reached` is fetched again when an import reaches it, so it gets the
-    // resets of a changed module too. They run before any task starts: a reset after a
-    // `this.load` call would drop the call's waiter.
+    // The load state and the module info of the last scan say "parsed". A hook in the task of one
+    // module of this scan can call `this.load` for another one before the task of the other one
+    // replaces them, so reset them before the first task starts. A reset after a `this.load` call
+    // would also drop the call's waiter.
+    // See internal-docs/dev-engine/implementation.md ("`this.load` in a partial scan").
+    for resolved_id in &changed_resolved_ids {
+      self.shared_context.plugin_driver.invalidate_context_load_module(&resolved_id.id);
+      let is_user_defined_entry = self.cache.user_defined_entry.contains(&resolved_id.id);
+      self.shared_context.set_unparsed_module_info(resolved_id, is_user_defined_entry);
+    }
+    // A module of `fetch_when_reached` is fetched again when an import or a `this.load` reaches
+    // it, so it gets these resets too. Its module info can hold code that is older than its file:
+    // `ScanStageCache::merge` writes it from the graph when its importers change.
     let fetch_when_reached = self.cache.fetch_when_reached.iter().copied().collect::<Vec<_>>();
     for idx in fetch_when_reached {
       self.cache.barrel_state.barrel_infos.remove(&idx);
-      if let Some(module) =
-        self.cache.snapshot().and_then(|cache| cache.module_table.modules.get(idx))
+      if let Some(module) = self
+        .cache
+        .snapshot()
+        .and_then(|cache| cache.module_table.modules.get(idx))
+        .and_then(Module::as_normal)
       {
-        self.shared_context.plugin_driver.invalidate_context_load_module(module.id());
+        self.shared_context.plugin_driver.invalidate_context_load_module(&module.id);
+        let is_user_defined_entry = self.cache.user_defined_entry.contains(&module.id);
+        self
+          .shared_context
+          .set_unparsed_module_info(&module.originative_resolved_id, is_user_defined_entry);
       }
     }
     for resolved_id in changed_resolved_ids.iter().cloned() {
-      self.shared_context.plugin_driver.invalidate_context_load_module(&resolved_id.id);
       if let Entry::Occupied(mut occ) = self.cache.module_id_to_idx.entry(resolved_id.id.clone()) {
         let idx = occ.get().idx();
         occ.insert(VisitState::Invalidate(idx));

@@ -1,0 +1,48 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib/l.js
+function init_l() {
+	return (init_l = __esmState((() => {
+		init_s(init_l);
+	}), () => [init_s]))(arguments[0]);
+}
+// lib/s.js
+var s;
+function init_s() {
+	return (init_s = __esmState((() => {
+		init_l(init_s);
+		s = "s L reads " + globalThis.readT();
+	}), () => [init_l]))(arguments[0]);
+}
+// a.js
+function init_a() {
+	return (init_a = __esmState((() => {
+		globalThis.events.push("a");
+	}), () => [init_s]))(arguments[0]);
+}
+function init_t() {
+	return (init_t = __esmState((() => {
+		init_a(init_t);
+	}), () => [init_a]))(arguments[0]);
+}
+// setup.js
+globalThis.events = [];
+globalThis.readT = () => {
+	try {
+		return __esmDefer(init_t), "T";
+	} catch (error) {
+		return error.name;
+	}
+};
+// main.js
+init_s();
+globalThis.events.push(s);
+
+```

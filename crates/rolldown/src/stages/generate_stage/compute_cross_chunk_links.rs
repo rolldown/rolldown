@@ -224,6 +224,7 @@ impl GenerateStage<'_> {
     // rendering CJS cross-chunk references — sees exactly this pass's derivation; the what-if
     // passes (prediction, the entry-facade edge query) never write at all.
     self.commit_symbol_chunk_table(&symbol_chunk_table);
+    self.mark_namespace_star_externals_used(chunk_graph);
 
     #[cfg(debug_assertions)]
     self.debug_assert_module_level_static_import_prediction(
@@ -1264,7 +1265,8 @@ impl GenerateStage<'_> {
     }
     // Ensure the external module is imported in case it has side effects. An `export * from`
     // record is imported by its chunk when `external_star_needs_chunk_import` is true (unless a
-    // deferred CJS closure loads it lazily).
+    // deferred CJS closure loads it lazily). A source phase import never evaluates the external,
+    // so its side effects do not count.
     if matches!(import_record.kind, ImportKind::Import)
       && chunk_graph.external_star_needs_chunk_import(
         chunk_idx,
@@ -1276,6 +1278,7 @@ impl GenerateStage<'_> {
         self.options.format,
       )
       && !self.is_lazy_external_import(importer_idx, import_record)
+      && !import_record.is_source_phase()
     {
       imports_from_external_modules.entry(external_module_idx).or_default();
     }
@@ -1454,6 +1457,15 @@ impl GenerateStage<'_> {
                   .push((module.idx, import.clone()));
               }
             });
+
+          for external_idx in namespace_star_external_imports(
+            self.options.format,
+            &self.link_output.module_table.modules,
+            &self.link_output.metas,
+            module,
+          ) {
+            imports_from_external_modules.entry(external_idx).or_default();
+          }
 
           let module_is_in_this_chunk = chunk_graph.module_to_chunk[module.idx] == Some(chunk_id);
           let mut local_declared = SmallSymbolBitSet::default();
@@ -1788,6 +1800,33 @@ impl GenerateStage<'_> {
     }
   }
 
+  fn mark_namespace_star_externals_used(&mut self, chunk_graph: &ChunkGraph) {
+    if !matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd) {
+      return;
+    }
+    let link_output = &mut *self.link_output;
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if !chunk_graph.chunk_is_live(chunk_idx) {
+        continue;
+      }
+      for &module_idx in &chunk.modules {
+        if let Some(module) = link_output.module_table[module_idx].as_normal() {
+          for external_idx in namespace_star_external_imports(
+            self.options.format,
+            &link_output.module_table.modules,
+            &link_output.metas,
+            module,
+          ) {
+            let external = link_output.module_table[external_idx]
+              .as_external()
+              .expect("should be external module");
+            link_output.used_external_symbols.insert(external.namespace_ref);
+          }
+        }
+      }
+    }
+  }
+
   pub(super) fn entry_can_export_bindings(&self, entry: ModuleIdx) -> bool {
     // With a dropped signature, a CommonJS entry runs its dependencies through its wrapper.
     !matches!(self.link_output.metas[entry].wrap_kind(), WrapKind::Cjs)
@@ -2060,6 +2099,13 @@ impl GenerateStage<'_> {
           && let Some(carrier) = order_state.order_cjs_carrier(key)
         {
           depended_symbols.insert(carrier.wrapper_ref);
+        }
+      }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(target_idx) => {
+        if let Some(eager_init) = &self.link_output.metas[target_idx].shared_deferred_eager_init
+          && chunk_graph.module_is_in_live_chunk(target_idx)
+        {
+          depended_symbols.insert(eager_init.symbol);
         }
       }
     }
@@ -2426,6 +2472,13 @@ impl GenerateStage<'_> {
                       .order_cjs_carrier(key)
                       .expect("dynamic-entry CJS carrier should have a wrapper")
                       .wrapper_ref
+                  }
+                  WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+                    self.link_output.metas[module_idx]
+                      .shared_deferred_eager_init
+                      .as_ref()
+                      .expect("shared deferred eager init target should have metadata")
+                      .symbol
                   }
                 };
                 index_chunk_exported_symbols[chunk_id].entry(wrapper_ref).or_default();
@@ -3836,4 +3889,26 @@ fn generate_minified_names(mut value: u32) -> CompactStr {
   }
   // SAFETY: every byte written comes from `FREQUENT_CHARS`, which is ASCII.
   CompactStr::new(unsafe { std::str::from_utf8_unchecked(&buffer[..len]) })
+}
+
+/// External modules referenced by `__reExport(x_exports, <binding>)` in `module`'s namespace
+/// declaration for formats (IIFE, UMD) that pass external dependencies as wrapper parameters
+/// instead of calling `require()`.
+pub fn namespace_star_external_imports<'a>(
+  format: OutputFormat,
+  modules: &'a rolldown_common::IndexModules,
+  metas: &'a crate::types::linking_metadata::LinkingMetadataVec,
+  module: &'a NormalModule,
+) -> impl Iterator<Item = ModuleIdx> + 'a {
+  let meta = &metas[module.idx];
+  (matches!(format, OutputFormat::Iife | OutputFormat::Umd)
+    && meta.namespace_included
+    && !meta.native_chunk_namespace)
+    .then_some(meta.star_exports_from_external_modules.as_slice())
+    .into_iter()
+    .flatten()
+    .filter_map(|&rec_idx| {
+      let importee_idx = module.import_records[rec_idx].resolved_module?;
+      modules[importee_idx].is_external().then_some(importee_idx)
+    })
 }

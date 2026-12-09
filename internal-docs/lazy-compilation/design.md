@@ -106,7 +106,7 @@ sequenceDiagram
     R->>V: pullPatch: GET __rolldown_hmr_patch.js?s=…&g=…&l=<num of lazy.js>&e=…&f=…&n=…
     V->>E: renderPatch(query)
     E->>E: number → lazy.js and its proxy; scan on a first visit
-    E-->>V: beginPayload(G), catch-up (if needed), rows, then one registerFactory per module the query lacks
+    E-->>V: beginPayload(G, n), catch-up (if needed), rows, then one registerFactory per module the query lacks
     V-->>R: JS
     R->>R: still not runnable → pull once more; then onMissingFactory
   end
@@ -171,7 +171,7 @@ The dev server passes the query to `DevEngine.renderPatch(query)` (TS) / `DevEng
 1. Parses the query and checks the epoch and generation first. A bad query, another engine's epoch, or a generation the session cannot catch up gives `{ type: 'Reload', reason }` and changes nothing on the server.
 2. **Security gate**: maps each number of `l` to its module through the session, and looks up the target and its proxy (target id plus `?rolldown-lazy=1`) in the module table. The parser already rejected every number the session did not give out. A number whose target and proxy are both missing fails with `Lazy entry module not found in cache`. The server never resolves a string from the client, so a request cannot bundle an arbitrary file (analogous to Vite's `server.fs.strict`, pinned by tests, #9969).
 3. Scans the route only on a first visit, when the target's graph copy is a marked one, when the route's own proxy waits in `pending_rescans`, or when a delete removed the route's file (see [Repeat Visits](#6-repeat-visits)). The scan starts at the proxy, marked as fetched: the plugin returns the fetched template, whose `import($MODULE_ID)` loads the actual module.
-4. Renders the payload like any pull, with the lazy target as a root. The payload carries `registerFactory` calls only; `requestLazy` runs the module once the payload has evaluated. It starts with the `beginPayload(G)` prelude, and with a `catchUp` statement when the client's `g` is behind the session.
+4. Renders the payload like any pull, with the lazy target as a root. The payload carries `registerFactory` calls only; `requestLazy` runs the module once the payload has evaluated. It starts with the `beginPayload(G, N)` prelude (`N` is the request's nonce `n`), and with a `catchUp` statement when the client's `g` is behind the session.
 5. After a scan that merged, delivers the assets emitted during the scan through `onAdditionalAssets` **before** it returns, so they are servable when the payload runs (#9815). A scan that fails after its merge delivers them too.
 6. Unless it failed before any scan merged, sends `CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply }` and waits for the reply. The coordinator watches the files the lazy scans loaded, then replies: the page runs the route as soon as it gets the payload, and an edit made before the watch starts is never seen. A repeat visit sends it too, because another pull may have merged the route just before, and the coordinator answers in order. It queues no build: no page loads the route from the build output, because every lazy `import()` calls `requestLazy`. The one exception is a lost HMR update (see [Repeat Visits](#6-repeat-visits)).
 

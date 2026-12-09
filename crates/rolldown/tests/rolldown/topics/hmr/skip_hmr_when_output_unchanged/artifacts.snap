@@ -68,7 +68,7 @@ __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["mod.js"],localCount:1,edges:[[]],nums:[1]});
 //#region mod.js
 import * as import$mod$2ejs_0_node_assert from "node:assert";

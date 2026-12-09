@@ -24,7 +24,7 @@ use rolldown_error::EmptyImportMetaKind;
 
 use crate::{
   module_finalizers::{FinalizedExprProcessHint, KeepNameId, ModuleWrapperMode, TraverseState},
-  types::linking_metadata::DeferredAccess,
+  types::linking_metadata::{DeferredAccess, SharedDeferredEagerInit},
   utils::renamer::cjs_wrapper_fixed_params,
 };
 
@@ -372,13 +372,6 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    // Drop the hashbang since we already store them in ast_scan phase and
-    // we don't want oxc to generate hashbang statement and directives in module level since we already handle
-    // them in chunk level
-    program.hashbang.take();
-    program.directives.clear();
-    // init namespace_alias_symbol_id
-
     let last_import_stmt_idx = self.remove_unused_top_level_stmt(program);
 
     // Runs after `remove_unused_top_level_stmt` so statement-position init calls already sit in
@@ -1111,14 +1104,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `__esmEnd` and `__esmFail`.
   fn esm_wrapper_state(&self, dependency_count: usize) -> Option<EsmWrapperState<'ast>> {
     let deps = self.ctx.linking_info.import_defer_tracked_deps.as_ref()?;
-    let elements = deps.iter().filter_map(|&dep| {
-      let wrapper_ref = self.ctx.linking_infos[dep].wrapper_ref?;
-      Some(self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into())
-    });
-    let array =
-      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
     Some(EsmWrapperState {
-      deps: Expression::new_arrow_returning(array, self),
+      deps: self.deferred_deps_callback(deps),
       dependency_count,
       own_tla: self.ctx.module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
       end_and_fail: self.ctx.linking_info.is_tla_or_contains_tla_dependency.then(|| {
@@ -1128,6 +1115,122 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         )
       }),
     })
+  }
+
+  /// The readiness walk asks this hoisted function for its record. Eager initialization uses
+  /// only real module wrappers or separate `eager_*` helpers, so this record stays unevaluated
+  /// and always leads to its dependencies. When the barrel also owns an async `eager_*` helper,
+  /// prepend it so `__esmPrepare` and `__esmDefer` observe state `4` (`evaluating-async`) while
+  /// the helper is still settling after its TLA leaves complete.
+  pub(super) fn shared_deferred_deps_stmt(&self, symbol: SymbolRef) -> Statement<'ast> {
+    let async_eager_init = self
+      .ctx
+      .linking_info
+      .is_tla_or_contains_tla_dependency
+      .then(|| self.ctx.linking_info.shared_deferred_eager_init.as_ref().map(|eager| eager.symbol))
+      .flatten();
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements: allocator::Vec::new_in(self),
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: EsmWrapperBodyKind::Sync,
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback_with_leading(
+            async_eager_init,
+            self.ctx.linking_info.import_defer_tracked_deps.as_ref().unwrap(),
+          ),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: None,
+        }),
+        async_deps: allocator::Vec::new_in(self),
+      },
+      self,
+    )
+  }
+
+  /// Hoisted eager initializer shared by importers of a removed tracked barrel. Kept separate from
+  /// `shared_deferred_deps_stmt` so eager calls never complete the readiness lookup.
+  pub(super) fn shared_deferred_eager_init_stmt(
+    &self,
+    eager_init: &SharedDeferredEagerInit,
+  ) -> Statement<'ast> {
+    let is_tla = self.ctx.linking_info.is_tla_or_contains_tla_dependency;
+    let mut statements = allocator::Vec::with_capacity_in(eager_init.targets.len(), self);
+    for &target_idx in &eager_init.targets {
+      let target_meta = &self.ctx.linking_infos[target_idx];
+      let (init_ref, is_tracked, tla_tainted, mark_pure) =
+        if let Some(nested) = &target_meta.shared_deferred_eager_init {
+          (nested.symbol, true, target_meta.is_tla_or_contains_tla_dependency, false)
+        } else {
+          let target = self
+            .ctx
+            .order_wrap_state
+            .esm_init_target(target_idx, target_meta)
+            .expect("shared deferred eager init target should have a wrapper");
+          (
+            target.wrapper_ref,
+            target_meta.import_defer_tracked_deps.is_some(),
+            target.tla_tainted,
+            self.ctx.final_esm_init_metadata.init_is_noop(target_idx),
+          )
+        };
+      let call = self.tracked_init_call_expr(
+        init_ref,
+        is_tracked,
+        tla_tainted,
+        Some(eager_init.symbol),
+        mark_pure,
+        SPAN,
+      );
+      statements.push(Statement::new_expression_statement(SPAN, call, self));
+    }
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(eager_init.symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements,
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: if is_tla { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback(&[]),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: is_tla.then(|| {
+            (
+              self.finalized_expr_for_runtime_symbol("__esmEnd"),
+              self.finalized_expr_for_runtime_symbol("__esmFail"),
+            )
+          }),
+        }),
+        async_deps: allocator::Vec::new_in(self),
+      },
+      self,
+    )
+  }
+
+  fn deferred_deps_callback(&self, deps: &[rolldown_common::ModuleIdx]) -> Expression<'ast> {
+    self.deferred_deps_callback_with_leading(None, deps)
+  }
+
+  fn deferred_deps_callback_with_leading(
+    &self,
+    leading: Option<SymbolRef>,
+    deps: &[rolldown_common::ModuleIdx],
+  ) -> Expression<'ast> {
+    let elements = leading
+      .into_iter()
+      .chain(deps.iter().filter_map(|&dep| self.ctx.linking_infos[dep].deferred_readiness_ref()))
+      .map(|wrapper_ref| self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into());
+    let array =
+      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
+    Expression::new_arrow_returning(array, self)
   }
 
   /// The deferred access of `expr`, if any. For `'foo' in ns` with a CommonJS module, it also
@@ -1244,6 +1347,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         // A tag is called like a callee: a bridge member tag keeps `this === undefined`.
         if let Some(new_tag) = self.try_rewrite_bridge_callee(&tagged.tag) {
           tagged.tag = new_tag;
+        }
+      }
+      // `import.source()`, see internal-docs/source-phase-imports/implementation.md
+      ast::Expression::ImportExpression(import_expr)
+        if matches!(import_expr.phase, Some(ast::ImportPhase::Source)) =>
+      {
+        if self.try_rewrite_source_phase_import_expression(expr) {
+          return;
         }
       }
       // inline dynamic import

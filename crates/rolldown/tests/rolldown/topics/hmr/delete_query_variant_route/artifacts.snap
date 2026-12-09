@@ -117,7 +117,7 @@ export { route };
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["about.js","routes.js","about.js?split"],localCount:2,edges:[[],[0]],dynamicEdges:{0:[2]},nums:[4,1,5]});
 //#region about.js
 __rolldown_payload__.registerFactory("about.js", (function(__rolldown_module_id__) {

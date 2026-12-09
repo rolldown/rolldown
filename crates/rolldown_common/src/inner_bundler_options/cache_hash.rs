@@ -44,7 +44,8 @@ use crate::{
   PluginsOptions, PreserveEntrySignatures, PropertyReadSideEffects, PropertyWriteSideEffects,
   ReactRefreshOptions, ResolveOptions, SourceMapIgnoreList, SourceMapPathTransform, SourceMapType,
   StrictMode, StyledComponentsOptions, TransformOptions, TransformOptionsInner, TsConfig,
-  TypeScriptOptions, WatchOption, WatcherFileWatcherOptions, bundler_options::Either,
+  TypeScriptOptions, WasmSourcePhase, WatchOption, WatcherFileWatcherOptions,
+  bundler_options::Either,
 };
 
 /// Hashes the options that decide scan results, for the module key of the persistent scan cache.
@@ -327,6 +328,7 @@ impl_cache_hash_for_unit_enum!(PropertyReadSideEffects { Always, False });
 impl_cache_hash_for_unit_enum!(PropertyWriteSideEffects { Always, False });
 impl_cache_hash_for_unit_enum!(SourceMapType { File, Inline, Hidden });
 impl_cache_hash_for_unit_enum!(StrictMode { Auto, Always, Never });
+impl_cache_hash_for_unit_enum!(WasmSourcePhase { Preserve, DefaultImport, Fetch, Fs });
 
 // --- Top level
 
@@ -974,6 +976,7 @@ impl CacheHash for ExperimentalOptions {
       import_attributes,
       import_defer,
       cache,
+      wasm_source_phase,
     } = self;
     vite_mode.cache_hash(h);
     resolve_new_url_to_asset.cache_hash(h);
@@ -988,6 +991,7 @@ impl CacheHash for ExperimentalOptions {
     import_attributes.cache_hash(h);
     import_defer.cache_hash(h);
     cache.cache_hash(h);
+    wasm_source_phase.cache_hash(h);
   }
 }
 
@@ -1379,7 +1383,7 @@ mod tests {
   use crate::{
     AssumeCacheableHooks, CacheOptions, ChunkFilenamesOutputOption, ExperimentalOptions,
     GlobalsOutputOption, InnerOptions, IsExternal, ModuleType, NormalizedBundlerOptions, Platform,
-    ResolveOptions, TsConfig,
+    ResolveOptions, TsConfig, WasmSourcePhase,
   };
 
   fn hash_of(options: &NormalizedBundlerOptions) -> u128 {
@@ -1452,6 +1456,13 @@ mod tests {
   #[test]
   fn platform_changes_hash() {
     assert_ne!(hash_with(|o| o.platform = Platform::Node), base_hash());
+  }
+
+  #[test]
+  fn wasm_source_phase_changes_hash() {
+    // The `builtin:source-phase-wasm` load hook has `cache: true`, and its code depends on it.
+    let hash = hash_with(|o| o.experimental.wasm_source_phase = Some(WasmSourcePhase::Fs));
+    assert_ne!(hash, base_hash());
   }
 
   #[test]

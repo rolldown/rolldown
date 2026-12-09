@@ -149,7 +149,7 @@ __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["hmr.js","modules/new-dep-cjs.js","modules/new-dep-esm.js","modules/dep-cjs.js","modules/dep-esm.js","modules/dep-cjs-default.js","modules/dep-esm-default.js","modules/dep-cjs-named.js","modules/dep-esm-named.js","modules/dep-cjs-namespace.js","modules/dep-esm-namespace.js"],localCount:3,edges:[[3,4,5,6,7,8,9,10,1,2],[],[]],nums:[0,10,11,5,9,2,6,3,7,4,8]});
 //#region hmr.js
 import * as import$hmr$2ejs_0_node_assert_strict from "node:assert/strict";

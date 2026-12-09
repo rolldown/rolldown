@@ -1812,14 +1812,16 @@ export declare class BindingDevEngine {
   triggerFullBuild(): void
   /**
    * Answers a client's pull. `query` is the query string of the client's request:
-   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>` (other keys are ignored). Each set is
-   * `b` and a base64url bitset, or `d` and base64url gap varints (`HmrNumSet` in
+   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>&n=<nonce>` (other keys are ignored). Each
+   * set is `b` and a base64url bitset, or `d` and base64url gap varints (`HmrNumSet` in
    * `rolldown_common`). `l` names lazy `import()` targets: a route that is not in the graph yet
-   * is compiled first. A query longer than the runtime's `maxQueryLength` comes first as the
-   * body of `POST <haveUrl()>`, and the request carries only a token: pass the stored query, not
-   * the token. A query with no `g` is read as of the generation of the last output. A `Reload`
-   * answer means the client must reload; a bad query gets one too. Failures, such as a lazy
-   * route that does not compile, come back as `BindingErrors`.
+   * is compiled first. The payload passes `n` back to the runtime, which uses it to know which
+   * pull a payload answers and when to release it (`onPayloadReleased`), so pass `n` through
+   * unchanged. A query longer than the runtime's `maxQueryLength` comes first as the body of
+   * `POST <haveUrl()>`, and the request carries only a token: pass the stored query (it holds
+   * the same `n`), not the token. A query with no `g` is read as of the generation of the last
+   * output. A `Reload` answer means the client must reload; a bad query gets one too. Failures,
+   * such as a lazy route that does not compile, come back as `BindingErrors`.
    */
   renderPatch(query: string): Promise<BindingResult<BindingPatchResponse>>
   close(): Promise<void>
@@ -2653,6 +2655,7 @@ export interface BindingExperimentalOptions {
   importAttributes?: boolean
   importDefer?: boolean
   cache?: BindingExperimentalCacheOptions
+  wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs'
 }
 
 export interface BindingFilterToken {
@@ -2706,9 +2709,15 @@ export interface BindingHookJsResolveIdOutput {
   packageJsonPath?: string
 }
 
+/**
+ * The extra arguments of `load`. Rolldown sends them only for a module with import attributes or
+ * a source phase module.
+ */
 export interface BindingHookLoadExtraArgs {
+  /** The id without the source phase marker and import attributes. */
   rawId: string
   attributes: Record<string, string>
+  sourcePhase: boolean
 }
 
 export interface BindingHookLoadOutput {
@@ -3327,8 +3336,11 @@ export interface BindingSourceMapOptions {
 
 export interface BindingTransformHookExtraArgs {
   moduleType: string
+  /** The id without the source phase marker and import attributes. Omitted when equal to the id. */
   rawId?: string
   attributes?: Record<string, string>
+  /** Omitted when `false`. */
+  sourcePhase?: boolean
 }
 
 export interface BindingTreeshake {

@@ -136,13 +136,17 @@ pub(super) fn consumer_local_reexport_plan(
   // not yet lower require call sites into a complete namespace-target sequence, so keep those
   // barrels on the existing monolithic wrapper path. This is intentionally module-wide and
   // conservative: a dead or deferred require may reject an otherwise safe candidate, but it can
-  // never expose an uninitialized carrier namespace at runtime.
+  // never expose an uninitialized carrier namespace at runtime. With code splitting disabled, an
+  // `import()` is inlined as `(init_x(), x_exports)` and consumes the namespace the same way.
   let required_modules = input
     .modules
     .iter()
     .filter_map(|module| module.as_normal())
     .flat_map(|module| &module.import_records)
-    .filter(|rec| rec.kind == ImportKind::Require)
+    .filter(|rec| {
+      rec.kind == ImportKind::Require
+        || (input.code_splitting_disabled && rec.kind == ImportKind::DynamicImport)
+    })
     .filter_map(|rec| rec.resolved_module)
     .collect::<FxHashSet<_>>();
   let ordered_modules = input
@@ -1046,6 +1050,9 @@ impl GenerateStage<'_> {
               .esm_init_target(*module_idx, &self.link_output.metas[*module_idx])
               .is_some_and(|target| !target.tla_tainted),
             WrappedEsmInitTarget::CjsCarrier(_) => true,
+            WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+              !self.link_output.metas[*module_idx].is_tla_or_contains_tla_dependency
+            }
           })
         } else {
           order_state

@@ -144,6 +144,27 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     false
   }
 
+  /// `import.source('mod')` resolves to the source of `mod`, which is the `default` export of the
+  /// module that holds it, not to a namespace. So only `default` is used, unless the result is
+  /// dropped. Without tree shaking, a dropped result still counts as used, so the source module
+  /// stays. See internal-docs/source-phase-imports/implementation.md.
+  pub fn init_source_phase_dynamic_import_usage_info(
+    &mut self,
+    import_record_idx: ImportRecordIdx,
+  ) {
+    let is_unused = self.immutable_ctx.options.treeshake.is_some()
+      && self.is_root_scope()
+      && matches!(self.visit_path.last(), Some(AstKind::ExpressionStatement(_)));
+    let mut used = FxHashSet::default();
+    if !is_unused {
+      used.insert(CompactStr::new("default"));
+    }
+    self
+      .dynamic_import_usage_info
+      .dynamic_import_exports_usage
+      .insert(import_record_idx, DynamicImportExportsUsage::Partial(used));
+  }
+
   pub fn init_dynamic_import_binding_usage_info(&mut self, import_record_idx: ImportRecordIdx) {
     let Some(last_visit_path) = self.visit_path.last() else {
       return;

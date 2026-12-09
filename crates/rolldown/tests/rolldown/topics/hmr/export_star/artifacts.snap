@@ -109,7 +109,7 @@ function text(el, text) {
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["hmr.js","sub/index.js"],localCount:1,edges:[[1]],nums:[0,4]});
 //#region hmr.js
 import * as import$hmr$2ejs_0_node_assert from "node:assert";

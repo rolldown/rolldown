@@ -1,0 +1,8 @@
+{
+  "_comment": "`lib/s.js`, `lib/l.js` and `lib/d.js` are a side-effect-free cycle. `a.js` imports only `lib/d.js`, and tree shaking removes `lib/d.js`. `lib/s.js` reads `t` while the cycle evaluates, and `t` imports the cycle through `a.js`, so the read throws a `TypeError`. The state record of `a.js` lists `lib/s.js` in the place of `lib/d.js`. A `lib/d.js` with an empty body would complete before the cycle, and the walk of the read would stop at it.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

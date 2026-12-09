@@ -61,12 +61,42 @@ a text {
   font-size: 12px;
   font-weight: 500;
   line-height: 22px;
+  transition: border-color 0.25s;
 }
 
 .vp-doc .VPBadge.since-badge .since-badge-label {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--vp-c-text-2);
+}
+
+/*
+ * A released version links to its release notes. The negative margin stretches the link
+ * over the badge padding, so the whole badge is the click target.
+ */
+.vp-doc .VPBadge.since-badge .since-badge-link {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  margin: 0 -8px;
+  border-radius: inherit;
+  padding: 0 8px;
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+.vp-doc .VPBadge.since-badge .since-badge-version {
+  transition: color 0.25s;
+}
+
+.vp-doc .VPBadge.since-badge:has(.since-badge-link:hover, .since-badge-link:focus-visible) {
+  border-color: var(--vp-c-brand-1);
+}
+
+.vp-doc .since-badge-link:hover .since-badge-version,
+.vp-doc .since-badge-link:focus-visible .since-badge-version {
+  color: var(--vp-c-brand-1);
 }
 
 /* `@since unreleased`: brand color, so that it stands out from released versions */

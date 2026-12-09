@@ -247,11 +247,14 @@ function formatKindTag(comment: Comment | undefined): string | undefined {
   return kinds.map((kind) => `\`${kind}\``).join(', ');
 }
 
+const RELEASE_URL = 'https://github.com/rolldown/rolldown/releases/tag/';
+
 /**
  * Formats a `@since` tag as a VitePress `<Badge>` component. `styles.css` styles the
  * `since-badge-*` parts, e.g.:
- * - `@since 1.3.0` -> "Added in" label + `v1.3.0` version, neutral (`type="info"`)
- * - `@since unreleased` -> "Unreleased" label only, brand color (`type="tip"`)
+ * - `@since 1.3.0` -> "Added in" label + `v1.3.0` version, neutral (`type="info"`),
+ *   linked to the GitHub release notes of `v1.3.0`
+ * - `@since unreleased` -> "Unreleased" label only, brand color (`type="tip"`), no link
  */
 function formatSinceBadge(comment: Comment | undefined): string | undefined {
   const tag = comment?.getTag(SINCE_TAG);
@@ -266,8 +269,10 @@ function formatSinceBadge(comment: Comment | undefined): string | undefined {
 
   if (/^v?\d/.test(raw)) {
     const version = raw.startsWith('v') ? raw : `v${raw}`;
+    const href = `${RELEASE_URL}${encodeURIComponent(version)}`;
+    const title = escapeAttr(`Release notes for ${version}`);
     // The space between the spans keeps "Added in v1.3.0" readable in copied and indexed text
-    return `<Badge class="since-badge" type="info"><span class="since-badge-label">Added in</span> <span class="since-badge-version">${escapeHtml(version)}</span></Badge>`;
+    return `<Badge class="since-badge" type="info"><a class="since-badge-link" href="${href}" target="_blank" rel="noreferrer" title="${title}"><span class="since-badge-label">Added in</span> <span class="since-badge-version">${escapeHtml(version)}</span></a></Badge>`;
   }
 
   const text = raw.toLowerCase() === 'unreleased' ? 'Unreleased' : raw;

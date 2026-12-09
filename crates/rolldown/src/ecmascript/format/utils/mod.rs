@@ -7,7 +7,6 @@ use rolldown_utils::ecmascript::{escape_non_ascii, to_ecma_string_literal};
 use crate::{
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
   types::generator::GenerateContext,
-  utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 
 pub mod namespace;
@@ -87,7 +86,7 @@ pub fn render_chunk_external_imports<'a>(
     .chunk
     .direct_imports_from_external_modules
     .iter()
-    .filter_map(|(importee_id, named_imports)| {
+    .filter_map(|(importee_id, _)| {
       let importee = ctx.link_output.module_table[*importee_id]
         .as_external()
         .expect("Should be external module here");
@@ -101,17 +100,7 @@ pub fn render_chunk_external_imports<'a>(
 
       let kind = external_import_kind(ctx, importee, std::iter::empty())?;
       if kind.is_used() {
-        // `named_imports` only covers imports written by modules that live in this chunk, so the
-        // mode set also folds in what the inclusion pass recorded for observers landing here.
-        // Deconflicting derives the mixed-mode binding names from this same call.
-        let interop_modes = chunk_external_interop_modes(
-          ctx.link_output,
-          ChunkAssignments::from_graph(ctx.chunk_graph),
-          ctx.chunk_idx,
-          importee.namespace_ref,
-          Some(named_imports.as_slice()),
-        );
-        if let Some(interop_modes) = interop_modes {
+        if let Some(&(interop_modes, _)) = ctx.chunk.external_interop.get(importee_id) {
           let to_esm_fn_name = ctx.link_output.symbol_db.canonical_name_for_or_original(
             ctx.link_output.runtime.resolve_symbol("__toESM"),
             &ctx.chunk.canonical_names,

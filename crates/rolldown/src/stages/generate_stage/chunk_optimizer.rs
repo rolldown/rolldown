@@ -20,6 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
   chunk_graph::ChunkGraph,
   types::linking_metadata::{LinkingMetadata, LinkingMetadataVec},
+  utils::external_import_interop::entry_has_external_interop,
 };
 
 use super::{
@@ -1888,7 +1889,8 @@ impl GenerateStage<'_> {
                 || self.link_output.metas[module_idx].dependencies.contains(&runtime_module_idx)
                 || self.link_output.metas[module_idx].has_side_effectful_runtime_dep)
           })
-          || self.chunk_references_runtime_symbol(chunk, runtime_module_idx);
+          || self.chunk_references_runtime_symbol(chunk, runtime_module_idx)
+          || self.entry_chunk_needs_external_interop_runtime(chunk);
         consumes_runtime.then_some(chunk_idx)
       })
       .collect::<FxHashSet<_>>();
@@ -1899,6 +1901,14 @@ impl GenerateStage<'_> {
       }));
     }
     consumers
+  }
+
+  /// Whether an entry chunk's public exports emit `__toESM(require(...))` in non-ESM output.
+  fn entry_chunk_needs_external_interop_runtime(&self, chunk: &Chunk) -> bool {
+    !self.options.format.keep_esm_import_export_syntax()
+      && chunk
+        .entry_module_idx()
+        .is_some_and(|entry_idx| entry_has_external_interop(self.link_output, entry_idx))
   }
 
   /// Returns whether a bitset host keeps the evaluation order of each runtime consumer. A consumer

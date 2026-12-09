@@ -332,8 +332,19 @@ pub fn render_chunk_exports(
               .into_iter()
               .map(|(exported_name, export_ref)| {
                 let canonical_ref = link_output.symbol_db.canonical_ref_for(export_ref);
+                let pattern_ref = if link_output.module_table[canonical_ref.owner].is_external() {
+                  link_output.metas[module.idx]
+                    .resolved_exports
+                    .get(exported_name.as_str())
+                    .filter(|resolved| {
+                      link_output.symbol_db.canonical_ref_for(resolved.symbol_ref) == canonical_ref
+                    })
+                    .map_or(canonical_ref, |resolved| resolved.symbol_ref)
+                } else {
+                  canonical_ref
+                };
                 let exported_value = ctx.finalized_string_pattern_for_symbol_ref(
-                  canonical_ref,
+                  pattern_ref,
                   ctx.chunk_idx,
                   &chunk.canonical_names,
                 );

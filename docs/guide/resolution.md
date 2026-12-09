@@ -1,5 +1,12 @@
 # Resolving Imports
 
+::: info About this page
+- **Read this page when** you want to import a module by name instead of a relative path, or when an import doesn’t resolve to the file you expect.
+:::
+
+Resolving an import means turning its specifier, such as `'./words'` or `'marked'`, into the path of the file to load.
+Rolldown resolves relative paths and npm packages by default.
+You can also give a module a name of your own.
 For a shared name inside a package, start with the `imports` field in `package.json`. Use TypeScript paths for an existing TypeScript mapping, or a build alias when only one Rolldown configuration should substitute a module.
 
 ## Name an import inside a package
@@ -76,6 +83,7 @@ An `import { save } from 'notes-storage'` now reads `save` from `src/browser-sto
 
 ## Select a package export
 
+The same package import can resolve to a different file in a Node.js build than in a browser build.
 If the wrong package entry loads, check its `package.json` `exports` map. Rolldown uses the first key that matches the platform, the import kind, or an enabled condition.
 
 For example, [`resolve: { conditionNames: ['module', 'development'] }`](/reference/InputOptions.resolve#conditionnames) enables a development entry and keeps the usual `module` condition for browser and Node builds.

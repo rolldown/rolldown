@@ -507,22 +507,12 @@ pub fn render_chunk_exports(
               ctx.chunk_idx,
               &chunk.canonical_names,
             );
-            // A name is not an export when its `export *` targets disagree: two ES modules, or an
-            // ES module and a CommonJS module. Two CommonJS modules can be the branches of a
-            // conditional `module.exports = require(...)`, so the first one is kept.
-            let is_esm_binding = |symbol_ref: &SymbolRef| {
-              link_output.module_table[symbol_ref.owner]
-                .as_normal()
-                .is_some_and(|module| module.exports_kind.is_esm())
-            };
             let mut ambiguous_names = meta
               .resolved_exports
               .iter()
               .filter(|(name, export)| {
-                !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(*name)
-                  || export.cjs_conflicting_symbol_refs.as_ref().is_some_and(|others| {
-                    is_esm_binding(&export.symbol_ref) || others.iter().any(is_esm_binding)
-                  })
+                export.ambiguous_across_commonjs
+                  || !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(*name)
               })
               .map(|(name, _)| name)
               .collect::<Vec<_>>();

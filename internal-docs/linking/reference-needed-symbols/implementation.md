@@ -86,7 +86,7 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   - `preserveModules`, or another user-defined entry on the chain: the chunk of that other module would export its namespace object as an extra export, and a cycle of entries can leave the namespace in another chunk.
   - The namespace object ends up in another chunk anyway: `render_chunk_exports` checks this and skips the copy.
 
-  The copy also skips a name that an ES module and a CommonJS module both export (`cjs_conflicting_symbol_refs` with an ES module binding), as Node does. When two CommonJS modules both export `a`, the copy keeps the first one, while Node leaves `a` out. The linker records the same conflict for the branches of a conditional `module.exports = require(...)`, where only one branch runs, and it does not record which `export *` each side came through, so the two cases look the same here.
+  The copy also skips a name that two different modules provide when at least one of them is CommonJS (`ResolvedExport::ambiguous_across_commonjs`), as Node does. `add_exports_for_export_star` sets it: each name below a CommonJS module belongs to the first CommonJS module on its `export *` path, whose `module.exports` provides it at runtime. So the branches of one module's conditional `module.exports = require(...)` are not ambiguous, but two sibling CommonJS modules are. Names the linker cannot see statically are still copied first-wins.
 
 - **`Import`, `WrapKind::Esm`, not reexport** — push `wrapper_ref` (`init_foo`); `side_effect = importee.side_effects.has_side_effects()`.
 

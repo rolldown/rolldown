@@ -31,6 +31,11 @@ pub struct ResolvedExport {
   /// CJS conflicts are expected — only one branch runs at runtime, but statically
   /// we don't know which.
   pub cjs_conflicting_symbol_refs: Option<Box<Vec<SymbolRef>>>,
+  /// Set when an entry in `cjs_conflicting_symbol_refs` comes from another module than this
+  /// export, such as two CommonJS modules that both export the name through `export *`, so the
+  /// name is ambiguous. The branches of one CommonJS module's conditional
+  /// `module.exports = require(...)` count as the same module.
+  pub ambiguous_across_commonjs: bool,
 }
 
 impl ResolvedExport {
@@ -40,6 +45,7 @@ impl ResolvedExport {
       potentially_ambiguous_symbol_refs: None,
       came_from_commonjs: came_from_cjs,
       cjs_conflicting_symbol_refs: None,
+      ambiguous_across_commonjs: false,
     }
   }
 }

@@ -17,7 +17,9 @@ export default defineTest({
           expect(Object.keys({ ...meta })).toEqual(['moduleType', 'rawId', 'attributes', 'phase']);
           const copied = copy(meta);
           expect(copied.ast?.type).toBe('Program');
+          expect(copied.ast).toBe(meta.ast);
           const magicString = copied.magicString!;
+          expect(meta.magicString).toBe(magicString);
           magicString.replaceAll(`'foo'`, `'bar'`);
           return { code: magicString };
         },

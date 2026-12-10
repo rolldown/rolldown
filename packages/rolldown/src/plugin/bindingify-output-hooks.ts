@@ -60,6 +60,36 @@ function generateSourcemap(
   });
 }
 
+const kRenderChunkMetaState = Symbol('renderChunkMetaState');
+
+interface RenderChunkMetaState {
+  readonly code: string;
+  magicString: RolldownMagicString | undefined;
+}
+
+interface RenderChunkMetaInternal extends RenderedChunkMeta {
+  readonly [kRenderChunkMetaState]: RenderChunkMetaState;
+}
+
+const RENDER_CHUNK_MAGIC_STRING_DESCRIPTOR: PropertyDescriptor = {
+  get(this: RenderChunkMetaInternal) {
+    const state = this[kRenderChunkMetaState];
+    return (state.magicString ??= new RolldownMagicString(state.code));
+  },
+  configurable: true,
+};
+
+export function createRenderChunkMeta(
+  chunks: RenderedChunkMeta['chunks'],
+  code: string,
+): RenderedChunkMeta {
+  const renderChunkMeta: RenderedChunkMeta = { chunks };
+  const state: RenderChunkMetaState = { code, magicString: undefined };
+  Object.defineProperty(renderChunkMeta, kRenderChunkMetaState, { value: state });
+  Object.defineProperty(renderChunkMeta, 'magicString', RENDER_CHUNK_MAGIC_STRING_DESCRIPTOR);
+  return renderChunkMeta;
+}
+
 export function bindingifyRenderChunk(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['renderChunk'], BindingHookFilter | undefined> {
@@ -78,22 +108,10 @@ export function bindingifyRenderChunk(
       // getter defined on one shared object would be replaced by whichever
       // call started last, and a hook reading `meta.magicString` after an
       // `await` would get another chunk's code.
-      const renderChunkMeta: RenderedChunkMeta = {
-        chunks: args.pluginContextData.getRenderChunkMeta()!.chunks,
-      };
-
-      // Add lazy-loaded magicString
-      let magicStringInstance: RolldownMagicString;
-      Object.defineProperty(renderChunkMeta, 'magicString', {
-        get() {
-          if (magicStringInstance) {
-            return magicStringInstance;
-          }
-          magicStringInstance = new RolldownMagicString(code);
-          return magicStringInstance;
-        },
-        configurable: true,
-      });
+      const renderChunkMeta = createRenderChunkMeta(
+        args.pluginContextData.getRenderChunkMeta()!.chunks,
+        code,
+      );
 
       const outputOptions = args.pluginContextData.getOutputOptions(opts);
       const ret = handler.call(

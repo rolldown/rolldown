@@ -174,6 +174,65 @@ describe('measureHookCost', () => {
     release();
     await both;
   });
+
+  it('passes call arguments to onError for sync throws and async rejections', async () => {
+    const boom = new Error('boom');
+    const seen: Array<{ err: unknown; args: unknown[] }> = [];
+    const onError = (err: unknown, args: unknown[]): never => {
+      seen.push({ err, args });
+      throw err;
+    };
+
+    for (const recorder of [undefined, newRecorder()]) {
+      const syncHook = measureHookCost(
+        recorder,
+        { key: 'p', name: 'p', kind: 'plugin' },
+        'transform',
+        (_ctx: unknown, _code: string, _id: string) => {
+          throw boom;
+        },
+        onError,
+      );
+      expect(() => syncHook('ctx', 'code', 'file.js')).toThrow(boom);
+
+      const asyncHook = measureHookCost(
+        recorder,
+        { key: 'p', name: 'p', kind: 'plugin' },
+        'transform',
+        (_ctx: unknown, _code: string, _id: string) => Promise.reject(boom),
+        onError,
+      );
+      await expect(asyncHook('ctx', 'code', 'async.js')).rejects.toBe(boom);
+
+      const thenableHook = measureHookCost(
+        recorder,
+        { key: 'p', name: 'p', kind: 'plugin' },
+        'transform',
+        (_ctx: unknown, _code: string, _id: string): PromiseLike<string> => ({
+          // oxlint-disable-next-line unicorn/no-thenable
+          then(_onFulfilled, onRejected) {
+            return Promise.reject(boom).then(undefined, onRejected);
+          },
+        }),
+        onError,
+      );
+      await expect(thenableHook('ctx', 'code', 'thenable.js')).rejects.toBe(boom);
+
+      if (recorder) {
+        expect(costOf(recorder, 'p', 'transform').inFlight).toBe(0);
+        expect(recorder.inFlight).toBe(0);
+      }
+    }
+
+    expect(seen.map((entry) => entry.args)).toEqual([
+      ['ctx', 'code', 'file.js'],
+      ['ctx', 'code', 'async.js'],
+      ['ctx', 'code', 'thenable.js'],
+      ['ctx', 'code', 'file.js'],
+      ['ctx', 'code', 'async.js'],
+      ['ctx', 'code', 'thenable.js'],
+    ]);
+  });
 });
 
 describe('owner identity', () => {

@@ -200,6 +200,38 @@ function settle(recorder: PluginTimingsRecorder, cost: HookCost, started: number
 }
 
 /**
+ * Module-level async continuations keep the synchronous hook path free of captured locals,
+ * avoiding a per-call closure context allocation in V8.
+ */
+function catchAsync<A extends unknown[]>(
+  result: PromiseLike<unknown>,
+  onError: (error: unknown, args: A) => never,
+  args: A,
+): Promise<unknown> {
+  return Promise.resolve(result).catch((error: unknown) => onError(error, args));
+}
+
+function settleAsync<A extends unknown[]>(
+  result: PromiseLike<unknown>,
+  recorder: PluginTimingsRecorder,
+  cost: HookCost,
+  started: number,
+  onError: (error: unknown, args: A) => never,
+  args: A,
+): Promise<unknown> {
+  return Promise.resolve(result).then(
+    (value) => {
+      settle(recorder, cost, started);
+      return value;
+    },
+    (error: unknown) => {
+      settle(recorder, cost, started);
+      return onError(error, args);
+    },
+  );
+}
+
+/**
  * Wrap one callback so its execution time is recorded.
  *
  * Returns the callback untouched when there is no recorder and no `onError`, so a build that is
@@ -224,7 +256,7 @@ export function measureHookCost<T extends (...args: never[]) => unknown>(
       try {
         const result = handler.apply(this, args);
         if (isPromiseLike(result)) {
-          return Promise.resolve(result).catch((error: unknown) => onError(error, args));
+          return catchAsync(result, onError, args);
         }
         return result;
       } catch (error) {
@@ -253,17 +285,8 @@ export function measureHookCost<T extends (...args: never[]) => unknown>(
       result = handler.apply(this, args);
 
       // Only a thenable defers completion; a plain return value is already done.
-      if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
-        return Promise.resolve(result).then(
-          (value) => {
-            settle(recorder, cost, started);
-            return value;
-          },
-          (error: unknown) => {
-            settle(recorder, cost, started);
-            return onError(error, args);
-          },
-        );
+      if (isPromiseLike(result)) {
+        return settleAsync(result, recorder, cost, started, onError, args);
       }
     } catch (error) {
       settle(recorder, cost, started);

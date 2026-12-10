@@ -225,14 +225,43 @@ function bindingifyResolveDynamicImportResult(
   return result;
 }
 
+const kTransformMetaState = Symbol('transformMetaState');
+
+interface TransformMetaState {
+  readonly code: string;
+  readonly meta: TransformExtraOptions;
+  magicString: RolldownMagicString | undefined;
+  ast: Program | undefined;
+}
+
+interface TransformMetaInternal extends TransformExtraOptions {
+  readonly [kTransformMetaState]: TransformMetaState;
+}
+
+const TRANSFORM_MAGIC_STRING_DESCRIPTOR: PropertyDescriptor = {
+  get(this: TransformMetaInternal) {
+    const state = this[kTransformMetaState];
+    return (state.magicString ??= new RolldownMagicString(state.code));
+  },
+};
+
+const TRANSFORM_AST_DESCRIPTOR: PropertyDescriptor = {
+  get(this: TransformMetaInternal) {
+    const state = this[kTransformMetaState];
+    return (state.ast ??= parseTransformAst(state.code, state.meta.moduleType));
+  },
+};
+
 /**
  * The `meta` argument of the `transform` hook. `magicString` and `ast` are own, non-enumerable
- * getters that close over this call, so a copy made from the property descriptors of `meta`, as
- * Vite makes, still has them. A literal with the binding's keys, in the same order as a spread
- * copy, keeps a fixed object shape. `satisfies` makes a key added to the binding a type error.
- * `phase` takes the place of the binding's `sourcePhase`.
+ * getters backed by a shared mutable state object behind a non-enumerable symbol, so copies made
+ * from `Object.getOwnPropertyDescriptors`, as Vite makes, preserve both lazy getters and share
+ * their cached instances without allocating per-call getter closures or descriptors. A literal with
+ * the binding's keys, in the same order as a spread copy, keeps a fixed object shape. `satisfies`
+ * makes a key added to the binding a type error. `phase` takes the place of the binding's
+ * `sourcePhase`.
  */
-function createTransformHookMeta(
+export function createTransformHookMeta(
   bindingMeta: BindingTransformHookExtraArgs,
   id: string,
   code: string,
@@ -246,14 +275,15 @@ function createTransformHookMeta(
     Exclude<keyof BindingTransformHookExtraArgs, 'sourcePhase'> | 'phase',
     unknown
   > as TransformExtraOptions;
-  let magicString: RolldownMagicString | undefined;
-  let ast: Program | undefined;
-  Object.defineProperty(meta, 'magicString', {
-    get: () => (magicString ??= new RolldownMagicString(code)),
-  });
-  Object.defineProperty(meta, 'ast', {
-    get: () => (ast ??= parseTransformAst(code, meta.moduleType)),
-  });
+  const state: TransformMetaState = {
+    code,
+    meta,
+    magicString: undefined,
+    ast: undefined,
+  };
+  Object.defineProperty(meta, kTransformMetaState, { value: state });
+  Object.defineProperty(meta, 'magicString', TRANSFORM_MAGIC_STRING_DESCRIPTOR);
+  Object.defineProperty(meta, 'ast', TRANSFORM_AST_DESCRIPTOR);
   return meta;
 }
 

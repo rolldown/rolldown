@@ -210,7 +210,7 @@ If the heuristic is not working for you, you can use the code in the section abo
 
 ### Named imports from CJS modules
 
-A named import from a CommonJS module reads the property of the same name on `module.exports` at run time. If the module never sets that property, the import is `undefined`. Rolldown reports no error or warning.
+A named import from a CommonJS module reads the property of the same name on `module.exports` at run time. If the module never sets that property, the import is `undefined`. If `module.exports` is `null` or `undefined`, reading the import throws a `TypeError` instead. Rolldown reports no error or warning.
 
 ```js
 // index.mjs
@@ -223,7 +223,7 @@ exports.name = 'ok';
 
 The bundle prints `{ bad: undefined, name: 'ok' }`. Node.js fails on the same files with `SyntaxError: Named export 'bad' not found`.
 
-Node.js finds the named exports of a CommonJS module by [scanning its source](https://nodejs.org/api/esm.html#commonjs-namespaces) without running it. It rejects any name the scan does not find.
+Node.js finds the named exports of a CommonJS module by [scanning its source](https://nodejs.org/api/esm.html#commonjs-namespaces) without running it. A named import fails if the scan misses the property.
 
 The scan misses some properties that do exist at run time:
 

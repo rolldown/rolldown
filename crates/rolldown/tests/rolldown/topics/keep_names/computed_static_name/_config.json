@@ -1,0 +1,7 @@
+{
+  "config": {
+    "external": ["node:assert"],
+    "keepNames": true
+  },
+  "_comment": "A computed static key may evaluate to \"name\" at runtime; the __name static block must not replace such a member (issue #12083). Keys that provably cannot be \"name\" (Symbol.*) keep the restored name."
+}

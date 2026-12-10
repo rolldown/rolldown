@@ -4131,8 +4131,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       return None;
     }
     let keep_name_id = id?;
-    // Skip if the class already has a static `name` property/method
-    if Self::class_body_has_static_name(class_body) {
+    // Skip if the class already has a static `name` property/method, or a
+    // computed static key that may evaluate to `name` at runtime: restoring
+    // the name via `__name(...)` would replace that member with a string.
+    if self.class_body_has_static_name(class_body) {
       return None;
     }
     match keep_name_id {
@@ -4214,20 +4216,70 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     });
   }
 
-  /// Check if a class body has a static `name` property, method, or accessor.
-  fn class_body_has_static_name(body: &ast::ClassBody<'ast>) -> bool {
+  /// Check if a class body has a static `name` property, method, or accessor,
+  /// including a computed static key that may evaluate to `name` at runtime.
+  fn class_body_has_static_name(&self, body: &ast::ClassBody<'ast>) -> bool {
     body.body.iter().any(|element| match element {
       ClassElement::MethodDefinition(method) => {
-        method.r#static && method.key.static_name().is_some_and(|name| name == "name")
+        method.r#static && self.static_key_may_be_name(&method.key)
       }
       ClassElement::PropertyDefinition(prop) => {
-        prop.r#static && prop.key.static_name().is_some_and(|name| name == "name")
+        prop.r#static && self.static_key_may_be_name(&prop.key)
       }
       ClassElement::AccessorProperty(accessor) => {
-        accessor.r#static && accessor.key.static_name().is_some_and(|name| name == "name")
+        accessor.r#static && self.static_key_may_be_name(&accessor.key)
       }
       _ => false,
     })
+  }
+
+  /// Whether a static member key is, or may at runtime evaluate to, `name`.
+  /// Keys with a known static name other than `name` and private keys can
+  /// never be `name`; a dynamic computed key is treated as possibly `name`
+  /// unless it provably evaluates to a Symbol (e.g. `Symbol.iterator`).
+  fn static_key_may_be_name(&self, key: &ast::PropertyKey<'ast>) -> bool {
+    if key.is_specific_static_name("name") {
+      return true;
+    }
+    if key.static_name().is_some() || key.is_private_identifier() {
+      return false;
+    }
+    let Some(expr) = key.as_expression() else { return false };
+    !self.computed_key_cannot_be_name(expr.without_parentheses())
+  }
+
+  /// Whether a computed key provably cannot evaluate to the string `name`:
+  /// `Symbol.<prop>` members, `Symbol.for(...)` calls, and `Symbol(...)` calls
+  /// always yield a Symbol. Optional members (`Symbol?.iterator`) are left to
+  /// the conservative default: they short-circuit to `undefined` when the base
+  /// is nullish, so they do not provably yield a Symbol.
+  fn computed_key_cannot_be_name(&self, expr: &ast::Expression<'ast>) -> bool {
+    match expr {
+      ast::Expression::StaticMemberExpression(member) => {
+        !member.optional && self.is_global_symbol(&member.object)
+      }
+      ast::Expression::ComputedMemberExpression(member) => {
+        !member.optional && self.is_global_symbol(&member.object)
+      }
+      ast::Expression::CallExpression(call) => {
+        !call.optional
+          && (self.is_global_symbol(&call.callee) || self.is_global_symbol_for(&call.callee))
+      }
+      _ => false,
+    }
+  }
+
+  /// Whether `expr` is the global `Symbol.for` member (`Symbol.for(...)` always yields a Symbol).
+  fn is_global_symbol_for(&self, expr: &ast::Expression<'ast>) -> bool {
+    let ast::Expression::StaticMemberExpression(member) = expr.without_parentheses() else {
+      return false;
+    };
+    !member.optional && member.property.name == "for" && self.is_global_symbol(&member.object)
+  }
+
+  fn is_global_symbol(&self, expr: &ast::Expression<'ast>) -> bool {
+    let ast::Expression::Identifier(id) = expr.without_parentheses() else { return false };
+    id.name == "Symbol" && self.is_global_identifier_reference(id)
   }
 
   fn can_hoist_keep_names(&self) -> bool {

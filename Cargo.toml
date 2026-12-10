@@ -354,6 +354,6 @@ napi = { git = "https://github.com/danlapid/napi-rs", rev = "24c4fa9df77149d81d3
 napi-build = { git = "https://github.com/danlapid/napi-rs", rev = "24c4fa9df77149d81d3ac5f618fa0c1523a0fb22" }
 napi-derive = { git = "https://github.com/danlapid/napi-rs", rev = "24c4fa9df77149d81d3ac5f618fa0c1523a0fb22", version = "=3.8.0" }
 napi-sys = { git = "https://github.com/danlapid/napi-rs", rev = "24c4fa9df77149d81d3ac5f618fa0c1523a0fb22" }
-tokio = { git = "https://github.com/tokio-rs/tokio", rev = "250002e83fdeb77a9cd3971ad306b2225a3f3c58" }
+tokio = { git = "https://github.com/tokio-rs/tokio", rev = "a1c5169b82bea354656ef3c96eb3bf42cf0afb80" }
 # js-sys only on wasm32 targets other than emscripten (oxc-project/oxc-browserslist PR, not merged yet).
 oxc-browserslist = { git = "https://github.com/shulaoda/oxc-browserslist", rev = "f9565a855a9a7bcfc4971c8223172c3ea479442c" }

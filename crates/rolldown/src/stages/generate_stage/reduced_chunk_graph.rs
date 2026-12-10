@@ -46,9 +46,6 @@ pub(super) struct ReducedChunkGraph<'a> {
   /// Whether the graph started with a cycle and every cycle passes through a manual group chunk.
   /// No accepted move then closes a cycle, so every later cycle is one of those, and the flag stays.
   only_manual_group_cycles: bool,
-  /// Whether a cycle rejected a move: the move kept a cycle or closed one. A move that the order
-  /// check rejects while the graph has a cycle would have left it acyclic.
-  rejected_a_move_for_a_cycle: bool,
   /// Per node, whether a manual group chunk.
   is_manual_group_node: Vec<bool>,
   /// Per node, the `mark` of the last search that visited it.
@@ -583,7 +580,6 @@ impl<'a> ReducedChunkGraph<'a> {
       facade_node_by_entry_bit: vec![None; host_atom_by_entry_bit.len()],
       edges: NodeEdges::default(),
       is_acyclic: false,
-      rejected_a_move_for_a_cycle: false,
       cyclic_component: FxHashSet::default(),
       only_manual_group_cycles: false,
       is_manual_group_node: Vec::with_capacity(atom_count),
@@ -686,7 +682,6 @@ impl<'a> ReducedChunkGraph<'a> {
       && from_nodes.iter().all(|&from| from == from_nodes[0])
       && !self.cyclic_component.contains(&from_nodes[0])
     {
-      self.rejected_a_move_for_a_cycle = true;
       return false;
     }
     let to = match self.node_by_bits.get(bits) {
@@ -716,7 +711,6 @@ impl<'a> ReducedChunkGraph<'a> {
         }
         None => self.has_cycle(false),
       };
-      self.rejected_a_move_for_a_cycle |= closes_cycle;
       !closes_cycle && !self.breaks_execution_order(atom_idxs, &from_nodes, to, false)
     };
     if !accepted {
@@ -1382,11 +1376,6 @@ impl<'a> ReducedChunkGraph<'a> {
 
   pub(super) fn is_acyclic(&self) -> bool {
     self.is_acyclic
-  }
-
-  /// See `rejected_a_move_for_a_cycle`.
-  pub(super) fn rejected_a_move_for_a_cycle(&self) -> bool {
-    self.rejected_a_move_for_a_cycle
   }
 
   /// The entry bit whose facade edge is `from -> to`, if that edge is a facade edge.

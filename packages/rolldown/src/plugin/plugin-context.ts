@@ -74,6 +74,7 @@ export interface EmittedAsset {
    * For an asset named by `assetFileNames`, the output asset is `true` when the template expands `[hash]`.
    *
    * @default false
+   * @since 1.4.0
    */
   immutable?: boolean;
   /**
@@ -138,6 +139,7 @@ export interface EmittedPrebuiltChunk {
    * Without it, the output chunk reports `immutable: false`.
    *
    * @default false
+   * @since 1.4.0
    */
   immutable?: boolean;
   /**
@@ -422,8 +424,8 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
       this.nativeContext,
       () => `plugin \`${this.pluginName}\` called \`this.load\``,
     );
-    const { rawId, attributes } = normalizeUniqueModuleId(options.id);
-    const id = this.data.toModuleId(rawId, attributes);
+    const { rawId, attributes, phase } = normalizeUniqueModuleId(options.id);
+    const id = this.data.toModuleId(rawId, attributes, phase);
     if (id === this.currentLoadingModule) {
       this.onLog(LOG_LEVEL_WARN, logCycleLoading(this.pluginName, this.currentLoadingModule));
     }
@@ -447,6 +449,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
         .load(rawId, attributes, options.moduleSideEffects ?? undefined, resolveDependencies, {
           packageJsonPath: options.packageJsonPath ?? undefined,
           moduleOptionsReceipt,
+          sourcePhase: phase === 'source',
         })
         .catch(() => {
           // avoid reusing the promise if it's an error
@@ -468,7 +471,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
     options?: PluginContextResolveOptions,
   ): Promise<ResolvedId | null> {
     if (typeof importer === 'object' && importer !== null) {
-      importer = stringifyModuleId(importer.rawId, importer.attributes);
+      importer = stringifyModuleId(importer.rawId, importer.attributes, importer.phase);
     }
     let receipt: number | undefined = undefined;
     if (options != null) {

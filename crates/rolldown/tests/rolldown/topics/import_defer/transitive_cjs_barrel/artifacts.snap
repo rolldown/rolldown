@@ -22,7 +22,7 @@ function init_barrel() {
 init_barrel();
 const readBarrel = () => [import_ext_barrel.value, barrel_exports.starValue];
 // main.js
-const readDeferred = () => [(init_barrel(true), import_ext_barrel.value), (init_barrel(true), barrel_deferred.starValue)];
+const readDeferred = () => [(init_barrel(true), import_ext_barrel.value), (init_barrel(true), barrel_deferred).starValue];
 exports.readBarrel = readBarrel;
 exports.readDeferred = readDeferred;
 

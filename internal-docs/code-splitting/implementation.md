@@ -367,6 +367,8 @@ For each leaking entry, `apply_dynamic_entry_namespace_extractions` replays incl
 
 The importers then read the namespace export: `import("./form.js").then((n) => n.t)` (`issues/11397`). The chunk stays an entry chunk, so the chunk sort key, the chunk import ranks and the lazy-init roots do not change. This is the Rollup rule: `generateFacades` adds the module namespace to the chunk when the chunk cannot be the facade of the module. Rollup never adds a facade file for a pure dynamic entry. Only a module that is also a user or emitted entry can get one.
 
+An empty ESM facade can survive chunking, for example when top-level `await` prevents chunk merging. If eager static code already uses the entry module's namespace object and a dynamic importer can observe that object, the facade re-exports it from the implementation chunk. Rewritten `import()` calls still load the facade, then read that shared namespace instead of returning the facade's own namespace. This retains the evaluation boundary and keeps static and dynamic namespace reads reference-equal.
+
 Two kinds of entries cannot use an extraction, so their `import()` can still give extra keys, as before:
 
 - An entry that exports `then` or has dynamic exports (`dynamic_entry_supports_namespace_extraction`). An `export *` of an external module gives dynamic exports, also through a barrel. Later, `find_entry_level_external_module` moves such an `export *` to the chunk and clears `has_dynamic_exports` of the barrels. So the skip reason also reads `entry_level_external_module_idx` of the chunk, and the debug assertion sees the same reason after that step (`issues/11397_external_star_barrel`).
@@ -684,6 +686,9 @@ pub struct ChunkGraph {
     That chunk provides the exports of the entry.
   - If `apply_common_chunk_merges` merges that chunk into another chunk, it stores the index of the destination chunk.
   - `restore_order_wrap_entry_facades` stores the index of a restored facade.
+
+  In multi-file ESM and CommonJS output, an emitted entry whose ESM-wrapped module is merged into a manual group keeps its own facade.
+  `getFileName()` returns the filename of that facade.
 
   The optimizer keeps the facade of an emitted entry with an explicit `fileName`.
   `getFileName()` returns that filename, so the facade must write the file.

@@ -476,9 +476,10 @@ impl<'a> GenerateStage<'a> {
             // The file an `import()` loads for an inline common chunk record has no modules of its
             // own and is named like the record.
             let named_after = loaded_record.map_or(chunk, |record| &chunk_table[record]);
-            // An init chunk has no modules. It takes the name of its deferred module, and
-            // `name_lazy_host_init_chunks` adds `.init`.
-            let init_module = host_by_init_chunk.get(&idx).map(|(_, module_idx)| module_idx);
+            // An init chunk has no modules. It takes the name of its last deferred module (matching
+            // how common chunks are named), and `name_lazy_host_init_chunks` adds `.init`.
+            let init_module =
+              host_by_init_chunk.get(&idx).and_then(|init_chunk| init_chunk.modules.last());
             if let Some(module_id) = init_module.or_else(|| {
               named_after.modules.iter().rev().find(|each| **each != self.link_output.runtime.id())
             }) {

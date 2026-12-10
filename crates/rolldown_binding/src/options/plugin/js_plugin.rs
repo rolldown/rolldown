@@ -117,6 +117,7 @@ impl Plugin for JsPlugin {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     } = args.into();
     let extra_args = BindingHookResolveIdExtraArgs {
       is_entry: args.is_entry,
@@ -128,6 +129,7 @@ impl Plugin for JsPlugin {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     };
 
     let span =

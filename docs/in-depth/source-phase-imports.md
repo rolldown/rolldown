@@ -88,7 +88,12 @@ JavaScript modules have no source representation, so the specification makes a s
 
 As in Rollup, the `resolveId` and `resolveDynamicImport` hooks do not receive the phase of an import. A source phase import and a regular import of the same specifier resolve to the same id. If that id is a `.wasm` file in the bundle, the source phase import then goes to a separate module with the id `<path>?phase=source`.
 
-Plugins see the phase of a module as they see its [import attributes](./import-attributes.md): the `load` and `transform` hooks receive `phase: 'source'` for the module that holds the source, and `phase: 'evaluation'` for other modules (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?phase=source`, so read the file from it.
+Plugins see the phase of a module as they see its [import attributes](./import-attributes.md):
+
+- The `load` and `transform` hooks receive `phase: 'source'` for the module that holds the source, and `phase: 'evaluation'` for other modules (in the options of `load`, and in the `meta` of `transform`). Their `rawId` is the path without `?phase=source`, so read the file from it.
+- The `resolveId` and `resolveDynamicImport` hooks receive `importerPhase: 'source'` when the importer is such a module, and `importerPhase: 'evaluation'` for other importers. Their `importerRawId` is the path without `?phase=source`.
+- `this.load({ id: { rawId, phase: 'source' } })` loads the module that holds the source of `rawId`, and `this.resolve(source, { rawId, phase: 'source' })` resolves from it.
+- `stringifyModuleId(rawId, attributes, phase)` and `parseModuleId(id)` from `rolldown/utils` build and split the id.
 
 ::: warning Avoid `?phase=source`
 Only Rolldown sets the phase. A `?phase=source` query that you write in a specifier or return from `resolveId` is a normal query: `import x from './a.wasm?phase=source'` does not import the source.

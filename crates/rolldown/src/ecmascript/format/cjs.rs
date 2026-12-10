@@ -10,7 +10,9 @@ use crate::{
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 use itertools::Either;
-use rolldown_common::{AddonRenderContext, ExportsKind, ModuleIdx, OutputExports, StaticImport};
+use rolldown_common::{
+  AddonRenderContext, EsModuleFlag, ExportsKind, ModuleIdx, OutputExports, StaticImport,
+};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
   concat_string,
@@ -70,6 +72,16 @@ pub fn render_cjs<'code>(
         source_joiner.append_source(marker);
       }
     }
+  } else if ctx.options.generated_code.symbols
+    && let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table)
+    && ctx.link_output.metas[entry_module.idx].is_native_namespace(
+      &ctx.link_output.module_table[entry_module.idx],
+      entry_module.namespace_object_ref,
+    )
+    && let Some(marker) =
+      render_namespace_markers(EsModuleFlag::Never, false, &ctx.options.generated_code)
+  {
+    source_joiner.append_source(marker);
   }
 
   // Runtime module should be placed before the generated `requires` in CJS format.

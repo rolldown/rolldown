@@ -38,6 +38,8 @@ pub struct ChunkGraph {
   ///
   /// Use [`ChunkGraph::emitted_chunk_reference_ids_by_file`] to group the IDs by output chunk.
   pub chunk_idx_to_reference_ids: FxHashMap<ChunkIdx, Vec<ArcStr>>,
+  /// Chunks that expose a module namespace for a rewritten dynamic import. The exporting chunk
+  /// can be the implementation chunk or a retained dynamic facade that re-exports the namespace.
   pub common_chunk_exported_facade_chunk_namespace: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
   /// Modules from emitted chunks with AllowExtension that were merged into common chunks.
   /// Their export names should be preserved (not minified).
@@ -99,10 +101,17 @@ pub struct LazyHostInits {
   /// `(importer, module)`: the importer does not call the init of the module in its body. An
   /// importer with an order wrapper keeps its call.
   pub moved_calls: FxHashSet<(ModuleIdx, ModuleIdx)>,
-  /// `esm` output: the host and the module of each init chunk. An init chunk has no modules. It
-  /// imports `init_x` from the host and calls it (`import { init_x } from "./x.js"; init_x();`),
-  /// and each chunk of `inits_by_chunk` imports it right after the import of `LazyHostInit::after`.
-  pub host_by_init_chunk: FxHashMap<ChunkIdx, (ChunkIdx, ModuleIdx)>,
+  /// `esm` output: the host and the modules of each init chunk. An init chunk has no modules. It
+  /// imports `init_x` for each of its modules from the host and calls them in order, and each chunk
+  /// of `inits_by_chunk` imports it right after the import of `LazyHostInit::after`.
+  pub host_by_init_chunk: FxHashMap<ChunkIdx, LazyHostInitChunk>,
+}
+
+/// The host and ordered deferred modules initialized by an `esm` init chunk.
+#[derive(Debug, Clone)]
+pub struct LazyHostInitChunk {
+  pub host: ChunkIdx,
+  pub modules: Vec<ModuleIdx>,
 }
 
 /// A deferred module that a chunk initializes right after one of its imports.
@@ -268,6 +277,17 @@ impl ChunkGraph {
     let idx = self.chunk_table.push(chunk);
     self.finalized_cjs_ns_map_idx_vec.push(FxHashMap::default());
     idx
+  }
+
+  /// Whether the entry facade loads the implementation and re-exports its namespace.
+  /// The facade also runs entry initialization, so importers only read the namespace.
+  pub fn entry_facade_forwards_namespace(&self, chunk_idx: ChunkIdx, module: ModuleIdx) -> bool {
+    self.chunk_table[chunk_idx].entry_module_idx() == Some(module)
+      && self.module_to_chunk[module] != Some(chunk_idx)
+      && self
+        .common_chunk_exported_facade_chunk_namespace
+        .get(&chunk_idx)
+        .is_some_and(|modules| modules.contains(&module))
   }
 
   /// Not removed by post-chunk-optimization (order-wrap lowering can remove chunks).

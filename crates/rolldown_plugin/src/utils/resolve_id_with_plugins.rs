@@ -91,6 +91,7 @@ pub async fn resolve_id_with_plugins<Fs: FileSystem>(
   attributes: &ImportAttributes,
   importer_raw_id: Option<&str>,
   importer_attributes: &ImportAttributes,
+  importer_source_phase: bool,
   cache_recorder: Option<&SharedModuleCacheRecorder>,
 ) -> anyhow::Result<Result<ResolvedId, ResolveError>> {
   let args = HookResolveIdArgs {
@@ -102,6 +103,7 @@ pub async fn resolve_id_with_plugins<Fs: FileSystem>(
     attributes,
     importer_raw_id,
     importer_attributes,
+    importer_source_phase,
   };
   if matches!(import_kind, ImportKind::DynamicImport) {
     if let Some(r) = plugin_driver

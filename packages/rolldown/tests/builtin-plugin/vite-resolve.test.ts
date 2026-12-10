@@ -265,7 +265,7 @@ test('build does not externalize a dependency whose importer resolves a differen
     await writePackage(hoisted, '5.0.0');
     await writePackage(nested, '6.0.0');
     await writeFile(nodePath.join(root, 'node_modules/lib/index.js'), '');
-    const resolveId = createResolveIdHook({ isBuild: true, root, noExternal: [] });
+    const resolveId = createResolveIdHook({ isBuild: true, root, external: [], noExternal: [] });
 
     // `lib` has its own copy, so the output could not load the right one from the root.
     const fromLib = await resolveId('dep', nodePath.join(root, 'node_modules/lib/index.js'), {
@@ -279,6 +279,39 @@ test('build does not externalize a dependency whose importer resolves a differen
       kind: 'import-statement',
     });
     expect(fromRoot?.external).toBeTruthy();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('build keeps a dependency external when it is listed in `external`, even with a nested copy', async () => {
+  const root = await mkdtemp(nodePath.join(tmpdir(), 'rolldown-vite-resolve-'));
+  try {
+    const writePackage = async (dir: string, version: string) => {
+      await mkdir(dir, { recursive: true });
+      await Promise.all([
+        writeFile(nodePath.join(dir, 'index.js'), `module.exports = ${JSON.stringify(version)};`),
+        writeFile(
+          nodePath.join(dir, 'package.json'),
+          JSON.stringify({ name: 'dep', version, main: 'index.js' }),
+        ),
+      ]);
+    };
+    await writePackage(nodePath.join(root, 'node_modules/dep'), '5.0.0');
+    await writePackage(nodePath.join(root, 'node_modules/lib/node_modules/dep'), '6.0.0');
+    await writeFile(nodePath.join(root, 'node_modules/lib/index.js'), '');
+    const resolveId = createResolveIdHook({
+      isBuild: true,
+      root,
+      external: ['dep'],
+      noExternal: [],
+    });
+
+    // The user asked for `dep` to be external, so the importer's nested copy does not change that.
+    const fromLib = await resolveId('dep', nodePath.join(root, 'node_modules/lib/index.js'), {
+      kind: 'import-statement',
+    });
+    expect(fromLib?.external).toBeTruthy();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

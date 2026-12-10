@@ -173,8 +173,11 @@ impl ExternalDecider {
           return false;
         }
         // The output bundle loads the copy that resolves from the root. If the importer would
-        // resolve a different copy (a nested `node_modules`), externalizing would load the wrong one.
-        if self.options.is_build
+        // resolve a different copy (a nested `node_modules`), externalizing automatically would load
+        // the wrong one. A dependency the user listed in `external` (or `external: true`) stays
+        // external, so a transitive dependency can still be externalized on purpose.
+        if !configured_as_external
+          && self.options.is_build
           && let Some(importer) = importer
           && let Ok(Some(from_importer)) = self.resolver.resolve_bare_import(
             id,

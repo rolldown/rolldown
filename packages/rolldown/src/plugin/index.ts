@@ -179,7 +179,9 @@ export interface PartialResolvedId
    * an absolute file system location as id and choose `external: "relative"`.
    *
    * - If `true`, absolute ids will be converted to relative ids based on the user's choice for the {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} option.
-   * - If `'relative'`, absolute ids will always be converted to relative ids.
+   * - If `'relative'`, absolute IDs always become relative paths. Rolldown uses the common parent directory
+   *   of all entry points and adjusts the path for the chunk's subdirectory, independently of
+   *   `output.dir` and `output.file`. This is the rule for {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} set to `true`.
    * - If `'absolute'`, absolute ids will always be kept as absolute ids.
    */
   external?: boolean | 'absolute' | 'relative';

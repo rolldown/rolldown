@@ -1176,7 +1176,7 @@ export type CodeSplittingOptions = {
    * });
    * ```
    *
-   * @since unreleased
+   * @since 1.5.0
    */
   inlineChunks?: InlineChunksOptions;
   /**

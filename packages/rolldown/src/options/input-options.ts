@@ -888,7 +888,7 @@ export interface InputOptions {
      *
      * @see {@link https://rolldown.rs/in-depth/source-phase-imports | Source Phase Imports Documentation}
      * @default `'fetch'` for the `browser` platform, `'fs'` for the `node` platform, and `'preserve'` for the `neutral` platform
-     * @since unreleased
+     * @since 1.5.0
      */
     wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs';
   };

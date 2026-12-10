@@ -1,4 +1,171 @@
 
+## [1.5.0] - 2026-12-10
+
+### 💥 BREAKING CHANGES
+
+- dev: pull-based HMR delivery and lazy compilation (#11944) by @h-a-n-a
+
+### 🚀 Features
+
+- give the source phase to the resolve hooks and the plugin context (#12177) by @IWANABETHATGUY
+- dev: tell the host when a pulled HMR payload is no longer used (#12198) by @h-a-n-a
+- support source phase imports of `.wasm` files (#12176) by @IWANABETHATGUY
+- support source phase imports of external modules (#12175) by @IWANABETHATGUY
+- code-splitting: default `inlineChunks.maxDuplicatedSize` to 50 KiB (#12172) by @hyfdev
+- code-splitting: allow `preserveEntrySignatures: 'exports-only'` with `inlineChunks` (#12107) by @hyfdev
+- code-splitting: rename `experimentalInlineCommonChunks` to `inlineChunks` (#12104) by @hyfdev
+- code-splitting: expose `experimental.onDemandWrapping` and warn when it has no effect (#12161) by @hyfdev
+- devtools: rank JavaScript no-op hooks first in the build report (#12063) by @Dunqing
+- use arrow functions in the output for more places (#12052) by @sapphi-red
+- checks: warn when avoidRedundantChunkLoads cannot fold because its chunk graph starts cyclic (#12028) by @mattlewis92
+
+### 🐛 Bug Fixes
+
+- rolldown_plugin_vite_manifest: key virtual entries by their id instead of resolving them against the cwd (#11987) by @shulaoda
+- import-defer: preserve `this` and optional chaining on deferred member calls (#12183) by @IWANABETHATGUY
+- keep `{ __proto__ }` an own property when its binding is renamed or inlined (#12208) by @hyfdev
+- treeshake: keep every export of a dynamic import when a method is called on its object rest (#12219) by @hyfdev
+- run emitted ES modules merged into a manual group when their file loads (#12209) by @hyfdev
+- cjs: don't resolve `cjs.default.x` to the top-level `x` after a default import (#11995) by @hyfdev
+- code-splitting: preserve dynamic import namespace identity (#12203) by @setjet
+- preserve-modules: use each module's `exports` object as its namespace in CJS output (#12206) by @hyfdev
+- code-splitting: unblock awaited dynamic imports in manual groups in any module order (#12101) by @shulaoda
+- initialize CommonJS re-exports of a barrel loaded by an inlined `import()` (#12098) by @shulaoda
+- ignore empty `postBanner` and `postFooter` callback results (#12136) by @hyfdev
+- use wrapper parameters for non-entry external star re-exports in IIFE/UMD (#12193) by @woodfishhhh
+- treeshake: drop unread exports of inlined dynamic imports (#12165) by @hyfdev
+- dev: dedupe emitted assets by content and file name in dev mode (#12170) by @h-a-n-a
+- keep_names: don't wrap defaults and loop initializers with `__name` (#12167) by @hyfdev
+- dev: do not fetch a deleted file's modules again in an HMR update (#12131) by @h-a-n-a
+- dynamic-already-loaded: fold modules that only read their own object literals (#12180) by @mattlewis92
+- preserve entry-level external star-export order ahead of shared chunks (#12144) by @IWANABETHATGUY
+- import the external of every `export * from` record (#11099) by @IWANABETHATGUY
+- keep dynamic import usage and emitted chunks up to date in incremental builds (#12113) by @shulaoda
+- rename chunks whose file name is already taken by an emitted file (#12137) by @hyfdev
+- watch: watch files that a load hook returned or an emitted asset came from (#12171) by @h-a-n-a
+- dev: let `this.load` fetch modules in HMR updates and lazy compiles (#12169) by @h-a-n-a
+- rolldown_plugin_isolated_declaration: avoid hang when type imports form a cycle (#12163) by @shulaoda
+- honor `fileName` for emitted chunks in code splitting groups (#11915) by @IWANABETHATGUY
+- dev: throw instead of aborting when `triggerFullBuild()` runs after close (#12168) by @hyfdev
+- drop no-op init calls for default function exports (#12139) by @hyfdev
+- respect `minify.mangle.debug` and drop transform options rolldown ignores (#12121) by @shulaoda
+- treeshake: drop unused binding imports for inlined constants from side-effectful modules (#12148) by @IWANABETHATGUY
+- cjs: don't panic when another chunk reads a merged CommonJS namespace (#12103) by @hyfdev
+- tla: don't hang when an import cycle waits on top-level `await` (#12147) by @hyfdev
+- code-splitting: allow strict entry signatures with non-recursive groups under `strictExecutionOrder` (#12155) by @hyfdev
+- preserve-modules: use native ESM namespace imports for preserved modules (#12153) by @woodfishhhh
+- dev: register watch files after releasing the bundler lock (#11938) by @h-a-n-a
+- reject non-function `output.manualChunks` with a clear error (#12151) by @IWANABETHATGUY
+- watch: report watcher setup errors via `ERROR` events per task (#12150) by @IWANABETHATGUY
+- link: normalize dynamic CJS star re-exports before determine_side_effects (#12159) by @aldarund
+- chunk-optimizer: keep each entry's execution order when merging common chunks (#12069) by @mattlewis92
+- checks: warn about an ineffective fold only when a cycle rejects a move (#12130) by @mattlewis92
+- keep side effects of the declaring module's imports with inlineConst pass 2 (#12049) by @cestercian
+- minify: honor `codegen.legalComments` (#12105) by @hyfdev
+- dynamic-already-loaded: keep each entry's execution order when folding (#11916) by @mattlewis92
+- treeshake: drop chunk imports for inlined constants (#12008) by @subotac
+- check every user entry before merging a shared module into a side-effectful entry (#11990) by @shulaoda
+- dev: send a save that lands between the HMR stage and the rebuild (#11940) by @h-a-n-a
+- no longer abort when devtools runs with `RD_LOG` set (#12115) by @shulaoda
+- dev: return a lazy compile only after its files are watched (#12110) by @h-a-n-a
+- cjs: avoid requiring an unrelated entry chunk from an ESM entry (#12061) by @IWANABETHATGUY
+- don't keep the unminified sourcemap when minify returns none (#12073) by @shulaoda
+- copy a `new URL()` target as an asset instead of loading it as a module (#12092) by @shulaoda
+- run `closeBundle` once after a build error (#12111) by @shulaoda
+- finalizer: mark class declarations rewritten as expressions as `ClassExpression` (#12066) by @Dunqing
+- prevent data races through the safe `EcmaAst` API (#12090) by @IWANABETHATGUY
+- support `renderChunk` in `withFilter` (#12099) by @IWANABETHATGUY
+- code-splitting: make `chunk.imports` match the externals the chunk's output loads (#11965) by @hyfdev
+- give importers new file names when a chunk reference changes (#11947) by @hyfdev
+- rolldown_binding: make mimalloc an optional default feature (#12091) by @shulaoda
+- keep_names: preserve names in defaults and loop initializers (#11974) by @hyfdev
+- load a `new URL()` target that is also an entry as the entry (#12072) by @shulaoda
+- dynamic-already-loaded: see manual group chunks in the fold's cycle graph (#11917) by @mattlewis92
+- initialize CommonJS re-exports of a barrel with an unused local export (#12024) by @shulaoda
+
+### 🚜 Refactor
+
+- persistent-cache: drop the saved result format number (#12194) by @h-a-n-a
+- track entry-level externals per chunk (#11101) by @IWANABETHATGUY
+- drop the canonical fast path of the symbol inclusion cache (#12079) by @shulaoda
+- remove the parallel sourcemap collapse after minify (#12075) by @shulaoda
+- check plugin hook filters once (#12074) by @shulaoda
+- remove the rayon warm-up thread (#12078) by @shulaoda
+
+### 📚 Documentation
+
+- inline-chunks: note that `strictExecutionOrder` can add files and requests (#12235) by @hyfdev
+- note that a named import missing from a CJS module is `undefined` (#12210) by @hyfdev
+- render `@since` version badges in API reference (#12229) by @IWANABETHATGUY
+- add a V8 compile hint example for `postBanner` (#12134) by @hyfdev
+- add a coding-agent prompt for configuring inline chunks (#11457) by @hyfdev
+- document that watch.exclude and cwd are forwarded to the file watcher (#12179) by @daguanren21
+- show full paths in the options reference (#12138) by @hyfdev
+- devtools: tell report agents how to add a hook filter (#12064) by @Dunqing
+- warn that relative `new URL()` ids from `resolveId` are not watched (#12129) by @hyfdev
+- inline-common-chunks: stop telling Vite builds to exclude CSS (#12087) by @hyfdev
+- remove outdated roadmap link (#12096) by @shulaoda
+- shorten the `experimental.importDefer` option docs (#12059) by @IWANABETHATGUY
+
+### ⚡ Performance
+
+- reduce multi-entry init chunks with `import defer` (#12142) by @IWANABETHATGUY
+- reduce the size and runtime cost of `import defer` output (#12093) by @IWANABETHATGUY
+- dev: share rendered HMR factories between clients (#11953) by @h-a-n-a
+- skip computing constant owners with a single chunk (#12125) by @shulaoda
+- compute atom dependencies and constant owners in parallel (#12118) by @shulaoda
+- start one runtime worker per available CPU (#12112) by @shulaoda
+- cli: replace consola with a small console logger (#12081) by @shulaoda
+- clear the resolver cache at close and collect thread pages before exit (#12088) by @shulaoda
+- cli: query output byte lengths natively and defer option schema construction (#12044) by @IWANABETHATGUY
+- bundle: defer scan, resolver, symbol-scope, and N-API output cache teardown off the critical path (#12043) by @IWANABETHATGUY
+- generate: parallelize chunk assembly, map encoding, and drop minifier arenas early (#12042) by @IWANABETHATGUY
+- link: cache symbol inclusion, compact symbol sets, and speed up cross-chunk linking and renaming (#12041) by @IWANABETHATGUY
+- scan: use a platform-sized native I/O reader pool and share ModuleInfo edges (#12040) by @IWANABETHATGUY
+
+### 🧪 Testing
+
+- import-defer: order the nested async readiness test with signals instead of timers (#12228) by @hyfdev
+- rolldown: match both path separators in 10632_target_first (#12225) by @shulaoda
+- rolldown: check written_marker_unloadable errors without the OS message (#12218) by @shulaoda
+- keep bindings in deconflict fixtures from being inlined (#12202) by @hyfdev
+- persistent-cache: gate `RewriteSameSizeWithOldMtime` to Unix (#12196) by @fengmk2
+- dynamic-already-loaded: import dist entries via file URLs on Windows (#12126) by @shulaoda
+
+### ⚙️ Miscellaneous Tasks
+
+- replace `@since unreleased` tags with the release version on release (#12232) by @IWANABETHATGUY
+- let rust-cache clean the Windows Dev Drive target dir (#12197) by @shulaoda
+- deps: update dependency vite-plus to v1.10.0 (#12217) by @renovate[bot]
+- deps: update oxc resolver to v11.25.0 (#12097) by @renovate[bot]
+- deps: update napi (#12185) by @renovate[bot]
+- deps: update rollup submodule for tests to v4.70.0 (#12191) by @rolldown-guard[bot]
+- deps: upgrade oxc to 0.162.0 (#12160) by @camc314
+- deps: update test262 submodule for tests (#12192) by @rolldown-guard[bot]
+- deps: update rust crate serde_json to v1.0.157 (#12182) by @camc314
+- deprecate `isolatedDeclarationPlugin` (#12164) by @shulaoda
+- deps: update npm packages (#12158) by @renovate[bot]
+- deps: update rust crates (#12157) by @renovate[bot]
+- deps: update dependency rolldown-plugin-dts to v0.30.4 (#12135) by @renovate[bot]
+- deps: update github actions (#12156) by @renovate[bot]
+- deps: update crate-ci/typos action to v1.53.0 (#12120) by @renovate[bot]
+- deps: update mimalloc-safe to 0.2.0 (#12102) by @shulaoda
+- deps: update dependency vite-plus to v1.9.0 (#12086) by @renovate[bot]
+- release: fix crates publish failing on a dev-dependency cycle (#12071) by @shulaoda
+
+### ◀️ Revert
+
+- treeshake: drop chunk and binding imports for inlined constants (#12008, #12148) (#12234) by @IWANABETHATGUY
+
+### ❤️ New Contributors
+
+* @setjet made their first contribution in [#12203](https://github.com/rolldown/rolldown/pull/12203)
+* @woodfishhhh made their first contribution in [#12193](https://github.com/rolldown/rolldown/pull/12193)
+* @daguanren21 made their first contribution in [#12179](https://github.com/rolldown/rolldown/pull/12179)
+* @aldarund made their first contribution in [#12159](https://github.com/rolldown/rolldown/pull/12159)
+* @subotac made their first contribution in [#12008](https://github.com/rolldown/rolldown/pull/12008)
+
+
 ## [1.4.0] - 2026-12-02
 
 ### 🚀 Features

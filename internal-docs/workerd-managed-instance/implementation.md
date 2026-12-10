@@ -80,10 +80,11 @@ These come from `@napi-rs/cli` and `napi` (danlapid/napi-rs#1):
    entered (`toPlainOutput`), so a kept result never calls into an instance that
    is disposed by then.
 
-`build()` waits one macrotask before it returns: emnapi releases a threadsafe
-function's references (the plugin hooks, and through them the build's plugin
-context data) in a later task, and workerd cancels a request's pending tasks
-when the request returns.
+On wasm, Rolldown's own `build()` (`src/api/build.ts`) moves the outputs to plain
+data with `takeData()` and waits one macrotask before it returns: emnapi releases
+a threadsafe function's references (the plugin hooks, and through them the
+build's plugin context data) in a later task, and workerd cancels a request's
+pending tasks when the request returns. The workerd `build()` relies on both.
 
 ## Traps
 
@@ -121,10 +122,12 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
 
 ## Memory across builds
 
-Until the build data a hook gets is released when the build ends (the
-build-scope work in rolldown/rolldown#10268), Wasm memory grows across builds
-on one instance: two copies of three.js with `minify` and source maps went 172,
-210, 212, 249 MiB over four builds (local workerd, 2026-12-10).
+The build data that hooks get is released when the build ends, and `build()`
+frees the Wasm memory of its outputs before it returns (see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)). Without
+that, Wasm memory grew with each build on one instance: two copies of three.js
+with `minify` and source maps went 172, 210, 212, 249 MiB over four builds; now
+171 to 173 MiB over eight (local workerd, 2026-12-10).
 
 ## Tests
 

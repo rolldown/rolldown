@@ -89,25 +89,11 @@ export async function build(options: WorkerdBuildOptions): Promise<RolldownOutpu
     tsconfig = false,
     ...inputOptions
   }: Partial<WorkerdBuildOptions> = options ?? {};
-  return runOn('build', instance, async () => {
-    try {
-      return toPlainOutput(
-        await rolldownBuild({ ...inputOptions, tsconfig, output, write: false }),
-      );
-    } finally {
-      await afterPendingFinalizers();
-    }
-  });
-}
-
-/**
- * emnapi releases a threadsafe function's references (the plugin hooks, and through
- * them the build's plugin context data) in a later task. workerd drops a task
- * still pending when the request returns, so without this wait each build would keep
- * those references for the life of the isolate.
- */
-function afterPendingFinalizers(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  // On wasm, `rolldownBuild` already takes the outputs out of the binding objects and waits for
+  // emnapi's pending finalizers before it returns.
+  return runOn('build', instance, async () =>
+    toPlainOutput(await rolldownBuild({ ...inputOptions, tsconfig, output, write: false })),
+  );
 }
 
 /**

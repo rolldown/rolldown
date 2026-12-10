@@ -1,0 +1,72 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+const key = "name";
+var Object$1 = class {
+	static [key]() {
+		return 42;
+	}
+};
+assert.strictEqual(Object$1.name(), 42);
+var Declared = class {
+	static [key]() {
+		return 43;
+	}
+};
+assert.strictEqual(Declared.name(), 43);
+var Iterable = class Iterable {
+	static [Symbol.iterator]() {
+		return "iter";
+	}
+	static make() {
+		return Iterable;
+	}
+};
+assert.strictEqual(Iterable.name, "Iterable");
+assert.strictEqual(Iterable[Symbol.iterator](), "iter");
+var OtherKey = class {
+	static ["other"]() {
+		return "other";
+	}
+};
+assert.strictEqual(OtherKey.name, "OtherKey");
+assert.strictEqual(OtherKey.other(), "other");
+var FieldMember = class {
+	static [key] = 42;
+};
+assert.strictEqual(FieldMember.name, 42);
+var GetterMember = class {
+	static get [key]() {
+		return 43;
+	}
+};
+assert.strictEqual(GetterMember.name, 43);
+function shadowedSymbol() {
+	const Symbol = { iterator: "name" };
+	class Shadowed {
+		static [Symbol.iterator]() {
+			return 44;
+		}
+	}
+	assert.strictEqual(Shadowed.name(), 44);
+}
+shadowedSymbol();
+var PrivateName = class PrivateName {
+	static #name() {
+		return 45;
+	}
+	static make() {
+		return PrivateName.name;
+	}
+};
+assert.strictEqual(PrivateName.make(), "PrivateName");
+
+```

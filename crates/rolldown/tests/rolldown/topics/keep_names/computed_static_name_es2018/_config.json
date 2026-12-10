@@ -1,0 +1,10 @@
+{
+  "config": {
+    "external": ["node:assert"],
+    "keepNames": true,
+    "transform": {
+      "target": "es2018"
+    }
+  },
+  "_comment": "Same as computed_static_name but with an es2018 target, where the class name is restored by a __name(...) call outside the class body instead of a static block (issue #12083)."
+}

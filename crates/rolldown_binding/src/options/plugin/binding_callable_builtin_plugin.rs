@@ -92,11 +92,7 @@ impl BindingCallableBuiltinPlugin {
     let plugin = Arc::clone(&self.inner);
     let context = Arc::clone(&self.context);
     spawn_boxed_future(env, async move {
-      let (importer_raw_id, importer_attributes) =
-        match importer.as_deref().and_then(ImportAttributes::parse_module_id) {
-          Some((raw_id, attributes)) => (Some(raw_id), attributes),
-          None => (importer.as_deref(), ImportAttributes::default()),
-        };
+      let importer_parts = importer.as_deref().map(split_module_id);
       plugin
         .call_resolve_id(
           &context.inner,
@@ -107,8 +103,11 @@ impl BindingCallableBuiltinPlugin {
             kind,
             custom: options.map(Into::into).unwrap_or_default(),
             attributes: &ImportAttributes::default(),
-            importer_raw_id,
-            importer_attributes: &importer_attributes,
+            importer_raw_id: importer_parts.as_ref().map(|parts| parts.raw_id),
+            importer_attributes: importer_parts
+              .as_ref()
+              .map_or(&ImportAttributes::default(), |parts| &parts.attributes),
+            importer_source_phase: importer_parts.as_ref().is_some_and(|parts| parts.source_phase),
           },
         )
         .await

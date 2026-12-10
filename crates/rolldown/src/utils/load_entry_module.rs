@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use crate::SharedResolver;
 use crate::utils::resolve_id::resolve_id;
-use rolldown_common::{ImportAttributes, ImportKind, NormalizedBundlerOptions, ResolvedId};
+use rolldown_common::{
+  ImportAttributes, ImportKind, ModuleIdParts, NormalizedBundlerOptions, ResolvedId,
+  split_module_id,
+};
 use rolldown_error::ResultExt;
 use rolldown_error::{BuildDiagnostic, SingleBuildResult};
 use rolldown_fs::FileSystem;
@@ -16,13 +19,14 @@ pub async fn load_entry_module<Fs: FileSystem>(
   id: &str,
   importer: Option<&str>,
 ) -> SingleBuildResult<ResolvedId> {
-  let (importer_raw_id, importer_attributes) = match importer
-    .filter(|_| options.experimental.is_import_attributes_enabled())
-    .and_then(ImportAttributes::parse_module_id)
-  {
-    Some((raw_id, attributes)) => (Some(raw_id), attributes),
-    None => (importer, ImportAttributes::default()),
-  };
+  // The importer's id carries its phase and its attributes.
+  let importer_parts = importer.map(|importer| {
+    if options.experimental.is_import_attributes_enabled() {
+      split_module_id(importer)
+    } else {
+      ModuleIdParts::ignoring_attributes(importer)
+    }
+  });
   let result = resolve_id(
     resolver,
     plugin_driver,
@@ -34,8 +38,9 @@ pub async fn load_entry_module<Fs: FileSystem>(
     Arc::default(),
     true,
     &ImportAttributes::default(),
-    importer_raw_id,
-    &importer_attributes,
+    importer_parts.as_ref().map(|parts| parts.raw_id),
+    importer_parts.as_ref().map_or(&ImportAttributes::default(), |parts| &parts.attributes),
+    importer_parts.as_ref().is_some_and(|parts| parts.source_phase),
     None,
   )
   .await?;

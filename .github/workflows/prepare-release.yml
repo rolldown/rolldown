@@ -95,6 +95,17 @@ jobs:
 
       - run: just bump-packages ${VERSION}
 
+      # Older maintenance branches predate `@since` tags and lack this script.
+      - name: Update @since unreleased tags
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          if [ "$TARGET_BRANCH" = "main" ] || [ -f scripts/misc/update-since-unreleased.mjs ]; then
+            node scripts/misc/update-since-unreleased.mjs --version "$VERSION"
+          else
+            echo "Skipping: scripts/misc/update-since-unreleased.mjs is not present on ${TARGET_BRANCH}."
+          fi
+
       - name: Regenerate binding.js after version bump
         run: vp run --filter rolldown build-binding
 
@@ -129,6 +140,8 @@ jobs:
             CHANGELOG.md
             packages/**/package.json
             packages/rolldown/src/binding.cjs
+            packages/rolldown/src/*.ts
+            packages/rolldown/src/**/*.ts
             Cargo.toml
             Cargo.lock
             crates/**/Cargo.toml

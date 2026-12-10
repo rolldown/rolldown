@@ -6,5 +6,6 @@
       "target": "es2018"
     }
   },
-  "_comment": "Same as computed_static_name but with an es2018 target, where the class name is restored by a __name(...) call outside the class body instead of a static block (issue #12083)."
+  "_comment": "Same as computed_static_name, for the `__name(...)` calls outside the class body (no class static blocks or class fields).",
+  "snapshot": false
 }

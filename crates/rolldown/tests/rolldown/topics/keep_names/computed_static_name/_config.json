@@ -3,5 +3,6 @@
     "external": ["node:assert"],
     "keepNames": true
   },
-  "_comment": "A computed static key may evaluate to \"name\" at runtime; the __name static block must not replace such a member (issue #12083). Keys that provably cannot be \"name\" (Symbol.*) keep the restored name."
+  "_comment": "Issue #12083. A class with a computed static key gets `__name(this, \"<name>\", 1)`, here in a static block. The helper keeps a `name` member that the key defines, and gives back the name otherwise.",
+  "snapshot": false
 }

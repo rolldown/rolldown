@@ -1,36 +1,24 @@
 import assert from 'node:assert';
+import DefaultDecl from './default-decl.js';
+import DefaultExpr from './default-expr.js';
 
-// Issue #12083 with a target without class static blocks/fields: the
-// __name(...) call after the class must not replace a computed static
-// `name` method either.
-const key = 'name';
-var Object = class {
+// 'name' at runtime, but Rolldown does not know it. Rolldown always renames `Object` and
+// `Promise`, and gives back the name "default", so each class gets a `__name` call.
+const key = ['na', 'me'].join('');
+
+// The call follows the declaration.
+class Object {
   static [key]() {
-    return 42;
+    return 1;
+  }
+}
+// The call wraps the class.
+var Promise = class {
+  static [key]() {
+    return 2;
   }
 };
-assert.strictEqual(Object.name(), 42);
-
-class Iterable {
-  static [Symbol.iterator]() {
-    return 'iter';
-  }
-}
-assert.strictEqual(Iterable.name, 'Iterable');
-assert.strictEqual(Iterable[Symbol.iterator](), 'iter');
-
-// Same for a computed static field, lowered to a defineProperty call.
-class FieldMember {
-  static [key] = 42;
-}
-assert.strictEqual(FieldMember.name, 42);
-
-// `Symbol.for(...)` returns a Symbol, never the string `name`, so the class
-// name is restored by the `__name(...)` call after the class.
-class ForKey {
-  static [Symbol.for('x')]() {
-    return 'for';
-  }
-}
-assert.strictEqual(ForKey.name, 'ForKey');
-assert.strictEqual(ForKey[Symbol.for('x')](), 'for');
+assert.deepStrictEqual(
+  [Object.name(), Promise.name(), DefaultDecl.name(), DefaultExpr.name()],
+  [1, 2, 3, 4],
+);

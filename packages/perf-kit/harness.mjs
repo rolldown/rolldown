@@ -46,8 +46,12 @@ import {
 } from './lib/measure.mjs';
 import {
   COLD_OPEN_MIN_BYTES,
+  COMPILE_HINT,
+  COMPILE_HINT_MIN_PAINT_BYTES,
+  COMPILE_HINT_MIN_PAINT_RATIO,
   attributeChunks,
   coldAtPaintModules,
+  compileHintLeads,
   coverageRun,
   largeAtPaintModules,
   siblingVariantGroups,
@@ -978,6 +982,17 @@ function buildCoverageReport(target, cov, entry) {
   return report;
 }
 
+// Compile-hint leads wait for the defer and cold-bytes leads of the same chunk:
+// the hint compiles the whole file eagerly, including code that would leave it.
+function coverageCompileHintLeads(report) {
+  const blockedChunks = new Set();
+  for (const mod of report.candidates ?? []) blockedChunks.add(mod.chunk);
+  for (const mod of report.coldAtPaint ?? coldAtPaintModules(report.modules ?? [])) {
+    if (!mod.framework && mod.coldBytes >= COLD_OPEN_MIN_BYTES) blockedChunks.add(mod.chunk);
+  }
+  return { ...compileHintLeads(report.chunks ?? [], { blockedChunks }), blockedChunks };
+}
+
 // compact:true is the re-scan view: the actionable sections (chunks, candidates, cold
 // bytes, large-at-paint, sibling groups) stay complete, only the informational module
 // table shrinks - it is the biggest block of a scan and re-printing 60 rows on every
@@ -1148,6 +1163,28 @@ function printCoverageReport(target, report, { compact = false, advice = true } 
         'next: families of same-shaped modules (locales, themes, per-tenant configs) usually need only ONE variant per session - keep the default in the entry and load the active variant with a dynamic import.',
       );
     }
+  }
+
+  const hints = coverageCompileHintLeads(report);
+  if (hints.candidates.length) {
+    console.log(
+      `\ncompile hint candidates - pre-paint chunks that run >=${kb(COMPILE_HINT_MIN_PAINT_BYTES)} and >=${Math.round(COMPILE_HINT_MIN_PAINT_RATIO * 100)}% of their bytes by paint:`,
+    );
+    for (const c of hints.candidates) {
+      console.log(
+        `  ${c.file}  ${kb(c.totalBytes)}  paint ${(c.paintRatio * 100).toFixed(0)}%${c.compileHint === 'ignored' ? '  (has the hint after code - V8 ignores it there)' : ''}`,
+      );
+    }
+    if (advice) {
+      console.log(
+        `next: put \`${COMPILE_HINT}\` before any code in ONE chunk (Rolldown: output.postBanner), rebuild, scan. V8 then compiles the whole file eagerly; that can also measure slower - keep it only beyond noise.`,
+      );
+    }
+  }
+  for (const c of hints.wasted) {
+    console.log(
+      `\ncompile hint on a mostly-cold chunk: ${c.file} (${kb(c.totalBytes)}, paint ${(c.paintRatio * 100).toFixed(0)}%) - V8 compiles all of it eagerly; test removing the hint.`,
+    );
   }
 }
 
@@ -1451,7 +1488,7 @@ function printVerdict(target, opts = {}) {
   if (!fresh(coverage)) {
     lead(
       'unknown',
-      'coverage (cold-at-paint / candidates / large-at-paint / sibling groups)',
+      'coverage (cold-at-paint / candidates / large-at-paint / sibling groups / compile hints)',
       coverage ? 'coverage report is stale (dist was rebuilt after it)' : 'no coverage run yet',
       `${CLI} coverage  (or scan)`,
     );
@@ -1556,6 +1593,40 @@ function printVerdict(target, opts = {}) {
       );
     } else {
       lead('clear', 'sibling variant groups', 'none detected');
+    }
+
+    const hints = coverageCompileHintLeads(coverage);
+    const hintChunk = (c) =>
+      `${c.file} ${kb(c.totalBytes)} @ ${(c.paintRatio * 100).toFixed(0)}%${c.compileHint === 'ignored' ? ' (hint after code, ignored)' : ''}`;
+    if (hints.candidates.length) {
+      lead(
+        'open',
+        `compile hint candidates (${hints.candidates.length})`,
+        hints.candidates.slice(0, 3).map(hintChunk).join(', '),
+        `put \`${COMPILE_HINT}\` before any code in one chunk (Rolldown: output.postBanner), rebuild, scan; eager compilation can measure slower - keep it only beyond noise`,
+      );
+    } else {
+      const waiting = (coverage.chunks ?? []).filter(
+        (c) =>
+          c.compileHint !== 'leading' &&
+          c.paintBytes >= COMPILE_HINT_MIN_PAINT_BYTES &&
+          hints.blockedChunks.has(c.file),
+      );
+      lead(
+        'clear',
+        'compile hint candidates',
+        waiting.length
+          ? `${waiting.map((c) => c.file).join(', ')} wait on their defer / cold-bytes leads`
+          : `no un-hinted pre-paint chunk runs >=${kb(COMPILE_HINT_MIN_PAINT_BYTES)} and >=${Math.round(COMPILE_HINT_MIN_PAINT_RATIO * 100)}% of its bytes by paint`,
+      );
+    }
+    if (hints.wasted.length) {
+      lead(
+        'open',
+        `compile hint on mostly-cold chunk(s) (${hints.wasted.length})`,
+        hints.wasted.slice(0, 3).map(hintChunk).join(', '),
+        'V8 compiles every function in these files at load; remove the hint (or defer the cold code), rebuild, scan',
+      );
     }
   }
 

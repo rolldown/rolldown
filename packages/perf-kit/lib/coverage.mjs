@@ -275,6 +275,7 @@ export function attributeChunks({ scripts, entryName, readChunk, prePaintFetches
       entry: isEntry,
       ...totals,
       paintRatio: totals.totalBytes ? totals.paintBytes / totals.totalBytes : 0,
+      compileHint: compileHintPlacement(loaded.code),
     });
   }
   // Pre-paint-fetched scripts the profiler never saw execute by settle: pure
@@ -334,6 +335,74 @@ export function coldAtPaintModules(modules, { minBytes = COLD_MIN_BYTES } = {}) 
     }))
     .filter((mod) => mod.coldBytes >= minBytes)
     .sort((a, b) => b.coldBytes - a.coldBytes);
+}
+
+// --- V8 explicit compile hint ---------------------------------------------------
+
+export const COMPILE_HINT = '//# allFunctionsCalledOnLoad';
+// The gain scales with the code the load runs: under the default throttle a
+// module script saved about 16ms per 100KB of called functions, so below this
+// floor the gain rarely clears the 30ms noise threshold.
+export const COMPILE_HINT_MIN_PAINT_BYTES = 128 * 1024;
+export const COMPILE_HINT_MIN_PAINT_RATIO = 0.7;
+// A hinted chunk this cold compiles mostly code the paint never calls.
+export const COMPILE_HINT_WASTE_MAX_PAINT_RATIO = 0.3;
+
+/**
+ * Where a chunk carries the compile hint: 'leading' when it sits among the
+ * comments before the first token (the only place V8 reads it; even a
+ * "use strict" before it turns it off), 'ignored' when it appears later in the
+ * file, null when absent.
+ */
+export function compileHintPlacement(code) {
+  let i = 0;
+  if (code.startsWith('#!')) i = code.indexOf('\n') + 1 || code.length;
+  for (;;) {
+    while (i < code.length && /\s/.test(code[i])) i++;
+    if (code.startsWith('//', i)) {
+      const end = code.indexOf('\n', i);
+      const line = code.slice(i, end < 0 ? code.length : end).trimEnd();
+      if (line === COMPILE_HINT) return 'leading';
+      i = end < 0 ? code.length : end + 1;
+    } else if (code.startsWith('/*', i)) {
+      const end = code.indexOf('*/', i + 2);
+      if (end < 0) return null;
+      i = end + 2;
+    } else {
+      break;
+    }
+  }
+  return code.includes(COMPILE_HINT, i) ? 'ignored' : null;
+}
+
+/**
+ * Pre-paint chunks where the hint can pay off, and hinted chunks where it
+ * cannot. V8 compiles a hinted file eagerly (off the main thread while it
+ * streams) instead of compiling each function at its first call. That helps
+ * when the load calls most of the file, and wastes time and memory when it
+ * does not. Byte coverage stands in for "functions called": top-level data
+ * counts as executed, so a data-heavy chunk can look hot.
+ * `blockedChunks` holds chunks with open defer or cold-bytes leads; deferring
+ * their cold modules comes first, or the hint would compile code that leaves.
+ */
+export function compileHintLeads(chunks, { blockedChunks = new Set() } = {}) {
+  const candidates = [];
+  const wasted = [];
+  for (const chunk of chunks) {
+    if (chunk.compileHint === 'leading') {
+      if (chunk.paintRatio < COMPILE_HINT_WASTE_MAX_PAINT_RATIO) wasted.push(chunk);
+      continue;
+    }
+    if (
+      chunk.paintBytes >= COMPILE_HINT_MIN_PAINT_BYTES &&
+      chunk.paintRatio >= COMPILE_HINT_MIN_PAINT_RATIO &&
+      !blockedChunks.has(chunk.file)
+    ) {
+      candidates.push(chunk);
+    }
+  }
+  candidates.sort((a, b) => b.paintBytes - a.paintBytes);
+  return { candidates, wasted };
 }
 
 /**

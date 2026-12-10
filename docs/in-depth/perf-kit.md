@@ -357,6 +357,7 @@ A lead is a possible cause that `scan` finds on a page. It is not proof, so chec
 | `static pre-paint transfer`       | Chunks download before the first paint and run after it.                                                 | Load them on demand, or remove them from the initial tags and preloads.                                |
 | `large modules executed at paint` | A large module runs at paint. This does not prove that the first render needs its contents.              | Check how much of it the first render reads. Split the rest behind `import()`.                         |
 | `sibling variant groups`          | A family of locales or themes loads, but one session uses only one of them.                              | Keep the default in the entry. Load the active variant with `import()`.                                |
+| `compile hint candidates`         | A chunk runs at least 128 KB and 70% of its bytes before the first paint.                                | Add `//# allFunctionsCalledOnLoad` with [`postBanner`](/reference/OutputOptions.postBanner). Bench it. |
 | `statically retained imports`     | One module keeps 100 KB or more on the initial load. This lead needs the build report.                   | Use [`what-if` and `cut`](#find-code-that-can-load-later) to find the import to edit.                  |
 
 `node-scan` and `worker-scan` print other leads. [`AGENTS.md`](https://github.com/rolldown/rolldown/blob/main/packages/perf-kit/AGENTS.md) explains each lead and the order to fix them in.

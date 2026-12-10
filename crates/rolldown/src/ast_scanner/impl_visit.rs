@@ -14,7 +14,7 @@ use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
   ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY,
-  RolldownFileUrlReference, StmtEvalFlags, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
+  RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
   dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
@@ -28,8 +28,8 @@ use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
   AstScanner, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
-  early_var_reads::EarlyVarReads, fresh_object_literals::FreshObjectLiterals,
-  stmt_eval_analyzer::StmtEvalAnalyzer, top_level_import_read::TopLevelImportReadDetector,
+  early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
+  top_level_import_read::TopLevelImportReadDetector,
 };
 
 impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
@@ -108,7 +108,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       .body
       .iter()
       .any(|stmt| stmt.as_module_declaration().is_some_and(ast::ModuleDeclaration::is_export));
-    let mut fresh_object_literals = FreshObjectLiterals::default();
     for (idx, stmt) in program.body.iter().enumerate() {
       // `0` is reserved for Module Namespace Object stmt info
       #[expect(
@@ -141,26 +140,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
       }
       self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
-      let has_unknown_side_effect =
-        self.current_stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect);
-      // A deferred namespace read is pure in this analysis, so a module with one keeps none.
-      let reads_only_fresh_object_literals = has_unknown_side_effect
-        && !fresh_object_literals.is_empty()
-        && self.deferred_namespace_symbol_ids.is_empty()
-        && !analyzer
-          .clone()
-          .with_own_data_properties(&fresh_object_literals)
-          .analyze_stmt(stmt)
-          .tree_shaking_flags()
-          .contains(StmtEvalFlags::UnknownSideEffect);
-      if reads_only_fresh_object_literals {
-        self.current_stmt_info.eval_flags |= StmtEvalFlags::ReadsOnlyFreshObjectLiterals;
-      }
-      fresh_object_literals.after_statement(
-        stmt,
-        has_unknown_side_effect && !reads_only_fresh_object_literals,
-        self.result.symbol_ref_db.scoping(),
-      );
       // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
       // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
       // uses the saved result. See `EcmaView::import_defer_scan`.

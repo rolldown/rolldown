@@ -210,7 +210,7 @@ If the heuristic is not working for you, you can use the code in the section abo
 
 ### Named imports from CJS modules
 
-A named import from a CommonJS module reads the property of the same name on `module.exports` at run time. If the module never sets that property, the import is `undefined`. If `module.exports` is `null` or `undefined`, reading the import throws a `TypeError` instead. Rolldown reports no error or warning.
+A named import from a CommonJS module reads the property of the same name on `module.exports` at run time. If the module never sets that property, the import is `undefined`. If `module.exports` is `null` or `undefined`, reading the import can throw a `TypeError` instead. It throws when the module is only imported by name; if any file also imports its default export or namespace, the import is `undefined`. Rolldown reports no error or warning.
 
 ```js
 // index.mjs

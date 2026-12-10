@@ -9,7 +9,7 @@ import { build, createInstance } from '@rolldown/workerd';
 import wasmModule from '@rolldown/workerd/rolldown.wasm';
 
 // One instance for the whole Worker, shared by every request.
-const instance = await createInstance(wasmModule, { maximumMemoryPages: 2048 });
+const instance = await createInstance(wasmModule);
 
 export default {
   async fetch() {
@@ -28,6 +28,6 @@ Wrangler loads `@rolldown/workerd/rolldown.wasm` as a compiled module with no ex
 
 Create the instance once and pass it to every call, at module scope or in the first request. Builds on one instance may overlap. Only one instance can run builds at a time: a build on another instance rejects while one is running. Each instance has its own Wasm memory, so do not create one per request.
 
-If an instance runs out of memory or crashes, its builds reject and `instance.broken` becomes `true`. A broken instance is never used again: dispose it and create a new one. Set `createInstance(wasmModule, { maximumMemoryPages })` below your platform's memory limit, so that an oversized build fails this way instead of the whole isolate.
+If an instance runs out of memory or crashes, its builds reject and `instance.broken` becomes `true`. A broken instance is never used again: dispose it and create a new one. Set `createInstance(wasmModule, { maximumMemoryPages })` (64 KiB pages) below your platform's memory limit, which also counts the JavaScript heap and the compiled module, so that an oversized build fails this way instead of the whole isolate.
 
 The package exports `build`, `transform`, `minify` and `createInstance`. It has no file system, dev server or watch mode: modules come from plugins, and `tsconfig` is `false` unless you pass one. In a web page, pass `await WebAssembly.compileStreaming(fetch(wasmUrl))` to `createInstance()`, where `wasmUrl` is the URL of `@rolldown/workerd/rolldown.wasm`.

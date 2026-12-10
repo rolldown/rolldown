@@ -133,6 +133,12 @@ fn init() {
   {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+      // An allocator that cannot grow, such as oxc's arena, panics with this when the
+      // memory is full, for example at a Wasm memory cap: not a bug to report.
+      if info.payload_as_str() == Some("out of memory") {
+        default_hook(info);
+        return;
+      }
       eprintln!("Rolldown panicked. This is a bug in Rolldown, not your code.");
       default_hook(info);
       eprintln!(

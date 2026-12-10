@@ -3481,6 +3481,7 @@ export type BindingViteJsonPluginStringify = boolean | string
 export interface BindingViteManifestPluginConfig {
   root: string
   outPath: string
+  keepVirtualIds?: boolean
   isLegacy?: (args: BindingNormalizedOptions) => boolean
   cssEntries: () => Record<string, string>
 }

@@ -31,7 +31,7 @@ function init_d() {
 const read = () => [
 	(init_d(true), x),
 	(init_d(true), nsValue),
-	(init_d(true), d_deferred.starValue)
+	(init_d(true), d_deferred).starValue
 ];
 const keys = () => Object.keys(d_deferred);
 exports.keys = keys;
@@ -74,7 +74,7 @@ function init_main() {
 		read = () => [
 			(init_d(true), x),
 			(init_d(true), nsValue),
-			(init_d(true), d_deferred.starValue)
+			(init_d(true), d_deferred).starValue
 		];
 		keys = () => Object.keys(d_deferred);
 	})))();

@@ -104,6 +104,14 @@ export function bindingifyResolveId(
       options.attributes ??= {};
       options.importerRawId ??= importer ?? undefined;
       options.importerAttributes ??= {};
+      // The binding sends `importerSourcePhase` only when it is `true`, so the `delete` runs only
+      // for an importer that is a source module.
+      if (extraOptions.importerSourcePhase) {
+        delete extraOptions.importerSourcePhase;
+        options.importerPhase = 'source';
+      } else {
+        options.importerPhase = 'evaluation';
+      }
       const ret = handler.call(
         createPluginContext(args, ctx),
         specifier,
@@ -163,6 +171,7 @@ export function bindingifyResolveDynamicImport(
         attributes,
         importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
         importerAttributes: extraOptions.importerAttributes ?? {},
+        importerPhase: extraOptions.importerSourcePhase ? 'source' : 'evaluation',
       });
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>

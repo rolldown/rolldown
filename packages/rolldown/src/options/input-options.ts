@@ -47,6 +47,7 @@ export interface ChunkOptimizationOptions {
    * entry export signatures. This pass also covers safe empty-facade cleanup.
    *
    * @default true
+   * @since 1.0.1
    */
   mergeCommonChunks?: boolean;
   /**
@@ -56,6 +57,7 @@ export interface ChunkOptimizationOptions {
    * are guaranteed to be loaded by every importer of that dynamic entry.
    *
    * @default true
+   * @since 1.0.1
    */
   avoidRedundantChunkLoads?: boolean;
 }
@@ -108,18 +110,21 @@ export interface WatcherFileWatcherOptions {
    * Whether to use debounced event delivery at the filesystem level.
    * This coalesces rapid filesystem events before they reach the build coordinator.
    * @default false
+   * @since 1.0.0-rc.8
    */
   useDebounce?: boolean;
   /**
    * Debounce delay in milliseconds for fs-level debounced watchers.
    * Only used when {@linkcode useDebounce} is `true`.
    * @default 10
+   * @since 1.0.0-rc.8
    */
   debounceDelay?: number;
   /**
    * Tick rate in milliseconds for the debouncer's internal polling.
    * Only used when {@linkcode useDebounce} is `true`.
    * When undefined, auto-selects 1/4 of debounceDelay.
+   * @since 1.0.0-rc.8
    */
   debounceTickRate?: number;
 }
@@ -269,6 +274,7 @@ export type OptimizationOptions = {
    * ```
    *
    * @default { mode: 'smart', pass: 1 }
+   * @since 1.0.0-beta.24
    */
   inlineConst?: boolean | { mode?: 'all' | 'smart'; pass?: number };
 
@@ -284,6 +290,7 @@ export type OptimizationOptions = {
    * @default
    * - `false` if the platform is `'neutral'`
    * - `true` for other platforms
+   * @since 1.0.0-beta.30
    */
   pifeForModuleWrappers?: boolean;
 };
@@ -579,6 +586,7 @@ export interface InputOptions {
      * console.log(url);
      * ```
      * @default false
+     * @since 0.15.0
      */
     resolveNewUrlToAsset?: boolean;
     /**
@@ -597,6 +605,7 @@ export interface InputOptions {
      * > Try to sort the modules by their module id if possible (Since rolldown scope hoist all modules in the chunk, we only try to sort those modules by module id if we could ensure runtime behavior is correct after sorting).
      *
      * @default 'exec-order'
+     * @since 1.0.0-beta.25
      */
     chunkModulesOrder?: ChunkModulesOrder;
     /**
@@ -607,6 +616,7 @@ export interface InputOptions {
      * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. These comments could be removed by the minifier.
      * - `full`: Same as `simple`, and also attach comments that tell why each chunk exists. These chunk comments use legal comment syntax, so they won't be removed by the minifier.
      *
+     * @since 1.0.0-beta.10
      * @default 'simple'
      *
      * {@include ./docs/experimental-attach-debug-info.md}
@@ -667,6 +677,7 @@ export interface InputOptions {
      * > If you want to learn more, you can check out the example here: [examples/chunk-import-map](https://github.com/rolldown/rolldown/tree/main/examples/chunk-import-map)
      *
      * @default false
+     * @since 1.0.0-beta.28
      */
     chunkImportMap?:
       | boolean
@@ -688,11 +699,13 @@ export interface InputOptions {
      * check until the wrap plan stops growing.
      *
      * @default false
+     * @since 1.0.0-beta.28
      */
     onDemandWrapping?: boolean;
     /**
      * Enable incremental build support. Required to be used with `watch` mode.
      * @default false
+     * @since 1.0.0-beta.28
      */
     incrementalBuild?: boolean;
     /**
@@ -706,6 +719,7 @@ export interface InputOptions {
      * as they could affect execution order guarantees.
      *
      * @default true
+     * @since 1.0.0-beta.59
      */
     chunkOptimization?: boolean | ChunkOptimizationOptions;
     /**
@@ -719,6 +733,7 @@ export interface InputOptions {
      *
      * @see {@link https://rolldown.rs/in-depth/lazy-barrel-optimization | Lazy Barrel Documentation}
      * @default false
+     * @since 1.0.0-rc.2
      */
     lazyBarrel?: boolean;
     /**
@@ -736,6 +751,7 @@ export interface InputOptions {
      * @see {@link https://rolldown.rs/in-depth/import-attributes | Import Attributes}
      * @see {@link https://github.com/rolldown/rolldown/discussions/11217 | RFC}
      * @default false
+     * @since 1.3.0
      */
     importAttributes?: boolean;
     /**
@@ -757,6 +773,7 @@ export interface InputOptions {
      * @see {@link https://github.com/rolldown/rolldown/issues/11980 | Tracking issue}
      * @see {@link https://github.com/tc39/proposal-defer-import-eval | Proposal}
      * @default false
+     * @since 1.4.0
      */
     importDefer?: boolean;
     /**
@@ -871,6 +888,7 @@ export interface InputOptions {
      *
      * @see {@link https://rolldown.rs/in-depth/source-phase-imports | Source Phase Imports Documentation}
      * @default `'fetch'` for the `browser` platform, `'fs'` for the `node` platform, and `'preserve'` for the `neutral` platform
+     * @since 1.5.0
      */
     wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs';
   };
@@ -937,6 +955,7 @@ export interface InputOptions {
    * [Build Report guide](/in-depth/build-report) for the files and how to compare builds.
    *
    * @experimental
+   * @since 1.0.0-beta.58
    */
   devtools?: {
     sessionId?: string;
@@ -944,6 +963,8 @@ export interface InputOptions {
      * `'full'` (default): write JSON-lines devtools logs.
      * `'report'`: write a small build report to `node_modules/.rolldown/report/` instead.
      * Any other value fails the build.
+     *
+     * @since 1.2.16
      */
     mode?: 'full' | 'report';
   };
@@ -958,6 +979,8 @@ export interface InputOptions {
   preserveEntrySignatures?: false | 'strict' | 'allow-extension' | 'exports-only';
   /**
    * Configure optimization features for the bundler.
+   *
+   * @since 1.0.0-beta.24
    */
   optimization?: OptimizationOptions;
   /**
@@ -980,6 +1003,7 @@ export interface InputOptions {
    * Configures TypeScript configuration file resolution and usage.
    * {@include ./docs/tsconfig.md}
    * @default true
+   * @since 1.0.0-beta.34
    */
   tsconfig?: boolean | string;
 }

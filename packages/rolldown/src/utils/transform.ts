@@ -74,6 +74,7 @@ function withDefaultCwd(options: TransformOptions | null | undefined) {
  *
  * @category Utilities
  * @experimental
+ * @since 1.0.0-rc.4
  */
 export async function transform(
   filename: string,
@@ -111,6 +112,7 @@ export async function transform(
  *
  * @category Utilities
  * @experimental
+ * @since 1.0.0-rc.4
  */
 export function transformSync(
   filename: string,

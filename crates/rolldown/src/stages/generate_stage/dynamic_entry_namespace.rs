@@ -199,6 +199,43 @@ impl GenerateStage<'_> {
     leaks
   }
 
+  /// Retained dynamic facades can forward a namespace object already used by static code.
+  /// Keep the facade's evaluation boundary, but have `import()` read that same object.
+  pub(super) fn extract_retained_dynamic_entry_namespaces(&self, chunk_graph: &mut ChunkGraph) {
+    if !self.options.format.is_esm() {
+      return;
+    }
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      let ChunkKind::EntryPoint { module, .. } = chunk.kind else { continue };
+      if !is_pure_dynamic_entry_chunk(chunk)
+        || !chunk_graph.chunk_is_live(chunk_idx)
+        || !chunk.modules.is_empty()
+        || chunk_graph.entry_module_to_entry_chunk.get(&module) != Some(&chunk_idx)
+      {
+        continue;
+      }
+      let meta = &self.link_output.metas[module];
+      if !meta.namespace_included
+        || !chunk_graph.module_is_in_live_chunk(module)
+        || !self.dynamic_entry_namespace_is_observable(chunk_graph, chunk_idx, module)
+        || !self.link_output.module_table[module]
+          .as_normal()
+          .is_some_and(|module| module.exports_kind.is_esm())
+        || meta.wrapped_by_import_defer
+        || meta.dynamic_defer_target
+        || chunk_graph.lazy_dynamic_defer_host(module, meta).is_some()
+        || self.dynamic_entry_extraction_skip_reason(chunk_graph, chunk_idx, module).is_some()
+      {
+        continue;
+      }
+      chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
+        .entry(chunk_idx)
+        .or_default()
+        .insert(module);
+    }
+  }
+
   /// Whether the runtime can go into `target_chunk_idx` when that chunk is a pure dynamic entry
   /// chunk. When a consumer other than the host uses helpers, the host exports them, and the
   /// namespace of `import()` gets the helper keys. This is harmless only when no code can see the

@@ -32,6 +32,7 @@
     "diff": "catalog:",
     "estree-toolkit": "catalog:",
     "micromatch": "catalog:",
+    "oxc-parser": "catalog:",
     "web-tree-sitter": "catalog:"
   }
 }

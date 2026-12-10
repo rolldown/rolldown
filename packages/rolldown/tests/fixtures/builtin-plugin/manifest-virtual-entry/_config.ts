@@ -40,8 +40,9 @@ export default defineTest({
 
     // @ts-ignore
     const defaultManifest = await import('./dist/manifest-default.json');
+    // The depth depends on the binding's cwd, which is `/` under WASI.
     expect(Object.keys(defaultManifest.default)).toEqual([
-      path.relative(root, 'virtual:entry').replaceAll('\\', '/'),
+      expect.stringMatching(/^(\.\.\/)+virtual:entry$/),
     ]);
   },
 });

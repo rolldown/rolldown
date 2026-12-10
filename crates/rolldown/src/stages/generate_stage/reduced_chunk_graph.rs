@@ -786,7 +786,7 @@ impl<'a> ReducedChunkGraph<'a> {
     let entries: Vec<CheckedEntry<'_>> = entry_bits
       .iter()
       .copied()
-      .zip(entry_orders.walk(orders.module_table, &entry_bits))
+      .zip(entry_orders.walk(&entry_bits))
       .filter(|(_, entry)| !entry.runs_an_atom_out_of_order && classes.insert(entry.class))
       .collect();
     let breaks = self.breaks_order(

@@ -16,9 +16,8 @@ use super::GenerateStage;
 /// A dynamic entry runs after the modules that every importer has loaded already
 /// (`already_loaded_atoms_by_entry`), so its walk gives them no position: they ran before any
 /// module of the entry, and the entries that load them check their order.
-///
-/// Each walk takes the module table, so that the walks can outlive a borrow of the stage.
 pub(super) struct EntryOrders<'a> {
+  module_table: &'a ModuleTable,
   entry_module_by_bit: &'a [ModuleIdx],
   order_sensitive: &'a IndexVec<ModuleIdx, bool>,
   module_to_atom_idx: &'a IndexVec<ModuleIdx, Option<usize>>,
@@ -94,6 +93,7 @@ impl EntryOrder {
 
 impl<'a> EntryOrders<'a> {
   pub(super) fn new(
+    module_table: &'a ModuleTable,
     entry_module_by_bit: &'a [ModuleIdx],
     order_sensitive: &'a IndexVec<ModuleIdx, bool>,
     module_to_atom_idx: &'a IndexVec<ModuleIdx, Option<usize>>,
@@ -101,6 +101,7 @@ impl<'a> EntryOrders<'a> {
     already_loaded_atoms_by_entry: &'a [BitSet],
   ) -> Self {
     Self {
+      module_table,
       entry_module_by_bit,
       order_sensitive,
       module_to_atom_idx,
@@ -117,12 +118,8 @@ impl<'a> EntryOrders<'a> {
 
   /// See `EntryOrder::class`. `exited` holds the modules of the walk in the order they run, so the
   /// entry module comes last.
-  fn class_of(
-    &mut self,
-    module_table: &ModuleTable,
-    entry_module: ModuleIdx,
-    exited: &[ModuleIdx],
-  ) -> usize {
+  fn class_of(&mut self, entry_module: ModuleIdx, exited: &[ModuleIdx]) -> usize {
+    let module_table = self.module_table;
     let statically_imported = self.statically_imported.get_or_insert_with(|| {
       let mut imported = IndexVec::from_vec(vec![false; module_table.modules.len()]);
       for module in &module_table.modules {
@@ -150,7 +147,7 @@ impl<'a> EntryOrders<'a> {
 
   /// See `CommonRanBefore`. The entries whose atom is loaded already have nothing that ran before
   /// them, so they do not count.
-  fn common_ran_before(&self, module_table: &ModuleTable) -> CommonRanBefore {
+  fn common_ran_before(&self) -> CommonRanBefore {
     let mut atoms: Option<BitSet> = None;
     for (loaded_atoms, &entry_module) in
       self.already_loaded_atoms_by_entry.iter().zip(self.entry_module_by_bit)
@@ -166,7 +163,7 @@ impl<'a> EntryOrders<'a> {
     }
     let atoms = atoms.unwrap_or_else(|| BitSet::new(0));
     let reached = reached_outside_atoms(
-      module_table,
+      self.module_table,
       self.module_to_atom_idx,
       self.atom_modules,
       &atoms,
@@ -177,17 +174,14 @@ impl<'a> EntryOrders<'a> {
   }
 
   /// The orders of the entries of `entry_bits`, in that order.
-  pub(super) fn walk(
-    &mut self,
-    module_table: &ModuleTable,
-    entry_bits: &[usize],
-  ) -> Vec<&EntryOrder> {
+  pub(super) fn walk(&mut self, entry_bits: &[usize]) -> Vec<&EntryOrder> {
     for &entry_bit in entry_bits {
       if self.by_entry_bit.contains_key(&entry_bit) {
         continue;
       }
       let entry_module = self.entry_module_by_bit[entry_bit];
       let loaded_atoms = &self.already_loaded_atoms_by_entry[entry_bit];
+      let module_table = self.module_table;
       let module_to_atom_idx = self.module_to_atom_idx;
       let order_sensitive = self.order_sensitive;
       // A dynamic entry without importers counts every atom as loaded already, its own one too, so
@@ -195,7 +189,7 @@ impl<'a> EntryOrders<'a> {
       let has_ran_before =
         !loaded_atoms.is_empty() && !is_in_atoms(module_to_atom_idx, loaded_atoms, entry_module);
       if has_ran_before && self.common_ran_before.is_none() {
-        self.common_ran_before = Some(self.common_ran_before(module_table));
+        self.common_ran_before = Some(self.common_ran_before());
       }
       let ran_before = self.common_ran_before.as_ref().filter(|_| has_ran_before).map(|common| {
         let mut own_atoms = loaded_atoms.clone();
@@ -219,7 +213,7 @@ impl<'a> EntryOrders<'a> {
         &mut self.entered,
       );
       drop(ran_before);
-      let class = self.class_of(module_table, entry_module, &exited);
+      let class = self.class_of(entry_module, &exited);
       let order = entry_order(module_table, order_sensitive, module_to_atom_idx, &exited, class);
       self.by_entry_bit.insert(entry_bit, order);
     }

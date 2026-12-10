@@ -731,7 +731,7 @@ impl GenerateStage<'_> {
 
   /// The entry module behind each entry bit, in the bit order `determine_reachable_modules_for_entry`
   /// assigns (`link_output.entries` flattened, one bit per entry point).
-  pub(super) fn flattened_entry_modules(&self) -> Vec<ModuleIdx> {
+  fn flattened_entry_modules(&self) -> Vec<ModuleIdx> {
     self
       .link_output
       .entries
@@ -1398,6 +1398,7 @@ impl GenerateStage<'_> {
         module_table: &self.link_output.module_table,
       },
       EntryOrders::new(
+        &self.link_output.module_table,
         flattened_entry_modules,
         &order.order_sensitive,
         module_to_atom_idx,

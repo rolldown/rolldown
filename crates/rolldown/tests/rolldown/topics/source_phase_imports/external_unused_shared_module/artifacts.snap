@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import "./shared.js";
+// a.js
+console.log("a");
+
+```
+
+## b.js
+
+```js
+import "./shared.js";
+// b.js
+console.log("b", 1);
+
+```
+
+## shared.js
+
+```js
+import source unused from "wasm-pkg/add.wasm";
+
+```

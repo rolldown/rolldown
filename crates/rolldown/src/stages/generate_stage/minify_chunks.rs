@@ -87,16 +87,23 @@ impl ChunkMinifier {
     is_minifiable_ecma_chunk(chunk)
   }
 
-  /// Minifies one chunk's code, returning the new code and its map chained onto `map`.
+  /// Minifies one chunk's code, returning the new code and its map chained onto `map`. With
+  /// `keep_imports`, no import declaration loses a binding, even an unused one.
   #[tracing::instrument(level = "debug", skip_all)]
   pub fn minify(
     &self,
     content: String,
     map: Option<SourceMap>,
     filename: &str,
+    keep_imports: bool,
   ) -> BuildResult<(String, Option<SourceMap>)> {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
+    let mut minify_options = self.minify_options.clone();
+    if keep_imports && let Some(compress) = &mut minify_options.compress {
+      // oxc reads this flag only to keep the bindings of an import declaration.
+      compress.treeshake.invalid_import_side_effects = true;
+    }
     let (minified_content, detached_new_map, chunk_property_mangle_cache) = {
       // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
       let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
@@ -106,7 +113,7 @@ impl ChunkMinifier {
         has_map,
         filename,
         self.compress,
-        self.minify_options.clone(),
+        minify_options,
         self.codegen_options.clone(),
       )?;
       let detached = new_map.map(|m| {

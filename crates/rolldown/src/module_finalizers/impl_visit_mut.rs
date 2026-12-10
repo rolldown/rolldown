@@ -1,5 +1,5 @@
 use oxc::ast::AstType;
-use oxc::ast::ast::{AssignmentTarget, AssignmentTargetWithDefault, JSXMemberExpression};
+use oxc::ast::ast::{AssignmentTarget, JSXMemberExpression};
 use oxc::{
   allocator::{self, GetAllocator, ReplaceWith, TakeIn},
   ast::{
@@ -24,7 +24,7 @@ use rolldown_error::EmptyImportMetaKind;
 
 use crate::{
   module_finalizers::{FinalizedExprProcessHint, KeepNameId, ModuleWrapperMode, TraverseState},
-  types::linking_metadata::DeferredAccess,
+  types::linking_metadata::{DeferredAccess, SharedDeferredEagerInit},
   utils::renamer::cjs_wrapper_fixed_params,
 };
 
@@ -33,24 +33,6 @@ use super::ScopeHoistingFinalizer;
 const CJS_AMBIENT_PATHS: [(&str, &str); 2] = [("__dirname", "dirname"), ("__filename", "filename")];
 
 impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
-  fn preserve_initializer_name(&self, pattern: &BindingPattern<'ast>, init: &mut Expression<'ast>) {
-    if self.ctx.options.keep_names
-      && let BindingPattern::BindingIdentifier(id) = pattern
-    {
-      self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
-    }
-  }
-
-  fn process_keep_names_for_var_declaration(&self, decl: &mut ast::VariableDeclaration<'ast>) {
-    if self.ctx.options.keep_names {
-      for decl in &mut decl.declarations {
-        if let Some(init) = &mut decl.init {
-          self.preserve_initializer_name(&decl.id, init);
-        }
-      }
-    }
-  }
-
   /// Preserve the enclosing declaration when a catch/var name group is split to avoid an import.
   /// See internal-docs/renaming/implementation.md.
   fn preserve_renamed_catch_vars(&mut self, program: &mut ast::Program<'ast>) {
@@ -319,6 +301,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           body_kind: EsmWrapperBodyKind::Sync,
           decl_kind: EsmWrapperDeclKind::HoistedFunction,
           state: None,
+          async_deps: allocator::Vec::new_in(&ast_builder),
         },
         &ast_builder,
       ));
@@ -389,13 +372,6 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    // Drop the hashbang since we already store them in ast_scan phase and
-    // we don't want oxc to generate hashbang statement and directives in module level since we already handle
-    // them in chunk level
-    program.hashbang.take();
-    program.directives.clear();
-    // init namespace_alias_symbol_id
-
     let last_import_stmt_idx = self.remove_unused_top_level_stmt(program);
 
     // Runs after `remove_unused_top_level_stmt` so statement-position init calls already sit in
@@ -829,7 +805,8 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         match self.generate_finalized_expr_for_reference(id_ref, false) {
           Some(expr) => {
             prop.value = expr;
-            prop.shorthand = false;
+            // Oxc codegen prints `__proto__: value`, which sets the prototype, unless this flag stays set.
+            prop.shorthand = prop.key.is_specific_id("__proto__");
           }
           None => {
             id_ref.reference_id.get_mut().take();
@@ -847,40 +824,11 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     walk_js_mut::walk_object_pattern(self, pat);
   }
 
-  fn visit_assignment_pattern(&mut self, it: &mut ast::AssignmentPattern<'ast>) {
-    self.preserve_initializer_name(&it.left, &mut it.right);
-    walk_js_mut::walk_assignment_pattern(self, it);
-  }
-
-  fn visit_formal_parameter(&mut self, it: &mut ast::FormalParameter<'ast>) {
-    if let Some(init) = &mut it.initializer {
-      self.preserve_initializer_name(&it.pattern, init);
-    }
-    walk_js_mut::walk_formal_parameter(self, it);
-  }
-
-  fn visit_assignment_target_with_default(&mut self, it: &mut AssignmentTargetWithDefault<'ast>) {
-    if self.ctx.options.keep_names
-      && let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.binding
-    {
-      let name = id.reference_id.get().map(KeepNameId::ReferenceId);
-      self.process_keep_name_for_expression(name, &mut it.init);
-    }
-    walk_js_mut::walk_assignment_target_with_default(self, it);
-  }
-
   fn visit_assignment_target_property(
     &mut self,
     property: &mut ast::AssignmentTargetProperty<'ast>,
   ) {
     if let ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(prop) = property {
-      let prop = &mut **prop;
-      if self.ctx.options.keep_names
-        && let Some(init) = &mut prop.init
-      {
-        let name = prop.binding.reference_id.get().map(KeepNameId::ReferenceId);
-        self.process_keep_name_for_expression(name, init);
-      }
       if let Some(target) =
         self.generate_finalized_simple_assignment_target_for_reference(&prop.binding)
       {
@@ -925,9 +873,6 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_for_statement_init(&mut self, it: &mut ast::ForStatementInit<'ast>) {
-    if let ast::ForStatementInit::VariableDeclaration(decl) = it {
-      self.process_keep_names_for_var_declaration(decl);
-    }
     walk_js_mut::walk_for_statement_init(self, it);
     if self.state.contains(TraverseState::TopLevel)
       && self.needs_hosted_top_level_binding
@@ -962,7 +907,13 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     // keep_name transformation
     match it {
       ast::Declaration::VariableDeclaration(decl) => {
-        self.process_keep_names_for_var_declaration(decl);
+        for decl in &mut decl.declarations {
+          let (BindingPattern::BindingIdentifier(id), Some(init)) = (&decl.id, decl.init.as_mut())
+          else {
+            continue;
+          };
+          self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
+        }
       }
       ast::Declaration::FunctionDeclaration(decl) => {
         let keep_name_id =
@@ -1045,15 +996,26 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `function init_foo() { return (init_foo = __esmMin(() => { <statements> }))(); }` or the
   /// `var` form, at the end of `program`.
   fn push_esm_wrapper_stmt(
-    &self,
+    &mut self,
     program: &mut ast::Program<'ast>,
     wrapper_ref: SymbolRef,
     statements: allocator::Vec<'ast, Statement<'ast>>,
     dependency_count: usize,
     wrapper_mode: ModuleWrapperMode,
   ) {
-    let (esm_ref_expr, _) =
-      self.finalized_expr_for_symbol_ref(self.esm_wrapper_runtime_ref(), false, false);
+    let async_deps = self.async_dep_inits.take();
+    let use_esm_async = async_deps.is_some();
+    let esm_ref = if use_esm_async {
+      self.canonical_ref_for_runtime("__esmAsync")
+    } else {
+      self.esm_wrapper_runtime_ref()
+    };
+    let async_body = if use_esm_async {
+      self.ctx.linking_info.has_own_tla
+    } else {
+      self.ctx.linking_info.is_tla_or_contains_tla_dependency
+    };
+    let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
     let wrap_ref_name = self.canonical_name_for(wrapper_ref);
     program.body.push(Statement::new_esm_wrapper_stmt(
       EsmWrapperStmtOptions {
@@ -1073,13 +1035,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         } else {
           EsmWrapperCallKind::Plain
         },
-        body_kind: if self.ctx.linking_info.is_tla_or_contains_tla_dependency {
-          EsmWrapperBodyKind::Async
-        } else {
-          EsmWrapperBodyKind::Sync
-        },
+        body_kind: if async_body { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
         decl_kind: self.esm_wrapper_decl_kind(wrapper_mode),
         state: self.esm_wrapper_state(dependency_count),
+        async_deps: async_deps.unwrap_or_else(|| allocator::Vec::new_in(self)),
       },
       self,
     ));
@@ -1090,7 +1049,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// printed with an empty closure, so the text has no code of the module, and its only `{}` is
   /// the closure body.
   fn group_root_wrapper_text(
-    &self,
+    &mut self,
     program: &mut ast::Program<'ast>,
     wrapper_ref: SymbolRef,
     wrapper_mode: ModuleWrapperMode,
@@ -1146,14 +1105,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `__esmEnd` and `__esmFail`.
   fn esm_wrapper_state(&self, dependency_count: usize) -> Option<EsmWrapperState<'ast>> {
     let deps = self.ctx.linking_info.import_defer_tracked_deps.as_ref()?;
-    let elements = deps.iter().filter_map(|&dep| {
-      let wrapper_ref = self.ctx.linking_infos[dep].wrapper_ref?;
-      Some(self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into())
-    });
-    let array =
-      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
     Some(EsmWrapperState {
-      deps: Expression::new_arrow_returning(array, self),
+      deps: self.deferred_deps_callback(deps),
       dependency_count,
       own_tla: self.ctx.module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
       end_and_fail: self.ctx.linking_info.is_tla_or_contains_tla_dependency.then(|| {
@@ -1163,6 +1116,122 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         )
       }),
     })
+  }
+
+  /// The readiness walk asks this hoisted function for its record. Eager initialization uses
+  /// only real module wrappers or separate `eager_*` helpers, so this record stays unevaluated
+  /// and always leads to its dependencies. When the barrel also owns an async `eager_*` helper,
+  /// prepend it so `__esmPrepare` and `__esmDefer` observe state `4` (`evaluating-async`) while
+  /// the helper is still settling after its TLA leaves complete.
+  pub(super) fn shared_deferred_deps_stmt(&self, symbol: SymbolRef) -> Statement<'ast> {
+    let async_eager_init = self
+      .ctx
+      .linking_info
+      .is_tla_or_contains_tla_dependency
+      .then(|| self.ctx.linking_info.shared_deferred_eager_init.as_ref().map(|eager| eager.symbol))
+      .flatten();
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements: allocator::Vec::new_in(self),
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: EsmWrapperBodyKind::Sync,
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback_with_leading(
+            async_eager_init,
+            self.ctx.linking_info.import_defer_tracked_deps.as_ref().unwrap(),
+          ),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: None,
+        }),
+        async_deps: allocator::Vec::new_in(self),
+      },
+      self,
+    )
+  }
+
+  /// Hoisted eager initializer shared by importers of a removed tracked barrel. Kept separate from
+  /// `shared_deferred_deps_stmt` so eager calls never complete the readiness lookup.
+  pub(super) fn shared_deferred_eager_init_stmt(
+    &self,
+    eager_init: &SharedDeferredEagerInit,
+  ) -> Statement<'ast> {
+    let is_tla = self.ctx.linking_info.is_tla_or_contains_tla_dependency;
+    let mut statements = allocator::Vec::with_capacity_in(eager_init.targets.len(), self);
+    for &target_idx in &eager_init.targets {
+      let target_meta = &self.ctx.linking_infos[target_idx];
+      let (init_ref, is_tracked, tla_tainted, mark_pure) =
+        if let Some(nested) = &target_meta.shared_deferred_eager_init {
+          (nested.symbol, true, target_meta.is_tla_or_contains_tla_dependency, false)
+        } else {
+          let target = self
+            .ctx
+            .order_wrap_state
+            .esm_init_target(target_idx, target_meta)
+            .expect("shared deferred eager init target should have a wrapper");
+          (
+            target.wrapper_ref,
+            target_meta.import_defer_tracked_deps.is_some(),
+            target.tla_tainted,
+            self.ctx.final_esm_init_metadata.init_is_noop(target_idx),
+          )
+        };
+      let call = self.tracked_init_call_expr(
+        init_ref,
+        is_tracked,
+        tla_tainted,
+        Some(eager_init.symbol),
+        mark_pure,
+        SPAN,
+      );
+      statements.push(Statement::new_expression_statement(SPAN, call, self));
+    }
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(eager_init.symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements,
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: if is_tla { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback(&[]),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: is_tla.then(|| {
+            (
+              self.finalized_expr_for_runtime_symbol("__esmEnd"),
+              self.finalized_expr_for_runtime_symbol("__esmFail"),
+            )
+          }),
+        }),
+        async_deps: allocator::Vec::new_in(self),
+      },
+      self,
+    )
+  }
+
+  fn deferred_deps_callback(&self, deps: &[rolldown_common::ModuleIdx]) -> Expression<'ast> {
+    self.deferred_deps_callback_with_leading(None, deps)
+  }
+
+  fn deferred_deps_callback_with_leading(
+    &self,
+    leading: Option<SymbolRef>,
+    deps: &[rolldown_common::ModuleIdx],
+  ) -> Expression<'ast> {
+    let elements = leading
+      .into_iter()
+      .chain(deps.iter().filter_map(|&dep| self.ctx.linking_infos[dep].deferred_readiness_ref()))
+      .map(|wrapper_ref| self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into());
+    let array =
+      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
+    Expression::new_arrow_returning(array, self)
   }
 
   /// The deferred access of `expr`, if any. For `'foo' in ns` with a CommonJS module, it also
@@ -1279,6 +1348,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         // A tag is called like a callee: a bridge member tag keeps `this === undefined`.
         if let Some(new_tag) = self.try_rewrite_bridge_callee(&tagged.tag) {
           tagged.tag = new_tag;
+        }
+      }
+      // `import.source()`, see internal-docs/source-phase-imports/implementation.md
+      ast::Expression::ImportExpression(import_expr)
+        if matches!(import_expr.phase, Some(ast::ImportPhase::Source)) =>
+      {
+        if self.try_rewrite_source_phase_import_expression(expr) {
+          return;
         }
       }
       // inline dynamic import

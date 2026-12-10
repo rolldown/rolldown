@@ -19,24 +19,42 @@ exports.hasFileURLToPath = hasFileURLToPath;
 
 # Variant: iife: [format: Iife]
 
+## warnings
+
+### MISSING_GLOBAL_NAME
+
+```text
+[MISSING_GLOBAL_NAME] No name was provided for external module "node:url" in "output.globals" – guessing "node_url".
+
+```
+
 ## Assets
 
 ### main.cjs
 
 ```js
-var bundle = (function(exports) {
+var bundle = (function(exports, node_url) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	// HIDDEN [\0rolldown/runtime.js]
 	// barrel.js
 	var barrel_exports = /* @__PURE__ */ __exportAll({}, 2);
-	__reExport(barrel_exports, require("node:path"));
+	__reExport(barrel_exports, node_url);
 	exports.hasFileURLToPath = Object.keys(barrel_exports).includes("fileURLToPath");
 	return exports;
-})({});
+})({}, node_url);
 
 ```
 
 # Variant: umd: [format: Umd]
+
+## warnings
+
+### MISSING_GLOBAL_NAME
+
+```text
+[MISSING_GLOBAL_NAME] No name was provided for external module "node:url" in "output.globals" – guessing "node_url".
+
+```
 
 ## Assets
 
@@ -44,13 +62,13 @@ var bundle = (function(exports) {
 
 ```js
 (function(global, factory) {
-	typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define(["exports"], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.bundle = {}));
-})(this, function(exports) {
+	typeof exports === "object" && typeof module !== "undefined" ? factory(exports, require("node:path")) : typeof define === "function" && define.amd ? define(["exports", "node:path"], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.bundle = {}, global.node_url));
+})(this, function(exports, node_url) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	// HIDDEN [\0rolldown/runtime.js]
 	// barrel.js
 	var barrel_exports = /* @__PURE__ */ __exportAll({}, 2);
-	__reExport(barrel_exports, require("node:path"));
+	__reExport(barrel_exports, node_url);
 	exports.hasFileURLToPath = Object.keys(barrel_exports).includes("fileURLToPath");
 });
 

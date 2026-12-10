@@ -312,8 +312,7 @@ export interface ResolveIdExtraOptions {
 /** @inline */
 export interface LoadExtraOptions {
   /**
-   * The module id without import attributes. Read the file from it. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes. Read the file from it.
    */
   rawId: string;
   /**
@@ -322,14 +321,20 @@ export interface LoadExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules. The source module gives the source of the file at `rawId`, for example the
+   * `WebAssembly.Module` of a `.wasm` file.
+   */
+  phase: 'evaluation' | 'source';
 }
 
 /** @inline */
 export interface TransformExtraOptions {
   moduleType: ModuleType;
   /**
-   * The module id without import attributes. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes.
    */
   rawId: string;
   /**
@@ -338,6 +343,12 @@ export interface TransformExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules.
+   */
+  phase: 'evaluation' | 'source';
   /**
    * @experimental
    */
@@ -550,9 +561,9 @@ export interface FunctionPluginHooks {
   [DEFINED_HOOK_NAMES.load]: (
     this: PluginContext,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from
      * {@linkcode LoadExtraOptions.rawId | options.rawId}.
      */
     id: string,
@@ -575,9 +586,9 @@ export interface FunctionPluginHooks {
     this: TransformPluginContext,
     code: string,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from `meta.rawId`.
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from `meta.rawId`.
      */
     id: string,
     meta: TransformExtraOptions,

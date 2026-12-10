@@ -1,0 +1,8 @@
+{
+  "config": {
+    "platform": "node",
+    "experimental": {
+      "resolveNewUrlToAsset": true
+    }
+  }
+}

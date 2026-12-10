@@ -1,12 +1,12 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, SymbolId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
-  MemberExprRefResolutionMap, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType, NormalModule,
-  OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolRef, SymbolRefDb, WrapKind,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
+  NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
+  SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -30,6 +30,43 @@ pub struct DeferredCjsNamespace {
   pub symbol_ref: SymbolRef,
   /// The facade statement that declares `symbol_ref`.
   pub stmt_info_idx: StmtInfoIdx,
+}
+
+/// The readiness list shared by importers of a removed wrapper. Requests for the original
+/// module never evaluate this lookup. See internal-docs/import-defer/implementation.md.
+#[derive(Debug, Clone, Copy)]
+pub struct SharedDeferredDeps {
+  pub symbol: SymbolRef,
+  pub stmt: StmtInfoIdx,
+  /// The lookup is the only output of an otherwise excluded module.
+  pub lookup_only: bool,
+}
+
+/// The eager initializer shared by importers of a removed tracked barrel. Kept separate from
+/// [`SharedDeferredDeps`] so eager calls never complete the readiness lookup and never expose
+/// `wrapper_ref` to unrelated selective imports through the barrel.
+/// See internal-docs/import-defer/implementation.md.
+#[derive(Debug, Clone)]
+pub struct SharedDeferredEagerInit {
+  pub symbol: SymbolRef,
+  pub targets: Vec<ModuleIdx>,
+  /// True when the module had no included original statements before `contract_tracked_dependencies`.
+  pub synthetic_only: bool,
+}
+
+/// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
+/// declaring module's side effects and initialization, not for a runtime binding.
+#[derive(Debug, Default)]
+pub struct InlinedConstantReads {
+  pub symbols: FxHashSet<(StmtInfoIdx, SymbolId)>,
+  pub members: FxHashSet<NodeId>,
+}
+
+#[derive(Debug)]
+pub struct InlinedDynamicNamespace {
+  /// This link-time alias resolves to the ordinary namespace binding in the output.
+  pub alias: SymbolRef,
+  pub referenced_symbols: Vec<SymbolOrMemberExprRef>,
 }
 
 /// Module metadata about linking
@@ -138,6 +175,8 @@ pub struct LinkingMetadata {
   /// source order. A tracked wrapper (`__esmState`) exposes its state and these dependencies
   /// for the `__esmDefer` readiness walk. See internal-docs/import-defer/implementation.md.
   pub import_defer_tracked_deps: Option<Vec<ModuleIdx>>,
+  pub shared_deferred_deps: Option<SharedDeferredDeps>,
+  pub shared_deferred_eager_init: Option<SharedDeferredEagerInit>,
   /// Only this synchronous wrapper can be active at a read; no graph record is necessary.
   pub deferred_self_check: bool,
   /// The local bindings of `import defer * as ns from './x'` in this module where `./x` is a
@@ -155,6 +194,9 @@ pub struct LinkingMetadata {
   pub is_tla_or_contains_tla_dependency: bool,
   /// The place of the module in a deferred group (`GenerateStage::group_deferred_modules`).
   pub concatenated_wrapped_module_kind: ConcatenateWrappedModuleKind,
+  /// The module has a top-level `await` of its own (not only a dependency that has one).
+  pub has_own_tla: bool,
+  pub uses_esm_async: bool,
   /// Used to to track a facade binding referenced cjs module
   /// included reexport symbol from commonjs module
   pub named_import_to_cjs_module: FxHashMap<SymbolRef, ModuleIdx>,
@@ -168,15 +210,16 @@ pub struct LinkingMetadata {
   /// Set when the runtime module has side effects (e.g. dev/HMR mode).
   pub has_side_effectful_runtime_dep: bool,
   pub module_namespace_included_reason: ModuleNamespaceIncludedReason,
+  pub inlined_dynamic_namespace: Option<Box<InlinedDynamicNamespace>>,
   /// Final decision on whether this module's namespace object is retained in the output.
   /// Computed by [`crate::stages::generate_stage`]'s `finalized_module_namespace_ref_usage`
   /// from `module_namespace_included_reason` together with the module's `exports_kind` and
   /// `has_dynamic_exports`; only meaningful for passes that run after it.
   pub namespace_included: bool,
-  /// When `true` (only under `preserveModules` with ESM output), this module's preserved chunk
+  /// When `true` (only under `preserveModules` with ESM or CJS output), this module's preserved chunk
   /// exports its exact static namespace interface, so other chunks import it natively via
-  /// `import * as ns from './module.js'` and this module neither emits nor exports a synthesized
-  /// `__exportAll` namespace object.
+  /// `import * as ns from './module.js'` or `require('./module.cjs')` and this module neither emits
+  /// nor exports a synthesized `__exportAll` namespace object.
   pub native_chunk_namespace: bool,
   /// Tracks which statements in this module are included after tree-shaking.
   /// Each entry corresponds to a statement in the module's `stmt_infos`.
@@ -184,11 +227,33 @@ pub struct LinkingMetadata {
   /// Known branch decisions shared by dependency pruning and AST finalization.
   /// `if`/ternary: whether the consequent executes; logical expression: whether the RHS executes.
   pub constant_branches: FxHashMap<NodeId, bool>,
+  /// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
+  /// declaring module's side effects and initialization, not for a runtime binding.
+  pub inlined_constant_reads: Option<Box<InlinedConstantReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
 }
 
 impl LinkingMetadata {
+  pub fn is_native_namespace(&self, module: &Module, symbol: SymbolRef) -> bool {
+    self.native_chunk_namespace && module.namespace_object_ref() == Some(symbol)
+  }
+
+  pub fn has_included_wrapper(&self) -> bool {
+    self.wrapper_stmt_info.is_some_and(|stmt| self.stmt_info_included.has_bit(stmt))
+  }
+
+  pub fn deferred_readiness_ref(&self) -> Option<SymbolRef> {
+    self.shared_deferred_deps.map(|lookup| lookup.symbol).or(self.wrapper_ref)
+  }
+
+  /// Whether this module is kept solely to host synthetic deferred-import facades (`deps_*`
+  /// and/or `eager_*`) after tree shaking excluded all of its original statements.
+  pub fn is_synthetic_deferred_only(&self) -> bool {
+    self.shared_deferred_deps.is_some_and(|lookup| lookup.lookup_only)
+      || self.shared_deferred_eager_init.as_ref().is_some_and(|eager| eager.synthetic_only)
+  }
+
   pub fn commonjs_wrapper_helper(&self, profiler_names: bool) -> &'static str {
     if self.shared_deferred_cjs_target {
       "__commonJSShared"
@@ -196,6 +261,28 @@ impl LinkingMetadata {
       "__commonJS"
     } else {
       "__commonJSMin"
+    }
+  }
+
+  /// Whether `reference` inside `stmt_idx` of `module_idx` is a smart-inlined constant read kept
+  /// only for its declaring module's side effects, not for a runtime binding.
+  #[inline]
+  pub fn is_inlined_constant_read(
+    &self,
+    module_idx: ModuleIdx,
+    stmt_idx: StmtInfoIdx,
+    reference: &SymbolOrMemberExprRef,
+  ) -> bool {
+    let Some(reads) = self.inlined_constant_reads.as_deref() else {
+      return false;
+    };
+    match reference {
+      SymbolOrMemberExprRef::Symbol(symbol) => {
+        symbol.owner == module_idx && reads.symbols.contains(&(stmt_idx, symbol.symbol))
+      }
+      SymbolOrMemberExprRef::MemberExpr(member) => {
+        !member.is_write && reads.members.contains(&member.node_id)
+      }
     }
   }
 

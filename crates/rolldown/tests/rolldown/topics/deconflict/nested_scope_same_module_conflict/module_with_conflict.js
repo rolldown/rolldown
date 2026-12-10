@@ -12,4 +12,5 @@ export function test(a) {
   return a + '-test';
 }
 
-console.log(a);
+// A second read keeps DCE from inlining these bindings before deconflicting.
+console.log(a, a);

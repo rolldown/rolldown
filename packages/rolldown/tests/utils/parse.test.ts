@@ -48,6 +48,14 @@ test('parseSync records source-phase imports and reexports', () => {
   expect(result.module.staticExports[0]?.entries[0]?.importName).toEqual(sourceName);
 });
 
+test('parseSync exposes structured diagnostic codes on OxcError', () => {
+  const coded = parseSync('foo.ts', 'namespace N { export = value; }');
+  expect(coded.errors[0]?.code).toEqual({ scope: 'TS', name: '1063' });
+
+  const uncoded = parseSync('foo.js', 'const = 1;');
+  expect(uncoded.errors[0]?.code).toBeNull();
+});
+
 test('Visitor is supported', () => {
   const result = parseSync('foo.js', 'function greet() { return 1; }');
   const order: string[] = [];

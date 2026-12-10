@@ -27,7 +27,7 @@ Putting the title formatter and selection helper in one chunk would make the lis
 
 Automatic splitting keeps one copy of each module, even when putting a copy in each entry would reduce requests or preserve initialization order.
 The editor and preview see the same counter if the selection helper maintains state.
-[Inlining](./inline-common-chunks) can save a request by copying code.
+[Inlining](./inline-chunks) can save a request by copying code.
 
 ## Preserve initialization order {#respecting-execution-order-doesn-t-take-precedence}
 

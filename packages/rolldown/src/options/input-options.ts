@@ -173,7 +173,12 @@ export interface WatcherOptions {
   /**
    * Filter to prevent files from being watched.
    *
-   * Strings are treated as glob patterns.
+   * Strings are treated as glob patterns, with relative globs resolved against
+   * the build's {@linkcode InputOptions.cwd | cwd}.
+   *
+   * `exclude` is also passed to the underlying file watcher: a matching file,
+   * or a directory whose contents all match a glob (such as
+   * `'node_modules/**'`), is never watched or reported.
    *
    * @example
    * ```js
@@ -605,7 +610,7 @@ export interface InputOptions {
      * This map includes chunks with hashed filenames. Entry keys use their facade module ID. Common chunks
      * use their name; later chunks with the same name use the smallest module key among their original members.
      * Module keys distinguish cwd-relative filesystem paths from verbatim non-path IDs.
-     * Modules copied into a file by `experimentalInlineCommonChunks` remain in `moduleIds` but do not
+     * Modules copied into a file by `inlineChunks` remain in `moduleIds` but do not
      * affect that file's key.
      * Keeping these keys independent of content hashes reduces cascading cache invalidation when
      * a dependency changes.
@@ -660,10 +665,21 @@ export interface InputOptions {
       | { baseUrl?: string; fileName?: string; include?: StringOrRegExp | StringOrRegExp[] };
 
     /**
-     * Under `output.strictExecutionOrder`, derive a conservative wrapping plan from predicted
-     * chunk execution hazards instead of wrapping every eligible module.
+     * Selects which eligible ESM modules to wrap based on the predicted evaluation order of chunks.
+     * This option takes effect only when [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder)
+     * is enabled. Setting `onDemandWrapping: true` with strict execution order disabled emits an
+     * `INVALID_OPTION` warning.
+     *
+     * Combining `onDemandWrapping: true` with a positive
+     * `output.codeSplitting.experimentalInlineCommonChunks.maxSize`, including `Infinity`, is an
+     * error. A `maxSize` of `0` disables inline common chunks.
+     *
+     * If the predicted static chunk graph has a cycle reachable from an entry, Rolldown wraps all
+     * eligible modules in that entry's expected execution order. If generated initializer imports
+     * create a cycle, Rolldown also wraps eligible modules in the cyclic chunks and repeats the
+     * check until the wrap plan stops growing.
+     *
      * @default false
-     * @hidden not ready for public usage yet
      */
     onDemandWrapping?: boolean;
     /**
@@ -722,7 +738,7 @@ export interface InputOptions {
      * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
      *
      * Some builds cannot keep the deferred evaluation yet, for example a build with
-     * `output.codeSplitting.experimentalInlineCommonChunks`. Then Rolldown lowers every deferred
+     * `output.codeSplitting.inlineChunks`. Then Rolldown lowers every deferred
      * import in the build to a normal import and emits a warning with the reason. The RFC lists
      * these builds.
      *
@@ -821,6 +837,34 @@ export interface InputOptions {
             transform?: boolean;
           };
         };
+    /**
+     * Control how the output gets the `WebAssembly.Module` of a bundled `.wasm` file that is
+     * imported in the source phase (`import source mod from './mod.wasm'` or
+     * `import.source('./mod.wasm')`).
+     *
+     * Rolldown emits the `.wasm` file as an asset. Available options:
+     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`.
+     *   The runtime must support source phase imports of WebAssembly, as recent Node.js versions and
+     *   Cloudflare Workers do. Needs the `esm` format.
+     * - `default-import`: Imports the asset with a default import: `import mod from './assets/mod-[hash].wasm'`.
+     *   For runtimes and tools that support only a default import of a `.wasm` file, which gives its
+     *   `WebAssembly.Module`. Needs the `esm` format.
+     * - `fetch`: `await WebAssembly.compileStreaming(fetch(url))`. The server must send the file
+     *   with the `application/wasm` MIME type. Uses top-level await, so it needs the `esm` format.
+     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
+     *   default file URL needs `import.meta.url`, so outside the `esm` format and the `cjs` format
+     *   with the `node` platform, a `resolveFileUrl` hook must give the URL.
+     *
+     * Source phase imports of external modules always stay as they are.
+     *
+     * The `platform` is `browser` by default for every format except `cjs`, so an `esm` build gets
+     * `fetch`. Node.js cannot `fetch` a `file:` URL, so set `platform: 'node'` for an `esm` build
+     * that runs on Node.js.
+     *
+     * @see {@link https://rolldown.rs/in-depth/source-phase-imports | Source Phase Imports Documentation}
+     * @default `'fetch'` for the `browser` platform, `'fs'` for the `node` platform, and `'preserve'` for the `neutral` platform
+     */
+    wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs';
   };
   /**
    * Configure how the code is transformed. This process happens after the `transform` hook.

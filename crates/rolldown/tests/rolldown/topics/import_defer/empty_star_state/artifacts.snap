@@ -9,11 +9,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 // HIDDEN [\0rolldown/runtime.js]
 // a.js
 var a;
-function init_a() {
-	return (init_a = __esmMin((() => {
-		a = { value: 1 };
-	})))();
-}
 // empty.js
 function f() {}
 function init_empty() {
@@ -22,7 +17,9 @@ function init_empty() {
 // barrel.js
 function init_barrel() {
 	return (init_barrel = __esmState((() => {
-		init_a();
+		// a.js
+		a = { value: 1 };
+		// barrel.js
 		init_empty(init_barrel);
 	}), () => [init_empty]))(arguments[0]);
 }

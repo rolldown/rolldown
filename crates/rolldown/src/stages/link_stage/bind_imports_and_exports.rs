@@ -420,6 +420,7 @@ impl LinkStage<'_> {
       star_reexport_records_by_imported_symbol: &mut self.star_reexport_records_by_imported_symbol,
       external_import_namespace_merger: FxHashMap::default(),
       lazy_barrel_uncertain_bindings: Vec::new(),
+      external_import_source_merger: FxHashMap::default(),
     };
     self.module_table.modules.iter().for_each(|module| {
       binding_ctx.match_imports_with_exports(module.idx());
@@ -429,6 +430,7 @@ impl LinkStage<'_> {
     self.lazy_barrel_uncertain_bindings = binding_ctx.lazy_barrel_uncertain_bindings;
 
     self.external_import_namespace_merger = binding_ctx.external_import_namespace_merger;
+    let external_import_source_merger = binding_ctx.external_import_source_merger;
 
     for (module_idx, map) in &binding_ctx.external_import_binding_merger {
       // `map` is a `FxHashMap` with randomized iteration order. Facade symbols must be created
@@ -469,6 +471,24 @@ impl LinkStage<'_> {
         for symbol_ref in symbol_set {
           self.symbols.link(*symbol_ref, target_symbol);
         }
+      }
+    }
+
+    // Like a `default` import, a source has no intrinsic name. Use the local name with the
+    // smallest `(exec_order, name)`, so the name is stable across builds.
+    for (module_idx, symbol_set) in &external_import_source_merger {
+      let Some(name) = symbol_set
+        .iter()
+        .min_by_key(|&&symbol_ref| {
+          (self.module_table.modules[symbol_ref.owner].exec_order(), symbol_ref.name(&self.symbols))
+        })
+        .map(|sym_ref| sym_ref.name(&self.symbols).to_string())
+      else {
+        continue;
+      };
+      let target_symbol = self.symbols.create_facade_root_symbol_ref(*module_idx, &name);
+      for symbol_ref in symbol_set {
+        self.symbols.link(*symbol_ref, target_symbol);
       }
     }
 
@@ -1344,9 +1364,9 @@ impl LinkStage<'_> {
                       is_node_esm || !importee_has_es_module_flag
                     };
 
-                    // If the current property is `default` and it represents the whole `module.exports`,
-                    // try to resolve the next property as a CJS export.
+                    // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
+                      && maybe_namespace_symbol.namespace_alias.is_none()
                       && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                     {
                       if let Some(property) = self.metas[cjs_idx]
@@ -1356,8 +1376,7 @@ impl LinkStage<'_> {
                           resolved_export.came_from_commonjs.then_some(resolved_export)
                         })
                       {
-                        let is_next_default = next_prop.name == "default";
-                        if is_next_default && maybe_namespace_symbol.namespace_alias.is_none() {
+                        if next_prop.name == "default" {
                           // import * as ns; ns.default.default — can't optimize.
                           //
                           // __toESM sets import_ns.default = module.exports and __copyProps
@@ -1373,8 +1392,7 @@ impl LinkStage<'_> {
                           // import_ns.foo = module.exports.foo.
                         } else {
                           cursor += 1;
-                          target_commonjs_exported_symbol =
-                            Some((property.symbol_ref, is_next_default));
+                          target_commonjs_exported_symbol = Some((property.symbol_ref, false));
                           depended_refs.push(property.symbol_ref);
 
                           if member_expr_ref.is_write {
@@ -1383,10 +1401,18 @@ impl LinkStage<'_> {
                         }
                       }
                     } else if default_is_module_exports {
-                      // `.default` represents the whole `module.exports` with no further
-                      // property access. Leave target_commonjs_exported_symbol as None so
-                      // that include_statements runs the CJS bailout check and keeps all
-                      // exports for this opaque usage.
+                      // An unresolved CommonJS default access stays at runtime;
+                      // include_statements keeps the CommonJS exports alive.
+                      if member_expr_ref.is_write
+                        && maybe_namespace_symbol.namespace_alias.is_some()
+                        && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
+                        && let Some(property) = self.metas[cjs_idx]
+                          .resolved_exports
+                          .get(&next_prop.name)
+                          .filter(|resolved_export| resolved_export.came_from_commonjs)
+                      {
+                        written_cjs_exports.push(property.symbol_ref);
+                      }
                     } else {
                       target_commonjs_exported_symbol = Some((m.symbol_ref, is_default));
                     }
@@ -1676,6 +1702,8 @@ struct BindImportsAndExportsContext<'a> {
   pub external_import_binding_merger:
     FxHashMap<ModuleIdx, FxHashMap<CompactStr, IndexSet<SymbolRef>>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
+  /// The source phase imports of each external module: `import source x from 'ext'`.
+  pub external_import_source_merger: FxHashMap<ModuleIdx, IndexSet<SymbolRef>>,
   pub side_effects_modules: &'a FxHashSet<ModuleIdx>,
   pub normal_symbol_exports_chain_map: &'a mut FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub star_reexport_records_by_imported_symbol:
@@ -1727,6 +1755,23 @@ impl BindImportsAndExportsContext<'_> {
           // `import defer * as ns from 'ext'` keeps its own binding: the output declares it with
           // `import defer` (ESM) or as a lazy namespace (CommonJS), never merged with an eager one.
           Specifier::Star if rec.is_defer_phase() => {}
+          // A source phase import binds the source of the external, not its `default` export,
+          // so it is merged apart from the `default` imports of the same external.
+          // See internal-docs/source-phase-imports/implementation.md.
+          Specifier::Literal(_)
+            if rec.is_source_phase()
+              && self.metas[module_idx]
+                .resolved_exports
+                .iter()
+                .all(|(_, resolved_export)| resolved_export.symbol_ref != *imported_as_ref) =>
+          {
+            self
+              .external_import_source_merger
+              .entry(resolved_module_idx)
+              .or_default()
+              .insert(*imported_as_ref);
+          }
+          Specifier::Literal(_) if rec.is_source_phase() => {}
           Specifier::Star => {
             self
               .external_import_namespace_merger

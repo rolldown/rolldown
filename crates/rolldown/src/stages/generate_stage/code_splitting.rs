@@ -23,7 +23,7 @@ use rolldown_common::{
   ImportRecordMeta, IndexModules, Module, ModuleId, ModuleIdx, ModuleNamespaceIncludedReason,
   ModuleTag, ModuleTagBitSet, ModuleTagRegistry, ModuleType, NormalModule, OutputExports,
   OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, RetainedExportSymbols,
-  SymbolRef, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
+  SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_error::BuildResult;
 use rolldown_std_utils::PathBufExt as _;
@@ -50,6 +50,11 @@ pub struct SplittingInfo {
 }
 
 pub type IndexSplittingInfo = IndexVec<ModuleIdx, SplittingInfo>;
+
+struct EntryStarReachEdges {
+  forward: IndexVec<ModuleIdx, Vec<(ModuleIdx, bool)>>,
+  rev_eager_static: IndexVec<ModuleIdx, Vec<ModuleIdx>>,
+}
 
 impl GenerateStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
@@ -621,7 +626,7 @@ impl GenerateStage<'_> {
     chunk_graph: &mut ChunkGraph,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) {
-    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<ModuleIdx, Vec<SymbolRef>>> =
+    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<(ModuleIdx, bool), Vec<SymbolRef>>> =
       index_vec![FxHashMap::default(); chunk_graph.chunk_table.len()];
     for (k, info) in &self.link_output.safely_merge_cjs_ns_map {
       for symbol_ref in info
@@ -652,21 +657,32 @@ impl GenerateStage<'_> {
         if !self.link_output.metas[owner].wrap_kind().is_none() {
           continue;
         }
-        chunk_list[chunk_idx].entry(*k).or_default().push(*symbol_ref);
+        // Without `__toESM`, the namespace is `module.exports` in both interop modes.
+        let node_mode = info.needs_interop
+          && self.link_output.module_table[owner]
+            .as_normal()
+            .expect("namespace owner is a normal module")
+            .should_consider_node_esm_spec_for_static_import();
+        chunk_list[chunk_idx].entry((*k, node_mode)).or_default().push(*symbol_ref);
       }
     }
 
     for (chunk_idx, mut safely_merge_cjs_ns_map) in chunk_list.into_iter_enumerated() {
       let finalized_cjs_ns_map = &mut chunk_graph.finalized_cjs_ns_map_idx_vec[chunk_idx];
       for symbol_refs in safely_merge_cjs_ns_map.values_mut() {
-        let mut iter = symbol_refs.iter();
-        let first = iter.next();
-        if let Some(first) = first {
-          finalized_cjs_ns_map.insert(*first, *first);
-          for symbol_ref in iter {
-            self.link_output.symbol_db.link(*symbol_ref, *first);
-            finalized_cjs_ns_map.insert(*symbol_ref, *first);
+        let first = symbol_refs[0];
+        let root = cjs_namespace_link_root(
+          &chunk_graph.chunk_table[chunk_idx],
+          &self.link_output.symbol_db,
+          symbol_refs,
+        );
+        // The namespace takes the name of the root. The import statement of the first importer
+        // in the chunk declares it, also for the group of the other interop mode.
+        for &symbol_ref in symbol_refs.iter() {
+          if symbol_ref != root {
+            self.link_output.symbol_db.link(symbol_ref, root);
           }
+          finalized_cjs_ns_map.insert(symbol_ref, first);
         }
       }
     }
@@ -685,12 +701,6 @@ impl GenerateStage<'_> {
   /// - The first record by execution order keeps each declaration, so a linked record gets its
   ///   object at the same time or earlier. `import_x` and `x_deferred` link apart, because a
   ///   record with only static accesses keeps `import_x` and drops its object.
-  /// - The links go to the first symbol whose canonical symbol is a key of
-  ///   `exports_to_other_chunks` (another chunk imports it, or its entry chunk exports it), else
-  ///   to the first symbol. `commit_cross_chunk_links` builds that table before this merge, and a
-  ///   read in `cjs` output looks it up by the canonical symbol after it. Thus the canonical
-  ///   symbol of each key must stay a key. A second key can link to the root: the chunk then
-  ///   exports one object under two names.
   ///
   /// See internal-docs/import-defer/implementation.md ("Shared CommonJS namespaces").
   pub fn merge_deferred_cjs_namespaces(&mut self, chunk_graph: &mut ChunkGraph) {
@@ -725,13 +735,8 @@ impl GenerateStage<'_> {
     let symbol_db = &mut self.link_output.symbol_db;
     // Links the symbols of one group, in execution order. The first symbol keeps the declaration.
     let mut link_group = |chunk_idx: ChunkIdx, symbols: &[SymbolRef]| {
-      let Some((&first, rest)) = symbols.split_first() else { return };
-      let exports = &chunk_table[chunk_idx].exports_to_other_chunks;
-      let root = symbols
-        .iter()
-        .copied()
-        .find(|symbol_ref| exports.contains_key(&symbol_db.canonical_ref_for(*symbol_ref)))
-        .unwrap_or(first);
+      let Some((_, rest)) = symbols.split_first() else { return };
+      let root = cjs_namespace_link_root(&chunk_table[chunk_idx], symbol_db, symbols);
       for &symbol_ref in symbols {
         if symbol_ref != root {
           symbol_db.link(symbol_ref, root);
@@ -845,6 +850,7 @@ impl GenerateStage<'_> {
   /// See internal-docs/external-star-exports/implementation.md.
   pub(super) fn find_entry_level_external_module(&mut self, chunk_graph: &mut ChunkGraph) {
     let previous_records = std::mem::take(&mut chunk_graph.entry_level_star_records);
+    chunk_graph.entry_level_star_records_needing_chunk_import.clear();
     for chunk in chunk_graph.chunk_table.iter_mut() {
       chunk.entry_level_external_module_idx.clear();
     }
@@ -893,13 +899,38 @@ impl GenerateStage<'_> {
       })
       .collect::<Vec<_>>();
 
+    let mut records_by_external: FxHashMap<ModuleIdx, FxHashSet<(ModuleIdx, ImportRecordIdx)>> =
+      FxHashMap::default();
+    let mut reexporting_chunks_by_external: FxHashMap<ModuleIdx, Vec<ChunkIdx>> =
+      FxHashMap::default();
     for (chunk_idx, records, externals) in walks {
       let mut externals = externals.into_iter().collect_vec();
       // Each statically imported external has a different exec order, so the order of the hash
       // set does not change the result.
       externals.sort_unstable_by_key(|idx| module_table[*idx].exec_order());
+      for &ext_idx in &externals {
+        reexporting_chunks_by_external.entry(ext_idx).or_default().push(chunk_idx);
+      }
+      for &(owner, rec_idx) in &records {
+        if let Some(ext_idx) =
+          module_table[owner].as_normal().and_then(|m| m.import_records[rec_idx].resolved_module)
+          && module_table[ext_idx]
+            .as_external()
+            .is_some_and(|ext| ext.side_effects.has_side_effects())
+        {
+          records_by_external.entry(ext_idx).or_default().insert((owner, rec_idx));
+        }
+      }
       chunk_graph.chunk_table[chunk_idx].entry_level_external_module_idx = externals;
       chunk_graph.entry_level_star_records.extend(records);
+    }
+
+    if !records_by_external.is_empty() {
+      self.collect_entry_level_star_records_needing_chunk_import(
+        chunk_graph,
+        &records_by_external,
+        reexporting_chunks_by_external,
+      );
     }
 
     // The seeds are the modules with an entry-level star record from this walk or from the
@@ -949,6 +980,169 @@ impl GenerateStage<'_> {
         &mut invalidated_modules,
       );
     }
+  }
+
+  /// Populates `chunk_graph.entry_level_star_records_needing_chunk_import` with every entry-level
+  /// external `export *` record reachable from an included entry without passing through a live
+  /// chunk that already re-exports that external at entry level.
+  ///
+  /// Externals sharing the exact same set of live re-exporting chunks are grouped so every
+  /// non-reexporting entry shares a single walk per distinct stop-chunk set instead of walking the
+  /// module graph once per entry.
+  fn collect_entry_level_star_records_needing_chunk_import(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    records_by_external: &FxHashMap<ModuleIdx, FxHashSet<(ModuleIdx, ImportRecordIdx)>>,
+    reexporting_chunks_by_external: FxHashMap<ModuleIdx, Vec<ChunkIdx>>,
+  ) {
+    let mut externals_by_stop_chunks: FxHashMap<Vec<ChunkIdx>, Vec<ModuleIdx>> =
+      FxHashMap::default();
+    for (ext_idx, stop_chunks) in reexporting_chunks_by_external {
+      externals_by_stop_chunks.entry(stop_chunks).or_default().push(ext_idx);
+    }
+
+    let included_entries: Vec<ModuleIdx> = self
+      .link_output
+      .entries
+      .keys()
+      .copied()
+      .filter(|&entry_mod| self.link_output.metas[entry_mod].is_included)
+      .collect();
+    let modules_len = self.link_output.module_table.modules.len();
+    let mut reach_edges: Option<EntryStarReachEdges> = None;
+    let mut visited_gen: IndexVec<ModuleIdx, u32> = oxc_index::index_vec![0; modules_len];
+    let mut stop_load_gen: IndexVec<ModuleIdx, u32> = oxc_index::index_vec![0; modules_len];
+    let mut current_gen: u32 = 0;
+    let mut stack: Vec<ModuleIdx> = vec![];
+    let mut stop_queue: VecDeque<ModuleIdx> = VecDeque::new();
+
+    for (stop_chunks, ext_ids) in externals_by_stop_chunks {
+      debug_assert!(stop_chunks.windows(2).all(|w| w[0] < w[1]));
+      let mut group_records_by_owner: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>> =
+        FxHashMap::default();
+      for ext_idx in ext_ids {
+        if let Some(recs) = records_by_external.get(&ext_idx) {
+          for &(owner, rec_idx) in recs {
+            group_records_by_owner.entry(owner).or_default().push(rec_idx);
+          }
+        }
+      }
+      if group_records_by_owner.is_empty() {
+        continue;
+      }
+
+      let reexporting_entries: FxHashSet<ModuleIdx> = stop_chunks
+        .iter()
+        .filter_map(|&chunk_idx| match chunk_graph.chunk_table[chunk_idx].kind {
+          ChunkKind::EntryPoint { module, .. } => Some(module),
+          ChunkKind::Common => None,
+        })
+        .collect();
+
+      stack.clear();
+      for &entry_mod in &included_entries {
+        if !reexporting_entries.contains(&entry_mod) {
+          stack.push(entry_mod);
+        }
+      }
+      if stack.is_empty() {
+        continue;
+      }
+
+      let edges = reach_edges.get_or_insert_with(|| self.build_entry_star_reach_edges());
+      current_gen += 1;
+
+      // Mark every module that unconditionally loads a live `stop_chunk` via eager kept static
+      // imports. Any import of a module strictly after such an eager edge runs after `ext` has
+      // already been loaded by that `stop_chunk`.
+      stop_queue.clear();
+      for &stop_chunk in &stop_chunks {
+        for &mod_idx in &chunk_graph.chunk_table[stop_chunk].modules {
+          if stop_load_gen[mod_idx] != current_gen {
+            stop_load_gen[mod_idx] = current_gen;
+            stop_queue.push_back(mod_idx);
+          }
+        }
+      }
+      while let Some(target) = stop_queue.pop_front() {
+        for &importer in &edges.rev_eager_static[target] {
+          if stop_load_gen[importer] != current_gen {
+            stop_load_gen[importer] = current_gen;
+            stop_queue.push_back(importer);
+          }
+        }
+      }
+
+      while let Some(mod_idx) = stack.pop() {
+        if visited_gen[mod_idx] == current_gen {
+          continue;
+        }
+        visited_gen[mod_idx] = current_gen;
+        if let Some(chunk_idx) = chunk_graph.module_to_chunk[mod_idx]
+          && stop_chunks.binary_search(&chunk_idx).is_ok()
+        {
+          continue;
+        }
+        if let Some(rec_indices) = group_records_by_owner.get(&mod_idx) {
+          for &rec_idx in rec_indices {
+            chunk_graph.entry_level_star_records_needing_chunk_import.insert((mod_idx, rec_idx));
+          }
+        }
+        for &(target, is_eager_static) in &edges.forward[mod_idx] {
+          if visited_gen[target] != current_gen {
+            stack.push(target);
+          }
+          if is_eager_static && stop_load_gen[target] == current_gen {
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /// Builds kept static (eager before deferred) and `require()` reachability edges over included
+  /// normal modules, plus reverse eager-static edges for stop-chunk propagation.
+  fn build_entry_star_reach_edges(&self) -> EntryStarReachEdges {
+    let modules_len = self.link_output.module_table.modules.len();
+    let mut forward: IndexVec<ModuleIdx, Vec<(ModuleIdx, bool)>> =
+      oxc_index::index_vec![vec![]; modules_len];
+    let mut rev_eager_static: IndexVec<ModuleIdx, Vec<ModuleIdx>> =
+      oxc_index::index_vec![vec![]; modules_len];
+    let mut importees = vec![];
+
+    for (mod_idx, module) in self.link_output.module_table.modules.iter_enumerated() {
+      let Module::Normal(normal) = module else {
+        continue;
+      };
+      if !self.link_output.metas[mod_idx].is_included {
+        continue;
+      }
+      importees.clear();
+      let eager_len = self.push_kept_static_importees(mod_idx, &mut importees);
+      let edges = &mut forward[mod_idx];
+      for (idx, target) in importees.drain(..).enumerate() {
+        if self.link_output.module_table[target].is_normal()
+          && self.link_output.metas[target].is_included
+        {
+          let is_eager_static = idx < eager_len;
+          edges.push((target, is_eager_static));
+          if is_eager_static {
+            rev_eager_static[target].push(mod_idx);
+          }
+        }
+      }
+      for rec in &normal.import_records {
+        if rec.kind == ImportKind::Require
+          && let Some(target) = rec.resolved_module
+          && self.link_output.module_table[target].is_normal()
+          && self.link_output.metas[target].is_included
+        {
+          edges.push((target, false));
+        }
+      }
+    }
+
+    EntryStarReachEdges { forward, rev_eager_static }
   }
 
   // ref:
@@ -1494,7 +1688,8 @@ impl GenerateStage<'_> {
       let targets = &mut dependencies[module.idx];
       for target in init_targets {
         let target_idx = match target {
-          WrappedEsmInitTarget::Module(target_idx) => target_idx,
+          WrappedEsmInitTarget::Module(target_idx)
+          | WrappedEsmInitTarget::SharedDeferredEagerInit(target_idx) => target_idx,
           WrappedEsmInitTarget::CjsCarrier(key) => {
             pre_chunk_order_state
               .order_cjs_carrier(key)
@@ -1668,9 +1863,12 @@ pub(super) fn module_namespace_is_referenced(
   importer_is_live: impl Fn(ModuleIdx) -> bool,
 ) -> bool {
   let reason = meta.module_namespace_included_reason;
-  // A merged dynamic entry needs a namespace even when it has no exports.
+  // An inlined import or merged dynamic entry needs a namespace even with no retained getters.
   if order_state.requires_namespace(module.namespace_object_ref, importer_is_live)
-    || reason.contains(ModuleNamespaceIncludedReason::SimulateFacadeChunk)
+    || reason.intersects(
+      ModuleNamespaceIncludedReason::SimulateFacadeChunk
+        | ModuleNamespaceIncludedReason::InlinedDynamicImport,
+    )
   {
     true
   } else if meta
@@ -1691,6 +1889,27 @@ pub(super) fn module_namespace_is_referenced(
   } else {
     false
   }
+}
+
+/// The symbol that the merged CommonJS namespaces `symbols` of `chunk` link to. `symbols` is in
+/// execution order. The root is the first symbol whose canonical symbol is a key of
+/// `exports_to_other_chunks` (another chunk imports it, or its entry chunk exports it), else the
+/// first symbol. `commit_cross_chunk_links` builds that table before the merges, and a read in
+/// `cjs` output looks it up by the canonical symbol after them. Thus the canonical symbol of each
+/// key must stay a key. A second key can link to the root: the chunk then exports one object under
+/// two names.
+fn cjs_namespace_link_root(
+  chunk: &Chunk,
+  symbol_db: &SymbolRefDb,
+  symbols: &[SymbolRef],
+) -> SymbolRef {
+  symbols
+    .iter()
+    .copied()
+    .find(|symbol_ref| {
+      chunk.exports_to_other_chunks.contains_key(&symbol_db.canonical_ref_for(*symbol_ref))
+    })
+    .unwrap_or(symbols[0])
 }
 
 fn propagate_has_dynamic_exports(

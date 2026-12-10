@@ -13,8 +13,8 @@ the saved result of a module by two keys and reuses it: the hooks do not run,
 parsing and `moduleParsed` run again. The in-memory `ScanStageCache` and
 incremental builds do not change. An incremental build and HMR do not read
 saved results, because the scan results in memory are faster; they only save
-new ones. A lazy compile (`HmrStage::compile_lazy_entry`) fetches modules that
-are not in memory yet, so it reads saved results like a full scan.
+new ones. A lazy scan (`HmrStage::fetch_lazy_routes`) fetches modules that are
+not in memory yet, so it reads saved results like a full scan.
 
 ```mermaid
 flowchart TD
@@ -76,6 +76,13 @@ recorder: `add_watch_file`, `emit_*`, `associate_module_with_file_ref`,
 `set_module_meta`, the log methods and `load`. `LoadPluginContext` and
 `TransformPluginContext` also record transform dependencies. A nested
 `this.resolve` passes the recorder on through `resolve_id_check_external`.
+
+An emit records the results of the `assetFileNames` and `sanitizeFileName`
+functions with the file (`RecordedAction::EmitFile`), also when Rust calls the
+functions itself (`emit_file_async`). The replay then renders the same file
+name without calling them again. In dev mode the reference id of an asset is
+seeded by its content and that file name (`FileEmitter::emit_dev_asset`), and saved code such
+as the `__ROLLDOWN_ASSET__#<id>` placeholder of an asset module holds the id.
 
 A JavaScript hook reaches Rust through the same forked context:
 `BindingTransformPluginContext::inner` returns it. What Rust cannot see, the
@@ -487,9 +494,18 @@ only when at least half of its data is expired.
   work together.
 - The runtime module specifier is never saved in resolve results. A saved
   result without a key for an import falls back to resolving it normally.
-- `SAVED_RESULT_FORMAT` in `saved_result.rs` grows with every change to the
-  saved format, so a result in an older format is not found. Its value is
-  `4`.
+- A saved result has no format number of its own. The module key hashes the
+  Rolldown crate version (`ROLLDOWN_VERSION` in `persistent_cache/mod.rs`) and
+  the `rolldown` package version (`cache_options.package_version`, hashed in
+  `PersistentScanCache::new`). So another release, or another pkg.pr.new
+  preview (package version `X.Y.Z+commit.<sha>`), never finds the entry.
+- Local builds from different branches share one version string, so they can
+  find each other's entries. Most encoding changes then fail to decode:
+  `SavedResult::decode` reads fields in a fixed order and needs
+  `d.is_empty()` at the end, and a failed decode is "not found". But a change
+  that keeps the byte layout and changes the meaning of a value can decode
+  into wrong data. Clear the cache directory when you switch between such
+  local builds.
 
 ## Related
 

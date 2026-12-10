@@ -13,6 +13,7 @@ pub enum InvalidOptionType {
   InvalidContext(String),
   IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(String),
   IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures,
+  OnDemandWrappingWithoutStrictExecutionOrder,
   InvalidFilenamePattern { pattern: String, pattern_name: String },
   InvalidFilenameSubstitution { name: String, pattern_name: String },
   CodeSplittingDisabledWithMultipleInputs,
@@ -87,6 +88,9 @@ impl BuildEvent for InvalidOption {
             "- Set `preserveEntrySignatures` either to `false` or 'allow-extension' in your config",
           ].join("\n")
         }
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder => {
+          "`experimental.onDemandWrapping` has no effect because `output.strictExecutionOrder` is disabled. Enable `output.strictExecutionOrder` or remove `experimental.onDemandWrapping`.".to_string()
+        }
         InvalidOptionType::InvalidFilenamePattern { pattern, pattern_name } => {
           format!(
             "Invalid pattern \"{pattern}\" for \"{pattern_name}\", patterns can be neither absolute nor relative paths. \
@@ -121,13 +125,13 @@ impl BuildEvent for InvalidOption {
           format!("The \"{pattern_name}\" pattern (or the value returned from the function) would result in a filename with invalid null byte(s) (\\0). This is usually caused by using virtual module IDs (which start with \\0) directly in filenames. Use the module ID without the \\0 prefix, or filter out virtual modules from chunk.moduleIds.")
         }
         InvalidOptionType::InlineCommonChunksInvalidMaxSize(value) => {
-          format!("Invalid value {value} for option \"output.codeSplitting.experimentalInlineCommonChunks.maxSize\" - it must be a non-negative safe integer or `Infinity` (`0` disables the feature).")
+          format!("Invalid value {value} for option \"output.codeSplitting.inlineChunks.maxSize\" - it must be a non-negative safe integer or `Infinity` (`0` disables the feature).")
         }
         InvalidOptionType::InlineCommonChunksInvalidMaxDuplicatedSize(value) => {
-          format!("Invalid value {value} for option \"output.codeSplitting.experimentalInlineCommonChunks.maxDuplicatedSize\" - it must be a non-negative safe integer or `Infinity`.")
+          format!("Invalid value {value} for option \"output.codeSplitting.inlineChunks.maxDuplicatedSize\" - it must be a non-negative safe integer or `Infinity`.")
         }
         InvalidOptionType::InlineCommonChunksRequirement(requirement) => {
-          format!("Invalid option combination for \"output.codeSplitting.experimentalInlineCommonChunks\" - a `maxSize` greater than 0 requires {requirement}.")
+          format!("Invalid option combination for \"output.codeSplitting.inlineChunks\" - a `maxSize` greater than 0 requires {requirement}.")
         }
     }
   }

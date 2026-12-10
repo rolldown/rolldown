@@ -44,6 +44,8 @@ With `experimental.importAttributes` off, hooks receive empty attributes for bun
 
 Imports of one file with different attributes become separate modules.
 Rolldown appends the encoded attributes to the module’s `id` as an `attributes` query parameter. `rawId` has no attributes suffix.
+The `id` of the module that holds the source of a [source phase import](/in-depth/source-phase-imports#plugins) has a `phase=source` marker before the attributes, as in `/src/a.wasm?phase=source&attributes=...`.
+That module’s `rawId` has no marker, and hooks receive `phase: 'source'` for it.
 
 For a file on disk, use `rawId` in `load` and `transform` to read or watch it.
 Key caches and look up modules with the full `id` so imports of the same file with different attributes get separate results.

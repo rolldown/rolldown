@@ -20,12 +20,9 @@ use crate::stages::link_stage::IncludeContext;
 use crate::utils::chunk::normalize_preserve_entry_signature;
 
 use super::{
-  GenerateStage,
-  code_splitting::IndexSplittingInfo,
-  dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
-  fold_execution_order::{EntryOrders, imported_order_sensitive_externals},
-  manual_code_splitting::ManualGroupPlan,
-  reduced_chunk_graph::{AtomExecutionOrders, ReducedChunkGraph},
+  GenerateStage, code_splitting::IndexSplittingInfo,
+  dynamic_entry_namespace::is_pure_dynamic_entry_chunk, manual_code_splitting::ManualGroupPlan,
+  reduced_chunk_graph::ReducedChunkGraph,
   simulated_facade_inclusion::include_simulated_facade_namespace,
 };
 
@@ -55,25 +52,6 @@ struct PreparedFold {
   /// when the atom has no move to try.
   reduced_bits_by_atom: Vec<Option<BitSet>>,
   dynamic_entry_modules_by_entry: Vec<Option<ModuleIdx>>,
-  /// `None` with strict execution order, which keeps the order through its wrappers.
-  order: Option<FoldOrderContext>,
-}
-
-/// What the execution-order check of the fold reads besides the atoms. See
-/// `ReducedChunkGraph::check_execution_order`.
-struct FoldOrderContext {
-  /// The `reachability` graph of `compute_atom_dependencies`.
-  certain_dependencies: Vec<Vec<usize>>,
-  already_loaded_atoms_by_entry: Vec<BitSet>,
-  order_sensitive: IndexVec<ModuleIdx, bool>,
-}
-
-/// Per atom, its modules, those of them whose position matters, and the externals whose position
-/// matters that they import.
-struct AtomOrderInputs {
-  modules: Vec<Vec<ModuleIdx>>,
-  order_sensitive: Vec<Vec<ModuleIdx>>,
-  externals: Vec<Vec<ModuleIdx>>,
 }
 
 /// The fold as it runs when the manual groups are decided after it, for the fold against the
@@ -141,9 +119,8 @@ impl ReducedEntriesAction {
   }
 }
 
-/// A reduction that the pass accepted but did not apply in its first loop: the cycle check or the
-/// execution-order check rejected the move, or the move waits for
-/// `keep_inlinable_dynamic_entry_atoms_shared`.
+/// A reduction that the pass accepted but did not apply in its first loop: the cycle check rejected
+/// the move, or the move waits for `keep_inlinable_dynamic_entry_atoms_shared`.
 struct RejectedMove {
   atom_idx: usize,
   reduced: BitSet,
@@ -187,7 +164,6 @@ impl GenerateStage<'_> {
       atom_dependencies,
       mut reduced_bits_by_atom,
       dynamic_entry_modules_by_entry,
-      order,
     } = prepared;
     // Indexed by entry bit, so `ReducedChunkGraph` can pair each facade chunk with its entry
     // module's host atom.
@@ -196,25 +172,12 @@ impl GenerateStage<'_> {
 
     let manual_group_by_atom: Vec<Option<usize>> =
       atoms.iter().map(|atom| atom.manual_group).collect();
-    let atom_order_inputs = order.as_ref().map(|order| self.atom_order_inputs(&atoms, order));
     let mut reduced_chunk_graph = ReducedChunkGraph::new(
       atoms.iter().map(|atom| &atom.dependent_entries),
       &atom_dependencies,
       &host_atom_by_entry_bit,
       &manual_group_by_atom,
     );
-    // With a plan, a group chunk can run before a module that the entry runs earlier, so the moves
-    // that `fold_without_groups` accepted are checked again against the group chunks
-    // (`chunk_optimization/dynamic_already_loaded_manual_group_order`).
-    if let (Some(order), Some(inputs)) = (&order, &atom_order_inputs) {
-      self.check_fold_execution_order(
-        &mut reduced_chunk_graph,
-        order,
-        inputs,
-        &module_to_atom_idx,
-        &flattened_entry_modules,
-      );
-    }
     let mut changed = false;
     let mut rejected_moves = vec![];
     // With manual groups, a rejected move is not retried (`issues/9225`).
@@ -358,9 +321,7 @@ impl GenerateStage<'_> {
           idxs.iter().for_each(|&idx| moved[idx] = true);
           continue;
         }
-        // Last first: an atom that would run late against a later atom that has not moved yet can
-        // move once that one has, so a chain of them moves in one round instead of one per round.
-        for (&idx, &atom_idx) in idxs.iter().zip(&atom_idxs).rev() {
+        for (&idx, &atom_idx) in idxs.iter().zip(&atom_idxs) {
           moved[idx] = reduced_chunk_graph.try_move(atom_idx, bits);
         }
       }
@@ -1325,83 +1286,15 @@ impl GenerateStage<'_> {
     );
     let dynamic_entry_modules_by_entry =
       std::mem::take(&mut analysis.dynamic_entry_modules_by_entry);
-    let static_dependency_atoms_by_entry = self.compute_static_dependency_atoms_by_entry(
-      entries_len as usize,
-      &atoms,
-      &reachability,
-      &module_to_atom_idx,
-    );
-    let already_loaded_atoms_by_entry = Self::compute_already_loaded_atoms_by_entry(
-      &static_dependency_atoms_by_entry,
-      analysis.dynamically_dependent_entries_by_dynamic_entry,
-      &analysis.dynamic_imports_by_entry,
-      &analysis.dynamic_entry_indices,
-      atoms.len(),
-    );
-    let reduced_bits_by_atom = Self::reduced_bits_by_atom(&atoms, &already_loaded_atoms_by_entry);
-    // Strict execution order keeps the order through its wrappers.
-    let order = (!self.options.is_strict_execution_order_enabled()).then(|| FoldOrderContext {
-      certain_dependencies: reachability,
-      already_loaded_atoms_by_entry,
-      order_sensitive: self.order_sensitive_modules(),
-    });
+    let reduced_bits_by_atom =
+      self.reduced_bits_by_atom(&atoms, &reachability, &module_to_atom_idx, analysis, entries_len);
     Some(PreparedFold {
       atoms,
       module_to_atom_idx,
       atom_dependencies: cycle,
       reduced_bits_by_atom,
       dynamic_entry_modules_by_entry,
-      order,
     })
-  }
-
-  fn atom_order_inputs(&self, atoms: &[ChunkAtom], order: &FoldOrderContext) -> AtomOrderInputs {
-    let modules: Vec<Vec<ModuleIdx>> = atoms.iter().map(|atom| atom.modules.clone()).collect();
-    let order_sensitive = modules
-      .iter()
-      .map(|modules| {
-        modules.iter().copied().filter(|&module_idx| order.order_sensitive[module_idx]).collect()
-      })
-      .collect();
-    let externals = modules
-      .iter()
-      .map(|modules| {
-        imported_order_sensitive_externals(
-          modules,
-          &self.link_output.module_table,
-          &order.order_sensitive,
-        )
-      })
-      .collect();
-    AtomOrderInputs { modules, order_sensitive, externals }
-  }
-
-  fn check_fold_execution_order<'a>(
-    &'a self,
-    reduced_chunk_graph: &mut ReducedChunkGraph<'a>,
-    order: &'a FoldOrderContext,
-    inputs: &'a AtomOrderInputs,
-    module_to_atom_idx: &'a IndexVec<ModuleIdx, Option<usize>>,
-    flattened_entry_modules: &'a [ModuleIdx],
-  ) {
-    reduced_chunk_graph.check_execution_order(
-      AtomExecutionOrders {
-        certain_dependencies: &order.certain_dependencies,
-        modules: &inputs.modules,
-        order_sensitive: &inputs.order_sensitive,
-        externals: &inputs.externals,
-        module_to_atom_idx,
-        module_table: &self.link_output.module_table,
-      },
-      EntryOrders::new(
-        &self.link_output.module_table,
-        flattened_entry_modules,
-        &order.order_sensitive,
-        module_to_atom_idx,
-        &inputs.modules,
-        &order.already_loaded_atoms_by_entry,
-      ),
-    );
   }
 
   /// Runs the fold as it runs when the manual groups are decided after it, so that the groups can
@@ -1432,17 +1325,6 @@ impl GenerateStage<'_> {
       &host_atom_by_entry_bit,
       &[],
     );
-    let atom_order_inputs =
-      prepared.order.as_ref().map(|order| self.atom_order_inputs(&prepared.atoms, order));
-    if let (Some(order), Some(inputs)) = (&prepared.order, &atom_order_inputs) {
-      self.check_fold_execution_order(
-        &mut reduced_chunk_graph,
-        order,
-        inputs,
-        &prepared.module_to_atom_idx,
-        &flattened_entry_modules,
-      );
-    }
     let mut moved = vec![false; prepared.atoms.len()];
     let mut rejected_a_move = false;
     for (atom_idx, atom) in prepared.atoms.iter().enumerate() {
@@ -1494,9 +1376,8 @@ impl GenerateStage<'_> {
   /// The runtime module is split off the same way, since it gets a chunk of its own before the
   /// groups (`extract_standalone_runtime_chunk`). In the node of its bits, it would add edges that
   /// the output does not have, and a group chunk that uses the runtime would then reject moves.
-  /// An atom whose move `fold_without_groups` rejected tries no move, so this fold moves no more
-  /// than the plan saw. The moves it tries are checked again, the cycle and the execution order,
-  /// since a group chunk changes what a chunk imports.
+  /// An atom whose move `fold_without_groups` rejected tries no move. Without the group modules,
+  /// the move can be acyclic, but nothing checks the order it gives the modules.
   fn split_atoms_for_plan(
     &self,
     fold: FoldWithoutGroups,
@@ -1549,50 +1430,26 @@ impl GenerateStage<'_> {
     }
 
     if !split.is_empty() {
-      let imports_split =
-        |dependencies: &[usize]| dependencies.iter().any(|dependency| split.contains(dependency));
       let mut stale: Vec<usize> = (0..atom_count)
-        .filter(|&atom_idx| {
-          split.contains(&atom_idx)
-            || imports_split(&prepared.atom_dependencies[atom_idx])
-            || prepared
-              .order
-              .as_ref()
-              .is_some_and(|order| imports_split(&order.certain_dependencies[atom_idx]))
+        .filter(|atom_idx| {
+          split.contains(atom_idx)
+            || prepared.atom_dependencies[*atom_idx]
+              .iter()
+              .any(|dependency| split.contains(dependency))
         })
         .collect();
       stale.extend(atom_count..prepared.atoms.len());
-      let atom_total = prepared.atoms.len();
-      prepared.atom_dependencies.resize_with(atom_total, Vec::new);
-      if let Some(order) = &mut prepared.order {
-        order.certain_dependencies.resize_with(atom_total, Vec::new);
-      }
+      prepared.atom_dependencies.resize_with(prepared.atoms.len(), Vec::new);
       for atom_idx in stale {
-        let (reachability, cycle) = self.atom_dependencies_of(
-          atom_idx,
-          &prepared.atoms[atom_idx],
-          &prepared.module_to_atom_idx,
-          flattened_entry_modules,
-          used_symbol_refs_builder,
-        );
-        prepared.atom_dependencies[atom_idx] = cycle;
-        if let Some(order) = &mut prepared.order {
-          order.certain_dependencies[atom_idx] = reachability;
-        }
-      }
-      // A part runs where its atom ran, so it was loaded already wherever the atom was.
-      if let Some(order) = &mut prepared.order {
-        let atom_bits: u32 = atom_total.try_into().expect("Too many atoms, u32 overflowed.");
-        for loaded in &mut order.already_loaded_atoms_by_entry {
-          let mut extended = BitSet::new(atom_bits);
-          for (atom_idx, &origin) in origin.iter().enumerate() {
-            let origin_bit: u32 = origin.try_into().expect("Too many atoms, u32 overflowed.");
-            if loaded.has_bit(origin_bit) {
-              extended.set_bit(atom_idx.try_into().expect("Too many atoms, u32 overflowed."));
-            }
-          }
-          *loaded = extended;
-        }
+        prepared.atom_dependencies[atom_idx] = self
+          .atom_dependencies_of(
+            atom_idx,
+            &prepared.atoms[atom_idx],
+            &prepared.module_to_atom_idx,
+            flattened_entry_modules,
+            used_symbol_refs_builder,
+          )
+          .1;
       }
     }
 
@@ -1606,9 +1463,26 @@ impl GenerateStage<'_> {
   /// Per atom, its bits without the dynamic entries whose importers already load it, or `None`
   /// when no entry drops out.
   fn reduced_bits_by_atom(
+    &self,
     atoms: &[ChunkAtom],
-    already_loaded_atoms_by_entry: &[BitSet],
+    reachability: &[Vec<usize>],
+    module_to_atom_idx: &IndexVec<ModuleIdx, Option<usize>>,
+    analysis: DynamicEntryAnalysis,
+    entries_len: u32,
   ) -> Vec<Option<BitSet>> {
+    let static_dependency_atoms_by_entry = self.compute_static_dependency_atoms_by_entry(
+      entries_len as usize,
+      atoms,
+      reachability,
+      module_to_atom_idx,
+    );
+    let already_loaded_atoms_by_entry = Self::compute_already_loaded_atoms_by_entry(
+      &static_dependency_atoms_by_entry,
+      analysis.dynamically_dependent_entries_by_dynamic_entry,
+      &analysis.dynamic_imports_by_entry,
+      &analysis.dynamic_entry_indices,
+      atoms.len(),
+    );
     atoms
       .iter()
       .enumerate()

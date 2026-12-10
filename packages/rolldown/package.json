@@ -109,6 +109,8 @@
     "build-binding:wasi:release": "pnpm build-binding --profile release-wasi --target wasm32-wasip1-threads",
     "build-binding:emscripten": "pnpm build-binding --target wasm32-unknown-emscripten",
     "build-binding:emscripten:release": "pnpm build-binding --profile release-wasi --target wasm32-unknown-emscripten",
+    "build-binding:emscripten-web": "pnpm build-binding --target wasm32-unknown-emscripten --emscripten-web",
+    "build-binding:emscripten-web:release": "pnpm build-binding --profile release-wasi --target wasm32-unknown-emscripten --emscripten-web",
     "# Scrips for node #": "_",
     "build-node": "node --enable-source-maps --import @oxc-node/core/register -C dev ./build.ts",
     "build-types-check": "tsc -p ./tsconfig.check.json",

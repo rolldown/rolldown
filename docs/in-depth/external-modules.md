@@ -64,7 +64,7 @@ Regardless of which step marked the module as external (first check, plugin, or 
 
   2. **Render-time output** — absolute resolved module IDs may be converted back to relative paths from the output chunk's location (e.g. `'/project/src/utils.js'` → `'./utils.js'`). Whether this happens depends on the `makeAbsoluteExternalsRelative` value and whether the original import specifier was relative.
 
-With `external: "absolute"`, Rolldown keeps an absolute ID as-is. With `external: "relative"`, Rolldown always converts an absolute ID to a relative path using the same rule as [`makeAbsoluteExternalsRelative: true`](/reference/InputOptions.makeAbsoluteExternalsRelative#true). The base is the common parent directory of all entry points, with the path adjusted for the chunk's subdirectory.
+A `resolveId` hook can override this for one ID by returning `external: "absolute"` or `"relative"`. With `"absolute"`, Rolldown keeps the absolute ID as-is. With `"relative"`, Rolldown always converts it to a relative path using the same rule as [`makeAbsoluteExternalsRelative: true`](/reference/InputOptions.makeAbsoluteExternalsRelative#true): the base is the common parent directory of all entry points, adjusted for the chunk's subdirectory, and `output.dir` and `output.file` are not taken into account.
 
 ## Special Cases
 

@@ -34,6 +34,7 @@ export interface ParserOptions extends BindingParserOptions {}
  * If you need to parallelize parsing multiple files, it is recommended to use worker threads.
  *
  * @category Utilities
+ * @since 1.0.0-rc.4
  */
 export async function parse(
   filename: string,
@@ -54,6 +55,7 @@ export async function parse(
  * with {@linkcode parseSync} rather than using {@linkcode parse}.
  *
  * @category Utilities
+ * @since 1.0.0-rc.4
  */
 export function parseSync(
   filename: string,

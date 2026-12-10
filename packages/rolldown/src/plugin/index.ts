@@ -61,6 +61,7 @@ export type ImportKind = BindingHookResolveIdExtraArgs['kind'];
  * Set it via the {@linkcode Plugin.meta | meta} property of the plugin object.
  *
  * @category Plugin APIs
+ * @since 1.1.5
  */
 export interface PluginMeta {
   /**
@@ -111,6 +112,8 @@ export interface ModuleOptions {
    *   };
    * }
    * ```
+   *
+   * @since 1.1.5
    */
   description?: string;
   packageJsonPath?: string;
@@ -222,6 +225,8 @@ export interface SourceDescription
    *   }
    * }
    * ```
+   *
+   * @since 1.3.4
    */
   declaredModuleSize?: number;
 }
@@ -230,6 +235,7 @@ export interface SourceDescription
  * Argument passed to the {@linkcode FunctionPluginHooks.resolveFileUrl | resolveFileUrl} hook.
  *
  * @category Plugin APIs
+ * @since 1.2.1
  */
 export interface ResolveFileUrlArgs {
   /**
@@ -262,6 +268,7 @@ export interface ResolveFileUrlArgs {
    * `import.meta.ROLLUP_FILE_URL_<referenceId>` form never carries a `urlId`.
    *
    * @experimental This API may change in minor versions.
+   * @since 1.2.1
    */
   urlId?: string | undefined;
 }
@@ -323,7 +330,10 @@ export interface ResolveIdExtraOptions {
   importerPhase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.3.0
+ */
 export interface LoadExtraOptions {
   /**
    * The module id without the source phase marker and import attributes. Read the file from it.
@@ -344,7 +354,10 @@ export interface LoadExtraOptions {
   phase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.4.0
+ */
 export interface TransformExtraOptions {
   moduleType: ModuleType;
   /**
@@ -710,6 +723,7 @@ export interface FunctionPluginHooks {
    * {@include ./docs/plugin-hooks-resolvefileurl.md}
    *
    * @group Output Generation Hooks
+   * @since 1.2.1
    */
   [DEFINED_HOOK_NAMES.resolveFileUrl]: (
     this: PluginContext,
@@ -1000,6 +1014,7 @@ interface OutputPlugin
    * surfaced by tooling that inspects a build. See {@linkcode PluginMeta}.
    *
    * @experimental
+   * @since 1.1.5
    */
   meta?: PluginMeta;
 }

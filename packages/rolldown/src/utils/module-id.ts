@@ -2,6 +2,7 @@
  * A module id, or the raw id, the import attributes and the phase it is built from.
  *
  * @category Plugin APIs
+ * @since 1.3.0
  */
 export type UniqueModuleId =
   | string
@@ -27,6 +28,7 @@ function querySeparator(id: string): '&' | '?' {
  * ```
  *
  * @category Utilities
+ * @since 1.3.0
  */
 export function stringifyModuleId(
   rawId: string,
@@ -70,6 +72,7 @@ function stripSourcePhaseMarker(id: string): string | undefined {
  * ```
  *
  * @category Utilities
+ * @since 1.3.0
  */
 export function parseModuleId(id: string): {
   rawId: string;

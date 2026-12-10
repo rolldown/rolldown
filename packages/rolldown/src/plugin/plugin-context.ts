@@ -74,6 +74,7 @@ export interface EmittedAsset {
    * For an asset named by `assetFileNames`, the output asset is `true` when the template expands `[hash]`.
    *
    * @default false
+   * @since 1.4.0
    */
   immutable?: boolean;
   /**
@@ -138,6 +139,7 @@ export interface EmittedPrebuiltChunk {
    * Without it, the output chunk reports `immutable: false`.
    *
    * @default false
+   * @since 1.4.0
    */
   immutable?: boolean;
   /**

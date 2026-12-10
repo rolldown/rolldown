@@ -376,19 +376,13 @@ export interface InputOptions {
      */
     aliasFields?: string[][];
     /**
-     * Condition names to use when resolving exports in package.json.
+     * Additional conditions to match in a package's `exports` map. The resolver also
+     * applies `default`, the platform (`browser` or `node`, unless neutral), and the
+     * import kind (`import` or `require`). The order of keys in the package's map
+     * determines which matching export wins.
      *
      * @default
-     * Defaults based on platform and import kind:
-     * - `browser` platform
-     *   - `["import", "browser", "default"]` for import statements
-     *   - `["require", "browser", "default"]` for require() calls
-     * - `node` platform
-     *   - `["import", "node", "default"]` for import statements
-     *   - `["require", "node", "default"]` for require() calls
-     * - `neutral` platform
-     *   - `["import", "default"]` for import statements
-     *   - `["require", "default"]` for require() calls
+     * `['module']` for browser and Node builds, `[]` for neutral builds.
      */
     conditionNames?: string[];
     /**
@@ -453,10 +447,11 @@ export interface InputOptions {
    *    - The main fields setting is empty by default. If you want to use npm-style packages, you will likely have to configure this to be something else such as main for the standard main field used by node.
    *    - The conditions setting does not automatically include any platform-specific values.
    *
+   * {@include ./docs/platform.md}
+   *
    * @default
    * - `'node'` if the format is `'cjs'`
    * - `'browser'` for other formats
-   * {@include ./docs/platform.md}
    */
   platform?: 'node' | 'browser' | 'neutral';
   /**
@@ -551,15 +546,12 @@ export interface InputOptions {
      */
     viteMode?: boolean;
     /**
-     * When enabled, `new URL()` calls will be transformed to a stable asset URL which includes the updated name and content hash.
-     * It is necessary to pass `import.meta.url` as the second argument to the
-     * `new URL` constructor, otherwise no transform will be applied.
-     * :::warning
-     * JavaScript and TypeScript files referenced via `new URL('./file.js', import.meta.url)` or `new URL('./file.ts', import.meta.url)` will **not** be transformed or bundled. The file will be copied as-is, meaning TypeScript files remain untransformed and dependencies are not resolved.
+     * Emit the file in a literal `new URL('./file', import.meta.url)` as an asset and
+     * rewrite its path relative to the importing chunk.
      *
-     * The expected behavior for JS/TS files is still being discussed and may
-     * change in future releases. See [#7258](https://github.com/rolldown/rolldown/issues/7258) for more context.
-     * :::
+     * A JavaScript or TypeScript file referenced only by URL is copied with its original
+     * contents and imports. To compile a worker, make it an entry and point the URL at its
+     * output filename. See [Compile a worker](https://rolldown.rs/in-depth/module-types#compile-a-worker).
      *
      * :::warning
      * In watch mode, if a plugin's `resolveId` returns a relative id for a file referenced by `new URL()`, changing that file does not trigger a rebuild unless `watch.watcher.usePolling` is `true`. Return an absolute id to avoid this.

@@ -1,158 +1,44 @@
-# Replace Plugin
+# Replacing Text
 
-The `replacePlugin` is a built-in Rolldown plugin that replaces the code based on string manipulation. This is an equivalent of `@rollup/plugin-replace`.
+Use `replacePlugin` when a placeholder appears in source text, including inside a string. For global identifiers and expressions such as `process.env.NODE_ENV`, use [`transform.define`](/guide/transforms#replace-a-build-time-constant).
 
-## Usage
-
-Import and use the plugin from Rolldown's plugins exports:
-
-```js
+```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
 import { replacePlugin } from 'rolldown/plugins';
 
+const values = { BUILD_CHANNEL: 'preview' };
+
 export default defineConfig({
-  input: 'src/index.js',
-  output: {
-    dir: 'dist',
-    format: 'esm',
-  },
-  plugins: [
-    replacePlugin(
-      {
-        'process.env.NODE_ENV': JSON.stringify('production'),
-        __buildVersion: 15,
-      },
-      {
-        preventAssignment: false,
-      },
-    ),
-  ],
+  input: 'src/main.ts',
+  plugins: [replacePlugin(values, { sourcemap: true })],
 });
 ```
 
-## Options
-
-### `delimiters`
-
-- **Type:** `[string, string]`
-- **Default:** `["\\b", "\\b(?!\\.)"]`
-
-Customizes how each key is matched. A key only matches when it's surrounded by these two patterns:
-
-- `delimiters[0]` (**left**): what must come right before the key.
-- `delimiters[1]` (**right**): what must come right after the key.
-
-Both are regular expressions. The default `["\\b", "\\b(?!\\.)"]` matches a key only at word boundaries and skips property accesses, so `process` in `process.env` is left untouched.
-
-### `preventAssignment`
-
-- **Type:** `boolean`
-- **Default:** `false`
-
-Prevents replacing strings in variable declarations.
-
-```js
-replacePlugin({ DEBUG: 'false' }, { preventAssignment: true });
-
-// const DEBUG = true;  // Not replaced (assignment)
-// console.log(DEBUG);  // Replaced with `false`
+```ts [src/main.ts]
+console.log('Notes (BUILD_CHANNEL)');
 ```
 
-### `objectGuards`
+The built app prints `Notes (preview)`. The plugin’s `sourcemap: true` option generates mappings for that edit. Replacement values are source text. If you replace a standalone identifier with a string literal, use `JSON.stringify(value)` to include the quotes.
 
-- **Type:** `boolean`
-- **Default:** `false`
+## Control what matches
 
-Automatically replaces `typeof` checks for object paths.
-
-```js
-replacePlugin({ 'process.env.NODE_ENV': JSON.stringify('production') }, { objectGuards: true });
-
-// Also replaces:
-// typeof process → "object"
-// typeof process.env → "object"
-```
-
-### `sourcemap`
-
-- **Type:** `boolean`
-- **Default:** `false`
-
-Generates source maps for the replacements.
-
-## Important Notes
-
-### Replacement Order
-
-Keys are sorted by length (descending) to prevent partial replacements. This is crucial when you have overlapping replacement keys.
-
-**Why order matters:**
+Keys are tried longest first.
+The default delimiters are `['\\b', '\\b(?!\\.)']`.
+They match word boundaries and skip a key immediately followed by a dot.
+To match a custom placeholder such as `__CHANNEL__`, set the delimiters explicitly.
 
 ```js
-// Input code:
-const apiV2 = API_URL_V2;
-const api = API_URL;
-
-replacePlugin({
-  API_URL: '"https://api.example.com"',
-  API_URL_V2: '"https://api.example.com/v2"',
-});
-
-// Without length sorting (❌ wrong):
-// const apiV2 = "https://api.example.com"_V2;  // Incorrect!
-// const api = "https://api.example.com";
-
-// With length sorting (✅ correct):
-// const apiV2 = "https://api.example.com/v2";  // API_URL_V2 matched first
-// const api = "https://api.example.com";       // Then API_URL matched
+replacePlugin({ CHANNEL: 'preview' }, { delimiters: ['__', '__'] });
 ```
 
-The plugin automatically handles this by processing longer keys first, so you don't need to worry about the order in which you define replacements.
+`preventAssignment` defaults to `false`.
+Set it to `true` to skip matches directly after a `const`, `let`, or `var` keyword or before a plain `=`.
+The plugin still replaces `DEBUG` in `let x, DEBUG;` and `DEBUG += 1`.
+When a replacement must respect JavaScript bindings, use [`transform.define`](/reference/InputOptions.transform#define).
+`objectGuards: true` also replaces `typeof` checks on the parent objects of a dotted key.
 
-### Word Boundaries
+## Migrate from Rollup’s replace plugin
 
-By default, replacements only occur at word boundaries to prevent unintended substring replacements.
-
-**Example:**
-
-```js
-// Input code:
-const currentEnv = env;
-const environment = getEnvironment();
-const config = process.env.NODE_ENV;
-
-replacePlugin({ env: '"production"' });
-
-// Output:
-// const currentEnv = "production";           ✅ 'env' as standalone word
-// const environment = getEnvironment();      ✅ 'env' is part of 'environment'
-// const config = process.env.NODE_ENV;       ✅ 'env' after '.' (property access)
-```
-
-This behavior ensures that replacing `env` doesn't accidentally break `environment` or property accesses like `process.env`. You can customize this with the `delimiters` option if needed.
-
-## Migration from @rollup/plugin-replace
-
-### Feature Comparison
-
-| Feature         | @rollup/plugin-replace       | rolldown                        |
-| --------------- | ---------------------------- | ------------------------------- |
-| API             | `replace({ values: {...} })` | `replacePlugin({...}, options)` |
-| Function values | ✅ `() => value`             | ❌ Static values only           |
-| File filtering  | ✅ include/exclude           | ❌ All files                    |
-| Performance     | JavaScript                   | Rust (faster)                   |
-
-### Migration Example
-
-```js
-// Before (@rollup/plugin-replace)
-replace({
-  values: { __VERSION__: () => getVersion() },
-  include: ['src/**/*.js'],
-});
-
-// After (rolldown)
-replacePlugin({
-  __VERSION__: JSON.stringify(getVersion()),
-});
-```
+Pass values as the first argument and options as the second.
+The plugin converts each replacement value to a string when you create it.
+Compute any dynamic values at that point. Rollup’s per-module replacement functions are unsupported.

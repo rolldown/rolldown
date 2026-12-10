@@ -12,7 +12,7 @@ import Footer from '@voidzero-dev/vitepress-theme/src/components/oss/Footer.vue'
   <Hero />
   <!-- 'framer' requires public/trusted-by/framer.svg -->
   <!-- <TrustedBy :logos="['framer', 'angular']" /> -->
-  <HeadingSection heading="Performance + Features + Ecosystem" />
+  <HeadingSection heading="Bundling with Rolldown" />
   <RolldownFeatureGrid />
   <Sponsors
     description="Rolldown is free and open source, made possible by a full-time team and passionate open-source contributors."
@@ -21,9 +21,9 @@ import Footer from '@voidzero-dev/vitepress-theme/src/components/oss/Footer.vue'
   />
   <Spacer />
   <Footer
-    heading="Optimize your JavaScript code with Rolldown"
-    subheading="Why do we still need bundlers?"
-    button-text="Learn more"
-    button-link="/in-depth/why-bundlers"
+    heading="Build your first bundle"
+    subheading="Write a TypeScript entry and run the generated JavaScript."
+    button-text="Get started"
+    button-link="/guide/getting-started"
   />
 </template>

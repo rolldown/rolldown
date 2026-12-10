@@ -1,222 +1,156 @@
-# Bundling CJS
+# Bundling CommonJS
 
-Rolldown provides first-class support for CommonJS modules. This document explains how Rolldown handles CJS modules and their interoperability with ES modules.
+Import a CommonJS helper from a TypeScript entry.
 
-## Key Features
-
-### Native CJS Support
-
-Rolldown automatically recognizes and processes CommonJS modules without requiring any additional plugins or packages. This native support means:
-
-- No need to install extra dependencies
-- Better performance compared to plugin-based solutions
-
-### On-demand Execution
-
-Rolldown preserves the on-demand execution semantics of CommonJS modules, which is a key feature of the CommonJS module system. This means modules are only executed when they are actually required.
-
-Here's an example:
-
-```js
-// index.js
-import { value } from './foo.js';
-
-const getFooExports = () => require('./foo.js');
-
-// foo.js
-module.exports = { value: 'foo' };
+```js [src/slug.cjs]
+module.exports = (title) => {
+  return title.trim().toLowerCase().replaceAll(' ', '-');
+};
 ```
 
-When bundled, it produces:
+```ts [src/main.ts]
+import slug from './slug.cjs';
 
-```js
-// \0rolldown/runtime.js
-// ...runtime code
-
-// foo.js
-var require_foo = __commonJS({
-  'foo.js'(exports, module) {
-    module.exports = { value: 'foo' };
-  },
-});
-
-// index.js
-const getFooExports = () => require_foo();
+console.log(slug('Meeting Notes'));
 ```
 
-In this example, the `foo.js` module won't be executed until `getFooExports()` is called, maintaining the lazy-loading behavior of CommonJS.
+The bundle prints `meeting-notes`. A bundled `require()` runs a module on the first call and reuses its exports on later calls.
 
-### ESM/CJS Interoperability
+## Requiring an external package {#require-external-modules}
 
-Rolldown provides seamless interoperability between ES modules and CommonJS modules.
+An external `require()` still needs a runtime that can load the dependency. For Node ESM output, set [`platform: 'node'`](/reference/InputOptions.platform) so Rolldown can use Node’s `createRequire`. If you want ES imports in the output, give the [ESM external require plugin](/builtin-plugins/esm-external-require) the packages to convert. An ES import can select a different package entry and run it earlier than the original `require()`.
 
-Example of ESM importing from CJS:
+### Supply a require function
 
-```js
-// index.js
-import { value } from './foo.js';
+For browser builds with known `require()` calls, use [`transform.inject`](/reference/InputOptions.transform#inject) to supply a shim.
+This shim maps `require('node:crypto').randomUUID()` to the browser’s `crypto.randomUUID()`.
 
-console.log(value);
+```js [rolldown.config.mjs]
+import { fileURLToPath } from 'node:url';
 
-// foo.js
-module.exports = { value: 'foo' };
-```
+const shimUrl = new URL('./require-shim.mjs', import.meta.url);
+const requireShim = fileURLToPath(shimUrl);
 
-Bundled output:
-
-```js
-// \0rolldown/runtime.js
-// ...runtime code
-
-// foo.js
-var require_foo = __commonJS({
-  'foo.js'(exports, module) {
-    module.exports = { value: 'foo' };
-  },
-});
-
-// index.js
-var import_foo = __toESM(require_foo());
-console.log(import_foo.value);
-```
-
-The `__toESM` helper ensures that CommonJS exports are properly converted to ES module format, allowing seamless access to the exported values.
-
-### CommonJS path variables in ESM output
-
-When [`platform: 'node'`](../guide/notable-features.md#platform-presets) and `format: 'esm'` are configured, Rolldown provides `__dirname` and `__filename` bindings to bundled CommonJS modules using Node's [`import.meta.dirname`](https://nodejs.org/api/esm.html#importmetadirname) and [`import.meta.filename`](https://nodejs.org/api/esm.html#importmetafilename). This prevents CommonJS dependencies from failing with `ReferenceError` when they use these variables in ESM output. ESM source modules, locally declared bindings, other platforms, and other output formats are unchanged.
-
-Each generated CommonJS wrapper receives its own mutable bindings, matching Node's per-module isolation. Their initial values identify the emitted ESM chunk containing the wrapper, not the original source module. This is useful for locating assets emitted next to the bundle, but code that expects paths relative to its unbundled source may need to account for the new output location.
-
-The generated output requires a Node version that supports `import.meta.dirname` and `import.meta.filename`. These properties are available from Node 20.11.0 and are only present for local `file:` modules.
-
-### UMD compatibility
-
-When Rolldown wraps a CommonJS module that references an undeclared `define`, it adds `var define;` to the wrapper. The local binding starts as `undefined` and shadows any global `define` provided by an AMD loader such as RequireJS. This lets bundled UMD dependencies take their CommonJS branch and set `module.exports`.
-
-## Caveats
-
-### `require` external modules
-
-By default, Rolldown tries to keep the semantics of `require` and does not convert `require` against external modules to `import`. This is because the semantics of `require` are different from `import` in ES modules. For example, `require` are evaluated lazily, while `import` are evaluated before the code is executed.
-
-::: tip Still want to convert `require` to `import`?
-
-If you want to convert `require` calls to `import` statements, you can use [the built-in `esmExternalRequirePlugin`](/builtin-plugins/esm-external-require). Note that the plugin must own the externals it converts: list them in the plugin's `external` option, not in the top-level `external` option.
-
-:::
-
-For [`platform: 'node'`](../guide/notable-features.md#platform-presets), Rolldown will generate a `require` function from [`module.createRequire`](https://nodejs.org/docs/latest/api/module.html#modulecreaterequirefilename). This keeps the semantics of `require` completely intact. Note that compared to converting to `import`, there's two downsides to this approach:
-
-1. Requires the `module.createRequire` function support in the runtime, which may not be available in partially Node compatible environments
-2. Unsuitable for libraries that expects to be bundled as the `require` function will be a local variable and that makes it harder for bundlers to statically analyze the code
-
-For other platforms, Rolldown will leave it as-is, allowing the running environment to provide a `require` function or inject one manually. For example, you can inject the `require` function that returns the value obtained by `import` by using [`inject` feature](../guide/notable-features.md#inject).
-
-::: code-group
-
-```js [rolldown.config.js]
-import path from 'node:path';
 export default {
-  inject: {
-    require: path.resolve('./require.js'),
+  input: 'src/main.cjs',
+  platform: 'browser',
+  transform: {
+    inject: { require: requireShim },
   },
+  output: { file: 'dist/main.mjs' },
 };
 ```
 
-```js [require.js]
-import fs from 'node:fs';
+```js [require-shim.mjs]
+export default function requireBuiltin(id) {
+  if (id === 'node:crypto') return { randomUUID };
+  throw new Error('Unsupported dependency: ' + id);
+}
 
-export default (id) => {
-  if (id === 'node:fs') {
-    return fs;
-  }
-  throw new Error(`Requiring ${JSON.stringify(id)} is not allowed.`);
-};
+function randomUUID() {
+  return globalThis.crypto.randomUUID();
+}
 ```
 
-:::
+For a runtime that exposes `node:path` through ES imports, set `platform: 'neutral'` and `external: ['node:path']`.
+Point the same `transform.inject.require` mapping at a shim that returns the imported module to the caller.
 
-### Ambiguous `default` import from CJS modules
+```js [require-shim.mjs]
+import path from 'node:path';
 
-In the ecosystem, there's two common ways to handle imports from CJS modules. While Rolldown tries to support both interpretations automatically, they are **incompatible for `default` imports**. In that case, Rolldown uses a similar heuristic to [Webpack](https://webpack.js.org/) and [esbuild](https://esbuild.github.io/) to determine the value of `default` imports.
-
-If it matches one of the conditions below, the `default` import is the `module.exports` value of the importee CJS module. Otherwise, the `default` import is the `module.exports.default` value of the importee CJS module.
-
-- The importer is `.mjs` or `.mts`
-- (When it's a dynamic import) The importer is `.cjs` or `.cts`
-- The closest `package.json` for the importer has a `type` field set to `module`
-- (When it's a dynamic import) The closest `package.json` for the importer has a `type` field set to `commonjs`
-- The `module.exports.__esModule` value of the importee CJS module is not set to `true`
-- The `module.exports` value of the importee CJS module has no own `default` property
-
-The last condition handles CJS modules that set `__esModule` without actually shipping a `default` export (for example tslib's UMD build). Without it, the `default` import would be `undefined`. `@rollup/plugin-commonjs` handles this case with the same fallback.
-
-:::: details Behavior in details
-
-Let's assume the following ESM importer module and CJS importee module:
-
-::: code-group
-
-```js [index.js]
-import foo from './importee.cjs';
-console.log(foo);
+export default function requireBuiltin(id) {
+  if (id === 'node:path') return path;
+  throw new Error('Unsupported dependency: ' + id);
+}
 ```
 
-```js [importee.cjs]
-Object.defineProperty(module.exports, '__esModule', {
-  value: true,
-});
-module.exports.default = 'foo';
+## CommonJS path variables in ES module output {#commonjs-path-variables-in-esm-output}
+
+In Node ESM output, `__filename` and `__dirname` inside bundled CommonJS code refer to the emitted chunk. Ship any neighboring data file at the corresponding output location. These bindings use `import.meta.filename` and `import.meta.dirname` and require a Node runtime that provides them.
+
+## Default imports from compiled CommonJS {#ambiguous-default-import-from-cjs-modules}
+
+When the importing file is explicitly ESM, Rolldown follows Node’s interpretation and gives the default import the entire `module.exports` value.
+CommonJS can assign any value to `module.exports`, including a function or an object that has a `default` property.
+
+Transpilers such as Babel can write the original default export to `exports.default` and set `__esModule: true`.
+A transpiled consumer recognizes the marker and unwraps `default`.
+
+```js [compiled.cjs]
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.default = 'notes';
 ```
 
-:::
+Build an entry containing `import value from './compiled.cjs'; console.log(value)`.
+Rolldown uses the importer’s module format to distinguish a Node ES module from a consumer of transpiled CommonJS.
 
-In the first interpretation, the way [Babel](https://babel.dev/) interprets, this code will print `foo`. In this interpretation, the behavior is changed based on the `__esModule` flag. `__esModule` is commonly set by transformers to indicate that the module was written in ESM syntax (e.g. `export default 'foo'` in this case) and was transformed to CJS syntax. The rationale for this behavior is that the transformed module should behave the same as the original module did without the transformation. [`@rollup/plugin-commonjs`](https://github.com/rollup/plugins/tree/master/packages/commonjs) uses this interpretation by default.
+| Importing file                                                       | Value logged                                                            |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `main.mjs`, `main.mts`, or `main.js` in a `"type": "module"` package | `{ default: 'notes' }`, as when running the ES module directly in Node. |
+| `main.js` in a package with no `type` field                          | `'notes'`, the transpiler’s default export.                             |
 
-In the second interpretation, the way Node.js interprets, this code will print `{ default: 'foo' }`. The rationale for this behavior is that CJS modules sets the export keys dynamically while ESM requires the export keys to be statically known, so to allow accessing all the exports, the entire `module.exports` is exposed as the default export. `@rollup/plugin-commonjs` uses this interpretation when `defaultIsModuleExports: false` is set.
+In the transpiler case, unwrapping requires a truthy `__esModule` and an **own** `default` property.
+A package that sets only the marker still imports as `module.exports`.
+Dynamic imports from `.cjs`, `.cts`, or a `"type": "commonjs"` package also use the Node interpretation.
 
-These two interpretations expects different values for `default` imports and Rolldown has to decide which one to use.
+esbuild, webpack, and Rollup do not always pick the same value as Rolldown.
+The table shows each tool's value for `dep.cjs`, which is the example above with `exports.default = 'inner'` in place of `'notes'` and an added `exports.named = 'named'`.
+Static rows show the value of `import value from './dep.cjs'`.
+Dynamic rows show `(await import('./dep.cjs')).default`.
+An object in a cell is the dependency's whole `module.exports`, shown without the non-enumerable `__esModule` marker.
 
-::::
+| Importing file and import kind           | What `dep.cjs` sets      | Rolldown                               | esbuild                                | webpack                                | Rollup + `@rollup/plugin-commonjs`     |
+| ---------------------------------------- | ------------------------ | -------------------------------------- | -------------------------------------- | -------------------------------------- | -------------------------------------- |
+| `.mjs`, static                           | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `'inner'`                              |
+| `.js` with `"type": "module"`, static    | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `'inner'`                              |
+| `.js` with no package `type`, static     | Marker, own `default`    | `'inner'`                              | `'inner'`                              | `'inner'`                              | `'inner'`                              |
+| `.js` with no package `type`, static     | Marker, no own `default` | `{ named: 'named' }`                   | `undefined`                            | `undefined`                            | `{ named: 'named' }`                   |
+| `.js` with no package `type`, static     | No marker, own `default` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` | `{ default: 'inner', named: 'named' }` |
+| `.cjs`, dynamic                          | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `'inner'`                              | `'inner'`                              | `'inner'`                              |
+| `.js` with `"type": "commonjs"`, dynamic | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `'inner'`                              | `'inner'`                              | `'inner'`                              |
 
-::: details What is the rationale for this heuristic?
+Measured in ESM builds with Rolldown 1.4.0, esbuild 0.28.2, webpack 5.113.0, and Rollup 4.70.0 with `@rollup/plugin-commonjs` 29.1.0.
 
-Rolldown's heuristic is based on the assumption that the files affected by Node.js's module determination concept are expected to be runnable in Node.js. For ESM files to be runnable in Node.js, they need to have `.mjs` or the closest `package.json` to have a `type` field set to `module` ([so that the ESM loader is used](https://nodejs.org/api/packages.html#determining-module-system)), and the code should be written in a way that expects the Node.js interpretation. On the otherhand, for files written in ESM syntax but not marked as ESM in the Node.js's module determination concept, the code is highly likely to be transformed by other tools, which commonly follows the Babel's interpretation.
+For static imports from `.js` files in packages with no `type` field, all four tools agree when the dependency has its own `default` property.
+Where Rolldown differs, it gives the whole `module.exports`.
+Rollup gives `exports.default` for static imports from explicitly ESM files.
+esbuild and webpack give `undefined` in the row with the marker and no own `default` property.
+esbuild, webpack, and Rollup all give `exports.default` for dynamic imports.
+If your code expects `exports.default`, use the adapter in [Consuming a compiled dependency](#recommendations-for-library-users).
 
-:::
+The Rollup column uses the plugin's default, `defaultIsModuleExports: 'auto'`.
+With `true`, every row gives `module.exports`.
+With `false`, every row gives `exports.default`.
 
-#### Recommendations for Library Authors
+### Publishing a library {#recommendations-for-library-authors}
 
-If you are writing a new code, we strongly recommend you to **publish your code as ESM syntax**. With [the `require(ESM)` feature](https://nodejs.org/api/modules.html#loading-ecmascript-modules-using-require) shipped in Node.js, there's no major blocker to do so.
-If you still need to publish your code as CJS syntax, we strongly recommend to **avoid using the `default` export**.
+Publish the ES module directly when possible. If you also ship CommonJS, prefer named exports so consumers can import the same names from either format. Try the `import` and `require` entry points as consumers would. [Building a Library](/guide/libraries)
 
-When importing a default export from a CJS module, we recommend to write a code that handles both interpretations. For example, you can use the following code to handle both interpretations:
+### Consuming a compiled dependency {#recommendations-for-library-users}
+
+If a default import has an unexpected `default` property, check the dependency’s CommonJS entry for the marker and test how your entry is classified. [publint’s CommonJS default-export rule](https://publint.dev/rules#cjs_with_esmodule_default_export) can flag this packaging pattern.
+
+For the dependency above, this adapter reads the string under either interpretation. Use it at the dependency boundary when you know what the package exports.
 
 ```js
-import rawFoo from './importee.cjs';
-const foo =
-  typeof rawFoo === 'object' && rawFoo !== null && rawFoo.__esModule ? rawFoo.default : rawFoo;
-console.log(foo);
+import raw from './compiled.cjs';
+
+const isObject = raw !== null && typeof raw === 'object';
+const marked = isObject && raw.__esModule;
+const unwrap = marked && Object.hasOwn(raw, 'default');
+const value = unwrap ? raw.default : raw;
+console.log(value);
 ```
 
-This code will print `foo` in both interpretations. Note that TypeScript may show a type error when using this code; this is because [TypeScript does not support this behavior](https://github.com/microsoft/TypeScript/issues/54102), but it is safe to ignore the error.
+If the dependency declares the default import as a string, TypeScript can reject the object branch with `TS2339`. In a TypeScript adapter, import the value as `imported` and set `const raw = imported as string | { __esModule?: boolean, default: string }`.
 
-#### Recommendations for Library Users
+If the ambiguous import is inside a dependency, report the two observed values to its author. A local dependency patch can apply the adapter until a fix ships.
 
-If you find an issue that seems to be caused by this incompatibility, try using [publint](https://publint.dev/) to check the package. It has [a rule that detects the incompatibility](https://publint.dev/rules#cjs_with_esmodule_default_export) (note that it only checks some of the files in the package, not all of them).
+## UMD dependencies on pages with AMD
 
-If the heuristic is not working for you, you can use the code in the section above that handles both interpretations. If the import is in a dependency, we recommend to raise an issue to the dependency. In the meantime, you can use [`patch-package`](https://github.com/ds300/patch-package) or [`pnpm patch`](https://pnpm.io/cli/patch) or alternatives as an escape hatch.
+A bundled UMD dependency that checks `define.amd` takes its CommonJS branch even if the page loads an AMD loader.
+Rolldown hides the page’s `define` from code inside the CommonJS wrapper.
 
-### Strict Mode Applied to `.js` files
+## Legacy CommonJS syntax
 
-For files ending with `.js`, Rolldown parses the file as ESM ([#7009](https://github.com/rolldown/rolldown/issues/7009)) without falling back to CJS. This means that syntaxes only allowed in non-strict mode (sloppy mode) will be rejected.
-
-For now, you can change the file extension to `.cjs` as a workaround.
-
-## Future Plans
-
-Rolldown's first-class support for CommonJS modules enables several potential optimizations:
-
-- Advanced tree-shaking capabilities for CommonJS modules
-- Better dead code elimination
+If a legacy `.js` file relies on syntax allowed only in sloppy mode, use the `.cjs` extension to identify it as CommonJS.

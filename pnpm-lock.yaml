@@ -1301,6 +1301,9 @@ importers:
       micromatch:
         specifier: 'catalog:'
         version: 4.0.8
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.162.0
       web-tree-sitter:
         specifier: 'catalog:'
         version: 0.27.2

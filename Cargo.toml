@@ -349,12 +349,11 @@ strip = "none"
 
 [patch.crates-io]
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }
-# wasm32-unknown-emscripten: napi-rs/napi-rs#3781 with the follow-ups of danlapid/napi-rs#1, and the
-# hosted Tokio loop of tokio-rs/tokio#8479.
-napi = { git = "https://github.com/shulaoda/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6" }
-napi-build = { git = "https://github.com/shulaoda/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6" }
-napi-derive = { git = "https://github.com/shulaoda/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6", version = "=3.8.0" }
-napi-sys = { git = "https://github.com/shulaoda/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6" }
+# wasm32-unknown-emscripten: napi-rs/napi-rs#3781 and its hosted Tokio loop (tokio-rs/tokio#8479).
+napi = { git = "https://github.com/danlapid/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6" }
+napi-build = { git = "https://github.com/danlapid/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6" }
+napi-derive = { git = "https://github.com/danlapid/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6", version = "=3.8.0" }
+napi-sys = { git = "https://github.com/danlapid/napi-rs", rev = "af058712ce79301e44bfc9ff48a6ba958f68a1f6" }
 tokio = { git = "https://github.com/tokio-rs/tokio", rev = "a1c5169b82bea354656ef3c96eb3bf42cf0afb80" }
 # js-sys only on wasm32 targets other than emscripten (oxc-project/oxc-browserslist PR, not merged yet).
 oxc-browserslist = { git = "https://github.com/shulaoda/oxc-browserslist", rev = "f9565a855a9a7bcfc4971c8223172c3ea479442c" }

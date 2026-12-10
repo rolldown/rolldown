@@ -81,12 +81,12 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → __reExport(index_exports, __toESM(require_foo()));
   ```
 
-  In CommonJS output, a user-defined entry whose `export *` chain reaches a bundled CommonJS module references its own namespace object (`entry_copies_namespace_to_exports`, set in `create_exports_for_ecma_modules`). This keeps the `__reExport` calls even with `treeshake.commonjs`, and the entry chunk copies the namespace onto `exports` (`render_chunk_exports`), as it does for an `export *` of an external module. The copy skips names that are ambiguous between `export *` targets. It is left out, and the names stay missing, when the copy could be wrong or unused:
+  In CommonJS output, a user-defined entry whose `export *` chain reaches a bundled CommonJS module references its own namespace object (`entry_copies_namespace_to_exports`, set in `create_exports_for_ecma_modules`). This keeps the `__reExport` calls even with `treeshake.commonjs`, and the entry chunk copies the namespace onto `exports` (`render_chunk_exports`), as it does for an `export *` of an external module. The copy skips names that are ambiguous between ES module `export *` targets. It is left out, and the names stay missing, when the copy could be wrong or unused:
   - IIFE and UMD output, and `output.exports` set to `default` or `none` or resolving to `default`: there may be no `exports` object to fill.
   - `preserveModules`, or another user-defined entry on the chain: the chunk of that other module would export its namespace object as an extra export, and a cycle of entries can leave the namespace in another chunk.
   - The namespace object ends up in another chunk anyway: `render_chunk_exports` checks this and skips the copy.
 
-  The namespace object does not apply ambiguity between two CommonJS modules, so when both export `a`, the first one wins, as in esbuild. Node leaves `a` out.
+  The copy also skips a name that an ES module and a CommonJS module both export (`cjs_conflicting_symbol_refs` with an ES module binding), as Node does. When two CommonJS modules both export `a`, the copy keeps the first one, while Node leaves `a` out. The linker records the same conflict for the branches of a conditional `module.exports = require(...)`, where only one branch runs, and it does not record which `export *` each side came through, so the two cases look the same here.
 
 - **`Import`, `WrapKind::Esm`, not reexport** — push `wrapper_ref` (`init_foo`); `side_effect = importee.side_effects.has_side_effects()`.
 

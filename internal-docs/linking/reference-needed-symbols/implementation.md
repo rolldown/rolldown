@@ -98,9 +98,11 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   ```
 
   Exception: an importer in an `import defer` closure (`wrapped_by_import_defer`), in a build with one chunk, with an importee that has no dynamic exports. There, the eager rule applies: `side_effect = importee.side_effects.has_side_effects()`. Tree shaking then keeps the statement only for a used binding or a side effect, so an `export *` target that no code uses leaves the output, as in the eager build.
-  - A target that stays in the output still gets its init call from the importer. The finalizer emits the excluded-statement targets (`transitive_init_targets`) in place of the excluded statement. These targets are the wrapped modules that are included and in the chunk of the importer, so the call order is unchanged.
+  - A target that stays in the output still gets its init call from the importer. The finalizer emits the excluded-statement targets (`transitive_init_targets`) in place of the excluded statement. Normally these targets are the wrapped modules that are included and in the chunk of the importer, so the call order is unchanged; when forwarding walks through a removed tracked `import defer` module, `collect_legacy_esm_init_targets` also emits surviving cross-chunk ESM wrappers so eager initialization still runs across chunks.
+  - A tracked requester can also keep a barrel's wrapper to observe its completion after a deferred request. An excluded eager re-export still initializes that wrapper. A shared readiness lookup has a separate symbol and forwards eager initialization to the surviving wrappers.
   - One chunk means: code splitting is off, and at most one module has a user-defined or emitted entry point. Do not count `entries` here: before `include_statements`, it also holds each `import()` target.
-  - Why one chunk only: the excluded-statement targets do not include a module in another chunk. With more chunks, a target in another chunk would lose its init call, and its init would run later than in native ESM.
+  - Why one chunk only for `export *`: outside removed tracked barrels, the excluded-statement targets do not include a module in another chunk. With more chunks, a target in another chunk would lose its init call, and its init would run later than in native ESM.
+  - A barrel that has a state record and dominates an untracked target stays in the output, because the wrapper of the target temporarily references the wrapper of the barrel across `include_statements` (`reference_tracked_dominators` / `unreference_tracked_dominators`). A deferred read must see that the barrel is evaluating while the target evaluates. See [the import defer design](../../import-defer/design.md#cycles).
 
 - **`Require`, `WrapKind::None`** — nothing; a `require` against a flat-ESM importee that wasn't promoted is a no-op at this layer.
 
@@ -112,12 +114,12 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → const f = require_foo();
   ```
 
-- **`Require`, `WrapKind::Esm`** — push `wrapper_ref` and importee namespace ref; push `__toCommonJS` unless `IsRequireUnused`.
+- **`Require`, `WrapKind::Esm`** — push `wrapper_ref` and the importee namespace ref. A used result requests `__requireESM` and records `UseCachedEsmRequire` when export names are fixed, the module has no explicit `module.exports` export, and the record is non-JSON. All other used results request `__toCommonJS`.
 
   ```js
   // foo.js (esm, wrapped): export const x = 1;
   // index.js: const f = require('./foo');
-  //   → const f = (init_foo(), __toCommonJS(foo_exports));
+  //   → const f = (init_foo(), __requireESM(foo_exports));
   ```
 
 - **`DynamicImport`, code-splitting on, CJS importee** — push `__toESM`; the chunk produced for the importee gets normalized at the call site.
@@ -150,7 +152,7 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
 
 ### `Module::External` importees
 
-- **`Import`, reexport-all** — rename `rec.namespace_ref` to `import_<identifier_name>`. The `export *` itself is removed by a later pass; only the namespace name needs to be stable for de-conflicting.
+- **`Import`, reexport-all** — rename `rec.namespace_ref` to `import_<identifier_name>`. The `export *` itself is removed by a later pass; only the namespace name needs to be stable for de-conflicting. The record's chunk still imports the external; see `../../external-star-exports/implementation.md`.
 
   ```js
   // index.js: export * from 'lodash';
@@ -219,7 +221,7 @@ builds emit a chunk no entry loads. The consumer then initializes the canonical 
 ## Implementation constraints
 
 - **Parallel mutation through raw-pointer casts.** The pass walks modules in parallel via `par_iter()` (which yields `&NormalModule`) but writes to two of the importer's fields, `stmt_infos` and `depended_runtime_helper`. Both are mutated through `addr_of!(...).cast_mut()`. Safety relies on per-module isolation: each closure mutates only the importer it was handed, and all cross-module reads (e.g. `self.module_table[importee_idx]`, `self.metas[..]`) touch other modules' state through `&self`. Don't widen the casts beyond those two fields without rebuilding the safety argument.
-- **Cross-record metadata writes are deferred.** The closure cannot mutate `importer.import_records[rec_id].meta` directly (the iterator gives `&NormalModule`), so the runtime-`__require` polyfill arm collects `(rec_id, ImportRecordMeta::CallRuntimeRequire)` into a per-module `record_meta_pairs` and applies the writes serially after the parallel walk joins. This is the only deferred write; if a future arm needs to mutate other per-record state, route it through the same defer list rather than introducing a second mechanism.
+- **Cross-record metadata writes are deferred.** The parallel walk borrows each importer as `&NormalModule`. It collects `CallRuntimeRequire` and `UseCachedEsmRequire` with their record IDs in the per-module `record_meta_pairs`. A serial pass applies the flags after the parallel walk joins.
 
 ## Notes for editors
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { editFile, page, plantReloadMarker, readReloadMarker, waitForBuildStable } from '~utils';
 
 // `route-a` and `route-b` share `shared.js` -> `leaf.js`, a small common chunk that
-// `experimentalInlineCommonChunks` prints into both route chunks. An edit to `leaf.js` then has
+// `inlineChunks` prints into both route chunks. An edit to `leaf.js` then has
 // to reach the routes' self-accept boundaries through the inlined modules.
 
 describe('inline-common-chunks', () => {

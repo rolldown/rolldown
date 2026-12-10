@@ -28,10 +28,13 @@ jobs:
         with:
           drive-size: 20GB
           drive-format: ReFS
+          # Mounted beside the checkout so rust-cache can clean the target dir via a relative path.
+          mount-path: ../dev-drive
           env-mapping: |
             CARGO_HOME,{{ DEV_DRIVE }}/.cargo
             RUSTUP_HOME,{{ DEV_DRIVE }}/.rustup
             PNPM_HOME,{{ DEV_DRIVE }}/.pnpm
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
 
       # On Windows, steps that start at the same time can fail with "event.json
       # is being used by another process". So Windows runs them one by one.
@@ -42,12 +45,12 @@ jobs:
               tools: just
               cache-key: cargo-test
               save-cache: ${{ github.ref_name == 'main' }}
-              target-dir: ${{ runner.os == 'Windows' && format('{0}/target', env.DEV_DRIVE) || '' }}
+              workspaces: ${{ runner.os == 'Windows' && '. -> ../dev-drive/target' || '' }}
 
           - if: runner.os != 'Windows'
             uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
             with:
-              version: '1.8.0'
+              version: '1.10.0'
               cache: true
 
           - name: Cache esbuild snapshots
@@ -60,7 +63,7 @@ jobs:
       - if: runner.os == 'Windows'
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          version: '1.8.0'
+          version: '1.10.0'
           cache: true
 
       - name: Cache esbuild snapshots

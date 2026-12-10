@@ -10,6 +10,7 @@ import type {
   BindingViteReporterPluginConfig,
   BindingViteResolvePluginConfig,
 } from '../binding.cjs';
+import { logger } from '../cli/logger';
 import type { StringOrRegExp } from '../types/utils';
 import { normalizedStringOrRegex } from '../utils/normalize-string-or-regex';
 import { BuiltinPlugin, makeBuiltinPluginCallable } from './utils';
@@ -70,9 +71,16 @@ export function viteResolvePlugin(
   return makeBuiltinPluginCallable(builtinPlugin);
 }
 
+/**
+ * @deprecated Use {@link https://github.com/sxzz/rolldown-plugin-dts | rolldown-plugin-dts} instead.
+ * This plugin will be removed in a future minor release.
+ */
 export function isolatedDeclarationPlugin(
   config?: BindingIsolatedDeclarationPluginConfig,
 ): BuiltinPlugin {
+  logger.warn(
+    '`isolatedDeclarationPlugin` is deprecated, please use `rolldown-plugin-dts` (https://github.com/sxzz/rolldown-plugin-dts) instead.',
+  );
   return new BuiltinPlugin('builtin:isolated-declaration', config);
 }
 
@@ -85,6 +93,7 @@ export function viteWebWorkerPostPlugin(): BuiltinPlugin {
  *
  * @see https://rolldown.rs/builtin-plugins/esm-external-require
  * @category Builtin Plugins
+ * @since 1.0.0-beta.48
  */
 export function esmExternalRequirePlugin(
   config?: BindingEsmExternalRequirePluginConfig,

@@ -1,0 +1,12 @@
+{
+  "_comment": "Strict ESM facade entry `e0` (`export * from 'ext1'; export * from './m2.js'`) must evaluate `ext1` before `ext0` even while `e1` (`import './m0.js'`) also loads `m0` and `m2` via common chunks.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./m0.js" },
+      { "name": "e1", "import": "./m1.js" },
+      { "name": "e2", "import": "./m2.js" }
+    ],
+    "external": ["ext0", "ext1"],
+    "strictExecutionOrder": true
+  }
+}

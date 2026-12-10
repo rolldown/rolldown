@@ -1,0 +1,27 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// target.js
+var target_exports = /* @__PURE__ */ __exportAll({
+	live: () => live,
+	unused: () => unused
+});
+var live, unused;
+var init_target = __esmMin((() => {
+	live = "LIVE";
+	unused = "COMMONJS_UNREAD";
+}));
+// main.js
+function load() {
+	return Promise.resolve().then(() => (init_target(), target_exports)).then((ns) => ns.live);
+}
+exports.load = load;
+
+```

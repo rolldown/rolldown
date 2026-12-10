@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const { ...rest } = await import("./target.js");
+rest.get = function() {
+	return this.value;
+};
+console.log(rest.get());
+
+```
+
+## target.js
+
+```js
+// target.js
+const value = "KEEP";
+function get() {
+	return "ORIGINAL";
+}
+const unused = "UNUSED";
+export { get, unused, value };
+
+```

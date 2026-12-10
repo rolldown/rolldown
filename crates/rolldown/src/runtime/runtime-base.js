@@ -6,7 +6,7 @@ export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;
 export var __hasOwnProp = Object.prototype.hasOwnProperty;
 export var __esm = (fn, res, err) =>
-  function () {
+  () => {
     if (err) throw err[0];
     try {
       return (fn && (res = (0, fn[__getOwnPropNames(fn)[0]])((fn = 0))), res);
@@ -22,12 +22,183 @@ export var __esmMin = (fn, res, err) => () => {
     throw ((err = [e]), e);
   }
 };
-export var __commonJS = (cb, mod) =>
-  function () {
-    return (
-      mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
-    );
+// Evaluates `fn` using ECMAScript's `InnerModuleEvaluation`, `AsyncModuleExecutionFulfilled`, and `AsyncModuleExecutionRejected`.
+// The optional `deps` callback starts the generated dependency calls synchronously in source order.
+// Per module record `m`:
+//   s  state: 0 not started, 1 visiting (on the stack), 2 async pending, 3 done
+//   i  DFS index, a  DFS ancestor index, r  cycle root (set when the module leaves the stack)
+//   o  async evaluation order, non-zero while the module is async pending
+//   n  pending async dependencies, p  async parents, t  has a top-level `await` of its own
+//   e  evaluation error, c  promise of a cycle root for outside callers, [[TopLevelCapability]]
+//   (y and z settle it)
+//   w  dynamic import waiters with their request order
+export var __esmAsync = /* @__PURE__ */ (() => {
+  var __asyncIndex = 0,
+    __asyncOrder = 0,
+    __asyncImportOrder = 0,
+    __asyncCurrent,
+    __asyncStack = [],
+    __asyncPromise = Promise,
+    __asyncResult = (root) =>
+      root.c ||
+      (root.c = new __asyncPromise((res, rej) => {
+        if (!root.o) return res();
+        root.y = res;
+        root.z = rej;
+      })),
+    __asyncSettleImports = (m) => {
+      if (!m.w) return;
+      for (var [resolve, reject] of m.w.sort((a, b) => a[2] - b[2])) {
+        if (m.e) reject(m.e[0]);
+        else resolve();
+      }
+      m.w = void 0;
+    },
+    // ExecuteAsyncModule: runs the body up to its first `await`, then settles the module
+    __asyncStart = async (m) => {
+      try {
+        await m.f();
+      } catch (e) {
+        return __asyncFail(m, e);
+      }
+      __asyncDone(m);
+    },
+    // GatherAvailableAncestors: the parents whose last pending dependency is `m`, including the
+    // parents of a synchronous one, which finishes in the same step
+    __asyncGather = (m, list) => {
+      for (var x of m.p)
+        if (!(x.r || x).e && !--x.n && (list.push(x), !x.t))
+          __asyncGather(x, list);
+    },
+    // AsyncModuleExecutionFulfilled: runs the ready parents in the order their async evaluation
+    // started; a synchronous one runs now, one with a top-level `await` starts
+    __asyncDone = (m) => {
+      if (m.s == 3) return;
+      m.s = 3;
+      m.o = 0;
+      __asyncSettleImports(m);
+      if (m.y) m.y();
+      var list = [];
+      __asyncGather(m, list);
+      for (var x of list.sort((a, b) => a.o - b.o)) {
+        if (x.s == 3) continue;
+        if (x.t) __asyncStart(x);
+        else {
+          try {
+            x.f();
+          } catch (e) {
+            __asyncFail(x, e);
+            continue;
+          }
+          x.s = 3;
+          x.o = 0;
+          __asyncSettleImports(x);
+          if (x.y) x.y();
+        }
+      }
+    },
+    // AsyncModuleExecutionRejected: fails the module and every async parent with the error
+    __asyncFail = (m, e) => {
+      if (m.s == 3) return;
+      m.s = 3;
+      m.e = [e];
+      __asyncSettleImports(m);
+      if (m.z) m.z(e);
+      for (var x of m.p) __asyncFail(x, e);
+    };
+  return (fn, deps) => {
+    var m = { s: 0, p: [], f: typeof fn == 'function' ? fn : fn[__getOwnPropNames(fn)[0]] };
+    m.t = m.f instanceof __asyncStart.constructor;
+    var evaluate = (returnResult) => {
+      var parent = __asyncCurrent,
+        x;
+      // a failed module throws its error whenever it is reached again
+      if (m.e) throw m.e[0];
+      if (!m.s) {
+        var start = __asyncStack.length;
+        m.s = 1;
+        m.i = m.a = ++__asyncIndex;
+        m.n = 0;
+        __asyncStack.push(m);
+        __asyncCurrent = m;
+        try {
+          if (deps) deps();
+          __asyncCurrent = parent;
+          if (m.n || m.t) {
+            // a module with a pending async dependency waits; one without runs its body now
+            m.o = ++__asyncOrder;
+            if (!m.n) __asyncStart(m);
+          } else m.f();
+        } catch (e) {
+          __asyncCurrent = parent;
+          // Record the failed subtree even if a CommonJS caller catches the error.
+          for (x of __asyncStack.splice(start)) {
+            x.s = 3;
+            x.e = [e];
+            __asyncSettleImports(x);
+          }
+          throw e;
+        }
+        if (m.a == m.i) {
+          // `m` is the root of the cycle it leaves the stack with
+          do {
+            x = __asyncStack.pop();
+            x.r = m;
+            x.s = x.o ? 2 : 3;
+            if (x !== m && x.w) {
+              m.w = (m.w || []).concat(x.w);
+              x.w = void 0;
+            }
+          } while (x != m);
+          if (!m.o) __asyncSettleImports(m);
+        }
+      }
+      var root = m.r;
+      if (!root) {
+        // An import of a module still on the DFS stack updates the importer's ancestor index.
+        if (m.a < parent.a) parent.a = m.a;
+        root = m;
+      } else if (root.e) throw root.e[0];
+      // Evaluate: outside callers share the cycle root's promise, which settles with the root.
+      // A later call after a failure throws the cached error above.
+      if (!parent) return returnResult ? __asyncResult(root) : void 0;
+      // a parent counts the dependency while the root is pending
+      if (root.o) {
+        parent.n++;
+        root.p.push(parent);
+      }
+    };
+    return (dynamic) => {
+      if (!dynamic) return evaluate(true);
+      var error = m.e || (m.r && m.r.e);
+      if (error) return __asyncPromise.reject(error[0]);
+      if (m.r) return __asyncResult(m.r);
+      return new __asyncPromise((resolve, reject) => {
+        var waiter = [resolve, reject, ++__asyncImportOrder];
+        if (m.s) {
+          (m.w ||= []).push(waiter);
+          return;
+        }
+        __asyncPromise.resolve().then(() => {
+          try {
+            if (m.e) throw m.e[0];
+            if (!m.s) evaluate(false);
+            var root = m.r;
+            if (root.e) throw root.e[0];
+            if (root.o) (root.w ||= []).push(waiter);
+            else resolve();
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    };
   };
+})();
+export var __commonJS = (cb, mod) =>
+  () => (
+    mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
+  );
 export var __commonJSMin = (cb, mod) => () => (
   mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
 );
@@ -131,5 +302,16 @@ export var __toBinary = /* @__PURE__ */ (() => {
       bytes[j++] = (c2 << 6) | c3;
     }
     return bytes;
+  };
+})();
+// See internal-docs/runtime-helpers/implementation.md.
+export var __requireESM = /* @__PURE__ */ (() => {
+  var cache = new WeakMap();
+  return (mod) => {
+    var value = cache.get(mod);
+    if (value) return value;
+    value = __toCommonJS(mod);
+    cache.set(mod, value);
+    return value;
   };
 })();

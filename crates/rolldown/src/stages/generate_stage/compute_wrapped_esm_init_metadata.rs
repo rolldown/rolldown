@@ -2,7 +2,6 @@
 
 use std::ops::Deref;
 
-use oxc::ast::ast::{Declaration, Statement};
 use oxc_index::IndexVec;
 use rolldown_common::{
   ChunkIdx, ConstExportMeta, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
@@ -104,7 +103,7 @@ impl GenerateStage<'_> {
     let results = metas
       .par_iter_enumerated()
       .filter_map(|(module_idx, meta)| {
-        if !meta.is_included {
+        if !meta.is_included || meta.is_synthetic_deferred_only() {
           return None;
         }
         let init_target = order_state.esm_init_target(module_idx, meta)?;
@@ -243,6 +242,13 @@ impl EsmInitTargetContext<'_> {
             .is_some_and(|carrier| self.metas[carrier.importee].is_included)
         }
       }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+        let meta = &self.metas[module_idx];
+        meta.shared_deferred_eager_init.is_some()
+          && self
+            .placement
+            .map_or(meta.is_included, |(graph, _)| graph.module_is_in_live_chunk(module_idx))
+      }
     }
   }
 }
@@ -264,34 +270,9 @@ fn init_is_noop(meta: &LinkingMetadata, ast: Option<&EcmaAst>, keep_names: bool)
   // their binding is unused). We deliberately check non-included statements too: a
   // statement that is *not* a function declaration is treated as making the init non-empty,
   // which only ever keeps a redundant (harmless) init call — never drops a needed one.
-  ast.is_some_and(|ast| {
-    ast.program().body.iter().all(|stmt| contributes_no_closure_body(stmt, keep_names))
-  })
-}
-
-/// Whether a top-level statement contributes nothing to the `__esm` closure body. Qualifying
-/// statements:
-/// - function declarations (`function f(){}`) — hoisted out of the closure;
-/// - `export function f(){}` — same, just re-exported;
-/// - source-less export clauses (`export {}`, `export { a, b }`) — namespace-level only; any
-///   actual bindings they reference live in separate statements that are checked on their own.
-///
-/// Everything else (variables, classes, expressions, and crucially any `import`/`export … from`
-/// which can lower to an eager init call inside the closure) is treated as making the init
-/// non-empty. Being conservative here only keeps a redundant (harmless) init call — it never
-/// drops a needed one. A [`debug_assert!`] in the finalizer guards this classification against
-/// the actual closure contents.
-fn contributes_no_closure_body(stmt: &Statement, keep_names: bool) -> bool {
-  match stmt {
-    // Name restoration can put a call inside a carried module's wrapper.
-    Statement::FunctionDeclaration(_) => !keep_names,
-    Statement::ExportDeclaration(export) => match &export.declaration {
-      Declaration::FunctionDeclaration(_) => !keep_names,
-      _ => false,
-    },
-    Statement::ExportNamedDeclaration(_) => true,
-    _ => false,
-  }
+  // Source-less export clauses add no code. With keep_names, even a hoisted function
+  // can add a name-restoration call to the wrapper.
+  ast.is_some_and(|ast| ast.contains_only_named_exports_and_functions(!keep_names))
 }
 
 /// For each non-included static import/re-export statement of `module`, the wrapped-ESM modules
@@ -315,6 +296,7 @@ fn transitive_esm_init_targets(
   // traversed at most once and each target is attributed to the first statement that reaches
   // it (matching the finalizer's per-module emission dedup).
   let mut visited = FxHashSet::default();
+  let mut legacy_walk = LegacyInitWalkVisited::default();
   for (stmt_idx, stmt_info) in stmt_infos.iter_enumerated_without_namespace_stmt() {
     let stmt_is_included = meta.stmt_info_included.has_bit(stmt_idx);
     if stmt_is_included && !ctx.order_wrap {
@@ -431,7 +413,7 @@ fn transitive_esm_init_targets(
           &chunk_graph.module_to_chunk,
           chunk_idx,
           root,
-          &mut visited,
+          &mut legacy_walk,
           &mut targets,
         );
       }
@@ -530,36 +512,89 @@ fn order_wrap_record_forwards(
       && reexport_record_owns_hop(order_state, importer_idx, rec_idx, is_reexport))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LegacyInitWalkState {
+  /// Walking through removed modules without yet encountering a removed tracked module or an
+  /// included cross-chunk wrapper.
+  Direct,
+  /// Walked through at least one removed tracked module (before any included wrapper), so
+  /// surviving ESM wrappers are emitted even across chunks.
+  ViaRemovedTracked,
+  /// Crossed an included wrapper in another chunk without `ViaRemovedTracked`; continue the
+  /// legacy same-chunk walk only and never upgrade to `ViaRemovedTracked`.
+  SameChunkOnly,
+}
+
+#[derive(Default)]
+struct LegacyInitWalkVisited {
+  visited: FxHashSet<(ModuleIdx, LegacyInitWalkState)>,
+  emitted: FxHashSet<ModuleIdx>,
+}
+
 fn collect_legacy_esm_init_targets(
   modules: &IndexModules,
   metas: &LinkingMetadataVec,
   module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
   chunk_idx: ChunkIdx,
   root: ModuleIdx,
-  visited: &mut FxHashSet<ModuleIdx>,
+  walk: &mut LegacyInitWalkVisited,
   targets: &mut Vec<WrappedEsmInitTarget>,
 ) {
-  let mut stack = vec![root];
-  while let Some(module_idx) = stack.pop() {
+  let mut stack = vec![(root, LegacyInitWalkState::Direct)];
+  while let Some((module_idx, state)) = stack.pop() {
     let Module::Normal(importee) = &modules[module_idx] else { continue };
     let importee_linking_info = &metas[importee.idx];
     if !matches!(importee_linking_info.wrap_kind(), WrapKind::Esm) {
       continue;
     }
 
-    if !visited.insert(importee.idx) {
+    let has_included_wrapper = importee_linking_info.has_included_wrapper();
+    // Normalize `Direct` to `ViaRemovedTracked` before recording the visit to a removed tracked
+    // module so a cyclic back edge (`c -> b -> c`) matches the initial visit instead of
+    // re-entering `c` and emitting its later leaves out of order.
+    let effective_state = if !has_included_wrapper
+      && state == LegacyInitWalkState::Direct
+      && importee_linking_info.import_defer_tracked_deps.is_some()
+    {
+      LegacyInitWalkState::ViaRemovedTracked
+    } else {
+      state
+    };
+
+    if !walk.visited.insert((importee.idx, effective_state)) || walk.emitted.contains(&importee.idx)
+    {
       continue;
     }
 
-    if importee_linking_info.is_included && module_to_chunk[importee.idx] == Some(chunk_idx) {
+    // A removed barrel can own a shared readiness lookup (`deps_*`) and/or a shared eager
+    // initializer (`eager_*`). Eager imports stop at `eager_*` when present (outside
+    // `SameChunkOnly`), and otherwise forward through the removed barrel to its surviving
+    // initializers — preserving cross-chunk eager initialization once a removed tracked module is
+    // crossed.
+    if has_included_wrapper
+      && (module_to_chunk[importee.idx] == Some(chunk_idx)
+        || effective_state == LegacyInitWalkState::ViaRemovedTracked)
+    {
+      walk.emitted.insert(importee.idx);
       targets.push(WrappedEsmInitTarget::Module(importee.idx));
+    } else if !has_included_wrapper
+      && effective_state != LegacyInitWalkState::SameChunkOnly
+      && importee_linking_info.shared_deferred_eager_init.is_some()
+    {
+      walk.emitted.insert(importee.idx);
+      targets.push(WrappedEsmInitTarget::SharedDeferredEagerInit(importee.idx));
     } else {
+      let next_state =
+        if has_included_wrapper { LegacyInitWalkState::SameChunkOnly } else { effective_state };
       for rec in importee.import_records.iter().rev() {
-        if rec.is_defer_phase() {
+        if rec.is_defer_phase()
+          || (next_state == LegacyInitWalkState::ViaRemovedTracked
+            && rec.kind != ImportKind::Import)
+        {
           continue;
         }
         if let Some(sub_importee_idx) = rec.resolved_module {
-          stack.push(sub_importee_idx);
+          stack.push((sub_importee_idx, next_state));
         }
       }
     }

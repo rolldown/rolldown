@@ -33,6 +33,7 @@ impl Plugin for LoadExternalId {
         .load(
           id.with_file_name("lib.js").expect_to_str(),
           ImportAttributes::default(),
+          false,
           None,
           ModuleDefFormat::Unknown,
           false,

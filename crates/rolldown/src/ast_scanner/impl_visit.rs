@@ -14,7 +14,7 @@ use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
   ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY,
-  RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
+  RolldownFileUrlReference, StmtEvalFlags, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
   dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
@@ -28,8 +28,8 @@ use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
   AstScanner, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
-  early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
-  top_level_import_read::TopLevelImportReadDetector,
+  early_var_reads::EarlyVarReads, fresh_object_literals::FreshObjectLiterals,
+  stmt_eval_analyzer::StmtEvalAnalyzer, top_level_import_read::TopLevelImportReadDetector,
 };
 
 impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
@@ -108,6 +108,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       .body
       .iter()
       .any(|stmt| stmt.as_module_declaration().is_some_and(ast::ModuleDeclaration::is_export));
+    let mut fresh_object_literals = FreshObjectLiterals::default();
     for (idx, stmt) in program.body.iter().enumerate() {
       // `0` is reserved for Module Namespace Object stmt info
       #[expect(
@@ -140,6 +141,26 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
       }
       self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
+      let has_unknown_side_effect =
+        self.current_stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect);
+      // A deferred namespace read is pure in this analysis, so a module with one keeps none.
+      let reads_only_fresh_object_literals = has_unknown_side_effect
+        && !fresh_object_literals.is_empty()
+        && self.deferred_namespace_symbol_ids.is_empty()
+        && !analyzer
+          .clone()
+          .with_own_data_properties(&fresh_object_literals)
+          .analyze_stmt(stmt)
+          .tree_shaking_flags()
+          .contains(StmtEvalFlags::UnknownSideEffect);
+      if reads_only_fresh_object_literals {
+        self.current_stmt_info.eval_flags |= StmtEvalFlags::ReadsOnlyFreshObjectLiterals;
+      }
+      fresh_object_literals.after_statement(
+        stmt,
+        has_unknown_side_effect && !reads_only_fresh_object_literals,
+        self.result.symbol_ref_db.scoping(),
+      );
       // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
       // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
       // uses the saved result. See `EcmaView::import_defer_scan`.
@@ -236,6 +257,16 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
     }
 
+    if !self.result.dynamic_import_rec_exports_usage.is_empty()
+      && self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
+    {
+      for &rec_idx in self.result.dynamic_import_rec_exports_usage.keys() {
+        self.result.import_records[rec_idx]
+          .meta
+          .insert(ImportRecordMeta::DynamicImportNamespaceUncertain);
+      }
+    }
+
     // Check if dynamic import record is a pure dynamic import
     for (rec_idx, usage) in &self.result.dynamic_import_rec_exports_usage {
       if matches!(usage, DynamicImportExportsUsage::Partial(set) if set.is_empty()) {
@@ -307,6 +338,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     if !self.is_import_expr_ignored_by_comment(expr)
       && let Some(request) = expr.source.as_static_module_request()
     {
+      let is_source_phase = matches!(expr.phase, Some(ast::ImportPhase::Source));
       let import_rec_idx = self.add_import_record(
         &request,
         ImportKind::DynamicImport,
@@ -320,6 +352,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           // The pre-processor keeps the phase only when `experimental.importDefer` is on.
           meta
             .set(ImportRecordMeta::DeferPhase, matches!(expr.phase, Some(ast::ImportPhase::Defer)));
+          meta.set(ImportRecordMeta::SourcePhase, is_source_phase);
           meta
         },
         Some(expr.node_id()),
@@ -328,7 +361,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         self.result.import_records[import_rec_idx].attributes =
           self.import_attributes_from_import_options(options);
       }
-      self.init_dynamic_import_binding_usage_info(import_rec_idx);
+      if is_source_phase {
+        self.init_source_phase_dynamic_import_usage_info(import_rec_idx);
+      } else {
+        self.init_dynamic_import_binding_usage_info(import_rec_idx);
+      }
       self.result.imports.insert(expr.node_id(), import_rec_idx);
     } else {
       // No import record - either @vite-ignore or non-static dynamic import
@@ -523,13 +560,23 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     if matches!(it, Expression::ImportMeta(_)) {
       self.current_stmt_info.meta.insert(StmtInfoMeta::ImportMeta);
     }
-    if self.is_root_scope()
-      && matches!(
-        it,
-        Expression::ArrowFunctionExpression(_)
-          | Expression::FunctionExpression(_)
-          | Expression::ClassExpression(_)
-      )
+    if matches!(
+      it,
+      Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ClassExpression(_)
+    ) && (self.is_root_scope()
+      || self.immutable_ctx.options.keep_names
+        && it.is_anonymous_function_definition()
+        && matches!(
+          self.visit_path.as_slice(),
+          [.., parent, AstKind::VariableDeclaration(var_decl), AstKind::VariableDeclarator(decl)]
+            if decl.id.is_binding_identifier()
+              && !matches!(parent, AstKind::ForStatement(for_stmt) if matches!(
+                &for_stmt.init,
+                Some(ast::ForStatementInit::VariableDeclaration(init)) if init.span == var_decl.span
+              ))
+        ))
     {
       self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     }

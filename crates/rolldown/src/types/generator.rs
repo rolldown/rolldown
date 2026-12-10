@@ -1,8 +1,8 @@
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, ModuleRenderOutput, NormalizedBundlerOptions,
-  OutputExports, PathsOutputOption, SymbolRef, UsedSymbolRefs,
+  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, NormalizedBundlerOptions, OutputExports,
+  PathsOutputOption, SymbolRef, UsedSymbolRefs,
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedPluginDriver;
@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   chunk_graph::ChunkGraph,
+  hmr::module_graph_delta::DevRowsView,
   stages::{
     generate_stage::{
       CarriedRender, InlineCommonChunksState, InlineReader,
@@ -30,7 +31,6 @@ pub struct GenerateContext<'a> {
   pub order_wrap_state: &'a OrderWrapState,
   pub chunk_graph: &'a ChunkGraph,
   pub plugin_driver: &'a SharedPluginDriver,
-  pub module_id_to_codegen_ret: Vec<Option<ModuleRenderOutput>>,
   /// The key of the map is exported item symbol,
   /// the value of the map is optional alias. e.g.
   /// - chunkB.js
@@ -42,12 +42,14 @@ pub struct GenerateContext<'a> {
   /// Pre-resolved paths for external modules (always a `FxHashMap` variant).
   /// Used instead of `options.paths` in sync rendering code to avoid deadlocks.
   pub resolved_paths: Option<&'a PathsOutputOption>,
-  /// `experimentalInlineCommonChunks` decisions: which chunks are records, who carries and reads
+  /// `inlineChunks` decisions: which chunks are records, who carries and reads
   /// them, and the bridge names.
   pub inline_state: &'a InlineCommonChunksState,
   /// The records this file carries, each finalized and printed for this file, dependencies first.
   pub carried_renders: Vec<CarriedRender>,
   pub hoisted_keep_names: &'a FxHashMap<ModuleIdx, Vec<(CompactStr, CompactStr)>>,
+  /// `Some` in dev mode.
+  pub dev_rows: Option<&'a DevRowsView>,
 }
 
 impl GenerateContext<'_> {
@@ -120,6 +122,12 @@ impl GenerateContext<'_> {
 
           let require_binding = &self.chunk_graph.chunk_table[cur_chunk_idx]
             .require_binding_names_for_other_chunks[&chunk_idx_of_canonical_symbol];
+
+          if self.link_output.metas[canonical_ref.owner]
+            .is_native_namespace(&self.link_output.module_table[canonical_ref.owner], canonical_ref)
+          {
+            return require_binding.clone();
+          }
 
           let exporter_chunk = &self.chunk_graph.chunk_table[chunk_idx_of_canonical_symbol];
           let exported_name = &exporter_chunk.exports_to_other_chunks[&canonical_ref][0];

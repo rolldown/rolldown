@@ -1,0 +1,14 @@
+{
+  "configName": "iife",
+  "expectExecuted": false,
+  "config": {
+    "format": "iife",
+    "name": "Demo",
+    "external": ["vue", "lodash-es"],
+    "globals": {
+      "vue": "Vue",
+      "lodash-es": "_"
+    }
+  },
+  "configVariants": [{ "_configName": "umd", "format": "umd" }]
+}

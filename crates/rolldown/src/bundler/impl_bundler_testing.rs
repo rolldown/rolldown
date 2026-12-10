@@ -1,8 +1,20 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use rolldown_common::{Module, ModuleIdx, ModuleTable};
+use arcstr::ArcStr;
+use oxc::semantic::NodeId;
+use rolldown_common::{EntryPoint, ImportRecordIdx, Module, ModuleIdx, ModuleTable, StmtInfoIdx};
 
 use super::Bundler;
+
+/// An entry point with module ids in place of indices, which differ between the two states.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct EntryKey {
+  kind: String,
+  module: String,
+  name: Option<ArcStr>,
+  file_name: Option<ArcStr>,
+  related_stmt_infos: BTreeSet<(String, StmtInfoIdx, NodeId, ImportRecordIdx)>,
+}
 
 impl Bundler {
   /// Asserts the incremental scan state matches what a fresh full build of
@@ -11,7 +23,9 @@ impl Bundler {
   /// Their outgoing importer records stay with them, so importer sets are
   /// compared ignoring importers that do not exist in the fresh build; a
   /// stale importer entry from a module the fresh build *does* have is still
-  /// a divergence.
+  /// a divergence. Emitted entries also stay after their emit is gone, so
+  /// entries, reference ids and `preserveSignature` are checked only for what
+  /// the fresh build has.
   ///
   /// # Panics
   /// - if the states diverge, listing every difference
@@ -137,18 +151,64 @@ impl Bundler {
       }
     }
 
+    let entry_key = |table: &ModuleTable, entry: &EntryPoint| EntryKey {
+      kind: format!("{:?}", entry.kind),
+      module: module_id_at(table, entry.idx),
+      name: entry.name.clone(),
+      file_name: entry.file_name.clone(),
+      related_stmt_infos: entry
+        .related_stmt_infos
+        .iter()
+        .map(|&(importer, stmt_info_idx, node_id, rec_idx)| {
+          (module_id_at(table, importer), stmt_info_idx, node_id, rec_idx)
+        })
+        .filter(|(importer, ..)| fresh_module_ids.contains(importer))
+        .collect(),
+    };
+
     let incremental_entries = incremental
       .entry_points
       .iter()
-      .map(|entry| {
-        (format!("{:?}", entry.kind), module_id_at(&incremental.module_table, entry.idx))
-      })
+      .map(|entry| entry_key(&incremental.module_table, entry))
       .collect::<BTreeSet<_>>();
     for entry in &fresh_snapshot.entry_points {
-      let entry =
-        (format!("{:?}", entry.kind), module_id_at(&fresh_snapshot.module_table, entry.idx));
+      let entry = entry_key(&fresh_snapshot.module_table, entry);
       if !incremental_entries.contains(&entry) {
         diffs.push(format!("entry point {entry:?} is missing in the incremental state"));
+      }
+    }
+
+    let incremental_reference_ids = incremental
+      .entry_point_to_reference_ids
+      .iter()
+      .map(|(entry, ids)| (entry_key(&incremental.module_table, entry), ids))
+      .collect::<BTreeMap<_, _>>();
+    for (entry, ids) in &fresh_snapshot.entry_point_to_reference_ids {
+      let entry = entry_key(&fresh_snapshot.module_table, entry);
+      let incremental_ids = incremental_reference_ids.get(&entry);
+      let missing = ids
+        .iter()
+        .filter(|id| !incremental_ids.is_some_and(|ids| ids.contains(id)))
+        .collect::<Vec<_>>();
+      if !missing.is_empty() {
+        diffs.push(format!(
+          "reference ids {missing:?} of entry point {entry:?} are missing in the incremental state"
+        ));
+      }
+    }
+
+    for (idx, signature) in &fresh_snapshot.overrode_preserve_entry_signature_map {
+      let id = fresh_snapshot.module_table.modules[*idx].id();
+      let incremental_signature = incremental_cache
+        .module_id_to_idx
+        .get(id)
+        .and_then(|state| incremental.overrode_preserve_entry_signature_map.get(&state.idx()));
+      if incremental_signature.map(std::mem::discriminant)
+        != Some(std::mem::discriminant(signature))
+      {
+        diffs.push(format!(
+          "`{id}` preserveSignature differs: fresh {signature:?}, incremental {incremental_signature:?}"
+        ));
       }
     }
 

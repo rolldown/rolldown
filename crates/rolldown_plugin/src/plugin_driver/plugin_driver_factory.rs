@@ -8,6 +8,7 @@ use rolldown_common::{
 };
 use rolldown_resolver::Resolver;
 use rolldown_utils::dashmap::FxDashSet;
+use rustc_hash::FxHashSet;
 
 use crate::{
   __inner::SharedPluginable,
@@ -37,7 +38,7 @@ impl PluginDriverFactory {
     initial_bundle_span: &tracing::Span,
     module_infos: SharedModuleInfoDashMap,
     module_side_effects_overrides: SharedModuleSideEffectsOverrides,
-    transform_dependencies: Arc<DashMap<ModuleIdx, Arc<FxDashSet<WatchPath>>>>,
+    transform_dependencies: Arc<DashMap<ModuleIdx, FxHashSet<WatchPath>>>,
     module_meta: SharedModuleMetaStore,
   ) -> Arc<crate::plugin_driver::PluginDriver> {
     let module_meta_build = module_meta.start_build();
@@ -104,6 +105,7 @@ impl PluginDriverFactory {
         should_skip_user_plugins_for_lazy_proxy_modules,
         lazy_compilation_plugin_idx,
         file_emitter: Arc::clone(file_emitter),
+        resolver: Arc::clone(&self.resolver),
         watch_files,
         module_infos,
         module_side_effects_overrides,

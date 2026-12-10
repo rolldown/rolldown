@@ -1,0 +1,24 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// babel.js
+var import_legacy = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = "outer";
+})))();
+console.log("babel", import_legacy.x);
+// mid.js
+console.log("mid", getX());
+// node.mjs
+function getX() {
+	return import_legacy.x;
+}
+console.log("node", import_legacy.x);
+export {};
+
+```

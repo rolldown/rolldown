@@ -3,15 +3,14 @@ use std::{any::Any, sync::Arc};
 use dashmap::DashMap;
 use rolldown_common::{
   BundleMode, BundlerOptions, FileEmitter, ModuleIdx, ModuleSideEffectsOverrides,
-  NormalizedBundlerOptions, SharedFileEmitter, SharedModuleInfoDashMap,
+  NormalizedBundlerOptions, SharedFileEmitter, SharedHmrSession, SharedModuleInfoDashMap,
   SharedModuleSideEffectsOverrides, WatchPath,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult, EventKindSwitcher};
 use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{__inner::SharedPluginable, PluginDriverFactory, SharedModuleMetaStore};
 use rolldown_plugin_lazy_compilation::LazyCompilationContext;
-use rolldown_utils::dashmap::FxDashSet;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   Bundle, BundleHandle,
@@ -51,7 +50,7 @@ pub struct BundleFactory {
   module_side_effects_overrides_for_incremental_build: SharedModuleSideEffectsOverrides,
 
   // Used to preserve transform dependencies (from addWatchFile) across incremental builds for HMR
-  transform_dependencies_for_incremental_build: Arc<DashMap<ModuleIdx, Arc<FxDashSet<WatchPath>>>>,
+  transform_dependencies_for_incremental_build: Arc<DashMap<ModuleIdx, FxHashSet<WatchPath>>>,
 
   // Used to generate unique id for each bundle process
   bundle_id_seed: u32,
@@ -64,6 +63,8 @@ pub struct BundleFactory {
   /// The meta of Rust plugins. It lives as long as the factory, also across full builds, and
   /// also without the persistent cache.
   module_meta: SharedModuleMetaStore,
+  /// Shared with every bundle, so it outlives full builds.
+  pub hmr_session: SharedHmrSession,
 }
 
 impl BundleFactory {
@@ -117,6 +118,7 @@ impl BundleFactory {
       lazy_compilation_context: inner_plugins_result.lazy_compilation_context,
       persistent_cache,
       module_meta: Arc::default(),
+      hmr_session: SharedHmrSession::default(),
     })
   }
 
@@ -233,8 +235,9 @@ impl BundleFactory {
       bundle_span,
       cache,
       _activity: crate::utils::build_activity::BuildActivity::enter(),
-      close_hooks_completed: false,
+      close_hooks_completed: Arc::default(),
       persistent_cache: self.persistent_cache.clone(),
+      hmr_session: self.hmr_session.clone(),
     };
     self.last_bundle_handle = Some(bundle.context());
     bundle

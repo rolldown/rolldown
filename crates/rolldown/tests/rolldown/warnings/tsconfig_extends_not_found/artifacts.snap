@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## TSCONFIG_ERROR
+
+```text
+[TSCONFIG_ERROR] Failed to load tsconfig 'foo.json': Tsconfig not found
+
+```
+
+# Assets
+
+## main1.js
+
+```js
+// main1.ts
+const foo = 1;
+export { foo };
+
+```
+
+## main2.js
+
+```js
+// main2.ts
+const bar = 2;
+export { bar };
+
+```

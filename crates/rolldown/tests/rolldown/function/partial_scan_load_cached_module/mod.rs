@@ -39,7 +39,7 @@ impl Plugin for LoadDependency {
       ENTRY => {
         let attributes = ImportAttributes::default();
         let format = ModuleDefFormat::Unknown;
-        ctx.load(DEP, attributes, None, format, self.resolve_dependencies, None).await?;
+        ctx.load(DEP, attributes, false, None, format, self.resolve_dependencies, None).await?;
         "import { value } from 'virtual:dep'; console.log(value);"
       }
       DEP => "export const value = 42;",

@@ -1,0 +1,166 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b0.js is dynamically imported by e0.js but also statically imported by e0.js, dynamic import will not move module into another chunk.
+
+```
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] consumer.js is dynamically imported by e0.js but also statically imported by e0.js, dynamic import will not move module into another chunk.
+
+```
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] forward.js is dynamically imported by e0.js but also statically imported by consumer.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## e0.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// setup.js
+globalThis.mergeOrderLog.push("setup");
+// forward.js
+var forward_exports = /* @__PURE__ */ __exportAll({});
+globalThis.mergeOrderLog.push("forward");
+// consumer.js
+var consumer_exports = /* @__PURE__ */ __exportAll({});
+// b0.js
+var b0_exports = /* @__PURE__ */ __exportAll({});
+globalThis.mergeOrderLog.push("b0");
+// e0.js
+globalThis.load = () => [
+	Promise.resolve().then(() => consumer_exports),
+	Promise.resolve().then(() => forward_exports),
+	Promise.resolve().then(() => b0_exports)
+];
+
+```
+
+# Variant: mergeCommonChunksOnly: [chunk_optimization: Options(ChunkOptimizationOptions { merge_common_chunks: true, avoid_redundant_chunk_loads: false })]
+
+## warnings
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b0.js is dynamically imported by e0.js but also statically imported by e0.js, dynamic import will not move module into another chunk.
+
+```
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] consumer.js is dynamically imported by e0.js but also statically imported by e0.js, dynamic import will not move module into another chunk.
+
+```
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] forward.js is dynamically imported by e0.js but also statically imported by consumer.js, dynamic import will not move module into another chunk.
+
+```
+
+## Assets
+
+### e0.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// setup.js
+globalThis.mergeOrderLog.push("setup");
+// forward.js
+var forward_exports = /* @__PURE__ */ __exportAll({});
+globalThis.mergeOrderLog.push("forward");
+// consumer.js
+var consumer_exports = /* @__PURE__ */ __exportAll({});
+// b0.js
+var b0_exports = /* @__PURE__ */ __exportAll({});
+globalThis.mergeOrderLog.push("b0");
+// e0.js
+globalThis.load = () => [
+	Promise.resolve().then(() => consumer_exports),
+	Promise.resolve().then(() => forward_exports),
+	Promise.resolve().then(() => b0_exports)
+];
+
+```
+
+# Variant: avoidRedundantChunkLoadsOnly: [chunk_optimization: Options(ChunkOptimizationOptions { merge_common_chunks: false, avoid_redundant_chunk_loads: true })]
+
+## warnings
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b0.js is dynamically imported by e0.js but also statically imported by e0.js, dynamic import will not move module into another chunk.
+
+```
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] consumer.js is dynamically imported by e0.js but also statically imported by e0.js, dynamic import will not move module into another chunk.
+
+```
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] forward.js is dynamically imported by e0.js but also statically imported by consumer.js, dynamic import will not move module into another chunk.
+
+```
+
+## Assets
+
+### b0.js
+
+```js
+import "./e0.js";
+
+```
+
+### consumer.js
+
+```js
+import "./e0.js";
+
+```
+
+### e0.js
+
+```js
+// setup.js
+globalThis.mergeOrderLog.push("setup");
+// forward.js
+globalThis.mergeOrderLog.push("forward");
+// b0.js
+globalThis.mergeOrderLog.push("b0");
+// e0.js
+globalThis.load = () => [
+	import("./consumer.js"),
+	import("./forward.js"),
+	import("./b0.js")
+];
+
+```
+
+### forward.js
+
+```js
+import "./e0.js";
+
+```

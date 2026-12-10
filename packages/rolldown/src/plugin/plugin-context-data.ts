@@ -121,18 +121,25 @@ export class PluginContextData {
 
   /**
    * The module id of `rawId` imported with `attributes`, as JS keys it. Without
-   * `experimental.importAttributes`, it is always `rawId`.
+   * `experimental.importAttributes`, it has no attributes.
    */
-  toModuleId(rawId: string, attributes: Record<string, string> | undefined): string {
-    return this.importAttributes ? stringifyModuleId(rawId, attributes) : rawId;
+  toModuleId(
+    rawId: string,
+    attributes: Record<string, string> | undefined,
+    phase: 'evaluation' | 'source' = 'evaluation',
+  ): string {
+    return stringifyModuleId(rawId, this.importAttributes ? attributes : undefined, phase);
   }
 
   /**
    * Without `experimental.importAttributes`, plugins see no attributes, so the module options of
-   * an external are keyed by its raw id, even though its module id has the attributes.
+   * an external are keyed by its id without attributes, even though its module id has the
+   * attributes. The source phase marker stays: a source module is a different module.
    */
   private moduleOptionKey(id: string): string {
-    return this.importAttributes ? id : parseModuleId(id).rawId;
+    if (this.importAttributes) return id;
+    const { rawId, phase } = parseModuleId(id);
+    return stringifyModuleId(rawId, undefined, phase);
   }
 
   /** Merges the `meta` of a `load` or `transform` result into the `meta` of the module. */
@@ -368,8 +375,14 @@ export class PluginContextData {
    * created no module: `this.resolve` probes of Rust plugins, and imports of a module that
    * already exists. Without this, an HMR-only session would keep them until the next build ends.
    * The ones saved since then stay, so a module that this scan creates still finds its options.
+   *
+   * Each call also drops the `this.load` promises. A promise of an earlier scan, such as an HMR
+   * update, would give the module info of that scan: the old code, or no code while this scan
+   * fetches the module again.
    */
   resetModuleOptions(ids: string[] | null): void {
+    this.loadModulePromiseMap.clear();
+    this.loadModuleWithDependenciesPromiseMap.clear();
     if (!ids) {
       this.moduleOptionMap.clear();
       this.resolvedModuleOptionMap.clear();

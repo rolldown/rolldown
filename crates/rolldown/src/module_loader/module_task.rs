@@ -4,10 +4,10 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
-  ModuleType, NormalModule, NormalModuleTaskResult, ResolvedId, SourceMapGenMsg,
-  SourcemapChainElement, StrOrBytes, WatchPath, side_effects::HookSideEffects,
-  try_extract_lazy_barrel_info,
+  FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
+  ModuleInfoSideEffects, ModuleLoaderMsg, ModuleType, NormalModule, NormalModuleTaskResult,
+  ResolvedId, SourceMapGenMsg, SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase,
+  WatchPath, side_effects::HookSideEffects, try_extract_lazy_barrel_info,
 };
 use rolldown_error::{
   BuildDiagnostic, BuildResult, DiagnosticOptions, EventKindSwitcher,
@@ -18,6 +18,7 @@ use rolldown_plugin::{
   TransformDependencyObserver,
 };
 use rolldown_utils::ecmascript::legitimize_identifier_name;
+use rolldown_utils::indexmap::FxIndexSet;
 
 use rolldown_fs::FileSystem;
 use rolldown_plugin::ContextLoadProgress;
@@ -32,7 +33,7 @@ use crate::{
   },
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
   utils::{
-    load_source::{emit_new_url_asset_if_missing, load_source},
+    load_source::{emit_new_url_asset, load_source},
     transform_source::transform_source,
   },
 };
@@ -41,12 +42,15 @@ use super::{
   resolve_utils::{
     DependencyCache, RestoredResolveMap, resolve_dependencies, restore_resolved_ids,
   },
+  source_phase,
   task_context::{TaskContext, TaskMessageGuard},
 };
 
 pub struct ModuleTaskOwner {
   source: ArcStr,
   importer_id: ArcStr,
+  /// The module id of the importer. `importer_id` is its stable id.
+  importer_module_id: ArcStr,
   importee_span: Span,
 }
 
@@ -55,6 +59,7 @@ impl ModuleTaskOwner {
     Self {
       source: normal_module.source.clone(),
       importer_id: normal_module.stable_id.as_arc_str().clone(),
+      importer_module_id: normal_module.id.as_arc_str().clone(),
       importee_span,
     }
   }
@@ -96,8 +101,6 @@ pub struct ModuleTask<Fs: FileSystem + Clone + 'static> {
   resolved_id: ResolvedId,
   owner: Option<ModuleTaskOwner>,
   is_user_defined_entry: bool,
-  /// The module is asserted to be this specific module type.
-  asserted_module_type: Option<ModuleType>,
   flat_options: FlatOptions,
   magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
   create_js_module_options: bool,
@@ -111,7 +114,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     resolved_id: ResolvedId,
     owner: Option<ModuleTaskOwner>,
     is_user_defined_entry: bool,
-    assert_module_type: Option<ModuleType>,
     flat_options: FlatOptions,
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
     create_js_module_options: bool,
@@ -122,7 +124,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       resolved_id,
       owner,
       is_user_defined_entry,
-      asserted_module_type: assert_module_type,
       flat_options,
       magic_string_tx,
       create_js_module_options,
@@ -147,6 +148,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     guard.mark_sent();
   }
 
+  #[expect(clippy::too_many_lines)]
   async fn run_inner(&self) -> BuildResult<()> {
     let id = self.resolved_id.id.clone();
 
@@ -278,7 +280,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       .mark_context_load_progress(module.id.clone(), ContextLoadProgress::Parsed);
 
     let dependency_cache = DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref());
-    let (resolved_deps, resolves_to_save) = resolve_dependencies(
+    let (mut resolved_deps, resolves_to_save) = resolve_dependencies(
       &self.resolved_id,
       &self.ctx.options,
       &self.ctx.resolver,
@@ -302,13 +304,54 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       self.save_to_cache(cache, key, recorder, state, resolves_to_save);
     }
 
+    // A `new URL()` target is not loaded as a module: its file is copied as an asset.
+    // See internal-docs/plugin-asset-module/implementation.md.
+    for reference in module.ecma_view.new_url_references.values_mut() {
+      let resolved_id = &resolved_deps[reference.import_record_idx];
+      reference.file_ref = emit_new_url_asset(
+        &self.ctx.plugin_driver,
+        &self.ctx.options,
+        self.module_idx,
+        resolved_id,
+        self.ctx.fs.clone(),
+      )
+      .await
+      .map_err(|err| {
+        downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
+          BuildDiagnostic::unloadable_dependency(
+            resolved_id.debug_id(self.ctx.options.cwd.as_path()).into(),
+            Some(UnloadableDependencyContext {
+              source: module.ecma_view.source.clone(),
+              importer_id: module.stable_id.as_arc_str().clone(),
+              importee_span: raw_import_records[reference.import_record_idx].state.span,
+            }),
+            e.to_string().into(),
+          )
+        })
+      })?;
+    }
+
+    // A source phase import of a bundled `.wasm` file imports the module that holds its source,
+    // not the file itself. See internal-docs/source-phase-imports/implementation.md.
+    for (record, info) in raw_import_records.iter().zip(resolved_deps.iter_mut()) {
+      if record.is_source_phase()
+        && !info.external.is_external()
+        && source_phase::has_bundled_source(info.id.raw_id())
+      {
+        info.id = ModuleId::new_source_phase(&info.id, &info.attributes);
+      }
+    }
+
+    let mut static_ids = FxIndexSet::default();
+    let mut dynamic_ids = FxIndexSet::default();
     for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
       match record.kind {
-        ImportKind::Import | ImportKind::Require | ImportKind::NewUrl => {
-          module.ecma_view.imported_ids.insert(info.id.clone());
+        ImportKind::Import | ImportKind::Require => {
+          static_ids.insert(info.id.clone());
         }
+        ImportKind::NewUrl => {}
         ImportKind::DynamicImport => {
-          module.ecma_view.dynamically_imported_ids.insert(info.id.clone());
+          dynamic_ids.insert(info.id.clone());
         }
         ImportKind::HotAccept => {
           module.ecma_view.hmr_info.deps.insert(info.id.clone());
@@ -317,6 +360,9 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),
       }
     }
+
+    module.ecma_view.imported_ids = static_ids.into_iter().collect();
+    module.ecma_view.dynamically_imported_ids = dynamic_ids.into_iter().collect();
 
     // Build lazy barrel info if the experimental flag is enabled
     let barrel_info = if self.flat_options.is_lazy_barrel_enabled() {
@@ -354,14 +400,30 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       }
     }
 
-    let module_info = self.ctx.set_module_info(module.to_module_info(
-      Some(&raw_import_records),
-      self.is_user_defined_entry,
-      Some(ModuleInfoSideEffects {
-        decided: hook_side_effects.map(HookSideEffects::declared),
-        without_hook: side_effects_without_hook,
-      }),
-    ));
+    // Resolution fills in the outgoing edges of the snapshot published just after parsing.
+    // See internal-docs/bundler-data-lifecycle/implementation.md.
+    let side_effects = Some(ModuleInfoSideEffects {
+      decided: hook_side_effects.map(HookSideEffects::declared),
+      without_hook: side_effects_without_hook,
+    });
+    let module_info = {
+      let mut entry =
+        self.ctx.plugin_driver.module_infos.entry(module.id.as_arc_str().clone()).or_insert_with(
+          || {
+            Arc::new(module.to_module_info(
+              Some(&raw_import_records),
+              self.is_user_defined_entry,
+              side_effects,
+            ))
+          },
+        );
+      let info = Arc::make_mut(entry.value_mut());
+      info.is_entry |= self.ctx.late_entries.contains(&module.id);
+      info.side_effects = side_effects;
+      info.imported_ids = module.ecma_view.imported_ids.clone();
+      info.dynamically_imported_ids = module.ecma_view.dynamically_imported_ids.clone();
+      Arc::clone(entry.value())
+    };
     self.ctx.plugin_driver.module_parsed(module_info, &module).await?;
     self
       .ctx
@@ -385,22 +447,36 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Ok(())
   }
 
-  /// Watches the module file when Rolldown read it from disk, and the tsconfig that governs the
-  /// module. The tsconfig is also a transform dependency: it affects `resolveId` and the
+  /// Watches the module file and the tsconfig that governs the module. The module file is watched
+  /// when Rolldown read it from disk, or when a `load` hook gave the code and the module id is the
+  /// path of a file: the hook result goes stale when the file changes.
+  /// The tsconfig is also a transform dependency: it affects `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
-  /// `records` is true when the task records its hooks to save a result.
-  fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
+  /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
+  /// when the persistent cache made a module key, which it does only for a file.
+  /// See internal-docs/watch-mode/implementation.md.
+  async fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
     let raw_id = self.resolved_id.id.raw_id();
-    if is_read_from_disk {
-      self.ctx.plugin_driver.watch_files.insert(raw_id.into());
+    // A plugin may already watch the path, as the builtin asset-module plugin does.
+    if is_read_from_disk
+      || self.ctx.plugin_driver.watch_files.contains(raw_id)
+      || self.is_existing_file_id(has_module_key).await
+    {
+      let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
+        self.resolved_id.id.as_arc_str().clone()
+      } else {
+        raw_id.into()
+      };
+      self.ctx.plugin_driver.watch_files.insert(watch_id);
     }
     if let Some(tsconfig_path) = self.governing_tsconfig() {
-      let tsconfig_path: ArcStr = tsconfig_path.to_string_lossy().as_ref().into();
       if records && let Some(session) = &self.ctx.persistent_cache {
         session.register_dependency(&self.ctx.fs, self.resolved_id.id.as_arc_str(), &tsconfig_path);
       }
-      self.ctx.plugin_driver.watch_files.insert(tsconfig_path.clone());
+      if !self.ctx.plugin_driver.watch_files.contains(&tsconfig_path) {
+        self.ctx.plugin_driver.watch_files.insert(tsconfig_path.clone());
+      }
       self.ctx.plugin_driver.add_transform_dependency(
         self.module_idx,
         WatchPath::new(tsconfig_path.as_str(), &self.ctx.options.cwd),
@@ -408,11 +484,36 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
   }
 
+  /// Whether the module id, without import attributes, is the absolute path of an existing file.
+  /// An id with a `?` is not checked: a query names another module than the file, and whether
+  /// `a.svg?raw` follows `a.svg` is the open question in
+  /// https://github.com/rolldown/rolldown/issues/10962.
+  /// `is_known_file` skips the stat when the caller already knows that the file exists.
+  async fn is_existing_file_id(&self, is_known_file: bool) -> bool {
+    let Some(path) = self.resolved_id.id.as_path() else { return false };
+    if self.resolved_id.id.raw_id().contains('?') {
+      return false;
+    }
+    if is_known_file {
+      return true;
+    }
+    let fs = self.ctx.fs.clone();
+    let path = path.to_path_buf();
+    let is_file = move || matches!(fs.metadata(&path), Ok(m) if m.is_file());
+    #[cfg(not(target_family = "wasm"))]
+    {
+      rolldown_utils::futures::read_on_io_pool(is_file).await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+      is_file()
+    }
+  }
+
   async fn lookup_saved_result(&self, cache: Option<&ScanCacheSession>) -> CacheLookup {
     let Some(cache) = cache else { return CacheLookup::default() };
-    let Some(ModuleKey { key, contents }) = cache
-      .module_key(&self.ctx.fs, &self.resolved_id.id, self.asserted_module_type.as_ref())
-      .await
+    let Some(ModuleKey { key, contents }) =
+      cache.module_key(&self.ctx.fs, &self.resolved_id.id).await
     else {
       return CacheLookup::default();
     };
@@ -441,22 +542,13 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     declared_module_size: &mut Option<usize>,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     self.ctx.plugin_driver.replay_cache_actions(self.module_idx, saved.actions).await?;
-    // Not a hook action, so it is not recorded. The replayed actions may already hold the file.
-    emit_new_url_asset_if_missing(
-      &self.ctx.plugin_driver,
-      &self.ctx.options,
-      &self.resolved_id,
-      self.asserted_module_type.as_ref(),
-      self.ctx.fs.clone(),
-    )
-    .await?;
     if let Some(v) = saved.hook_side_effects {
       self.ctx.plugin_driver.set_hook_side_effects(&self.resolved_id.id, *hook_side_effects, v);
       *hook_side_effects = Some(v);
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false);
+    self.watch_module_files(saved.is_read_from_disk, false, true).await;
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -468,7 +560,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Arc::new(ModuleCacheRecorder::new(self.resolved_id.id.as_arc_str().clone(), observer))
   }
 
-  fn governing_tsconfig(&self) -> Option<std::path::PathBuf> {
+  fn governing_tsconfig(&self) -> Option<ArcStr> {
     let path = self.resolved_id.id.as_path()?;
     self.ctx.options.transform_options.discover_tsconfig_file(path)
   }
@@ -508,7 +600,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       })
       .collect();
     if let Some(tsconfig_path) = self.governing_tsconfig() {
-      dependencies.push(tsconfig_path.to_string_lossy().into_owned());
+      dependencies.push(tsconfig_path.to_string());
     }
     // A `load` hook reads the module file by itself, after Rolldown read it for the module key.
     let module_file = (!is_read_from_disk).then(|| self.resolved_id.id.raw_id().to_string());
@@ -546,7 +638,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       hook_side_effects,
       declared_module_size,
       &self.ctx.options,
-      self.asserted_module_type.as_ref(),
       &mut is_read_from_disk,
       self.module_idx,
       cache_recorder,
@@ -554,9 +645,31 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     )
     .await;
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
-    self.watch_module_files(is_read_from_disk, cache_recorder.is_some());
+    // Without a saved result, the task records exactly when the cache made a module key.
+    let records = cache_recorder.is_some();
+    self.watch_module_files(is_read_from_disk, records, records).await;
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
+        // The builtin source phase loader rejects a strategy that cannot work in the output.
+        // Report the reason at the import. See internal-docs/source-phase-imports/implementation.md.
+        let message = match e.downcast_ref::<UnsupportedWasmSourcePhase>() {
+          Some(unsupported) => {
+            if let Some(owner) = &self.owner {
+              return BuildDiagnostic::source_phase_format_unsupported(
+                owner.importer_module_id.clone(),
+                owner.source.clone(),
+                owner.importee_span,
+                unsupported.to_string(),
+              );
+            }
+            unsupported.to_string()
+          }
+          // `to_string()` shows only the `CausedPlugin` context, so take the message of the type.
+          None => match e.downcast_ref::<InvalidWasmModule>() {
+            Some(invalid) => invalid.to_string(),
+            None => e.to_string(),
+          },
+        };
         BuildDiagnostic::unloadable_dependency(
           self.resolved_id.debug_id(self.ctx.options.cwd.as_path()).into(),
           self.owner.as_ref().map(|owner| UnloadableDependencyContext {
@@ -564,27 +677,31 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
             importer_id: owner.importer_id.clone(),
             importee_span: owner.importee_span,
           }),
-          e.to_string().into(),
+          message.into(),
         )
       })
     })?;
     let source = match source {
       StrOrBytes::Str(source) => {
-        // Run plugin transform.
-        let source = transform_source(
-          &self.ctx.plugin_driver,
-          &self.resolved_id,
-          self.module_idx,
-          source,
-          sourcemap_chain,
-          hook_side_effects,
-          declared_module_size,
-          &mut module_type,
-          magic_string_tx,
-          cache_recorder,
-        )
-        .await?;
-        source.into()
+        if self.ctx.plugin_driver.order_by_transform_meta.is_empty() {
+          source.into()
+        } else {
+          // Run plugin transform.
+          let source = transform_source(
+            &self.ctx.plugin_driver,
+            &self.resolved_id,
+            self.module_idx,
+            source,
+            sourcemap_chain,
+            hook_side_effects,
+            declared_module_size,
+            &mut module_type,
+            magic_string_tx,
+            cache_recorder,
+          )
+          .await?;
+          source.into()
+        }
       }
       StrOrBytes::Bytes(_) => source,
     };

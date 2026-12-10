@@ -1,24 +1,19 @@
 import type { BindingLoadPluginContext, BindingPluginContext } from '../binding.cjs';
-import type { LogHandler } from '../log/log-handler';
-import type { LogLevelOption } from '../log/logging';
-import type { OutputOptions } from '../options/output-options';
-import type { Plugin } from './index';
+import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { PluginContextImpl } from './plugin-context';
-import type { PluginContextData } from './plugin-context-data';
 
 export class LoadPluginContextImpl extends PluginContextImpl {
   constructor(
-    outputOptions: OutputOptions,
-    context: BindingPluginContext,
-    plugin: Plugin,
-    data: PluginContextData,
+    args: BindingifyPluginArgs,
     private inner: BindingLoadPluginContext,
     moduleId: string,
-    onLog: LogHandler,
-    logLevelOption: LogLevelOption,
-    watchMode: boolean,
   ) {
-    super(outputOptions, context, plugin, data, onLog, logLevelOption, watchMode, moduleId);
+    super(args, args.pluginContextData.persistentCache ? inner.inner() : undefined, moduleId);
+  }
+
+  /** Created when a method first needs it, as most hook calls never do. */
+  get nativeContext(): BindingPluginContext {
+    return (this.context ??= this.inner.inner());
   }
 
   public addWatchFile(id: string): void {

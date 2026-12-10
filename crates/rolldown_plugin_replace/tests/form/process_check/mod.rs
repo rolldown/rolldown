@@ -1,4 +1,4 @@
-use rolldown::{BundlerOptions, TreeshakeOptions};
+use rolldown_common::{BundlerOptions, TreeshakeOptions};
 use rolldown_plugin::Plugin;
 
 use rolldown_plugin_replace::{ReplaceOptions, ReplacePlugin};

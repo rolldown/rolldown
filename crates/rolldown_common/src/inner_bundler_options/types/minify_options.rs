@@ -1,5 +1,6 @@
 use crate::{NormalizedBundlerOptions, OutputFormat};
 use oxc::{
+  codegen::LegalComment,
   mangler::{MangleOptions, MangleOptionsKeepNames},
   minifier::{CompressOptions, CompressOptionsKeepNames, CompressOptionsUnused, TreeShakeOptions},
   transformer::EngineTargets,
@@ -16,6 +17,7 @@ pub struct RawMangleOptions {
   pub top_level: Option<bool>,
   pub keep_names: Option<MangleOptionsKeepNames>,
   pub reserved: Option<FxHashSet<CompactStr>>,
+  pub debug: Option<bool>,
 }
 
 impl RawMangleOptions {
@@ -30,7 +32,7 @@ impl RawMangleOptions {
         MangleOptionsKeepNames::all_false()
       }),
       reserved: self.reserved.unwrap_or_default(),
-      debug: false,
+      debug: self.debug.unwrap_or(false),
     }
   }
 }
@@ -82,7 +84,7 @@ pub enum RawMinifyOptions {
   Bool(bool),
   #[default]
   DeadCodeEliminationOnly,
-  Object(RawMinifyOptionsDetailed),
+  Object(Box<RawMinifyOptionsDetailed>),
 }
 
 /// Original source and flags from a JavaScript `RegExp`.
@@ -111,6 +113,7 @@ pub struct RawMinifyOptionsDetailed {
   pub compress: Option<RawCompressOptions>,
   pub remove_whitespace: bool,
   pub ascii_only: bool,
+  pub legal_comments: Option<LegalComment>,
 }
 
 impl RawMinifyOptions {
@@ -143,6 +146,7 @@ impl RawMinifyOptions {
             },
             remove_whitespace: true,
             ascii_only: false,
+            legal_comments: None,
             mangle_properties_patterns: None,
           })
         } else {
@@ -168,7 +172,8 @@ impl RawMinifyOptions {
           compress,
           remove_whitespace,
           ascii_only,
-        } = value;
+          legal_comments,
+        } = *value;
         let mangle = mangle.map(|m| m.into_mangle_options(options.keep_names, options.format));
         let compress = compress.map(|c| {
           c.into_compress_options(
@@ -185,6 +190,7 @@ impl RawMinifyOptions {
           options: oxc::minifier::MinifierOptions { mangle, mangle_properties, compress },
           remove_whitespace,
           ascii_only,
+          legal_comments,
           mangle_properties_patterns,
         })
       }
@@ -212,6 +218,7 @@ pub struct EnabledMinifyOptions {
   pub options: oxc::minifier::MinifierOptions,
   pub remove_whitespace: bool,
   pub ascii_only: bool,
+  pub legal_comments: Option<LegalComment>,
   pub mangle_properties_patterns: Option<ManglePropertiesPatterns>,
 }
 
@@ -224,13 +231,14 @@ mod tests {
     let options = NormalizedBundlerOptions::default();
 
     let from_bool = RawMinifyOptions::Bool(true).normalize(&options);
-    let from_object = RawMinifyOptions::Object(RawMinifyOptionsDetailed {
+    let from_object = RawMinifyOptions::Object(Box::new(RawMinifyOptionsDetailed {
       mangle: Some(RawMangleOptions::default()),
       mangle_properties: None,
       compress: Some(RawCompressOptions::default()),
       remove_whitespace: true,
       ascii_only: false,
-    })
+      legal_comments: None,
+    }))
     .normalize(&options);
 
     assert_eq!(format!("{from_bool:?}"), format!("{from_object:?}"));

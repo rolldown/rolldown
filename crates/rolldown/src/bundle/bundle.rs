@@ -2,6 +2,7 @@ use crate::{bundle::bundle_handle::BundleHandle, persistent_cache::SharedPersist
 
 use super::super::{
   SharedOptions, SharedResolver,
+  hmr::module_graph_delta::DevRowsView,
   module_loader::module_side_effects_overrides::apply_module_side_effects_overrides,
   stages::{
     generate_stage::GenerateStage,
@@ -14,7 +15,8 @@ use super::super::{
 use anyhow::Context;
 use arcstr::ArcStr;
 use rolldown_common::{
-  GetLocalDbMut, Module, Output, ResolvedId, ScanMode, SharedFileEmitter, SymbolRefDb,
+  GetLocalDbMut, Module, Output, ResolvedId, ScanMode, SharedFileEmitter, SharedHmrSession,
+  SymbolRefDb,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Severity};
@@ -27,7 +29,10 @@ use rolldown_utils::rustc_hash::FxHashSetExt as _;
 use rustc_hash::FxHashSet;
 use std::{
   path::{Path, PathBuf},
-  sync::Arc,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
 };
 use sugar_path::SugarPath;
 
@@ -45,8 +50,9 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) cache: ScanStageCache,
   pub(crate) bundle_span: tracing::Span,
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
-  pub(crate) close_hooks_completed: bool,
+  pub(crate) close_hooks_completed: Arc<AtomicBool>,
   pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
+  pub(crate) hmr_session: SharedHmrSession,
 }
 
 impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
@@ -211,11 +217,6 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       }
     };
 
-    // Make sure the cache is reset if incremental build is not enabled.
-    if !self.options.experimental.is_incremental_build_enabled() {
-      std::mem::take(&mut self.cache);
-    }
-
     // See internal-docs/import-defer/implementation.md ("Whole-build fallback").
     if let Err(errors) = apply_import_defer_support(&mut scan_stage_output, &self.options) {
       // The same hooks as for an error of the scan, where an eager import reports these errors.
@@ -235,6 +236,12 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
         Some(scan_stage_output.symbol_ref_db),
       );
       return Err(errors);
+    }
+
+    // Output hooks still share the resolver. Only the scan cache can be retired here.
+    // See internal-docs/bundler-data-lifecycle/implementation.md.
+    if !self.options.experimental.is_incremental_build_enabled() {
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
     }
     Ok(scan_stage_output)
   }
@@ -261,10 +268,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     Ok(())
   }
 
-  async fn handle_build_error(
-    &mut self,
-    mut errors: BatchedBuildDiagnostic,
-  ) -> BatchedBuildDiagnostic {
+  async fn handle_build_error(&self, mut errors: BatchedBuildDiagnostic) -> BatchedBuildDiagnostic {
     debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
     if let Err(error) = self
       .plugin_driver
@@ -278,7 +282,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       .plugin_driver
       .close_bundle(Some(&HookCloseBundleArgs { errors: &errors, cwd: &self.options.cwd }))
       .await
-      .inspect(|()| self.close_hooks_completed = true)
+      .inspect(|()| self.close_hooks_completed.store(true, Ordering::SeqCst))
     {
       Ok(()) => errors,
       Err(error) => error.into(),
@@ -299,15 +303,17 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   ) {
     if is_full_scan_mode {
       // No graph to build on: empty the cache, so the next build is a full one.
-      std::mem::take(&mut self.cache);
+      crate::utils::defer_drop::spawn_drop(std::mem::take(&mut self.cache));
       return;
     }
     if let Some(symbol_ref_db) = symbol_ref_db {
       // `create_output` moved the table, scoping included, out of the cache.
       self.cache.get_snapshot_mut().symbol_ref_db = symbol_ref_db;
     }
-    self.cache.pending_build_rescans =
+    let (pending_build_rescans, unreached) =
       self.cache.still_needed(&self.cache.importers, fetched_resolved_ids);
+    self.cache.pending_build_rescans = pending_build_rescans;
+    self.cache.mark_fetch_when_reached(unreached);
   }
 
   #[inline]
@@ -324,6 +330,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       options: Arc::clone(&self.options),
       plugin_driver: Arc::clone(&self.plugin_driver),
       closed: Arc::default(),
+      close_hooks_completed: Arc::clone(&self.close_hooks_completed),
     }
   }
 
@@ -526,10 +533,20 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       LinkStage::new(scan_stage_output, &self.options).link();
     self.plugin_driver.build_timings.record_link_stage(link_start);
 
-    let bundle_output =
-      GenerateStage::new(&mut link_stage_output, ast_table, &self.options, &self.plugin_driver)
-        .generate(used_symbol_refs_builder)
-        .await; // Notice we don't use `?` to break the control flow here.
+    // Numbers are given out here, before chunks render in parallel and only read them.
+    let dev_rows = self
+      .options
+      .is_dev_mode_enabled()
+      .then(|| DevRowsView::new(&mut self.hmr_session.lock(), &link_stage_output.module_table));
+    let bundle_output = GenerateStage::new(
+      &mut link_stage_output,
+      ast_table,
+      &self.options,
+      &self.plugin_driver,
+      dev_rows.as_ref(),
+    )
+    .generate(used_symbol_refs_builder)
+    .await; // Notice we don't use `?` to break the control flow here.
 
     // `create_output`/`make_copy` strip symbol-table scoping from the cache for
     // performance; reinstate it here, before the fallible steps below, so the
@@ -546,6 +563,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       Ok(output) => output,
       Err(errors) => return Err(self.handle_render_error(errors).await),
     };
+    output.hmr_generation = dev_rows.as_ref().map(DevRowsView::generation);
 
     // Add additional files from build plugins.
     self.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
@@ -615,6 +633,18 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
   fn merge_immutable_fields_for_cache(&mut self, symbol_db: SymbolRefDb) {
     if !self.options.experimental.is_incremental_build_enabled() {
+      #[cfg(not(target_family = "wasm"))]
+      {
+        use rolldown_utils::rayon::{
+          IndexedParallelIterator, IntoParallelIterator, ParallelIterator,
+        };
+        // Release the per-module scopes before the output hooks. Large builds can free
+        // independent symbol tables concurrently without extending their lifetime.
+        const MODULES_PER_BATCH: usize = 64;
+        if symbol_db.inner().len() >= 2 * MODULES_PER_BATCH {
+          symbol_db.into_inner().raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop);
+        }
+      }
       return;
     }
     let snapshot = self.cache.get_snapshot_mut();
@@ -681,7 +711,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           .enumerate()
           .map(|(idx, p)| action::PluginItem {
             name: p.call_name().into_owned(),
-            plugin_id: idx.try_into().unwrap()
+            plugin_id: idx.try_into().unwrap(),
+            is_js: p.is_js(),
           })
           .collect(),
         cwd: self.options.cwd.to_string_lossy().to_string(),

@@ -105,6 +105,7 @@ fn ensure_devtools_package_info<'a>(
 use crate::{
   BundleOutput, SharedOptions,
   chunk_graph::ChunkGraph,
+  hmr::module_graph_delta::DevRowsView,
   stages::{
     generate_stage::compute_cross_chunk_links::FinalEsmInitMetadataAvailability,
     link_stage::LinkStageOutput,
@@ -124,6 +125,7 @@ mod chunk_ext;
 mod chunk_optimizer;
 mod code_splitting;
 mod compute_cross_chunk_links;
+pub use compute_cross_chunk_links::namespace_star_external_imports;
 mod compute_wrapped_esm_init_metadata;
 mod deferred_groups;
 mod deferred_import_facades;
@@ -133,9 +135,11 @@ mod dynamic_entry_namespace;
 mod entry_facades;
 mod finalize_chunk_plan;
 mod finalize_modules;
+mod fold_execution_order;
 mod inline_common_chunks;
 mod lazy_host_inits;
 mod manual_code_splitting;
+mod merge_execution_order;
 pub mod minify_chunks;
 mod order_analysis;
 pub mod order_wrap_state;
@@ -165,12 +169,14 @@ pub struct GenerateStage<'a> {
   /// `paths` option, it is resolved asynchronously here before entering sync rendering code,
   /// avoiding the need for `invoke_sync` which can cause deadlocks.
   resolved_paths: Option<PathsOutputOption>,
-  /// Decisions of `experimentalInlineCommonChunks`; empty unless the option is on.
+  /// Decisions of `inlineChunks`; empty unless the option is on.
   inline_state: InlineCommonChunksState,
   /// Carrier -> the records it prints, finalized and rendered for it (`finalize_inline_copies`);
   /// moved out when the files are instantiated.
   inline_renders: FxHashMap<ChunkIdx, Vec<CarriedRender>>,
   hoisted_keep_names: FxHashMap<ModuleIdx, Vec<(CompactStr, CompactStr)>>,
+  /// `Some` in dev mode.
+  dev_rows: Option<&'a DevRowsView>,
 }
 
 impl<'a> GenerateStage<'a> {
@@ -179,6 +185,7 @@ impl<'a> GenerateStage<'a> {
     ast_table: IndexEcmaAst,
     options: &'a SharedOptions,
     plugin_driver: &'a SharedPluginDriver,
+    dev_rows: Option<&'a DevRowsView>,
   ) -> Self {
     Self {
       link_output,
@@ -189,6 +196,7 @@ impl<'a> GenerateStage<'a> {
       inline_state: InlineCommonChunksState::default(),
       inline_renders: FxHashMap::default(),
       hoisted_keep_names: FxHashMap::default(),
+      dev_rows,
     }
   }
 
@@ -214,7 +222,7 @@ impl<'a> GenerateStage<'a> {
 
     let ast_table = std::mem::take(&mut self.ast_table);
 
-    // Cross-chunk linking in two halves. `experimentalInlineCommonChunks` decides on the derived
+    // Cross-chunk linking in two halves. `inlineChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries
     // that demand (it only adds edges to the runtime chunk) into the one commit. Records stay
     // live chunks throughout, so their own edges are derived like any other chunk's, and the
@@ -228,7 +236,7 @@ impl<'a> GenerateStage<'a> {
         FinalEsmInitMetadataAvailability::Sealed(&final_esm_init_metadata),
       );
     }
-    self.commit_cross_chunk_links(&mut chunk_graph, link_state, &used_symbol_refs);
+    self.commit_cross_chunk_links(&mut chunk_graph, link_state, &used_symbol_refs, &order_state);
     self.apply_inline_common_chunks_links(&mut chunk_graph);
 
     self.ensure_lazy_module_initialization_order(&mut chunk_graph);
@@ -282,8 +290,13 @@ impl<'a> GenerateStage<'a> {
     debug_span!("deconflict_chunk_symbols").in_scope(|| {
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
       // deconflicting can attribute recorded external interop to the chunk it belongs to.
-      let ChunkGraph { chunk_table, module_to_chunk, post_chunk_optimization_operations, .. } =
-        &mut chunk_graph;
+      let ChunkGraph {
+        chunk_table,
+        module_to_chunk,
+        post_chunk_optimization_operations,
+        finalized_cjs_ns_map_idx_vec,
+        ..
+      } = &mut chunk_graph;
       let chunk_assignments =
         ChunkAssignments::new(&*module_to_chunk, &*post_chunk_optimization_operations);
       let inline_names = chunk_table
@@ -300,6 +313,7 @@ impl<'a> GenerateStage<'a> {
             node_require_ref,
             &index_chunk_id_to_name,
             chunk_assignments,
+            finalized_cjs_ns_map_idx_vec,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))
@@ -462,9 +476,10 @@ impl<'a> GenerateStage<'a> {
             // The file an `import()` loads for an inline common chunk record has no modules of its
             // own and is named like the record.
             let named_after = loaded_record.map_or(chunk, |record| &chunk_table[record]);
-            // An init chunk has no modules. It takes the name of its deferred module, and
-            // `name_lazy_host_init_chunks` adds `.init`.
-            let init_module = host_by_init_chunk.get(&idx).map(|(_, module_idx)| module_idx);
+            // An init chunk has no modules. It takes the name of its last deferred module (matching
+            // how common chunks are named), and `name_lazy_host_init_chunks` adds `.init`.
+            let init_module =
+              host_by_init_chunk.get(&idx).and_then(|init_chunk| init_chunk.modules.last());
             if let Some(module_id) = init_module.or_else(|| {
               named_after.modules.iter().rev().find(|each| **each != self.link_output.runtime.id())
             }) {
@@ -600,14 +615,21 @@ impl<'a> GenerateStage<'a> {
 
     let normalize = |path: &Path| path.normalize().expect_to_slash();
     let removed = &chunk_graph.post_chunk_optimization_operations;
-    let explicit_names: FxHashSet<_> = chunk_graph
+    let fixed_names: FxHashSet<_> = chunk_graph
       .chunk_idx_to_reference_ids
       .keys()
       .filter(|idx| !removed.contains_key(idx))
       .filter_map(|&idx| chunk_graph.chunk_table[idx].file_name.as_ref())
       .map(|name| normalize(name.as_path()))
+      .chain(
+        self
+          .plugin_driver
+          .file_emitter
+          .asset_and_prebuilt_chunk_filenames()
+          .map(|name| normalize(name.as_path())),
+      )
       .collect();
-    if explicit_names.is_empty() {
+    if fixed_names.is_empty() {
       return;
     }
     let map_files =
@@ -622,7 +644,7 @@ impl<'a> GenerateStage<'a> {
         && !removed.contains_key(idx)
       {
         let name = normalize(name.as_path());
-        if !explicit_names.contains(&name) {
+        if !fixed_names.contains(&name) {
           continue;
         }
         let reserved = reserved_names.get_or_insert_with(|| {
@@ -695,13 +717,13 @@ impl<'a> GenerateStage<'a> {
           order_wrap_state: order_state,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          module_id_to_codegen_ret: Vec::new(),
           render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,
           carried_renders: vec![],
           hoisted_keep_names: &self.hoisted_keep_names,
+          dev_rows: self.dev_rows,
         },
         entry_module,
         &export_names,

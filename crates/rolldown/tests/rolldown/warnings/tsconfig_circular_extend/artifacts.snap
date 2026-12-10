@@ -1,0 +1,22 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## TSCONFIG_ERROR
+
+```text
+[TSCONFIG_ERROR] Failed to load tsconfig 'tsconfig.json': Circular reference detected in tsconfig 'extends'
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// main.ts
+const foo = 1;
+export { foo };
+
+```

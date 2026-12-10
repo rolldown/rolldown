@@ -12,9 +12,6 @@ use crate::{
   utils::external_import_interop::import_record_needs_interop,
 };
 use itertools::Itertools;
-use oxc::ast::ast::{
-  AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression, Statement,
-};
 use oxc::semantic::NodeId;
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
@@ -24,7 +21,6 @@ use rolldown_common::{
   UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_ecmascript::EcmaAst;
-use rolldown_ecmascript_utils::StatementExt;
 use rolldown_utils::concat_string;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -113,34 +109,7 @@ pub(super) fn order_wrapper_is_reexport_transparent(
 ) -> bool {
   meta.shimmed_missing_exports.is_empty()
     && meta.execution_dependencies.is_empty()
-    && ast.is_some_and(|ast| {
-      ast.program().body.iter().all(|stmt| statement_has_no_local_wrapper_body(stmt, keep_names))
-    })
-}
-
-fn statement_has_no_local_wrapper_body(stmt: &Statement, keep_names: bool) -> bool {
-  // Static import/re-export statements may lower to init forwarding or namespace glue, but that
-  // work is routed per consumer for transparent wrappers and is not a module-local executable body.
-  if stmt.is_module_declaration_with_source() {
-    return true;
-  }
-  match stmt {
-    Statement::FunctionDeclaration(_) => !keep_names,
-    Statement::ExportDefaultDeclaration(export) => {
-      matches!(export.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
-        && !keep_names
-    }
-    Statement::ExportDeclaration(export) => match &export.declaration {
-      Declaration::FunctionDeclaration(_) => !keep_names,
-      _ => false,
-    },
-    Statement::ExportNamedDeclaration(_) => true,
-    _ => false,
-  }
-}
-
-fn statement_is_direct_reexport(stmt: &Statement) -> bool {
-  matches!(stmt, Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_))
+    && ast.is_some_and(|ast| ast.has_only_imports_export_clauses_or_functions(!keep_names))
 }
 
 pub(super) fn synchronous_cycle_modules(modules: &IndexModules) -> FxHashSet<ModuleIdx> {
@@ -167,13 +136,17 @@ pub(super) fn consumer_local_reexport_plan(
   // not yet lower require call sites into a complete namespace-target sequence, so keep those
   // barrels on the existing monolithic wrapper path. This is intentionally module-wide and
   // conservative: a dead or deferred require may reject an otherwise safe candidate, but it can
-  // never expose an uninitialized carrier namespace at runtime.
+  // never expose an uninitialized carrier namespace at runtime. With code splitting disabled, an
+  // `import()` is inlined as `(init_x(), x_exports)` and consumes the namespace the same way.
   let required_modules = input
     .modules
     .iter()
     .filter_map(|module| module.as_normal())
     .flat_map(|module| &module.import_records)
-    .filter(|rec| rec.kind == ImportKind::Require)
+    .filter(|rec| {
+      rec.kind == ImportKind::Require
+        || (input.code_splitting_disabled && rec.kind == ImportKind::DynamicImport)
+    })
     .filter_map(|rec| rec.resolved_module)
     .collect::<FxHashSet<_>>();
   let ordered_modules = input
@@ -206,10 +179,10 @@ pub(super) fn consumer_local_reexport_plan(
       let Some(ast) = input.asts[module_idx].as_ref() else {
         continue;
       };
-      if ast.program().body.is_empty()
-        || !ast.program().body.iter().enumerate().all(|(stmt_idx, stmt)| {
-          !meta.stmt_info_included.has_bit(StmtInfoIdx::from(stmt_idx + 1))
-            || statement_is_direct_reexport(stmt)
+      let reexports = ast.direct_reexport_flags();
+      if reexports.len() == 0
+        || !reexports.enumerate().all(|(stmt_idx, is_reexport)| {
+          !meta.stmt_info_included.has_bit(StmtInfoIdx::from(stmt_idx + 1)) || is_reexport
         })
       {
         continue;
@@ -336,13 +309,14 @@ pub(super) fn consumer_local_reexport_plan(
     }
   }
 
-  let records = consumer_local_reexport_records(input, &required_modules);
+  let records = consumer_local_reexport_records(input, &required_modules, &accepted_modules);
   ConsumerLocalReexportPlan { modules, carriers, records }
 }
 
 fn consumer_local_reexport_records(
   input: &OrderLoweringInput<'_>,
   required_modules: &FxHashSet<ModuleIdx>,
+  route_modules: &FxHashSet<ModuleIdx>,
 ) -> Vec<(ModuleIdx, ImportRecordIdx)> {
   if !input.tree_shaking {
     return Vec::new();
@@ -362,7 +336,9 @@ fn consumer_local_reexport_records(
     .filter_map(|module| {
       let module = module.as_normal()?;
       let meta = &input.linking[module.idx];
+      // A route owns no init calls, so it can't be a mixed module.
       (meta.is_included
+        && !route_modules.contains(&module.idx)
         && supported_module(module.idx)
         && !matches!(
           module.side_effects,
@@ -373,12 +349,8 @@ fn consumer_local_reexport_records(
             | ModuleNamespaceIncludedReason::ReExportDynamicExports,
         )
         && input.asts[module.idx].as_ref().is_some_and(|ast| {
-          ast.program().body.iter().any(statement_is_direct_reexport)
-            && !ast
-              .program()
-              .body
-              .iter()
-              .all(|stmt| statement_has_no_local_wrapper_body(stmt, input.keep_names))
+          ast.direct_reexport_flags().any(|is_reexport| is_reexport)
+            && !ast.has_only_imports_export_clauses_or_functions(!input.keep_names)
         }))
       .then_some(module)
     })
@@ -578,27 +550,8 @@ impl FrozenReexportUsage {
 
 impl GenerateStage<'_> {
   fn top_level_awaits_import(&self, &(importer, stmt, node, _): &DynamicImportSite) -> Option<()> {
-    let body = &self.ast_table[importer].as_ref()?.program().body;
-    let expr = match &body[stmt.index() - 1] {
-      Statement::VariableDeclaration(decl) => {
-        let [decl] = decl.declarations.as_slice() else { return None };
-        decl.init.as_ref()?
-      }
-      Statement::ExpressionStatement(stmt) => match stmt.expression.get_inner_expression() {
-        Expression::AssignmentExpression(assign)
-          if assign.operator.is_assign()
-            && matches!(assign.left, AssignmentTarget::AssignmentTargetIdentifier(_)) =>
-        {
-          &assign.right
-        }
-        expr => expr,
-      },
-      _ => return None,
-    };
-    let Expression::AwaitExpression(awaited) = expr.get_inner_expression() else { return None };
-    let argument = awaited.argument.get_inner_expression();
-    let Expression::ImportExpression(import) = argument else { return None };
-    (argument.node_id() == node && import.options.is_none()).then_some(())
+    let ast = self.ast_table[importer].as_ref()?;
+    (ast.top_level_awaited_import(stmt.index() - 1)? == node).then_some(())
   }
 
   pub(super) fn plan_grouped_dynamic_imports(
@@ -610,11 +563,6 @@ impl GenerateStage<'_> {
       || !self.link_output.metas.iter().any(|meta| meta.is_tla_or_contains_tla_dependency)
     {
       return None;
-    }
-    let mut positions = index_vec![0; self.link_output.module_table.modules.len()];
-    let modules = chunk_graph.chunk_table.iter().flat_map(|chunk| &chunk.modules);
-    for (position, &module) in modules.enumerate() {
-      positions[module] = position;
     }
     let runtime = self.link_output.runtime.id();
     let mut plan = OrderWrapPlan::default();
@@ -639,10 +587,7 @@ impl GenerateStage<'_> {
           .iter()
           .any(|&dep| dep != target && dep != runtime && (module.meta.has_eval() || is_kept(dep)))
         || !self.is_order_wrap_eligible(target)
-        || !sites.clone().any(|&(importer, ..)| {
-          chunk_graph.module_to_chunk[importer] == Some(host)
-            && positions[importer] < positions[target]
-        })
+        || !sites.clone().any(|&(importer, ..)| chunk_graph.module_to_chunk[importer] == Some(host))
         || sites.clone().any(|site| self.top_level_awaits_import(site).is_none())
         || self.dynamic_entry_extraction_skip_reason(chunk_graph, facade, target).is_some()
       {
@@ -1097,6 +1042,9 @@ impl GenerateStage<'_> {
               .esm_init_target(*module_idx, &self.link_output.metas[*module_idx])
               .is_some_and(|target| !target.tla_tainted),
             WrappedEsmInitTarget::CjsCarrier(_) => true,
+            WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+              !self.link_output.metas[*module_idx].is_tla_or_contains_tla_dependency
+            }
           })
         } else {
           order_state
@@ -1554,10 +1502,10 @@ impl GenerateStage<'_> {
   /// pre-lowering consumer. Restricted to a sole-consumer host — see
   /// [`RuntimeMergeCascade::SingleConsumerOnly`].
   ///
-  /// Esm output only. Under cjs output, `compute_cross_chunk_links` later gives every ESM-exports
-  /// entry chunk — including the zero-module facades minted above — a `__toCommonJS` demand that
-  /// is invisible here, so a fold could hand an entry chunk with no demand at all a brand-new
-  /// require edge into a user chunk. Other formats keep the standalone/evicted layout.
+  /// Esm output only. Other formats, cjs included, keep the standalone/evicted layout. The limit
+  /// was added for a `__toCommonJS` demand that `compute_cross_chunk_links` gave every
+  /// ESM-exports entry chunk under cjs output, invisible here. That demand no longer exists, but
+  /// a fold under cjs output changes runtime placement and needs its own check.
   pub(super) fn fold_runtime_chunk_after_order_lowering(
     &self,
     chunk_graph: &mut ChunkGraph,
@@ -1651,6 +1599,11 @@ fn lower_order_state(
     let wrapper_ref = output
       .symbols
       .create_facade_root_symbol_ref(module_idx, &concat_string!("init_", module.repr_name));
+    let runtime_helper = if input.linking[module_idx].uses_esm_async {
+      RuntimeHelper::EsmAsync
+    } else {
+      runtime_helper
+    };
     output.state.insert_order_wrapper(module_idx, wrapper_ref, runtime_helper);
     if order_wrapper_is_reexport_transparent(
       &input.linking[module_idx],

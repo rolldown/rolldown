@@ -98,7 +98,7 @@ impl ResolverConfig {
     let default_options = OxcResolverOptions {
       cwd: Some(cwd.to_path_buf()),
       tsconfig: match tsconfig {
-        TsConfig::Auto(v) => v.then_some(oxc_resolver::TsconfigDiscovery::Auto),
+        TsConfig::Auto(v) => v.then_some(oxc_resolver::TsconfigDiscovery::AutoStrict),
         TsConfig::Manual(config_file) => {
           Some(oxc_resolver::TsconfigDiscovery::Manual(oxc_resolver::TsconfigOptions {
             config_file: config_file.clone(),
@@ -124,6 +124,7 @@ impl ResolverConfig {
       main_files: resolve_options.main_files.unwrap_or_else(|| vec!["index".to_string()]),
       modules: resolve_options.modules.unwrap_or_else(|| vec!["node_modules".into()]),
       node_path: false,
+      package_map: None,
       resolve_to_context: false,
       prefer_relative: false,
       prefer_absolute: false,
@@ -133,6 +134,7 @@ impl ResolverConfig {
       builtin_modules: matches!(platform, Platform::Node),
       module_type: true,
       allow_package_exports_in_directory_resolve: false,
+      types_versions: oxc_resolver::TypesVersions::default(),
       yarn_pnp: resolve_options.yarn_pnp.unwrap_or(false),
     };
 

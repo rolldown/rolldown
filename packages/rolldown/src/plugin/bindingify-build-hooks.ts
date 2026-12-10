@@ -7,6 +7,7 @@ import type {
   BindingHookTransformOutput,
   BindingPluginContext,
   BindingPluginOptions,
+  BindingTransformHookExtraArgs,
   BindingTransformPluginContext,
 } from '../binding.cjs';
 import { RolldownMagicString } from '../binding-magic-string';
@@ -25,14 +26,17 @@ import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { bindingifyHook, type PluginHookWithBindingExt } from './bindingify-plugin-hook-meta';
 import type {
   CustomPluginOptions,
+  LoadExtraOptions,
   LoadResult,
   PluginHooks,
+  ResolveIdExtraOptions,
+  TransformExtraOptions,
   ResolveIdResult,
   SourceDescription,
   TransformResult,
 } from './index';
 import { LoadPluginContextImpl } from './load-plugin-context';
-import { createPluginContext } from './plugin-context';
+import { createPluginContext, type PluginContextImpl } from './plugin-context';
 import { TransformPluginContextImpl } from './transform-plugin-context';
 
 export function bindingifyBuildStart(
@@ -94,13 +98,26 @@ export function bindingifyResolveId(
           ? args.pluginContextData.getSavedResolveOptions(extraOptions.custom)
           : undefined;
 
-      const ret = handler.call(createPluginContext(args, ctx), specifier, importer ?? undefined, {
-        ...extraOptions,
-        custom: contextResolveOptions?.custom,
-        attributes: extraOptions.attributes ?? {},
-        importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
-        importerAttributes: extraOptions.importerAttributes ?? {},
-      });
+      // A new object per call, completed in place: same keys and order as a spread copy.
+      const options = extraOptions as unknown as ResolveIdExtraOptions;
+      options.custom = contextResolveOptions?.custom;
+      options.attributes ??= {};
+      options.importerRawId ??= importer ?? undefined;
+      options.importerAttributes ??= {};
+      // The binding sends `importerSourcePhase` only when it is `true`, so the `delete` runs only
+      // for an importer that is a source module.
+      if (extraOptions.importerSourcePhase) {
+        delete extraOptions.importerSourcePhase;
+        options.importerPhase = 'source';
+      } else {
+        options.importerPhase = 'evaluation';
+      }
+      const ret = handler.call(
+        createPluginContext(args, ctx),
+        specifier,
+        importer ?? undefined,
+        options,
+      );
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
           bindingifyResolveIdResult(args, ret, ctx, specifier),
@@ -154,6 +171,7 @@ export function bindingifyResolveDynamicImport(
         attributes,
         importerRawId: extraOptions.importerRawId ?? importer ?? undefined,
         importerAttributes: extraOptions.importerAttributes ?? {},
+        importerPhase: extraOptions.importerSourcePhase ? 'source' : 'evaluation',
       });
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
@@ -207,72 +225,65 @@ function bindingifyResolveDynamicImportResult(
   return result;
 }
 
+/**
+ * The `meta` argument of the `transform` hook. `magicString` and `ast` are own, non-enumerable
+ * getters that close over this call, so a copy made from the property descriptors of `meta`, as
+ * Vite makes, still has them. A literal with the binding's keys, in the same order as a spread
+ * copy, keeps a fixed object shape. `satisfies` makes a key added to the binding a type error.
+ * `phase` takes the place of the binding's `sourcePhase`.
+ */
+function createTransformHookMeta(
+  bindingMeta: BindingTransformHookExtraArgs,
+  id: string,
+  code: string,
+): TransformExtraOptions {
+  const meta = {
+    moduleType: bindingMeta.moduleType,
+    rawId: bindingMeta.rawId ?? id,
+    attributes: bindingMeta.attributes ?? {},
+    phase: bindingMeta.sourcePhase ? 'source' : 'evaluation',
+  } satisfies Record<
+    Exclude<keyof BindingTransformHookExtraArgs, 'sourcePhase'> | 'phase',
+    unknown
+  > as TransformExtraOptions;
+  let magicString: RolldownMagicString | undefined;
+  let ast: Program | undefined;
+  Object.defineProperty(meta, 'magicString', {
+    get: () => (magicString ??= new RolldownMagicString(code)),
+  });
+  Object.defineProperty(meta, 'ast', {
+    get: () => (ast ??= parseTransformAst(code, meta.moduleType)),
+  });
+  return meta;
+}
+
+function parseTransformAst(code: string, moduleType: string): Program {
+  let lang: 'js' | 'jsx' | 'tsx' | 'ts' = 'js';
+  switch (moduleType) {
+    case 'js':
+    case 'jsx':
+    case 'ts':
+    case 'tsx':
+      lang = moduleType;
+  }
+  return parseAst(code, { astType: moduleType.includes('ts') ? 'ts' : 'js', lang });
+}
+
 export function bindingifyTransform(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['transform'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.transform, ({ handler, options }) => ({
     plugin: (ctx, code, id, bindingMeta) => {
-      let magicStringInstance: RolldownMagicString, astInstance: Program;
-      const meta = {
-        ...bindingMeta,
-        rawId: bindingMeta.rawId ?? id,
-        attributes: bindingMeta.attributes ?? {},
-      };
-      Object.defineProperties(meta, {
-        magicString: {
-          get() {
-            if (magicStringInstance) {
-              return magicStringInstance;
-            }
-            magicStringInstance = new RolldownMagicString(code);
-            return magicStringInstance;
-          },
-        },
-        ast: {
-          get() {
-            if (astInstance) {
-              return astInstance;
-            }
-            let lang: 'js' | 'jsx' | 'tsx' | 'ts' = 'js';
-            switch (meta.moduleType) {
-              case 'js':
-              case 'jsx':
-              case 'ts':
-              case 'tsx':
-                lang = meta.moduleType;
-                break;
-              default:
-                break;
-            }
-            astInstance = parseAst(code, {
-              astType: meta.moduleType.includes('ts') ? 'ts' : 'js',
-              lang,
-            });
-            return astInstance;
-          },
-        },
-      });
-      const inner = ctx.inner();
-      const transformCtx = new TransformPluginContextImpl(
-        args.outputOptions,
-        inner,
-        args.plugin,
-        args.pluginContextData,
-        ctx,
-        id,
-        code,
-        args.onLog,
-        args.logLevel,
-        args.watchMode,
-      );
+      const meta = createTransformHookMeta(bindingMeta, id, code);
+      const transformCtx = new TransformPluginContextImpl(args, ctx, id, code);
       const ret = handler.call(transformCtx, code, id, meta);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyTransformResult(args, ret, ctx, inner, id),
+          bindingifyTransformResult(args, ret, ctx, transformCtx, id),
         );
       }
-      return bindingifyTransformResult(args, ret, ctx, inner, id);
+      return bindingifyTransformResult(args, ret, ctx, transformCtx, id);
     },
     filter: bindingifyTransformFilter(options.filter),
   }));
@@ -282,7 +293,7 @@ function bindingifyTransformResult(
   args: BindingifyPluginArgs,
   ret: TransformResult,
   ctx: BindingTransformPluginContext,
-  inner: BindingPluginContext,
+  pluginContext: PluginContextImpl,
   id: string,
 ): BindingHookTransformOutput | undefined {
   if (ret == null) {
@@ -293,7 +304,7 @@ function bindingifyTransformResult(
     return { code: ret };
   }
 
-  recordModuleMeta(args, inner, 'transform', ret.meta);
+  recordModuleMeta(args, pluginContext, 'transform', ret.meta);
   args.pluginContextData.updateModuleMeta(id, ret.meta ?? {});
 
   let normalizedCode: string | undefined = undefined;
@@ -331,30 +342,22 @@ export function bindingifyLoad(
 ): PluginHookWithBindingExt<BindingPluginOptions['load'], BindingHookFilter | undefined> {
   return bindingifyHook(args.plugin.load, ({ handler, options }) => ({
     plugin: (ctx, id, bindingExtraOptions) => {
-      const extraOptions = bindingExtraOptions ?? { rawId: id, attributes: {} };
-      const inner = ctx.inner();
-      const ret = handler.call(
-        new LoadPluginContextImpl(
-          args.outputOptions,
-          inner,
-          args.plugin,
-          args.pluginContextData,
-          ctx,
-          id,
-          args.onLog,
-          args.logLevel,
-          args.watchMode,
-        ),
-        id,
-        extraOptions,
-      );
+      const extraOptions: LoadExtraOptions = bindingExtraOptions
+        ? {
+            rawId: bindingExtraOptions.rawId,
+            attributes: bindingExtraOptions.attributes,
+            phase: bindingExtraOptions.sourcePhase ? 'source' : 'evaluation',
+          }
+        : { rawId: id, attributes: {}, phase: 'evaluation' };
+      const loadCtx = new LoadPluginContextImpl(args, ctx, id);
+      const ret = handler.call(loadCtx, id, extraOptions);
 
       if (isPromiseLike(ret)) {
         return Promise.resolve(ret).then((ret) =>
-          bindingifyLoadResult(args, ret, inner, id, extraOptions.rawId),
+          bindingifyLoadResult(args, ret, loadCtx, id, extraOptions.rawId),
         );
       }
-      return bindingifyLoadResult(args, ret, inner, id, extraOptions.rawId);
+      return bindingifyLoadResult(args, ret, loadCtx, id, extraOptions.rawId);
     },
     filter: bindingifyLoadFilter(options.filter),
   }));
@@ -363,7 +366,7 @@ export function bindingifyLoad(
 function bindingifyLoadResult(
   args: BindingifyPluginArgs,
   ret: LoadResult,
-  ctx: BindingPluginContext,
+  pluginContext: PluginContextImpl,
   id: string,
   rawId: string,
 ): BindingHookLoadOutput | undefined {
@@ -375,7 +378,7 @@ function bindingifyLoadResult(
     return { code: ret };
   }
 
-  recordModuleMeta(args, ctx, 'load', ret.meta);
+  recordModuleMeta(args, pluginContext, 'load', ret.meta);
   args.pluginContextData.updateModuleMeta(id, ret.meta || {});
 
   let map = preProcessSourceMap(ret, rawId);
@@ -395,10 +398,15 @@ function bindingifyLoadResult(
  */
 function recordModuleMeta(
   args: BindingifyPluginArgs,
-  context: BindingPluginContext,
+  pluginContext: PluginContextImpl,
   hookName: string,
   meta: CustomPluginOptions | null | undefined,
 ): void {
+  // Checked before reading the native context, which may create it.
+  if (!args.pluginContextData.persistentCache || meta == null) {
+    return;
+  }
+  const context = pluginContext.nativeContext;
   const entries = args.pluginContextData.metaToSave(context, args.plugin.name, hookName, meta);
   if (entries) {
     context.recordModuleMeta(entries);

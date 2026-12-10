@@ -63,5 +63,8 @@ bitflags! {
     const InvalidImportAttribute = 1 << 55;
     const DroppedImportAttribute = 1 << 57;
     const LazyBarrelUnloadedBindingError = 1 << 56;
+    const IneffectiveChunkOptimization = 1 << 58;
+    const NonExternalSourcePhaseImportError = 1 << 59;
+    const SourcePhaseFormatUnsupportedError = 1 << 60;
   }
 }

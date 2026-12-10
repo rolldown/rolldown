@@ -4,7 +4,7 @@ use anyhow::Result;
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use rolldown_common::{
-  ChunkTable, InsChunkIdx, InstantiatedChunk, ModuleTable, RollupRenderedChunk,
+  Chunk, ChunkTable, InsChunkIdx, InstantiatedChunk, ModuleTable, RollupRenderedChunk,
   SharedNormalizedBundlerOptions,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
@@ -82,6 +82,10 @@ pub async fn render_chunks(
             map: asset.map.take(),
             sourcemaps,
             filename: asset.preliminary_filename.to_string(),
+            keep_imports: has_external_source_import(
+              &chunk_table[asset.originate_from],
+              module_table,
+            ),
           };
           let minifier = Arc::clone(minifier);
           Some(spawn_on_rayon(move || job.run(&minifier)))
@@ -130,23 +134,41 @@ fn chain_render_chunk_sourcemaps(
   Some(collapse_sourcemaps(&sourcemap_chain))
 }
 
+/// Whether the chunk imports an external in the source phase. The minifier removes an unused
+/// `import source`, but Rolldown keeps it as Rollup keeps `import 'ext'` (Principle 6 of
+/// internal-docs/source-phase-imports/design.md), so the minifier must keep the imports of this
+/// chunk.
+fn has_external_source_import(chunk: &Chunk, module_table: &ModuleTable) -> bool {
+  chunk
+    .direct_imports_from_external_modules
+    .iter()
+    .flat_map(|(_, named_imports)| named_imports)
+    .any(|(importer, named_import)| {
+      module_table[*importer]
+        .as_normal()
+        .is_some_and(|module| module.import_records[named_import.record_idx].is_source_phase())
+    })
+}
+
 /// One chunk after its `renderChunk` hooks: its code, its map, and the hooks' maps.
 struct MinifyJob {
   code: String,
   map: Option<SourceMap>,
   sourcemaps: Vec<SourceMap>,
   filename: String,
+  /// Keep each import as written. See `has_external_source_import`.
+  keep_imports: bool,
 }
 
 impl MinifyJob {
   fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
-    let map = match chain_render_chunk_sourcemaps(self.map.as_ref(), &self.sourcemaps) {
+    let Self { code, map, sourcemaps, filename, keep_imports } = self;
+    let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
-      None => self.map,
+      None => map,
     };
-    let (code, minified_map) = minifier.minify(&self.code, map.as_ref(), &self.filename)?;
-    // The chunk keeps its map when minification makes none.
-    Ok((code, minified_map.or(map)))
+    drop(sourcemaps);
+    minifier.minify(code, map, &filename, keep_imports)
   }
 }
 
@@ -155,7 +177,7 @@ impl MinifyJob {
 /// where it fails the build as any other panic does: the pool has no panic handler, so a panic in
 /// a spawned job would abort the process.
 #[cfg(not(target_family = "wasm"))]
-fn spawn_on_rayon<T: Send + 'static>(
+pub fn spawn_on_rayon<T: Send + 'static>(
   f: impl FnOnce() -> T + Send + 'static,
 ) -> impl Future<Output = T> {
   let (sender, receiver) = futures::channel::oneshot::channel();

@@ -4,7 +4,9 @@ use oxc_str::CompactStr;
 
 use crate::{
   stages::{
-    generate_stage::{FileInlineNames, order_wrap_state::OrderWrapState},
+    generate_stage::{
+      FileInlineNames, namespace_star_external_imports, order_wrap_state::OrderWrapState,
+    },
     link_stage::LinkStageOutput,
   },
   utils::{
@@ -18,14 +20,15 @@ use crate::{
   },
 };
 use arcstr::ArcStr;
+use oxc_index::IndexVec;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, GetLocalDb, ImportKind, ModuleIdx, NormalModule,
-  OutputFormat, StmtInfo, SymbolRef, WrapKind,
+  OutputFormat, StmtInfo, StmtInfos, SymbolRef, WrapKind,
 };
 use rolldown_utils::{concat_string, ecmascript::legitimize_identifier_name};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-/// What `experimentalInlineCommonChunks` adds to one file's naming. The modules and synthetic
+/// What `inlineChunks` adds to one file's naming. The modules and synthetic
 /// statements of every record the file carries are named in the file's namespace, because their
 /// factories are printed into it; the file also declares one bridge per record it reads, one per
 /// record each carried factory reads, and the factories' `exports` parameter. See
@@ -47,7 +50,7 @@ pub struct InlineNamingInput {
 /// `inline` is `Some` for a file that reads the records of inline common chunks (see
 /// [`InlineNamingInput`]).
 #[tracing::instrument(level = "trace", skip_all)]
-#[expect(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn deconflict_chunk_symbols(
   chunk_idx: ChunkIdx,
   chunk: &mut Chunk,
@@ -58,6 +61,7 @@ pub fn deconflict_chunk_symbols(
   node_require_ref: Option<SymbolRef>,
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
   chunk_assignments: ChunkAssignments<'_>,
+  finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
   inline: Option<&InlineNamingInput>,
 ) -> Option<FileInlineNames> {
   // The modules and chunks whose root-scope declarations land in this file.
@@ -78,11 +82,18 @@ pub fn deconflict_chunk_symbols(
       .iter()
       .filter_map(|&idx| {
         let scoping = link_output.symbol_db[idx].as_ref()?.ast_scopes.scoping();
-        Some((scoping, matches!(link_output.metas[idx].wrap_kind(), WrapKind::Cjs)))
+        let root_is_inner = matches!(link_output.metas[idx].wrap_kind(), WrapKind::Cjs);
+        // Modules with no inner scopes cannot contribute any inner binding names.
+        (root_is_inner || scoping.scopes_len() > 1).then_some((scoping, root_is_inner))
       })
       .collect(),
   );
-  let mut renamer = Renamer::new(&link_output.symbol_db, format, inner_binding_names);
+  let mut renamer = Renamer::with_capacity(
+    &link_output.symbol_db,
+    format,
+    inner_binding_names,
+    modules.len().saturating_mul(2),
+  );
   for &module_idx in modules {
     if let Some(db) = &link_output.symbol_db[module_idx] {
       renamer.add_catch_var_name_groups(module_idx, db.ast_scopes.scoping());
@@ -140,6 +151,9 @@ pub fn deconflict_chunk_symbols(
     "modules must be in ascending exec_order for deconfliction"
   );
 
+  let cjs_ns_maps = chunks.iter().map(|idx| &finalized_cjs_ns_maps[*idx]);
+  let nonempty_cjs_ns_maps = cjs_ns_maps.filter(|map| !map.is_empty()).collect::<Vec<_>>();
+
   modules
     .iter()
     .copied()
@@ -171,8 +185,9 @@ pub fn deconflict_chunk_symbols(
         // finalizer's `remove_unused_top_level_stmt`); without it a user top-level binding named
         // `__esmMin`/`__esm` co-hosted with the runtime collides with the forced helper declaration.
         .filter(|(idx, stmt_info)| {
-          (meta.stmt_info_included.has_bit(*idx)
-            || order_wrap_state.forces_runtime_stmt(&link_output.runtime, module.idx, stmt_info))
+          (*idx != StmtInfos::NAMESPACE_STMT_IDX || !meta.native_chunk_namespace)
+            && (meta.stmt_info_included.has_bit(*idx)
+              || order_wrap_state.forces_runtime_stmt(&link_output.runtime, module.idx, stmt_info))
             && !stmt_info.import_records.iter().any(|rec_idx| {
               order_wrap_state.has_order_cjs_carrier(
                 crate::stages::generate_stage::order_wrap_state::OrderCjsCarrierKey {
@@ -187,7 +202,13 @@ pub fn deconflict_chunk_symbols(
             let symbol_ref = declared_symbol.inner();
             let canonical_ref = link_output.symbol_db.canonical_ref_for(symbol_ref);
             // Import statement declared some symbols that come from other module, those symbol should be skipped
-            if canonical_ref.owner != module.idx {
+            // The first importer of a merged CommonJS namespace declares it (`merge_cjs_namespace`),
+            // so the namespace is named there, also when a later importer owns its canonical symbol.
+            let naming_owner = nonempty_cjs_ns_maps
+              .iter()
+              .find_map(|map| map.get(&canonical_ref))
+              .map_or(canonical_ref.owner, |first| first.owner);
+            if naming_owner != module.idx {
               continue;
             }
             // In a CJS-wrapped module only facade symbols (the `require_foo` wrapper, namespace
@@ -246,10 +267,30 @@ pub fn deconflict_chunk_symbols(
     })
     .collect();
 
-  // Detect mixed-mode external imports: both ESM (node-mode) and non-ESM importers
-  // needing interop on the same external. Create a separate binding name for node-mode.
+  // Detect mixed-mode external imports (both ESM node-mode and non-ESM importers needing interop)
+  // and IIFE/UMD externals that need both `__toESM` interop and the un-wrapped factory parameter
+  // for non-entry `__reExport`.
   if matches!(format, OutputFormat::Iife | OutputFormat::Umd | OutputFormat::Cjs) {
     let mut node_mode_names = FxHashMap::default();
+    let mut raw_external_ns_names = FxHashMap::default();
+    let namespace_star_externals: FxHashSet<ModuleIdx> =
+      if matches!(format, OutputFormat::Iife | OutputFormat::Umd) {
+        modules
+          .iter()
+          .copied()
+          .filter_map(|idx| link_output.module_table[idx].as_normal())
+          .flat_map(|module| {
+            namespace_star_external_imports(
+              format,
+              &link_output.module_table.modules,
+              &link_output.metas,
+              module,
+            )
+          })
+          .collect()
+      } else {
+        FxHashSet::default()
+      };
     // Externals the chunk only *references* (their importing module lives in another chunk or was
     // tree-shaken away) carry no `named_imports`, but the inclusion pass still recorded how they
     // are observed — so they can be mixed-mode too. See `chunk_recorded_external_interop`.
@@ -278,6 +319,7 @@ pub fn deconflict_chunk_symbols(
       ) else {
         continue;
       };
+      let canonical_ref = link_output.symbol_db.canonical_ref_for(ext.namespace_ref);
       // Both modes are needed *and* some module here will actually read the node one. Without the
       // second test the binding is dead on arrival and only its `__toESM(mod, 1)` call survives DCE.
       if modes.node_esm
@@ -290,13 +332,23 @@ pub fn deconflict_chunk_symbols(
           named_imports,
         )
       {
-        let canonical_ref = link_output.symbol_db.canonical_ref_for(ext.namespace_ref);
         let original_name = canonical_ref.name(&link_output.symbol_db);
         let node_name = renamer.create_conflictless_name(original_name);
         node_mode_names.insert(canonical_ref, node_name);
       }
+      // Keep the raw external parameter untouched when non-entry `__reExport` reads it alongside
+      // `__toESM` interop, so late properties added to the external before `__reExport` runs are
+      // still copied instead of reading the stale `__toESM` wrapper.
+      if namespace_star_externals.contains(&ext_idx)
+        && link_output.used_external_symbols.contains(&ext.namespace_ref)
+      {
+        let original_name = canonical_ref.name(&link_output.symbol_db);
+        let raw_name = renamer.create_conflictless_name(original_name);
+        raw_external_ns_names.insert(canonical_ref, raw_name);
+      }
     }
     chunk.node_mode_external_ns_names = node_mode_names;
+    chunk.raw_external_ns_names = raw_external_ns_names;
   }
 
   let inline_names = inline.map(|inline| name_inline_bindings(&mut renamer, inline));
@@ -355,7 +407,7 @@ fn reserve_fixed_names(
     })
     .flatten()
     .for_each(|name| {
-      renamer.reserve(CompactStr::new(name));
+      renamer.reserve_str(name);
     });
   modules.iter().filter_map(|&idx| link_output.module_table[idx].as_normal()).for_each(|module| {
     let wrapper_params = if matches!(link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs) {
@@ -367,7 +419,7 @@ fn reserve_fixed_names(
       .into_iter()
       .chain(wrapper_params.iter().copied())
     {
-      renamer.reserve(CompactStr::new_const(name));
+      renamer.reserve_str(name);
     }
   });
 }
@@ -470,15 +522,24 @@ fn rename_shadowing_symbols_in_nested_scopes<'a>(
     let Some(db) = &link_output.symbol_db[module_idx] else {
       continue;
     };
-
-    let mut ctx = NestedScopeRenamer {
-      module_idx,
-      module,
-      db,
-      scoping: db.ast_scopes.scoping(),
-      link_output,
-      renamer,
+    let scoping = db.ast_scopes.scoping();
+    let root_scope_is_inner = matches!(link_output.metas[module_idx].wrap_kind(), WrapKind::Cjs);
+    if !root_scope_is_inner && scoping.scopes_len() <= 1 {
+      continue;
+    }
+    let root_scope_id = scoping.root_scope_id();
+    let has_inner_bindings = if root_scope_is_inner {
+      scoping.iter_bindings().any(|(_, bindings)| !bindings.is_empty())
+    } else {
+      scoping
+        .iter_bindings()
+        .any(|(scope_id, bindings)| scope_id != root_scope_id && !bindings.is_empty())
     };
+    if !has_inner_bindings {
+      continue;
+    }
+
+    let mut ctx = NestedScopeRenamer { module_idx, module, db, scoping, link_output, renamer };
 
     ctx.rename_bindings_shadowing_star_imports();
     ctx.rename_bindings_shadowing_named_imports();

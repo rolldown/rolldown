@@ -3,7 +3,7 @@ use std::path::Path;
 use arcstr::ArcStr;
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::{diagnostics::LabeledSpan, span::Span};
-use oxc_resolver::ResolveError;
+use oxc_resolver::{ResolveError, TsConfig};
 
 use crate::EmptyImportMetaKind;
 use crate::types::event_kind::EventKind;
@@ -47,6 +47,7 @@ use super::events::resolve_error::DiagnosableResolveError;
 use super::events::shimmed_export::ShimmedExport;
 use super::events::sourcemap_broken::SourcemapBroken;
 
+use super::events::source_phase_import::{SourcePhaseImport, SourcePhaseImportKind};
 use super::events::tsconfig_error::TsConfigError;
 use super::events::unhandleable_error::UnhandleableError;
 use super::events::unloadable_dependency::{UnloadableDependency, UnloadableDependencyContext};
@@ -342,6 +343,36 @@ impl BuildDiagnostic {
     Self::new_inner(UnsupportedFeature { source, filename, span, error_message })
   }
 
+  pub fn non_external_source_phase_import(
+    filename: ArcStr,
+    source: ArcStr,
+    span: Span,
+    message: String,
+  ) -> Self {
+    Self::new_inner(SourcePhaseImport {
+      kind: SourcePhaseImportKind::NonExternal,
+      source,
+      filename,
+      span,
+      message,
+    })
+  }
+
+  pub fn source_phase_format_unsupported(
+    filename: ArcStr,
+    source: ArcStr,
+    span: Span,
+    message: String,
+  ) -> Self {
+    Self::new_inner(SourcePhaseImport {
+      kind: SourcePhaseImportKind::FormatUnsupported,
+      source,
+      filename,
+      span,
+      message,
+    })
+  }
+
   pub fn invalid_tla_format(filename: ArcStr, source: ArcStr, span: Span, format: ArcStr) -> Self {
     Self::new_inner(InvalidTlaFormat { filename, source, span, format })
   }
@@ -540,6 +571,15 @@ impl BuildDiagnostic {
     Self::new_inner(TsConfigError { reason })
   }
 
+  /// Warnings for the `extends` and `references` targets the tsconfig skipped because they could
+  /// not be loaded.
+  pub fn tsconfig_warnings(tsconfig: &TsConfig) -> impl Iterator<Item = Self> + '_ {
+    tsconfig
+      .diagnostics()
+      .iter()
+      .map(|diagnostic| Self::tsconfig_error(diagnostic.error.clone()).with_severity_warning())
+  }
+
   pub fn unsupported_tsconfig_option(message: String) -> Self {
     Self::new_inner(UnsupportedTsconfigOption { message })
   }
@@ -551,6 +591,14 @@ impl BuildDiagnostic {
     Self::new_inner(super::events::runtime_module_symbol_not_found::RuntimeModuleSymbolNotFound {
       symbol_names,
       modified_by_plugins,
+    })
+  }
+
+  pub fn ineffective_chunk_optimization(
+    cycles: Vec<Vec<super::events::ineffective_chunk_optimization::ChunkCycleEdge>>,
+  ) -> Self {
+    Self::new_inner(super::events::ineffective_chunk_optimization::IneffectiveChunkOptimization {
+      cycles,
     })
   }
 

@@ -3,8 +3,9 @@ use itertools::Itertools;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta, ModuleIdx,
-  PostChunkOptimizationOperation, RuntimeHelper, SymbolRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
+  ImportRecordIdx, ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation,
+  RuntimeHelper, SymbolRef, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -22,7 +23,9 @@ pub struct ChunkGraph {
   pub module_to_chunk: IndexVec<ModuleIdx, Option<ChunkIdx>>,
   pub entry_module_to_entry_chunk: FxHashMap<ModuleIdx, ChunkIdx>,
   /// If the namespace is not merged, `Key` == `Value`.
-  /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the linked namespace symbol.
+  /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the first symbol of the group by
+  /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
+  /// `cjs_namespace_link_root`).
   pub finalized_cjs_ns_map_idx_vec: IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
   /// The `import_x` and `x_deferred` symbols of `import defer * as ns from './x.cjs'` that the
   /// finalizer does not declare. `merge_deferred_cjs_namespaces` puts each symbol of a group here
@@ -35,6 +38,8 @@ pub struct ChunkGraph {
   ///
   /// Use [`ChunkGraph::emitted_chunk_reference_ids_by_file`] to group the IDs by output chunk.
   pub chunk_idx_to_reference_ids: FxHashMap<ChunkIdx, Vec<ArcStr>>,
+  /// Chunks that expose a module namespace for a rewritten dynamic import. The exporting chunk
+  /// can be the implementation chunk or a retained dynamic facade that re-exports the namespace.
   pub common_chunk_exported_facade_chunk_namespace: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
   /// Modules from emitted chunks with AllowExtension that were merged into common chunks.
   /// Their export names should be preserved (not minified).
@@ -67,6 +72,19 @@ pub struct ChunkGraph {
   /// its place. The finalizer of the anchor calls `init_x()` at the end of its code, so that the
   /// module still runs at its place.
   pub run_at_load_anchors: FxHashMap<ModuleIdx, ModuleIdx>,
+  /// The `export * from '<external>'` records that at least one live entry chunk re-exports at
+  /// entry level (see `Chunk::entry_level_external_module_idx`).
+  /// `find_entry_level_external_module` rebuilds this set and those lists together.
+  pub entry_level_star_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  /// Subset of `entry_level_star_records` whose owning module is reachable from at least one
+  /// entry without crossing a live chunk that already re-exports the external at entry level.
+  /// Non-entry chunks hosting those modules must still emit a bare import of the external.
+  pub entry_level_star_records_needing_chunk_import: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
+  /// Entry-level external re-exports (`(entry_chunk, external_module)`) emitted at their
+  /// `static_imports` position instead of after chunk imports (ESM) or at the end of chunk exports
+  /// (CJS), because a later static import or body external load in the chunk would otherwise run
+  /// another external ahead of them.
+  pub hoisted_entry_external_imports: FxHashSet<(ChunkIdx, ModuleIdx)>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -83,10 +101,17 @@ pub struct LazyHostInits {
   /// `(importer, module)`: the importer does not call the init of the module in its body. An
   /// importer with an order wrapper keeps its call.
   pub moved_calls: FxHashSet<(ModuleIdx, ModuleIdx)>,
-  /// `esm` output: the host and the module of each init chunk. An init chunk has no modules. It
-  /// imports `init_x` from the host and calls it (`import { init_x } from "./x.js"; init_x();`),
-  /// and each chunk of `inits_by_chunk` imports it right after the import of `LazyHostInit::after`.
-  pub host_by_init_chunk: FxHashMap<ChunkIdx, (ChunkIdx, ModuleIdx)>,
+  /// `esm` output: the host and the modules of each init chunk. An init chunk has no modules. It
+  /// imports `init_x` for each of its modules from the host and calls them in order, and each chunk
+  /// of `inits_by_chunk` imports it right after the import of `LazyHostInit::after`.
+  pub host_by_init_chunk: FxHashMap<ChunkIdx, LazyHostInitChunk>,
+}
+
+/// The host and ordered deferred modules initialized by an `esm` init chunk.
+#[derive(Debug, Clone)]
+pub struct LazyHostInitChunk {
+  pub host: ChunkIdx,
+  pub modules: Vec<ModuleIdx>,
 }
 
 /// A deferred module that a chunk initializes right after one of its imports.
@@ -156,9 +181,72 @@ impl ChunkGraph {
       split_async_group_chunks: FxHashSet::default(),
       deferred_modules_run_at_load: FxHashSet::default(),
       run_at_load_anchors: FxHashMap::default(),
+      entry_level_star_records: FxHashSet::default(),
+      entry_level_star_records_needing_chunk_import: FxHashSet::default(),
+      hoisted_entry_external_imports: FxHashSet::default(),
     }
   }
 
+  /// Returns true if at least one live entry chunk re-exports this `export * from '<external>'`
+  /// record at entry level.
+  pub fn is_entry_level_star_record(
+    &self,
+    module_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+  ) -> bool {
+    self.entry_level_star_records.contains(&(module_idx, rec_idx))
+  }
+
+  /// Whether the importer's namespace declaration renders this `export * from '<external>'`
+  /// record, with its own `import * as` (ESM) or `require` (other formats).
+  /// See internal-docs/external-star-exports/implementation.md.
+  pub fn namespace_renders_external_star(
+    &self,
+    meta: &LinkingMetadata,
+    importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+    rec_meta: ImportRecordMeta,
+    format: OutputFormat,
+  ) -> bool {
+    rec_meta.contains(ImportRecordMeta::IsExportStar)
+      && meta.namespace_included
+      && meta.ns_star_external_re_export_emitted(
+        self.is_entry_level_star_record(importer_idx, rec_idx),
+        format,
+      )
+  }
+
+  /// Whether a static import record needs a bare chunk import on `chunk_idx`.
+  ///
+  /// Non-star imports always return `true`. An external `export *` record returns `false` when:
+  /// - the importer's namespace declaration renders the external import itself,
+  /// - `chunk_idx` already re-exports `external_idx` at entry level, or
+  /// - the record is flattened at entry level and every entry that can reach the importer already
+  ///   flattens the record on its live entry chunk.
+  ///
+  /// See internal-docs/external-star-exports/implementation.md.
+  #[expect(clippy::too_many_arguments)]
+  pub fn external_star_needs_chunk_import(
+    &self,
+    chunk_idx: ChunkIdx,
+    meta: &LinkingMetadata,
+    importer_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+    rec_meta: ImportRecordMeta,
+    external_idx: ModuleIdx,
+    format: OutputFormat,
+  ) -> bool {
+    if !rec_meta.contains(ImportRecordMeta::IsExportStar) {
+      return true;
+    }
+    if self.namespace_renders_external_star(meta, importer_idx, rec_idx, rec_meta, format)
+      || self.chunk_table[chunk_idx].is_entry_level_external(external_idx)
+    {
+      return false;
+    }
+    !self.is_entry_level_star_record(importer_idx, rec_idx)
+      || self.entry_level_star_records_needing_chunk_import.contains(&(importer_idx, rec_idx))
+  }
   /// This method groups the reference IDs of emitted entries by the index of the output chunk.
   ///
   /// If the chunk optimizer removes an entry facade from the output, another chunk provides the
@@ -189,6 +277,17 @@ impl ChunkGraph {
     let idx = self.chunk_table.push(chunk);
     self.finalized_cjs_ns_map_idx_vec.push(FxHashMap::default());
     idx
+  }
+
+  /// Whether the entry facade loads the implementation and re-exports its namespace.
+  /// The facade also runs entry initialization, so importers only read the namespace.
+  pub fn entry_facade_forwards_namespace(&self, chunk_idx: ChunkIdx, module: ModuleIdx) -> bool {
+    self.chunk_table[chunk_idx].entry_module_idx() == Some(module)
+      && self.module_to_chunk[module] != Some(chunk_idx)
+      && self
+        .common_chunk_exported_facade_chunk_namespace
+        .get(&chunk_idx)
+        .is_some_and(|modules| modules.contains(&module))
   }
 
   /// Not removed by post-chunk-optimization (order-wrap lowering can remove chunks).

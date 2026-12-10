@@ -150,6 +150,14 @@ pub enum EventKind {
   /// See [Import attributes in Non-ESM Output Formats page](https://rolldown.rs/in-depth/non-esm-output-formats#import-attributes) for more details.
   DroppedImportAttribute = 57,
   LazyBarrelUnloadedBindingError = 56,
+  /// Whether to emit warnings when `experimental.chunkOptimization.avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  ///
+  /// The cycle is usually closed by a re-export that nothing uses: a module loaded as an entry keeps every re-export, so it still counts as an import of the module it re-exports from. Removing the re-export, or dynamically importing the module that declares the value instead of the re-exporting one, breaks the cycle.
+  ///
+  /// {@include ../docs/checks-ineffective-chunk-optimization.md}
+  IneffectiveChunkOptimization = 58,
+  NonExternalSourcePhaseImportError = 59,
+  SourcePhaseFormatUnsupportedError = 60,
 }
 
 impl Display for EventKind {
@@ -163,6 +171,7 @@ impl Display for EventKind {
       EventKind::InvalidImportAttribute => write!(f, "INVALID_IMPORT_ATTRIBUTE"),
       EventKind::DroppedImportAttribute => write!(f, "DROPPED_IMPORT_ATTRIBUTE"),
       EventKind::LazyBarrelUnloadedBindingError => write!(f, "LAZY_BARREL_UNLOADED_BINDING"),
+      EventKind::IneffectiveChunkOptimization => write!(f, "INEFFECTIVE_CHUNK_OPTIMIZATION"),
       EventKind::CircularDependency => write!(f, "CIRCULAR_DEPENDENCY"),
       EventKind::CircularReexportError => write!(f, "CIRCULAR_REEXPORT"),
       EventKind::Eval => write!(f, "EVAL"),
@@ -188,6 +197,8 @@ impl Display for EventKind {
       EventKind::ExternalModulesCannotBeTransformedToModulesError => {
         write!(f, "EXTERNAL_MODULES_CANNOT_BE_TRANSFORMED_TO_MODULES")
       }
+      EventKind::NonExternalSourcePhaseImportError => write!(f, "NON_EXTERNAL_SOURCE_PHASE_IMPORT"),
+      EventKind::SourcePhaseFormatUnsupportedError => write!(f, "SOURCE_PHASE_FORMAT_UNSUPPORTED"),
 
       // --- Derived from esbuild
       EventKind::AssignToImportError => write!(f, "ASSIGN_TO_IMPORT"),

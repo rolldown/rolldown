@@ -33,8 +33,7 @@ const OUT_OF_MEMORY_PANIC = /^out of memory$/m;
 const STDERR_TAIL_CHARS = 512;
 const PAGE_BYTES = 65536;
 
-export class WasmTrapGuard {
-  /** Set by the first trap; afterwards no guarded call enters wasm. */
+class Guard {
   trap: WasmTrap | undefined;
   memory: WebAssembly.Memory | undefined;
   #depth = 0;
@@ -42,7 +41,6 @@ export class WasmTrapGuard {
   #guarded = new WeakMap<WasmFunction, WasmFunction>();
   #stderrTail = '';
 
-  /** Runs `listener` once, on the first trap, or now if it has happened. */
   onTrap(listener: (trap: WasmTrap) => void): void {
     if (this.trap === undefined) this.#listeners.push(listener);
     else listener(this.trap);
@@ -102,7 +100,7 @@ export class WasmTrapGuard {
  * The instance's own table, with an own `get()` that hands out guarded functions.
  * A Proxy would not pass for a `WebAssembly.Table`.
  */
-function guardTable(guard: WasmTrapGuard, table: WebAssembly.Table): void {
+function guardTable(guard: Guard, table: WebAssembly.Table): void {
   const get = table.get.bind(table);
   Object.defineProperty(table, 'get', {
     configurable: true,
@@ -132,7 +130,7 @@ function capMemory(memory: WebAssembly.Memory, maximumBytes: number): void {
 }
 
 /** The instance as the glue sees it: every function export guarded. */
-function guardInstance(guard: WasmTrapGuard, instance: WebAssembly.Instance): WebAssembly.Instance {
+function guardInstance(guard: Guard, instance: WebAssembly.Instance): WebAssembly.Instance {
   const exports: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(instance.exports)) {
     exports[name] =
@@ -147,7 +145,14 @@ function guardInstance(guard: WasmTrapGuard, instance: WebAssembly.Instance): We
 
 /** The Emscripten module overrides that create one guarded instance. */
 export interface GuardedModule {
-  guard: WasmTrapGuard;
+  guard: {
+    /** Set by the first trap; afterwards no guarded call enters wasm. */
+    readonly trap: WasmTrap | undefined;
+    /** The instance's linear memory, once it is instantiated. */
+    readonly memory: WebAssembly.Memory | undefined;
+    /** Runs `listener` once, on the first trap, or now if it has happened. */
+    onTrap(listener: (trap: WasmTrap) => void): void;
+  };
   overrides: Record<string, unknown>;
   /** Rejects if instantiating the module fails. */
   failed: Promise<never>;
@@ -162,7 +167,7 @@ export function guardedModule(
   wasmModule: WebAssembly.Module,
   maximumBytes: number | undefined,
 ): GuardedModule {
-  const guard = new WasmTrapGuard();
+  const guard = new Guard();
   let fail: (error: unknown) => void = () => {};
   const failed = new Promise<never>((_, reject) => {
     fail = reject;

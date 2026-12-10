@@ -6,6 +6,8 @@ import { groupIconMdPlugin, groupIconVitePlugin } from 'vitepress-plugin-group-i
 import llmstxt from 'vitepress-plugin-llms';
 import { addOgImage } from 'vitepress-plugin-og';
 import { graphvizMarkdownPlugin } from 'vitepress-plugin-graphviz';
+import { changelogSidebar, loadReleases } from './changelog.ts';
+import { changelogMarkdownPlugin } from './markdown-changelog.ts';
 import { createHooksGraphProcessor } from './markdown-hooks-graph.ts';
 
 const sidebarForGuide: DefaultTheme.SidebarItem[] = [
@@ -330,12 +332,17 @@ const config = defineConfig({
       { text: 'REPL', link: 'https://repl.rolldown.rs/' },
       {
         text: 'Resources',
-        activeMatch: '/(team|acknowledgements|contribution-guide|development-guide)',
+        activeMatch: '/(team|acknowledgements|changelog|contribution-guide|development-guide)',
         items: [
           {
             text: 'Team',
             activeMatch: '/(team|acknowledgements)',
             link: '/team.md',
+          },
+          {
+            text: 'Changelog',
+            activeMatch: '/changelog',
+            link: '/changelog/',
           },
           {
             text: 'Contribute',
@@ -364,6 +371,7 @@ const config = defineConfig({
       // --- Resources ---
       '/team': sidebarForResources,
       '/acknowledgements': sidebarForResources,
+      '/changelog/': changelogSidebar(loadReleases()),
     },
     outline: 'deep',
     socialLinks: [
@@ -392,7 +400,10 @@ const config = defineConfig({
         },
         {
           title: 'Resources',
-          items: [{ text: 'Team', link: '/team' }],
+          items: [
+            { text: 'Team', link: '/team' },
+            { text: 'Changelog', link: '/changelog/' },
+          ],
         },
       ],
       social: [
@@ -421,7 +432,13 @@ const config = defineConfig({
         },
       }) as any,
       llmstxt({
-        ignoreFiles: ['development-guide/**/*', 'index.md', 'README.md', 'team.md'],
+        ignoreFiles: [
+          'development-guide/**/*',
+          'index.md',
+          'README.md',
+          'team.md',
+          'changelog/**/*',
+        ],
         description: 'Fast Rust-based bundler for JavaScript with Rollup-compatible API',
         details: '',
       }),
@@ -430,6 +447,7 @@ const config = defineConfig({
   markdown: {
     async config(md) {
       md.use(groupIconMdPlugin);
+      md.use(changelogMarkdownPlugin);
       await graphvizMarkdownPlugin(md as any, {
         processors: { 'hooks-graph': createHooksGraphProcessor() },
       });

@@ -4,14 +4,22 @@ import { viteManifestPlugin } from 'rolldown/experimental';
 import { expect } from 'vitest';
 
 // The root is the fixture directory, while the process cwd is the test runner's.
+const root = path.resolve(import.meta.dirname);
+
 export default defineTest({
   sequential: true,
   config: {
     input: 'virtual:entry',
     plugins: [
       viteManifestPlugin({
-        root: path.resolve(import.meta.dirname),
+        root,
         outPath: 'manifest.json',
+        keepVirtualIds: true,
+        cssEntries: () => ({}),
+      }),
+      viteManifestPlugin({
+        root,
+        outPath: 'manifest-default.json',
         cssEntries: () => ({}),
       }),
       {
@@ -29,5 +37,11 @@ export default defineTest({
     // @ts-ignore
     const manifest = await import('./dist/manifest.json');
     expect(Object.keys(manifest.default)).toEqual(['virtual:entry']);
+
+    // @ts-ignore
+    const defaultManifest = await import('./dist/manifest-default.json');
+    expect(Object.keys(defaultManifest.default)).toEqual([
+      path.relative(root, 'virtual:entry').replaceAll('\\', '/'),
+    ]);
   },
 });

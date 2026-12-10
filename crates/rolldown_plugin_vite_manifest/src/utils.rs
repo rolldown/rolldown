@@ -34,7 +34,7 @@ impl ViteManifestPlugin {
     match &chunk.facade_module_id {
       Some(module_id) => {
         // Relativizing a virtual id would resolve it against the process cwd.
-        let mut name = if module_id.kind() == ModuleIdKind::Virtual {
+        let mut name = if self.keep_virtual_ids && module_id.kind() == ModuleIdKind::Virtual {
           PathBuf::from(module_id.raw_id())
         } else {
           module_id.relative_path(&self.root)

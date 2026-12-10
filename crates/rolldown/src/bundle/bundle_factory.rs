@@ -218,13 +218,9 @@ impl BundleFactory {
       transform_dependencies,
       Arc::clone(&self.module_meta),
     );
-    // Every plugin context of the build shares this meta, also one that JS keeps after `close()`.
-    // Without a plugin, no context outlives the driver.
-    if let Some(idx) = plugin_driver.plugins().indices().next()
-      && let Some((_, _, ctx)) = plugin_driver.iter_plugin_with_context_by_order(&[idx]).next()
-    {
-      ctx.meta().insert(Arc::new(crate::utils::build_activity::BuildData));
-    }
+    // The driver and every plugin context of the build share this meta, so it drops with the last
+    // of them, or when the build finishes.
+    plugin_driver.meta().insert(Arc::new(crate::utils::build_activity::BuildData));
     let bundle = Bundle {
       fs,
       options: Arc::clone(&self.options),
@@ -236,6 +232,7 @@ impl BundleFactory {
       cache,
       _activity: crate::utils::build_activity::BuildActivity::enter(),
       close_hooks_completed: Arc::default(),
+      close_state: Arc::default(),
       persistent_cache: self.persistent_cache.clone(),
       hmr_session: self.hmr_session.clone(),
     };

@@ -1763,8 +1763,18 @@ export declare class BindingCallableBuiltinPlugin {
   watchChange(path: string, event: BindingJsWatchChangeEvent): Promise<undefined>
 }
 
+/**
+ * Weak, so a context that JS has not collected yet does not keep every module of the build. It
+ * works until the build finishes, as a plugin context does.
+ */
 export declare class BindingChunkingContext {
-  getModuleInfo(moduleId: string): BindingModuleInfo | null
+  /**
+   * The key of `getModuleInfo(moduleId)` for `getModuleInfoField`, or `null` when there is no
+   * such module.
+   */
+  getModuleInfoKey(moduleId: string): number | null
+  /** One field of a module info, read when JS reads it. `key` is from `getModuleInfoKey`. */
+  getModuleInfoField(key: number, field: BindingModuleInfoField): string | Array<string> | boolean | null | undefined
   /**
    * `getModuleInfo(moduleId)?.moduleSideEffects`, without copying the rest of the info. See
    * `BindingPluginContext.getModuleSideEffects` for `callOption`.
@@ -1831,11 +1841,6 @@ export declare class BindingDevEngine {
    */
   getModuleInfo(moduleId: string): BindingModuleInfo | null
   getModuleIds(): Array<string>
-}
-
-export declare class BindingLoadPluginContext {
-  inner(): BindingPluginContext
-  addWatchFile(file: string): void
 }
 
 export declare class BindingMagicString {
@@ -2020,6 +2025,11 @@ export declare class BindingMagicString {
   generateDecodedMap(options?: BindingSourceMapOptions | undefined | null): BindingDecodedMap
 }
 
+/**
+ * A module info of the dev engine's module graph. Its fields are copied when it is made; `code`
+ * is read from the engine while the engine keeps this version of the module, so a kept info does
+ * not keep the code until the GC collects it.
+ */
 export declare class BindingModuleInfo {
   id: string
   importers: Array<string>
@@ -2085,6 +2095,8 @@ export declare class BindingOutputAsset {
   getSource(): BindingAssetSource
   getName(): string | null
   getNames(): Array<string>
+  /** @internal Every field as plain data. See `BindingOutputChunk.takeData`. */
+  takeData(): BindingOutputAssetData
 }
 
 export declare class BindingOutputChunk {
@@ -2095,7 +2107,11 @@ export declare class BindingOutputChunk {
   getExports(): Array<string>
   getContentByteLength(): number
   getFileName(): string
-  getModules(): BindingModules
+  /** The keys of `modules`. JS reads each module by its index in them. */
+  getModuleKeys(): Array<string>
+  getModuleCode(index: number): string | null
+  getModuleRenderedLength(index: number): number
+  getModuleRenderedExports(index: number): Array<string>
   getImports(): Array<string>
   getDynamicImports(): Array<string>
   getImmutable(): boolean
@@ -2103,16 +2119,28 @@ export declare class BindingOutputChunk {
   /**
    * Identity of the shared chunk data behind this object. Two `BindingOutputChunk` objects with the same
    * identity share the same data, so a JavaScript string made from `getCode()` of one is valid for the other.
-   * The identity is the address of that data. It stays unique while a `BindingOutputChunk` keeps the data alive.
+   * The identity is the address of that data. It stays unique while the data is alive: an object
+   * that a hook gets has its build keep the data until the build finishes.
    */
   getCodeIdentity(): number
   getMap(): string | null
   getSourcemapFileName(): string | null
   getPreliminaryFileName(): string
   getName(): string
+  /**
+   * @internal Every field as plain data, for a caller that reads all of them now. This object
+   * gives up the chunk, so its memory is freed when the data has reached JS, not when the GC
+   * collects this object; a later read of this object fails.
+   */
+  takeData(): BindingOutputChunkData
 }
 
 export declare class BindingPluginContext {
+  /**
+   * @internal JS keeps this context for the later hook calls of its plugin in this build, which
+   * then pass `null`. Returns `false` for a context of one hook call, which JS must not keep.
+   */
+  ack(): boolean
   /**
    * The module task of this hook call gets no saved result in the persistent cache. The
    * JavaScript side calls it for what Rust cannot see, such as a hook that returns `meta`.
@@ -2144,7 +2172,16 @@ export declare class BindingPluginContext {
   emitChunk(file: BindingEmittedChunk): string
   emitPrebuiltChunk(file: BindingEmittedPrebuiltChunk): string
   getFileName(referenceId: string): string
-  getModuleInfo(moduleId: string): BindingModuleInfo | null
+  /**
+   * The key of `getModuleInfo(moduleId)` for `getModuleInfoField`, or `null` when there is no
+   * such module.
+   */
+  getModuleInfoKey(moduleId: string): number | null
+  /**
+   * One field of a module info, read when JS reads it. `key` is from `getModuleInfoKey` or the
+   * `moduleParsed` hook.
+   */
+  getModuleInfoField(key: number, field: BindingModuleInfoField): string | Array<string> | boolean | null | undefined
   /**
    * `getModuleInfo(moduleId)?.moduleSideEffects`, without copying the rest of the info.
    * `callOption` is the `treeshake.moduleSideEffects` function, if the option is one. It runs
@@ -2161,8 +2198,14 @@ export declare class BindingPluginContext {
   setModuleSideEffects(moduleId: string, sideEffects: boolean | 'no-treeshake' | null | undefined, callOption?: (id: string, external: boolean) => boolean | undefined | null): boolean
   getModuleIds(): Array<string>
   addWatchFile(file: string): void
+  /** `addWatchFile` of a `load` hook call, which also makes `file` a dependency of the module. */
+  addModuleWatchFile(moduleIdx: number, file: string): void
 }
 
+/**
+ * A rendered chunk that a hook gets. It reads the chunk until the build finishes, and the
+ * modules also after that while the output chunk that shares them is alive.
+ */
 export declare class BindingRenderedChunk {
   get name(): string
   get isEntry(): boolean
@@ -2171,20 +2214,17 @@ export declare class BindingRenderedChunk {
   get moduleIds(): Array<string>
   get exports(): Array<string>
   get fileName(): string
-  get modules(): BindingModules
   get imports(): Array<string>
   get dynamicImports(): Array<string>
+  /** The keys of `modules`. JS reads each module by its index in them. */
+  getModuleKeys(): Array<string>
+  getModuleCode(index: number): string | null
+  getModuleRenderedLength(index: number): number
+  getModuleRenderedExports(index: number): Array<string>
 }
 
 export declare class BindingRenderedChunkMeta {
   get chunks(): Record<string, BindingRenderedChunk>
-}
-
-export declare class BindingRenderedModule {
-  get code(): string | null
-  /** `code.length` without materializing `code`. */
-  get renderedLength(): number
-  get renderedExports(): Array<string>
 }
 
 /** A source map object with properties matching the SourceMap V3 specification. */
@@ -2214,7 +2254,6 @@ export declare class BindingSourceMap {
 
 export declare class BindingTransformPluginContext {
   getCombinedSourcemap(): string
-  inner(): BindingPluginContext
   addWatchFile(file: string): void
   sendMagicString(magicString: BindingMagicString): string | null
 }
@@ -3028,6 +3067,21 @@ export interface BindingMatchGroup {
   includeDependenciesRecursively?: boolean
 }
 
+/**
+ * A field of `ModuleInfo` that JS reads through `getModuleInfoField` of a plugin context or a
+ * chunking context.
+ */
+export declare enum BindingModuleInfoField {
+  Code = 0,
+  Importers = 1,
+  DynamicImporters = 2,
+  ImportedIds = 3,
+  DynamicallyImportedIds = 4,
+  Exports = 5,
+  IsEntry = 6,
+  InputFormat = 7,
+}
+
 /** @internal One top-level key of the `meta` of a hook result, as the persistent cache saves it. */
 export interface BindingModuleMetaEntry {
   key: string
@@ -3035,9 +3089,10 @@ export interface BindingModuleMetaEntry {
   json?: string
 }
 
-export interface BindingModules {
-  values: Array<BindingRenderedModule>
+/** The modules of a chunk as plain data, for an output that a wasm build returns. */
+export interface BindingModulesData {
   keys: Array<string>
+  values: Array<BindingRenderedModuleData>
 }
 
 export interface BindingModuleSideEffectsRule {
@@ -3065,6 +3120,39 @@ export interface BindingNativeMemoryStats {
 export interface BindingOptimization {
   inlineConst?: boolean | BindingInlineConstConfig
   pifeForModuleWrappers?: boolean
+}
+
+/** All of an output asset as plain data. See `BindingOutputChunk.takeData`. */
+export interface BindingOutputAssetData {
+  fileName: string
+  originalFileNames: Array<string>
+  source: BindingAssetSource
+  names: Array<string>
+  immutable: boolean
+  contentByteLength: number
+}
+
+/**
+ * All of an output chunk as plain data, for a caller that reads every field at once. See
+ * `BindingOutputChunk.takeData`.
+ */
+export interface BindingOutputChunkData {
+  name: string
+  isEntry: boolean
+  isDynamicEntry: boolean
+  facadeModuleId: string | null
+  moduleIds: Array<string>
+  exports: Array<string>
+  fileName: string
+  modules: BindingModulesData
+  imports: Array<string>
+  dynamicImports: Array<string>
+  code: string
+  map: BindingSourceMapData | null
+  sourcemapFileName: string | null
+  preliminaryFileName: string
+  immutable: boolean
+  contentByteLength: number
 }
 
 export interface BindingOutputOptions {
@@ -3195,53 +3283,53 @@ export interface BindingPluginHookMeta {
 export interface BindingPluginOptions {
   name: string
   hookUsage: number
-  buildStart?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable>
+  buildStart?: (ctx: BindingPluginContext | null, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable>
   buildStartMeta?: BindingPluginHookMeta
-  resolveId?: (ctx: BindingPluginContext, specifier: string, importer: Nullable<string>, options: BindingHookResolveIdExtraArgs) => MaybePromise<VoidNullable<BindingHookResolveIdOutput>>
+  resolveId?: (ctx: BindingPluginContext | null, specifier: string, importer: Nullable<string>, options: BindingHookResolveIdExtraArgs) => MaybePromise<VoidNullable<BindingHookResolveIdOutput>>
   resolveIdMeta?: BindingPluginHookMeta
   resolveIdFilter?: BindingHookFilter
-  resolveDynamicImport?: (ctx: BindingPluginContext, specifier: string, importer: Nullable<string>, options: BindingHookResolveDynamicImportExtraArgs) => MaybePromise<VoidNullable<BindingHookResolveIdOutput>>
+  resolveDynamicImport?: (ctx: BindingPluginContext | null, specifier: string, importer: Nullable<string>, options: BindingHookResolveDynamicImportExtraArgs) => MaybePromise<VoidNullable<BindingHookResolveIdOutput>>
   resolveDynamicImportMeta?: BindingPluginHookMeta
-  load?: (ctx: BindingLoadPluginContext, id: string, options: Nullable<BindingHookLoadExtraArgs>) => MaybePromise<VoidNullable<BindingHookLoadOutput>>
+  load?: (ctx: BindingPluginContext | null, moduleIdx: number, id: string, options: Nullable<BindingHookLoadExtraArgs>) => MaybePromise<VoidNullable<BindingHookLoadOutput>>
   loadMeta?: BindingPluginHookMeta
   loadFilter?: BindingHookFilter
-  transform?: (ctx:  BindingTransformPluginContext, id: string, code: string, module_type: BindingTransformHookExtraArgs) => MaybePromise<VoidNullable<BindingHookTransformOutput>>
+  transform?: (transformCtx: BindingTransformPluginContext, code: string, id: string, meta: BindingTransformHookExtraArgs, ctx: BindingPluginContext | null) => MaybePromise<VoidNullable<BindingHookTransformOutput>>
   transformMeta?: BindingPluginHookMeta
   transformFilter?: BindingHookFilter
-  moduleParsed?: (ctx: BindingPluginContext, module: BindingModuleInfo) => MaybePromise<VoidNullable>
+  moduleParsed?: (ctx: BindingPluginContext | null, moduleId: string, moduleKey: number) => MaybePromise<VoidNullable>
   moduleParsedMeta?: BindingPluginHookMeta
-  buildEnd?: (ctx: BindingPluginContext, error?: BindingError[]) => MaybePromise<VoidNullable>
+  buildEnd?: (ctx: BindingPluginContext | null, error?: BindingError[]) => MaybePromise<VoidNullable>
   buildEndMeta?: BindingPluginHookMeta
-  renderChunk?: (ctx: BindingPluginContext, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
+  renderChunk?: (ctx: BindingPluginContext | null, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
   renderChunkMeta?: BindingPluginHookMeta
   renderChunkFilter?: BindingHookFilter
-  augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>
+  augmentChunkHash?: (ctx: BindingPluginContext | null, chunk: BindingRenderedChunk) => MaybePromise<void | string>
   augmentChunkHashMeta?: BindingPluginHookMeta
-  resolveFileUrl?: (ctx: BindingPluginContext, args: BindingHookResolveFileUrlArgs) => MaybePromise<void | string | null>
+  resolveFileUrl?: (ctx: BindingPluginContext | null, args: BindingHookResolveFileUrlArgs) => MaybePromise<void | string | null>
   resolveFileUrlMeta?: BindingPluginHookMeta
-  renderStart?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions) => void
+  renderStart?: (ctx: BindingPluginContext | null, opts: BindingNormalizedOptions) => void
   renderStartMeta?: BindingPluginHookMeta
-  renderError?: (ctx: BindingPluginContext, error: BindingError[]) => void
+  renderError?: (ctx: BindingPluginContext | null, error: BindingError[]) => void
   renderErrorMeta?: BindingPluginHookMeta
-  generateBundle?: (ctx: BindingPluginContext, bundle: BindingResult<BindingOutputs>, isWrite: boolean, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable<JsChangedOutputs>>
+  generateBundle?: (ctx: BindingPluginContext | null, bundle: BindingResult<BindingOutputs>, isWrite: boolean, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable<JsChangedOutputs>>
   generateBundleMeta?: BindingPluginHookMeta
-  writeBundle?: (ctx: BindingPluginContext, bundle: BindingResult<BindingOutputs>, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable<JsChangedOutputs>>
+  writeBundle?: (ctx: BindingPluginContext | null, bundle: BindingResult<BindingOutputs>, opts: BindingNormalizedOptions) => MaybePromise<VoidNullable<JsChangedOutputs>>
   writeBundleMeta?: BindingPluginHookMeta
-  closeBundle?: (ctx: BindingPluginContext, error?: BindingError[]) => MaybePromise<VoidNullable>
+  closeBundle?: (ctx: BindingPluginContext | null, error?: BindingError[]) => MaybePromise<VoidNullable>
   closeBundleMeta?: BindingPluginHookMeta
-  watchChange?: (ctx: BindingPluginContext, path: string, event: string) => MaybePromise<VoidNullable>
+  watchChange?: (ctx: BindingPluginContext | null, path: string, event: string) => MaybePromise<VoidNullable>
   watchChangeMeta?: BindingPluginHookMeta
-  hotUpdate?: (ctx: BindingPluginContext, args: BindingHotUpdateArgs) => MaybePromise<VoidNullable<Array<string>>>
+  hotUpdate?: (ctx: BindingPluginContext | null, args: BindingHotUpdateArgs) => MaybePromise<VoidNullable<Array<string>>>
   hotUpdateMeta?: BindingPluginHookMeta
-  closeWatcher?: (ctx: BindingPluginContext) => MaybePromise<VoidNullable>
+  closeWatcher?: (ctx: BindingPluginContext | null) => MaybePromise<VoidNullable>
   closeWatcherMeta?: BindingPluginHookMeta
-  banner?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  banner?: (ctx: BindingPluginContext | null, chunk: BindingRenderedChunk) => void
   bannerMeta?: BindingPluginHookMeta
-  footer?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  footer?: (ctx: BindingPluginContext | null, chunk: BindingRenderedChunk) => void
   footerMeta?: BindingPluginHookMeta
-  intro?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  intro?: (ctx: BindingPluginContext | null, chunk: BindingRenderedChunk) => void
   introMeta?: BindingPluginHookMeta
-  outro?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  outro?: (ctx: BindingPluginContext | null, chunk: BindingRenderedChunk) => void
   outroMeta?: BindingPluginHookMeta
 }
 
@@ -3306,6 +3394,12 @@ export declare enum BindingRebuildStrategy {
   Never = 1,
 }
 
+export interface BindingRenderedModuleData {
+  code?: string
+  renderedLength: number
+  renderedExports: Array<string>
+}
+
 export interface BindingReplacePluginConfig {
   values: Record<string, string>
   delimiters?: [string, string]
@@ -3331,6 +3425,21 @@ export interface BindingResolveOptions {
 }
 
 export type BindingSourcemap = string | BindingJsonSourcemap
+
+/** A chunk's map as `JSON.parse` reads its JSON: the same fields in the same order. */
+export interface BindingSourceMapData {
+  version: number
+  file?: string
+  sourceRoot?: string
+  names: Array<string>
+  sources: Array<string | null>
+  sourcesContent?: Array<string | null>
+  ignoreList?: Array<number>
+  scopes?: Array<string | null>
+  ranges?: Array<string>
+  mappings: string
+  debugId?: string
+}
 
 /** @inline */
 export interface BindingSourceMapOptions {

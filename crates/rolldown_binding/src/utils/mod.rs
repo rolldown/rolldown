@@ -33,7 +33,8 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
   env: &Env,
   fut: impl 'static + Send + Future<Output = napi::Result<T>>,
 ) -> napi::Result<PromiseRaw<'_, T>> {
-  let fut: Pin<Box<dyn Future<Output = napi::Result<T>> + Send>> = Box::pin(fut);
+  let fut: Pin<Box<dyn Future<Output = napi::Result<ResolvedValue<T>>> + Send>> =
+    Box::pin(async move { fut.await.map(ResolvedValue) });
   #[cfg(all(target_family = "wasm", tokio_unstable))]
   {
     // Calls retain the runtime until their JS promise settles.
@@ -42,7 +43,7 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
     let result = napi::bindgen_prelude::execute_tokio_future_with_finalize_callback(
       env.raw(),
       fut,
-      |env, value| unsafe { T::to_napi_value(env, value) },
+      |env, value| unsafe { ResolvedValue::<T>::to_napi_value(env, value) },
       Some(Box::new(|_| crate::shutdown_async_runtime())),
     );
     match result {
@@ -54,7 +55,41 @@ pub fn spawn_boxed_future<T: 'static + Send + ToNapiValue>(
     }
   }
   #[cfg(not(all(target_family = "wasm", tokio_unstable)))]
-  env.spawn_future(fut)
+  {
+    use napi::JsValue;
+    let promise = env.spawn_future(fut)?;
+    Ok(PromiseRaw::new(env.raw(), promise.raw()))
+  }
+}
+
+/// The value of a settled binding future, converted for its promise. If the conversion throws,
+/// napi-rs settles while the exception is pending, which Node-API refuses, so the promise never
+/// settles: take the exception and reject with the thrown value instead. Remove once napi-rs does
+/// this itself (napi-rs/napi-rs#3768).
+struct ResolvedValue<T>(T);
+
+impl<T: ToNapiValue> ToNapiValue for ResolvedValue<T> {
+  unsafe fn to_napi_value(
+    env: napi::sys::napi_env,
+    value: Self,
+  ) -> napi::Result<napi::sys::napi_value> {
+    unsafe { T::to_napi_value(env, value.0) }.map_err(|error| {
+      let mut pending = false;
+      let mut exception = std::ptr::null_mut();
+      if unsafe { napi::sys::napi_is_exception_pending(env, &raw mut pending) }
+        == napi::sys::Status::napi_ok
+        && pending
+        && unsafe { napi::sys::napi_get_and_clear_last_exception(env, &raw mut exception) }
+          == napi::sys::Status::napi_ok
+      {
+        napi::Error::from_unknown_without_coercion(unsafe {
+          napi::bindgen_prelude::Unknown::from_raw_unchecked(env, exception)
+        })
+      } else {
+        error
+      }
+    })
+  }
 }
 
 #[napi]

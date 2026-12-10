@@ -373,22 +373,22 @@ automatically; a shared chunk or stylesheet you change for `/` can break another
      behind a dynamic import.
    - **sibling variant groups** — locales/themes/config families where one variant is
      active per session: keep the default in the entry, load the active one dynamically.
-   - **compile hint candidates** — a pre-paint chunk whose load runs at least 128KB
-     and 70% of its bytes. V8 compiles a function at its first call; the hint
+   - **compile hint candidates** — a pre-paint chunk whose load runs at least 1MB of
+     its bytes. V8 compiles a function at its first call; the hint
      `//# allFunctionsCalledOnLoad` before any code in the file (comments may come
-     before it; code, even `"use strict"`, may not) makes V8 compile every function in it
-     eagerly, off the main thread while the file streams. Chrome honors it in
+     before it; code, even `"use strict"`, may not) makes V8 compile every function
+     in it eagerly, off the main thread while the file streams. Chrome honors it in
      module and classic scripts. With Rolldown, add it to that one chunk through
      `output.postBanner` (a function of the chunk); a plain `banner` goes through
-     the minifier, which drops the comment. Test one chunk per change, and keep it
-     only beyond noise: eager compilation of code the load does not call costs time
-     and memory, and the gain is small (about 16ms per 100KB of called code under
-     the default throttle). The lead waits while the same chunk has an open defer
-     or cold-bytes lead — defer first, then hint what is left. Byte coverage stands
-     in for "functions called", so a chunk of top-level data can look hot and gain
-     nothing. **compile hint on mostly-cold chunks** flags a hinted chunk under
-     30% at paint: test removing the hint. Lab runs use a cold cache; the hint's
-     effect on repeat visits (V8 code cache) is not measured.
+     the minifier, which drops the comment. Expect a small gain at best: on a page
+     whose 4.5MB chunk runs 1.66MB by paint, it cut LCP by about 2% and left FCP
+     unchanged; chunks running 0.3–0.9MB gained nothing. A 3-run scan misjudged
+     that page by hundreds of ms in both directions, so judge a hint with
+     `measure --runs 10` against the pinned baseline, not one scan. Do not judge
+     it under a trace or CPU profile: both slow down the lazy compilation the hint
+     removes, so the hint looks better than it is. Byte coverage stands in for
+     "functions called", so top-level data counts as hot. Lab runs use a cold
+     cache; the effect on repeat visits (V8 code cache) is not measured.
    - **statically retained imports** (rolldown builds only) — this view starts
      at build entries. It does not price dynamic imports that startup immediately
      executes. Check coverage and CPU evidence for those imports, and pass the modules

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   COMPILE_HINT,
   COMPILE_HINT_MIN_PAINT_BYTES,
-  compileHintLeads,
+  compileHintCandidates,
   compileHintPlacement,
 } from '../lib/coverage.mjs';
 
@@ -19,8 +19,8 @@ test('compile hint counts only before the first token, as V8 reads it', () => {
   assert.equal(compileHintPlacement('// banner\nf();'), null);
 });
 
-test('compile hint leads: hot chunks above the floor, minus blocked chunks', () => {
-  const hot = COMPILE_HINT_MIN_PAINT_BYTES * 2;
+test('compile hint candidates: un-hinted chunks running at least the floor by paint', () => {
+  const floor = COMPILE_HINT_MIN_PAINT_BYTES;
   const chunk = (file, totalBytes, paintBytes, compileHint = null) => ({
     file,
     totalBytes,
@@ -28,24 +28,15 @@ test('compile hint leads: hot chunks above the floor, minus blocked chunks', () 
     paintRatio: paintBytes / totalBytes,
     compileHint,
   });
-  const { candidates, wasted } = compileHintLeads(
-    [
-      chunk('main.js', hot, hot * 0.9),
-      chunk('small.js', COMPILE_HINT_MIN_PAINT_BYTES / 2, COMPILE_HINT_MIN_PAINT_BYTES / 2),
-      chunk('mostly-cold.js', hot * 4, hot),
-      chunk('blocked.js', hot, hot * 0.9),
-      chunk('hinted.js', hot, hot * 0.9, 'leading'),
-      chunk('ignored.js', hot, hot * 0.9, 'ignored'),
-      chunk('hinted-cold.js', hot, hot * 0.1, 'leading'),
-    ],
-    { blockedChunks: new Set(['blocked.js']) },
-  );
+  const candidates = compileHintCandidates([
+    chunk('small.js', floor, floor / 2),
+    chunk('mostly-cold.js', floor * 5, floor * 1.5),
+    chunk('hot.js', floor * 2, floor * 1.8),
+    chunk('hinted.js', floor * 2, floor * 1.8, 'leading'),
+    chunk('ignored.js', floor * 2, floor * 1.2, 'ignored'),
+  ]);
   assert.deepEqual(
     candidates.map((c) => c.file),
-    ['main.js', 'ignored.js'],
-  );
-  assert.deepEqual(
-    wasted.map((c) => c.file),
-    ['hinted-cold.js'],
+    ['hot.js', 'mostly-cold.js', 'ignored.js'],
   );
 });

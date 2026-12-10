@@ -340,13 +340,10 @@ export function coldAtPaintModules(modules, { minBytes = COLD_MIN_BYTES } = {}) 
 // --- V8 explicit compile hint ---------------------------------------------------
 
 export const COMPILE_HINT = '//# allFunctionsCalledOnLoad';
-// The gain scales with the code the load runs: under the default throttle a
-// module script saved about 16ms per 100KB of called functions, so below this
-// floor the gain rarely clears the 30ms noise threshold.
-export const COMPILE_HINT_MIN_PAINT_BYTES = 128 * 1024;
-export const COMPILE_HINT_MIN_PAINT_RATIO = 0.7;
-// A hinted chunk this cold compiles mostly code the paint never calls.
-export const COMPILE_HINT_WASTE_MAX_PAINT_RATIO = 0.3;
+// The gain follows the amount of code the load runs, not its share of the chunk:
+// under the default throttle, a chunk running 1.66MB by paint (37% of it) gained
+// about 2% LCP, and chunks running 0.3-0.9MB gained nothing measurable.
+export const COMPILE_HINT_MIN_PAINT_BYTES = 1024 * 1024;
 
 /**
  * Where a chunk carries the compile hint: 'leading' when it sits among the
@@ -376,33 +373,16 @@ export function compileHintPlacement(code) {
 }
 
 /**
- * Pre-paint chunks where the hint can pay off, and hinted chunks where it
- * cannot. V8 compiles a hinted file eagerly (off the main thread while it
- * streams) instead of compiling each function at its first call. That helps
- * when the load calls most of the file, and wastes time and memory when it
- * does not. Byte coverage stands in for "functions called": top-level data
- * counts as executed, so a data-heavy chunk can look hot.
- * `blockedChunks` holds chunks with open defer or cold-bytes leads; deferring
- * their cold modules comes first, or the hint would compile code that leaves.
+ * Pre-paint chunks without the hint that run at least
+ * COMPILE_HINT_MIN_PAINT_BYTES by paint, most first. V8 compiles a hinted file
+ * eagerly (off the main thread while it streams) instead of compiling each
+ * function at its first call on the main thread. Byte coverage stands in for
+ * "functions called": top-level data counts as executed.
  */
-export function compileHintLeads(chunks, { blockedChunks = new Set() } = {}) {
-  const candidates = [];
-  const wasted = [];
-  for (const chunk of chunks) {
-    if (chunk.compileHint === 'leading') {
-      if (chunk.paintRatio < COMPILE_HINT_WASTE_MAX_PAINT_RATIO) wasted.push(chunk);
-      continue;
-    }
-    if (
-      chunk.paintBytes >= COMPILE_HINT_MIN_PAINT_BYTES &&
-      chunk.paintRatio >= COMPILE_HINT_MIN_PAINT_RATIO &&
-      !blockedChunks.has(chunk.file)
-    ) {
-      candidates.push(chunk);
-    }
-  }
-  candidates.sort((a, b) => b.paintBytes - a.paintBytes);
-  return { candidates, wasted };
+export function compileHintCandidates(chunks) {
+  return chunks
+    .filter((c) => c.compileHint !== 'leading' && c.paintBytes >= COMPILE_HINT_MIN_PAINT_BYTES)
+    .sort((a, b) => b.paintBytes - a.paintBytes);
 }
 
 /**

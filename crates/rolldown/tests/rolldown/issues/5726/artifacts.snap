@@ -15,6 +15,7 @@ export { a };
 ## main.js
 
 ```js
+import "./counter.js";
 // lib.js
 console.log("test");
 // main.js

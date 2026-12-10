@@ -1391,8 +1391,6 @@ fn handle_include_statement(
     &stmt_info.referenced_symbols
   };
   referenced_symbols.iter().for_each(|reference_ref| {
-    let is_inlined_read =
-      ctx.metas[module.idx].is_inlined_constant_read(module.idx, stmt_info_idx, reference_ref);
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
       SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
@@ -1405,18 +1403,13 @@ fn handle_include_statement(
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
         });
-        if is_inlined_read {
-          let canonical_ref = ctx.symbols.canonical_ref_for(resolved_ref);
-          retain_inlined_constant_side_effects(ctx, resolved_ref, canonical_ref);
-        } else {
-          push_symbol_work_item(ctx, resolved_ref, include_kind);
-          // When the member expression resolves to a specific CJS export property
-          // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
-          // and CJS tree-shaking can work. Otherwise, the full namespace may be used
-          // opaquely, so we check for bailout.
-          if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
-            check_cjs_bailout(ctx, resolved_ref);
-          }
+        push_symbol_work_item(ctx, resolved_ref, include_kind);
+        // When the member expression resolves to a specific CJS export property
+        // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
+        // and CJS tree-shaking can work. Otherwise, the full namespace may be used
+        // opaquely, so we check for bailout.
+        if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
+          check_cjs_bailout(ctx, resolved_ref);
         }
       } else {
         // If it points to nothing, the expression will be rewritten as `void 0` and there's nothing we need to include
@@ -1433,12 +1426,7 @@ fn handle_include_statement(
       }
       let original_ref = *reference_ref.symbol_ref();
       retain_forwarding_declarations(ctx, original_ref);
-      if is_inlined_read {
-        let canonical_ref = ctx.symbols.canonical_ref_for(original_ref);
-        retain_inlined_constant_side_effects(ctx, original_ref, canonical_ref);
-      } else {
-        push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
-      }
+      push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
     }
   });
 }

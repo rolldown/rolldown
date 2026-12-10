@@ -5,8 +5,6 @@ import { readWithEffect } from './dist/effect-entry.js';
 
 const entry = readFileSync(new URL('./dist/a.js', import.meta.url), 'utf8');
 assert.doesNotMatch(entry, /^import\b/m);
-const effectEntry = readFileSync(new URL('./dist/effect-entry.js', import.meta.url), 'utf8');
-assert.doesNotMatch(effectEntry, /\bEFFECT_VALUE\b/);
 assert.equal(a(true), 'some-long-string');
 assert.equal(fromNamespace(true), 'some-long-string');
 assert.equal(readWithEffect(true), 'another-long-string');

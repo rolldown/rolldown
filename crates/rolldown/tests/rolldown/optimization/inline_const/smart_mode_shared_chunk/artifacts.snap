@@ -31,7 +31,7 @@ export { b, liveEffectValue };
 ## effect-entry.js
 
 ```js
-import "./effectful-constant.js";
+import { t as EFFECT_VALUE } from "./effectful-constant.js";
 
 // effect-entry.js
 const readWithEffect = (x) => x && "another-long-string";
@@ -88,7 +88,7 @@ export { VALUE };
 ### effect-entry.js
 
 ```js
-import "./effectful-constant.js";
+import { EFFECT_VALUE } from "./effectful-constant.js";
 
 // effect-entry.js
 const readWithEffect = (x) => x && "another-long-string";

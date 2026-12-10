@@ -7,15 +7,18 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
+// foo.js
+const foo = "foo";
 // dynamic.js
 var dynamic_exports = /* @__PURE__ */ __exportAll({ foo: () => "foo" });
-export { dynamic_exports as t };
+export { foo as n, dynamic_exports as t };
 
 ```
 
 ## main1.js
 
 ```js
+import "./dynamic.js";
 // main1.js
 console.log("foo");
 

@@ -3,7 +3,6 @@ pub mod const_eval;
 pub mod dynamic_import;
 mod early_var_reads;
 mod facade_reserve;
-mod fresh_object_literals;
 mod hmr;
 pub mod impl_visit;
 mod import_analyzer;

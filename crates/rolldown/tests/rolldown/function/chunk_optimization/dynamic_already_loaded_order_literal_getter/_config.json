@@ -1,9 +1,0 @@
-{
-  "_comment": "The getter of `about` runs code when `en-us.js` reads it, and `main.js` runs `en-us.js` before `shared.js`. So `en-us.js` counts in the order check and does not fold into `main.js`, below the chunk of `shared.js`.",
-  "config": {
-    "input": [
-      { "name": "main", "import": "./main.js" },
-      { "name": "other", "import": "./other.js" }
-    ]
-  }
-}

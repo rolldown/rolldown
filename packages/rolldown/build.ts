@@ -305,8 +305,13 @@ function resolveEmscriptenBinding(): Plugin {
         const resolution = await this.resolve(id, importer, options);
         if (resolution?.id === bindingFile) {
           if (importer && /\.d\.[cm]?ts$/.test(importer)) return resolution;
+          // The loader is bundled into the dist root, so render the import as if it
+          // sat next to `src/binding.cjs`.
           return {
-            id: nodePath.join(buildMeta.buildOutputDir, nodePath.basename(bindingFileEmscripten)),
+            id: nodePath.join(
+              nodePath.dirname(bindingFile),
+              nodePath.basename(bindingFileEmscripten),
+            ),
             external: 'relative',
           };
         }

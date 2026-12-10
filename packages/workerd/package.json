@@ -32,7 +32,7 @@
       "types": "./dist/workerd.d.mts",
       "default": "./dist/workerd.mjs"
     },
-    "./wasm": {
+    "./rolldown.wasm": {
       "types": "./dist/workerd-wasm.d.ts",
       "default": "./dist/rolldown-binding.wasm32-emscripten.wasm"
     },

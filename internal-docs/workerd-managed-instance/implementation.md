@@ -35,6 +35,9 @@ owns an Emscripten module, an emnapi context and a linear memory.
   `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
   writes `workerd.d.mts`; the `.wasm` and `src/workerd-wasm.d.ts` are copied
   next to it. The package has no runtime dependencies.
+- The Wasm export is `@rolldown/workerd/rolldown.wasm`: Wrangler matches its
+  `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
+  that does not end with `.wasm` would need a rule in every project.
 - The pipeline imports `src/binding.cjs` at module evaluation, so the bundle
   aliases it to `src/binding-workerd-proxy.ts`: one `lazyExport` per
   `export const X = __napiExports.X` line of the generated

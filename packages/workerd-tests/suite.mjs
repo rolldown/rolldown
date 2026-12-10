@@ -91,7 +91,7 @@ async function nativeOutput(options) {
 
 function startWorker({ eager, flags = [] }) {
   const source = readFileSync(path.join(here, 'worker.js'), 'utf8')
-    .replaceAll("'@rolldown/workerd/wasm'", "'./rolldown-binding.wasm32-emscripten.wasm'")
+    .replaceAll("'@rolldown/workerd/rolldown.wasm'", "'./rolldown-binding.wasm32-emscripten.wasm'")
     .replaceAll("'@rolldown/workerd'", "'./workerd.mjs'")
     .replace('const EAGER = __EAGER__;', `const EAGER = ${eager};`);
   const mf = new Miniflare({

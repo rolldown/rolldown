@@ -1,7 +1,7 @@
 // The worker the suite runs in workerd. `suite.mjs` replaces `__EAGER__` with
 // whether the instance is made at module scope, and serves `./files.js`.
 import { build, createInstance, minify, transform } from '@rolldown/workerd';
-import wasmModule from '@rolldown/workerd/wasm';
+import wasmModule from '@rolldown/workerd/rolldown.wasm';
 import files from './files.js';
 
 const EAGER = __EAGER__;

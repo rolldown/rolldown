@@ -1143,7 +1143,7 @@ export type CodeSplittingOptions = {
    */
   groups?: CodeSplittingGroup[];
   /**
-   * Inline small automatic common chunks into their consumers to reduce the chunk count.
+   * Inline small automatic common chunks into their consumers.
    * This duplicates code and adds runtime overhead.
    *
    * Set `maxSize` above `0` to enable it. Requires {@linkcode OutputOptions.format | output.format: 'es'}

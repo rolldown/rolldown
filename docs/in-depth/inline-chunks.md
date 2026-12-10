@@ -36,7 +36,7 @@ Use `Infinity` to remove the size limit.
 The [Configure Inline Chunks prompt](/prompts/inline-chunks) asks a coding agent to build your project at several `maxSize` values and pick a value from the measurements.
 :::
 
-Configured entries, plugin-emitted entries and manual chunks keep their own files.
+Configured entries, plugin-emitted entries and manual chunks are never inlined.
 A common chunk [loaded with `import()`](#modules-loaded-with-import) can also be inlined.
 An [`exclude`](/reference/TypeAlias.InlineChunksOptions#exclude) match for any module keeps its entire common chunk separate.
 
@@ -48,6 +48,18 @@ When `maxSize` is greater than `0`, the build fails unless all of these conditio
 - [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) enabled.
 
 Inlining turns on `strictExecutionOrder` when you leave it unset.
+
+::: info Extra files from strict execution order
+`strictExecutionOrder` can add files, whether or not inlining is on.
+When another chunk imports an entry's chunk, the entry becomes a small facade file and its code moves to a separate chunk.
+For configured and plugin-emitted entries, inlining never removes that chunk.
+The Rolldown runtime can also get its own file.
+A build can therefore have more files and more initial requests than with `strictExecutionOrder` off.
+The Rolldown team is working on reducing these extra files in `strictExecutionOrder`.
+:::
+
+While inlining is on, Rolldown never merges the runtime into another chunk, even in a build where `strictExecutionOrder` alone would.
+
 Under strict execution order, a static import cycle that reaches a module with top-level `await` can get stuck during initialization. [#9548](https://github.com/rolldown/rolldown/issues/9548)
 
 With `'exports-only'`, a common chunk keeps its own file if an entry exports a binding declared in it, so `false` lets Rolldown inline more chunks.
@@ -212,7 +224,7 @@ With `maxSize: Infinity`, the same tradeoff applies to the large library shared 
 Several files can carry copies of a chunk that fits `maxSize`.
 Rolldown keeps the chunk separate if the total source size of its copies beyond the first reaches [`maxDuplicatedSize`](/reference/TypeAlias.InlineChunksOptions#maxduplicatedsize).
 That limit defaults to 50 KiB, and `Infinity` removes it.
-Fewer chunks do not guarantee faster loading.
+Inlining does not guarantee fewer chunks or faster loading.
 Compare initial loads and later navigation with and without inlining before choosing `maxSize` and `maxDuplicatedSize`.
 
 ## Optimizations

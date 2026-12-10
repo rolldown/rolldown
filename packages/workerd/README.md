@@ -28,4 +28,4 @@ Create the instance once and pass it to every call, at module scope or in the fi
 
 If an instance runs out of memory or crashes, its builds reject and `instance.broken` becomes `true`. A broken instance is never used again: dispose it and create a new one. Set `createInstance(wasmModule, { maximumMemoryPages })` below your platform's memory limit, so that an oversized build fails this way instead of the whole isolate.
 
-The package exports `build`, `transform`, `minify` and `createInstance`. It has no file system, dev server or watch mode: modules come from plugins. In a web page, pass `await WebAssembly.compileStreaming(fetch(wasmUrl))` to `createInstance()`, where `wasmUrl` is the URL of `@rolldown/workerd/wasm`.
+The package exports `build`, `transform`, `minify` and `createInstance`. It has no file system, dev server or watch mode: modules come from plugins, and `tsconfig` is `false` unless you pass one. In a web page, pass `await WebAssembly.compileStreaming(fetch(wasmUrl))` to `createInstance()`, where `wasmUrl` is the URL of `@rolldown/workerd/wasm`.

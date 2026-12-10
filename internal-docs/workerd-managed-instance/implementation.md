@@ -69,7 +69,11 @@ These come from `@napi-rs/cli` and `napi` (danlapid/napi-rs#1):
    `dispose()`; if that rejects, the handle stays undisposed and a later call
    retries. A broken instance is dropped even then.
 4. **No use after disposal starts, and no wasm call after a trap.**
-5. **Plain results.** `build()` reads every output field while the instance is
+5. **No tsconfig lookup by default.** `build()` passes `tsconfig: false` unless the
+   caller sets it. There is no file system to find one in, and each failed
+   lookup in Emscripten's in-memory file system throws in JS: tsconfig
+   discovery was half of the about 3,500 file lookups of a 1,500-module build.
+6. **Plain results.** `build()` reads every output field while the instance is
    entered (`toPlainOutput`), so a kept result never calls into an instance that
    is disposed by then.
 

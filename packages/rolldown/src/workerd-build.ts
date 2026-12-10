@@ -24,6 +24,12 @@ export interface WorkerdInstanceTarget {
 export interface WorkerdBuildOptions extends InputOptions, WorkerdInstanceTarget {
   /** Output options for the in-memory `generate()` pass. */
   output?: OutputOptions;
+  /**
+   * The tsconfig file to use. There is no file system to find one in, so the
+   * default is `false`; a path works when a plugin loads that file.
+   * @default false
+   */
+  tsconfig?: boolean | string;
 }
 
 export interface WorkerdTransformOptions extends TransformOptions, WorkerdInstanceTarget {}
@@ -77,10 +83,17 @@ async function runOn<T>(
  * instance rejects while one is active, so share one module-scope instance.
  */
 export async function build(options: WorkerdBuildOptions): Promise<RolldownOutput> {
-  const { instance, output = {}, ...inputOptions }: Partial<WorkerdBuildOptions> = options ?? {};
+  const {
+    instance,
+    output = {},
+    tsconfig = false,
+    ...inputOptions
+  }: Partial<WorkerdBuildOptions> = options ?? {};
   return runOn('build', instance, async () => {
     try {
-      return toPlainOutput(await rolldownBuild({ ...inputOptions, output, write: false }));
+      return toPlainOutput(
+        await rolldownBuild({ ...inputOptions, tsconfig, output, write: false }),
+      );
     } finally {
       await afterPendingFinalizers();
     }

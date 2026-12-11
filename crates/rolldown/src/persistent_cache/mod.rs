@@ -158,7 +158,7 @@ impl PersistentScanCache {
       return;
     }
     let store = Arc::clone(&self.store);
-    // Emscripten builds have no threads, so the write runs inline there.
+    // The Emscripten build links no pthreads, so `std::thread::spawn` fails there: write inline.
     let pending = if cfg!(target_os = "emscripten") {
       PendingFlush::Done(store.flush())
     } else {

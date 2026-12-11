@@ -470,7 +470,7 @@ A plugin that keeps `this` does not close the loop either. The plugin context ow
 
 **Asset bytes:** `getSource()` and the plain data give the bytes as a `Buffer` copied once from Wasm memory (`BufferSlice::copy_from`; emnapi keeps no Wasm-side pointer for it). The plain data hands that buffer to the output object without another copy.
 
-**Conversion errors:** every async binding method converts its result to JS when its promise settles. A conversion that throws leaves the exception pending, and napi-rs then settles while it is pending, which Node-API refuses, so the promise never settled. `ResolvedValue` in `crates/rolldown_binding/src/utils/mod.rs` takes the exception and rejects with the thrown value itself (`build-api/conversion-error.test.ts`).
+**Conversion errors:** every async binding method converts its result to JS when its promise settles. A conversion that throws leaves the exception pending, and a settle while it is pending is refused by Node-API, so the promise never settled. napi-rs takes the exception and rejects with the thrown value itself since napi-rs/napi-rs#3768 (`build-api/conversion-error.test.ts`).
 
 ## One context per plugin per build
 

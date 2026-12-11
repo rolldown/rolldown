@@ -7,7 +7,6 @@ interface CopyAddonPluginOptions {
   isCI: boolean;
   isReleasingPkgInCI: boolean;
   desireWasmFiles: boolean;
-  desireEmscriptenFiles?: boolean;
 }
 
 const WASM_FILE_LIST = [
@@ -18,22 +17,16 @@ const WASM_FILE_LIST = [
   'wasi-worker.mjs',
 ];
 
-const EMSCRIPTEN_FILE_LIST = [
-  'rolldown-binding.wasm32-emscripten.wasm',
-  'rolldown-binding.wasm32-emscripten.mjs',
-];
-
 export const CopyAddonPlugin = ({
   isCI,
   isReleasingPkgInCI,
   desireWasmFiles,
-  desireEmscriptenFiles,
 }: CopyAddonPluginOptions): Plugin => {
   const addonsToEmit = new Map<string, string>();
   let outputDir = '';
-  if (desireWasmFiles || desireEmscriptenFiles) {
+  if (desireWasmFiles) {
     const srcDir = join(fileURLToPath(import.meta.url), '..', 'src');
-    for (const file of desireEmscriptenFiles ? EMSCRIPTEN_FILE_LIST : WASM_FILE_LIST) {
+    for (const file of WASM_FILE_LIST) {
       addonsToEmit.set(join(srcDir, file), '');
     }
   }
@@ -48,7 +41,7 @@ export const CopyAddonPlugin = ({
       },
       async handler(id, importer) {
         if (id.endsWith('.node')) {
-          if (desireWasmFiles || desireEmscriptenFiles) {
+          if (desireWasmFiles) {
             return {
               id,
               external: true,

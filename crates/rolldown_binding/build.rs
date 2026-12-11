@@ -6,9 +6,9 @@ fn main() {
   setup();
 }
 
-/// Emscripten grows its memory to at least 1.2 times its size by default, which adds tens of MiB to a
-/// big heap. Grow it at least 1 MiB instead, as few times as that: V8 changes the page permissions
-/// of the whole memory on every grow.
+/// By default Emscripten grows its memory to at least 1.2 times its size, which adds tens of MiB to a
+/// big heap. Grow it by at least 1 MiB instead: a smaller step grows more often, and V8 changes the
+/// page permissions of the whole memory on every grow.
 fn emit_emscripten_memory_growth() {
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten") {
     println!("cargo::rustc-link-arg=-sMEMORY_GROWTH_LINEAR_STEP=1048576");

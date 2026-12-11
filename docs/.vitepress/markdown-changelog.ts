@@ -11,9 +11,8 @@ const REFERENCE_RE =
   /(?<![\w&/])#(\d+)(?!\w)|(?<=\bby )@([A-Za-z\d-]+)(\[bot\])?(?![\w/-])|^@([A-Za-z\d-]+)(?= made their first contribution)/g;
 
 /**
- * The `changelog/` pages render entries of the root `CHANGELOG*.md` files, which are written for GitHub.
- * This rule links their bare `#123` references and `by @user` credits, which GitHub autolinks but VitePress does not.
- * It also restores the `<` that `escapeHtml` in `changelog.ts` escaped inside code, where markdown-it renders text verbatim.
+ * The root `CHANGELOG*.md` files are written for GitHub, which autolinks `#123` and `@user`; VitePress does not.
+ * Code is rendered verbatim, so the `&lt;` that `escapeHtml` in `changelog.ts` wrote into it would show up literally.
  */
 export function changelogMarkdownPlugin(md: MarkdownRenderer): void {
   md.core.ruler.after('text_join', 'rolldown-changelog', (state) => {

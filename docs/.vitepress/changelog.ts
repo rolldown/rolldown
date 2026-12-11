@@ -38,8 +38,7 @@ const SUMMARY_LABELS: [SectionKind, string, string][] = [
 ];
 
 /**
- * Parses the root `CHANGELOG*.md` files into releases, newest first.
- * `CHANGELOG.md` holds the current year and `CHANGELOG-<year>.md` the archived ones.
+ * `CHANGELOG.md` only holds the current year; older years are archived in `CHANGELOG-<year>.md`.
  */
 export function loadReleases(): Release[] {
   const files = readdirSync(ROOT)
@@ -94,9 +93,8 @@ function parseChangelog(file: string, source: string): Release[] {
 }
 
 /**
- * Changelog entries are commit titles, so a `<Foo>` in one is text, not HTML.
- * Escaping it keeps markdown-it from passing it to the Vue compiler. `<https://…>` autolinks stay intact,
- * and `changelogMarkdownPlugin` restores the `<` inside code spans, which markdown-it does not unescape.
+ * Changelog entries are commit titles, so a `<Foo>` in one is text, not HTML for the Vue compiler.
+ * Code spans are escaped too, since telling them apart needs a full markdown parse; `changelogMarkdownPlugin` restores them.
  */
 function escapeHtml(line: string): string {
   return line.replace(HTML_START_RE, '&lt;');
@@ -192,8 +190,7 @@ export function renderRelease(release: Release, previous: Release | undefined): 
 }
 
 /**
- * Sitemap URLs of the changelog pages mapped to their release dates, used as their `lastmod`.
- * The pages are generated from one template file, so its git timestamp would be wrong for all of them.
+ * The pages are generated from one template file, so its git timestamp would be a wrong `lastmod` for all of them.
  */
 export function changelogLastmods(releases: Release[]): Map<string, string> {
   return new Map([

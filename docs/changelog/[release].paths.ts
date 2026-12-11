@@ -8,7 +8,7 @@ import {
 
 const OVERVIEW = 'index';
 
-// `[release]` also renders the overview: the `index` param resolves to `changelog/index.md`, i.e. `/changelog/`.
+// The overview is the `index` route here because only dynamic routes can render generated markdown.
 export default defineRoutes({
   watch: ['../../CHANGELOG*.md'],
   paths() {

@@ -189,6 +189,25 @@ impl ModuleId {
     }
   }
 
+  /// The id without the source phase marker. Import attributes stay on the id so diagnostics can
+  /// still tell attribute variants of the same file apart.
+  pub fn without_source_phase(&self) -> Cow<'_, str> {
+    if !self.source_phase {
+      return Cow::Borrowed(self.as_str());
+    }
+    let raw_id = self.raw_id();
+    let without_attrs_len = self.raw_len as usize + SOURCE_PHASE_SUFFIX_LEN;
+    if without_attrs_len == self.inner.len() {
+      Cow::Borrowed(raw_id)
+    } else {
+      // `inner` is `<raw_id>(?|&)phase=source&attributes=...`; keep the separator before
+      // `phase=source` so the attributes stay a valid query (`?attributes=...` or `&attributes=...`).
+      let separator = &self.inner[self.raw_len as usize..=self.raw_len as usize];
+      let attributes = &self.inner[without_attrs_len + 1..];
+      Cow::Owned(rolldown_utils::concat_string!(raw_id, separator, attributes))
+    }
+  }
+
   /// The part after [`raw_id`](Self::raw_id): the source phase marker and the import attributes,
   /// or `""`.
   pub fn raw_id_suffix(&self) -> &str {
@@ -389,6 +408,7 @@ mod tests {
       assert!(id.is_source_phase());
       assert_eq!(id.raw_id(), original.raw_id());
       assert_eq!(id.without_attributes(), without_attributes);
+      assert_eq!(id.without_source_phase(), attributes.compose_module_id(original.raw_id()));
       assert_eq!(id.as_str(), attributes.compose_module_id(without_attributes));
       // JS gives the id back as a string. Splitting it must give the same parts.
       assert_eq!(
@@ -407,20 +427,26 @@ mod tests {
       ModuleId::new_source_phase(&ModuleId::new("/src/a.wasm"), &ImportAttributes::default());
     assert_eq!(id.as_str(), "/src/a.wasm?phase=source");
     assert_eq!(id.raw_id_suffix(), "?phase=source");
+    assert_eq!(id.without_source_phase(), "/src/a.wasm");
 
     // Only `new_source_phase` sets the phase. The same string from anywhere else, for example a
     // written specifier, is a normal id.
     let written = ModuleId::new("/src/a.wasm?phase=source");
     assert!(!written.is_source_phase());
     assert_eq!(written.raw_id(), "/src/a.wasm?phase=source");
+    assert_eq!(written.without_source_phase(), "/src/a.wasm?phase=source");
     assert_eq!(written, id);
     let written = ModuleId::with_attributes("/src/a.wasm?phase=source", &attributes);
     assert!(!written.is_source_phase());
     assert_eq!(written.raw_id(), "/src/a.wasm?phase=source");
+    assert_eq!(written.without_source_phase(), written.as_str());
     // The source module of such an id is the source module of the file `a.wasm?phase=source`.
     let id = ModuleId::new_source_phase(&written, &ImportAttributes::default());
     assert_eq!(id.as_str(), "/src/a.wasm?phase=source&phase=source");
     assert_eq!(id.raw_id(), "/src/a.wasm?phase=source");
+    assert_eq!(id.without_source_phase(), "/src/a.wasm?phase=source");
+    let id_with_attrs = ModuleId::new_source_phase(&written, &attributes);
+    assert_eq!(id_with_attrs.without_source_phase(), written.as_str());
 
     // `split_module_id` reads only the form that `new_source_phase` builds.
     for opaque in [
@@ -444,6 +470,7 @@ mod tests {
     let plain = ModuleId::new("/src/a.wasm");
     assert!(!plain.is_source_phase());
     assert_eq!(plain.without_attributes(), "/src/a.wasm");
+    assert_eq!(plain.without_source_phase(), "/src/a.wasm");
     assert_eq!(plain.raw_id_suffix(), "");
     assert_eq!(
       split_module_id("/src/a.wasm"),

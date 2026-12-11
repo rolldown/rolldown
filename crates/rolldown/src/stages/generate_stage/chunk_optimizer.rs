@@ -1336,17 +1336,41 @@ impl GenerateStage<'_> {
       &mut facade_eliminations,
     );
 
-    for elimination in &facade_eliminations {
-      self.narrow_namespace_stmt_to_used_symbols(
-        elimination.entry_module_idx,
-        used_symbol_refs_builder,
-      );
+    let merge_map: FxHashMap<ChunkIdx, ChunkIdx> =
+      common_chunk_merges.iter().map(|merge| (merge.from_chunk_idx, merge.to_chunk_idx)).collect();
+    let removed_chunks = facade_eliminations.len() + common_chunk_merges.len();
+    let mut live_chunk_count = None;
+    let needs_simulated_namespace: Vec<bool> = facade_eliminations
+      .iter()
+      .map(|e| {
+        self.dynamic_entry_needs_simulated_facade_namespace(
+          chunk_graph,
+          e.to_chunk_idx,
+          e.entry_module_idx,
+          Some(&merge_map),
+          &mut live_chunk_count,
+          removed_chunks,
+        )
+      })
+      .collect();
+
+    for (elimination, &needs_namespace) in
+      facade_eliminations.iter().zip(&needs_simulated_namespace)
+    {
+      if needs_namespace {
+        self.narrow_namespace_stmt_to_used_symbols(
+          elimination.entry_module_idx,
+          used_symbol_refs_builder,
+        );
+      }
     }
     let mut runtime_dependent_chunks = FxHashSet::default();
 
     self.replay_link_stage_inclusion(used_symbol_refs_builder, |context| {
       let mut needs_export_all_helper = false;
-      for elimination in &facade_eliminations {
+      for (elimination, &needs_namespace) in
+        facade_eliminations.iter().zip(&needs_simulated_namespace)
+      {
         let FacadeChunkElimination { reason, entry_module_idx, from_chunk_idx, to_chunk_idx } =
           elimination;
         // Point the entry module to related common chunk
@@ -1413,7 +1437,7 @@ impl GenerateStage<'_> {
         if matches!(wrap_kind, WrapKind::Cjs | WrapKind::Esm) {
           runtime_dependent_chunks.insert(*to_chunk_idx);
         }
-        if include_simulated_facade_namespace(context, *entry_module_idx) {
+        if include_simulated_facade_namespace(context, *entry_module_idx, needs_namespace) {
           let target_chunk = &mut chunk_graph.chunk_table[*to_chunk_idx];
           target_chunk.depended_runtime_helper.insert(RuntimeHelper::ExportAll);
           runtime_dependent_chunks.insert(*to_chunk_idx);

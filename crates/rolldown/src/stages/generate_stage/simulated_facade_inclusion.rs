@@ -1,10 +1,11 @@
 use rolldown_common::{
-  ModuleIdx, ModuleNamespaceIncludedReason, RuntimeHelper, StmtInfos, SymbolRef,
-  UsedSymbolRefsBuilder, WrapKind,
+  ChunkIdx, ChunkKind, ModuleIdx, ModuleNamespaceIncludedReason, OutputFormat, RuntimeHelper,
+  StmtInfos, SymbolRef, UsedSymbolRefsBuilder, WrapKind,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
+  chunk_graph::ChunkGraph,
   stages::link_stage::{
     IncludeContext, SymbolIncludeReason, compute_body_demand_keys, include_runtime_symbol,
     include_symbol,
@@ -17,6 +18,77 @@ use crate::{
 use super::GenerateStage;
 
 impl GenerateStage<'_> {
+  /// Whether an absorbed or collapsed dynamic entry `entry_module_idx` hosted in `host_chunk_idx`
+  /// still needs a synthesized facade namespace object (`var x_exports = __exportAll(...)`).
+  pub(super) fn dynamic_entry_needs_simulated_facade_namespace(
+    &self,
+    chunk_graph: &ChunkGraph,
+    host_chunk_idx: ChunkIdx,
+    entry_module_idx: ModuleIdx,
+    merged_to: Option<&FxHashMap<ChunkIdx, ChunkIdx>>,
+    live_chunk_count: &mut Option<usize>,
+    removed_chunks: usize,
+  ) -> bool {
+    let Some(entry_module) = self.link_output.module_table[entry_module_idx].as_normal() else {
+      return true;
+    };
+    let entry_meta = &self.link_output.metas[entry_module_idx];
+    if entry_meta.source_phase_default_symbol(entry_module).is_none()
+      || chunk_graph.dynamic_import_reads_defer_bindings(entry_module_idx, entry_meta, false)
+      || !self.link_output.async_fallback_importers.is_empty()
+    {
+      return true;
+    }
+    let resolve_chunk = |mut chunk_idx: ChunkIdx| {
+      if let Some(map) = merged_to {
+        while let Some(&next) = map.get(&chunk_idx) {
+          chunk_idx = next;
+        }
+      }
+      chunk_idx
+    };
+    let final_host = resolve_chunk(host_chunk_idx);
+    let is_cjs_output = matches!(self.options.format, OutputFormat::Cjs);
+
+    for &importer_idx in &entry_module.dynamic_importers_idx {
+      if !self.link_output.metas[importer_idx].is_included {
+        continue;
+      }
+      let Some(importer) = self.link_output.module_table[importer_idx].as_normal() else {
+        continue;
+      };
+      for rec in &importer.import_records {
+        if rec.resolved_module != Some(entry_module_idx)
+          || !self.is_live_dynamic_import(importer_idx, rec, entry_module_idx)
+        {
+          continue;
+        }
+        if !rec.is_source_phase()
+          || chunk_graph.module_to_chunk[importer_idx].map(resolve_chunk) != Some(final_host)
+        {
+          return true;
+        }
+        // `create_entry_facade` can later move an unwrapped CJS entry out of `final_host`.
+        if is_cjs_output
+          && importer.exports_kind.is_commonjs()
+          && self.link_output.metas[importer_idx].wrap_kind().is_none()
+          && matches!(
+            chunk_graph.chunk_table[final_host].kind,
+            ChunkKind::EntryPoint { module, .. } if module == importer_idx
+          )
+        {
+          let live_chunks = *live_chunk_count.get_or_insert_with(|| {
+            chunk_graph.chunk_table.indices().filter(|&idx| chunk_graph.chunk_is_live(idx)).count()
+          });
+          if live_chunks.saturating_sub(removed_chunks) > 1 {
+            return true;
+          }
+        }
+      }
+    }
+    false
+  }
+
   /// Namespace symbols by default reference all exported symbols from the module.
   /// To preserve dynamic import tree shaking, we should only include symbols that were actually used during the linking stage.
   /// This ensures that including a namespace symbol doesn't inadvertently add unused exported symbols
@@ -126,6 +198,7 @@ impl GenerateStage<'_> {
 pub(super) fn include_simulated_facade_namespace(
   context: &mut IncludeContext<'_>,
   entry_module_idx: ModuleIdx,
+  include_namespace: bool,
 ) -> bool {
   let Some(module) = context.modules[entry_module_idx].as_normal() else {
     return false;
@@ -140,7 +213,7 @@ pub(super) fn include_simulated_facade_namespace(
       include_symbol(context, wrapper_ref, SymbolIncludeReason::SimulatedFacadeChunk);
     }
   }
-  if matches!(wrap_kind, WrapKind::Esm | WrapKind::None) {
+  if include_namespace && matches!(wrap_kind, WrapKind::Esm | WrapKind::None) {
     include_symbol(context, namespace_object_ref, SymbolIncludeReason::SimulatedFacadeChunk);
     context.module_namespace_included_reason[entry_module_idx]
       .insert(ModuleNamespaceIncludedReason::SimulateFacadeChunk);

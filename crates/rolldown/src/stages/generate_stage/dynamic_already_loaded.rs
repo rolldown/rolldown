@@ -473,12 +473,35 @@ impl GenerateStage<'_> {
       return;
     }
 
-    for &(_, entry_module_idx) in namespace_extractions {
-      self.narrow_namespace_stmt_to_used_symbols(entry_module_idx, used_symbol_refs_builder);
+    let mut live_chunk_count = None;
+    let needs_namespace: Vec<bool> = namespace_extractions
+      .into_iter()
+      .map(|&(entry_chunk_idx, entry_module_idx)| {
+        self.dynamic_entry_needs_simulated_facade_namespace(
+          chunk_graph,
+          entry_chunk_idx,
+          entry_module_idx,
+          None,
+          &mut live_chunk_count,
+          0,
+        )
+      })
+      .collect();
+
+    for (&(_, entry_module_idx), &needs) in namespace_extractions.into_iter().zip(&needs_namespace)
+    {
+      if needs {
+        self.narrow_namespace_stmt_to_used_symbols(entry_module_idx, used_symbol_refs_builder);
+      }
     }
 
     self.replay_link_stage_inclusion(used_symbol_refs_builder, |context| {
-      Self::include_dynamic_entry_namespace_extractions(context, chunk_graph, namespace_extractions)
+      Self::include_dynamic_entry_namespace_extractions(
+        context,
+        chunk_graph,
+        namespace_extractions,
+        &needs_namespace,
+      )
     });
   }
 
@@ -488,16 +511,19 @@ impl GenerateStage<'_> {
     context: &mut IncludeContext<'_>,
     chunk_graph: &mut ChunkGraph,
     namespace_extractions: impl IntoIterator<Item = &'a (ChunkIdx, ModuleIdx)>,
+    needs_namespace: &[bool],
   ) -> bool {
     let mut needs_export_all_helper = false;
-    for &(entry_chunk_idx, entry_module_idx) in namespace_extractions {
+    for (&(entry_chunk_idx, entry_module_idx), &needs) in
+      namespace_extractions.into_iter().zip(needs_namespace)
+    {
       chunk_graph
         .common_chunk_exported_facade_chunk_namespace
         .entry(entry_chunk_idx)
         .or_default()
         .insert(entry_module_idx);
 
-      if include_simulated_facade_namespace(context, entry_module_idx) {
+      if include_simulated_facade_namespace(context, entry_module_idx, needs) {
         chunk_graph.chunk_table[entry_chunk_idx]
           .depended_runtime_helper
           .insert(RuntimeHelper::ExportAll);

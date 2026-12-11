@@ -1445,6 +1445,49 @@ impl GenerateStage<'_> {
                 return;
               }
 
+              // A live same-chunk `import.source()` reads the source module's `default` export
+              // directly instead of its namespace object. Register that symbol as a dependency of
+              // this chunk in case the source module re-exports `default` from another chunk.
+              if !self.options.code_splitting.is_disabled() && !self.options.preserve_modules {
+                for &rec_idx in &stmt_info.import_records {
+                  let rec = &module.import_records[rec_idx];
+                  if !rec.is_source_phase() {
+                    continue;
+                  }
+                  let Some(importee_idx) = rec.resolved_module else { continue };
+                  let Some(importee) = self.link_output.module_table[importee_idx].as_normal()
+                  else {
+                    continue;
+                  };
+                  if !self.is_live_dynamic_import(module.idx, rec, importee_idx) {
+                    continue;
+                  }
+                  let importee_meta = &self.link_output.metas[importee_idx];
+                  let Some(default_ref) = chunk_graph.same_chunk_source_phase_default_symbol(
+                    chunk_id,
+                    rec,
+                    importee,
+                    importee_meta,
+                    order_state,
+                    self.options,
+                  ) else {
+                    continue;
+                  };
+                  let sym = symbols.canonical_ref_resolving_namespace(default_ref);
+                  if can_skip_same_chunk(chunk_id, sym) {
+                    #[cfg(debug_assertions)]
+                    skipped.insert(sym);
+                    continue;
+                  }
+                  self.add_depended_symbol_with_wrapped_esm_init(
+                    chunk_graph,
+                    order_state,
+                    depended_symbols,
+                    sym,
+                  );
+                }
+              }
+
               stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
                 let resolved = match reference_ref {
                   rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => {

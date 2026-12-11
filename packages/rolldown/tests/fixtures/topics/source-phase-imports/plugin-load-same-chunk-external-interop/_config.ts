@@ -31,10 +31,18 @@ export default defineTest({
         paths: (id) => (id.endsWith('external.cjs') ? '../../external.cjs' : id),
         codeSplitting: false,
       },
+      {
+        dir: 'dist/split',
+        format: 'cjs',
+        entryFileNames: 'main.cjs',
+        chunkFileNames: '[name].cjs',
+        paths: (id) => (id.endsWith('external.cjs') ? '../../external.cjs' : id),
+        codeSplitting: { groups: [{ name: 'same' }] },
+      },
     ],
   },
   afterTest: async (outputs) => {
-    for (const [i, file] of ['dist/no-split/main.cjs'].entries()) {
+    for (const [i, file] of ['dist/no-split/main.cjs', 'dist/split/main.cjs'].entries()) {
       const chunk = outputs[i].output[0];
       expect(chunk.type).toBe('chunk');
       if (chunk.type === 'chunk') {

@@ -1,10 +1,15 @@
 {
   "snapshot": false,
   "config": {
-    "platform": "neutral",
-    "codeSplitting": false
+    "platform": "neutral"
   },
   "configVariants": [
+    {
+      "codeSplitting": false
+    },
+    {
+      "strictExecutionOrder": true
+    },
     {
       "minify": true
     }

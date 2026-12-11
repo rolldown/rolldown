@@ -1,5 +1,6 @@
 //! Rendering of `import.source()`. See internal-docs/source-phase-imports/implementation.md.
 
+use oxc::allocator;
 use oxc::ast::ast::{self, Expression};
 use oxc::span::{GetSpan, SPAN};
 use oxc_str::Str;
@@ -8,7 +9,7 @@ use rolldown_ecmascript_utils::{ExpressionExt, ExpressionFactoryExt as _};
 use rolldown_utils::concat_string;
 
 use super::ScopeHoistingFinalizer;
-use crate::chunk_graph::ChunkGraph;
+use crate::esm_init_obligations::WrappedEsmInitTarget;
 
 impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// Rewrites `import.source('mod')` by what `mod` resolves to. Returns `true` when `node` is
@@ -23,8 +24,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   ///   loader did not load it. The spec rejects the promise with a `SyntaxError`, so the call
   ///   becomes `Promise.reject(new SyntaxError(...))`. `fixed_names_in_module_body` keeps local
   ///   bindings off the name `SyntaxError`.
-  /// - An inlined ESM source module (`codeSplitting: false`): runs `init_x()` and reads `default`
-  ///   directly in the next promise job without synthesizing a namespace object.
+  /// - An ESM source module in the same chunk: reads its `default` export directly in a second
+  ///   promise job (`Promise.resolve().then().then(() => source)` or `Promise.resolve().then(() =>
+  ///   init_x()).then(() => source)`), without synthesizing a namespace object.
   /// - Any other module: a dynamic import of that module, followed by `.then((m) => m.default)`.
   pub(super) fn try_rewrite_source_phase_import_expression(
     &mut self,
@@ -77,18 +79,21 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     }
   }
 
-  /// Rewrites a live `import.source()` when `codeSplitting` is disabled to read an ESM source
-  /// module's `default` export directly without synthesizing a namespace object.
+  /// Rewrites a live `import.source()` whose target ESM module lives in the same chunk as
+  /// `self.ctx.idx` to read its `default` export directly without synthesizing a namespace object.
   fn try_rewrite_same_chunk_source_phase_import_expr(
     &self,
     rec: &ResolvedImportRecord,
     importee: &NormalModule,
   ) -> Option<Expression<'ast>> {
-    let importee_meta = &self.ctx.linking_infos[importee.idx];
-    let default_ref = ChunkGraph::same_chunk_source_phase_default_symbol(
+    let importee_idx = importee.idx;
+    let importee_meta = &self.ctx.linking_infos[importee_idx];
+    let default_ref = self.ctx.chunk_graph.same_chunk_source_phase_default_symbol(
+      self.ctx.chunk_idx,
       rec,
       importee,
       importee_meta,
+      self.ctx.order_wrap_state,
       self.ctx.options,
     )?;
     // Use the source loader's external interop mode so mixed-mode CJS externals match what
@@ -99,35 +104,76 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       false,
       importee.should_consider_node_esm_spec_for_static_import(),
     );
-    let callee = Expression::new_id_ref_expr(
-      SPAN,
-      self.canonical_name_for(importee_meta.wrapper_ref.unwrap()),
-      self,
-    );
-    let first_job = if importee_meta.is_tla_or_contains_tla_dependency {
-      let raw_init = if importee_meta.uses_esm_async {
-        Expression::new_call_with_arg(
-          callee,
-          Expression::new_boolean_literal(SPAN, true, self),
-          false,
-          self,
-        )
-      } else if importee_meta.import_defer_tracked_deps.is_none() {
+
+    let first_job = if self.ctx.options.code_splitting.is_disabled() {
+      let callee = Expression::new_id_ref_expr(
+        SPAN,
+        self.canonical_name_for(importee_meta.wrapper_ref.unwrap()),
+        self,
+      );
+      if importee_meta.is_tla_or_contains_tla_dependency {
+        let raw_init = if importee_meta.uses_esm_async {
+          Expression::new_call_with_arg(
+            callee,
+            Expression::new_boolean_literal(SPAN, true, self),
+            false,
+            self,
+          )
+        } else if importee_meta.import_defer_tracked_deps.is_none() {
+          Expression::new_promise_resolve_then(
+            Expression::new_call_expression(SPAN, callee, None, [], false, self),
+            self,
+          )
+        } else {
+          Expression::new_call_expression(SPAN, callee, None, [], false, self)
+        };
+        self.new_empty_then_call(raw_init)
+      } else {
         Expression::new_promise_resolve_then(
           Expression::new_call_expression(SPAN, callee, None, [], false, self),
           self,
         )
-      } else {
-        Expression::new_call_expression(SPAN, callee, None, [], false, self)
-      };
-      self.new_empty_then_call(raw_init)
+      }
+    } else if let Some(targets) =
+      self.ctx.order_wrap_state.consumer_local_namespace_targets(importee_idx)
+    {
+      match self.wrapped_esm_init_targets_expr(targets) {
+        Some(init_expr) => Expression::new_promise_resolve_then(init_expr, self),
+        None => self.new_empty_then_call(Expression::new_promise_resolve(self)),
+      }
+    } else if self.ctx.order_wrap_state.esm_init_target(importee_idx, importee_meta).is_some() {
+      let wrapper_call = self.wrapped_esm_init_call_expr(importee_idx, SPAN, true, false);
+      Expression::new_promise_resolve_then(wrapper_call, self)
     } else {
-      Expression::new_promise_resolve_then(
-        Expression::new_call_expression(SPAN, callee, None, [], false, self),
-        self,
-      )
+      // Keep two promise jobs (`Promise.resolve().then().then(() => default)`) so cycle reads,
+      // throwing getter re-exports, and `Get(source, "then")` microtask timing match Node.js,
+      // webpack, and the unoptimized namespace path while eliding `x_exports` and `__exportAll`.
+      self.new_empty_then_call(Expression::new_promise_resolve(self))
     };
+
     Some(Expression::new_callee_then_call(first_job, default_expr, self))
+  }
+
+  /// `init_a()` or `(init_a(), init_b())` for wrapped ESM targets with no trailing expression.
+  fn wrapped_esm_init_targets_expr(
+    &self,
+    targets: &[WrappedEsmInitTarget],
+  ) -> Option<Expression<'ast>> {
+    match targets {
+      [] => None,
+      [target] => Some(self.wrapped_esm_init_target_call_expr(*target, SPAN)),
+      _ => {
+        let mut expressions = allocator::Vec::with_capacity_in(targets.len(), self);
+        expressions.extend(
+          targets.iter().map(|target| self.wrapped_esm_init_target_call_expr(*target, SPAN)),
+        );
+        Some(Expression::new_parenthesized_expression(
+          SPAN,
+          Expression::new_sequence_expression(SPAN, expressions, self),
+          self,
+        ))
+      }
+    }
   }
 
   /// `<callee>.then()`

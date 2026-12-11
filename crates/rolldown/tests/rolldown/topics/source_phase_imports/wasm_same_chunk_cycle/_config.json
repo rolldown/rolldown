@@ -1,0 +1,14 @@
+{
+  "snapshot": false,
+  "config": {
+    "platform": "node"
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    },
+    {
+      "strictExecutionOrder": true
+    }
+  ]
+}

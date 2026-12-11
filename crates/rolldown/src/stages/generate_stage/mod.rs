@@ -283,7 +283,7 @@ impl<'a> GenerateStage<'a> {
     // See internal-docs/inline-common-chunks/implementation.md ("Deconflicting").
     let inline_naming_inputs = self.inline_naming_inputs(&chunk_graph);
     let generated_source_phase_refs =
-      self.collect_generated_source_phase_refs(&chunk_graph, &inline_naming_inputs);
+      self.collect_generated_source_phase_refs(&chunk_graph, &order_state, &inline_naming_inputs);
     let node_require_ref = self
       .options
       .polyfill_require_for_esm_format_with_node_platform()
@@ -964,6 +964,7 @@ impl<'a> GenerateStage<'a> {
   fn collect_generated_source_phase_refs(
     &self,
     chunk_graph: &ChunkGraph,
+    order_wrap_state: &order_wrap_state::OrderWrapState,
     inline_naming_inputs: &FxHashMap<ChunkIdx, InlineNamingInput>,
   ) -> FxHashMap<ChunkIdx, FxHashSet<SymbolRef>> {
     let mut result = FxHashMap::default();
@@ -987,6 +988,9 @@ impl<'a> GenerateStage<'a> {
         {
           continue;
         }
+        let Some(importer_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else {
+          continue;
+        };
         let meta = &self.link_output.metas[module_idx];
         for (stmt_idx, stmt_info) in self.link_output.stmt_infos[module_idx].iter_enumerated() {
           if !meta.stmt_info_included.has_bit(stmt_idx) {
@@ -1003,10 +1007,12 @@ impl<'a> GenerateStage<'a> {
             if !importee_meta.is_included {
               continue;
             }
-            if let Some(default_ref) = ChunkGraph::same_chunk_source_phase_default_symbol(
+            if let Some(default_ref) = chunk_graph.same_chunk_source_phase_default_symbol(
+              importer_chunk_idx,
               rec,
               importee,
               importee_meta,
+              order_wrap_state,
               self.options,
             ) {
               let printed_ref = self.link_output.symbol_db.canonical_ref_for(

@@ -566,6 +566,7 @@ impl GenerateStage<'_> {
     }
     let runtime = self.link_output.runtime.id();
     let mut plan = OrderWrapPlan::default();
+    let mut live_chunk_count = None;
     for (&target, entries) in &self.link_output.entries {
       let [entry] = entries.as_slice() else { continue };
       let Some(&facade) = chunk_graph.entry_module_to_entry_chunk.get(&target) else { continue };
@@ -595,19 +596,31 @@ impl GenerateStage<'_> {
       }
 
       plan.insert(target);
-      order_state.insert_simulated_facade_namespace(
-        module.namespace_object_ref,
+      if self.dynamic_entry_needs_simulated_facade_namespace(
+        chunk_graph,
         host,
-        RuntimeHelper::ExportAll,
-        self.simulated_facade_namespace_exports(target),
-        sites.map(|site| site.0),
-      );
+        target,
+        None,
+        &mut live_chunk_count,
+        1,
+      ) {
+        order_state.insert_simulated_facade_namespace(
+          module.namespace_object_ref,
+          host,
+          RuntimeHelper::ExportAll,
+          self.simulated_facade_namespace_exports(target),
+          sites.map(|site| site.0),
+        );
+      }
       let namespaces = &mut chunk_graph.common_chunk_exported_facade_chunk_namespace;
       namespaces.entry(host).or_default().insert(target);
       chunk_graph.entry_module_to_entry_chunk.insert(target, host);
       chunk_graph
         .post_chunk_optimization_operations
         .insert(facade, PostChunkOptimizationOperation::Removed);
+      if let Some(count) = &mut live_chunk_count {
+        *count = count.saturating_sub(1);
+      }
     }
     (!plan.is_empty()).then_some(OrderAnalysis { plan })
   }
@@ -1081,7 +1094,16 @@ impl GenerateStage<'_> {
         let entry_module = self.link_output.module_table[entry_module_idx]
           .as_normal()
           .expect("dynamic entry should be a normal module");
-        let namespace_exports = self.simulated_facade_namespace_exports(entry_module_idx);
+        let namespace_exports = self
+          .dynamic_entry_needs_simulated_facade_namespace(
+            chunk_graph,
+            entry_chunk_idx,
+            entry_module_idx,
+            None,
+            &mut Some(0),
+            0,
+          )
+          .then(|| self.simulated_facade_namespace_exports(entry_module_idx));
         let bits = chunk_graph.chunk_table[entry_chunk_idx].bits.clone();
         let entry_chunk = &mut chunk_graph.chunk_table[entry_chunk_idx];
         entry_chunk.kind = ChunkKind::Common;
@@ -1094,13 +1116,15 @@ impl GenerateStage<'_> {
           .entry(entry_chunk_idx)
           .or_default()
           .insert(entry_module_idx);
-        order_state.insert_simulated_facade_namespace(
-          entry_module.namespace_object_ref,
-          entry_chunk_idx,
-          RuntimeHelper::ExportAll,
-          namespace_exports,
-          importer_sites.iter().map(|importer| importer.module_idx),
-        );
+        if let Some(namespace_exports) = namespace_exports {
+          order_state.insert_simulated_facade_namespace(
+            entry_module.namespace_object_ref,
+            entry_chunk_idx,
+            RuntimeHelper::ExportAll,
+            namespace_exports,
+            importer_sites.iter().map(|importer| importer.module_idx),
+          );
+        }
         created = true;
         continue;
       }
@@ -1202,6 +1226,7 @@ impl GenerateStage<'_> {
     let dynamic_importers =
       self.live_dynamic_importers(chunk_graph, entries_to_restore.iter().copied());
     let mut recorded_simulated_namespace = false;
+    let mut live_chunk_count = None;
 
     for entry_module_idx in entries_to_restore {
       // Every live importer is a dynamic one, so every entry path into this module is an `import()`
@@ -1277,17 +1302,26 @@ impl GenerateStage<'_> {
             .is_some_and(|entries| entries.contains(&entry_module_idx)),
           "optimizer-eliminated dynamic facade should publish its namespace from the host chunk",
         );
-        let entry_module = self.link_output.module_table[entry_module_idx]
-          .as_normal()
-          .expect("dynamic entry should be a normal module");
-        order_state.insert_simulated_facade_namespace(
-          entry_module.namespace_object_ref,
+        if self.dynamic_entry_needs_simulated_facade_namespace(
+          chunk_graph,
           entry_host_chunk,
-          RuntimeHelper::ExportAll,
-          self.simulated_facade_namespace_exports(entry_module_idx),
-          importer_sites.iter().map(|importer| importer.module_idx),
-        );
-        recorded_simulated_namespace = true;
+          entry_module_idx,
+          None,
+          &mut live_chunk_count,
+          0,
+        ) {
+          let entry_module = self.link_output.module_table[entry_module_idx]
+            .as_normal()
+            .expect("dynamic entry should be a normal module");
+          order_state.insert_simulated_facade_namespace(
+            entry_module.namespace_object_ref,
+            entry_host_chunk,
+            RuntimeHelper::ExportAll,
+            self.simulated_facade_namespace_exports(entry_module_idx),
+            importer_sites.iter().map(|importer| importer.module_idx),
+          );
+          recorded_simulated_namespace = true;
+        }
         continue;
       }
       let Some(&facade_chunk_idx) = facade_chunk_indices.first() else {
@@ -1313,6 +1347,7 @@ impl GenerateStage<'_> {
       for facade_chunk_idx in facade_chunk_indices {
         chunk_graph.post_chunk_optimization_operations.remove(&facade_chunk_idx);
       }
+      live_chunk_count = None;
     }
     recorded_simulated_namespace
   }

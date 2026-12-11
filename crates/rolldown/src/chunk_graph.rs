@@ -11,7 +11,9 @@ use rolldown_common::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  SharedOptions, stages::link_stage::LinkStageOutput, types::linking_metadata::LinkingMetadata,
+  SharedOptions,
+  stages::{generate_stage::order_wrap_state::OrderWrapState, link_stage::LinkStageOutput},
+  types::linking_metadata::LinkingMetadata,
 };
 
 #[derive(Debug)]
@@ -335,16 +337,19 @@ impl ChunkGraph {
       || self.lazy_dynamic_defer_host(module, meta).is_some()
   }
 
-  /// If a live `import.source()` record will be rewritten to read `importee`'s `default` export
-  /// directly (without a synthesized namespace object), returns that `default` symbol.
+  /// If a live `import.source()` record in `importer_chunk_idx` will be rewritten to read
+  /// `importee`'s `default` export directly (without a synthesized namespace object), returns that
+  /// `default` symbol.
   pub fn same_chunk_source_phase_default_symbol(
+    &self,
+    importer_chunk_idx: ChunkIdx,
     rec: &ResolvedImportRecord,
     importee: &NormalModule,
     importee_meta: &LinkingMetadata,
+    order_wrap_state: &OrderWrapState,
     options: &NormalizedBundlerOptions,
   ) -> Option<SymbolRef> {
-    if !options.code_splitting.is_disabled()
-      || rec.kind != ImportKind::DynamicImport
+    if rec.kind != ImportKind::DynamicImport
       || !rec.is_source_phase()
       || rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
       || (options.is_dev_mode_enabled() && is_lazy_proxy(&importee.id))
@@ -352,9 +357,35 @@ impl ChunkGraph {
       return None;
     }
 
-    matches!(importee_meta.wrap_kind(), WrapKind::Esm)
-      .then(|| importee_meta.source_phase_default_symbol(importee))
-      .flatten()
+    if options.code_splitting.is_disabled() {
+      return matches!(importee_meta.wrap_kind(), WrapKind::Esm)
+        .then(|| importee_meta.source_phase_default_symbol(importee))
+        .flatten();
+    }
+
+    let importee_idx = importee.idx;
+    if options.preserve_modules
+      || self.dynamic_import_reads_defer_bindings(importee_idx, importee_meta, false)
+      || self.entry_module_to_entry_chunk.get(&importee_idx) != Some(&importer_chunk_idx)
+      || self.module_to_chunk[importee_idx] != Some(importer_chunk_idx)
+      || !self
+        .common_chunk_exported_facade_chunk_namespace
+        .get(&importer_chunk_idx)
+        .is_some_and(|set| set.contains(&importee_idx))
+      || matches!(importee_meta.wrap_kind(), WrapKind::Cjs)
+    {
+      return None;
+    }
+
+    if order_wrap_state.consumer_local_namespace_targets(importee_idx).is_none()
+      && order_wrap_state
+        .esm_init_target(importee_idx, importee_meta)
+        .is_some_and(|target| target.tla_tainted)
+    {
+      return None;
+    }
+
+    importee_meta.source_phase_default_symbol(importee)
   }
 
   /// For an ESM module of a deferred closure, the chunk that holds the code of the module and does

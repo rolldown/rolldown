@@ -1,0 +1,19 @@
+{
+  "_comment": "When `shared.js` and `add.wasm?phase=source` live in the same chunk and `other.js` dynamically imports `add.wasm` from another chunk, `shared.js` gets `Promise.resolve(add_default)` while the host chunk still keeps and exports `add_exports` for `other.js`.",
+  "config": {
+    "platform": "node",
+    "input": [
+      { "name": "entry1", "import": "./entry1.js" },
+      { "name": "entry2", "import": "./entry2.js" },
+      { "name": "other", "import": "./other.js" }
+    ],
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "shared",
+          "test": "shared\\.js|add\\.wasm"
+        }
+      ]
+    }
+  }
+}

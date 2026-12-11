@@ -1,12 +1,14 @@
 {
   "snapshot": false,
   "config": {
-    "platform": "node",
-    "codeSplitting": false
+    "platform": "node"
   },
   "configVariants": [
     {
       "format": "cjs"
+    },
+    {
+      "codeSplitting": false
     },
     {
       "minify": true

@@ -20,11 +20,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import source wasm from "./assets/add-DkMAU0Nf.wasm";
-// HIDDEN [\0rolldown/runtime.js]
-// add.wasm?phase=source
-var add_exports = /* @__PURE__ */ __exportAll({ default: () => wasm });
 // main.js
-const loadWasm = () => Promise.resolve().then(() => add_exports).then((m) => m.default);
+const loadWasm = () => Promise.resolve().then().then(() => wasm);
 export { loadWasm, wasm, wasm as wasmFromDep };
 
 ```

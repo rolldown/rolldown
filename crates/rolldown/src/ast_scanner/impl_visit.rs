@@ -602,20 +602,19 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     walk_js::walk_jsx_closing_element(self, it);
   }
 
-  fn visit_export_default_declaration(&mut self, it: &ast::ExportDefaultDeclaration<'ast>) {
-    // Mark export default declarations with anonymous function/class expressions
-    // so that __name helper will be included in the runtime
-    use ast::ExportDefaultDeclarationKind;
-    match &it.declaration {
-      ExportDefaultDeclarationKind::FunctionDeclaration(func) if func.id.is_none() => {
-        self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
+  fn visit_export_default_declaration_kind(
+    &mut self,
+    it: &ast::ExportDefaultDeclarationKind<'ast>,
+  ) {
+    match it {
+      ast::ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
+        self.visit_function_decl(func, ScopeFlags::Function);
       }
-      ExportDefaultDeclarationKind::ClassDeclaration(class) if class.id.is_none() => {
-        self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
+      ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+        self.visit_class_decl(class);
       }
-      _ => {}
+      _ => walk_js::walk_export_default_declaration_kind(self, it),
     }
-    walk_js::walk_export_default_declaration(self, it);
   }
 }
 

@@ -16,7 +16,6 @@ use rolldown_common::{
   split_module_id,
 };
 use rolldown_resolver::{ResolveError, Resolver};
-use rolldown_utils::dashmap::FxDashSet;
 use tracing::Instrument;
 
 use crate::{
@@ -27,6 +26,7 @@ use crate::{
     module_cache_recorder::{ModuleCacheRecorder, RecordedAction, SharedModuleCacheRecorder},
     module_meta_store::SharedModuleMetaStore,
     plugin_context_resolve_options::PluginContextResolveOptions,
+    watch_files::WatchFiles,
   },
   utils::resolve_id_check_external::resolve_id_check_external,
 };
@@ -43,7 +43,7 @@ pub struct NativePluginContextImpl {
   pub(crate) plugin_driver: Weak<PluginDriver>,
   pub(crate) file_emitter: SharedFileEmitter,
   pub(crate) options: SharedNormalizedBundlerOptions,
-  pub(crate) watch_files: Arc<FxDashSet<ArcStr>>,
+  pub(crate) watch_files: Arc<WatchFiles>,
   pub(crate) module_infos: SharedModuleInfoDashMap,
   pub(crate) module_side_effects_overrides: SharedModuleSideEffectsOverrides,
   pub(crate) tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,

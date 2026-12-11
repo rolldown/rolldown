@@ -79,7 +79,7 @@ impl BundleHandle {
   /// Get the watch files collected during this bundle.
   ///
   /// These files should trigger a rebuild in watch mode when modified.
-  pub fn watch_files(&self) -> &Arc<rolldown_utils::dashmap::FxDashSet<arcstr::ArcStr>> {
+  pub fn watch_files(&self) -> &Arc<rolldown_plugin::WatchFiles> {
     &self.plugin_driver.watch_files
   }
 

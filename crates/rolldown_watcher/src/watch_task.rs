@@ -193,6 +193,16 @@ impl WatchTask {
     }
   }
 
+  /// Wait until a running close of the previous build's result ends. The end of a close clears
+  /// plugin driver state that the next build shares, such as the emitted files, so it must not
+  /// come during the next build. Vite closes each result in `BUNDLE_END` and does not wait.
+  pub(crate) async fn wait_for_last_close(&self) {
+    let Some(handle) = self.bundler.lock().await.last_bundle_handle.clone() else {
+      return;
+    };
+    handle.wait_for_running_close().await;
+  }
+
   /// Start event data for this task
   pub(crate) fn start_event_data(&self, task_index: WatchTaskIdx) -> BundleStartEventData {
     BundleStartEventData { task_index }

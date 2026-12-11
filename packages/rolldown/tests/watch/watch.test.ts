@@ -555,6 +555,131 @@ test.concurrent(
   },
 );
 
+// Vite closes each result in `BUNDLE_END` and does not wait. The end of a close clears plugin state
+// that the next build shares, such as the emitted files, so the next build waits for a running close.
+test.concurrent(
+  'watch starts a rebuild after a running result close ends',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-running-result-close',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuildStarted!: () => void;
+    const rebuildStarted = new Promise<void>((resolve) => (resolveRebuildStarted = resolve));
+    let resolveFirstClosed!: () => void;
+    const firstClosed = new Promise<void>((resolve) => (resolveFirstClosed = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'slow-close',
+          buildStart() {
+            build++;
+            order.push(`buildStart ${build}`);
+            this.emitFile({ type: 'asset', fileName: `start-${build}.txt`, source: '' });
+          },
+          async load() {
+            // Without the wait, the first close would end during this build.
+            if (build === 2) {
+              await firstClosed;
+              await sleep(50);
+            }
+            return null;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) {
+              await rebuildStarted;
+              await sleep(100);
+            }
+            order.push(`closeBundle ${closing}`);
+            if (closing === 1) resolveFirstClosed();
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleStarts = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_START' && ++bundleStarts === 2) resolveRebuildStarted();
+      if (event.code === 'BUNDLE_END') closes.push(event.result.close());
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['buildStart 1', 'closeBundle 1', 'buildStart 2', 'closeBundle 2']);
+    expect(fs.existsSync(path.join(outputDir, 'start-2.txt'))).toBe(true);
+  },
+);
+
+// The rebuild waits for the running close, which waits for the watcher to close. As for an event
+// callback, the close request ends the wait of the rebuild.
+test.concurrent(
+  'watch closes when a running result close awaits watcher.close() before a rebuild',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-running-result-close-watcher-close',
+      retryCount,
+    );
+    let build = 0;
+    const events: string[] = [];
+    let resolveRebuildStarted!: () => void;
+    const rebuildStarted = new Promise<void>((resolve) => (resolveRebuildStarted = resolve));
+    const watcher: RolldownWatcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'close-watcher',
+          buildStart() {
+            build++;
+          },
+          async closeBundle() {
+            events.push(`closeBundle ${build}`);
+            await rebuildStarted;
+            await watcher.close();
+            events.push('watcher.close() resolved');
+          },
+        },
+      ],
+    });
+    const closed = new Promise<void>((resolve) => watcher.on('close', () => resolve()));
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleStarts = 0;
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_START' && ++bundleStarts === 2) resolveRebuildStarted();
+      if (event.code === 'BUNDLE_END') void event.result.close();
+    });
+    await waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await closed;
+    await expect.poll(() => events).toEqual(['closeBundle 1', 'watcher.close() resolved']);
+    expect(build).toBe(1);
+  },
+);
+
 test.concurrent(
   'watch BUNDLE_END event output + "file" option',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },

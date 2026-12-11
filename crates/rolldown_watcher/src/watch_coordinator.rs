@@ -205,6 +205,10 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
         return false;
       }
 
+      if !self.await_handler_or_close(self.tasks[task_index].wait_for_last_close()).await {
+        return false;
+      }
+
       let task = &mut self.tasks[task_index];
       match task.build(task_index).await {
         Ok(BuildOutcome::Success(data)) => {
@@ -249,12 +253,13 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
     self.await_handler_or_close(self.handler.on_restart()).await
   }
 
-  /// Await a consumer event callback while keeping close re-entrant.
+  /// Await a consumer event callback, or a running close of the previous build, while keeping close
+  /// re-entrant.
   ///
-  /// A callback may call and await `watcher.close()`. Waiting only for the callback would deadlock:
-  /// close waits for this coordinator, while the coordinator waits for the callback. On close, drop
-  /// only the Rust-side wait for the callback; the JavaScript promise keeps running, and the
-  /// coordinator performs the complete close sequence before `watcher.close()` resolves.
+  /// A callback or a `closeBundle` hook may call and await `watcher.close()`. Waiting only for it
+  /// would deadlock: close waits for this coordinator, while the coordinator waits for the callback.
+  /// On close, drop only the Rust-side wait for the callback; the JavaScript promise keeps running,
+  /// and the coordinator performs the complete close sequence before `watcher.close()` resolves.
   async fn await_handler_or_close<F>(&self, handler: F) -> bool
   where
     F: Future<Output = ()>,

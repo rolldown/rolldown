@@ -124,7 +124,7 @@ impl GenerateStage<'_> {
           // in the carrier, so it fails the build here instead.
           if ast.program().body.iter().any(oxc::ast::ast::Statement::is_module_declaration) {
             diagnostics.push(BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
-              "`experimentalInlineCommonChunks`: module `{}` keeps an import or export declaration after finalization, which cannot be printed inside a shared chunk factory; keep it a file with the option's `exclude` until this is fixed.",
+              "`inlineChunks`: module `{}` keeps an import or export declaration after finalization, which cannot be printed inside a shared chunk factory; keep it a file with the option's `exclude` until this is fixed.",
               module.stable_id
             )));
           }

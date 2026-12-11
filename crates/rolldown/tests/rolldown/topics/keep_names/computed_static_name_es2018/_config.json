@@ -1,0 +1,11 @@
+{
+  "config": {
+    "external": ["node:assert"],
+    "keepNames": true,
+    "transform": {
+      "target": "es2018"
+    }
+  },
+  "_comment": "Same as computed_static_name, for the `__name(...)` calls outside the class body (no class static blocks or class fields).",
+  "snapshot": false
+}

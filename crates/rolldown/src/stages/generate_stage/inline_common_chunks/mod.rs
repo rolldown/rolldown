@@ -1,4 +1,4 @@
-//! `output.codeSplitting.experimentalInlineCommonChunks`.
+//! `output.codeSplitting.inlineChunks`.
 //!
 //! A selected common chunk ("record") is not written as a file. Every file that carries it (a
 //! reader, unless every known entry loading path already registers it, or the loader an `import()`
@@ -57,7 +57,7 @@ pub struct InlineRecord {
   pub loader: Option<ChunkIdx>,
 }
 
-/// The bindings `experimentalInlineCommonChunks` adds to one output file,
+/// The bindings `inlineChunks` adds to one output file,
 /// named by that file's deconflict pass together with everything else it declares.
 #[derive(Debug)]
 pub struct FileInlineNames {

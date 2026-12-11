@@ -7,12 +7,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-// lib.js
-var lib_exports = /* @__PURE__ */ __exportAll({ tryPatchHandler: () => tryPatchHandler });
 function tryPatchHandler(taskRoot, handlerPath) {
 	__require(taskRoot);
 }
 // main.js
-console.log(lib_exports);
+console.log(/* @__PURE__ */ __exportAll({ tryPatchHandler: () => tryPatchHandler }));
 
 ```

@@ -177,11 +177,11 @@ pub async fn create_ecma_view(
     json_module_none_self_reference_included_symbol: None,
     cjs_reexport_import_record_ids,
     dynamic_import_called_names,
+    dynamic_import_rec_exports_usage,
     import_defer_scan,
   };
 
-  let ecma_related =
-    EcmaRelated { ast, symbols, dynamic_import_rec_exports_usage, preserve_jsx, stmt_infos };
+  let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })
 }
 

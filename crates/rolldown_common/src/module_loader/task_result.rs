@@ -1,14 +1,13 @@
 use crate::{
   ImportAttributes, ImportRecordIdx, Module, ModuleId, ModuleIdx, RawImportRecord, ResolvedId,
-  StmtInfos, SymbolRefDbForModule, dynamic_import_usage::DynamicImportExportsUsage,
-  side_effects::DeterminedSideEffects, types::lazy_barrel::BarrelInfo,
+  StmtInfos, SymbolRefDbForModule, side_effects::DeterminedSideEffects,
+  types::lazy_barrel::BarrelInfo,
 };
 use arcstr::ArcStr;
 use oxc::span::Span;
 use oxc_index::IndexVec;
 use rolldown_ecmascript::EcmaAst;
 use rolldown_error::BuildDiagnostic;
-use rustc_hash::FxHashMap;
 
 pub struct NormalModuleTaskResult {
   pub module: Module,
@@ -37,7 +36,6 @@ pub struct ExternalModuleTaskResult {
 pub struct EcmaRelated {
   pub ast: EcmaAst,
   pub symbols: SymbolRefDbForModule,
-  pub dynamic_import_rec_exports_usage: FxHashMap<ImportRecordIdx, DynamicImportExportsUsage>,
   /// Whether JSX syntax is preserved for this module, determined per-module
   /// during transformation based on the resolved tsconfig.
   pub preserve_jsx: bool,

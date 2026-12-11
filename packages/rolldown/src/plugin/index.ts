@@ -61,6 +61,7 @@ export type ImportKind = BindingHookResolveIdExtraArgs['kind'];
  * Set it via the {@linkcode Plugin.meta | meta} property of the plugin object.
  *
  * @category Plugin APIs
+ * @since 1.1.5
  */
 export interface PluginMeta {
   /**
@@ -111,6 +112,8 @@ export interface ModuleOptions {
    *   };
    * }
    * ```
+   *
+   * @since 1.1.5
    */
   description?: string;
   packageJsonPath?: string;
@@ -222,6 +225,8 @@ export interface SourceDescription
    *   }
    * }
    * ```
+   *
+   * @since 1.3.4
    */
   declaredModuleSize?: number;
 }
@@ -230,6 +235,7 @@ export interface SourceDescription
  * Argument passed to the {@linkcode FunctionPluginHooks.resolveFileUrl | resolveFileUrl} hook.
  *
  * @category Plugin APIs
+ * @since 1.2.1
  */
 export interface ResolveFileUrlArgs {
   /**
@@ -262,6 +268,7 @@ export interface ResolveFileUrlArgs {
    * `import.meta.ROLLUP_FILE_URL_<referenceId>` form never carries a `urlId`.
    *
    * @experimental This API may change in minor versions.
+   * @since 1.2.1
    */
   urlId?: string | undefined;
 }
@@ -299,7 +306,8 @@ export interface ResolveIdExtraOptions {
    */
   attributes: Record<string, string>;
   /**
-   * The `importer` without its import attributes. Use it to read or compare the importing file.
+   * The `importer` without its source phase marker and import attributes. Use it to read or
+   * compare the importing file.
    *
    * `undefined` when `importer` is `undefined`.
    */
@@ -311,13 +319,24 @@ export interface ResolveIdExtraOptions {
    * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`.
    */
   importerAttributes: Record<string, string>;
+  /**
+   * `'source'` when the importer is the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), for example the
+   * module that a `.wasm` file gives to `import source`, and `'evaluation'` for other importers.
+   *
+   * The phase of the import being resolved is not given: the phase does not change which module a
+   * specifier resolves to.
+   */
+  importerPhase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.3.0
+ */
 export interface LoadExtraOptions {
   /**
-   * The module id without import attributes. Read the file from it. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes. Read the file from it.
    */
   rawId: string;
   /**
@@ -326,14 +345,23 @@ export interface LoadExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules. The source module gives the source of the file at `rawId`, for example the
+   * `WebAssembly.Module` of a `.wasm` file.
+   */
+  phase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.4.0
+ */
 export interface TransformExtraOptions {
   moduleType: ModuleType;
   /**
-   * The module id without import attributes. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes.
    */
   rawId: string;
   /**
@@ -342,6 +370,12 @@ export interface TransformExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules.
+   */
+  phase: 'evaluation' | 'source';
   /**
    * @experimental
    */
@@ -537,7 +571,7 @@ export interface FunctionPluginHooks {
     importer: string | undefined,
     extraOptions: Pick<
       ResolveIdExtraOptions,
-      'attributes' | 'importerRawId' | 'importerAttributes'
+      'attributes' | 'importerRawId' | 'importerAttributes' | 'importerPhase'
     >,
   ) => ResolveIdResult;
 
@@ -554,9 +588,9 @@ export interface FunctionPluginHooks {
   [DEFINED_HOOK_NAMES.load]: (
     this: PluginContext,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from
      * {@linkcode LoadExtraOptions.rawId | options.rawId}.
      */
     id: string,
@@ -579,9 +613,9 @@ export interface FunctionPluginHooks {
     this: TransformPluginContext,
     code: string,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from `meta.rawId`.
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from `meta.rawId`.
      */
     id: string,
     meta: TransformExtraOptions,
@@ -689,6 +723,7 @@ export interface FunctionPluginHooks {
    * {@include ./docs/plugin-hooks-resolvefileurl.md}
    *
    * @group Output Generation Hooks
+   * @since 1.2.1
    */
   [DEFINED_HOOK_NAMES.resolveFileUrl]: (
     this: PluginContext,
@@ -979,6 +1014,7 @@ interface OutputPlugin
    * surfaced by tooling that inspects a build. See {@linkcode PluginMeta}.
    *
    * @experimental
+   * @since 1.1.5
    */
   meta?: PluginMeta;
 }

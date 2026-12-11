@@ -156,6 +156,8 @@ pub enum EventKind {
   ///
   /// {@include ../docs/checks-ineffective-chunk-optimization.md}
   IneffectiveChunkOptimization = 58,
+  NonExternalSourcePhaseImportError = 59,
+  SourcePhaseFormatUnsupportedError = 60,
 }
 
 impl Display for EventKind {
@@ -195,6 +197,8 @@ impl Display for EventKind {
       EventKind::ExternalModulesCannotBeTransformedToModulesError => {
         write!(f, "EXTERNAL_MODULES_CANNOT_BE_TRANSFORMED_TO_MODULES")
       }
+      EventKind::NonExternalSourcePhaseImportError => write!(f, "NON_EXTERNAL_SOURCE_PHASE_IMPORT"),
+      EventKind::SourcePhaseFormatUnsupportedError => write!(f, "SOURCE_PHASE_FORMAT_UNSUPPORTED"),
 
       // --- Derived from esbuild
       EventKind::AssignToImportError => write!(f, "ASSIGN_TO_IMPORT"),

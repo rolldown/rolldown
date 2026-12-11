@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use rolldown_common::{
   AddonRenderContext, ChunkIdx, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, ExportsKind,
-  ExternalModule, ImportKind, ImportRecordMeta, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY,
-  Specifier, StaticImport, SymbolRef, WrapKind,
+  ExternalModule, ImportKind, ModuleIdx, NamedImport, RUNTIME_MODULE_KEY, Specifier, StaticImport,
+  SymbolRef, WrapKind,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -20,6 +20,7 @@ use super::{
 };
 use crate::{
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
+  hmr::module_graph_delta::RowsSession,
   types::generator::GenerateContext,
   utils::{
     chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
@@ -87,18 +88,11 @@ pub fn render_esm<'code>(
   if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
     if matches!(entry_module.exports_kind, ExportsKind::Esm) {
       for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        let importee = &ctx.link_output.module_table[importee_idx];
-        if let Some(m) = importee.as_external() {
-          let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
-          // The attributes are part of the external module in both modes, so every import and
-          // re-export of it carries them.
-          let with_clause = m.attributes.to_with_clause(ctx.options.charset.is_ascii());
-          source_joiner.append_source(concat_string!(
-            "export * from ",
-            to_ecma_string_literal(&ext_name, ctx.options.charset.is_ascii()),
-            with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
-            "\n"
-          ));
+        if ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_idx)) {
+          continue;
+        }
+        if let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_idx, false) {
+          source_joiner.append_source(stmt);
         }
       }
     }
@@ -140,16 +134,14 @@ fn render_chunk_content(
     return;
   }
   // Dev chunks register graph rows for HMR after the runtime is available and before the user modules run.
-  let mut dev_graph_prelude = if ctx.options.is_dev_mode_enabled() {
+  let mut dev_graph_prelude = ctx.dev_rows.and_then(|dev_rows| {
     crate::hmr::module_graph_delta::render_register_graph_source(
       &ctx.link_output.module_table,
       ctx.chunk.modules.iter().copied(),
       &ctx.link_output.user_defined_entry_modules,
-      None,
+      RowsSession::Build(dev_rows),
     )
-  } else {
-    None
-  };
+  });
   // The per-module runtime checks below are reached through `take_if`, so they run only
   // while a prelude is still pending — never in production, and at most until the runtime
   // module is found in dev.
@@ -465,7 +457,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
       StaticImport::External(importee_id) => {
         let named_imports = direct_external_imports.get(&importee_id);
         let factory = require_import.filter(|&(module, _)| module == importee_id);
-        if named_imports.is_none() && factory.is_none() {
+        let hoisted_star =
+          ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_id));
+        if named_imports.is_none() && factory.is_none() && !hoisted_star {
           continue;
         }
         let importee = &ctx.link_output.module_table[importee_id]
@@ -479,7 +473,7 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             named_imports.iter(),
             &mut has_importee_imported,
             &mut rendered_external_import_namespace_modules,
-            has_evaluation_phase_import(ctx, importee_id),
+            has_evaluation_phase_import(ctx, importee_id, named_imports),
           );
         }
         if let Some((_, name)) = factory {
@@ -490,6 +484,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
             importee.attributes.to_with_clause(ascii_only),
             ascii_only,
           );
+        }
+        if hoisted_star && let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_id, true) {
+          s += &stmt;
         }
         continue;
       }
@@ -566,24 +563,47 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
   (!s.is_empty()).then_some(s)
 }
 
-/// The call in the init chunk of a deferred module (`plan_lazy_host_inits`): `init_x();`, or
-/// `await init_x();` when the module can evaluate top-level await. The init chunk imports
-/// `init_x` from the host of the module.
+fn render_esm_entry_star_reexport(
+  ctx: &GenerateContext<'_>,
+  importee_idx: ModuleIdx,
+  semicolon: bool,
+) -> Option<String> {
+  let m = ctx.link_output.module_table[importee_idx].as_external()?;
+  let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
+  let ascii_only = ctx.options.charset.is_ascii();
+  // The attributes are part of the external module in both modes, so every import and re-export of
+  // it carries them.
+  let with_clause = m.attributes.to_with_clause(ascii_only);
+  Some(concat_string!(
+    "export * from ",
+    to_ecma_string_literal(&ext_name, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    if semicolon { ";\n" } else { "\n" }
+  ))
+}
+
+/// The calls in the init chunk of one or more deferred modules (`plan_lazy_host_inits`):
+/// `init_x();`, or `await init_x();` when the module can evaluate top-level await. The init chunk
+/// imports each `init_x` from the host of the modules.
 /// See internal-docs/import-defer/implementation.md ("Init after the import of a host").
 fn render_lazy_host_init_call(ctx: &GenerateContext<'_>) -> Option<String> {
-  let (_, module) = *ctx.chunk_graph.lazy_host_inits.host_by_init_chunk.get(&ctx.chunk_idx)?;
-  let target = ctx.esm_init_target(module)?;
-  let name = ctx.finalized_string_pattern_for_symbol_ref(
-    target.wrapper_ref,
-    ctx.chunk_idx,
-    &ctx.chunk.canonical_names,
-  );
-  let name = escape_non_ascii(&name, ctx.options.charset.is_ascii());
-  Some(if target.tla_tainted {
-    concat_string!("await ", name, "();\n")
-  } else {
-    concat_string!(name, "();\n")
-  })
+  let init_chunk = ctx.chunk_graph.lazy_host_inits.host_by_init_chunk.get(&ctx.chunk_idx)?;
+  let mut code = String::new();
+  for &module in &init_chunk.modules {
+    let Some(target) = ctx.esm_init_target(module) else { continue };
+    let name = ctx.finalized_string_pattern_for_symbol_ref(
+      target.wrapper_ref,
+      ctx.chunk_idx,
+      &ctx.chunk.canonical_names,
+    );
+    let name = escape_non_ascii(&name, ctx.options.charset.is_ascii());
+    if target.tla_tainted {
+      code.push_str("await ");
+    }
+    code.push_str(&name);
+    code.push_str("();\n");
+  }
+  (!code.is_empty()).then_some(code)
 }
 
 /// Whether `named_import` comes from `import defer * as ns from '...'`.
@@ -597,21 +617,55 @@ fn is_defer_phase_import(
     .is_some_and(|module| module.import_records[named_import.record_idx].is_defer_phase())
 }
 
-/// Whether a module of this chunk imports the external in the evaluation phase. `import defer`
-/// does not evaluate the external when the chunk loads. Thus, an external that this chunk imports
-/// only in the defer phase gets no bare `import 'ext'` for its side effects.
-fn has_evaluation_phase_import(ctx: &GenerateContext<'_>, external_idx: ModuleIdx) -> bool {
-  !ctx.options.experimental.is_import_defer_enabled()
-    || ctx.chunk.modules.iter().any(|module_idx| {
-      ctx.link_output.module_table[*module_idx].as_normal().is_some_and(|module| {
-        module.import_records.iter().any(|rec| {
-          rec.kind == ImportKind::Import
-            && rec.resolved_module == Some(external_idx)
-            && !rec.is_defer_phase()
-            && !rec.meta.contains(ImportRecordMeta::IsExportStar)
-        })
+/// Whether `named_import` comes from `import source x from '...'`.
+fn is_source_phase_import(
+  ctx: &GenerateContext<'_>,
+  importer: ModuleIdx,
+  named_import: &NamedImport,
+) -> bool {
+  ctx.link_output.module_table[importer]
+    .as_normal()
+    .is_some_and(|module| module.import_records[named_import.record_idx].is_source_phase())
+}
+
+/// Whether this chunk imports the external in the evaluation phase. A source phase import never
+/// evaluates the external, and `import defer` does not evaluate it when the chunk loads. Thus, an
+/// external that this chunk imports only in these phases gets no bare `import 'ext'` for its side
+/// effects. See internal-docs/source-phase-imports/implementation.md.
+fn has_evaluation_phase_import(
+  ctx: &GenerateContext<'_>,
+  external_idx: ModuleIdx,
+  named_imports: &[(ModuleIdx, NamedImport)],
+) -> bool {
+  // Only an evaluation phase record adds an external without named imports.
+  if named_imports.is_empty()
+    || named_imports.iter().any(|(importer, named_import)| {
+      !is_source_phase_import(ctx, *importer, named_import)
+        && !is_defer_phase_import(ctx, *importer, named_import)
+    })
+  {
+    return true;
+  }
+  ctx.chunk.modules.iter().any(|&module_idx| {
+    ctx.link_output.module_table[module_idx].as_normal().is_some_and(|module| {
+      let meta = &ctx.link_output.metas[module_idx];
+      module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
+        rec.kind == ImportKind::Import
+          && rec.resolved_module == Some(external_idx)
+          && !rec.is_source_phase()
+          && !rec.is_defer_phase()
+          && ctx.chunk_graph.external_star_needs_chunk_import(
+            ctx.chunk_idx,
+            meta,
+            module_idx,
+            rec_idx,
+            rec.meta,
+            external_idx,
+            ctx.options.format,
+          )
       })
     })
+  })
 }
 
 fn create_import_declaration(
@@ -658,6 +712,23 @@ fn create_import_declaration(
   ret
 }
 
+/// `import source x from 'path'`, with the `with` clause of the external when it has one.
+fn create_source_import_declaration(
+  alias: &str,
+  path: &str,
+  with_clause: Option<String>,
+  ascii_only: bool,
+) -> String {
+  concat_string!(
+    "import source ",
+    alias,
+    " from ",
+    to_ecma_string_literal(path, ascii_only),
+    with_clause.map(|attr| concat_string!(" ", attr)).unwrap_or_default(),
+    ";\n"
+  )
+}
+
 fn render_named_imports<'a, I>(
   ctx: &GenerateContext<'_>,
   importee: &ExternalModule,
@@ -673,6 +744,7 @@ where
   let ascii_only = ctx.options.charset.is_ascii();
   let mut default_alias = vec![];
   let mut rendered_deferred_aliases = FxHashSet::default();
+  let mut rendered_source_aliases = FxHashSet::default();
   let specifiers = named_imports
     .filter_map(|(importer, named_import)| {
       let kind = external_import_kind(ctx, importee, std::iter::once(named_import.imported_as));
@@ -700,6 +772,19 @@ where
             s.push_str(&with_clause);
           }
           s.push_str(";\n");
+        }
+        return None;
+      }
+      if is_source_phase_import(ctx, *importer, named_import) {
+        // `import source x from 'ext'` has exactly one binding, so it is a separate declaration.
+        // It does not count as an import of the external: it does not evaluate it.
+        if rendered_source_aliases.insert(rendered_alias.to_string()) {
+          s.push_str(&create_source_import_declaration(
+            &rendered_alias,
+            &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+            importee.attributes.to_with_clause(ascii_only),
+            ascii_only,
+          ));
         }
         return None;
       }

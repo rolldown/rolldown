@@ -4,6 +4,7 @@ use itertools::Either;
 use memchr::memmem;
 use oxc::{span::SourceType, transformer::TransformOptions};
 use rolldown_common::{LogWithoutPlugin, ModuleType, merge_tsconfig};
+use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedTransformPluginContext;
 use rolldown_utils::{pattern_filter::filter as pattern_filter, url::clean_url};
 
@@ -125,7 +126,7 @@ impl ViteTransformPlugin {
         ctx.add_watch_file(&tsconfig.path.to_string_lossy());
 
         let (merged_options, warnings) = merge_tsconfig(transform_options, &tsconfig, false);
-        for warning in warnings {
+        for warning in BuildDiagnostic::tsconfig_warnings(&tsconfig).chain(warnings) {
           ctx.warn(LogWithoutPlugin {
             message: warning.to_string(),
             id: Some(id.to_string()),

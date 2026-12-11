@@ -1,0 +1,76 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+function init_a() {
+	return (init_a = __esmState((() => {
+		globalThis.calls.push("a");
+		try {
+			globalThis.calls.push(globalThis.readSecond());
+		} catch (error) {
+			globalThis.calls.push(error.name);
+		}
+	}), () => []))(arguments[0]);
+}
+function init_b() {
+	return (init_b = __esmState((() => {
+		globalThis.calls.push("b");
+	}), () => []))(arguments[0]);
+}
+function init_c() {
+	return (init_c = __esmState((() => {
+		globalThis.calls.push("c");
+	}), () => []))(arguments[0]);
+}
+function init_d() {
+	return (init_d = __esmState((() => {
+		globalThis.calls.push("d");
+	}), () => []))(arguments[0]);
+}
+// lib/barrel.js
+function deps_barrel() {
+	return (deps_barrel = __esmState(() => {}, () => [
+		init_a,
+		init_b,
+		init_c,
+		init_d
+	]))(arguments[0]);
+}
+function init_second() {
+	return (init_second = __esmState((() => {}), () => [deps_barrel]))(arguments[0]);
+}
+// setup.js
+globalThis.readSecond = () => (__esmDefer(init_second), 2);
+function init_first() {
+	return (init_first = __esmState((() => {
+		init_a(init_first);
+		init_b(init_first);
+		init_c(init_first);
+		init_d(init_first);
+	}), () => [init_a, deps_barrel]))(arguments[0]);
+}
+function init_third() {
+	return (init_third = __esmState((() => {}), () => [deps_barrel]))(arguments[0]);
+}
+function init_fourth() {
+	return (init_fourth = __esmState((() => {}), () => [deps_barrel]))(arguments[0]);
+}
+// main.js
+init_a();
+init_b();
+init_c();
+init_d();
+const read = () => [
+	(__esmDefer(init_first), 1),
+	(__esmDefer(init_second), 2),
+	(__esmDefer(init_third), 3),
+	(__esmDefer(init_fourth), 4)
+];
+export { read };
+
+```

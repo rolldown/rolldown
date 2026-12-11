@@ -25,6 +25,12 @@ pub fn apply_inner_plugins(
 ) -> ApplyInnerPluginsReturn {
   let mut before_user_plugins = vec![
     Pluginable::new(rolldown_plugin_copy_module::CopyModulePlugin::new(&options.module_types)),
+    // Before the asset module plugin: with `moduleTypes: { '.wasm': 'asset' }`, both load hooks
+    // match the source module of a `.wasm` file, and hooks of the same order run in this order.
+    Pluginable::new(rolldown_plugin_source_phase_wasm::SourcePhaseWasmPlugin::new(
+      options.experimental.wasm_source_phase(options.platform),
+      options.format,
+    )),
     Pluginable::new(rolldown_plugin_asset_module::AssetModulePlugin::new(&options.module_types)),
     Pluginable::new(rolldown_plugin_data_url::DataUrlPlugin::default()),
     Pluginable::new(rolldown_plugin_oxc_runtime::OxcRuntimePlugin),

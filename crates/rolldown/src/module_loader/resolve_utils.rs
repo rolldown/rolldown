@@ -59,6 +59,7 @@ pub async fn resolve_id<Fs: FileSystem>(
     attributes,
     Some(importer.id.raw_id()),
     &importer.attributes,
+    importer.id.is_source_phase(),
     cache_recorder,
   )
   .await

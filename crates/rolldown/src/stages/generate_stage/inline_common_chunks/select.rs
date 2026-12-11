@@ -1,3 +1,4 @@
+use arcstr::ArcStr;
 use itertools::Itertools;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkReasonType, EntryPointKind, ImportKind, ImportRecordMeta,
@@ -21,6 +22,7 @@ use crate::{
 struct SelectionFacts<'a> {
   link_state: &'a CrossChunkLinkState,
   runtime_chunk: ChunkIdx,
+  emitted_files: &'a FxHashMap<ChunkIdx, Vec<ArcStr>>,
   /// Chunks some `import()` resolves to, plus chunks hosting a collapsed dynamic-entry facade.
   dynamic_targets: &'a FxHashSet<ChunkIdx>,
   /// The dynamic targets that are common chunks only because the chunks of these dynamic entry
@@ -201,6 +203,7 @@ impl GenerateStage<'_> {
     // placement from the committed table and asserts it is the same. Dead chunks and self-edges
     // are skipped where the table is read.
     let static_importees = link_state.static_importee_table(chunk_graph);
+    let emitted_files = chunk_graph.emitted_chunk_reference_ids_by_file();
     let dynamic_targets = link_state
       .index_cross_chunk_dynamic_imports
       .iter()
@@ -215,6 +218,7 @@ impl GenerateStage<'_> {
     let facts = SelectionFacts {
       link_state,
       runtime_chunk,
+      emitted_files: &emitted_files,
       dynamic_targets: &dynamic_targets,
       dynamic_entry_hosts: &dynamic_entry_hosts,
       foreign_exported_owner_chunks: &foreign_exported_owner_chunks,
@@ -228,7 +232,7 @@ impl GenerateStage<'_> {
         continue;
       }
       let chunk = &chunk_graph.chunk_table[chunk_idx];
-      match self.keep_as_file_reason(chunk_idx, chunk, chunk_graph, order_state, &facts) {
+      match self.keep_as_file_reason(chunk_idx, chunk, order_state, &facts) {
         Some(reason) => {
           tracing::debug!(
             target: LOG_TARGET,
@@ -304,7 +308,7 @@ impl GenerateStage<'_> {
         is_live,
         |chunk_idx| {
           chunk_graph.chunk_table[chunk_idx].is_user_defined_entry()
-            || chunk_graph.chunk_idx_to_reference_ids.contains_key(&chunk_idx)
+            || emitted_files.contains_key(&chunk_idx)
         },
         |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
         &records,
@@ -478,7 +482,6 @@ impl GenerateStage<'_> {
     &self,
     chunk_idx: ChunkIdx,
     chunk: &Chunk,
-    chunk_graph: &ChunkGraph,
     order_state: &OrderWrapState,
     facts: &SelectionFacts<'_>,
   ) -> Option<&'static str> {
@@ -491,7 +494,7 @@ impl GenerateStage<'_> {
     if chunk_idx == facts.runtime_chunk {
       return Some("runtime chunk");
     }
-    if chunk_graph.chunk_idx_to_reference_ids.contains_key(&chunk_idx) {
+    if facts.emitted_files.contains_key(&chunk_idx) {
       return Some("emitted chunk");
     }
     if facts.dynamic_targets.contains(&chunk_idx)

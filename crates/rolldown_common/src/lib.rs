@@ -102,6 +102,7 @@ pub mod bundler_options {
       },
       tsconfig::TsConfig,
       tsconfig_merge::merge_transform_options_with_tsconfig as merge_tsconfig,
+      wasm_source_phase::{InvalidWasmModule, UnsupportedWasmSourcePhase, WasmSourcePhase},
       watch_option::{OnInvalidate, WatchOption, WatcherFileWatcherOptions},
     },
   };
@@ -143,12 +144,10 @@ pub use crate::{
     SharedFileEmitter,
   },
   hmr::{
-    client_hmr_input::ClientHmrInput,
-    client_hmr_update::ClientHmrUpdate,
-    hmr_patch::HmrPatch,
-    hmr_stamp_table::HmrStampTable,
+    client_have::{ClientHave, ClientHaveError, HmrNumSet},
+    hmr_patch::{HmrPatch, HmrPullResponse},
+    hmr_session::{HMR_CATCH_UP_RING_SIZE, HmrCatchUp, HmrRingEntry, HmrSession, SharedHmrSession},
     hmr_update::HmrUpdate,
-    lazy_chunk_output::HmrLazyChunkOutput,
     lazy_proxy_id::{LAZY_PROXY_QUERY, is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id},
   },
   module::{Module, external_module::ExternalModule, normal_module::NormalModule},
@@ -195,7 +194,7 @@ pub use crate::{
   },
   types::member_expr_ref_resolution::MemberExprRefResolution,
   types::module_def_format::ModuleDefFormat,
-  types::module_id::{ModuleId, ModuleIdKind},
+  types::module_id::{ModuleId, ModuleIdKind, ModuleIdParts, split_module_id},
   types::module_info::{
     ModuleIdList, ModuleInfo, ModuleInfoMap, ModuleInfoSideEffects, SideEffectsWithoutHook,
   },

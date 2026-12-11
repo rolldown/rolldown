@@ -1,0 +1,15 @@
+{
+  "config": {
+    "experimental": {
+      "chunkOptimization": false
+    }
+  },
+  "configVariants": [
+    {
+      "chunkOptimization": {
+        "mergeCommonChunks": false
+      }
+    }
+  ],
+  "snapshot": false
+}

@@ -19,6 +19,7 @@ pub type CssEntriesFn = dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<F
 pub struct ViteManifestPlugin {
   pub root: String,
   pub out_path: String,
+  pub keep_virtual_ids: bool,
   #[debug(skip)]
   pub is_legacy: Option<Arc<IsLegacyFn>>,
   #[debug(skip)]

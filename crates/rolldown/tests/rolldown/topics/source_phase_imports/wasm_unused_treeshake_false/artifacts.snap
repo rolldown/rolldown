@@ -1,0 +1,19 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/add-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+import "node:module";
+import { readFileSync } from "node:fs";
+// HIDDEN [\0rolldown/runtime.js]
+new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)));
+// main.js
+console.log("main");
+export {};
+
+```

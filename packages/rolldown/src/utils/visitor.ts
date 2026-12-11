@@ -40,6 +40,7 @@ export type VisitorObject = OriginalVisitorObject;
  *
  * @category Utilities
  * @experimental
+ * @since 1.0.0-rc.5
  */
 export class Visitor {
   #compiledVisitor: unknown[] | null = null;

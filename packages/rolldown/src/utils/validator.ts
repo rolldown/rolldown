@@ -38,7 +38,7 @@ import type {
   MinifyOptions,
   ModuleFormat,
   CodeSplittingOptions,
-  ExperimentalInlineCommonChunksOptions,
+  InlineChunksOptions,
   GeneratedCodePreset,
   GeneratedCodeOptions,
 } from '../options/output-options.ts';
@@ -765,6 +765,14 @@ function createSchemas() {
         importAttributes: v.optional(v.boolean()),
         importDefer: v.optional(v.boolean()),
         cache: v.optional(ExperimentalCacheSchema),
+        wasmSourcePhase: v.optional(
+          v.union([
+            v.literal('preserve'),
+            v.literal('default-import'),
+            v.literal('fetch'),
+            v.literal('fs'),
+          ]),
+        ),
       }),
     ),
     transform: v.optional(TransformOptionsSchema),
@@ -940,26 +948,21 @@ function createSchemas() {
   );
   isTypeTrue<IsSchemaSubType<typeof AdvancedChunksTestFunctionSchema, CodeSplittingTestFunction>>();
 
-  const InlineCommonChunksExcludeItemSchema = v.union([
+  const InlineChunksExcludeItemSchema = v.union([
     StringOrRegExpSchema,
     AdvancedChunksTestFunctionSchema,
   ]);
 
-  const ExperimentalInlineCommonChunksSchema = v.strictObject({
+  const InlineChunksSchema = v.strictObject({
     maxSize: v.optional(v.number()),
     maxDuplicatedSize: v.optional(v.number()),
     exclude: v.optional(
-      v.union([InlineCommonChunksExcludeItemSchema, v.array(InlineCommonChunksExcludeItemSchema)]),
+      v.union([InlineChunksExcludeItemSchema, v.array(InlineChunksExcludeItemSchema)]),
     ),
   });
-  isTypeTrue<
-    IsSchemaSubType<
-      typeof ExperimentalInlineCommonChunksSchema,
-      ExperimentalInlineCommonChunksOptions
-    >
-  >();
+  isTypeTrue<IsSchemaSubType<typeof InlineChunksSchema, InlineChunksOptions>>();
 
-  const AdvancedChunksSchema = v.strictObject({
+  const codeSplittingEntries = {
     includeDependenciesRecursively: v.optional(v.boolean()),
     minSize: v.optional(v.number()),
     maxSize: v.optional(v.number()),
@@ -985,9 +988,18 @@ function createSchemas() {
         }),
       ),
     ),
-    experimentalInlineCommonChunks: v.optional(ExperimentalInlineCommonChunksSchema),
+  };
+  const CodeSplittingSchema = v.strictObject({
+    ...codeSplittingEntries,
+    inlineChunks: v.optional(InlineChunksSchema),
+    experimentalInlineCommonChunks: v.optional(InlineChunksSchema),
   });
-  isTypeTrue<IsSchemaSubType<typeof AdvancedChunksSchema, CodeSplittingOptions>>();
+  isTypeTrue<IsSchemaSubType<typeof CodeSplittingSchema, CodeSplittingOptions>>();
+
+  const AdvancedChunksSchema = v.strictObject({
+    ...codeSplittingEntries,
+    experimentalInlineCommonChunks: v.optional(InlineChunksSchema),
+  });
 
   const GeneratedCodePresetSchema = v.union([v.literal('es5'), v.literal('es2015')]);
   isTypeTrue<IsSchemaSubType<typeof GeneratedCodePresetSchema, GeneratedCodePreset>>();
@@ -1096,7 +1108,7 @@ function createSchemas() {
       v.description('Dynamic import in CJS output'),
     ),
     manualChunks: v.optional(ManualChunksFunctionSchema),
-    codeSplitting: v.optional(v.union([v.boolean(), AdvancedChunksSchema])),
+    codeSplitting: v.optional(v.union([v.boolean(), CodeSplittingSchema])),
     advancedChunks: v.optional(AdvancedChunksSchema),
     legalComments: v.pipe(
       v.optional(v.union([v.literal('none'), v.literal('inline')])),

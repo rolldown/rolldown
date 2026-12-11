@@ -403,6 +403,15 @@ pub fn fixed_names_in_module_body(
   {
     names.extend(["Promise", "Object"]);
   }
+  // `import.source()` of a module with no source: `Promise.reject(new SyntaxError(...))`.
+  // See internal-docs/source-phase-imports/implementation.md.
+  if module
+    .import_records
+    .iter()
+    .any(|rec| rec.kind.is_dynamic() && rec.is_source_phase() && rec.resolved_module.is_none())
+  {
+    names.push("SyntaxError");
+  }
   // `import.meta.ROLLDOWN_FILE_URL_*`: `new URL(...)`.
   if !module.ecma_view.rolldown_file_url_references.is_empty() {
     names.push("URL");

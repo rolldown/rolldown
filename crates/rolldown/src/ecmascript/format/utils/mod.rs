@@ -1,4 +1,5 @@
 use itertools::Itertools;
+use oxc_str::CompactStr;
 use rolldown_common::{ExternalModule, ModuleIdx, OutputFormat, SymbolRef};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::ecmascript::{escape_non_ascii, to_ecma_string_literal};
@@ -62,10 +63,16 @@ pub fn render_factory_parameters(
 ) -> String {
   let mut parameters: Vec<String> = if has_exports { vec!["exports".to_string()] } else { vec![] };
   externals.iter().for_each(|external| {
-    let symbol_name = ctx
-      .link_output
-      .symbol_db
-      .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
+    let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(external.namespace_ref);
+    let symbol_name = ctx.chunk.raw_external_ns_names.get(&canonical_ref).map_or_else(
+      || {
+        ctx
+          .link_output
+          .symbol_db
+          .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names)
+      },
+      CompactStr::as_str,
+    );
     parameters.push(escape_non_ascii(symbol_name, ctx.options.charset.is_ascii()).into_owned());
   });
   parameters.join(", ")
@@ -110,6 +117,13 @@ pub fn render_chunk_external_imports<'a>(
             &ctx.chunk.canonical_names,
           );
           let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
+          let raw_name = ctx
+            .chunk
+            .raw_external_ns_names
+            .get(&canonical_ref)
+            .map(|name| escape_non_ascii(name, ctx.options.charset.is_ascii()));
+          let raw_source = raw_name.as_deref().unwrap_or(&external_module_symbol_name);
+          let decl_prefix = if raw_name.is_some() { "let " } else { "" };
 
           if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref) {
             // Mixed-mode: emit two __toESM bindings
@@ -118,25 +132,27 @@ pub fn render_chunk_external_imports<'a>(
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
-            import_code.push_str(&external_module_symbol_name);
+            import_code.push_str(raw_source);
             import_code.push_str(", 1);\n");
 
+            import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
-            import_code.push_str(&external_module_symbol_name);
+            import_code.push_str(raw_source);
             import_code.push_str(");\n");
           } else {
             // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
             // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
             // Those readers take this plain binding, so non-Node is the mode that matches them.
             let is_node_esm = interop_modes.node_esm && !interop_modes.non_node_esm;
+            import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
-            import_code.push_str(&external_module_symbol_name);
+            import_code.push_str(raw_source);
             if is_node_esm {
               import_code.push_str(", 1");
             }

@@ -398,7 +398,8 @@ impl GenerateStage<'_> {
 
       for target in targets {
         let target_idx = match target {
-          WrappedEsmInitTarget::Module(module_idx) => module_idx,
+          WrappedEsmInitTarget::Module(module_idx)
+          | WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => module_idx,
           WrappedEsmInitTarget::CjsCarrier(key) => {
             probe_state
               .order_cjs_carrier(key)
@@ -602,6 +603,10 @@ impl GenerateStage<'_> {
           WrappedEsmInitTarget::CjsCarrier(key) => {
             probe_state.order_cjs_carrier_included_in_live_chunk(key, chunk_graph)
           }
+          WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+            self.link_output.metas[module_idx].shared_deferred_eager_init.is_some()
+              && chunk_graph.module_is_in_live_chunk(module_idx)
+          }
         },
         &|module_idx| chunk_graph.module_to_chunk[module_idx] == Some(importer_chunk),
       );
@@ -641,7 +646,9 @@ impl GenerateStage<'_> {
           {
             Some(*target_idx)
           }
-          WrappedEsmInitTarget::Module(_) | WrappedEsmInitTarget::CjsCarrier(_) => None,
+          WrappedEsmInitTarget::Module(_)
+          | WrappedEsmInitTarget::CjsCarrier(_)
+          | WrappedEsmInitTarget::SharedDeferredEagerInit(_) => None,
         })
         .unique()
       {

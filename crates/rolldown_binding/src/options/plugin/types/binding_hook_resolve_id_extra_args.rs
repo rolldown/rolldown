@@ -23,9 +23,12 @@ pub struct BindingHookResolveIdExtraArgs {
   /// The import attributes of the import being resolved. Omitted when empty.
   #[napi(ts_type = "Record<string, string>")]
   pub attributes: Option<BindingImportAttributes>,
-  /// The importer without its import attributes. Omitted when equal to the importer.
+  /// The importer without its source phase marker and import attributes. Omitted when equal to
+  /// the importer.
   pub importer_raw_id: Option<String>,
   /// The import attributes of the importer itself. Omitted when empty.
   #[napi(ts_type = "Record<string, string>")]
   pub importer_attributes: Option<BindingImportAttributes>,
+  /// Whether the importer is a source phase module. Omitted when `false`.
+  pub importer_source_phase: Option<bool>,
 }

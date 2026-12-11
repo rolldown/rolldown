@@ -59,6 +59,7 @@ pub mod require_tla;
 pub mod resolve_error;
 pub mod runtime_module_symbol_not_found;
 pub mod shimmed_export;
+pub mod source_phase_import;
 pub mod sourcemap_broken;
 pub mod tsconfig_error;
 pub mod unhandleable_error;

@@ -91,6 +91,7 @@ init_direct();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+import "./button.js";
 import { t as init_ui } from "./ui.js";
 // namespace.js
 function init_namespace() {
@@ -115,6 +116,7 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
+import "./button.js";
 import { t as init_ui } from "./ui.js";
 // through_barrel.js
 function init_through_barrel() {

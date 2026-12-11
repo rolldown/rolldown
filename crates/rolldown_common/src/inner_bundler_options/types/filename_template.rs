@@ -44,6 +44,10 @@ impl FilenameTemplate {
   pub fn pattern_name(&self) -> &'static str {
     self.pattern_name
   }
+
+  pub fn into_template(self) -> String {
+    self.template
+  }
 }
 
 impl FilenameTemplate {

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { rolldown } from 'rolldown';
-import type { OutputOptions } from 'rolldown';
+import type { OutputChunk, OutputOptions } from 'rolldown';
 import { expect, onTestFinished, test } from 'vitest';
 
 async function bundle(
@@ -30,6 +30,7 @@ async function bundle(
       if (level === 'warn') warnings.push(log.message);
     },
   });
+  let chunks: OutputChunk[] = [];
   try {
     const result = await build.write({
       dir: 'out',
@@ -37,8 +38,9 @@ async function bundle(
       chunkFileNames: `[name]-[hash].${ext}`,
       ...output,
     });
+    chunks = result.output.filter((item): item is OutputChunk => item.type === 'chunk');
     if (expectedChunks !== undefined) {
-      expect(result.output.filter((item) => item.type === 'chunk')).toHaveLength(expectedChunks);
+      expect(chunks).toHaveLength(expectedChunks);
     }
   } finally {
     await build.close();
@@ -50,7 +52,7 @@ async function bundle(
   } else {
     expect(warnings).toEqual([]);
   }
-  return (entry = 'main', args: string[] = []) =>
+  const run = (entry = 'main', args: string[] = []) =>
     execFileSync(process.execPath, [...args, `out/${entry}.${ext}`], {
       cwd,
       encoding: 'utf8',
@@ -59,6 +61,7 @@ async function bundle(
     })
       .trim()
       .split(/\r?\n/);
+  return Object.assign(run, { chunks });
 }
 
 const waitsForRelease =
@@ -919,5 +922,390 @@ test.each([false, true])(
       { generatedCode: { profilerNames: true }, minify },
     );
     expect(run().map((name) => path.basename(name))).toEqual(['target.mjs']);
+  },
+);
+
+const countMatches = (code: string, pattern: RegExp) => (code.match(pattern) ?? []).length;
+
+test.each([{}, { format: 'cjs' }, { strictExecutionOrder: true }] satisfies OutputOptions[])(
+  'completed deferred barrel via named re-export, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        'lib/barrel.mjs': "import defer * as reader from '../reader.mjs'; export { reader };",
+        'reader.mjs':
+          "globalThis.observed = globalThis.readTarget(); export const value = 'reader';",
+        'target.mjs': "import './lib/barrel.mjs'; export const value = 'target';",
+        'runner.mjs':
+          "export { reader } from './lib/barrel.mjs'; import './reader.mjs'; export const value = 'runner';",
+        'main.mjs': `import defer * as target from './target.mjs';
+          import defer * as runner from './runner.mjs';
+          globalThis.readTarget = () => target.value;
+          console.log(runner.value, globalThis.observed);`,
+      },
+      output,
+    );
+    expect(run()).toEqual(['runner target']);
+  },
+);
+
+test.each([
+  {},
+  { format: 'cjs' },
+  { preserveModules: true },
+  { preserveModules: true, format: 'cjs' },
+  { strictExecutionOrder: true },
+] satisfies OutputOptions[])(
+  'contracted readiness symbol is linked across chunks when only kept for side effects, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        'lib/b.mjs': "export { c } from '../c.mjs';",
+        'lib/d.mjs': "export { d } from '../c.mjs';",
+        'd.mjs': "export const d = 'D';",
+        'c.mjs': "export { d } from './d.mjs'; export const c = 'C'; globalThis.cRan = 1;",
+        'a.mjs': "import { c } from './lib/b.mjs'; console.log('a');",
+        't.mjs': "import './a.mjs'; export const value = 'T';",
+        'other.mjs': "import { d } from './lib/d.mjs'; export { d };",
+        'main.mjs': `import defer * as t from './t.mjs';
+          import { d } from './lib/d.mjs';
+          console.log('main', d, t.value);`,
+      },
+      output,
+      ['main', 'other'],
+    );
+    expect(run()).toEqual(['a', 'main D T']);
+  },
+);
+
+test.each([
+  {},
+  { format: 'cjs' },
+  { strictExecutionOrder: true },
+  { codeSplitting: { groups: [{ name: 'leaf', test: /[\\/]f\.mjs$/ }] } },
+] satisfies OutputOptions[])(
+  'multi-chunk re-export dominator stays live without reverse chunk dependency, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        'lib/b.mjs': "export { g } from '../f.mjs';",
+        'g.mjs': "export const g = 'G';",
+        'f.mjs': "export { g } from './g.mjs'; console.log('f reads', globalThis.readT2());",
+        't1.mjs': "export { g } from './lib/b.mjs'; export const value = 't1';",
+        't2.mjs': "export { g } from './lib/b.mjs'; export const value = 't2';",
+        'setup.mjs': `import defer * as t2 from './t2.mjs';
+          globalThis.readT2 = () => { try { return t2.value; } catch (e) { return e.name; } };`,
+        'main.mjs': `import './setup.mjs';
+          import defer * as t1 from './t1.mjs';
+          console.log('main', t1.value);`,
+      },
+      output,
+    );
+    expect(run()).toEqual(['f reads TypeError', 'main t1']);
+    if (output.codeSplitting) {
+      const leaf = run.chunks.find((chunk) => chunk.fileName.startsWith('leaf-'));
+      expect(leaf).toBeDefined();
+      expect(leaf!.code).not.toContain('init_b');
+      expect(leaf!.imports.every((file) => !file.startsWith('main'))).toBe(true);
+    }
+  },
+);
+
+test.each([{}, { format: 'cjs' }, { strictExecutionOrder: true }] satisfies OutputOptions[])(
+  'removed tracked barrel forwards 1-hop and 2-hop cross-chunk eager init without bleeding, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        'lib/b.mjs':
+          "export { x } from '../x.mjs'; export { f1 } from '../f1.mjs'; export { g } from './b2.mjs';",
+        'lib/b2.mjs': "export { g } from '../f2.mjs';",
+        'lib/alt.mjs': "export { g } from '../f2.mjs';",
+        'x.mjs': "export const x = 'X';",
+        'g.mjs': "export const g = 'G';",
+        'marker.mjs': "console.log('marker');",
+        'f1.mjs': "console.log('f1'); export const f1 = 'F1';",
+        'f2.mjs': "export { g } from './g.mjs'; console.log('f2');",
+        't1.mjs':
+          "export { g as g2 } from './lib/alt.mjs'; import './marker.mjs'; export { f1, g } from './lib/b.mjs'; export const value = 't1';",
+        't2.mjs': "import './x.mjs'; export const value = 't2';",
+        'entry2.mjs': "import './f1.mjs'; export const e2 = 1;",
+        'main.mjs': `import defer * as t1 from './t1.mjs';
+          import defer * as t2 from './t2.mjs';
+          console.log('main', t1.value);
+          export const readT2 = () => t2.value;`,
+      },
+      { ...output, codeSplitting: { groups: [{ name: 'leaf', test: /[\\/]f2\.mjs$/ }] } },
+      ['main', 'entry2'],
+    );
+    expect(run()).toEqual(['marker', 'f1', 'f2', 'main t1']);
+    const main = run.chunks.find((chunk) => chunk.fileName.startsWith('main.'))!;
+    expect(main.code).not.toContain('function init_f1');
+    expect(main.code).not.toContain('function init_f2');
+    expect(run.chunks.some((chunk) => chunk.fileName.startsWith('leaf-'))).toBe(true);
+  },
+);
+
+test.each([
+  {},
+  { strictExecutionOrder: true },
+  { preserveModules: true },
+] satisfies OutputOptions[])(
+  'async shared eager initializer and independent readiness list, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        'lib/b.mjs': [0, 1, 2, 3].map((i) => `export { f${i} } from '../f${i}.mjs';`).join('\n'),
+        ...Object.fromEntries(
+          [0, 1, 2, 3].map((i) => [
+            `f${i}.mjs`,
+            `${i === 0 ? 'await Promise.resolve(); ' : ''}(globalThis.effects ??= []).push('f${i}');${i === 1 ? ' globalThis.onLeaf?.();' : ''} export const f${i} = ${i};`,
+          ]),
+        ),
+        ...Object.fromEntries(
+          [0, 1, 2, 3, 4].map((i) => [
+            `t${i}.mjs`,
+            `export { f0 } from './lib/b.mjs'; export const value = ${i};`,
+          ]),
+        ),
+        'other.mjs': [0, 1, 2, 3].map((i) => `import './f${i}.mjs';`).join('\n'),
+        'main.mjs': `${[0, 1, 2, 3, 4].map((i) => `import defer * as t${i} from './t${i}.mjs';`).join('\n')}
+          const readers = [${[0, 1, 2, 3, 4].map((i) => `() => t${i}.value`).join(', ')}];
+          console.log('before', JSON.stringify(globalThis.effects ?? []));
+          let reentry = null;
+          globalThis.onLeaf = () => { try { readers[1](); } catch (e) { reentry = e.name; } };
+          console.log('first', readers[0](), reentry, JSON.stringify(globalThis.effects));
+          console.log('all', JSON.stringify(readers.map((r) => r())), JSON.stringify(globalThis.effects));`,
+      },
+      output,
+      ['main', 'other'],
+    );
+    expect(run()).toEqual([
+      'before ["f0"]',
+      'first 0 TypeError ["f0","f1","f2","f3"]',
+      'all [0,1,2,3,4] ["f0","f1","f2","f3"]',
+    ]);
+    const leafCalls = /(?<!function )\binit_f[0-3]\(/g;
+    const eagerCalls = /(?<!function )\beager_b\(/g;
+    if (output.preserveModules) {
+      const barrel = run.chunks.find((chunk) => chunk.fileName.endsWith('lib/b.mjs'))!;
+      expect(countMatches(barrel.code, leafCalls)).toBe(5);
+      for (let i = 0; i < 5; i += 1) {
+        const target = run.chunks.find((chunk) => chunk.fileName.endsWith(`t${i}.mjs`))!;
+        expect(countMatches(target.code, leafCalls)).toBe(0);
+        expect(countMatches(target.code, eagerCalls)).toBe(2);
+      }
+    } else {
+      const main = run.chunks.find((chunk) => chunk.fileName.startsWith('main.'))!;
+      expect(countMatches(main.code, leafCalls)).toBe(5);
+      expect(countMatches(main.code, eagerCalls)).toBe(10);
+    }
+    const depsChunk = run.chunks.find((chunk) => chunk.code.includes('function deps_b'))!;
+    const depsBody = depsChunk.code.match(/function deps_b\(\)[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(depsBody).toContain('eager_b');
+  },
+);
+
+const baseCycleVariants: OutputOptions[] = [{}, { format: 'cjs' }, { preserveModules: true }];
+
+test.each([
+  ...([1, 5, 9] as const).flatMap((n) => baseCycleVariants.map((o) => [n, o] as const)),
+  [1, { codeSplitting: { groups: [{ name: 'leaves', test: /[\\/]f[0-2]\.mjs$/ }] } }],
+  [5, { codeSplitting: { groups: [{ name: 'shared', test: /[\\/]lib[\\/][bc]\.mjs$/ }] } }],
+  [5, { codeSplitting: { groups: [{ name: 'leaves', test: /[\\/]f[0-2]\.mjs$/ }] } }],
+  [9, { strictExecutionOrder: true }],
+] as [number, OutputOptions][])(
+  'removed tracked barrel cycle preserves leaf order and atomic SCC selection, %i targets, %j',
+  async (count, output) => {
+    const entryBarrel = count === 1 ? './lib/c.mjs' : './lib/a.mjs';
+    const indices = Array.from({ length: count }, (_, i) => i);
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        ...(count > 1 ? { 'lib/a.mjs': "export { f0 } from './c.mjs';" } : {}),
+        'lib/b.mjs':
+          "export { f2 } from './c.mjs'; export { f0 } from '../f0.mjs'; export { f1 } from '../f1.mjs';",
+        'lib/c.mjs': "export { f0 } from './b.mjs'; export { f2 } from '../f2.mjs';",
+        ...Object.fromEntries(
+          [0, 1, 2].map((i) => [
+            `f${i}.mjs`,
+            `(globalThis.effects ??= []).push(${i}); export const f${i} = ${i};`,
+          ]),
+        ),
+        ...Object.fromEntries(
+          indices.map((i) => [
+            `t${i}.mjs`,
+            `export { f0 } from '${entryBarrel}'; export const value = ${i};`,
+          ]),
+        ),
+        'other.mjs': "import './f0.mjs'; import './f1.mjs'; import './f2.mjs';",
+        'main.mjs': `${indices.map((i) => `import defer * as t${i} from './t${i}.mjs';`).join('\n')}
+          const readers = [${indices.map((i) => `() => t${i}.value`).join(', ')}];
+          console.log('before', JSON.stringify(globalThis.effects ?? []));
+          console.log('first', readers[0](), JSON.stringify(globalThis.effects));
+          console.log('all', JSON.stringify(readers.map((r) => r())), JSON.stringify(globalThis.effects));`,
+      },
+      output,
+      ['main', 'other'],
+    );
+    expect(run()).toEqual([
+      'before []',
+      'first 0 [0,1,2]',
+      `all ${JSON.stringify(indices)} [0,1,2]`,
+    ]);
+    const leafCalls = /(?<!function )\binit_f[0-2]\(/g;
+    const eagerB = /(?<!function )\beager_b\(/g;
+    const eagerC = /(?<!function )\beager_c\(/g;
+    if (count === 5) {
+      for (const chunk of run.chunks) {
+        expect(chunk.code).not.toContain('function eager_b');
+        expect(chunk.code).not.toContain('function eager_c');
+      }
+    } else if (count === 9) {
+      if (output.preserveModules) {
+        const b = run.chunks.find((chunk) => chunk.fileName.endsWith('lib/b.mjs'))!;
+        const c = run.chunks.find((chunk) => chunk.fileName.endsWith('lib/c.mjs'))!;
+        expect(countMatches(b.code, leafCalls)).toBe(2);
+        expect(countMatches(b.code, eagerC)).toBe(1);
+        expect(countMatches(c.code, leafCalls)).toBe(1);
+        expect(countMatches(c.code, eagerB)).toBe(1);
+      } else {
+        const main = run.chunks.find((chunk) => chunk.fileName.startsWith('main.'))!;
+        expect(countMatches(main.code, leafCalls)).toBe(3);
+        expect(countMatches(main.code, eagerB)).toBe(1);
+        expect(countMatches(main.code, eagerC)).toBe(10);
+      }
+    }
+  },
+);
+
+const nestedAsyncVariants: OutputOptions[] = [
+  {},
+  { codeSplitting: false },
+  { strictExecutionOrder: true },
+  { codeSplitting: false, strictExecutionOrder: true },
+];
+
+test.each(
+  (['prepare', 'defer'] as const).flatMap((mode) =>
+    nestedAsyncVariants.map((o) => [mode, o] as const),
+  ),
+)(
+  'nested async shared eager initializer stays visible to %s readiness walks, %j',
+  async (mode, output) => {
+    const isPrepare = mode === 'prepare';
+    const barrel = isPrepare ? './lib/d.mjs' : './lib/c.mjs';
+    const leafNames = [
+      'f0',
+      'f1',
+      'f2',
+      'f3',
+      'g0',
+      'g1',
+      'g2',
+      ...(isPrepare ? ['h0', 'h1', 'h2'] : []),
+    ];
+    const reexports = isPrepare
+      ? ['h0', 'h1', 'h2', 'g0', 'f0', 'f0']
+      : ['g0', 'g1', 'g2', 'f0', 'f0', 'f0'];
+    const runnerTargets = isPrepare ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5];
+    const run = await bundle(
+      {
+        'lib/package.json': '{"sideEffects":false}',
+        'gate.mjs':
+          'let resolve, waiting, started; export const promise = new Promise((r) => { resolve = r; }); export const open = () => resolve(); export const f3Waiting = new Promise((r) => { waiting = r; }); export const markF3Waiting = () => waiting(); export const secondStarted = new Promise((r) => { started = r; }); export const markSecondStarted = () => started(); export const log = [];',
+        'second.mjs': "import { markSecondStarted } from './gate.mjs'; markSecondStarted();",
+        'before_t0.mjs': "import { log } from './gate.mjs'; log.push('before_t0');",
+        'lib/b.mjs': [0, 1, 2, 3].map((i) => `export { f${i} } from '../f${i}.mjs';`).join('\n'),
+        'lib/c.mjs': `${[0, 1, 2].map((i) => `export { g${i} } from '../g${i}.mjs';`).join('\n')}\nexport { ${isPrepare ? 'f0, f1, f2, f3' : 'f0'} } from './b.mjs';`,
+        ...(isPrepare
+          ? {
+              'lib/d.mjs': `${[0, 1, 2].map((i) => `export { h${i} } from '../h${i}.mjs';`).join('\n')}\nexport { g0, g1, g2, f0, f1, f2, f3 } from './c.mjs';`,
+              'holder.mjs':
+                "import defer * as t5 from './t5.mjs'; export const readT5 = () => t5.v;",
+            }
+          : {}),
+        ...Object.fromEntries(
+          leafNames.map((name) => [
+            `${name}.mjs`,
+            name === 'f3'
+              ? "import { promise, log, markF3Waiting } from './gate.mjs'; markF3Waiting(); await promise; log.push('f3'); export const f3 = 3;"
+              : `import { log } from './gate.mjs'; log.push('${name}'); export const ${name} = ${name[1]};`,
+          ]),
+        ),
+        ...Object.fromEntries(
+          reexports.map((sym, i) => [
+            `t${i}.mjs`,
+            i === 0
+              ? `import './before_t0.mjs'; export { ${sym} } from '${barrel}'; import { log } from './gate.mjs'; log.push('t0-body'); export const v = 0;`
+              : `export { ${sym} } from '${barrel}'; export const v = ${i};`,
+          ]),
+        ),
+        'other.mjs': leafNames.map((name) => `import './${name}.mjs';`).join('\n'),
+        'trigger.mjs': `${isPrepare ? '' : "import './second.mjs'; "}import { v } from './t5.mjs'; import { log } from './gate.mjs'; log.push('trigger:' + v); export { v };`,
+        'runner.mjs': `import { log } from './gate.mjs';
+          ${isPrepare ? "import './second.mjs';" : ''}
+          ${runnerTargets.map((i) => `import defer * as t${i} from './t${i}.mjs';`).join('\n')}
+          log.push('runner-body');
+          try { log.push('in-runner:t0=' + t0.v); } catch (e) { log.push('in-runner:ERR:' + e.name + ':' + e.message); }
+          export const readRest = () => [${runnerTargets
+            .slice(1)
+            .map((i) => `t${i}.v`)
+            .join(', ')}];`,
+        'main.mjs': `import { open, log, f3Waiting, secondStarted } from './gate.mjs';
+          export const keep = () => ${isPrepare ? "[import('./holder.mjs'), import('./other.mjs')]" : "import('./other.mjs')"};
+          const ${isPrepare ? "pTrig = import('./trigger.mjs')" : "pRunner = import('./runner.mjs')"};
+          await f3Waiting;
+          const ${isPrepare ? "pRunner = import('./runner.mjs')" : "pTrig = import('./trigger.mjs')"};
+          await secondStarted;
+          open();
+          const [r] = await Promise.all([pRunner, pTrig]);
+          await new Promise((r) => setTimeout(r, 10));
+          console.log(JSON.stringify({ rest: r.readRest(), log }));`,
+      },
+      output,
+    );
+    expect(JSON.parse(run().join('\n'))).toEqual(
+      isPrepare
+        ? {
+            rest: [1, 2, 3, 4],
+            log: [
+              'h0',
+              'h1',
+              'h2',
+              'g0',
+              'g1',
+              'g2',
+              'f0',
+              'f1',
+              'f2',
+              'f3',
+              'trigger:5',
+              'runner-body',
+              'before_t0',
+              't0-body',
+              'in-runner:t0=0',
+            ],
+          }
+        : {
+            rest: [1, 2, 3, 4, 5],
+            log: [
+              'g0',
+              'g1',
+              'g2',
+              'f0',
+              'f1',
+              'f2',
+              'f3',
+              'runner-body',
+              'in-runner:ERR:TypeError:A deferred module or a module that it imports is evaluating',
+              'trigger:5',
+            ],
+          },
+    );
   },
 );

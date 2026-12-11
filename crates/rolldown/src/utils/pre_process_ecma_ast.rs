@@ -226,9 +226,9 @@ impl PreProcessEcmaAst {
         }
 
         let scoping = self.recreate_scoping(&mut scoping, fields.program);
-        // Import attributes are not part of the file name, e.g. `_jsxFileName`.
-        let stable_path =
-          stable_id.strip_suffix(module_id.attributes_suffix()).unwrap_or(stable_id);
+        // The source phase marker and import attributes are not part of the file name, e.g.
+        // `_jsxFileName`.
+        let stable_path = stable_id.strip_suffix(module_id.raw_id_suffix()).unwrap_or(stable_id);
         let ret = Transformer::new(fields.allocator, Path::new(stable_path), &transform_options)
           .build_with_scoping(scoping, fields.program);
 

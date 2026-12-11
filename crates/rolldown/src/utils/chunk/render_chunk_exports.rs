@@ -100,6 +100,15 @@ pub fn render_wrapped_entry_chunk(
               .expect("entry CJS carrier should exist")
               .wrapper_ref
           }
+          WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+            let meta = &ctx.link_output.metas[*module_idx];
+            debug_assert!(!meta.is_tla_or_contains_tla_dependency);
+            meta
+              .shared_deferred_eager_init
+              .as_ref()
+              .expect("shared deferred eager init target should have metadata")
+              .symbol
+          }
         };
         let wrapper_name = ctx.finalized_string_pattern_for_symbol_ref(
           wrapper_ref,
@@ -430,6 +439,24 @@ pub fn render_chunk_exports(
                 .expect("Should be external module here");
               external.namespace_ref
             }))
+            .chain(
+              matches!(options.format, OutputFormat::Cjs)
+                .then(|| {
+                  ctx
+                    .chunk_graph
+                    .hoisted_entry_external_imports
+                    .iter()
+                    .filter(|&&(chunk_idx, _)| chunk_idx == ctx.chunk_idx)
+                    .map(|&(_, idx)| {
+                      ctx.link_output.module_table[idx]
+                        .as_external()
+                        .expect("Should be external module here")
+                        .namespace_ref
+                    })
+                })
+                .into_iter()
+                .flatten(),
+            )
             .collect();
           external_modules.iter().for_each(|idx| {
           let external = &ctx.link_output.module_table[*idx].as_external().expect("Should be external module here");

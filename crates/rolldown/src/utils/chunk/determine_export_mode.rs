@@ -4,6 +4,20 @@ use oxc_str::CompactStr;
 use rolldown_common::{ExportsKind, NormalModule, OutputExports, OutputFormat};
 use rolldown_error::{BuildDiagnostic, BuildResult};
 
+pub fn classify_export_mode<'a>(
+  requested: OutputExports,
+  mut export_names: impl Iterator<Item = &'a str>,
+) -> OutputExports {
+  match requested {
+    OutputExports::Auto => match export_names.next() {
+      None => OutputExports::None,
+      Some("default") if export_names.next().is_none() => OutputExports::Default,
+      Some(_) => OutputExports::Named,
+    },
+    explicit => explicit,
+  }
+}
+
 // Port from https://github.com/rollup/rollup/blob/master/src/utils/getExportMode.ts
 pub fn determine_export_mode(
   warnings: &mut Vec<BuildDiagnostic>,
@@ -47,31 +61,22 @@ pub fn determine_export_mode(
       Ok(OutputExports::None)
     }
     OutputExports::Auto => {
-      if export_names.is_empty() {
-        Ok(OutputExports::None)
-      } else if export_names.len() == 1 && export_names[0].as_str() == "default" {
-        Ok(OutputExports::Default)
-      } else {
-        if !ctx.options.format.is_esm()
-          && export_names.iter().any(|name| name.as_str() == "default")
-        {
-          warnings.push(
-            BuildDiagnostic::mixed_export(
-              module.id.to_string(),
-              ctx
-                .options
-                .name
-                .as_deref()
-                .map(ArcStr::from)
-                .unwrap_or_else(|| ArcStr::from("chunk")),
-              module.stable_id.to_string(),
-              export_names.iter().map(|name| name.as_str().into()).collect(),
-            )
-            .with_severity_warning(),
-          );
-        }
-        Ok(OutputExports::Named)
+      let mode = classify_export_mode(*export_mode, export_names.iter().map(CompactStr::as_str));
+      if matches!(mode, OutputExports::Named)
+        && !ctx.options.format.is_esm()
+        && export_names.iter().any(|name| name.as_str() == "default")
+      {
+        warnings.push(
+          BuildDiagnostic::mixed_export(
+            module.id.to_string(),
+            ctx.options.name.as_deref().map(ArcStr::from).unwrap_or_else(|| ArcStr::from("chunk")),
+            module.stable_id.to_string(),
+            export_names.iter().map(|name| name.as_str().into()).collect(),
+          )
+          .with_severity_warning(),
+        );
       }
+      Ok(mode)
     }
   }
 }

@@ -297,8 +297,10 @@ export var __deferNsCached = (key, init, isNodeMode, cache, ns) => {
 };
 
 // A synchronous deferred target with only private dependencies. Eager back-edges can
-// reuse a running wrapper, but a deferred read during evaluation must throw.
-export var __esmSync = (body, result, error) => (deferred) => {
+// reuse a running wrapper, but a deferred read during evaluation must throw. `done` keeps the
+// call after a successful evaluation to one check.
+export var __esmSync = (body, result, error, done) => (deferred) => {
+  if (done) return result;
   if (error) throw error[0];
   if (body) {
     var run = body;
@@ -311,6 +313,7 @@ export var __esmSync = (body, result, error) => (deferred) => {
     } finally {
       body = void 0;
     }
+    done = 1;
   } else if (deferred && body === 0) {
     throw new TypeError('A deferred module is evaluating');
   }

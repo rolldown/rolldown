@@ -338,6 +338,7 @@ impl PluginDriver {
         id,
         raw_id: module_id.raw_id(),
         attributes,
+        source_phase: module_id.is_source_phase(),
         code: code_arc_ref,
         module_type: &*module_type,
       };

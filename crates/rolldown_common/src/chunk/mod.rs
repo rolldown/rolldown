@@ -84,6 +84,10 @@ pub struct Chunk {
   /// For mixed-mode externals: maps external `namespace_ref` to the node-mode binding name.
   /// Only populated when an external has both ESM and non-ESM importers needing interop.
   pub node_mode_external_ns_names: FxHashMap<SymbolRef, CompactStr>,
+  /// For IIFE/UMD externals that need both `__toESM` interop and raw access (e.g. non-entry
+  /// `__reExport`): maps external `namespace_ref` to the raw wrapper parameter name so
+  /// `__toESM` binds to a separate `let` instead of overwriting the parameter.
+  pub raw_external_ns_names: FxHashMap<SymbolRef, CompactStr>,
   pub node_require_factory: Option<(CompactStr, OnceLock<Option<ModuleIdx>>)>,
   // Sorted by Chunk#exec_order of the imported chunks
   pub cross_chunk_imports: Vec<ChunkIdx>,

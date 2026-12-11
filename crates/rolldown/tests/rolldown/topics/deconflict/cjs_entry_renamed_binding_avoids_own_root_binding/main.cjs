@@ -7,3 +7,5 @@ function param(Promise$1) {
   return Promise$1;
 }
 module.exports = [typeof Promise, Promise$2, param('nested')];
+// A second read keeps DCE from inlining these bindings before deconflicting.
+globalThis.names = [typeof Promise, Promise$2];

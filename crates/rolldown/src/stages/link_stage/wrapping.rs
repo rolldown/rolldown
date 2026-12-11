@@ -1,23 +1,30 @@
 use oxc::semantic::ScopeFlags;
-use oxc_index::index_vec;
+use oxc_index::{IndexVec, index_vec};
 use petgraph::{
   Direction::Incoming,
-  algo::kosaraju_scc,
+  algo::{
+    dominators::{Dominators, simple_fast},
+    kosaraju_scc,
+  },
   graph::{DiGraph, NodeIndex},
   prelude::DiGraphMap,
   visit::EdgeRef as _,
 };
 use rolldown_common::{
-  EcmaModuleAstUsage, ExportsKind, GetLocalDb, ImportKind, IndexModules, Module, ModuleIdx,
-  NormalModule, NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord, RuntimeHelper,
-  RuntimeModuleBrief, Specifier, StmtInfo, StmtInfoMeta, StmtInfos, SymbolRefDb, TaggedSymbolRef,
+  EcmaModuleAstUsage, EntryPointKind, ExportsKind, GetLocalDb, ImportKind, ImportRecordMeta,
+  IndexModules, Module, ModuleIdx, NormalModule, NormalizedBundlerOptions, OutputFormat,
+  ResolvedImportRecord, RuntimeHelper, RuntimeModuleBrief, Specifier, StmtInfo, StmtInfoIdx,
+  StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, TaggedSymbolRef,
   WrapKind,
 };
 use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
-use crate::types::linking_metadata::{DeferredCjsNamespace, LinkingMetadata, LinkingMetadataVec};
+use crate::types::linking_metadata::{
+  DeferredCjsNamespace, LinkingMetadata, LinkingMetadataVec, SharedDeferredDeps,
+  SharedDeferredEagerInit,
+};
 
 use super::LinkStage;
 
@@ -208,13 +215,14 @@ impl LinkStage<'_> {
     }
   }
 
-  /// Returns the ESM targets of `import defer`, sorted. `create_deferred_namespaces` gives them a
-  /// deferred namespace object after `generate_lazy_export`.
+  /// Returns the ESM targets of `import defer` (sorted) and the `(dominated, dominator)` pairs for
+  /// untracked closure modules (`reference_tracked_dominators`). `create_deferred_namespaces` gives
+  /// the ESM targets a deferred namespace object after `generate_lazy_export`.
   #[tracing::instrument(level = "debug", skip_all)]
-  pub(super) fn wrap_modules(&mut self) -> Vec<ModuleIdx> {
+  pub(super) fn wrap_modules(&mut self) -> (Vec<ModuleIdx>, Vec<(ModuleIdx, ModuleIdx)>) {
     let mut visited_modules_for_wrapping = IndexBitSet::new(self.module_table.modules.len());
     determine_has_dynamic_exports(&self.module_table.modules, &mut self.metas);
-    let (deferred_esm_targets, mut deferred_closure) =
+    let (deferred_esm_targets, mut deferred_closure, dominated_modules) =
       if self.options.experimental.is_import_defer_enabled() {
         self.wrap_import_defer_closures()
       } else {
@@ -318,9 +326,8 @@ impl LinkStage<'_> {
     // The runtime module has `__deferNs` only when the option is on.
     if self.options.experimental.is_import_defer_enabled() {
       self.create_deferred_cjs_namespaces();
-      self.reference_tracked_dependency_wrappers();
     }
-    deferred_esm_targets
+    (deferred_esm_targets, dominated_modules)
   }
 }
 
@@ -334,7 +341,11 @@ impl LinkStage<'_> {
   /// deferral only when the output format does not evaluate an external module of a closure
   /// before the first access (`deferred_closures`). See
   /// internal-docs/import-defer/implementation.md.
-  fn wrap_import_defer_closures(&mut self) -> (Vec<ModuleIdx>, IndexBitSet<ModuleIdx>) {
+  ///
+  /// Also returns the result of `track_import_defer_modules`.
+  fn wrap_import_defer_closures(
+    &mut self,
+  ) -> (Vec<ModuleIdx>, IndexBitSet<ModuleIdx>, Vec<(ModuleIdx, ModuleIdx)>) {
     let runtime_idx = self.runtime.id();
     let mut stack = vec![];
     let mut esm_targets = vec![];
@@ -396,10 +407,12 @@ impl LinkStage<'_> {
 
     let mut visited = IndexBitSet::new(self.module_table.modules.len());
     self.wrap_defer_dependencies(stack, &mut visited, false);
-    if !esm_targets.is_empty() {
-      self.track_import_defer_modules(&visited, &esm_targets);
-    }
-    (esm_targets, visited)
+    let dominated_modules = if esm_targets.is_empty() {
+      Vec::new()
+    } else {
+      self.track_import_defer_modules(&visited, &esm_targets)
+    };
+    (esm_targets, visited, dominated_modules)
   }
 
   fn wrap_defer_dependencies(
@@ -507,12 +520,15 @@ impl LinkStage<'_> {
   /// Track each independent entry into the static request graph and the paths to those entries.
   /// A private synchronous dependency that only its eager parent can start runs while that
   /// parent is evaluating. It needs no separate observation and may still join a deferred group.
+  ///
+  /// Returns each module with no record and its nearest dominator with a record
+  /// (`reference_tracked_dominators`).
   /// See internal-docs/import-defer/design.md.
   fn track_import_defer_modules(
     &mut self,
     closure: &IndexBitSet<ModuleIdx>,
     targets: &[ModuleIdx],
-  ) {
+  ) -> Vec<(ModuleIdx, ModuleIdx)> {
     let requested = |module: &NormalModule| {
       let mut deps = module
         .import_records
@@ -541,13 +557,25 @@ impl LinkStage<'_> {
       }
     }
     let mut work = targets.to_vec();
-    // A require, entry, or another importer can start a dependency before the deferred root.
+    // The modules that can start an evaluation in the graph without a deferred target: an entry,
+    // and a module that a `require()`, an `import()` or an importer outside the graph starts.
     // In particular, this includes a dependency that user code enters through another chunk.
+    let mut starters = targets.to_vec();
+    // The `import()` calls in the graph, as (importer, target). Such a call can start an
+    // evaluation only after its importer evaluates, so `independently_entered_modules` decides if
+    // it is a starter.
+    let mut dynamic_starts = Vec::new();
     for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      if graph.contains_node(module.idx)
+        && self.entries.get(&module.idx).is_some_and(|entries| {
+          entries.iter().any(|entry| !matches!(entry.kind, EntryPointKind::DynamicImport))
+        })
+      {
+        starters.push(module.idx);
+      }
       if graph.contains_node(module.idx)
         && (self.entries.contains_key(&module.idx)
           || self.metas[module.idx].is_tla_or_contains_tla_dependency
-          || module.importers_idx.len() > 1
           || self.options.preserve_modules)
       {
         work.push(module.idx);
@@ -558,13 +586,53 @@ impl LinkStage<'_> {
           && (rec.kind != ImportKind::Import || !graph.contains_node(module.idx))
         {
           work.push(dep);
+          if rec.kind == ImportKind::DynamicImport && graph.contains_node(module.idx) {
+            dynamic_starts.push((module.idx, dep));
+          } else {
+            starters.push(dep);
+          }
         }
       }
     }
+    // A read of a target must see each module that is evaluating while the target is not (spec
+    // `ReadyForSyncExecution`). The first such module on the walk of the read is a module that the
+    // starters can enter on separate paths.
+    let async_targets: FxHashSet<_> = targets
+      .iter()
+      .copied()
+      .filter(|&target| self.metas[target].is_tla_or_contains_tla_dependency)
+      .collect();
+    let sentinel = ModuleIdx::from_usize(self.module_table.modules.len());
+    let (seeds, dominators) = independently_entered_modules(
+      &graph,
+      targets,
+      starters,
+      dynamic_starts,
+      &async_targets,
+      sentinel,
+    );
+    work.extend(seeds);
     let mut tracked = FxHashSet::default();
     while let Some(idx) = work.pop() {
       if graph.contains_node(idx) && tracked.insert(idx) {
         work.extend(graph.neighbors_directed(idx, petgraph::Direction::Incoming));
+      }
+    }
+    // Tree shaking can remove a side-effect-free re-export barrel (`export *` in a single-chunk
+    // build, or `export { ... }` in any build), and the importers of the barrel then initialize
+    // its surviving targets directly (`collect_legacy_esm_init_targets`). When the barrel
+    // dominates such a target, the target can evaluate while the barrel is absent, and a
+    // deferred read cannot see the evaluation. Keeping each untracked module's nearest tracked
+    // dominator across `include_statements` preserves the dominator invariant (with
+    // `preserveModules`, every closure module is already tracked so this list is empty).
+    let mut dominated_modules = Vec::new();
+    let mut nearest = FxHashMap::default();
+    for idx in graph.nodes().filter(|idx| !tracked.contains(idx)) {
+      let is_tracked = |module| tracked.contains(&module);
+      if let Some(dominator) =
+        nearest_dominator(&dominators, sentinel, idx, is_tracked, &mut nearest)
+      {
+        dominated_modules.push((idx, dominator));
       }
     }
     let targets: FxHashSet<_> = targets.iter().copied().collect();
@@ -587,6 +655,7 @@ impl LinkStage<'_> {
       }
       self.metas[idx].import_defer_tracked_deps = Some(deps);
     }
+    dominated_modules
   }
 
   /// Creates the deferred namespace object `x_deferred` of each ESM target of `import defer`:
@@ -703,20 +772,990 @@ impl LinkStage<'_> {
     }
   }
 
-  /// The wrapper of a tracked module lists the init functions of its tracked dependencies, for the
-  /// ready check: `__esmState(() => { ... }, () => [init_y, init_z])`.
-  fn reference_tracked_dependency_wrappers(&mut self) {
-    for idx in self.metas.indices() {
-      let Some(deps) = &self.metas[idx].import_defer_tracked_deps else { continue };
+  /// Temporarily adds the wrapper of each untracked module's nearest tracked dominator to its
+  /// wrapper statement so `include_statements` keeps that dominator alive whenever the untracked
+  /// module survives tree shaking. Remove these synthetic reverse edges immediately after
+  /// `include_statements` via `unreference_tracked_dominators` so `patch_module_dependencies` and
+  /// cross-chunk linking do not see a `dominated -> dominator` dependency.
+  pub(super) fn reference_tracked_dominators(
+    &mut self,
+    dominated_modules: &[(ModuleIdx, ModuleIdx)],
+  ) -> Vec<(ModuleIdx, StmtInfoIdx, SymbolRef)> {
+    let mut added = Vec::with_capacity(dominated_modules.len());
+    for &(idx, dominator) in dominated_modules {
       let Some(stmt_idx) = self.metas[idx].wrapper_stmt_info else { continue };
-      let wrappers = deps
-        .iter()
-        .filter_map(|&dep| self.metas[dep].wrapper_ref)
-        .map(Into::into)
-        .collect::<Vec<_>>();
-      self.stmt_infos[idx][stmt_idx].referenced_symbols.extend(wrappers);
+      let Some(wrapper_ref) = self.metas[dominator].wrapper_ref else { continue };
+      self.stmt_infos[idx][stmt_idx].referenced_symbols.push(wrapper_ref.into());
+      added.push((idx, stmt_idx, wrapper_ref));
+    }
+    added
+  }
+
+  pub(super) fn unreference_tracked_dominators(
+    &mut self,
+    added: Vec<(ModuleIdx, StmtInfoIdx, SymbolRef)>,
+  ) {
+    for (idx, stmt_idx, expected) in added.into_iter().rev() {
+      let popped = self.stmt_infos[idx][stmt_idx].referenced_symbols.pop();
+      debug_assert_eq!(popped, Some(expected.into()));
     }
   }
+
+  /// Completing a module with a deferred request can hide a still-evaluating dependency
+  /// from a later readiness check. Keep its wrapper along a live readiness path, even
+  /// through a side-effect-free barrel. See internal-docs/import-defer/design.md.
+  pub(super) fn reference_deferred_completions(&mut self) {
+    let candidates = || {
+      self.module_table.modules.iter().filter_map(Module::as_normal).filter(|m| {
+        !m.side_effects.has_side_effects() && self.metas[m.idx].import_defer_tracked_deps.is_some()
+      })
+    };
+    let mut stack: Vec<_> = candidates()
+      .filter(|m| {
+        m.import_records.iter().any(|rec| {
+          rec.kind == ImportKind::Import
+            && rec.is_defer_phase()
+            && rec
+              .resolved_module
+              .is_some_and(|dep| self.metas[dep].import_defer_tracked_deps.is_some())
+        })
+      })
+      .map(|m| m.idx)
+      .collect();
+    if stack.is_empty() {
+      return;
+    }
+    let mut eager_importers = FxHashMap::<_, Vec<_>>::default();
+    for m in candidates() {
+      for rec in &m.import_records {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(dep) = rec.resolved_module
+        {
+          eager_importers.entry(dep).or_default().push(m.idx);
+        }
+      }
+    }
+    let mut effects = IndexBitSet::new(self.metas.len());
+    while let Some(idx) = stack.pop() {
+      if effects.set_bit(idx)
+        && let Some(importers) = eager_importers.get(&idx)
+      {
+        stack.extend(importers);
+      }
+    }
+    for (idx, meta) in self.metas.iter_enumerated() {
+      let Some(deps) = &meta.import_defer_tracked_deps else { continue };
+      let Some(stmt) = meta.wrapper_stmt_info else { continue };
+      let wrappers = deps
+        .iter()
+        .copied()
+        .filter(|&dep| effects.has_bit(dep))
+        .filter_map(|dep| self.metas[dep].wrapper_ref)
+        .map(Into::into);
+      self.stmt_infos[idx][stmt].referenced_symbols.extend(wrappers);
+    }
+  }
+
+  /// Find removed lists with several live requesters and several live dependencies. Stop
+  /// propagation at each live wrapper, where the runtime already shares the rest of the walk.
+  fn shared_deferred_lists(&self) -> Vec<ModuleIdx> {
+    // Sharing n lists of m references saves about (n - 1) * (m - 1) references and adds a
+    // hoisted function. Leave short lists inline. Counts above the threshold need no exact size.
+    const MIN_SAVED_REFS: usize = 8;
+    const LIMIT: usize = MIN_SAVED_REFS + 1;
+
+    let metas = &self.metas;
+    if !metas.iter().any(|meta| {
+      meta.import_defer_tracked_deps.as_ref().is_some_and(|deps| deps.len() > 1)
+        && !meta.has_included_wrapper()
+    }) {
+      return Vec::new();
+    }
+    let mut graph = DiGraphMap::<ModuleIdx, ()>::new();
+    let mut live = Vec::new();
+    for (idx, meta) in metas.iter_enumerated() {
+      let Some(deps) = &meta.import_defer_tracked_deps else { continue };
+      if meta.has_included_wrapper() {
+        live.push(idx);
+      }
+      for &dep in deps {
+        graph.add_edge(idx, dep, ());
+      }
+    }
+    let endpoints = |direction| {
+      let mut ends = FxHashMap::<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>>::default();
+      let mut stack: Vec<_> = live.iter().map(|&idx| (idx, idx)).collect();
+      while let Some((idx, endpoint)) = stack.pop() {
+        for next in graph.neighbors_directed(idx, direction) {
+          if metas[next].has_included_wrapper() {
+            continue;
+          }
+          let set = ends.entry(next).or_default();
+          if set.len() < LIMIT && !set.contains(&endpoint) {
+            set.push(endpoint);
+            stack.push((next, endpoint));
+          }
+        }
+      }
+      ends
+    };
+    let requesters = endpoints(petgraph::Direction::Outgoing);
+    let mut forks: Vec<_> = requesters
+      .into_iter()
+      .filter_map(|(idx, ends)| {
+        (ends.len() > 1 && graph.neighbors(idx).nth(1).is_some()).then_some((idx, ends.len()))
+      })
+      .collect();
+    if forks.is_empty() {
+      return Vec::new();
+    }
+    let dependencies = endpoints(petgraph::Direction::Incoming);
+    forks.retain(|(idx, count)| {
+      dependencies.get(idx).is_some_and(|deps| (count - 1) * (deps.len() - 1) >= MIN_SAVED_REFS)
+    });
+    forks.into_iter().map(|(idx, _)| idx).collect()
+  }
+
+  /// Include a runtime helper symbol (and any intra-runtime helpers it references) after
+  /// `include_statements` has already run.
+  fn include_runtime_symbol_ref(&mut self, sym_ref: SymbolRef) {
+    let runtime_idx = self.runtime.id();
+    self.metas[runtime_idx].is_included = true;
+    let mut stack = vec![sym_ref];
+    while let Some(sym_ref) = stack.pop() {
+      let canonical_ref = self.symbols.canonical_ref_for(sym_ref);
+      self.used_symbol_refs_builder.insert(canonical_ref);
+      if canonical_ref.owner != runtime_idx {
+        continue;
+      }
+      for &stmt_idx in self.stmt_infos[runtime_idx].declared_stmts_by_symbol(&canonical_ref) {
+        if self.metas[runtime_idx].stmt_info_included.set_bit(stmt_idx) {
+          for referenced in &self.stmt_infos[runtime_idx][stmt_idx].referenced_symbols {
+            if let SymbolOrMemberExprRef::Symbol(dep_ref) = referenced {
+              stack.push(*dep_ref);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// Collect the surviving eager ESM init targets reachable from a removed tracked barrel in
+  /// source order, stopping at live wrappers and at other selected shared eager-init barrels.
+  fn collect_shared_eager_init_targets(
+    &self,
+    root: ModuleIdx,
+    selected: &FxHashSet<ModuleIdx>,
+  ) -> Vec<ModuleIdx> {
+    let mut targets = Vec::new();
+    let mut visited = FxHashSet::default();
+    let mut emitted = FxHashSet::default();
+    let mut stack = Vec::new();
+    if let Some(module) = self.module_table[root].as_normal() {
+      for rec in module.import_records.iter().rev() {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(dep) = rec.resolved_module
+        {
+          stack.push(dep);
+        }
+      }
+    }
+    visited.insert(root);
+    while let Some(module_idx) = stack.pop() {
+      let Some(importee) = self.module_table[module_idx].as_normal() else { continue };
+      let importee_meta = &self.metas[importee.idx];
+      if !matches!(importee_meta.wrap_kind(), WrapKind::Esm) {
+        continue;
+      }
+      if !visited.insert(importee.idx) || emitted.contains(&importee.idx) {
+        continue;
+      }
+      if importee_meta.has_included_wrapper() || selected.contains(&importee.idx) {
+        emitted.insert(importee.idx);
+        targets.push(importee.idx);
+        continue;
+      }
+      for rec in importee.import_records.iter().rev() {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(sub_idx) = rec.resolved_module
+        {
+          stack.push(sub_idx);
+        }
+      }
+    }
+    targets
+  }
+
+  /// Find removed tracked barrels that several live ESM-wrapped requesters reach through excluded
+  /// eager re-exports and that forward to several surviving ESM wrappers. Sharing one hoisted
+  /// eager initializer per barrel turns `N * M` forwarded leaf calls into `N + M` while keeping
+  /// the readiness lookup (`deps_*`) completely independent.
+  fn shared_deferred_eager_inits(&self) -> Vec<(ModuleIdx, Vec<ModuleIdx>)> {
+    // Same threshold as `shared_deferred_lists`: sharing `n` requesters of `m` targets saves
+    // `(n - 1) * (m - 1)` init calls at the cost of one hoisted `__esmState` helper.
+    const MIN_SAVED_CALLS: usize = 8;
+    const LIMIT: usize = MIN_SAVED_CALLS + 1;
+
+    let metas = &self.metas;
+    let has_fan_out_at_least_two = |idx: ModuleIdx| {
+      let Some(module) = self.module_table[idx].as_normal() else { return false };
+      let mut first = None;
+      for rec in &module.import_records {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(dep) = rec.resolved_module
+          && matches!(metas[dep].wrap_kind(), WrapKind::Esm)
+        {
+          match first {
+            None => first = Some(dep),
+            Some(prev) if prev != dep => return true,
+            Some(_) => {}
+          }
+        }
+      }
+      false
+    };
+    if !metas.iter_enumerated().any(|(idx, meta)| {
+      meta.import_defer_tracked_deps.is_some()
+        && !meta.has_included_wrapper()
+        && matches!(meta.wrap_kind(), WrapKind::Esm)
+        && has_fan_out_at_least_two(idx)
+    }) {
+      return Vec::new();
+    }
+
+    // Count distinct live ESM-wrapped requesters reaching each removed ESM module through excluded
+    // eager re-exports (stopping at live wrappers, capped at `LIMIT` per node).
+    let mut requesters = FxHashMap::<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>>::default();
+    let mut req_stack = Vec::new();
+    for (req_idx, meta) in metas.iter_enumerated() {
+      if !meta.has_included_wrapper()
+        || !matches!(meta.wrap_kind(), WrapKind::Esm)
+        || meta.wrapper_stmt_info.is_none()
+      {
+        continue;
+      }
+      let Some(module) = self.module_table[req_idx].as_normal() else { continue };
+      for (stmt_idx, stmt_info) in self.stmt_infos[req_idx].iter_enumerated_without_namespace_stmt()
+      {
+        if meta.stmt_info_included.has_bit(stmt_idx) {
+          continue;
+        }
+        for &rec_idx in &stmt_info.import_records {
+          let rec = &module.import_records[rec_idx];
+          if rec.kind != ImportKind::Import
+            || rec.is_defer_phase()
+            || !rec
+              .meta
+              .intersects(ImportRecordMeta::IsExportStar | ImportRecordMeta::IsReExportOnly)
+          {
+            continue;
+          }
+          let Some(root) = rec.resolved_module else { continue };
+          if !matches!(metas[root].wrap_kind(), WrapKind::Esm) || metas[root].has_included_wrapper()
+          {
+            continue;
+          }
+          let set = requesters.entry(root).or_default();
+          if set.len() < LIMIT && !set.contains(&req_idx) {
+            set.push(req_idx);
+            req_stack.push((root, req_idx));
+          }
+        }
+      }
+    }
+    while let Some((idx, req_idx)) = req_stack.pop() {
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      for rec in &module.import_records {
+        if rec.kind != ImportKind::Import || rec.is_defer_phase() {
+          continue;
+        }
+        let Some(next) = rec.resolved_module else { continue };
+        if !matches!(metas[next].wrap_kind(), WrapKind::Esm) || metas[next].has_included_wrapper() {
+          continue;
+        }
+        let set = requesters.entry(next).or_default();
+        if set.len() < LIMIT && !set.contains(&req_idx) {
+          set.push(req_idx);
+          req_stack.push((next, req_idx));
+        }
+      }
+    }
+
+    let mut forks: Vec<_> = requesters
+      .into_iter()
+      .filter_map(|(idx, ends)| {
+        let meta = &metas[idx];
+        (ends.len() > 1
+          && meta.import_defer_tracked_deps.is_some()
+          && !meta.has_included_wrapper()
+          && matches!(meta.wrap_kind(), WrapKind::Esm)
+          && has_fan_out_at_least_two(idx))
+        .then_some((idx, ends.len()))
+      })
+      .collect();
+    if forks.is_empty() {
+      return Vec::new();
+    }
+
+    // Count distinct surviving ESM wrappers reachable from each removed ESM module (capped at
+    // `LIMIT` per node).
+    let mut rev_edges = FxHashMap::<ModuleIdx, Vec<ModuleIdx>>::default();
+    let mut target_stack = Vec::new();
+    for (idx, meta) in metas.iter_enumerated() {
+      if !matches!(meta.wrap_kind(), WrapKind::Esm) {
+        continue;
+      }
+      if meta.has_included_wrapper() {
+        target_stack.push((idx, idx));
+        continue;
+      }
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      for rec in &module.import_records {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(dep) = rec.resolved_module
+          && matches!(metas[dep].wrap_kind(), WrapKind::Esm)
+        {
+          rev_edges.entry(dep).or_default().push(idx);
+        }
+      }
+    }
+    let mut reachable_targets =
+      FxHashMap::<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>>::default();
+    while let Some((idx, target)) = target_stack.pop() {
+      let Some(importers) = rev_edges.get(&idx) else { continue };
+      for &importer in importers {
+        let set = reachable_targets.entry(importer).or_default();
+        if set.len() < LIMIT && !set.contains(&target) {
+          set.push(target);
+          target_stack.push((importer, target));
+        }
+      }
+    }
+
+    forks.retain(|(idx, count)| {
+      reachable_targets
+        .get(idx)
+        .is_some_and(|targets| (count - 1) * (targets.len() - 1) >= MIN_SAVED_CALLS)
+    });
+    if forks.is_empty() {
+      return Vec::new();
+    }
+    // Pin a deterministic cross-target order (independent of FxHash iteration order).
+    forks.sort_unstable_by_key(|&(idx, _)| idx);
+    self.prune_shared_eager_inits(&forks, MIN_SAVED_CALLS)
+  }
+
+  /// Resolve final target lists for candidate shared eager-init barrels and prune candidates that
+  /// no longer clear `min_saved_calls` once nested barrels stop each other's walks.
+  ///
+  /// Branching removed barrels that belong to the same strongly connected component (an eager
+  /// re-export cycle) are kept or dropped as an atomic unit: dropping one cycle member lets the
+  /// surviving helpers inline its back edge and evaluate its later leaves before the caller's own
+  /// leaves.
+  fn prune_shared_eager_inits(
+    &self,
+    forks: &[(ModuleIdx, usize)],
+    min_saved_calls: usize,
+  ) -> Vec<(ModuleIdx, Vec<ModuleIdx>)> {
+    let metas = &self.metas;
+    let mut removed_graph = DiGraphMap::<ModuleIdx, ()>::new();
+    for (idx, meta) in metas.iter_enumerated() {
+      if !matches!(meta.wrap_kind(), WrapKind::Esm) || meta.has_included_wrapper() {
+        continue;
+      }
+      removed_graph.add_node(idx);
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      for rec in &module.import_records {
+        if rec.kind == ImportKind::Import
+          && !rec.is_defer_phase()
+          && let Some(dep) = rec.resolved_module
+          && matches!(metas[dep].wrap_kind(), WrapKind::Esm)
+          && !metas[dep].has_included_wrapper()
+        {
+          removed_graph.add_edge(idx, dep, ());
+        }
+      }
+    }
+    let mut scc_id_by_module = FxHashMap::default();
+    // Use iterative DFS so deep removed-barrel chains cannot overflow the worker stack.
+    for (scc_id, component) in petgraph::algo::kosaraju_scc(&removed_graph).into_iter().enumerate()
+    {
+      for idx in component {
+        scc_id_by_module.insert(idx, scc_id);
+      }
+    }
+    // Group forks by SCC while preserving deterministic `ModuleIdx` order across groups/members.
+    let mut group_index_by_scc = FxHashMap::<usize, usize>::default();
+    let mut scc_groups: Vec<Vec<(ModuleIdx, usize)>> = Vec::new();
+    for &(idx, req_count) in forks {
+      let scc_id = scc_id_by_module[&idx];
+      let group_idx = *group_index_by_scc.entry(scc_id).or_insert_with(|| {
+        let next = scc_groups.len();
+        scc_groups.push(Vec::new());
+        next
+      });
+      scc_groups[group_idx].push((idx, req_count));
+    }
+
+    let mut selected: FxHashSet<ModuleIdx> = forks.iter().map(|&(idx, _)| idx).collect();
+    loop {
+      let mut resolved = Vec::with_capacity(forks.len());
+      let mut dropped = false;
+      for group in &scc_groups {
+        let active: Vec<_> =
+          group.iter().copied().filter(|(idx, _)| selected.contains(idx)).collect();
+        if active.is_empty() {
+          continue;
+        }
+        let mut group_targets = Vec::with_capacity(active.len());
+        let mut dropped_pass_through = false;
+        for &(idx, req_count) in &active {
+          let targets = self.collect_shared_eager_init_targets(idx, &selected);
+          if targets.len() <= 1 {
+            // A node with <= 1 surviving target has no second branch whose order can shift.
+            selected.remove(&idx);
+            dropped_pass_through = true;
+            dropped = true;
+          } else {
+            group_targets.push((idx, req_count, targets));
+          }
+        }
+        if dropped_pass_through {
+          continue;
+        }
+        if group_targets.len() == 1 {
+          let (idx, req_count, targets) = group_targets.pop().unwrap();
+          if (req_count - 1) * (targets.len() - 1) < min_saved_calls {
+            selected.remove(&idx);
+            dropped = true;
+          } else {
+            resolved.push((idx, targets));
+          }
+        } else {
+          let active_set: FxHashSet<ModuleIdx> =
+            group_targets.iter().map(|&(idx, _, _)| idx).collect();
+          let req_count =
+            group_targets.iter().map(|&(_, req_count, _)| req_count).max().unwrap_or(0);
+          let mut external_targets = FxHashSet::default();
+          let mut sum_targets = 0;
+          for (_, _, targets) in &group_targets {
+            sum_targets += targets.len();
+            for &target in targets {
+              if !active_set.contains(&target) {
+                external_targets.insert(target);
+              }
+            }
+          }
+          let external_count = external_targets.len();
+          let saved_calls = (req_count * external_count).saturating_sub(req_count + sum_targets);
+          if external_count <= 1
+            || saved_calls < min_saved_calls
+            || saved_calls < 4 * group_targets.len()
+          {
+            for (idx, _, _) in group_targets {
+              selected.remove(&idx);
+            }
+            dropped = true;
+          } else {
+            for (idx, _, targets) in group_targets {
+              resolved.push((idx, targets));
+            }
+          }
+        }
+      }
+      if !dropped {
+        resolved.sort_unstable_by_key(|(idx, _)| *idx);
+        return resolved;
+      }
+    }
+  }
+
+  /// A tracked wrapper lists its dependencies for the readiness check, e.g.
+  /// `__esmState(() => { ... }, () => [init_y, init_z])`. This pass runs after tree shaking. When
+  /// tree shaking removes the tracked module `y`, the list names the surviving tracked
+  /// dependencies of `y` in its place, in the same order. In `x -> y -> z`, a read must still see
+  /// that `z` is evaluating (spec `ReadyForSyncExecution`). Any tracked module whose completion
+  /// after a deferred request is observable (`reference_deferred_completions`) or that dominates
+  /// a surviving untracked module (`reference_tracked_dominators`) stays in the output, so a
+  /// removed tracked module cannot stop a readiness walk or hide an untracked evaluation and the
+  /// walk must enter its surviving dependencies. A shared lookup represents that walk without
+  /// restoring an eager initializer or a completion state for the removed module.
+  /// See internal-docs/import-defer/design.md ("Cycles").
+  pub(super) fn contract_tracked_dependencies(&mut self) {
+    let shared_eager_inits = self.shared_deferred_eager_inits();
+    let mut shared_lists = self.shared_deferred_lists();
+    let mut shared_list_set: FxHashSet<_> = shared_lists.iter().copied().collect();
+    // An async `eager_*` helper can remain in state `4` (`evaluating-async`) after its TLA leaves
+    // complete. Ensure every async `eager_*` barrel hosts a `deps_*` lookup so readiness and
+    // preparation walks observe `eager_*` through `deps_*`.
+    for &(idx, _) in &shared_eager_inits {
+      if self.metas[idx].is_tla_or_contains_tla_dependency && shared_list_set.insert(idx) {
+        shared_lists.push(idx);
+      }
+    }
+    for idx in shared_lists {
+      let module = self.module_table[idx].as_normal().unwrap();
+      let symbol =
+        self.symbols.create_facade_root_symbol_ref(idx, &format!("deps_{}", module.repr_name));
+      let stmt = self.stmt_infos[idx].add_stmt_info(StmtInfo {
+        declared_symbols: smallvec![TaggedSymbolRef::normal(symbol)],
+        referenced_symbols: vec![self.runtime.resolve_symbol("__esmState").into()],
+        ..Default::default()
+      });
+      let meta = &mut self.metas[idx];
+      let mut included = IndexBitSet::new(self.stmt_infos[idx].len());
+      included.extend(meta.stmt_info_included.index_of_one());
+      included.set_bit(stmt);
+      meta.stmt_info_included = included;
+      meta.shared_deferred_deps =
+        Some(SharedDeferredDeps { symbol, stmt, lookup_only: !meta.is_included });
+      meta.is_included = true;
+      self.used_symbol_refs_builder.insert(symbol);
+    }
+    let metas = &self.metas;
+    let has_record = |idx: ModuleIdx| {
+      metas[idx].shared_deferred_deps.is_some() || metas[idx].has_included_wrapper()
+    };
+    let mut seen = IndexBitSet::new(metas.len());
+    let mut touched = Vec::new();
+    let mut stack = Vec::new();
+    let mut lists = Vec::new();
+    for (idx, meta) in metas.iter_enumerated() {
+      let Some(deps) = &meta.import_defer_tracked_deps else { continue };
+      if !has_record(idx) {
+        continue;
+      }
+      let mut list = Vec::with_capacity(deps.len());
+      seen.set_bit(idx);
+      touched.push(idx);
+      stack.push(deps.iter());
+      while let Some(frame) = stack.last_mut() {
+        let Some(&dep) = frame.next() else {
+          stack.pop();
+          continue;
+        };
+        if !seen.set_bit(dep) {
+          continue;
+        }
+        touched.push(dep);
+        if has_record(dep) {
+          list.push(dep);
+        } else if let Some(dep_deps) = &metas[dep].import_defer_tracked_deps {
+          stack.push(dep_deps.iter());
+        }
+      }
+      for module in touched.drain(..) {
+        seen.clear_bit(module);
+      }
+      lists.push((idx, list));
+    }
+    for (idx, list) in lists {
+      let Some(stmt_idx) = self.metas[idx]
+        .shared_deferred_deps
+        .map(|lookup| lookup.stmt)
+        .or(self.metas[idx].wrapper_stmt_info)
+      else {
+        continue;
+      };
+      let referenced_symbols = &mut self.stmt_infos[idx][stmt_idx].referenced_symbols;
+      for &dep in &list {
+        if let Some(readiness_ref) = self.metas[dep].deferred_readiness_ref() {
+          self.used_symbol_refs_builder.insert(readiness_ref);
+          referenced_symbols.push(readiness_ref.into());
+        }
+      }
+      self.metas[idx].import_defer_tracked_deps = Some(list);
+    }
+    self.forward_removed_tracked_eager_inits(shared_eager_inits);
+  }
+
+  /// `collect_legacy_esm_init_targets` forwards excluded eager re-exports across chunks when
+  /// walking through a removed tracked module. Materialize a shared eager initializer on wide
+  /// removed tracked barrels first so `N` requesters reaching `M` leaves emit `N + M` calls
+  /// instead of `N * M`, while keeping `deps_*` readiness lookups independent (and referencing
+  /// async `eager_*` helpers from `deps_*` so `__esmPrepare`/`__esmDefer` observe their state `4`).
+  /// Then record each forwarded wrapper (or shared eager initializer) on the live requester's
+  /// wrapper statement and in `used_symbol_refs_builder` so `patch_module_dependencies`, static
+  /// import prediction, and cross-chunk linking all see the edge.
+  fn forward_removed_tracked_eager_inits(
+    &mut self,
+    shared_eager_inits: Vec<(ModuleIdx, Vec<ModuleIdx>)>,
+  ) {
+    let has_removed_tracked = self
+      .metas
+      .iter()
+      .any(|meta| meta.import_defer_tracked_deps.is_some() && !meta.has_included_wrapper());
+    if !has_removed_tracked {
+      return;
+    }
+    if !shared_eager_inits.is_empty() {
+      let mut shared_symbols = FxHashMap::default();
+      let mut prepared = Vec::with_capacity(shared_eager_inits.len());
+      for (idx, targets) in shared_eager_inits {
+        let module = self.module_table[idx].as_normal().unwrap();
+        let symbol =
+          self.symbols.create_facade_root_symbol_ref(idx, &format!("eager_{}", module.repr_name));
+        shared_symbols.insert(idx, symbol);
+        prepared.push((idx, symbol, targets));
+      }
+      let esm_state_ref = self.runtime.resolve_symbol("__esmState");
+      let esm_end_ref = self.runtime.resolve_symbol("__esmEnd");
+      let esm_fail_ref = self.runtime.resolve_symbol("__esmFail");
+      let esm_dep_done_ref = self.runtime.resolve_symbol("__esmDepDone");
+      for (idx, symbol, targets) in prepared {
+        let is_tla = self.metas[idx].is_tla_or_contains_tla_dependency;
+        let mut referenced_symbols: Vec<SymbolOrMemberExprRef> = vec![esm_state_ref.into()];
+        self.include_runtime_symbol_ref(esm_state_ref);
+        if is_tla {
+          referenced_symbols.push(esm_end_ref.into());
+          referenced_symbols.push(esm_fail_ref.into());
+          self.include_runtime_symbol_ref(esm_end_ref);
+          self.include_runtime_symbol_ref(esm_fail_ref);
+        }
+        let mut needs_dep_done = false;
+        for &target in &targets {
+          if let Some(&nested_symbol) = shared_symbols.get(&target) {
+            self.used_symbol_refs_builder.insert(nested_symbol);
+            referenced_symbols.push(nested_symbol.into());
+            if self.metas[target].is_tla_or_contains_tla_dependency {
+              needs_dep_done = true;
+            }
+          } else if let Some(wrapper_ref) = self.metas[target].wrapper_ref {
+            self.used_symbol_refs_builder.insert(wrapper_ref);
+            referenced_symbols.push(wrapper_ref.into());
+            if self.metas[target].import_defer_tracked_deps.is_some()
+              && self.metas[target].is_tla_or_contains_tla_dependency
+            {
+              needs_dep_done = true;
+            }
+          }
+        }
+        if needs_dep_done {
+          referenced_symbols.push(esm_dep_done_ref.into());
+          self.include_runtime_symbol_ref(esm_dep_done_ref);
+        }
+        let stmt = self.stmt_infos[idx].add_stmt_info(StmtInfo {
+          declared_symbols: smallvec![TaggedSymbolRef::normal(symbol)],
+          referenced_symbols,
+          ..Default::default()
+        });
+        if is_tla {
+          let lookup = self.metas[idx]
+            .shared_deferred_deps
+            .expect("async shared eager init barrel should have a `deps_*` lookup");
+          self.stmt_infos[idx][lookup.stmt].referenced_symbols.push(symbol.into());
+        }
+        let meta = &mut self.metas[idx];
+        let synthetic_only =
+          meta.shared_deferred_deps.map_or(!meta.is_included, |lookup| lookup.lookup_only);
+        let mut included = IndexBitSet::new(self.stmt_infos[idx].len());
+        included.extend(meta.stmt_info_included.index_of_one());
+        included.set_bit(stmt);
+        meta.stmt_info_included = included;
+        meta.shared_deferred_eager_init =
+          Some(SharedDeferredEagerInit { symbol, targets, synthetic_only });
+        meta.is_included = true;
+        self.used_symbol_refs_builder.insert(symbol);
+      }
+    }
+
+    let esm_dep_done_ref = self.runtime.resolve_symbol("__esmDepDone");
+    let mut forwarded_refs: Vec<(ModuleIdx, StmtInfoIdx, Vec<SymbolRef>, bool)> = Vec::new();
+    let mut walk_visited = FxHashSet::default();
+    let mut emitted = FxHashSet::default();
+    let mut walk_stack = Vec::new();
+    for (idx, meta) in self.metas.iter_enumerated() {
+      if !meta.has_included_wrapper() || !matches!(meta.wrap_kind(), WrapKind::Esm) {
+        continue;
+      }
+      let Some(wrapper_stmt_idx) = meta.wrapper_stmt_info else { continue };
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      let importer_is_tracked = meta.import_defer_tracked_deps.is_some();
+      let mut targets = Vec::new();
+      let mut needs_dep_done = false;
+      walk_visited.clear();
+      emitted.clear();
+      for (stmt_idx, stmt_info) in self.stmt_infos[idx].iter_enumerated_without_namespace_stmt() {
+        if meta.stmt_info_included.has_bit(stmt_idx) {
+          continue;
+        }
+        for &rec_idx in &stmt_info.import_records {
+          let rec = &module.import_records[rec_idx];
+          if rec.kind != ImportKind::Import
+            || rec.is_defer_phase()
+            || !rec
+              .meta
+              .intersects(ImportRecordMeta::IsExportStar | ImportRecordMeta::IsReExportOnly)
+          {
+            continue;
+          }
+          let Some(root) = rec.resolved_module else { continue };
+          walk_stack.push((root, false));
+          while let Some((module_idx, via_removed_tracked)) = walk_stack.pop() {
+            let Some(importee) = self.module_table[module_idx].as_normal() else { continue };
+            let importee_meta = &self.metas[importee.idx];
+            if !matches!(importee_meta.wrap_kind(), WrapKind::Esm) {
+              continue;
+            }
+            let has_included_wrapper = importee_meta.has_included_wrapper();
+            // Normalize state on entry to a removed tracked module so a cyclic back edge sees
+            // the same visited key as the initial entry instead of re-entering the cycle.
+            let effective_via_removed_tracked = via_removed_tracked
+              || (!has_included_wrapper && importee_meta.import_defer_tracked_deps.is_some());
+            if !walk_visited.insert((importee.idx, effective_via_removed_tracked))
+              || emitted.contains(&importee.idx)
+            {
+              continue;
+            }
+            if has_included_wrapper {
+              if effective_via_removed_tracked {
+                emitted.insert(importee.idx);
+                if let Some(wrapper_ref) = importee_meta.wrapper_ref {
+                  targets.push(wrapper_ref);
+                  if importer_is_tracked
+                    && importee_meta.import_defer_tracked_deps.is_some()
+                    && importee_meta.is_tla_or_contains_tla_dependency
+                  {
+                    needs_dep_done = true;
+                  }
+                }
+              }
+              continue;
+            }
+            if let Some(eager_init) = &importee_meta.shared_deferred_eager_init {
+              emitted.insert(importee.idx);
+              targets.push(eager_init.symbol);
+              if importer_is_tracked && importee_meta.is_tla_or_contains_tla_dependency {
+                needs_dep_done = true;
+              }
+              continue;
+            }
+            for sub_rec in importee.import_records.iter().rev() {
+              if sub_rec.is_defer_phase()
+                || (effective_via_removed_tracked && sub_rec.kind != ImportKind::Import)
+              {
+                continue;
+              }
+              if let Some(sub_idx) = sub_rec.resolved_module {
+                walk_stack.push((sub_idx, effective_via_removed_tracked));
+              }
+            }
+          }
+        }
+      }
+      if !targets.is_empty() {
+        forwarded_refs.push((idx, wrapper_stmt_idx, targets, needs_dep_done));
+      }
+    }
+    for (idx, wrapper_stmt_idx, targets, needs_dep_done) in forwarded_refs {
+      if needs_dep_done {
+        self.include_runtime_symbol_ref(esm_dep_done_ref);
+      }
+      let referenced_symbols = &mut self.stmt_infos[idx][wrapper_stmt_idx].referenced_symbols;
+      for wrapper_ref in targets {
+        self.used_symbol_refs_builder.insert(wrapper_ref);
+        let sym_ref: SymbolOrMemberExprRef = wrapper_ref.into();
+        if !referenced_symbols.contains(&sym_ref) {
+          referenced_symbols.push(sym_ref);
+        }
+      }
+      if needs_dep_done {
+        let dep_done: SymbolOrMemberExprRef = esm_dep_done_ref.into();
+        if !referenced_symbols.contains(&dep_done) {
+          referenced_symbols.push(dep_done);
+        }
+      }
+    }
+  }
+}
+
+/// A set of targets that keeps at most two members: no target, exactly one target, or two or more
+/// targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetSet {
+  Empty,
+  One(ModuleIdx),
+  Many,
+}
+
+impl TargetSet {
+  /// Adds the members of `other`. Returns true when the set changes.
+  fn merge(&mut self, other: Self) -> bool {
+    let merged = match (*self, other) {
+      (Self::Many, _) | (_, Self::Empty) => return false,
+      (Self::One(a), Self::One(b)) if a == b => return false,
+      (Self::Empty, other) => other,
+      _ => Self::Many,
+    };
+    *self = merged;
+    true
+  }
+}
+
+/// The modules that a target reaches and that no module other than the virtual root dominates:
+/// the starters can enter such a module on separate paths. The dominator tree has a virtual root
+/// with an edge to each starter. While a module is evaluating, each module that dominates it is
+/// evaluating too, because the evaluation entered it through them. A read of a target walks from
+/// the target through modules that are not evaluated. The target is a starter, so each dominator
+/// of the first evaluating module is on the path of the walk, and is not evaluating. Thus the
+/// virtual root is the only dominator of that module (spec `ReadyForSyncExecution`).
+///
+/// A preparation can also start a module with top-level `await`. Such a module and its importers
+/// have records, so the walk finds that module.
+///
+/// An `import()` call of `importer` runs its target after the current evaluation ends. When each
+/// target that shares a module with the reach of the call dominates `importer` and reaches no
+/// top-level `await`, that target is evaluated (or failed) before the call can run, and a read of
+/// it does not check its dependencies. Such a call is not a starter. Each target is a starter, so
+/// the virtual root is its immediate dominator, and at most one target dominates a module. Thus a
+/// call is a starter when its reach shares modules with two targets.
+///
+/// Also returns the dominator tree, with `sentinel` as the virtual root.
+///
+/// See internal-docs/import-defer/design.md ("Cycles").
+fn independently_entered_modules(
+  graph: &DiGraphMap<ModuleIdx, ()>,
+  targets: &[ModuleIdx],
+  mut starters: Vec<ModuleIdx>,
+  dynamic_starts: Vec<(ModuleIdx, ModuleIdx)>,
+  async_targets: &FxHashSet<ModuleIdx>,
+  sentinel: ModuleIdx,
+) -> (Vec<ModuleIdx>, Dominators<ModuleIdx>) {
+  debug_assert!({
+    let starters = starters.iter().collect::<FxHashSet<_>>();
+    targets.iter().all(|target| !graph.contains_node(*target) || starters.contains(target))
+  });
+  let dominators_with = |starters: &[ModuleIdx]| {
+    let mut rooted = graph.clone();
+    rooted.add_node(sentinel);
+    for &starter in starters {
+      if graph.contains_node(starter) {
+        rooted.add_edge(sentinel, starter, ());
+      }
+    }
+    simple_fast(&rooted, sentinel)
+  };
+  let propagate =
+    |sets: &mut IndexVec<ModuleIdx, TargetSet>, mut stack: Vec<ModuleIdx>, direction| {
+      while let Some(idx) = stack.pop() {
+        let set = sets[idx];
+        for next in graph.neighbors_directed(idx, direction) {
+          if sets[next].merge(set) {
+            stack.push(next);
+          }
+        }
+      }
+    };
+  // First the targets that reach each module, then the targets that share a module with the reach
+  // of each module. A set changes at most two times, so each pass takes linear time.
+  let mut shared = index_vec![TargetSet::Empty; sentinel.index()];
+  let stack = targets
+    .iter()
+    .copied()
+    .filter(|&target| graph.contains_node(target) && shared[target].merge(TargetSet::One(target)))
+    .collect();
+  propagate(&mut shared, stack, petgraph::Direction::Outgoing);
+  let reached = graph.nodes().filter(|&idx| shared[idx] != TargetSet::Empty).collect::<Vec<_>>();
+  propagate(&mut shared, reached.clone(), petgraph::Direction::Incoming);
+  let mut calls = Vec::new();
+  for (importer, dep) in dynamic_starts {
+    match shared[dep] {
+      TargetSet::Empty => {}
+      TargetSet::One(target) if !async_targets.contains(&target) => {
+        calls.push((importer, dep, target));
+      }
+      TargetSet::One(_) | TargetSet::Many => starters.push(dep),
+    }
+  }
+  let mut dominators = dominators_with(&starters);
+  if !calls.is_empty() {
+    // The highest dominator of a module below the virtual root, or the module itself. A target
+    // dominates a module only when it is this module.
+    let mut tops = FxHashMap::default();
+    let mut top = |idx| {
+      let is_top = |module| dominators.immediate_dominator(module) == Some(sentinel);
+      nearest_dominator(&dominators, sentinel, idx, is_top, &mut tops)
+    };
+    let mut waiting = FxHashMap::<ModuleIdx, Vec<(ModuleIdx, ModuleIdx)>>::default();
+    let mut work = Vec::new();
+    for (importer, dep, target) in calls {
+      if top(importer) == Some(target) {
+        waiting.entry(importer).or_default().push((dep, target));
+      } else {
+        work.push((dep, target));
+      }
+    }
+    // A new starter also enters its reach on paths without its target. The target no longer
+    // dominates the modules on those paths, so a call of such a module is a starter too. Only the
+    // calls of a target change the modules that the target dominates: the target reaches each of
+    // them, and it shares no module with the reach of a call of another target. Thus one dominator
+    // tree is enough for the calls. A module that the target does not dominate has a path without
+    // the target, and so does each module of its reach. The walk stops at such a module. A starter
+    // reaches each module of the graph, so each module has one top, and the walks take linear time.
+    let mut promoted = false;
+    let mut visited = FxHashSet::default();
+    let mut walk = Vec::new();
+    while let Some((dep, target)) = work.pop() {
+      starters.push(dep);
+      promoted = true;
+      walk.push(dep);
+      while let Some(idx) = walk.pop() {
+        if idx == target
+          || top(idx).is_some_and(|top| top != target)
+          || !visited.insert((target, idx))
+        {
+          continue;
+        }
+        if let Some(calls) = waiting.remove(&idx) {
+          work.extend(calls);
+        }
+        walk.extend(graph.neighbors_directed(idx, petgraph::Direction::Outgoing));
+      }
+    }
+    if promoted {
+      dominators = dominators_with(&starters);
+    }
+  }
+  let seeds = reached
+    .into_iter()
+    .filter(|&node| dominators.immediate_dominator(node) == Some(sentinel))
+    .collect();
+  (seeds, dominators)
+}
+
+/// The nearest module at or above `idx` in the dominator tree that `accepts`, or `None` when the
+/// walk reaches the virtual root `sentinel` first. `memo` keeps the result of each module on the
+/// walk, and a later walk stops at such a module. Thus the walks of all the modules of a graph take
+/// linear time. The walks with one `memo` use the same `accepts`.
+fn nearest_dominator(
+  dominators: &Dominators<ModuleIdx>,
+  sentinel: ModuleIdx,
+  idx: ModuleIdx,
+  accepts: impl Fn(ModuleIdx) -> bool,
+  memo: &mut FxHashMap<ModuleIdx, Option<ModuleIdx>>,
+) -> Option<ModuleIdx> {
+  let mut path = Vec::new();
+  let mut current = idx;
+  let found = loop {
+    if accepts(current) {
+      break Some(current);
+    }
+    if let Some(&found) = memo.get(&current) {
+      break found;
+    }
+    path.push(current);
+    match dominators.immediate_dominator(current) {
+      Some(parent) if parent != sentinel => current = parent,
+      _ => break None,
+    }
+  };
+  memo.extend(path.into_iter().map(|module| (module, found)));
+  found
 }
 
 fn create_wrapper(
@@ -799,5 +1838,226 @@ fn create_wrapper(
       linking_info.wrapper_ref = Some(wrapper_ref);
     }
     WrapKind::None => {}
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// The definition that `independently_entered_modules` computes: rounds of the `import()` calls,
+  /// with a new dominator tree in each round and the reach of each target and each call. Also
+  /// returns the number of rounds.
+  fn rounds_of_calls(
+    graph: &DiGraphMap<ModuleIdx, ()>,
+    targets: &[ModuleIdx],
+    mut starters: Vec<ModuleIdx>,
+    mut calls: Vec<(ModuleIdx, ModuleIdx)>,
+    async_targets: &FxHashSet<ModuleIdx>,
+    sentinel: ModuleIdx,
+  ) -> (Vec<ModuleIdx>, Dominators<ModuleIdx>, usize) {
+    let reach = |start: ModuleIdx| {
+      let mut visited = FxHashSet::default();
+      let mut stack = vec![start];
+      while let Some(idx) = stack.pop() {
+        if graph.contains_node(idx) && visited.insert(idx) {
+          stack.extend(graph.neighbors_directed(idx, petgraph::Direction::Outgoing));
+        }
+      }
+      visited
+    };
+    let mut rounds = 0;
+    loop {
+      rounds += 1;
+      let mut rooted = graph.clone();
+      rooted.add_node(sentinel);
+      for &starter in &starters {
+        if graph.contains_node(starter) {
+          rooted.add_edge(sentinel, starter, ());
+        }
+      }
+      let dominators = simple_fast(&rooted, sentinel);
+      let dominates = |target: ModuleIdx, module: ModuleIdx| {
+        let mut current = Some(module);
+        while let Some(idx) = current
+          && idx != sentinel
+        {
+          if idx == target {
+            return true;
+          }
+          current = dominators.immediate_dominator(idx);
+        }
+        false
+      };
+      let count = calls.len();
+      calls.retain(|&(importer, dep)| {
+        let dep_reach = reach(dep);
+        let is_starter = targets
+          .iter()
+          .filter(|&&target| reach(target).iter().any(|idx| dep_reach.contains(idx)))
+          .any(|&target| async_targets.contains(&target) || !dominates(target, importer));
+        if is_starter {
+          starters.push(dep);
+        }
+        !is_starter
+      });
+      if calls.len() == count {
+        let reached = targets.iter().flat_map(|&target| reach(target)).collect::<FxHashSet<_>>();
+        let seeds = graph
+          .nodes()
+          .filter(|node| {
+            reached.contains(node) && dominators.immediate_dominator(*node) == Some(sentinel)
+          })
+          .collect();
+        return (seeds, dominators, rounds);
+      }
+    }
+  }
+
+  /// xorshift64.
+  struct Random(u64);
+
+  impl Random {
+    fn below(&mut self, n: usize) -> usize {
+      self.0 ^= self.0 << 13;
+      self.0 ^= self.0 >> 7;
+      self.0 ^= self.0 << 17;
+      usize::try_from(self.0 % n as u64).unwrap()
+    }
+
+    fn percent(&mut self, chance: usize) -> bool {
+      self.below(100) < chance
+    }
+  }
+
+  struct Case {
+    graph: DiGraphMap<ModuleIdx, ()>,
+    targets: Vec<ModuleIdx>,
+    starters: Vec<ModuleIdx>,
+    calls: Vec<(ModuleIdx, ModuleIdx)>,
+    async_targets: FxHashSet<ModuleIdx>,
+    sentinel: ModuleIdx,
+  }
+
+  /// A random graph with cycles, modules that no starter reaches, and indexes outside the graph.
+  /// Some cases have a chain of calls, where each call enters the importer of the next call:
+  /// `t -> x0, d0, x1, d1, ...`, `di -> x(i+1)`, the call `(xi, di)`, and `x0` is a starter.
+  fn random_case(random: &mut Random) -> Case {
+    let idx = ModuleIdx::from_usize;
+    let n = 1 + random.below(20);
+    let capacity = n + random.below(3);
+    let mut graph = DiGraphMap::new();
+    for i in 0..n {
+      graph.add_node(idx(i));
+    }
+    let mut targets = Vec::new();
+    let mut starters = Vec::new();
+    let mut calls = Vec::new();
+    if n >= 5 && random.percent(30) {
+      let mut order = (0..n).map(idx).collect::<Vec<_>>();
+      for i in (1..n).rev() {
+        order.swap(i, random.below(i + 1));
+      }
+      let target = order[0];
+      targets.push(target);
+      starters.push(order[1]);
+      for (i, &[importer, dep]) in order[1..].as_chunks::<2>().0.iter().enumerate() {
+        graph.add_edge(target, importer, ());
+        graph.add_edge(target, dep, ());
+        if i > 0 {
+          graph.add_edge(order[2 * i], importer, ());
+        }
+        calls.push((importer, dep));
+      }
+    }
+    let density = [2, 5, 10, 20, 35][random.below(5)];
+    for a in 0..n {
+      for b in 0..n {
+        if (a != b || random.percent(10)) && random.percent(density) {
+          graph.add_edge(idx(a), idx(b), ());
+        }
+      }
+    }
+    for _ in 0..=random.below(4) {
+      targets.push(idx(random.below(n)));
+    }
+    starters.extend(&targets);
+    for _ in 0..random.below(3) {
+      starters.push(idx(random.below(capacity)));
+    }
+    for _ in 0..random.below(8) {
+      let importer = if random.percent(10) {
+        targets[random.below(targets.len())]
+      } else {
+        idx(random.below(n))
+      };
+      let dep = match random.below(10) {
+        0 | 1 => targets[random.below(targets.len())],
+        2 => starters[random.below(starters.len())],
+        _ => idx(random.below(n)),
+      };
+      if graph.contains_node(dep) {
+        calls.push((importer, dep));
+        if random.percent(20) {
+          calls.push((idx(random.below(n)), dep));
+        }
+      }
+    }
+    let async_targets = targets.iter().copied().filter(|_| random.percent(15)).collect();
+    Case { graph, targets, starters, calls, async_targets, sentinel: idx(capacity) }
+  }
+
+  #[test]
+  fn independently_entered_modules_matches_rounds_of_calls() {
+    let mut random = Random(0x2545_f491_4f6c_dd1d);
+    let mut later_rounds = 0;
+    for case_idx in 0..5_000 {
+      let case = random_case(&mut random);
+      let (seeds, dominators, rounds) = rounds_of_calls(
+        &case.graph,
+        &case.targets,
+        case.starters.clone(),
+        case.calls.clone(),
+        &case.async_targets,
+        case.sentinel,
+      );
+      later_rounds += usize::from(rounds > 2);
+      let (actual_seeds, actual_dominators) = independently_entered_modules(
+        &case.graph,
+        &case.targets,
+        case.starters,
+        case.calls,
+        &case.async_targets,
+        case.sentinel,
+      );
+      assert_eq!(actual_seeds, seeds, "case {case_idx}");
+      for node in (0..=case.sentinel.index()).map(ModuleIdx::from_usize) {
+        assert_eq!(
+          actual_dominators.immediate_dominator(node),
+          dominators.immediate_dominator(node),
+          "case {case_idx}, node {node:?}"
+        );
+      }
+      let tracked = case.graph.nodes().filter(|_| random.percent(30)).collect::<FxHashSet<_>>();
+      let mut memo = FxHashMap::default();
+      for node in case.graph.nodes().filter(|node| !tracked.contains(node)) {
+        let mut expected = None;
+        let mut current = dominators.immediate_dominator(node);
+        while let Some(dominator) = current
+          && dominator != case.sentinel
+        {
+          if tracked.contains(&dominator) {
+            expected = Some(dominator);
+            break;
+          }
+          current = dominators.immediate_dominator(dominator);
+        }
+        let is_tracked = |module| tracked.contains(&module);
+        let actual = nearest_dominator(&dominators, case.sentinel, node, is_tracked, &mut memo);
+        assert_eq!(actual, expected, "case {case_idx}, node {node:?}");
+      }
+    }
+    // Many cases have a call that becomes a starter only after another call.
+    assert!(later_rounds > 100, "{later_rounds}");
   }
 }

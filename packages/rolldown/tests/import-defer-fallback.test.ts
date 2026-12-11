@@ -52,8 +52,8 @@ const cases: Case[] = [
     name: 'inline common chunks',
     files: { 'main.js': MAIN_JS },
     inputOptions: { preserveEntrySignatures: false },
-    output: { codeSplitting: { experimentalInlineCommonChunks: { maxSize: 4096 } } },
-    reason: '`output.codeSplitting.experimentalInlineCommonChunks` is on',
+    output: { codeSplitting: { inlineChunks: { maxSize: 4096 } } },
+    reason: '`output.codeSplitting.inlineChunks` is on',
   },
   {
     name: 'a code splitting group with includeDependenciesRecursively: false',

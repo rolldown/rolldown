@@ -1,0 +1,12 @@
+{
+  "_comment": "With `codeSplitting: false`, `import.source()` of a wrapped ESM source module runs its lazy init and reads `default` directly without synthesizing a namespace object or `__exportAll`.",
+  "config": {
+    "platform": "node",
+    "codeSplitting": false
+  },
+  "configVariants": [
+    {
+      "format": "cjs"
+    }
+  ]
+}

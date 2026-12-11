@@ -3,9 +3,10 @@ use itertools::Itertools;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
-  ImportRecordIdx, ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation,
-  RuntimeHelper, SymbolRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta, ImportKind,
+  ImportRecordIdx, ImportRecordMeta, ModuleIdx, NormalModule, NormalizedBundlerOptions,
+  OutputFormat, PostChunkOptimizationOperation, ResolvedImportRecord, RuntimeHelper, SymbolRef,
+  WrapKind, is_lazy_proxy,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -332,6 +333,28 @@ impl ChunkGraph {
   ) -> bool {
     (meta.dynamic_defer_target && (is_defer || meta.wrapper_ref.is_none()))
       || self.lazy_dynamic_defer_host(module, meta).is_some()
+  }
+
+  /// If a live `import.source()` record will be rewritten to read `importee`'s `default` export
+  /// directly (without a synthesized namespace object), returns that `default` symbol.
+  pub fn same_chunk_source_phase_default_symbol(
+    rec: &ResolvedImportRecord,
+    importee: &NormalModule,
+    importee_meta: &LinkingMetadata,
+    options: &NormalizedBundlerOptions,
+  ) -> Option<SymbolRef> {
+    if !options.code_splitting.is_disabled()
+      || rec.kind != ImportKind::DynamicImport
+      || !rec.is_source_phase()
+      || rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
+      || (options.is_dev_mode_enabled() && is_lazy_proxy(&importee.id))
+    {
+      return None;
+    }
+
+    matches!(importee_meta.wrap_kind(), WrapKind::Esm)
+      .then(|| importee_meta.source_phase_default_symbol(importee))
+      .flatten()
   }
 
   /// For an ESM module of a deferred closure, the chunk that holds the code of the module and does

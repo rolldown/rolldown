@@ -63,6 +63,7 @@ pub fn deconflict_chunk_symbols(
   chunk_assignments: ChunkAssignments<'_>,
   finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
   inline: Option<&InlineNamingInput>,
+  generated_source_phase_refs: Option<&FxHashSet<SymbolRef>>,
 ) -> Option<FileInlineNames> {
   // The modules and chunks whose root-scope declarations land in this file.
   let own_chunk = [chunk_idx];
@@ -111,7 +112,11 @@ pub fn deconflict_chunk_symbols(
       .chain(chunk.entry_level_external_module_idx.iter().copied())
       .filter_map(|idx| link_output.module_table[idx].as_external())
       .for_each(|external_module| {
-        renamer.add_symbol_in_root_scope(external_module.namespace_ref, RootBindingKind::Authored);
+        let canonical_ref = link_output.symbol_db.canonical_ref_for(external_module.namespace_ref);
+        renamer.add_symbol_in_root_scope(
+          external_module.namespace_ref,
+          root_binding_kind(link_output, generated_source_phase_refs, canonical_ref),
+        );
       });
 
     chunk
@@ -119,7 +124,11 @@ pub fn deconflict_chunk_symbols(
       .iter()
       .filter_map(|idx| link_output.module_table[*idx].as_external())
       .for_each(|external_module| {
-        renamer.add_symbol_in_root_scope(external_module.namespace_ref, RootBindingKind::Authored);
+        let canonical_ref = link_output.symbol_db.canonical_ref_for(external_module.namespace_ref);
+        renamer.add_symbol_in_root_scope(
+          external_module.namespace_ref,
+          root_binding_kind(link_output, generated_source_phase_refs, canonical_ref),
+        );
       });
   }
 
@@ -130,8 +139,10 @@ pub fn deconflict_chunk_symbols(
         |(symbol_ref, came_from_cjs)| {
           if !came_from_cjs {
             let canonical_ref = link_output.symbol_db.canonical_ref_for(*symbol_ref);
-            renamer
-              .add_symbol_in_root_scope(*symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(
+              *symbol_ref,
+              root_binding_kind(link_output, generated_source_phase_refs, canonical_ref),
+            );
           }
         },
       );
@@ -221,8 +232,10 @@ pub fn deconflict_chunk_symbols(
             {
               continue;
             }
-            renamer
-              .add_symbol_in_root_scope(symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(
+              symbol_ref,
+              root_binding_kind(link_output, generated_source_phase_refs, canonical_ref),
+            );
           }
         });
     });
@@ -243,13 +256,22 @@ pub fn deconflict_chunk_symbols(
       db.classic_data.iter_enumerated().for_each(|(symbol, _)| {
         let symbol_ref = (*module, symbol).into();
         if link_output.used_external_symbols.contains(&symbol_ref) {
-          renamer.add_symbol_in_root_scope(symbol_ref, RootBindingKind::Authored);
+          let canonical_ref = link_output.symbol_db.canonical_ref_for(symbol_ref);
+          renamer.add_symbol_in_root_scope(
+            symbol_ref,
+            root_binding_kind(link_output, generated_source_phase_refs, canonical_ref),
+          );
         }
       });
     });
   }
-  let imports_node_require =
-    name_cross_chunk_imports(chunk, link_output, node_require_ref, &mut renamer);
+  let imports_node_require = name_cross_chunk_imports(
+    chunk,
+    link_output,
+    node_require_ref,
+    generated_source_phase_refs,
+    &mut renamer,
+  );
 
   chunk.require_binding_names_for_other_chunks = chunk
     .imports_from_other_chunks
@@ -353,6 +375,9 @@ pub fn deconflict_chunk_symbols(
 
   let inline_names = inline.map(|inline| name_inline_bindings(&mut renamer, inline));
 
+  if let Some(refs) = generated_source_phase_refs {
+    split_catch_var_groups_for_generated_refs(refs, link_output, &mut renamer);
+  }
   rename_shadowing_symbols_in_nested_scopes(modules, link_output, format, &mut renamer);
 
   if imports_node_require {
@@ -367,16 +392,42 @@ fn name_cross_chunk_imports(
   chunk: &Chunk,
   link_output: &LinkStageOutput,
   node_require_ref: Option<SymbolRef>,
+  generated_source_phase_refs: Option<&FxHashSet<SymbolRef>>,
   renamer: &mut Renamer<'_>,
 ) -> bool {
   let mut imports_node_require = false;
   for item in chunk.imports_from_other_chunks.values().flatten() {
     let canonical_ref = link_output.symbol_db.canonical_ref_for(item.import_ref);
-    renamer
-      .add_symbol_in_root_scope(item.import_ref, root_binding_kind(link_output, canonical_ref));
+    renamer.add_symbol_in_root_scope(
+      item.import_ref,
+      root_binding_kind(link_output, generated_source_phase_refs, canonical_ref),
+    );
     imports_node_require |= node_require_ref == Some(canonical_ref);
   }
   imports_node_require
+}
+
+fn split_catch_var_groups_for_generated_refs(
+  refs: &FxHashSet<SymbolRef>,
+  link_output: &LinkStageOutput,
+  renamer: &mut Renamer<'_>,
+) {
+  for &sym in refs {
+    let Some(db) = &link_output.symbol_db[sym.owner] else {
+      continue;
+    };
+    let scoping = db.ast_scopes.scoping();
+    let root_scope_is_inner = matches!(link_output.metas[sym.owner].wrap_kind(), WrapKind::Cjs);
+    for (catch_sym, var_sym) in scoping.catch_var_bindings() {
+      if var_sym == sym.symbol {
+        renamer.rename_inner_binding(
+          (sym.owner, catch_sym).into(),
+          scoping.symbol_name(catch_sym),
+          root_scope_is_inner,
+        );
+      }
+    }
+  }
 }
 
 /// Reserve the names that no top-level binding can take:
@@ -441,18 +492,24 @@ fn is_external_import_declaration(
   })
 }
 
-/// Returns the kind of a top-level symbol. A symbol is synthesized if it is a runtime helper, or a
-/// facade that a normal module owns (for example a wrapper binding, a namespace object or an
-/// interop namespace). The finalizer prints references to these symbols at any location in the
-/// body of a module.
+/// Returns the kind of a top-level symbol. A symbol is synthesized if it is a runtime helper, a
+/// target of a generated same-chunk `import.source()` reference, or a facade that a normal module
+/// owns (for example a wrapper binding, a namespace object or an interop namespace). The finalizer
+/// prints references to these symbols at any location in the body of a module.
 ///
 /// A facade is authored if it represents a binding with a source name: a re-export binding, the
 /// default export binding, or a shim for a missing export. Only the references of the source read
 /// these facades, and `rename_shadowing_symbols_in_nested_scopes` checks those references at their
 /// locations. The facades of an external module are also authored, because their names come from
 /// the source that imports them.
-fn root_binding_kind(link_output: &LinkStageOutput, canonical_ref: SymbolRef) -> RootBindingKind {
-  if canonical_ref.owner == link_output.runtime.id() {
+fn root_binding_kind(
+  link_output: &LinkStageOutput,
+  generated_source_phase_refs: Option<&FxHashSet<SymbolRef>>,
+  canonical_ref: SymbolRef,
+) -> RootBindingKind {
+  if canonical_ref.owner == link_output.runtime.id()
+    || generated_source_phase_refs.is_some_and(|refs| refs.contains(&canonical_ref))
+  {
     return RootBindingKind::Synthesized;
   }
   let Some(module) = link_output.module_table[canonical_ref.owner].as_normal() else {

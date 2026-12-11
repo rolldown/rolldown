@@ -3,7 +3,7 @@ use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
+  ConcatenateWrappedModuleKind, EntryPointKind, ExportsKind, ImportRecordIdx, IndexModules,
   MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
   NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
   SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
@@ -274,6 +274,19 @@ impl LinkingMetadata {
 
   pub fn is_canonical_exports_empty(&self) -> bool {
     self.sorted_and_non_ambiguous_resolved_exports.is_empty()
+  }
+
+  /// The `default` export symbol of a bundled ESM source module, when `import.source()` can read
+  /// it directly instead of going through a synthesized namespace object.
+  pub fn source_phase_default_symbol(&self, module: &NormalModule) -> Option<SymbolRef> {
+    if !matches!(module.exports_kind, ExportsKind::Esm) {
+      return None;
+    }
+    self
+      .sorted_and_non_ambiguous_resolved_exports
+      .get("default")
+      .filter(|&&came_from_cjs| !came_from_cjs)
+      .map(|_| self.resolved_exports["default"].symbol_ref)
   }
 
   /// Whether the finalizer may fold the keys of `module`, the JSON module this metadata belongs

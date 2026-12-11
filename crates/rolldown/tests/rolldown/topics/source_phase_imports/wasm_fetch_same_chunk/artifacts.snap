@@ -1,0 +1,22 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/add-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// add.wasm?phase=source
+var add_default;
+var init_add = __esmMin((async () => {
+	add_default = await WebAssembly.compileStreaming(fetch(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href));
+}));
+// main.js
+await init_add();
+const loadWasm = () => Promise.resolve().then(() => init_add()).then().then(() => add_default);
+export { loadWasm, add_default as wasm };
+
+```

@@ -1,0 +1,12 @@
+{
+  "snapshot": false,
+  "config": {
+    "platform": "neutral",
+    "codeSplitting": false
+  },
+  "configVariants": [
+    {
+      "minify": true
+    }
+  ]
+}

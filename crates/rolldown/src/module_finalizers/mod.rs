@@ -1965,6 +1965,21 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     preserve_this_semantic_if_needed: bool,
     optimize_namespace_alias_transform: bool,
   ) -> (ast::Expression<'ast>, FinalizedExprProcessHint) {
+    self.finalized_expr_for_symbol_ref_with_external_interop(
+      symbol_ref,
+      preserve_this_semantic_if_needed,
+      optimize_namespace_alias_transform,
+      self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+    )
+  }
+
+  pub(super) fn finalized_expr_for_symbol_ref_with_external_interop(
+    &self,
+    symbol_ref: SymbolRef,
+    preserve_this_semantic_if_needed: bool,
+    optimize_namespace_alias_transform: bool,
+    use_node_esm_external_interop: bool,
+  ) -> (ast::Expression<'ast>, FinalizedExprProcessHint) {
     debug_assert!(
       !(self.is_deferred_group_member(symbol_ref.owner)
         && self.ctx.linking_infos[symbol_ref.owner].wrapper_ref == Some(symbol_ref)),
@@ -2006,7 +2021,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let mut needs_this_guard = false;
     let mut expr = if self.ctx.modules[canonical_ref.owner].is_external() {
       // For mixed-mode externals, ESM importers use the node-mode binding name
-      if self.ctx.module.should_consider_node_esm_spec_for_static_import() {
+      if use_node_esm_external_interop {
         if let Some(node_mode_name) = self.ctx.chunk.node_mode_external_ns_names.get(&canonical_ref)
         {
           Expression::new_id_ref_expr(SPAN, node_mode_name.as_str(), self)

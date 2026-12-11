@@ -6,8 +6,8 @@ use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use render_chunk_to_assets::set_emitted_chunk_preliminary_filenames;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ModuleIdx, NormalModule, OutputExports, PackageJson,
-  PathsOutputOption, StaticImport, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ImportKind, ModuleIdx, NormalModule, OutputExports, PackageJson,
+  PathsOutputOption, StaticImport, SymbolRef, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildDiagnostic, BuildResult};
@@ -113,8 +113,9 @@ use crate::{
   type_alias::IndexEcmaAst,
   types::generator::GenerateContext,
   utils::chunk::{
-    deconflict_chunk_symbols::deconflict_chunk_symbols,
-    determine_export_mode::determine_export_mode, generate_pre_rendered_chunk,
+    deconflict_chunk_symbols::{InlineNamingInput, deconflict_chunk_symbols},
+    determine_export_mode::determine_export_mode,
+    generate_pre_rendered_chunk,
     render_chunk_exports::get_chunk_export_names,
   },
   utils::external_import_interop::ChunkAssignments,
@@ -281,6 +282,8 @@ impl<'a> GenerateStage<'a> {
     // A file names its carried records' modules together with its own.
     // See internal-docs/inline-common-chunks/implementation.md ("Deconflicting").
     let inline_naming_inputs = self.inline_naming_inputs(&chunk_graph);
+    let generated_source_phase_refs =
+      self.collect_generated_source_phase_refs(&chunk_graph, &inline_naming_inputs);
     let node_require_ref = self
       .options
       .polyfill_require_for_esm_format_with_node_platform()
@@ -313,6 +316,7 @@ impl<'a> GenerateStage<'a> {
             chunk_assignments,
             finalized_cjs_ns_map_idx_vec,
             inline_naming_inputs.get(&chunk_idx),
+            generated_source_phase_refs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))
         })
@@ -953,6 +957,71 @@ impl<'a> GenerateStage<'a> {
 
       trace_action!(action::PackageGraphReady { action: "PackageGraphReady", packages });
     }
+  }
+
+  /// Collects canonical printed top-level symbols read by generated same-chunk `import.source()`
+  /// expressions in each output file so `deconflict_chunk_symbols` names them as synthesized.
+  fn collect_generated_source_phase_refs(
+    &self,
+    chunk_graph: &ChunkGraph,
+    inline_naming_inputs: &FxHashMap<ChunkIdx, InlineNamingInput>,
+  ) -> FxHashMap<ChunkIdx, FxHashSet<SymbolRef>> {
+    let mut result = FxHashMap::default();
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      if self.inline_state.is_record(chunk_idx) {
+        continue;
+      }
+      let modules = inline_naming_inputs
+        .get(&chunk_idx)
+        .map_or(chunk.modules.as_slice(), |inline| inline.modules.as_slice());
+      let mut refs = FxHashSet::default();
+      for &module_idx in modules {
+        let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+          continue;
+        };
+        if !self.link_output.metas[module_idx].is_included
+          || !module
+            .import_records
+            .iter()
+            .any(|rec| rec.kind == ImportKind::DynamicImport && rec.is_source_phase())
+        {
+          continue;
+        }
+        let meta = &self.link_output.metas[module_idx];
+        for (stmt_idx, stmt_info) in self.link_output.stmt_infos[module_idx].iter_enumerated() {
+          if !meta.stmt_info_included.has_bit(stmt_idx) {
+            continue;
+          }
+          for &rec_idx in &stmt_info.import_records {
+            let rec = &module.import_records[rec_idx];
+            let Some(importee) =
+              rec.resolved_module.and_then(|idx| self.link_output.module_table[idx].as_normal())
+            else {
+              continue;
+            };
+            let importee_meta = &self.link_output.metas[importee.idx];
+            if !importee_meta.is_included {
+              continue;
+            }
+            if let Some(default_ref) = ChunkGraph::same_chunk_source_phase_default_symbol(
+              rec,
+              importee,
+              importee_meta,
+              self.options,
+            ) {
+              let printed_ref = self.link_output.symbol_db.canonical_ref_for(
+                self.link_output.symbol_db.canonical_ref_resolving_namespace(default_ref),
+              );
+              refs.insert(printed_ref);
+            }
+          }
+        }
+      }
+      if !refs.is_empty() {
+        result.insert(chunk_idx, refs);
+      }
+    }
+    result
   }
 }
 

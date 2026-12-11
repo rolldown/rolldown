@@ -26,8 +26,8 @@ Paths are relative to `crates/rolldown/src/`.
 1. Reserve the fixed names:
    - `Renamer::new` reserves the fixed names that the format prints: `require`, `module`, `exports`, `__filename`, `__dirname` and `Symbol` for CJS, and `exports` and `Symbol` for IIFE/UMD. It also reserves `Object`, `Promise`, the JS keywords and the global objects.
    - `reserve_fixed_names` reserves each unresolved reference of the modules of the chunk (for example `console` and `window`). It also reserves the fixed names that the bodies of these modules print, and the fixed parameters of their CJS closures (`cjs_wrapper_fixed_params`).
-2. IIFE/UMD/CJS: external module namespaces (factory parameters, `require()` bindings). Authored.
-3. Entry chunks: the symbols that the entry exports (`referenced_symbols_by_entry_point_chunk`). Authored.
+2. IIFE/UMD/CJS: external module namespaces (factory parameters, `require()` bindings), through `root_binding_kind` (`Authored` unless targeted by a generated same-chunk `import.source()` read).
+3. Entry chunks: the symbols that the entry exports (`referenced_symbols_by_entry_point_chunk`), through `root_binding_kind`.
 4. The included top-level declarations of each module, entry module first (descending execution order). HMR references and the `this` binding of a CJS-wrapped module (`cjs_this_ref`) are synthesized. All other bindings go through `root_binding_kind`. In a CJS-wrapped module, this step gives names only to two kinds of binding:
    - facades;
    - bindings of an external `import` declaration, because rolldown moves that declaration out of the CJS closure.
@@ -35,7 +35,7 @@ Paths are relative to `crates/rolldown/src/`.
    Each other root binding is a local of the CJS closure, and this step skips it. This includes a binding that an external `require()` initializes.
 
 5. Order-wrap synthetic declarations. Synthesized.
-6. ESM: the external import bindings that the chunk uses. Authored. They come after the declarations of the modules, so a top-level declaration keeps its source name and the import binding gets the `$N`, as in Rollup (#11035).
+6. ESM: the external import bindings that the chunk uses, through `root_binding_kind` (`Authored` unless targeted by a generated same-chunk `import.source()` read). They come after the declarations of the modules, so a top-level declaration keeps its source name and the import binding gets the `$N`, as in Rollup (#11035).
 7. Import bindings from other chunks (`imports_from_other_chunks`), through `root_binding_kind`.
 8. Names with no symbol, through `create_conflictless_name` (synthesized): cross-chunk `require_<chunk>` bindings, external namespaces in node mode, and inline-common-chunk bridges.
 9. `rename_shadowing_symbols_in_nested_scopes`: the inner-binding passes, entry module first.
@@ -47,7 +47,7 @@ Paths are relative to `crates/rolldown/src/`.
 - `Authored`: the renamer accepts the original name if the resolver has it free. A `$N` candidate must also not be bound in any scope of the module that owns the symbol (`is_name_available_with`). In a nested scope, the candidate would capture the references of the renamed binding itself. In the root scope of a CJS-wrapped module, the resolver does not see the binding, so the candidate would declare the same name two times.
 - `Synthesized`: no candidate can be in `InnerBindingNames`, original or not.
 
-`root_binding_kind` returns `Synthesized` for runtime-module symbols and for the facades that a normal module owns. A facade that represents a binding with a source name is an exception: a re-export (in `named_imports`), `default_export_ref`, and `shimmed_missing_exports`. The symbols of external modules are `Authored`, because their names come from the importing source.
+`root_binding_kind` returns `Synthesized` for runtime-module symbols, for top-level bindings targeted by generated same-chunk `import.source()` reads, and for the facades that a normal module owns. A facade that represents a binding with a source name is an exception: a re-export (in `named_imports`), `default_export_ref`, and `shimmed_missing_exports`. The symbols of external modules are otherwise `Authored`, because their names come from the importing source.
 
 `InnerBindingNames` reads the symbol table of each module once. It keeps each symbol that is not declared in the root scope. It also keeps the root-scope symbols of a CJS-wrapped module that the module really binds there. Facades are in the root scope, but no declaration binds them, so `InnerBindingNames` does not keep them.
 

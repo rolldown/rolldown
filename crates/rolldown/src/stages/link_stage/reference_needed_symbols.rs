@@ -425,21 +425,30 @@ impl LinkStage<'_> {
                           depended_runtime_helper_map.push(RuntimeHelper::ToEsm, stmt_info_idx);
                         }
                         WrapKind::Esm => {
-                          // `(init_foo(), foo_exports)`
+                          // `(init_foo(), foo_exports)`, or `(init_foo(), foo_default)` for
+                          // `import.source()` of an ESM source module with a `default` export.
                           stmt_info
                             .referenced_symbols
                             .push(importee_linking_info.wrapper_ref.unwrap().into());
-                          let namespace = importee_linking_info
-                            .inlined_dynamic_namespace
-                            .as_ref()
-                            .filter(|_| !is_dynamic_defer)
-                            .map_or(importee.namespace_object_ref, |namespace| namespace.alias);
-                          stmt_info.referenced_symbols.push(namespace.into());
-                          // `import.defer()` gives `foo_deferred`.
-                          if is_dynamic_defer
-                            && let Some(deferred_ref) = importee_linking_info.deferred_namespace_ref
+                          if rec.is_source_phase()
+                            && let Some(default_ref) =
+                              importee_linking_info.source_phase_default_symbol(importee)
                           {
-                            stmt_info.referenced_symbols.push(deferred_ref.into());
+                            stmt_info.referenced_symbols.push(default_ref.into());
+                          } else {
+                            let namespace = importee_linking_info
+                              .inlined_dynamic_namespace
+                              .as_ref()
+                              .filter(|_| !is_dynamic_defer)
+                              .map_or(importee.namespace_object_ref, |namespace| namespace.alias);
+                            stmt_info.referenced_symbols.push(namespace.into());
+                            // `import.defer()` gives `foo_deferred`.
+                            if is_dynamic_defer
+                              && let Some(deferred_ref) =
+                                importee_linking_info.deferred_namespace_ref
+                            {
+                              stmt_info.referenced_symbols.push(deferred_ref.into());
+                            }
                           }
                         }
                       }

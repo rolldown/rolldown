@@ -1,0 +1,45 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/add-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+import { readFileSync } from "node:fs";
+// HIDDEN [\0rolldown/runtime.js]
+// add.wasm?phase=source
+var add_default;
+var init_add = __esmMin((() => {
+	add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)));
+}));
+// main.js
+const loadWasm = () => Promise.resolve().then(() => init_add()).then(() => add_default);
+export { loadWasm };
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### assets/add-DkMAU0Nf.wasm
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+let node_fs = require("node:fs");
+// add.wasm?phase=source
+var add_default;
+var init_add = __esmMin((() => {
+	add_default = new WebAssembly.Module((0, node_fs.readFileSync)(new URL(new URL("assets/add-DkMAU0Nf.wasm", require("url").pathToFileURL(__filename).href).href)));
+}));
+// main.js
+const loadWasm = () => Promise.resolve().then(() => init_add()).then(() => add_default);
+exports.loadWasm = loadWasm;
+
+```

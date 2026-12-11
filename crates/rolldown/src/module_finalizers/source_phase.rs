@@ -3,11 +3,12 @@
 use oxc::ast::ast::{self, Expression};
 use oxc::span::{GetSpan, SPAN};
 use oxc_str::Str;
-use rolldown_common::Module;
-use rolldown_ecmascript_utils::ExpressionExt;
+use rolldown_common::{Module, NormalModule, ResolvedImportRecord};
+use rolldown_ecmascript_utils::{ExpressionExt, ExpressionFactoryExt as _};
 use rolldown_utils::concat_string;
 
 use super::ScopeHoistingFinalizer;
+use crate::chunk_graph::ChunkGraph;
 
 impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// Rewrites `import.source('mod')` by what `mod` resolves to. Returns `true` when `node` is
@@ -22,8 +23,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   ///   loader did not load it. The spec rejects the promise with a `SyntaxError`, so the call
   ///   becomes `Promise.reject(new SyntaxError(...))`. `fixed_names_in_module_body` keeps local
   ///   bindings off the name `SyntaxError`.
-  /// - A module: the module whose default export is the source. The call becomes a dynamic import
-  ///   of that module, followed by `.then((m) => m.default)`.
+  /// - An inlined ESM source module (`codeSplitting: false`): runs `init_x()` and reads `default`
+  ///   directly in the next promise job without synthesizing a namespace object.
+  /// - Any other module: a dynamic import of that module, followed by `.then((m) => m.default)`.
   pub(super) fn try_rewrite_source_phase_import_expression(
     &mut self,
     node: &mut Expression<'ast>,
@@ -55,7 +57,11 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         }
         false
       }
-      Some(Module::Normal(_)) => {
+      Some(Module::Normal(importee)) => {
+        if let Some(direct) = self.try_rewrite_same_chunk_source_phase_import_expr(rec, importee) {
+          *node = direct;
+          return true;
+        }
         // From here on it is an evaluation phase import of the module that holds the source.
         expr.phase = None;
         if let Some(new_expr) = self.try_rewrite_inline_dynamic_import_expr(expr) {
@@ -69,6 +75,77 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         true
       }
     }
+  }
+
+  /// Rewrites a live `import.source()` when `codeSplitting` is disabled to read an ESM source
+  /// module's `default` export directly without synthesizing a namespace object.
+  fn try_rewrite_same_chunk_source_phase_import_expr(
+    &self,
+    rec: &ResolvedImportRecord,
+    importee: &NormalModule,
+  ) -> Option<Expression<'ast>> {
+    let importee_meta = &self.ctx.linking_infos[importee.idx];
+    let default_ref = ChunkGraph::same_chunk_source_phase_default_symbol(
+      rec,
+      importee,
+      importee_meta,
+      self.ctx.options,
+    )?;
+    // Use the source loader's external interop mode so mixed-mode CJS externals match what
+    // `importee`'s namespace getter would read.
+    let (default_expr, _) = self.finalized_expr_for_symbol_ref_with_external_interop(
+      default_ref,
+      false,
+      false,
+      importee.should_consider_node_esm_spec_for_static_import(),
+    );
+    let callee = Expression::new_id_ref_expr(
+      SPAN,
+      self.canonical_name_for(importee_meta.wrapper_ref.unwrap()),
+      self,
+    );
+    let first_job = if importee_meta.is_tla_or_contains_tla_dependency {
+      let raw_init = if importee_meta.uses_esm_async {
+        Expression::new_call_with_arg(
+          callee,
+          Expression::new_boolean_literal(SPAN, true, self),
+          false,
+          self,
+        )
+      } else if importee_meta.import_defer_tracked_deps.is_none() {
+        Expression::new_promise_resolve_then(
+          Expression::new_call_expression(SPAN, callee, None, [], false, self),
+          self,
+        )
+      } else {
+        Expression::new_call_expression(SPAN, callee, None, [], false, self)
+      };
+      self.new_empty_then_call(raw_init)
+    } else {
+      Expression::new_promise_resolve_then(
+        Expression::new_call_expression(SPAN, callee, None, [], false, self),
+        self,
+      )
+    };
+    Some(Expression::new_callee_then_call(first_job, default_expr, self))
+  }
+
+  /// `<callee>.then()`
+  fn new_empty_then_call(&self, callee: Expression<'ast>) -> Expression<'ast> {
+    Expression::new_call_expression(
+      SPAN,
+      Expression::new_static_member_expression(
+        SPAN,
+        callee,
+        ast::IdentifierName::new(SPAN, "then", self),
+        false,
+        self,
+      ),
+      None,
+      [],
+      false,
+      self,
+    )
   }
 
   /// `Promise.reject(new SyntaxError(message))`

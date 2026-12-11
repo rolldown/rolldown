@@ -1,0 +1,7 @@
+{
+  "expectExecuted": false,
+  "config": {
+    "platform": "browser",
+    "codeSplitting": false
+  }
+}

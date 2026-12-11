@@ -499,7 +499,13 @@ impl GenerateStage<'_> {
             {
               return;
             }
-            if rec.kind == ImportKind::Import && modules_need_to_check.contains(&module_idx) {
+            // A tree-shaken CommonJS import has no initializer to move. Use the same
+            // surviving namespace declaration as the per-chunk namespace merge.
+            if rec.kind == ImportKind::Import
+              && modules_need_to_check.contains(&module_idx)
+              && (self.link_output.metas[module_idx].wrap_kind() != WrapKind::Cjs
+                || self.cjs_namespace_stmt_is_included(rec.namespace_ref))
+            {
               module_init_position.entry(module_idx).or_insert((*idx, rec_idx));
             }
           });
@@ -621,6 +627,13 @@ impl GenerateStage<'_> {
     js_import_order
   }
 
+  fn cjs_namespace_stmt_is_included(&self, namespace: SymbolRef) -> bool {
+    self.link_output.stmt_infos[namespace.owner]
+      .declared_stmts_by_symbol(&namespace)
+      .iter()
+      .all(|&idx| self.link_output.metas[namespace.owner].stmt_info_included.has_bit(idx))
+  }
+
   pub fn merge_cjs_namespace(
     &mut self,
     chunk_graph: &mut ChunkGraph,
@@ -633,20 +646,7 @@ impl GenerateStage<'_> {
         .namespace_refs
         .iter()
         .filter(|ns| !order_state.is_order_cjs_carrier_namespace(**ns))
-        .filter_map(|ns| {
-          // We must check statement inclusion here (not in linking stage) because
-          // `include_statements` runs after the pass that populates
-          // `safely_merge_cjs_ns_map` (`determine_safely_merge_cjs_ns`) and after
-          // `reference_needed_symbols`, which is the last point the map is read.
-          // At that point, we don't yet know which statements will be tree-shaken.
-          // related context: https://github.com/rolldown/rolldown/blob/dbd0f6de5d44be2327e7532bb6f0a38bc04a1047/crates/rolldown/src/stages/link_stage/reference_needed_symbols.rs#L187-L194
-          let importer = self.link_output.module_table[ns.owner].as_normal()?;
-          let is_stmt_included = self.link_output.stmt_infos[importer.idx]
-            .declared_stmts_by_symbol(ns)
-            .iter()
-            .all(|item| self.link_output.metas[importer.idx].stmt_info_included.has_bit(*item));
-          is_stmt_included.then_some(ns)
-        })
+        .filter(|ns| self.cjs_namespace_stmt_is_included(**ns))
         // Determine safely merged cjs ns binding should put in where
         // We should put it in the importRecord which first reference the cjs ns binding.
         .sorted_by_key(|item| self.link_output.module_table[item.owner].exec_order())

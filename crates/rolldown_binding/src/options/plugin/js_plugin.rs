@@ -80,6 +80,10 @@ impl Plugin for JsPlugin {
     Cow::Owned(self.name.clone())
   }
 
+  fn is_js(&self) -> bool {
+    true
+  }
+
   // --- Build hooks ---
 
   async fn build_start(
@@ -113,6 +117,7 @@ impl Plugin for JsPlugin {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     } = args.into();
     let extra_args = BindingHookResolveIdExtraArgs {
       is_entry: args.is_entry,
@@ -124,6 +129,7 @@ impl Plugin for JsPlugin {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     };
 
     let span =
@@ -207,8 +213,12 @@ impl Plugin for JsPlugin {
     let binding_ctx = BindingLoadPluginContext::new(Arc::clone(&ctx));
     let span =
       debug_span!("load_hook", plugin_name = self.name, result_kind = tracing::field::Empty);
-    let extra_args = to_binding_import_attributes(args.attributes)
-      .map(|attributes| BindingHookLoadExtraArgs { raw_id: args.raw_id.to_string(), attributes });
+    let extra_args =
+      (!args.attributes.is_empty() || args.source_phase).then(|| BindingHookLoadExtraArgs {
+        raw_id: args.raw_id.to_string(),
+        attributes: to_binding_import_attributes(args.attributes).unwrap_or_default(),
+        source_phase: args.source_phase,
+      });
     let result = cb
       .await_call((binding_ctx, args.id.to_string(), extra_args).into())
       .instrument(span.clone())
@@ -233,8 +243,9 @@ impl Plugin for JsPlugin {
 
     let extra_args = BindingTransformHookExtraArgs {
       module_type: args.module_type.to_string(),
-      raw_id: (!args.attributes.is_empty()).then(|| args.raw_id.to_string()),
+      raw_id: (!args.attributes.is_empty() || args.source_phase).then(|| args.raw_id.to_string()),
       attributes: to_binding_import_attributes(args.attributes),
+      source_phase: args.source_phase.then_some(true),
     };
 
     let span =

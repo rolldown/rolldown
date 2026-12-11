@@ -72,12 +72,12 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
           )
         });
         let mut elements = oxc::allocator::Vec::with_capacity_in(arr_pat.elements.len(), builder);
-        arr_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|element| {
-          elements.push(match element {
+        arr_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|elem| {
+          elements.push(match elem {
             ArrayPatternElement::Elision(elision) => ArrayAssignmentTargetElement::Elision(elision),
-            element => {
-              element.into_binding_pattern().into_assignment_target_maybe_default(builder).into()
-            }
+            elem => ArrayAssignmentTargetElement::from(
+              elem.into_binding_pattern().into_assignment_target_maybe_default(builder),
+            ),
           });
         });
         AssignmentTarget::new_array_assignment_target(arr_pat.span, elements, rest, builder)
@@ -142,10 +142,12 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
       BindingPattern::ArrayPattern(mut arg_pat) => {
         let capacity = arg_pat.elements.len() + usize::from(arg_pat.rest.is_some());
         let mut elements = oxc::allocator::Vec::with_capacity_in(capacity, builder);
-        arg_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|element| {
-          elements.push(match element {
+        arg_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|elem| {
+          elements.push(match elem {
             ArrayPatternElement::Elision(elision) => ArrayExpressionElement::Elision(elision),
-            element => element.into_binding_pattern().into_expression(builder).into(),
+            elem => {
+              ArrayExpressionElement::from(elem.into_binding_pattern().into_expression(builder))
+            }
           });
         });
         if let Some(rest) = arg_pat.rest.take() {

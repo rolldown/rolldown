@@ -120,7 +120,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -129,8 +128,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -279,7 +276,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -288,8 +284,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -438,7 +432,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -447,8 +440,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -597,7 +588,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -606,8 +596,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.

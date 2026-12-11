@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import source wasm$1 from "wasm-pkg/add.wasm";
+import source wasm from "wasm-pkg/add.wasm";
+import { add } from "wasm-pkg/add.wasm";
+import source unused from "wasm-pkg/unused.wasm";
+// main.js
+const loadWasm = () => import.source("wasm-pkg/add.wasm");
+export { add, loadWasm, wasm, wasm$1 as wasmFromDep };
+
+```

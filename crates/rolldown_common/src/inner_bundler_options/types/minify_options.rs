@@ -17,6 +17,7 @@ pub struct RawMangleOptions {
   pub top_level: Option<bool>,
   pub keep_names: Option<MangleOptionsKeepNames>,
   pub reserved: Option<FxHashSet<CompactStr>>,
+  pub debug: Option<bool>,
 }
 
 impl RawMangleOptions {
@@ -31,7 +32,7 @@ impl RawMangleOptions {
         MangleOptionsKeepNames::all_false()
       }),
       reserved: self.reserved.unwrap_or_default(),
-      debug: false,
+      debug: self.debug.unwrap_or(false),
     }
   }
 }

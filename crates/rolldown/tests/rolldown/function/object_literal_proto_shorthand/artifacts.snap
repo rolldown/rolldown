@@ -1,0 +1,15 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// other.js
+const __proto__$1 = { pv: 2 };
+const renamed = { ["__proto__"]: __proto__$1 };
+const direct = { ["__proto__"]: { pv: 1 } };
+export { direct, renamed };
+
+```

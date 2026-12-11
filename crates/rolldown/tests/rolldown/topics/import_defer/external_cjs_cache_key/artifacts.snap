@@ -37,8 +37,8 @@ function init_b() {
 	})))();
 }
 // main.js
-const primitive = () => [(init_p1(true), import_ext_prim$1) === (init_p2(true), import_ext_prim), (init_p1(true), import_ext_prim$1.default)];
-const twoExternals = () => [(init_a(true), import_ext_a) === (init_b(true), import_ext_b), (init_a(true), import_ext_a.default) === (init_b(true), import_ext_b.default)];
+const primitive = () => [(init_p1(true), import_ext_prim$1) === (init_p2(true), import_ext_prim), (init_p1(true), import_ext_prim$1).default];
+const twoExternals = () => [(init_a(true), import_ext_a) === (init_b(true), import_ext_b), (init_a(true), import_ext_a).default === (init_b(true), import_ext_b).default];
 exports.primitive = primitive;
 exports.twoExternals = twoExternals;
 

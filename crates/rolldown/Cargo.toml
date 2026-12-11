@@ -1,6 +1,6 @@
 [package]
 name = "rolldown"
-version = "1.4.0"
+version = "1.5.0"
 edition.workspace = true
 homepage.workspace = true
 license.workspace = true
@@ -53,6 +53,7 @@ rolldown_plugin_data_url = { workspace = true }
 rolldown_plugin_hmr = { workspace = true }
 rolldown_plugin_lazy_compilation = { workspace = true }
 rolldown_plugin_oxc_runtime = { workspace = true }
+rolldown_plugin_source_phase_wasm = { workspace = true }
 rolldown_resolver = { workspace = true }
 rolldown_sourcemap = { workspace = true }
 rolldown_std_utils = { workspace = true }
@@ -65,6 +66,12 @@ sugar_path = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 xxhash-rust = { workspace = true, features = ["xxh3"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
 cow-utils = { workspace = true }

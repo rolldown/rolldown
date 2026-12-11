@@ -79,7 +79,7 @@ pub struct ScopeHoistingFinalizerContext<'me> {
   /// True if any module in the bundle has enum member values to inline.
   /// Allows skipping enum inlining checks in the hot visitor path for enum-free bundles.
   pub has_enum_inlining: bool,
-  /// `experimentalInlineCommonChunks`: records and the bridges this chunk reads them through.
+  /// `inlineChunks`: records and the bridges this chunk reads them through.
   pub inline_state: &'me InlineCommonChunksState,
 }
 
@@ -93,10 +93,7 @@ pub(super) enum ModuleWrapperMode {
 
 impl<'me> ScopeHoistingFinalizerContext<'me> {
   pub(super) fn wrapper_mode(&self) -> ModuleWrapperMode {
-    let legacy_wrapper_is_included = self
-      .linking_info
-      .wrapper_stmt_info
-      .is_some_and(|stmt_idx| self.linking_info.stmt_info_included.has_bit(stmt_idx));
+    let legacy_wrapper_is_included = self.linking_info.has_included_wrapper();
 
     if matches!(self.linking_info.wrap_kind(), WrapKind::Cjs) && legacy_wrapper_is_included {
       return ModuleWrapperMode::InteropCjs(
@@ -133,9 +130,16 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
     unsafe { ast.program_cell_mut() }.with_mut(move |fields| {
       let (oxc_program, alloc) = (fields.program, fields.allocator);
 
-      let module_namespace_included = self.linking_info.namespace_included;
+      let module_namespace_included =
+        self.linking_info.namespace_included && !self.linking_info.native_chunk_namespace;
 
       let need_inline_json_prop = self.linking_info.inlines_json_keys(self.module);
+      let async_dep_inits = (self.linking_info.uses_esm_async
+        && matches!(
+          self.wrapper_mode(),
+          ModuleWrapperMode::InteropEsm(_) | ModuleWrapperMode::ExecutionOrder(_)
+        ))
+      .then(|| oxc::allocator::Vec::new_in(&alloc));
 
       let mut finalizer = ScopeHoistingFinalizer {
         ctx: self,
@@ -144,6 +148,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),
+        async_dep_inits,
         scope_stack: vec![],
         top_level_var_bindings: FxIndexSet::default(),
         state: TraverseState::empty(),
@@ -165,7 +170,21 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         dropped_import_attributes: Vec::new(),
         lowered_external_dynamic_defer_imports: Vec::new(),
       };
-      finalizer.visit_program(oxc_program);
+      // Hashbangs and directives belong to the chunk.
+      oxc_program.hashbang.take();
+      oxc_program.directives.clear();
+      let lookup = finalizer.ctx.linking_info.shared_deferred_deps;
+      if finalizer.ctx.linking_info.is_synthetic_deferred_only() {
+        oxc_program.body.clear();
+      } else {
+        finalizer.visit_program(oxc_program);
+      }
+      if let Some(lookup) = lookup {
+        oxc_program.body.push(finalizer.shared_deferred_deps_stmt(lookup.symbol));
+      }
+      if let Some(eager_init) = &finalizer.ctx.linking_info.shared_deferred_eager_init {
+        oxc_program.body.push(finalizer.shared_deferred_eager_init_stmt(eager_init));
+      }
 
       let mut diagnostics = {
         let module = finalizer.ctx.module;

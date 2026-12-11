@@ -39,7 +39,7 @@ jobs:
       - parallel:
           - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
             with:
-              version: '1.9.0'
+              version: '1.10.0'
               cache: true
 
           - name: Setup Rust
@@ -65,7 +65,7 @@ jobs:
       - wait: benchmark-input
 
       - name: Run the benchmarks
-        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           run: cargo codspeed run -p bench
           token: ${{ secrets.CODSPEED_TOKEN }}

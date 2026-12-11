@@ -2,9 +2,11 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import type { InputOptions, OutputOptions, RolldownOutput } from 'rolldown';
-import type { DevEngine, DevOptions } from 'rolldown/experimental';
+import type { BindingHmrUpdate, DevEngine, DevOptions } from 'rolldown/experimental';
 import { dev as _dev } from 'rolldown/experimental';
+import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { sleep } from 'rolldown-tests/utils';
 import { test, vi } from 'vitest';
 
@@ -36,6 +38,76 @@ function dev(
 async function editFile(filePath: string, content: string) {
   await sleep(1000);
   fs.writeFileSync(filePath, content);
+}
+
+type ChangedUpdate = Extract<BindingHmrUpdate, { type: 'Changed' }>;
+
+function runInRuntime(code: string, runtime: DevRuntimeModule.DevRuntime): void {
+  vm.runInThisContext(`(__rolldown_runtime__) => {\n${code}\n}`)(runtime);
+}
+
+/**
+ * A client that loaded the full build in `cwd/dist`: it holds the graph rows of `main.js`, and
+ * every module of those rows ran.
+ */
+async function createClient(cwd: string): Promise<DevRuntimeModule.DevRuntime> {
+  const { DevRuntime }: typeof DevRuntimeModule = await import(
+    import.meta.resolve('rolldown/experimental/runtime')
+  );
+  const runtime = new DevRuntime();
+  runtime.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
+  const code = fs.readFileSync(path.join(cwd, 'dist', 'main.js'), 'utf8');
+  for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
+    runInRuntime(graph, runtime);
+  }
+  for (const id of runtime.staticImports.keys()) {
+    runtime.registerModule(id);
+  }
+  return runtime;
+}
+
+function changedUpdates(onHmrUpdates: ReturnType<typeof vi.fn>): ChangedUpdate[] {
+  return onHmrUpdates.mock.calls.flatMap(([result]) =>
+    result instanceof Error || result.update.type !== 'Changed' ? [] : [result.update],
+  );
+}
+
+/**
+ * Handles `push` the way the client does before it walks, then pulls the patch for the update
+ * made of the modules with the given file names.
+ */
+async function pullPatch(
+  engine: DevEngine,
+  client: DevRuntimeModule.DevRuntime,
+  push: ChangedUpdate,
+  fileNames: string[],
+): Promise<string> {
+  client.markStale(push.staleIds, push.gen);
+  const updateIds = new Set(
+    [...client.staticImports.keys()].filter((id) => fileNames.includes(path.basename(id))),
+  );
+  if (updateIds.size !== fileNames.length) {
+    throw new Error(`the client has no row for some of ${fileNames.join(', ')}`);
+  }
+  const response = await engine.renderPatch(client.encodeHave(updateIds));
+  if (response.type !== 'Patch') {
+    throw new Error(`expected a patch, got a reload: ${response.reason}`);
+  }
+  return response.code;
+}
+
+/** Hears every push so far, then pulls the patch for the last one. */
+async function pullLatestPatch(
+  engine: DevEngine,
+  client: DevRuntimeModule.DevRuntime,
+  onHmrUpdates: ReturnType<typeof vi.fn>,
+  fileNames: string[],
+): Promise<string> {
+  const pushes = changedUpdates(onHmrUpdates);
+  for (const push of pushes.slice(0, -1)) {
+    client.markStale(push.staleIds, push.gen);
+  }
+  return pullPatch(engine, client, pushes.at(-1)!, fileNames);
 }
 
 test.concurrent(
@@ -214,13 +286,12 @@ test.concurrent(
   },
 );
 
-// An HMR patch's factories are re-evaluation demand: only modules the client may
-// re-run belong in it. When an edit makes a hot module import a module the entry
-// chunk already evaluated at top level, the patch must carry the edited module's
-// factory only — the new import is served by the live exports already registered
-// on the client (`initModule` is registry-gated), never by re-shipping a factory.
+// An HMR patch carries only what the client cannot run. When an edit makes a hot module
+// import a module the client already ran, the patch carries the edited module's factory
+// only: the new import is served by the live exports already registered on the client
+// (`initModule` is registry-gated).
 test.concurrent(
-  'HMR patch does not ship factories for a newly imported top-level-evaluated module',
+  'HMR patch does not carry a factory for a newly imported module the client ran',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
@@ -248,8 +319,7 @@ test.concurrent(
     });
 
     await engine.run();
-    // The hello: updates are computed per registered client.
-    await engine.registerClient('registered-client');
+    const client = await createClient(cwd);
 
     // The edit adds an import of `lib.js`, which the entry chunk already
     // evaluated at top level (`main.js` imports it statically).
@@ -258,19 +328,131 @@ test.concurrent(
       `import { value } from './lib.js';\nexport const tag = 'hot-' + value;\nimport.meta.hot.accept();\n`,
     );
 
-    const findPatch = () =>
-      onHmrUpdates.mock.calls
-        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
-        .find((u) => u.clientId === 'registered-client' && u.update.type === 'Patch');
-    await expect.poll(findPatch, { timeout: 20_000 }).toBeTruthy();
-
-    const patch = findPatch()!.update as { type: 'Patch'; code: string };
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    const code = await pullPatch(engine, client, changedUpdates(onHmrUpdates)[0], ['hot.js']);
     // The edited module re-runs, so its factory ships.
-    expect(patch.code).toMatch(/registerFactory\("[^"]*hot\.js"/);
+    expect(code).toMatch(/registerFactory\("[^"]*hot\.js"/);
     // The newly imported module stays live on the client; no factory for it.
-    expect(patch.code).not.toMatch(/registerFactory\("[^"]*lib\.js"/);
+    expect(code).not.toMatch(/registerFactory\("[^"]*lib\.js"/);
     // The re-run resolves the new import through the registry instead.
-    expect(patch.code).toMatch(/initModule\("[^"]*lib\.js"\)/);
+    expect(code).toMatch(/initModule\("[^"]*lib\.js"\)/);
+  },
+);
+
+test.concurrent(
+  'with rebuildStrategy always, the rebuild waits for the promise of onHmrUpdates',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('dev-async-on-hmr-updates', retryCount, {
+      'main.js': `import './hot.js';\n`,
+      'hot.js': `export const value = 1;\nimport.meta.hot.accept();\n`,
+    });
+
+    const events: string[] = [];
+    let sendPush!: (update: ChangedUpdate) => void;
+    const pushed = new Promise<ChangedUpdate>((resolve) => {
+      sendPush = resolve;
+    });
+    const engine = await dev(
+      {
+        cwd,
+        input: './main.js',
+        experimental: { devMode: true },
+      },
+      { dir: path.join(cwd, 'dist') },
+      {
+        rebuildStrategy: 'always',
+        onOutput: (result) => {
+          if (!(result instanceof Error)) events.push('output');
+        },
+        // The consumer sends the push after async work that lasts longer than the time in
+        // which the engine waits for pulls.
+        onHmrUpdates: async (result) => {
+          if (result instanceof Error || result.update.type !== 'Changed') return;
+          await sleep(300);
+          sendPush(result.update);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    expect(events).toEqual(['output']);
+    const client = await createClient(cwd);
+
+    await editFile(
+      path.join(cwd, 'hot.js'),
+      `export const value = 2;\nimport.meta.hot.accept();\n`,
+    );
+    const push = await pushed;
+    await pullPatch(engine, client, push, ['hot.js']);
+    events.push('pull');
+    await expect.poll(() => events, { timeout: 20_000 }).toHaveLength(3);
+    expect(events).toEqual(['output', 'pull', 'output']);
+  },
+);
+
+// Not concurrent: it takes the `unhandledRejection` listeners of the process for its run.
+test(
+  'a rejection of the onHmrUpdates promise is reported as an unhandled rejection',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('dev-on-hmr-updates-rejects', retryCount, {
+      'main.js': `import './hot.js';\n`,
+      'hot.js': `export const value = 1;\nimport.meta.hot.accept();\n`,
+    });
+
+    const failure = new Error('onHmrUpdates failed');
+    let reported: unknown;
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    const listener: NodeJS.UnhandledRejectionListener = (reason, promise) => {
+      if (reason === failure) {
+        reported = reason;
+        return;
+      }
+      for (const other of others) other.call(process, reason, promise);
+    };
+    process.on('unhandledRejection', listener);
+    onTestFinished(() => {
+      process.off('unhandledRejection', listener);
+      for (const other of others) process.on('unhandledRejection', other);
+    });
+
+    const engine = await dev(
+      {
+        cwd,
+        input: './main.js',
+        experimental: { devMode: true },
+      },
+      { dir: path.join(cwd, 'dist') },
+      {
+        onHmrUpdates: async (result) => {
+          if (result instanceof Error || result.update.type !== 'Changed') return;
+          throw failure;
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await editFile(
+      path.join(cwd, 'hot.js'),
+      `export const value = 2;\nimport.meta.hot.accept();\n`,
+    );
+    await expect.poll(() => reported, { timeout: 20_000 }).toBe(failure);
   },
 );
 
@@ -328,18 +510,14 @@ test.concurrent(
     });
 
     await engine.run();
-    await engine.registerClient('barrel-client');
+    // The barrel is in its own chunk, so the client did not run it.
+    const client = await createClient(cwd);
     const view = path.join(cwd, 'view.js');
     await editFile(view, fs.readFileSync(view, 'utf8').replace("'before'", "'after'"));
 
-    const findPatch = () =>
-      onHmrUpdates.mock.calls
-        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
-        .find((u) => u.clientId === 'barrel-client' && u.update.type === 'Patch');
-    await expect.poll(findPatch, { timeout: 20_000 }).toBeTruthy();
-
-    const patch = findPatch()!.update as { type: 'Patch'; code: string };
-    expect(patch.code).toMatch(/registerFactory\("[^"]*barrel\.js"/);
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    const code = await pullPatch(engine, client, changedUpdates(onHmrUpdates)[0], ['view.js']);
+    expect(code).toMatch(/registerFactory\("[^"]*barrel\.js"/);
   },
 );
 
@@ -376,33 +554,22 @@ test.concurrent(
     });
 
     await engine.run();
-    await engine.registerClient('client');
-    const chunk = await engine.compileEntry(
-      `${path.join(cwd, 'lazy.js')}?rolldown-lazy=1`,
-      'client',
-    );
-    await engine.notifyPayloadDelivered(chunk.filename);
+    const client = await createClient(cwd);
+    const chunk = await engine.renderPatch(client.encodeHave(new Set(), new Set(['lazy.js'])));
+    if (chunk.type !== 'Patch') throw new Error(`expected a payload: ${chunk.reason}`);
+    runInRuntime(chunk.code, client);
     await engine.ensureLatestBuildOutput();
 
-    const patchWith = (code: unknown) =>
-      expect.objectContaining({
-        updates: expect.arrayContaining([
-          expect.objectContaining({
-            clientId: 'client',
-            update: expect.objectContaining({ type: 'Patch', code }),
-          }),
-        ]),
-      });
-    const lazyFactory = expect.stringMatching(/registerFactory\("[^"]*lazy\.js"/);
-    const proxyFactory = expect.stringMatching(/registerFactory\("[^"]*\?rolldown-lazy=1"/);
+    const lazyFactory = /registerFactory\("[^"]*lazy\.js"/;
+    const proxyFactory = /registerFactory\("[^"]*\?rolldown-lazy=1"/;
 
     // ESM to CommonJS
     onHmrUpdates.mockClear();
     await editFile(path.join(cwd, 'lazy.js'), `module.exports = { value: 'cjs' };\n`);
-    await expect
-      .poll(() => onHmrUpdates, { timeout: 20_000 })
-      .toHaveBeenCalledWith(patchWith(lazyFactory));
-    expect(onHmrUpdates).not.toHaveBeenCalledWith(patchWith(proxyFactory));
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    let code = await pullPatch(engine, client, changedUpdates(onHmrUpdates)[0], ['lazy.js']);
+    expect(code).toMatch(lazyFactory);
+    expect(code).not.toMatch(proxyFactory);
 
     // a new lazy `import()`, so a new proxy
     onHmrUpdates.mockClear();
@@ -410,10 +577,10 @@ test.concurrent(
       path.join(cwd, 'lazy.js'),
       `module.exports = { value: 'cjs', load: () => import('./other.js') };\n`,
     );
-    await expect
-      .poll(() => onHmrUpdates, { timeout: 20_000 })
-      .toHaveBeenCalledWith(patchWith(lazyFactory));
-    expect(onHmrUpdates).not.toHaveBeenCalledWith(patchWith(proxyFactory));
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    code = await pullPatch(engine, client, changedUpdates(onHmrUpdates)[0], ['lazy.js']);
+    expect(code).toMatch(lazyFactory);
+    expect(code).not.toMatch(proxyFactory);
   },
 );
 
@@ -453,16 +620,12 @@ test.concurrent(
     });
 
     await engine.run();
-    await engine.registerClient('client');
+    const client = await createClient(cwd);
 
     const errorCalls = () =>
       onHmrUpdates.mock.calls
         .map(([result]) => result)
         .filter((result): result is Error => result instanceof Error);
-    const patches = () =>
-      onHmrUpdates.mock.calls
-        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
-        .filter((u) => u.clientId === 'client' && u.update.type === 'Patch');
 
     // Delete the imported file: the round must fail with an unresolved import,
     // exactly like a cold build of the same file state.
@@ -472,13 +635,16 @@ test.concurrent(
     await expect.poll(() => errorCalls().length, { timeout: 20_000 }).toBeGreaterThan(0);
     expect(String(errorCalls()[0])).toMatch(/child\.js/);
 
-    // Recreate the file with changed content: recovery must ship the new
-    // content to the client.
+    // Recreate the file with changed content: the patch of the recovery must carry the new
+    // content.
     onHmrUpdates.mockClear();
     await editFile(path.join(cwd, 'child.js'), `export const value = 'child2';\n`);
-    await expect.poll(() => patches().length, { timeout: 20_000 }).toBeGreaterThan(0);
-    const patch = patches()[0].update as { type: 'Patch'; code: string };
-    expect(patch.code).toContain('child2');
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    const code = await pullPatch(engine, client, changedUpdates(onHmrUpdates)[0], [
+      'child.js',
+      'parent.js',
+    ]);
+    expect(code).toContain('child2');
   },
 );
 
@@ -1518,19 +1684,17 @@ test.concurrent(
 
     await engine.run();
     await expect.poll(() => onOutput).toHaveBeenCalled();
-    await engine.registerClient('client');
+    const client = await createClient(dir);
 
     await editFile(packageJson, `{"type":"commonjs"}`);
     await editFile(dep, `this.value = "CJS"`);
 
-    const findPatch = () =>
-      onHmrUpdates.mock.calls
-        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
-        .find((u) => u.clientId === 'client' && u.update.type === 'Patch');
-    await expect.poll(findPatch, { timeout: 20_000 }).toBeTruthy();
-
-    const patch = findPatch()!.update as { type: 'Patch'; code: string };
-    const depFactory = patch.code
+    const changesDep = (push: ChangedUpdate) => push.changedIds.some((id) => id.endsWith('dep.js'));
+    await expect
+      .poll(() => changedUpdates(onHmrUpdates).some(changesDep), { timeout: 20_000 })
+      .toBe(true);
+    const code = await pullLatestPatch(engine, client, onHmrUpdates, ['dep.js']);
+    const depFactory = code
       .split('//#region ')
       .find((region) => region.split('\n', 1)[0].endsWith('pkg/dep.js'));
     // `dep.js` is CommonJS now, so its factory fills `module.exports`.
@@ -1586,15 +1750,10 @@ test.concurrent(
 
     await engine.run();
     await expect.poll(() => outputs.length).toBeGreaterThan(0);
-    await engine.registerClient('client');
+    const client = await createClient(dir);
 
     const hmrErrors = () =>
       onHmrUpdates.mock.calls.map(([result]) => result).filter((result) => result instanceof Error);
-    const patchCodes = () =>
-      onHmrUpdates.mock.calls
-        .flatMap(([result]) => (result instanceof Error ? [] : result.updates))
-        .filter((u) => u.clientId === 'client' && u.update.type === 'Patch')
-        .map((u) => (u.update as { type: 'Patch'; code: string }).code);
     const lastOutput = async () => {
       await engine.ensureLatestBuildOutput();
       const last = outputs.at(-1);
@@ -1607,14 +1766,14 @@ test.concurrent(
     await editFile(packageJson, `{ not json`);
     await editFile(dep, `globalThis.value = 'DEP_2'`);
     await expect.poll(lastOutput).toMatch(/value = ["']DEP_2/);
-    expect(patchCodes().some((code) => code.includes('DEP_2'))).toBe(true);
+    expect(await pullLatestPatch(engine, client, onHmrUpdates, ['dep.js'])).toContain('DEP_2');
     expect(hmrErrors()).toEqual([]);
 
     onHmrUpdates.mockClear();
     await editFile(main, `globalThis.value = 'MAIN';\nimport.meta.hot.accept();\n`);
     await expect.poll(lastOutput).toMatch(/value = ["']MAIN/);
     expect(await lastOutput()).not.toContain('DEP_');
-    expect(patchCodes().length).toBeGreaterThan(0);
+    expect(await pullLatestPatch(engine, client, onHmrUpdates, ['main.js'])).toContain('MAIN');
     expect(hmrErrors()).toEqual([]);
   },
 );
@@ -1684,5 +1843,68 @@ test.concurrent(
     await expect.poll(() => outputs.length).toBeGreaterThan(1);
     // The values that the HMR stage gave `dep.js` are gone before `buildStart` runs.
     expect(seenInBuildStart).toEqual([{ meta: { creator: true }, moduleSideEffects: true }]);
+  },
+);
+
+test.concurrent(
+  'an edit of a file loaded via load hook gives an HMR patch and a rebuild',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('dev-load-hook-file', retryCount, {
+      'main.js': `import { value } from './dep.js';\nconsole.log(value);\n`,
+      'dep.js': `export const value = 'before';\nimport.meta.hot.accept();\n`,
+    });
+    const dep = path.join(cwd, 'dep.js');
+
+    const onHmrUpdates = vi.fn();
+    const outputs: RolldownOutput[] = [];
+    const engine = await dev(
+      {
+        cwd,
+        input: './main.js',
+        experimental: { devMode: true },
+        plugins: [
+          {
+            name: 'js-load-hook',
+            load(id) {
+              if (id === dep) return fs.readFileSync(id, 'utf8');
+            },
+          },
+        ],
+      },
+      { dir: path.join(cwd, 'dist') },
+      {
+        rebuildStrategy: 'always',
+        onHmrUpdates,
+        onOutput: (result) => {
+          if (!(result instanceof Error)) outputs.push(result);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await expect.poll(() => outputs.length).toBeGreaterThan(0);
+    const client = await createClient(cwd);
+
+    await editFile(dep, `export const value = 'after';\nimport.meta.hot.accept();\n`);
+
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    const code = await pullLatestPatch(engine, client, onHmrUpdates, ['dep.js']);
+    expect(code).toMatch(/value = ["']after["']/);
+
+    const chunkCode = (output: RolldownOutput) =>
+      output.output.flatMap((o) => (o.type === 'chunk' ? [o.code] : [])).join('\n');
+    await expect
+      .poll(() => outputs.length > 1 && chunkCode(outputs[outputs.length - 1]), {
+        timeout: 20_000,
+      })
+      .toMatch(/["']after["']/);
   },
 );

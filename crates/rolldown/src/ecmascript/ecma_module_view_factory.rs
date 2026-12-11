@@ -177,6 +177,7 @@ pub async fn create_ecma_view(
     json_module_none_self_reference_included_symbol: None,
     cjs_reexport_import_record_ids,
     dynamic_import_called_names,
+    dynamic_import_rec_exports_usage,
     import_defer_scan,
   };
 
@@ -184,7 +185,6 @@ pub async fn create_ecma_view(
     // The parse arena has free space and dead nodes, and a module keeps its AST until it is rendered.
     ast: ast.clone_with_another_arena(),
     symbols,
-    dynamic_import_rec_exports_usage,
     preserve_jsx,
     stmt_infos,
   };

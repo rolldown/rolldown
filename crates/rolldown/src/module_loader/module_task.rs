@@ -4,10 +4,10 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, ModuleIdx, ModuleInfo, ModuleInfoSideEffects, ModuleLoaderMsg,
-  ModuleType, NormalModule, NormalModuleTaskResult, ResolvedId, SourceMapGenMsg,
-  SourcemapChainElement, StrOrBytes, WatchPath, side_effects::HookSideEffects,
-  try_extract_lazy_barrel_info,
+  FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
+  ModuleInfoSideEffects, ModuleLoaderMsg, ModuleType, NormalModule, NormalModuleTaskResult,
+  ResolvedId, SourceMapGenMsg, SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase,
+  WatchPath, side_effects::HookSideEffects, try_extract_lazy_barrel_info,
 };
 use rolldown_error::{
   BuildDiagnostic, BuildResult, DiagnosticOptions, EventKindSwitcher,
@@ -42,12 +42,15 @@ use super::{
   resolve_utils::{
     DependencyCache, RestoredResolveMap, resolve_dependencies, restore_resolved_ids,
   },
+  source_phase,
   task_context::{TaskContext, TaskMessageGuard},
 };
 
 pub struct ModuleTaskOwner {
   source: ArcStr,
   importer_id: ArcStr,
+  /// The module id of the importer. `importer_id` is its stable id.
+  importer_module_id: ArcStr,
   importee_span: Span,
 }
 
@@ -56,6 +59,7 @@ impl ModuleTaskOwner {
     Self {
       source: normal_module.source.clone(),
       importer_id: normal_module.stable_id.as_arc_str().clone(),
+      importer_module_id: normal_module.id.as_arc_str().clone(),
       importee_span,
     }
   }
@@ -276,7 +280,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       .mark_context_load_progress(module.id.clone(), ContextLoadProgress::Parsed);
 
     let dependency_cache = DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref());
-    let (resolved_deps, resolves_to_save) = resolve_dependencies(
+    let (mut resolved_deps, resolves_to_save) = resolve_dependencies(
       &self.resolved_id,
       &self.ctx.options,
       &self.ctx.resolver,
@@ -325,6 +329,17 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           )
         })
       })?;
+    }
+
+    // A source phase import of a bundled `.wasm` file imports the module that holds its source,
+    // not the file itself. See internal-docs/source-phase-imports/implementation.md.
+    for (record, info) in raw_import_records.iter().zip(resolved_deps.iter_mut()) {
+      if record.is_source_phase()
+        && !info.external.is_external()
+        && source_phase::has_bundled_source(info.id.raw_id())
+      {
+        info.id = ModuleId::new_source_phase(&info.id, &info.attributes);
+      }
     }
 
     let mut static_ids = FxIndexSet::default();
@@ -432,14 +447,22 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Ok(())
   }
 
-  /// Watches the module file when Rolldown read it from disk, and the tsconfig that governs the
-  /// module. The tsconfig is also a transform dependency: it affects `resolveId` and the
+  /// Watches the module file and the tsconfig that governs the module. The module file is watched
+  /// when Rolldown read it from disk, or when a `load` hook gave the code and the module id is the
+  /// path of a file: the hook result goes stale when the file changes.
+  /// The tsconfig is also a transform dependency: it affects `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
-  /// `records` is true when the task records its hooks to save a result.
-  fn watch_module_files(&self, is_read_from_disk: bool, records: bool) {
+  /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
+  /// when the persistent cache made a module key, which it does only for a file.
+  /// See internal-docs/watch-mode/implementation.md.
+  async fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
     let raw_id = self.resolved_id.id.raw_id();
-    if is_read_from_disk {
+    // A plugin may already watch the path, as the builtin asset-module plugin does.
+    if is_read_from_disk
+      || self.ctx.plugin_driver.watch_files.contains(raw_id)
+      || self.is_existing_file_id(has_module_key).await
+    {
       let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
         self.resolved_id.id.as_arc_str().clone()
       } else {
@@ -458,6 +481,32 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         self.module_idx,
         WatchPath::new(tsconfig_path.as_str(), &self.ctx.options.cwd),
       );
+    }
+  }
+
+  /// Whether the module id, without import attributes, is the absolute path of an existing file.
+  /// An id with a `?` is not checked: a query names another module than the file, and whether
+  /// `a.svg?raw` follows `a.svg` is the open question in
+  /// https://github.com/rolldown/rolldown/issues/10962.
+  /// `is_known_file` skips the stat when the caller already knows that the file exists.
+  async fn is_existing_file_id(&self, is_known_file: bool) -> bool {
+    let Some(path) = self.resolved_id.id.as_path() else { return false };
+    if self.resolved_id.id.raw_id().contains('?') {
+      return false;
+    }
+    if is_known_file {
+      return true;
+    }
+    let fs = self.ctx.fs.clone();
+    let path = path.to_path_buf();
+    let is_file = move || matches!(fs.metadata(&path), Ok(m) if m.is_file());
+    #[cfg(not(target_family = "wasm"))]
+    {
+      rolldown_utils::futures::read_on_io_pool(is_file).await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+      is_file()
     }
   }
 
@@ -499,7 +548,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false);
+    self.watch_module_files(saved.is_read_from_disk, false, true).await;
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -596,9 +645,31 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     )
     .await;
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
-    self.watch_module_files(is_read_from_disk, cache_recorder.is_some());
+    // Without a saved result, the task records exactly when the cache made a module key.
+    let records = cache_recorder.is_some();
+    self.watch_module_files(is_read_from_disk, records, records).await;
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
+        // The builtin source phase loader rejects a strategy that cannot work in the output.
+        // Report the reason at the import. See internal-docs/source-phase-imports/implementation.md.
+        let message = match e.downcast_ref::<UnsupportedWasmSourcePhase>() {
+          Some(unsupported) => {
+            if let Some(owner) = &self.owner {
+              return BuildDiagnostic::source_phase_format_unsupported(
+                owner.importer_module_id.clone(),
+                owner.source.clone(),
+                owner.importee_span,
+                unsupported.to_string(),
+              );
+            }
+            unsupported.to_string()
+          }
+          // `to_string()` shows only the `CausedPlugin` context, so take the message of the type.
+          None => match e.downcast_ref::<InvalidWasmModule>() {
+            Some(invalid) => invalid.to_string(),
+            None => e.to_string(),
+          },
+        };
         BuildDiagnostic::unloadable_dependency(
           self.resolved_id.debug_id(self.ctx.options.cwd.as_path()).into(),
           self.owner.as_ref().map(|owner| UnloadableDependencyContext {
@@ -606,7 +677,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
             importer_id: owner.importer_id.clone(),
             importee_span: owner.importee_span,
           }),
-          e.to_string().into(),
+          message.into(),
         )
       })
     })?;

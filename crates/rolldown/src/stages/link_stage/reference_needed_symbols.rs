@@ -9,7 +9,7 @@ use rolldown_utils::{
   rayon::{IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator},
 };
 
-use super::LinkStage;
+use super::{LinkStage, tree_shaking::dynamic_entries::is_dropped_source_phase_call};
 use crate::types::linking_metadata::DeferredAccess;
 use crate::utils::external_import_interop::import_record_needs_interop;
 
@@ -17,6 +17,22 @@ struct DeferUpdateInfo {
   record_meta_pairs: Vec<(ImportRecordIdx, ImportRecordMeta)>,
 }
 impl LinkStage<'_> {
+  /// The build has one chunk: code splitting is off, and at most one module is a user-defined or
+  /// emitted entry. `self.entries` cannot be counted directly: before tree shaking it also holds
+  /// each `import()` target, which only `include_statements` removes when code splitting is off.
+  /// Only the modules that `import defer` wraps use it, so a build without `importDefer` does not
+  /// count the entries.
+  fn is_single_chunk_import_defer_build(&self) -> bool {
+    self.options.experimental.is_import_defer_enabled()
+      && self.options.code_splitting.is_disabled()
+      && self
+        .entries
+        .values()
+        .filter(|entry_points| entry_points.iter().any(|entry| entry.kind.is_user_defined()))
+        .count()
+        <= 1
+  }
+
   #[expect(clippy::too_many_lines)]
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn reference_needed_symbols(&mut self) {
@@ -27,19 +43,11 @@ impl LinkStage<'_> {
     let mut symbols_inner = old_symbol_db.into_inner();
     let keep_names = self.options.keep_names;
     let commonjs_treeshake = self.options.treeshake.commonjs();
-    // The build has one chunk: code splitting is off, and at most one module is a user-defined or
-    // emitted entry. `self.entries` cannot be counted directly: at this point it also holds each
-    // `import()` target, which only `include_statements` removes when code splitting is off.
-    // Only the modules that `import defer` wraps use it, so a build without `importDefer` does
-    // not count the entries.
-    let single_chunk_build = self.options.experimental.is_import_defer_enabled()
-      && self.options.code_splitting.is_disabled()
-      && self
-        .entries
-        .values()
-        .filter(|entry_points| entry_points.iter().any(|entry| entry.kind.is_user_defined()))
-        .count()
-        <= 1;
+    let single_chunk_build = self.is_single_chunk_import_defer_build();
+    // With tree shaking, a source phase import does not run its importee, also when a plugin
+    // loads the source with side effects (Principle 6 of
+    // internal-docs/source-phase-imports/design.md). Only a read of the source runs it.
+    let source_phase_is_pure = self.options.treeshake.is_some();
 
     let defer_update_info_list = self
       .module_table
@@ -269,7 +277,9 @@ impl LinkStage<'_> {
                           // runs nothing: when nothing reads the namespace, it is the only
                           // reference to `require_x`, and the body of the module must stay in
                           // that wrapper. See internal-docs/import-defer/implementation.md.
-                          stmt_info.eval_flags = importee.side_effects.has_side_effects().into();
+                          stmt_info.eval_flags = (importee.side_effects.has_side_effects()
+                            && !(source_phase_is_pure && rec.is_source_phase()))
+                          .into();
 
                           // Turn `import * as bar from 'bar_cjs'` into `var import_bar_cjs = __toESM(require_bar_cjs())`
                           // Turn `import foo from 'bar_cjs'; foo;` into `var import_bar_cjs = __toESM(require_bar_cjs()); import_bar_cjs.default;`
@@ -317,7 +327,8 @@ impl LinkStage<'_> {
                             && self.metas[importer_idx].wrapped_by_import_defer
                             && !importee_linking_info.has_dynamic_exports);
                         stmt_info.eval_flags = (reexport_all_always_runs
-                          || importee.side_effects.has_side_effects())
+                          || (importee.side_effects.has_side_effects()
+                            && !(source_phase_is_pure && rec.is_source_phase())))
                         .into();
                         // Reference to `init_foo`
                         stmt_info
@@ -384,6 +395,12 @@ impl LinkStage<'_> {
                       }
                     }
                   },
+                  // A call that drops the result of `import.source()` is dead, and the finalizer
+                  // renders an empty namespace for it. So it references nothing: through the
+                  // wrapper and the namespace, an inlined `preserve` loader would stay and compile
+                  // the `.wasm` file before the importer runs.
+                  ImportKind::DynamicImport
+                    if is_dropped_source_phase_call(source_phase_is_pure, rec) => {}
                   ImportKind::DynamicImport => {
                     let is_dynamic_defer =
                       rec.is_defer_phase() && importee_linking_info.dynamic_defer_target;
@@ -412,7 +429,12 @@ impl LinkStage<'_> {
                           stmt_info
                             .referenced_symbols
                             .push(importee_linking_info.wrapper_ref.unwrap().into());
-                          stmt_info.referenced_symbols.push(importee.namespace_object_ref.into());
+                          let namespace = importee_linking_info
+                            .inlined_dynamic_namespace
+                            .as_ref()
+                            .filter(|_| !is_dynamic_defer)
+                            .map_or(importee.namespace_object_ref, |namespace| namespace.alias);
+                          stmt_info.referenced_symbols.push(namespace.into());
                           // `import.defer()` gives `foo_deferred`.
                           if is_dynamic_defer
                             && let Some(deferred_ref) = importee_linking_info.deferred_namespace_ref

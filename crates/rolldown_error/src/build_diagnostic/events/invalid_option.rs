@@ -13,6 +13,7 @@ pub enum InvalidOptionType {
   InvalidContext(String),
   IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(String),
   IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures,
+  OnDemandWrappingWithoutStrictExecutionOrder,
   InvalidFilenamePattern { pattern: String, pattern_name: String },
   InvalidFilenameSubstitution { name: String, pattern_name: String },
   CodeSplittingDisabledWithMultipleInputs,
@@ -60,6 +61,11 @@ impl BuildEvent for InvalidOption {
             format!("\"{options}\" is an illegitimate identifier for option \"context\". You may use a legitimate context identifier instead.")
         }
         InvalidOptionType::IncludeDependenciesRecursivelyWithConflictPreserveEntrySignatures(value) => {
+          let fix = if value == "strict" {
+            "- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`"
+          } else {
+            "- Set `preserveEntrySignatures` either to false or 'allow-extension'"
+          };
           [
             "Invalid option combination detected:",
             "",
@@ -68,19 +74,22 @@ impl BuildEvent for InvalidOption {
             "",
             "To fix:",
             "",
-            "- Set `preserveEntrySignatures` either to false or 'allow-extension'",
+            fix,
           ].join("\n")
         }
         InvalidOptionType::IncludeDependenciesRecursivelyWithImplicitPreserveEntrySignatures => {
           [
             "`preserveEntrySignatures: 'allow-extension'` is set implicitly by Rolldown",
             "",
-            "- `codeSplitting.includeDependenciesRecursively = false` requires `preserveEntrySignatures` to be either `false` or 'allow-extension'",
+            "- With `codeSplitting.includeDependenciesRecursively = false`, set `preserveEntrySignatures` to `false` or `'allow-extension'`, or use `'strict'` with `output.strictExecutionOrder` enabled",
             "",
             "To fix:",
             "",
             "- Set `preserveEntrySignatures` either to `false` or 'allow-extension' in your config",
           ].join("\n")
+        }
+        InvalidOptionType::OnDemandWrappingWithoutStrictExecutionOrder => {
+          "`experimental.onDemandWrapping` has no effect because `output.strictExecutionOrder` is disabled. Enable `output.strictExecutionOrder` or remove `experimental.onDemandWrapping`.".to_string()
         }
         InvalidOptionType::InvalidFilenamePattern { pattern, pattern_name } => {
           format!(
@@ -116,13 +125,13 @@ impl BuildEvent for InvalidOption {
           format!("The \"{pattern_name}\" pattern (or the value returned from the function) would result in a filename with invalid null byte(s) (\\0). This is usually caused by using virtual module IDs (which start with \\0) directly in filenames. Use the module ID without the \\0 prefix, or filter out virtual modules from chunk.moduleIds.")
         }
         InvalidOptionType::InlineCommonChunksInvalidMaxSize(value) => {
-          format!("Invalid value {value} for option \"output.codeSplitting.experimentalInlineCommonChunks.maxSize\" - it must be a non-negative safe integer or `Infinity` (`0` disables the feature).")
+          format!("Invalid value {value} for option \"output.codeSplitting.inlineChunks.maxSize\" - it must be a non-negative safe integer or `Infinity` (`0` disables the feature).")
         }
         InvalidOptionType::InlineCommonChunksInvalidMaxDuplicatedSize(value) => {
-          format!("Invalid value {value} for option \"output.codeSplitting.experimentalInlineCommonChunks.maxDuplicatedSize\" - it must be a non-negative safe integer or `Infinity`.")
+          format!("Invalid value {value} for option \"output.codeSplitting.inlineChunks.maxDuplicatedSize\" - it must be a non-negative safe integer or `Infinity`.")
         }
         InvalidOptionType::InlineCommonChunksRequirement(requirement) => {
-          format!("Invalid option combination for \"output.codeSplitting.experimentalInlineCommonChunks\" - a `maxSize` greater than 0 requires {requirement}.")
+          format!("Invalid option combination for \"output.codeSplitting.inlineChunks\" - a `maxSize` greater than 0 requires {requirement}.")
         }
     }
   }

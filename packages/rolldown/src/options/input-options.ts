@@ -47,6 +47,7 @@ export interface ChunkOptimizationOptions {
    * entry export signatures. This pass also covers safe empty-facade cleanup.
    *
    * @default true
+   * @since 1.0.1
    */
   mergeCommonChunks?: boolean;
   /**
@@ -56,6 +57,7 @@ export interface ChunkOptimizationOptions {
    * are guaranteed to be loaded by every importer of that dynamic entry.
    *
    * @default true
+   * @since 1.0.1
    */
   avoidRedundantChunkLoads?: boolean;
 }
@@ -108,18 +110,21 @@ export interface WatcherFileWatcherOptions {
    * Whether to use debounced event delivery at the filesystem level.
    * This coalesces rapid filesystem events before they reach the build coordinator.
    * @default false
+   * @since 1.0.0-rc.8
    */
   useDebounce?: boolean;
   /**
    * Debounce delay in milliseconds for fs-level debounced watchers.
    * Only used when {@linkcode useDebounce} is `true`.
    * @default 10
+   * @since 1.0.0-rc.8
    */
   debounceDelay?: number;
   /**
    * Tick rate in milliseconds for the debouncer's internal polling.
    * Only used when {@linkcode useDebounce} is `true`.
    * When undefined, auto-selects 1/4 of debounceDelay.
+   * @since 1.0.0-rc.8
    */
   debounceTickRate?: number;
 }
@@ -173,7 +178,12 @@ export interface WatcherOptions {
   /**
    * Filter to prevent files from being watched.
    *
-   * Strings are treated as glob patterns.
+   * Strings are treated as glob patterns, with relative globs resolved against
+   * the build's {@linkcode InputOptions.cwd | cwd}.
+   *
+   * `exclude` is also passed to the underlying file watcher: a matching file,
+   * or a directory whose contents all match a glob (such as
+   * `'node_modules/**'`), is never watched or reported.
    *
    * @example
    * ```js
@@ -264,6 +274,7 @@ export type OptimizationOptions = {
    * ```
    *
    * @default { mode: 'smart', pass: 1 }
+   * @since 1.0.0-beta.24
    */
   inlineConst?: boolean | { mode?: 'all' | 'smart'; pass?: number };
 
@@ -279,6 +290,7 @@ export type OptimizationOptions = {
    * @default
    * - `false` if the platform is `'neutral'`
    * - `true` for other platforms
+   * @since 1.0.0-beta.30
    */
   pifeForModuleWrappers?: boolean;
 };
@@ -574,6 +586,7 @@ export interface InputOptions {
      * console.log(url);
      * ```
      * @default false
+     * @since 0.15.0
      */
     resolveNewUrlToAsset?: boolean;
     /**
@@ -592,6 +605,7 @@ export interface InputOptions {
      * > Try to sort the modules by their module id if possible (Since rolldown scope hoist all modules in the chunk, we only try to sort those modules by module id if we could ensure runtime behavior is correct after sorting).
      *
      * @default 'exec-order'
+     * @since 1.0.0-beta.25
      */
     chunkModulesOrder?: ChunkModulesOrder;
     /**
@@ -602,6 +616,7 @@ export interface InputOptions {
      * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. These comments could be removed by the minifier.
      * - `full`: Same as `simple`, and also attach comments that tell why each chunk exists. These chunk comments use legal comment syntax, so they won't be removed by the minifier.
      *
+     * @since 1.0.0-beta.10
      * @default 'simple'
      *
      * {@include ./docs/experimental-attach-debug-info.md}
@@ -613,7 +628,7 @@ export interface InputOptions {
      * This map includes chunks with hashed filenames. Entry keys use their facade module ID. Common chunks
      * use their name; later chunks with the same name use the smallest module key among their original members.
      * Module keys distinguish cwd-relative filesystem paths from verbatim non-path IDs.
-     * Modules copied into a file by `experimentalInlineCommonChunks` remain in `moduleIds` but do not
+     * Modules copied into a file by `inlineChunks` remain in `moduleIds` but do not
      * affect that file's key.
      * Keeping these keys independent of content hashes reduces cascading cache invalidation when
      * a dependency changes.
@@ -662,21 +677,35 @@ export interface InputOptions {
      * > If you want to learn more, you can check out the example here: [examples/chunk-import-map](https://github.com/rolldown/rolldown/tree/main/examples/chunk-import-map)
      *
      * @default false
+     * @since 1.0.0-beta.28
      */
     chunkImportMap?:
       | boolean
       | { baseUrl?: string; fileName?: string; include?: StringOrRegExp | StringOrRegExp[] };
 
     /**
-     * Under `output.strictExecutionOrder`, derive a conservative wrapping plan from predicted
-     * chunk execution hazards instead of wrapping every eligible module.
+     * Selects which eligible ESM modules to wrap based on the predicted evaluation order of chunks.
+     * This option takes effect only when [`output.strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder)
+     * is enabled. Setting `onDemandWrapping: true` with strict execution order disabled emits an
+     * `INVALID_OPTION` warning.
+     *
+     * Combining `onDemandWrapping: true` with a positive
+     * `output.codeSplitting.experimentalInlineCommonChunks.maxSize`, including `Infinity`, is an
+     * error. A `maxSize` of `0` disables inline common chunks.
+     *
+     * If the predicted static chunk graph has a cycle reachable from an entry, Rolldown wraps all
+     * eligible modules in that entry's expected execution order. If generated initializer imports
+     * create a cycle, Rolldown also wraps eligible modules in the cyclic chunks and repeats the
+     * check until the wrap plan stops growing.
+     *
      * @default false
-     * @hidden not ready for public usage yet
+     * @since 1.0.0-beta.28
      */
     onDemandWrapping?: boolean;
     /**
      * Enable incremental build support. Required to be used with `watch` mode.
      * @default false
+     * @since 1.0.0-beta.28
      */
     incrementalBuild?: boolean;
     /**
@@ -690,6 +719,7 @@ export interface InputOptions {
      * as they could affect execution order guarantees.
      *
      * @default true
+     * @since 1.0.0-beta.59
      */
     chunkOptimization?: boolean | ChunkOptimizationOptions;
     /**
@@ -703,6 +733,7 @@ export interface InputOptions {
      *
      * @see {@link https://rolldown.rs/in-depth/lazy-barrel-optimization | Lazy Barrel Documentation}
      * @default false
+     * @since 1.0.0-rc.2
      */
     lazyBarrel?: boolean;
     /**
@@ -720,6 +751,7 @@ export interface InputOptions {
      * @see {@link https://rolldown.rs/in-depth/import-attributes | Import Attributes}
      * @see {@link https://github.com/rolldown/rolldown/discussions/11217 | RFC}
      * @default false
+     * @since 1.3.0
      */
     importAttributes?: boolean;
     /**
@@ -730,7 +762,7 @@ export interface InputOptions {
      * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
      *
      * Some builds cannot keep the deferred evaluation yet, for example a build with
-     * `output.codeSplitting.experimentalInlineCommonChunks`. Then Rolldown lowers every deferred
+     * `output.codeSplitting.inlineChunks`. Then Rolldown lowers every deferred
      * import in the build to a normal import and emits a warning with the reason. The RFC lists
      * these builds.
      *
@@ -741,6 +773,7 @@ export interface InputOptions {
      * @see {@link https://github.com/rolldown/rolldown/issues/11980 | Tracking issue}
      * @see {@link https://github.com/tc39/proposal-defer-import-eval | Proposal}
      * @default false
+     * @since 1.4.0
      */
     importDefer?: boolean;
     /**
@@ -829,6 +862,35 @@ export interface InputOptions {
             transform?: boolean;
           };
         };
+    /**
+     * Control how the output gets the `WebAssembly.Module` of a bundled `.wasm` file that is
+     * imported in the source phase (`import source mod from './mod.wasm'` or
+     * `import.source('./mod.wasm')`).
+     *
+     * Rolldown emits the `.wasm` file as an asset. Available options:
+     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`.
+     *   The runtime must support source phase imports of WebAssembly, as recent Node.js versions and
+     *   Cloudflare Workers do. Needs the `esm` format.
+     * - `default-import`: Imports the asset with a default import: `import mod from './assets/mod-[hash].wasm'`.
+     *   For runtimes and tools that support only a default import of a `.wasm` file, which gives its
+     *   `WebAssembly.Module`. Needs the `esm` format.
+     * - `fetch`: `await WebAssembly.compileStreaming(fetch(url))`. The server must send the file
+     *   with the `application/wasm` MIME type. Uses top-level await, so it needs the `esm` format.
+     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
+     *   default file URL needs `import.meta.url`, so outside the `esm` format and the `cjs` format
+     *   with the `node` platform, a `resolveFileUrl` hook must give the URL.
+     *
+     * Source phase imports of external modules always stay as they are.
+     *
+     * The `platform` is `browser` by default for every format except `cjs`, so an `esm` build gets
+     * `fetch`. Node.js cannot `fetch` a `file:` URL, so set `platform: 'node'` for an `esm` build
+     * that runs on Node.js.
+     *
+     * @see {@link https://rolldown.rs/in-depth/source-phase-imports | Source Phase Imports Documentation}
+     * @default `'fetch'` for the `browser` platform, `'fs'` for the `node` platform, and `'preserve'` for the `neutral` platform
+     * @since 1.5.0
+     */
+    wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs';
   };
   /**
    * Configure how the code is transformed. This process happens after the `transform` hook.
@@ -893,6 +955,7 @@ export interface InputOptions {
    * [Build Report guide](/in-depth/build-report) for the files and how to compare builds.
    *
    * @experimental
+   * @since 1.0.0-beta.58
    */
   devtools?: {
     sessionId?: string;
@@ -900,6 +963,8 @@ export interface InputOptions {
      * `'full'` (default): write JSON-lines devtools logs.
      * `'report'`: write a small build report to `node_modules/.rolldown/report/` instead.
      * Any other value fails the build.
+     *
+     * @since 1.2.16
      */
     mode?: 'full' | 'report';
   };
@@ -914,6 +979,8 @@ export interface InputOptions {
   preserveEntrySignatures?: false | 'strict' | 'allow-extension' | 'exports-only';
   /**
    * Configure optimization features for the bundler.
+   *
+   * @since 1.0.0-beta.24
    */
   optimization?: OptimizationOptions;
   /**
@@ -936,6 +1003,7 @@ export interface InputOptions {
    * Configures TypeScript configuration file resolution and usage.
    * {@include ./docs/tsconfig.md}
    * @default true
+   * @since 1.0.0-beta.34
    */
   tsconfig?: boolean | string;
 }

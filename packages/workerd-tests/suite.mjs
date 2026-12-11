@@ -8,10 +8,13 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { Miniflare } from 'miniflare';
 import { build as nativeBuild } from 'rolldown';
+
+import { plainOutput, virtualFiles } from './virtual-files.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '../workerd/dist');
@@ -67,33 +70,16 @@ const buildOptions = {
 
 // The same build with native Rolldown, in this process.
 async function nativeOutput(options) {
-  const virtualFiles = {
-    name: 'virtual-files',
-    resolveId(source, importer) {
-      if (source in files) return source;
-      if (importer && source.startsWith('.')) {
-        const id = new URL(source, `file://${importer}`).pathname;
-        for (const candidate of [id, `${id}.ts`, `${id}.tsx`, `${id}.js`]) {
-          if (candidate in files) return candidate;
-        }
-      }
-      return { id: source, external: true };
-    },
-    load: (id) => files[id] ?? null,
-  };
-  const { output } = await nativeBuild({ ...options, plugins: [virtualFiles], write: false });
-  return output.map((item) =>
-    item.type === 'chunk'
-      ? { fileName: item.fileName, code: item.code, map: item.map && JSON.stringify(item.map) }
-      : { fileName: item.fileName, source: String(item.source) },
-  );
+  const { output } = await nativeBuild({
+    ...options,
+    plugins: [virtualFiles(files)],
+    write: false,
+  });
+  return plainOutput(output);
 }
 
 function startWorker({ eager, flags = [] }) {
-  const source = readFileSync(path.join(here, 'worker.js'), 'utf8')
-    .replaceAll("'@rolldown/workerd/rolldown.wasm'", "'./rolldown-binding.wasm32-emscripten.wasm'")
-    .replaceAll("'@rolldown/workerd'", "'./workerd.mjs'")
-    .replace('const EAGER = __EAGER__;', `const EAGER = ${eager};`);
+  const local = (file) => ({ type: 'esm', contents: readFileSync(path.join(here, file), 'utf8') });
   const mf = new Miniflare({
     workers: [
       {
@@ -104,10 +90,16 @@ function startWorker({ eager, flags = [] }) {
           manifest: {
             mainModule: 'worker.js',
             modules: {
-              'worker.js': { type: 'esm', contents: source },
+              'worker.js': local('worker.js'),
+              'virtual-files.js': local('virtual-files.js'),
+              'config.js': {
+                type: 'esm',
+                contents: `export default ${JSON.stringify({ eager })};`,
+              },
               'files.js': { type: 'esm', contents: `export default ${JSON.stringify(files)};` },
-              'workerd.mjs': { type: 'esm', contents: readFileSync(entry, 'utf8') },
-              'rolldown-binding.wasm32-emscripten.wasm': {
+              // The package's import names, as a Worker that depends on it uses them.
+              '@rolldown/workerd': { type: 'esm', contents: readFileSync(entry, 'utf8') },
+              '@rolldown/workerd/rolldown.wasm': {
                 type: 'wasm',
                 contents: new Uint8Array(readFileSync(wasm)),
               },
@@ -126,9 +118,6 @@ function startWorker({ eager, flags = [] }) {
   };
   return { call, dispose: () => mf.dispose() };
 }
-
-const tests = [];
-const test = (name, fn) => tests.push({ name, fn });
 
 test('module-scope instance without compatibility flags: output equals native', async () => {
   const worker = startWorker({ eager: true });
@@ -204,17 +193,3 @@ test('a memory cap breaks the instance cleanly, and a new instance works', async
     await worker.dispose();
   }
 });
-
-let failures = 0;
-for (const { name, fn } of tests) {
-  const start = performance.now();
-  try {
-    await fn();
-    console.log(`ok   ${name} (${Math.round(performance.now() - start)} ms)`);
-  } catch (error) {
-    failures += 1;
-    console.log(`FAIL ${name}\n${error?.stack ?? error}`);
-  }
-}
-console.log(`${tests.length - failures} passed, ${failures} failed`);
-process.exitCode = failures === 0 ? 0 : 1;

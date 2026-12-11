@@ -75,8 +75,8 @@
     },
     "packages/workerd-tests": {
       "entry": ["worker.js"],
-      // worker.js runs inside workerd; suite.mjs serves ./files.js through Miniflare.
-      "ignoreUnresolved": ["./files.js"],
+      // worker.js runs inside workerd; suite.mjs serves these modules through Miniflare.
+      "ignoreUnresolved": ["./config.js", "./files.js"],
     },
     "packages/perf-kit": {
       // `lib/*.mjs` are toolkit modules: each exports its own primitives (VLQ decode,

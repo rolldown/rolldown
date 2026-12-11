@@ -1,38 +1,13 @@
-// The worker the suite runs in workerd. `suite.mjs` replaces `__EAGER__` with
-// whether the instance is made at module scope, and serves `./files.js`.
+// The worker the suite runs in workerd. The suite serves `./config.js` (whether the instance is
+// made at module scope) and `./files.js`.
 import { build, createInstance, minify, transform } from '@rolldown/workerd';
 import wasmModule from '@rolldown/workerd/rolldown.wasm';
+import config from './config.js';
 import files from './files.js';
+import { plainOutput, virtualFiles } from './virtual-files.js';
 
-const EAGER = __EAGER__;
-let instance = EAGER ? await createInstance(wasmModule) : undefined;
-
-const virtualFiles = {
-  name: 'virtual-files',
-  resolveId(source, importer) {
-    if (source in files) return source;
-    if (importer && source.startsWith('.')) {
-      const id = new URL(source, `file://${importer}`).pathname;
-      for (const candidate of [id, `${id}.ts`, `${id}.tsx`, `${id}.js`]) {
-        if (candidate in files) return candidate;
-      }
-    }
-    return { id: source, external: true };
-  },
-  async load(id) {
-    // An async hook: a JS turn between Rust calls.
-    await Promise.resolve();
-    return files[id] ?? null;
-  },
-};
-
-function plainOutput(output) {
-  return output.map((item) =>
-    item.type === 'chunk'
-      ? { fileName: item.fileName, code: item.code, map: item.map && JSON.stringify(item.map) }
-      : { fileName: item.fileName, source: String(item.source) },
-  );
-}
+let instance = config.eager ? await createInstance(wasmModule) : undefined;
+const plugins = [virtualFiles(files)];
 
 async function run(op, options) {
   if (op === 'reset') {
@@ -43,12 +18,12 @@ async function run(op, options) {
   instance ??= await createInstance(wasmModule);
   switch (op) {
     case 'build': {
-      const { output } = await build({ instance, plugins: [virtualFiles], ...options });
+      const { output } = await build({ instance, plugins, ...options });
       return { output: plainOutput(output) };
     }
     case 'concurrent': {
       const results = await Promise.all(
-        [0, 1, 2].map(() => build({ instance, plugins: [virtualFiles], ...options })),
+        [0, 1, 2].map(() => build({ instance, plugins, ...options })),
       );
       return { outputs: results.map(({ output }) => plainOutput(output)) };
     }

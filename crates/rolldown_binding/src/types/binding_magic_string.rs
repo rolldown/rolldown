@@ -594,7 +594,7 @@ impl BindingMagicString<'_> {
 
     // Collect into Vec to release the borrow on `source` before mutating `self.inner`.
     #[expect(clippy::cast_possible_truncation)]
-    let overwrites: Vec<(u32, u32, String)> = match reg.as_optimized() {
+    let overwrites: Vec<(u32, u32, String)> = match reg.as_optimized_for(source) {
       Some(r) => {
         // The `regex` crate path is only used for non-sticky patterns
         // (`HybridRegex::with_flags` sends the `y` flag to the ECMAScript engine).

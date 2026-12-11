@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,29 +11,21 @@ const SOURCE_DIR = join(__dirname, 'src');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
 const EMSCRIPTEN_TARGET = 'wasm32-unknown-emscripten';
-// `@rolldown/workerd` runs the Emscripten binding in workerd and web pages, which
-// have no Node.js file system: link it for those environments, into its own directory.
-const EMSCRIPTEN_WEB_FLAG = '--emscripten-web';
-
-const emscriptenWeb = process.argv.includes(EMSCRIPTEN_WEB_FLAG);
-const args = process.argv.slice(2).filter((arg) => arg !== EMSCRIPTEN_WEB_FLAG);
 
 const napiCli = new NapiCli();
-const buildCommand = createBuildCommand(args);
+const buildCommand = createBuildCommand(process.argv.slice(2));
 
 const argsOptions = buildCommand.getOptions();
 configureWasiRustc(argsOptions.target);
-if (emscriptenWeb && argsOptions.target !== EMSCRIPTEN_TARGET) {
-  throw new Error(`${EMSCRIPTEN_WEB_FLAG} needs --target ${EMSCRIPTEN_TARGET}`);
-}
-const outputDir = emscriptenWeb ? './src/emscripten-web' : './src';
+// The Emscripten binding is linked for web pages and workers (`@rolldown/workerd`), into its own
+// directory, so its generated `binding.cjs` does not replace the native one.
+const outputDir = argsOptions.target === EMSCRIPTEN_TARGET ? './src/emscripten-web' : './src';
 const emscriptenStdOptions = configureEmscriptenStd(argsOptions);
 
 const napiArgs = {
   ...argsOptions,
   cargoOptions: emscriptenStdOptions,
   outputDir,
-  configPath: emscriptenWeb ? writeEmscriptenWebConfig() : argsOptions.configPath,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
   platform: true,
   package: 'rolldown_binding',
@@ -69,16 +60,6 @@ try {
     rmSync(file, { force: true, recursive: true });
   }
   process.exitCode = 1;
-}
-
-// The package config with the Emscripten environment set to web pages and workers. A
-// separate config replaces the package.json one, so it is a full copy.
-function writeEmscriptenWebConfig(): string {
-  const { napi } = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8'));
-  napi.wasm.emscripten = { ...napi.wasm.emscripten, environment: 'web,worker' };
-  const file = join(mkdtempSync(join(tmpdir(), 'rolldown-napi-')), 'napi.json');
-  writeFileSync(file, JSON.stringify(napi));
-  return file;
 }
 
 // Rust's prebuilt std for this target is built with another Emscripten version, whose ABI can

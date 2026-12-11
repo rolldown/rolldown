@@ -24,35 +24,27 @@ const buildMeta = (function makeBuildMeta() {
 
   type TargetRolldownPkgWasi = 'rolldown-pkg-wasi';
 
-  type TargetRolldownPkgEmscripten = 'rolldown-pkg-emscripten';
-
   // Refer to `@rolldown/workerd` package: only the managed-instance entry on the
   // single-thread Emscripten binding linked for web pages and workers.
   type TargetWorkerdPkg = 'workerd-pkg';
 
-  const target:
-    | TargetBrowserPkg
-    | TargetRolldownPkg
-    | TargetRolldownPkgWasi
-    | TargetRolldownPkgEmscripten
-    | TargetWorkerdPkg = (function determineTarget() {
-    switch (process.env.TARGET) {
-      case undefined:
-      case 'rolldown':
-        return 'rolldown-pkg';
-      case 'browser':
-        return 'browser-pkg';
-      case 'rolldown-wasi':
-        return 'rolldown-pkg-wasi';
-      case 'rolldown-emscripten':
-        return 'rolldown-pkg-emscripten';
-      case 'workerd':
-        return 'workerd-pkg';
-      default:
-        console.warn(`Unknown target: ${process.env.TARGET}, defaulting to 'rolldown-pkg'`);
-        return 'rolldown-pkg';
-    }
-  })();
+  const target: TargetBrowserPkg | TargetRolldownPkg | TargetRolldownPkgWasi | TargetWorkerdPkg =
+    (function determineTarget() {
+      switch (process.env.TARGET) {
+        case undefined:
+        case 'rolldown':
+          return 'rolldown-pkg';
+        case 'browser':
+          return 'browser-pkg';
+        case 'rolldown-wasi':
+          return 'rolldown-pkg-wasi';
+        case 'workerd':
+          return 'workerd-pkg';
+        default:
+          console.warn(`Unknown target: ${process.env.TARGET}, defaulting to 'rolldown-pkg'`);
+          return 'rolldown-pkg';
+      }
+    })();
 
   const pkgRoot =
     target === 'browser-pkg'
@@ -69,15 +61,13 @@ const buildMeta = (function makeBuildMeta() {
     buildOutputDir: nodePath.resolve(pkgRoot, 'dist'),
     pkgJson: JSON.parse(fs.readFileSync(nodePath.resolve(pkgRoot, 'package.json'), 'utf-8')),
     desireWasmFiles: target === 'browser-pkg' || target === 'rolldown-pkg-wasi',
-    desireEmscriptenFiles: target === 'rolldown-pkg-emscripten',
   };
 })();
 
 const bindingFile = nodePath.resolve('src/binding.cjs');
 const bindingFileWasi = nodePath.resolve('src/rolldown-binding.wasi.cjs');
 const bindingFileWasiBrowser = nodePath.resolve('src/rolldown-binding.wasi-browser.js');
-const bindingFileEmscripten = nodePath.resolve('src/rolldown-binding.emscripten.mjs');
-// The Emscripten binding linked for web pages and workers (`build-binding --emscripten-web`).
+// The Emscripten binding for web pages and workers (`build-binding --target wasm32-unknown-emscripten`).
 const emscriptenWebDir = nodePath.resolve('src/emscripten-web');
 const threadedWasiLoaderArtifactDir = nodePath.resolve('artifacts/threaded-wasi-loaders');
 const threadedWasiFiles = {
@@ -153,9 +143,6 @@ if (buildMeta.target === 'browser-pkg') {
     await bundleBrowserWasiLoaders();
     await bundleThreadedWasiLoaders();
   }
-  if (buildMeta.desireEmscriptenFiles) {
-    await bundleEmscriptenLoader();
-  }
   await buildRuntimeEntry();
   generateRuntimeTypes();
 })();
@@ -193,12 +180,10 @@ function withShared({
     ...options,
     plugins: [
       buildMeta.desireWasmFiles && resolveWasiBinding(isBrowserBuild),
-      buildMeta.desireEmscriptenFiles && resolveEmscriptenBinding(),
       CopyAddonPlugin({
         isCI: buildMeta.isCI,
         isReleasingPkgInCI: buildMeta.isReleasingPkgInCI,
         desireWasmFiles: buildMeta.desireWasmFiles,
-        desireEmscriptenFiles: buildMeta.desireEmscriptenFiles,
       }),
       isBrowserBuild && removeBuiltModules(),
       options.plugins,
@@ -317,50 +302,6 @@ function resolveWasiBinding(isBrowserBuild?: boolean): Plugin {
       },
     },
   };
-}
-
-// The emscripten loader is ESM with top-level await, so it replaces `binding.cjs` as an
-// external import of the bundled copy in the output dir.
-function resolveEmscriptenBinding(): Plugin {
-  return {
-    name: 'resolve-emscripten-binding',
-    resolveId: {
-      filter: { id: /\bbinding\b/ },
-      async handler(id, importer, options) {
-        const resolution = await this.resolve(id, importer, options);
-        if (resolution?.id === bindingFile) {
-          if (importer && /\.d\.[cm]?ts$/.test(importer)) return resolution;
-          // The loader is bundled into the dist root, so render the import as if it
-          // sat next to `src/binding.cjs`.
-          return {
-            id: nodePath.join(
-              nodePath.dirname(bindingFile),
-              nodePath.basename(bindingFileEmscripten),
-            ),
-            external: 'relative',
-          };
-        }
-        return resolution;
-      },
-    },
-  };
-}
-
-// Inline `@emnapi/runtime`; the emscripten glue and the .wasm are copied next to it.
-async function bundleEmscriptenLoader() {
-  await build({
-    input: bindingFileEmscripten,
-    platform: 'node',
-    external: [/^node:/, /rolldown-binding\.wasm32-emscripten\.mjs$/],
-    output: {
-      file: nodePath.join(buildMeta.buildOutputDir, nodePath.basename(bindingFileEmscripten)),
-      format: 'esm',
-      codeSplitting: false,
-    },
-    transform: {
-      target: 'node22',
-    },
-  });
 }
 
 // One self-contained file: `@rolldown/workerd` has no runtime dependencies, so

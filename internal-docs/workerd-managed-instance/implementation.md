@@ -25,12 +25,14 @@ owns an Emscripten module, an emnapi context and a linear memory.
 
 - `pnpm --filter rolldown build-workerd-pkg:release` builds the native binding
   (`build.ts` runs on Rolldown itself), then
-  `build-binding --target wasm32-unknown-emscripten --emscripten-web`, then
-  `build.ts` with `TARGET=workerd`.
-- `--emscripten-web` writes a copy of the package's napi config with
-  `wasm.emscripten.environment` set to `web,worker` and links into
-  `src/emscripten-web` (not committed). TypeScript reads
-  `src/workerd-emscripten-loader.d.ts`, so type checks do not need those files.
+  `build-binding --target wasm32-unknown-emscripten`, then `build.ts` with
+  `TARGET=workerd`.
+- The Emscripten binding is linked only for web pages and workers: the package's
+  napi config sets `wasm.emscripten.environment` to `web,worker`. Node.js keeps
+  the WASI fallback. `build-binding.ts` writes it into `src/emscripten-web`
+  (not committed), so its generated `binding.cjs` does not replace the native
+  one. TypeScript reads `src/workerd-emscripten-loader.d.ts`, so type checks do
+  not need those files.
 - `build-binding.ts` builds std for `wasm32-unknown-emscripten` with
   `-Zbuild-std` (`RUSTC_BOOTSTRAP=1`, needs the `rust-src` component). Rustup's
   prebuilt std for this target matches an older Emscripten (the target's
@@ -55,7 +57,7 @@ owns an Emscripten module, an emnapi context and a linear memory.
 
 ## Runtime behavior the binding needs
 
-These come from `@napi-rs/cli` and `napi` (danlapid/napi-rs#1):
+These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
 
 - **Init at module scope.** The hosted Tokio loop starts on first use, not at
   module registration: Tokio's `Builder` reads random bytes for its seed, and
@@ -84,15 +86,14 @@ These come from `@napi-rs/cli` and `napi` (danlapid/napi-rs#1):
    caller sets it. There is no file system to find one in, and each failed
    lookup in Emscripten's in-memory file system throws in JS: tsconfig
    discovery was half of the about 3,500 file lookups of a 1,500-module build.
-6. **Plain results.** `build()` reads every output field while the instance is
-   entered (`toPlainOutput`), so a kept result never calls into an instance that
-   is disposed by then.
-
-On wasm, Rolldown's own `build()` (`src/api/build.ts`) moves the outputs to plain
-data with `takeData()` and waits one macrotask before it returns: emnapi releases
-a threadsafe function's references (the plugin hooks, and through them the
-build's plugin context data) in a later task, and workerd cancels a request's
-pending tasks when the request returns. The workerd `build()` relies on both.
+6. **Plain results.** On wasm, Rolldown's own `build()` (`src/api/build.ts`)
+   moves the outputs to plain data with `takeData()`, so a kept result never
+   calls into an instance that is disposed by then.
+7. **Released hooks.** emnapi releases a threadsafe function's references (the
+   plugin hooks, and through them the build's plugin context data) in a later
+   task, and workerd cancels a request's pending tasks when the request returns.
+   So the workerd `build()` waits one macrotask before its operation ends. This
+   is a workerd concern, so Rolldown's own `build()` does not wait.
 
 ## Traps
 

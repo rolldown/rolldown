@@ -16,7 +16,7 @@ import {
 import { __enterWorkerdBinding, __exitWorkerdBinding } from './binding-workerd-proxy';
 import { guardedModule, type WasmTrap } from './workerd-wasm-trap-guard';
 
-/** The compiled Rolldown Wasm module (`@rolldown/workerd/wasm`), its bytes, or a promise for either. */
+/** The compiled Rolldown Wasm module (`@rolldown/workerd/rolldown.wasm`), its bytes, or a promise for either. */
 export type WorkerdModuleInput =
   | WebAssembly.Module
   | BufferSource
@@ -207,12 +207,10 @@ export async function createInstance(
       if (state.loader === undefined) return Promise.resolve();
       if (state.disposing !== undefined) return state.disposing;
       if (state.broken === undefined && state.operations.size > 0) {
-        const n = state.operations.size;
         return Promise.reject(
           new Error(
-            `Cannot dispose this workerd Rolldown instance with ${n} active binding ` +
-              `operation${n === 1 ? '' : 's'}; await active operations and close every ` +
-              'binding object first',
+            'Cannot dispose this workerd Rolldown instance while build(), transform() or ' +
+              'minify() calls use it; await them first',
           ),
         );
       }

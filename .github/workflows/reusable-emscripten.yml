@@ -64,7 +64,7 @@ jobs:
         working-directory: packages/rolldown
         run: |
           ln -sfn "$RUNNER_TEMP/napi-rs/cli" node_modules/@napi-rs/cli
-          node --import @oxc-node/core/register ./build-binding.ts --profile release-wasi --target wasm32-unknown-emscripten --emscripten-web
+          node --import @oxc-node/core/register ./build-binding.ts --profile release-wasi --target wasm32-unknown-emscripten
           TARGET=workerd node --enable-source-maps --import @oxc-node/core/register -C dev ./build.ts
 
       - name: Test `@rolldown/workerd` in workerd

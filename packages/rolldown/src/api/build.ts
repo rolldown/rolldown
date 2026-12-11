@@ -74,7 +74,6 @@ async function build(
         : result;
     } finally {
       await build.close();
-      if (isWasm) await afterPendingFinalizers();
     }
   }
 }
@@ -82,11 +81,5 @@ async function build(
 // The GC does not see Wasm memory, so on wasm `build()` moves the outputs to plain data: their
 // Wasm memory is free when it returns, not when the GC collects the binding objects.
 const isWasm = __napiBindingTarget !== 'native';
-
-// emnapi releases the references of the plugin hooks, and through them the build's plugin context
-// data, in a `setImmediate` task. workerd drops such a task when the request returns.
-function afterPendingFinalizers(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
 
 export { build };

@@ -109,8 +109,6 @@
     "build-binding:wasi:release": "pnpm build-binding --profile release-wasi --target wasm32-wasip1-threads",
     "build-binding:emscripten": "pnpm build-binding --target wasm32-unknown-emscripten",
     "build-binding:emscripten:release": "pnpm build-binding --profile release-wasi --target wasm32-unknown-emscripten",
-    "build-binding:emscripten-web": "pnpm build-binding --target wasm32-unknown-emscripten --emscripten-web",
-    "build-binding:emscripten-web:release": "pnpm build-binding --profile release-wasi --target wasm32-unknown-emscripten --emscripten-web",
     "# Scrips for node #": "_",
     "build-node": "node --enable-source-maps --import @oxc-node/core/register -C dev ./build.ts",
     "build-types-check": "tsc -p ./tsconfig.check.json",
@@ -121,10 +119,8 @@
     "build-native:memory-profile": "pnpm run build-binding:profile --features default_global_allocator && pnpm run build-js-glue",
     "build-wasi:debug": "TARGET='rolldown-wasi' pnpm run --sequential '/^build-(binding|binding:wasi|node)$/'",
     "build-wasi:release": "TARGET='rolldown-wasi' pnpm run --sequential '/^build-(binding|binding:wasi:release|node)$/'",
-    "build-emscripten:debug": "TARGET='rolldown-emscripten' pnpm run --sequential '/^build-(binding|binding:emscripten|node)$/'",
-    "build-emscripten:release": "TARGET='rolldown-emscripten' pnpm run --sequential '/^build-(binding|binding:emscripten:release|node)$/'",
-    "build-workerd-pkg:debug": "TARGET='workerd' pnpm run --sequential '/^build-(binding|binding:emscripten-web|node)$/'",
-    "build-workerd-pkg:release": "TARGET='workerd' pnpm run --sequential '/^build-(binding|binding:emscripten-web:release|node)$/'",
+    "build-workerd-pkg:debug": "TARGET='workerd' pnpm run --sequential '/^build-(binding|binding:emscripten|node)$/'",
+    "build-workerd-pkg:release": "TARGET='workerd' pnpm run --sequential '/^build-(binding|binding:emscripten:release|node)$/'",
     "build-browser-pkg:debug": "TARGET='browser' pnpm run --sequential '/^build-(binding:wasi|node)$/'",
     "build-browser-pkg:release": "TARGET='browser' pnpm run --sequential '/^build-(binding:wasi:release|node)$/'",
     "# Scrips for docs #": "_",
@@ -189,6 +185,7 @@
         "errorEvent": true
       },
       "emscripten": {
+        "environment": "web,worker",
         "stackSizeBytes": 4194304
       }
     }

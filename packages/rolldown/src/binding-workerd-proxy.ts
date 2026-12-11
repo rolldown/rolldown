@@ -14,9 +14,6 @@ let activeExports: BindingExports | undefined;
 let activeRefs = 0;
 const cachedEnums = new Map<string, object>();
 
-/** @internal Marker checked by `workerd-build.ts` to detect workerd bundles. */
-export const __isWorkerdBindingProxy = true;
-
 /** @internal Route the pipeline's binding calls to this instance's exports. */
 export function __enterWorkerdBinding(exports: object): void {
   if (exports === null || (typeof exports !== 'object' && typeof exports !== 'function')) {

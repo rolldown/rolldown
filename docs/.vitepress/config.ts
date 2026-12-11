@@ -1,12 +1,12 @@
 import { extendConfig } from '@voidzero-dev/vitepress-theme/config';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { type DefaultTheme, defineConfig } from 'vitepress';
+import { type DefaultTheme, type HeadConfig, defineConfig } from 'vitepress';
 import { groupIconMdPlugin, groupIconVitePlugin } from 'vitepress-plugin-group-icons';
 import llmstxt from 'vitepress-plugin-llms';
 import { addOgImage } from 'vitepress-plugin-og';
 import { graphvizMarkdownPlugin } from 'vitepress-plugin-graphviz';
-import { changelogSidebar, loadReleases } from './changelog.ts';
+import { changelogLastmods, changelogSidebar, loadReleases } from './changelog.ts';
 import { changelogMarkdownPlugin } from './markdown-changelog.ts';
 import { createHooksGraphProcessor } from './markdown-hooks-graph.ts';
 
@@ -248,6 +248,9 @@ const sidebarForResources: DefaultTheme.SidebarItem[] = [
   },
 ];
 
+const SITE_URL = 'https://rolldown.rs';
+const releases = loadReleases();
+
 // https://vitepress.dev/reference/site-config
 const config = defineConfig({
   title: 'Rolldown',
@@ -255,7 +258,14 @@ const config = defineConfig({
   lastUpdated: true,
   cleanUrls: true,
   sitemap: {
-    hostname: 'https://rolldown.rs',
+    hostname: SITE_URL,
+    transformItems(items) {
+      const changelogDates = changelogLastmods(releases);
+      return items.map((item) => ({
+        ...item,
+        lastmod: changelogDates.get(item.url) ?? item.lastmod,
+      }));
+    },
   },
   head: [
     [
@@ -371,7 +381,7 @@ const config = defineConfig({
       // --- Resources ---
       '/team': sidebarForResources,
       '/acknowledgements': sidebarForResources,
-      '/changelog/': changelogSidebar(loadReleases()),
+      '/changelog/': changelogSidebar(releases),
     },
     outline: 'deep',
     socialLinks: [
@@ -452,6 +462,19 @@ const config = defineConfig({
         processors: { 'hooks-graph': createHooksGraphProcessor() },
       });
     },
+  },
+  // The site-wide `og:title` and `og:url` describe the homepage, so give every other page its own.
+  transformHead({ pageData, title, description }) {
+    if (pageData.isNotFound || pageData.relativePath === '404.md') return;
+    const pagePath = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '');
+    const url = new URL(pagePath, `${SITE_URL}/`).href;
+    const head: HeadConfig[] = [
+      ['link', { rel: 'canonical', href: url }],
+      ['meta', { property: 'og:url', content: url }],
+      ['meta', { property: 'og:description', content: description }],
+    ];
+    if (pagePath !== '') head.push(['meta', { property: 'og:title', content: title }]);
+    return head;
   },
   async transformPageData(pageData, ctx) {
     // Disable "Edit this page on GitHub" for auto-generated reference docs

@@ -10,7 +10,7 @@ const RELEASE_HEADING_RE =
 const SECTION_HEADING_RE = /^### (.+)$/;
 const ITEM_RE = /^[-*] (.+)$/;
 const HEADING_RE = /^#{1,2} /;
-const CODE_SPAN_RE = /(`[^`]*`)/;
+const HTML_START_RE = /<(?!https?:\/\/[^\s<>]*>)/g;
 const HIGHLIGHT_COUNT = 5;
 
 type SectionKind = 'breaking' | 'features' | 'fixes' | 'performance' | 'contributors' | 'other';
@@ -47,9 +47,13 @@ export function loadReleases(): Release[] {
     .toSorted((a, b) =>
       a === 'CHANGELOG.md' ? -1 : b === 'CHANGELOG.md' ? 1 : b.localeCompare(a),
     );
-  return files
+  const releases = files
     .flatMap((file) => parseChangelog(file, readFileSync(path.join(ROOT, file), 'utf-8')))
     .toSorted((a, b) => b.date.localeCompare(a.date));
+  if (releases.length === 0) {
+    throw new Error(`No releases found in ${files.join(', ') || 'the root CHANGELOG*.md files'}.`);
+  }
+  return releases;
 }
 
 function parseChangelog(file: string, source: string): Release[] {
@@ -91,13 +95,11 @@ function parseChangelog(file: string, source: string): Release[] {
 
 /**
  * Changelog entries are commit titles, so a `<Foo>` in one is text, not HTML.
- * Escaping it outside code spans keeps markdown-it from passing it to the Vue compiler.
+ * Escaping it keeps markdown-it from passing it to the Vue compiler. `<https://…>` autolinks stay intact,
+ * and `changelogMarkdownPlugin` restores the `<` inside code spans, which markdown-it does not unescape.
  */
 function escapeHtml(line: string): string {
-  return line
-    .split(CODE_SPAN_RE)
-    .map((part, index) => (index % 2 === 1 ? part : part.replaceAll('<', '&lt;')))
-    .join('');
+  return line.replace(HTML_START_RE, '&lt;');
 }
 
 function sectionKind(title: string): SectionKind {
@@ -187,6 +189,17 @@ export function renderRelease(release: Release, previous: Release | undefined): 
     lines.push(...section.body);
   }
   return lines.join('\n').trimEnd();
+}
+
+/**
+ * Sitemap URLs of the changelog pages mapped to their release dates, used as their `lastmod`.
+ * The pages are generated from one template file, so its git timestamp would be wrong for all of them.
+ */
+export function changelogLastmods(releases: Release[]): Map<string, string> {
+  return new Map([
+    ['changelog/', releases[0].date],
+    ...releases.map((release): [string, string] => [releaseLink(release).slice(1), release.date]),
+  ]);
 }
 
 export function changelogSidebar(releases: Release[]): DefaultTheme.SidebarItem[] {

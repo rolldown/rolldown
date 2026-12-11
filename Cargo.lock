@@ -2433,6 +2433,7 @@ dependencies = [
  "itertools",
  "itoa",
  "json-escape-simd",
+ "libc",
  "memchr",
  "oxc",
  "oxc_allocator",
@@ -2483,6 +2484,7 @@ dependencies = [
  "tracing",
  "url",
  "walkdir",
+ "windows-sys 0.61.2",
  "xxhash-rust",
 ]
 

@@ -460,10 +460,16 @@ pub fn render_chunk_exports(
             .collect();
           external_modules.iter().for_each(|idx| {
           let external = &ctx.link_output.module_table[*idx].as_external().expect("Should be external module here");
-          let binding_ref_name = ctx
-            .link_output
-            .symbol_db
-            .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
+          let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(external.namespace_ref);
+          let binding_ref_name = ctx.chunk.raw_external_ns_names.get(&canonical_ref).map_or_else(
+            || {
+              ctx
+                .link_output
+                .symbol_db
+                .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names)
+            },
+            CompactStr::as_str,
+          );
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
           // The CommonJS lexer recognizes this re-export pattern with function syntax.
           let (for_each, getter_start, getter_end) = if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {

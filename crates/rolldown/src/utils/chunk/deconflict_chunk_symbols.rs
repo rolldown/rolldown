@@ -269,7 +269,7 @@ pub fn deconflict_chunk_symbols(
 
   // Detect mixed-mode external imports (both ESM node-mode and non-ESM importers needing interop)
   // and IIFE/UMD externals that need both `__toESM` interop and the un-wrapped factory parameter
-  // for non-entry `__reExport`.
+  // for `export *`.
   if matches!(format, OutputFormat::Iife | OutputFormat::Umd | OutputFormat::Cjs) {
     let mut node_mode_names = FxHashMap::default();
     let mut raw_external_ns_names = FxHashMap::default();
@@ -287,6 +287,7 @@ pub fn deconflict_chunk_symbols(
               module,
             )
           })
+          .chain(chunk.entry_level_external_module_idx.iter().copied())
           .collect()
       } else {
         FxHashSet::default()
@@ -336,9 +337,9 @@ pub fn deconflict_chunk_symbols(
         let node_name = renamer.create_conflictless_name(original_name);
         node_mode_names.insert(canonical_ref, node_name);
       }
-      // Keep the raw external parameter untouched when non-entry `__reExport` reads it alongside
-      // `__toESM` interop, so late properties added to the external before `__reExport` runs are
-      // still copied instead of reading the stale `__toESM` wrapper.
+      // Keep the raw external parameter untouched when `export *` reads it alongside `__toESM`
+      // interop, so late properties added to the external before its keys are copied are still
+      // copied instead of reading the stale `__toESM` wrapper.
       if namespace_star_externals.contains(&ext_idx)
         && link_output.used_external_symbols.contains(&ext.namespace_ref)
       {

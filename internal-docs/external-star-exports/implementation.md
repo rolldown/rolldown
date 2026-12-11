@@ -43,7 +43,7 @@ One walk in the generate stage decides which live entry chunks re-export which e
   - `preserve_entry_external_order_for_entry_chunks` records `(entry_chunk, external)` in `hoisted_entry_external_imports` for ESM/CJS entry chunks when an entry-level external is directly ranked ahead of a later non-cyclic static import that emits a side-effectful bare star-export external import (`side_effects.has_side_effects()`), skipping CJS hoists when an earlier bundled same-chunk or wrapped body module (`WrapKind::Esm`, `WrapKind::Cjs`, or `order_state.has_order_wrapper`) appears before the external in the entry's own static import order (`chunk_has_earlier_body_module`) and ignoring externals reached by another entry strictly before this entry module or chunk (`externals_reached_before_entry`).
   - `chunk_import_ranks` ranks an empty entry facade's entry-module host chunk ahead of direct re-export shortcut chunks when the facade has entry-level externals.
 - **ESM** (`render_esm_chunk_imports`). `render_esm_chunk_imports` emits `export * from` in place for externals in `hoisted_entry_external_imports`, `render_esm` prints the remaining `entry_level_external_module_idx` re-exports, and `has_evaluation_phase_import` mirrors `external_star_needs_chunk_import` so `experimental.importDefer` keeps bare imports for external star records that need a chunk import.
-- **CJS, IIFE, UMD.** `render_cjs_chunk_imports` emits `var <name> = require(...)` at the `static_imports` position for CJS externals in `hoisted_entry_external_imports` (and binds direct bare imports of entry-level externals so `Object.keys(<name>)` never hits `ReferenceError`). `render_chunk_exports` merges keys for CJS, IIFE, and UMD, skipping `var <name> = require(...)` when already bound.
+- **CJS, IIFE, UMD.** `render_cjs_chunk_imports` emits `var <name> = require(...)` at the `static_imports` position for CJS externals in `hoisted_entry_external_imports` (and binds direct bare imports of entry-level externals so `Object.keys(<name>)` never hits `ReferenceError`). `render_chunk_exports` merges keys for CJS, IIFE, and UMD, skipping `var <name> = require(...)` when already bound. In IIFE and UMD, `mark_namespace_star_externals_used` makes each entry-level external a used direct import of its chunk, so it is a wrapper parameter and is never `require`d. `render_chunk_exports` then reads the raw parameter (`Chunk::raw_external_ns_names`) when `__toESM` interop also wraps that external.
 - **Export mode.** `compute_chunk_output_exports` counts each entry-level external as an export named `*<stable id>`, as Rollup does, so an entry with entry-level externals is never in `default` or `none` mode. IIFE and UMD count them in `has_exports`.
 - **Guards.** The order-wrap facade collapse, dynamic-entry namespace extraction, deferred-import facade selection, `preserveModules` export-mode selection, and inline common chunk selection check `entry_level_external_module_idx`.
 
@@ -69,6 +69,11 @@ These fixtures cover the walk-back, the runtime sweep, and the facades:
 - `function/external/export_star_dynamic_entry_manual_group`
 - `topics/runtime/sweep_shared_chunk_exec_order`
 - `function/experimental/strict_execution_order/*external_star*`
+
+These fixtures run IIFE and UMD entry-level re-exports without `require`:
+
+- `function/export_mode/umd/auto/entry_external_star` (UMD and IIFE)
+- `function/export_mode/umd/auto/entry_external_star_interop` (late property on the raw parameter)
 
 ## Related
 

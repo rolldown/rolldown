@@ -3,6 +3,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # warnings
 
+## MISSING_GLOBAL_NAME
+
+```text
+[MISSING_GLOBAL_NAME] No name was provided for external module "foo" in "output.globals" – guessing "foo".
+
+```
+
 ## MISSING_NAME_OPTION_FOR_IIFE_EXPORT
 
 ```text
@@ -15,9 +22,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## entry.js
 
 ```js
-(function(exports) {
+(function(exports, foo) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-	var foo = require("foo");
 	Object.keys(foo).forEach((k) => {
 		if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 			enumerable: true,
@@ -25,6 +31,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 		});
 	});
 	return exports;
-})({});
+})({}, foo);
 
 ```

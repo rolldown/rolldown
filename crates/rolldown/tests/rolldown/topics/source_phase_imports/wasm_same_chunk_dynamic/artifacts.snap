@@ -1,0 +1,327 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] add.wasm?phase=source is dynamically imported by cyclic.js, early.js, late.js, other.js but also statically imported by cyclic.js, late.js, dynamic import will not move module into another chunk.
+
+```
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b.wasm?phase=source is dynamically imported by main.js, other.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## assets/b-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+export { r as b, c as cyclicResult, o as cyclicStatic, l as early, t as loadB, n as loadOther, a as loadShadowed, s as wasm } from "./main2.js";
+
+```
+
+## main2.js
+
+```js
+import { readFileSync } from "node:fs";
+// HIDDEN [\0rolldown/runtime.js]
+// early.js
+const early = Promise.resolve().then(() => add_default$1);
+// cyclic_early.js
+const cyclicResult = loadFromCycle();
+// add.wasm?phase=source
+var add_default$1 = new WebAssembly.Module(readFileSync(new URL(new URL("assets/b-DkMAU0Nf.wasm", import.meta.url).href)));
+// cyclic.js
+const cyclicStatic = add_default$1;
+function loadFromCycle() {
+	return Promise.resolve().then(() => add_default$1);
+}
+// late.js
+function loadShadowed(add_default) {
+	return [add_default, Promise.resolve().then(() => add_default$1)];
+}
+// b.wasm?phase=source
+var b_exports = /* @__PURE__ */ __exportAll({ default: () => b_default });
+var b_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/b-DkMAU0Nf.wasm", import.meta.url).href)));
+// main.js
+const loadB = () => Promise.resolve().then(() => b_default);
+const loadOther = () => import("./other.js");
+export { loadShadowed as a, cyclicResult as c, b_exports as i, early as l, loadOther as n, cyclicStatic as o, b_default as r, add_default$1 as s, loadB as t };
+
+```
+
+## other.js
+
+```js
+// other.js
+Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null })).then((m) => m.default);
+const loadShared = () => import("./main2.js").then((n) => n.i).then((m) => m.default);
+export { loadShared };
+
+```
+
+# Variant: [format: Cjs]
+
+## warnings
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] add.wasm?phase=source is dynamically imported by cyclic.js, early.js, late.js, other.js but also statically imported by cyclic.js, late.js, dynamic import will not move module into another chunk.
+
+```
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b.wasm?phase=source is dynamically imported by main.js, other.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+## Assets
+
+### assets/b-DkMAU0Nf.wasm
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_main = require("./main2.js");
+exports.b = require_main.b_default;
+exports.cyclicResult = require_main.cyclicResult;
+exports.cyclicStatic = require_main.cyclicStatic;
+exports.early = require_main.early;
+exports.loadB = require_main.loadB;
+exports.loadOther = require_main.loadOther;
+exports.loadShadowed = require_main.loadShadowed;
+exports.wasm = require_main.add_default;
+
+```
+
+### main2.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+let node_fs = require("node:fs");
+// early.js
+const early = Promise.resolve().then(() => add_default$1);
+// cyclic_early.js
+const cyclicResult = loadFromCycle();
+// add.wasm?phase=source
+var add_default$1 = new WebAssembly.Module((0, node_fs.readFileSync)(new URL(new URL("assets/b-DkMAU0Nf.wasm", require("url").pathToFileURL(__filename).href).href)));
+// cyclic.js
+const cyclicStatic = add_default$1;
+function loadFromCycle() {
+	return Promise.resolve().then(() => add_default$1);
+}
+// late.js
+function loadShadowed(add_default) {
+	return [add_default, Promise.resolve().then(() => add_default$1)];
+}
+// b.wasm?phase=source
+var b_exports = /* @__PURE__ */ __exportAll({ default: () => b_default });
+var b_default = new WebAssembly.Module((0, node_fs.readFileSync)(new URL(new URL("assets/b-DkMAU0Nf.wasm", require("url").pathToFileURL(__filename).href).href)));
+// main.js
+const loadB = () => Promise.resolve().then(() => b_default);
+const loadOther = () => Promise.resolve().then(() => require("./other.js"));
+Object.defineProperty(exports, "add_default", {
+	enumerable: true,
+	get: function() {
+		return add_default$1;
+	}
+});
+Object.defineProperty(exports, "b_default", {
+	enumerable: true,
+	get: function() {
+		return b_default;
+	}
+});
+Object.defineProperty(exports, "b_exports", {
+	enumerable: true,
+	get: function() {
+		return b_exports;
+	}
+});
+Object.defineProperty(exports, "cyclicResult", {
+	enumerable: true,
+	get: function() {
+		return cyclicResult;
+	}
+});
+Object.defineProperty(exports, "cyclicStatic", {
+	enumerable: true,
+	get: function() {
+		return cyclicStatic;
+	}
+});
+Object.defineProperty(exports, "early", {
+	enumerable: true,
+	get: function() {
+		return early;
+	}
+});
+Object.defineProperty(exports, "loadB", {
+	enumerable: true,
+	get: function() {
+		return loadB;
+	}
+});
+Object.defineProperty(exports, "loadOther", {
+	enumerable: true,
+	get: function() {
+		return loadOther;
+	}
+});
+Object.defineProperty(exports, "loadShadowed", {
+	enumerable: true,
+	get: function() {
+		return loadShadowed;
+	}
+});
+
+```
+
+### other.js
+
+```js
+// other.js
+Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null })).then((m) => m.default);
+const loadShared = () => Promise.resolve().then(() => require("./main2.js")).then((n) => n.b_exports).then((m) => m.default);
+exports.loadShared = loadShared;
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## warnings
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] add.wasm?phase=source is dynamically imported by cyclic.js, early.js, late.js, other.js but also statically imported by cyclic.js, late.js, dynamic import will not move module into another chunk.
+
+```
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b.wasm?phase=source is dynamically imported by main.js, other.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+## Assets
+
+### assets/b-DkMAU0Nf.wasm
+
+### main.js
+
+```js
+import { c as loadShadowed, d as add_default, h as early, i as b_default, l as cyclicStatic, n as loadB, p as cyclicResult, r as loadOther, t as init_main } from "./main2.js";
+init_main();
+export { b_default as b, cyclicResult, cyclicStatic, early, loadB, loadOther, loadShadowed, add_default as wasm };
+
+```
+
+### main2.js
+
+```js
+import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
+import { readFileSync } from "node:fs";
+// early.js
+var early;
+function init_early() {
+	return (init_early = __esmMin((() => {
+		early = Promise.resolve().then(() => (init_add(), add_exports)).then((m) => m.default);
+	})))();
+}
+// cyclic_early.js
+var cyclicResult;
+function init_cyclic_early() {
+	return (init_cyclic_early = __esmMin((() => {
+		init_cyclic();
+		cyclicResult = loadFromCycle();
+	})))();
+}
+// add.wasm?phase=source
+var add_exports = /* @__PURE__ */ __exportAll({ default: () => add_default$1 });
+var add_default$1;
+function init_add() {
+	return (init_add = __esmMin((() => {
+		add_default$1 = new WebAssembly.Module(readFileSync(new URL(new URL("assets/b-DkMAU0Nf.wasm", import.meta.url).href)));
+	})))();
+}
+// cyclic.js
+function loadFromCycle() {
+	return Promise.resolve().then(() => (init_add(), add_exports)).then((m) => m.default);
+}
+var cyclicStatic;
+function init_cyclic() {
+	return (init_cyclic = __esmMin((() => {
+		init_cyclic_early();
+		init_add();
+		cyclicStatic = add_default$1;
+	})))();
+}
+// late.js
+function loadShadowed(add_default) {
+	return [add_default, Promise.resolve().then(() => (init_add(), add_exports)).then((m) => m.default)];
+}
+function init_late() {
+	return (init_late = __esmMin((() => {})))();
+}
+// b.wasm?phase=source
+var b_exports = /* @__PURE__ */ __exportAll({ default: () => b_default });
+var b_default;
+function init_b() {
+	return (init_b = __esmMin((() => {
+		b_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/b-DkMAU0Nf.wasm", import.meta.url).href)));
+	})))();
+}
+// main.js
+var loadB, loadOther;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_early();
+		init_cyclic();
+		init_add();
+		init_b();
+		loadB = () => Promise.resolve().then(() => (init_b(), b_exports)).then((m) => m.default);
+		loadOther = () => import("./other.js");
+	})))();
+}
+export { b_exports as a, loadShadowed as c, add_default$1 as d, init_add as f, init_early as g, early as h, b_default as i, cyclicStatic as l, init_cyclic_early as m, loadB as n, init_b as o, cyclicResult as p, loadOther as r, init_late as s, init_main as t, init_cyclic as u };
+
+```
+
+### other.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// other.js
+var loadShared;
+function init_other() {
+	return (init_other = __esmMin((() => {
+		Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null })).then((m) => m.default);
+		loadShared = () => import("./main2.js").then((n) => (n.o(), n.a)).then((m) => m.default);
+	})))();
+}
+init_other();
+export { loadShared };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __esmMin as t };
+
+```

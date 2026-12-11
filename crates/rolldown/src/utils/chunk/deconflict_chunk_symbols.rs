@@ -458,13 +458,19 @@ fn root_binding_kind(link_output: &LinkStageOutput, canonical_ref: SymbolRef) ->
   let Some(module) = link_output.module_table[canonical_ref.owner].as_normal() else {
     return RootBindingKind::Authored;
   };
-  let is_synthesized = link_output.symbol_db.is_facade_symbol(canonical_ref)
-    && !module.named_imports.contains_key(&canonical_ref)
-    && module.default_export_ref != canonical_ref
-    && !link_output.metas[module.idx]
-      .shimmed_missing_exports
-      .values()
-      .any(|shim| *shim == canonical_ref);
+  let is_source_phase_default = module.id.is_source_phase()
+    && !module.dynamic_importers.is_empty()
+    && link_output.metas[module.idx].resolved_exports.get("default").is_some_and(|export| {
+      link_output.symbol_db.canonical_ref_resolving_namespace(export.symbol_ref) == canonical_ref
+    });
+  let is_synthesized = is_source_phase_default
+    || (link_output.symbol_db.is_facade_symbol(canonical_ref)
+      && !module.named_imports.contains_key(&canonical_ref)
+      && module.default_export_ref != canonical_ref
+      && !link_output.metas[module.idx]
+        .shimmed_missing_exports
+        .values()
+        .any(|shim| *shim == canonical_ref));
   if is_synthesized { RootBindingKind::Synthesized } else { RootBindingKind::Authored }
 }
 

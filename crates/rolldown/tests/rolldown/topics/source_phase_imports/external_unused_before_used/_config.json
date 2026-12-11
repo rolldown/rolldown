@@ -1,0 +1,10 @@
+{
+  "_comment": "With a side-effect-free external, an unused earlier source phase import in the same chunk must not shadow a later used one.",
+  "config": {
+    "external": ["ext"],
+    "treeshake": {
+      "moduleSideEffects": false
+    }
+  },
+  "expectExecuted": false
+}

@@ -431,7 +431,7 @@ impl LinkStage<'_> {
     self.lazy_barrel_uncertain_bindings = binding_ctx.lazy_barrel_uncertain_bindings;
 
     self.external_import_namespace_merger = binding_ctx.external_import_namespace_merger;
-    let external_import_source_merger = binding_ctx.external_import_source_merger;
+    self.external_import_source_merger = binding_ctx.external_import_source_merger;
 
     for (module_idx, map) in &binding_ctx.external_import_binding_merger {
       // `map` is a `FxHashMap` with randomized iteration order. Facade symbols must be created
@@ -472,24 +472,6 @@ impl LinkStage<'_> {
         for symbol_ref in symbol_set {
           self.symbols.link(*symbol_ref, target_symbol);
         }
-      }
-    }
-
-    // Like a `default` import, a source has no intrinsic name. Use the local name with the
-    // smallest `(exec_order, name)`, so the name is stable across builds.
-    for (module_idx, symbol_set) in &external_import_source_merger {
-      let Some(name) = symbol_set
-        .iter()
-        .min_by_key(|&&symbol_ref| {
-          (self.module_table.modules[symbol_ref.owner].exec_order(), symbol_ref.name(&self.symbols))
-        })
-        .map(|sym_ref| sym_ref.name(&self.symbols).to_string())
-      else {
-        continue;
-      };
-      let target_symbol = self.symbols.create_facade_root_symbol_ref(*module_idx, &name);
-      for symbol_ref in symbol_set {
-        self.symbols.link(*symbol_ref, target_symbol);
       }
     }
 
@@ -1710,7 +1692,7 @@ struct BindImportsAndExportsContext<'a> {
     FxHashMap<ModuleIdx, FxHashMap<CompactStr, IndexSet<SymbolRef>>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   /// The source phase imports of each external module: `import source x from 'ext'`.
-  pub external_import_source_merger: FxHashMap<ModuleIdx, IndexSet<SymbolRef>>,
+  pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub side_effects_modules: &'a FxHashSet<ModuleIdx>,
   pub normal_symbol_exports_chain_map: &'a mut FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub star_reexport_records_by_imported_symbol:
@@ -1763,22 +1745,17 @@ impl BindImportsAndExportsContext<'_> {
           // `import defer` (ESM) or as a lazy namespace (CommonJS), never merged with an eager one.
           Specifier::Star if rec.is_defer_phase() => {}
           // A source phase import binds the source of the external, not its `default` export,
-          // so it is merged apart from the `default` imports of the same external.
+          // so it is merged apart from the `default` imports of the same external. Re-exported
+          // and local bindings are merged per chunk in `merge_external_import_symbols`, so
+          // cross-chunk references keep flowing through normal chunk exports.
           // See internal-docs/source-phase-imports/implementation.md.
-          Specifier::Literal(_)
-            if rec.is_source_phase()
-              && self.metas[module_idx]
-                .resolved_exports
-                .iter()
-                .all(|(_, resolved_export)| resolved_export.symbol_ref != *imported_as_ref) =>
-          {
+          Specifier::Literal(_) if rec.is_source_phase() => {
             self
               .external_import_source_merger
               .entry(resolved_module_idx)
               .or_default()
               .insert(*imported_as_ref);
           }
-          Specifier::Literal(_) if rec.is_source_phase() => {}
           Specifier::Star => {
             self
               .external_import_namespace_merger

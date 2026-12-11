@@ -1,0 +1,36 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## c.js
+
+```js
+import source addModule from "wasm-pkg/add.wasm";
+// b.js
+function checkShadow(addModule$1) {
+	return [addModule$1, addModule];
+}
+// c.js
+const getLocalShared = () => addModule;
+export { checkShadow as n, addModule as r, getLocalShared as t };
+
+```
+
+## entry1.js
+
+```js
+import { n as checkShadow, r as addModule, t as getLocalShared } from "./c.js";
+import source entryWasmA from "wasm-pkg/add.wasm";
+// entry1.js
+const getEntryWasms = () => [entryWasmA, entryWasmA];
+export { addModule, addModule as addSource, checkShadow, getEntryWasms, getLocalShared };
+
+```
+
+## entry2.js
+
+```js
+export { r as addModule, r as addSource, t as getLocalShared } from "./c.js";
+
+```

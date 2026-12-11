@@ -1,0 +1,126 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## cjs.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_lib = require("./lib.js");
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports, module) => {
+	module.exports = (require_lib.init_lib(), require_rolldown_runtime.__requireESM(require_lib.lib_exports));
+}));
+Object.defineProperty(exports, "default", {
+	enumerable: true,
+	get: function() {
+		return require_cjs();
+	}
+});
+exports.f = require_lib.f;
+exports.v = require_lib.v;
+
+```
+
+## entry.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// entry.js
+const load = () => Promise.resolve().then(() => /* @__PURE__ */ require_rolldown_runtime.__toESM(require("./cjs.js").default));
+exports.load = load;
+
+```
+
+## lib.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// lib.js
+var lib_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
+	f: () => f,
+	v: () => "v"
+});
+function f() {
+	return "f";
+}
+var v;
+var init_lib = require_rolldown_runtime.__esmMin((() => {
+	v = "v";
+}));
+Object.defineProperty(exports, "f", {
+	enumerable: true,
+	get: function() {
+		return f;
+	}
+});
+Object.defineProperty(exports, "init_lib", {
+	enumerable: true,
+	get: function() {
+		return init_lib;
+	}
+});
+Object.defineProperty(exports, "lib_exports", {
+	enumerable: true,
+	get: function() {
+		return lib_exports;
+	}
+});
+Object.defineProperty(exports, "v", {
+	enumerable: true,
+	get: function() {
+		return v;
+	}
+});
+
+```
+
+## other.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_lib = require("./lib.js");
+// other.js
+require_lib.init_lib();
+exports.r = require_lib.v;
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
+	}
+});
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+Object.defineProperty(exports, "__exportAll", {
+	enumerable: true,
+	get: function() {
+		return __exportAll;
+	}
+});
+Object.defineProperty(exports, "__requireESM", {
+	enumerable: true,
+	get: function() {
+		return __requireESM;
+	}
+});
+Object.defineProperty(exports, "__toESM", {
+	enumerable: true,
+	get: function() {
+		return __toESM;
+	}
+});
+
+```

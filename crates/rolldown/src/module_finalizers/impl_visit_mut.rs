@@ -921,7 +921,12 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         if let Some((insert_position, original_name, new_name)) =
           self.process_fn(keep_name_id, keep_name_id)
         {
-          self.keep_name_statement_to_insert.push((insert_position, original_name, new_name));
+          self.keep_name_statement_to_insert.push((
+            insert_position,
+            original_name,
+            new_name,
+            false,
+          ));
         }
       }
       ast::Declaration::ClassDeclaration(decl) => {
@@ -933,9 +938,16 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           decl.body.body.insert(0, element);
         } else if !self.can_keep_class_name_in_class_body()
           && self.keep_name_for_class(keep_name_id, &decl.body).is_some()
-          && let Some(insert) = self.process_fn(keep_name_id, keep_name_id)
+          && let Some((insert_position, original_name, new_name)) =
+            self.process_fn(keep_name_id, keep_name_id)
         {
-          self.keep_name_statement_to_insert.push(insert);
+          let only_default = Self::class_body_has_unknown_static_key(&decl.body);
+          self.keep_name_statement_to_insert.push((
+            insert_position,
+            original_name,
+            new_name,
+            only_default,
+          ));
         }
         it.replace_with(|old| {
           let ast::Declaration::ClassDeclaration(class_box) = old else { unreachable!() };
@@ -1360,6 +1372,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
                     fn_expr,
                     finalized_callee,
                     true,
+                    false,
                     self,
                   )
                 });

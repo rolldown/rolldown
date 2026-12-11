@@ -213,6 +213,7 @@ itoa = "1.0.18"
 json-escape-simd = "3.1.1"
 json-strip-comments = "3"
 jsonschema = { version = "0.64.0", default-features = false }
+libc = "0.2.191"
 memchr = "2.8.2"
 mimalloc-safe = "0.2.0"
 mime = "0.3.17"
@@ -266,6 +267,7 @@ vfs = "0.13.0"
 # Pinned to 2.5.0: with 2.5.1, Vite's serve-bundled HMR test on Windows times out waiting for the update.
 # Upgrade once it is known which change in 2.5.1 causes this.
 walkdir = "=2.5.0"
+windows-sys = "0.61.2"
 xxhash-rust = "0.8.16"
 
 prettyplease = "0.3.0"
@@ -317,6 +319,11 @@ oxc_sourcemap = { version = "11.0.0" } # https://github.com/oxc-project/oxc-sour
 [profile.dev]
 # Minimal debug info to speed up local and CI builds.
 debug = "line-tables-only"
+
+# The persistent cache hashes the whole native binary once per process. A debug binary is large,
+# and unoptimized xxh3 makes that take hundreds of milliseconds.
+[profile.dev.package.xxhash-rust]
+opt-level = 3
 
 [profile.test]
 # Minimal debug info to speed up local and CI builds.

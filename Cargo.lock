@@ -2800,7 +2800,6 @@ version = "1.5.0"
 dependencies = [
  "globstar",
  "rolldown-notify",
- "rolldown-notify-debouncer-full",
  "rolldown_common",
  "rolldown_error",
  "rolldown_utils",

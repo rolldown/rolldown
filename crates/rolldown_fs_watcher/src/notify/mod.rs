@@ -6,7 +6,6 @@ mod noop;
 use std::{path::Path, sync::Arc};
 
 use notify::{Event, RecursiveMode, TargetMode, WatchMode, Watcher};
-use notify_debouncer_full::{RecommendedCache, new_debouncer_opt};
 use rolldown_error::{BuildResult, ResultExt};
 
 use crate::{FsEventHandler, FsWatcherConfig, filter::IgnoreFilter};
@@ -30,42 +29,25 @@ pub fn create_backend<F: FsEventHandler>(
     return Ok(Box::new(noop::NoopWatcher));
   }
 
-  let notify_config = config.to_notify_config(filter.clone());
-  Ok(match (config.use_polling, config.use_debounce) {
-    (true, false) => Box::new(immediate::NotifyWatcher(
-      ::notify::PollWatcher::new(
-        NotifyEventHandlerAdapter { handler: event_handler, filter },
-        notify_config,
-      )
-      .map_err_to_unhandleable()?,
-    )),
-    (true, true) => Box::new(debounced::DebouncedNotifyWatcher(
-      new_debouncer_opt::<_, ::notify::PollWatcher, RecommendedCache>(
-        config.debounce_delay_duration(),
-        config.debounce_tick_rate(),
-        NotifyEventHandlerAdapter { handler: event_handler, filter },
-        RecommendedCache::new(),
-        notify_config,
-      )
-      .map_err_to_unhandleable()?,
-    )),
-    (false, false) => Box::new(immediate::NotifyWatcher(
-      ::notify::RecommendedWatcher::new(
-        NotifyEventHandlerAdapter { handler: event_handler, filter },
-        notify_config,
-      )
-      .map_err_to_unhandleable()?,
-    )),
-    (false, true) => Box::new(debounced::DebouncedNotifyWatcher(
-      new_debouncer_opt::<_, ::notify::RecommendedWatcher, RecommendedCache>(
-        config.debounce_delay_duration(),
-        config.debounce_tick_rate(),
-        NotifyEventHandlerAdapter { handler: event_handler, filter },
-        RecommendedCache::new(),
-        notify_config,
-      )
-      .map_err_to_unhandleable()?,
-    )),
+  let adapter = NotifyEventHandlerAdapter { handler: event_handler, filter: filter.clone() };
+  let notify_config = config.to_notify_config(filter);
+  if config.use_polling {
+    make_backend::<::notify::PollWatcher, _>(adapter, config, notify_config)
+  } else {
+    make_backend::<::notify::RecommendedWatcher, _>(adapter, config, notify_config)
+  }
+}
+
+fn make_backend<W: Watcher + Send + 'static, F: FsEventHandler>(
+  adapter: NotifyEventHandlerAdapter<F>,
+  config: &FsWatcherConfig,
+  notify_config: notify::Config,
+) -> BuildResult<Box<dyn WatcherBackend>> {
+  let delay = config.debounce_delay_duration();
+  Ok(if config.use_debounce {
+    Box::new(debounced::DebouncedNotifyWatcher::<W>::new(delay, adapter, notify_config)?)
+  } else {
+    Box::new(immediate::NotifyWatcher(W::new(adapter, notify_config).map_err_to_unhandleable()?))
   })
 }
 
@@ -100,11 +82,9 @@ struct NotifyEventHandlerAdapter<T> {
 }
 
 impl<T: FsEventHandler> NotifyEventHandlerAdapter<T> {
-  fn deliver(&mut self, notify_events: impl IntoIterator<Item = Event>) {
+  fn deliver(&mut self, notify_event: Event) {
     let mut events = Vec::new();
-    for notify_event in notify_events {
-      event_map::map_notify_event(notify_event, self.filter.as_deref(), &mut events);
-    }
+    event_map::map_notify_event(notify_event, self.filter.as_deref(), &mut events);
     if !events.is_empty() {
       self.handler.handle_events(events);
     }

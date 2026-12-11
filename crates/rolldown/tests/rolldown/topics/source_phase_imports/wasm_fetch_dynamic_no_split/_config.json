@@ -1,0 +1,7 @@
+{
+  "_comment": "The `fetch` loader has top-level await. Without code splitting, `import.source()` waits for the wrapper of the source module before it reads the `default` export. `_test.mjs` gives Node.js a `fetch` for `file:` URLs.",
+  "config": {
+    "codeSplitting": false
+  },
+  "snapshot": false
+}

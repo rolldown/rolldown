@@ -1,0 +1,10 @@
+{
+  "_comment": "The manual group puts `early.js` and the source module in one chunk, and the source module keeps its own entry chunk. `import.source()` must stay an `import()` of that entry chunk: the top-level `await` of `early.js` suspends the group chunk before the source module runs, and only the `import()` waits for the rest of that chunk.",
+  "config": {
+    "platform": "node",
+    "codeSplitting": {
+      "groups": [{ "name": "joined", "test": "early\\.js|add\\.wasm" }]
+    }
+  },
+  "snapshot": false
+}

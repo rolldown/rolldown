@@ -497,7 +497,7 @@ impl GenerateStage<'_> {
         .or_default()
         .insert(entry_module_idx);
 
-      if include_simulated_facade_namespace(context, entry_module_idx) {
+      if include_simulated_facade_namespace(context, entry_module_idx, true) {
         chunk_graph.chunk_table[entry_chunk_idx]
           .depended_runtime_helper
           .insert(RuntimeHelper::ExportAll);

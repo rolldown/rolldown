@@ -1342,6 +1342,17 @@ impl GenerateStage<'_> {
         used_symbol_refs_builder,
       );
     }
+    let entries_without_namespace: FxHashSet<ModuleIdx> = facade_eliminations
+      .iter()
+      .filter(|elimination| {
+        self.only_same_chunk_source_calls_import(
+          chunk_graph,
+          elimination.entry_module_idx,
+          elimination.to_chunk_idx,
+        )
+      })
+      .map(|elimination| elimination.entry_module_idx)
+      .collect();
     let mut runtime_dependent_chunks = FxHashSet::default();
 
     self.replay_link_stage_inclusion(used_symbol_refs_builder, |context| {
@@ -1413,7 +1424,11 @@ impl GenerateStage<'_> {
         if matches!(wrap_kind, WrapKind::Cjs | WrapKind::Esm) {
           runtime_dependent_chunks.insert(*to_chunk_idx);
         }
-        if include_simulated_facade_namespace(context, *entry_module_idx) {
+        if include_simulated_facade_namespace(
+          context,
+          *entry_module_idx,
+          !entries_without_namespace.contains(entry_module_idx),
+        ) {
           let target_chunk = &mut chunk_graph.chunk_table[*to_chunk_idx];
           target_chunk.depended_runtime_helper.insert(RuntimeHelper::ExportAll);
           runtime_dependent_chunks.insert(*to_chunk_idx);

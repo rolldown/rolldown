@@ -1,10 +1,11 @@
 use rolldown_common::{
-  ModuleIdx, ModuleNamespaceIncludedReason, RuntimeHelper, StmtInfos, SymbolRef,
-  UsedSymbolRefsBuilder, WrapKind,
+  ChunkIdx, ImportKind, ImportRecordMeta, ModuleIdx, ModuleNamespaceIncludedReason, RuntimeHelper,
+  StmtInfos, SymbolRef, UsedSymbolRefsBuilder, WrapKind,
 };
 use rustc_hash::FxHashSet;
 
 use crate::{
+  chunk_graph::ChunkGraph,
   stages::link_stage::{
     IncludeContext, SymbolIncludeReason, compute_body_demand_keys, include_runtime_symbol,
     include_symbol,
@@ -61,6 +62,49 @@ impl GenerateStage<'_> {
           rolldown_common::SymbolOrMemberExprRef::MemberExpr(_member_expr_ref) => true,
         });
     }
+  }
+
+  /// Whether only `import.source()` calls in `host_chunk`, the chunk that absorbs the dynamic entry
+  /// `module_idx`, import it. Each such call reads the `default` export directly
+  /// (`LinkingMetadata::source_phase_default_export`), so the chunk needs no namespace object for
+  /// the removed facade. Only a derived source module can be the target of a source phase import,
+  /// so the check stops at once for other modules. A dropped call (`DeadDynamicImport`) reads
+  /// nothing. An importer that tree shaking removed is in no chunk and does not count. See
+  /// internal-docs/source-phase-imports/implementation.md.
+  pub(super) fn only_same_chunk_source_calls_import(
+    &self,
+    chunk_graph: &ChunkGraph,
+    module_idx: ModuleIdx,
+    host_chunk: ChunkIdx,
+  ) -> bool {
+    let module_table = &self.link_output.module_table;
+    let Some(module) = module_table[module_idx].as_normal() else {
+      return false;
+    };
+    if !module.id.is_source_phase() {
+      return false;
+    }
+    if chunk_graph.module_to_chunk[module_idx] != Some(host_chunk)
+      || self.link_output.metas[module_idx].source_phase_default_export(module).is_none()
+    {
+      return false;
+    }
+    module.dynamic_importers_idx.iter().all(|&importer_idx| {
+      let (Some(importer), Some(importer_chunk)) =
+        (module_table[importer_idx].as_normal(), chunk_graph.module_to_chunk[importer_idx])
+      else {
+        return true;
+      };
+      importer
+        .import_records
+        .iter()
+        .filter(|rec| {
+          rec.kind == ImportKind::DynamicImport
+            && rec.resolved_module == Some(module_idx)
+            && !rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
+        })
+        .all(|rec| rec.is_source_phase() && importer_chunk == host_chunk)
+    })
   }
 
   /// Replay the link-stage inclusion semantics: side-effectful statements of
@@ -123,9 +167,13 @@ impl GenerateStage<'_> {
 /// facade. Returns whether the namespace object was included — the caller then owes the
 /// chunk-level `__exportAll` bookkeeping (`depended_runtime_helper`) and must make
 /// [`GenerateStage::replay_link_stage_inclusion`]'s closure return `true`.
+///
+/// `include_namespace` is `false` when no `import()` reads the namespace object
+/// ([`GenerateStage::only_same_chunk_source_calls_import`]). Then only the wrapper is included.
 pub(super) fn include_simulated_facade_namespace(
   context: &mut IncludeContext<'_>,
   entry_module_idx: ModuleIdx,
+  include_namespace: bool,
 ) -> bool {
   let Some(module) = context.modules[entry_module_idx].as_normal() else {
     return false;
@@ -140,7 +188,7 @@ pub(super) fn include_simulated_facade_namespace(
       include_symbol(context, wrapper_ref, SymbolIncludeReason::SimulatedFacadeChunk);
     }
   }
-  if matches!(wrap_kind, WrapKind::Esm | WrapKind::None) {
+  if include_namespace && matches!(wrap_kind, WrapKind::Esm | WrapKind::None) {
     include_symbol(context, namespace_object_ref, SymbolIncludeReason::SimulatedFacadeChunk);
     context.module_namespace_included_reason[entry_module_idx]
       .insert(ModuleNamespaceIncludedReason::SimulateFacadeChunk);

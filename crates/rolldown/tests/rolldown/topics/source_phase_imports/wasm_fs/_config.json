@@ -1,10 +1,14 @@
 {
+  "_comment": "The `strictExecutionOrder` variant wraps the source module, so `import.source()` calls its wrapper before it reads the `default` export.",
   "config": {
     "platform": "node"
   },
   "configVariants": [
     {
       "format": "cjs"
+    },
+    {
+      "strictExecutionOrder": true
     }
   ]
 }

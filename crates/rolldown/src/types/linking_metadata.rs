@@ -3,7 +3,7 @@ use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
+  ConcatenateWrappedModuleKind, EntryPointKind, ExportsKind, ImportRecordIdx, IndexModules,
   MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
   NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
   SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
@@ -300,6 +300,21 @@ impl LinkingMetadata {
         .json_module_none_self_reference_included_symbol
         .as_deref()
         .is_some_and(|kept_keys| !kept_keys.contains(&symbol_ref))
+  }
+
+  /// The `default` export that `import.source()` of `module`, the source module this metadata
+  /// belongs to, reads directly when the call and the module are in the same chunk. The call then
+  /// needs no namespace object. `None` when the module is not an ES module, for example a
+  /// CommonJS module that a user `load` hook gives, or when the module has no `default` export.
+  ///
+  /// The link stage, the facade elimination and the finalizer all use this function, so that they
+  /// agree on which calls read the namespace object. See
+  /// internal-docs/source-phase-imports/implementation.md.
+  pub fn source_phase_default_export(&self, module: &NormalModule) -> Option<SymbolRef> {
+    if !matches!(module.exports_kind, ExportsKind::Esm) {
+      return None;
+    }
+    self.resolved_exports.get("default").map(|export| export.symbol_ref)
   }
 
   #[inline]

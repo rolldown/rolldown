@@ -1,5 +1,11 @@
 {
+  "_comment": "Without code splitting, the source module is wrapped in the chunk, and `import.source()` reads its `default` export with no namespace object.",
   "config": {
     "platform": "node"
-  }
+  },
+  "configVariants": [
+    {
+      "codeSplitting": false
+    }
+  ]
 }

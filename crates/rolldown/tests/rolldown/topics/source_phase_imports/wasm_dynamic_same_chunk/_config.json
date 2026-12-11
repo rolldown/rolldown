@@ -1,0 +1,7 @@
+{
+  "_comment": "`import.source()` of a source module in the same chunk reads its `default` export directly. `early.js` runs before the source module, so the read must wait for a promise job. `other.js` is in another chunk, so the chunk of the source module must keep the namespace object for it.",
+  "config": {
+    "platform": "node"
+  },
+  "snapshot": false
+}

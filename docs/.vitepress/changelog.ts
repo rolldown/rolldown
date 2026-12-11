@@ -9,6 +9,8 @@ const RELEASE_HEADING_RE =
   /^#{1,2} \[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]?(?:\([^)]*\))?\s+(?:-\s+)?\(?(\d{4}-\d{2}-\d{2})\)?\s*$/;
 const SECTION_HEADING_RE = /^### (.+)$/;
 const ITEM_RE = /^[-*] (.+)$/;
+const HEADING_RE = /^#{1,2} /;
+const CODE_SPAN_RE = /(`[^`]*`)/;
 const HIGHLIGHT_COUNT = 5;
 
 type SectionKind = 'breaking' | 'features' | 'fixes' | 'performance' | 'contributors' | 'other';
@@ -46,21 +48,27 @@ export function loadReleases(): Release[] {
       a === 'CHANGELOG.md' ? -1 : b === 'CHANGELOG.md' ? 1 : b.localeCompare(a),
     );
   return files
-    .flatMap((file) => parseChangelog(readFileSync(path.join(ROOT, file), 'utf-8')))
+    .flatMap((file) => parseChangelog(file, readFileSync(path.join(ROOT, file), 'utf-8')))
     .toSorted((a, b) => b.date.localeCompare(a.date));
 }
 
-function parseChangelog(source: string): Release[] {
+function parseChangelog(file: string, source: string): Release[] {
   const releases: Release[] = [];
   let section: ReleaseSection | undefined;
-  for (const line of source.split('\n')) {
-    const release = line.match(RELEASE_HEADING_RE);
+  for (const [index, rawLine] of source.split('\n').entries()) {
+    const release = rawLine.match(RELEASE_HEADING_RE);
     if (release) {
       const [, version, date] = release;
       releases.push({ version, slug: `v${version}`, date, sections: [] });
       section = undefined;
       continue;
     }
+    if (HEADING_RE.test(rawLine)) {
+      throw new Error(
+        `${file}:${index + 1}: unrecognized release heading "${rawLine}". Update RELEASE_HEADING_RE in docs/.vitepress/changelog.ts.`,
+      );
+    }
+    const line = escapeHtml(rawLine);
     const current = releases.at(-1);
     if (!current) continue;
     const heading = line.match(SECTION_HEADING_RE);
@@ -79,6 +87,17 @@ function parseChangelog(source: string): Release[] {
     if (item) section.items.push(item[1]);
   }
   return releases;
+}
+
+/**
+ * Changelog entries are commit titles, so a `<Foo>` in one is text, not HTML.
+ * Escaping it outside code spans keeps markdown-it from passing it to the Vue compiler.
+ */
+function escapeHtml(line: string): string {
+  return line
+    .split(CODE_SPAN_RE)
+    .map((part, index) => (index % 2 === 1 ? part : part.replaceAll('<', '&lt;')))
+    .join('');
 }
 
 function sectionKind(title: string): SectionKind {
@@ -107,7 +126,11 @@ export function summarizeRelease(release: Release, separator = ' · '): string {
 }
 
 export function describeRelease(release: Release): string {
-  return `Rolldown ${release.version} was released on ${formatDate(release.date)}: ${summarizeRelease(release, ', ')}.`;
+  const date = formatDate(release.date);
+  if (release.sections.length === 0) {
+    return `Rolldown ${release.version} was released on ${date} with no notable changes.`;
+  }
+  return `Rolldown ${release.version} was released on ${date}: ${summarizeRelease(release, ', ')}.`;
 }
 
 function formatDate(date: string): string {
@@ -125,7 +148,7 @@ export function renderOverview(releases: Release[]): string {
   const lines = [
     '# Changelog',
     '',
-    `A summary of every Rolldown release, newest first. Open a release for its full notes, or follow along on [GitHub Releases](${REPO_URL}/releases).`,
+    `A summary of Rolldown releases, newest first. Open a release for its full notes, or follow along on [GitHub Releases](${REPO_URL}/releases).`,
   ];
   for (const release of releases) {
     const breaking = itemsOf(release, 'breaking').map((item) => `**Breaking:** ${item}`);

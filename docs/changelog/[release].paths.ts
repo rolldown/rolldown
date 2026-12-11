@@ -19,7 +19,8 @@ export default defineRoutes({
           release: OVERVIEW,
           title: 'Changelog',
           description:
-            'Release notes for every Rolldown version, including new features, bug fixes, performance improvements, and breaking changes.',
+            'Rolldown release notes, including new features, bug fixes, performance improvements, and breaking changes.',
+          date: releases[0].date,
         },
         content: renderOverview(releases),
       },
@@ -28,17 +29,19 @@ export default defineRoutes({
           release: release.slug,
           title: `v${release.version} Release Notes`,
           description: describeRelease(release),
+          date: release.date,
         },
         content: renderRelease(release, releases[index + 1]),
       })),
     ];
   },
   transformPageData(pageData) {
-    const { release, title, description } = pageData.params ?? {};
+    const { release, title, description, date } = pageData.params ?? {};
     if (!release) return;
     pageData.title = title;
     pageData.description = description;
     pageData.frontmatter.description = description;
+    pageData.lastUpdated = Date.parse(`${date}T00:00:00Z`);
     if (release === OVERVIEW) pageData.frontmatter.outline = false;
   },
 });

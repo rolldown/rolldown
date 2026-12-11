@@ -461,7 +461,15 @@ const config = defineConfig({
 
     // Automatically handle OG images for all markdown files.
     if (!pageData.frontmatter.image && pageData.relativePath !== 'index.md') {
-      await addOgImage(pageData, ctx, {
+      // Dynamic routes share one template file, so name and title their images per route.
+      const ogPageData = pageData.params
+        ? {
+            ...pageData,
+            filePath: pageData.relativePath,
+            title: pageData.params.title ?? pageData.title,
+          }
+        : pageData;
+      await addOgImage(ogPageData, ctx, {
         domain: 'https://rolldown.rs',
         maxTitleSizePerLine: 16,
       });

@@ -54,7 +54,8 @@ jobs:
       # changelogs (rendered by docs/changelog/), plus the generated TypeDoc reference
       # (docs/reference). It is used as a GitHub Actions cache key to identify an already-deployed
       # state — so a packages/rolldown/src change that doesn't alter the public API (and therefore
-      # the reference) keeps the same fingerprint and is not redeployed. The built site is never hashed (it isn't reproducible); TypeDoc output is.
+      # the reference) keeps the same fingerprint and is not redeployed. The built site is never
+      # hashed (it isn't reproducible); TypeDoc output is.
       - name: Fingerprint docs content
         id: fingerprint
         if: github.ref_name == 'main'

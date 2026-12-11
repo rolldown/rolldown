@@ -4,14 +4,15 @@ type Token = ReturnType<MarkdownRenderer['parse']>[number];
 type TokenConstructor = new (type: string, tag: string, nesting: Token['nesting']) => Token;
 
 const REPO_URL = 'https://github.com/rolldown/rolldown';
+const USER_URLS: Record<string, string> = {
+  Copilot: 'https://github.com/apps/copilot-swe-agent',
+};
 const REFERENCE_RE =
   /(?<![\w&/])#(\d+)(?!\w)|(?<=\bby )@([A-Za-z\d-]+)(\[bot\])?(?![\w/-])|^@([A-Za-z\d-]+)(?= made their first contribution)/g;
 
 /**
  * The `changelog/` pages render entries of the root `CHANGELOG*.md` files, which are written for GitHub.
- * This rule adapts them to the docs:
- * - links bare `#123` references and `by @user` credits, which GitHub autolinks but VitePress does not
- * - renders inline HTML as text, because commit titles such as `From<String>` are not HTML and break the Vue compiler
+ * This rule links their bare `#123` references and `by @user` credits, which GitHub autolinks but VitePress does not.
  */
 export function changelogMarkdownPlugin(md: MarkdownRenderer): void {
   md.core.ruler.after('text_join', 'rolldown-changelog', (state) => {
@@ -29,7 +30,6 @@ function linkReferences(children: Token[], TokenClass: TokenConstructor): Token[
   const result: Token[] = [];
   let linkDepth = 0;
   for (const child of children) {
-    if (child.type === 'html_inline') child.type = 'text';
     if (child.type === 'link_open') linkDepth++;
     if (child.type === 'link_close') linkDepth--;
     if (child.type !== 'text' || linkDepth > 0) {
@@ -44,7 +44,7 @@ function linkReferences(children: Token[], TokenClass: TokenConstructor): Token[
         ? `${REPO_URL}/pull/${pr}`
         : bot
           ? `https://github.com/apps/${user}`
-          : `https://github.com/${user ?? contributor}`;
+          : (USER_URLS[user ?? contributor] ?? `https://github.com/${user ?? contributor}`);
       result.push(textToken(child.content.slice(lastIndex, match.index), child, TokenClass));
       const open = new TokenClass('link_open', 'a', 1);
       open.attrs = [['href', href]];

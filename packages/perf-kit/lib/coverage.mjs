@@ -341,8 +341,8 @@ export function coldAtPaintModules(modules, { minBytes = COLD_MIN_BYTES } = {}) 
 
 export const COMPILE_HINT = '//# allFunctionsCalledOnLoad';
 // The gain follows the amount of code the load runs, not its share of the chunk:
-// under the default throttle, a chunk running 1.66MB by paint (37% of it) gained
-// about 2% LCP, and chunks running 0.3-0.9MB gained nothing measurable.
+// under the default throttle, a chunk running 1.66MB by paint (37% of it) cut LCP
+// by 2-8% depending on the runner; smaller chunks gained little or nothing.
 export const COMPILE_HINT_MIN_PAINT_BYTES = 1024 * 1024;
 
 /**

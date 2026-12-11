@@ -981,9 +981,9 @@ function buildCoverageReport(target, cov, entry) {
   return report;
 }
 
-// The expected gain is small (about 2% LCP where measured), and a 3-run scan
-// misjudged it in both directions, so the advice asks for more runs.
-const COMPILE_HINT_NEXT = `put \`${COMPILE_HINT}\` before any code in ONE chunk (Rolldown: output.postBanner), rebuild, and judge it with \`measure --runs 10\` against the pinned baseline - expect a small LCP gain at best`;
+// A scan compared with a baseline pinned earlier called a helpful hint a
+// regression twice, so the advice asks for alternating runs of both builds.
+const COMPILE_HINT_NEXT = `put \`${COMPILE_HINT}\` before any code in ONE chunk (Rolldown: output.postBanner), rebuild, and judge it by alternating \`measure\` rounds of the pinned build and the hinted build - expect a gain of a few % on LCP`;
 
 // compact:true is the re-scan view: the actionable sections (chunks, candidates, cold
 // bytes, large-at-paint, sibling groups) stay complete, only the informational module

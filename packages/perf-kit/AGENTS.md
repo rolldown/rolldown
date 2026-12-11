@@ -380,11 +380,13 @@ automatically; a shared chunk or stylesheet you change for `/` can break another
      in it eagerly, off the main thread while the file streams. Chrome honors it in
      module and classic scripts. With Rolldown, add it to that one chunk through
      `output.postBanner` (a function of the chunk); a plain `banner` goes through
-     the minifier, which drops the comment. Expect a small gain at best: on a page
-     whose 4.5MB chunk runs 1.66MB by paint, it cut LCP by about 2% and left FCP
-     unchanged; chunks running 0.3–0.9MB gained nothing. A 3-run scan misjudged
-     that page by hundreds of ms in both directions, so judge a hint with
-     `measure --runs 10` against the pinned baseline, not one scan. Do not judge
+     the minifier, which drops the comment. Expect a gain of a few percent: on a
+     page whose 4.5MB chunk runs 1.66MB by paint, it cut LCP by 8% in perf-kit's
+     runs and 2% in a second loader, and left FCP unchanged. Its 497KB entry chunk
+     gained 3% in perf-kit's runs, yet two single scans called it a regression of
+     600–900ms, because a scan compares with runs pinned earlier. Judge a hint by
+     alternating `measure --dist <copy> --runs 3` rounds of a copy of the pinned
+     build and of the hinted build (5 rounds each), not by one scan. Do not judge
      it under a trace or CPU profile: both slow down the lazy compilation the hint
      removes, so the hint looks better than it is. Byte coverage stands in for
      "functions called", so top-level data counts as hot. Lab runs use a cold

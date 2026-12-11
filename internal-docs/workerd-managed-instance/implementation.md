@@ -135,7 +135,10 @@ with `minify` and source maps went 172, 210, 212, 249 MiB over four builds; now
 (Miniflare): output equal to native Rolldown with and without `nodejs_compat`,
 an instance made at module scope and in a request, overlapping builds,
 `transform()` and `minify()`, and a 10 MiB cap that breaks the instance, after
-which a new instance builds again.
+which a new instance builds again. The `Emscripten` CI job
+(`.github/workflows/reusable-emscripten.yml`) builds the package and runs this
+suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision `Cargo.toml`
+pins until that CLI is released.
 
 ## Related
 

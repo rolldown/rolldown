@@ -198,6 +198,13 @@ jobs:
     with:
       changed: ${{ needs.changes.outputs.node-changes == 'true' }}
 
+  # Builds `@rolldown/workerd` on the `wasm32-unknown-emscripten` binding and runs it in workerd.
+  emscripten:
+    needs: changes
+    uses: ./.github/workflows/reusable-emscripten.yml
+    with:
+      changed: ${{ needs.changes.outputs.node-changes == 'true' }}
+
   # Runs the packed @rolldown/browser in a real browser page, and the packed `rolldown` through its
   # WebContainer fallback in plain Node, on every PR that touches node code. The `ci: webcontainer`
   # label, or a change to the loader glue (the `webcontainer-changes` filter), adds the WebContainer

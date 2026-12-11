@@ -97,7 +97,7 @@ export { __exportAll as t };
 ### Code
 
 ```js
-const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1);
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
 __rolldown_payload__.registerGraph({ids:["heavy.js","hmr.js"],localCount:2,edges:[[],[0]],nums:[0,1]});
 //#region heavy.js
 __rolldown_payload__.registerFactory("heavy.js", (function(__rolldown_module_id__) {

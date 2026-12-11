@@ -59,6 +59,7 @@ use crate::utils::external_import_interop::import_record_needs_interop;
 
 mod hmr;
 mod rename;
+mod source_phase;
 
 #[derive(Clone, Copy)]
 enum DeferredRequest {
@@ -151,7 +152,9 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   pub state: TraverseState,
   pub top_level_var_bindings: FxIndexSet<Ident<'ast>>,
   pub cur_stmt_index: usize,
-  pub keep_name_statement_to_insert: Vec<(usize, CompactStr, CompactStr)>,
+  /// `(insert position, original name, new name, only_default)`. See
+  /// `class_body_has_unknown_static_key` for `only_default`.
+  pub keep_name_statement_to_insert: Vec<(usize, CompactStr, CompactStr, bool)>,
   pub hoisted_keep_names: Vec<(CompactStr, CompactStr)>,
   pub needs_hosted_top_level_binding: bool,
   pub module_namespace_included: bool,
@@ -387,7 +390,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       moved_body_idxs.sort_unstable();
       let removed_before = |position: usize| moved_body_idxs.partition_point(|&idx| idx < position);
       *last_import_stmt_idx -= removed_before(*last_import_stmt_idx);
-      for (position, _, _) in &mut self.keep_name_statement_to_insert {
+      for (position, ..) in &mut self.keep_name_statement_to_insert {
         *position -= removed_before(*position);
       }
     }
@@ -1588,19 +1591,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     )
   }
 
-  /// `__reExport(x_exports, require("ext"))` for `export * from 'ext'` in CommonJS, IIFE and UMD
-  /// output.
-  fn cjs_external_re_export_stmt(
-    &self,
-    importee: &rolldown_common::ExternalModule,
-  ) -> Statement<'ast> {
+  /// `__reExport(x_exports, importee_expr)` for `export * from 'ext'` in non-ESM output.
+  fn external_re_export_stmt(&self, importee_expr: Expression<'ast>) -> Statement<'ast> {
     let (importer_namespace_ref_expr, _) =
       self.finalized_expr_for_symbol_ref(self.ctx.module.namespace_object_ref, false, false);
     let re_export_call_expr = CallExpression::new_re_export_call(
-      // Insert `__reExport(importer_exports, require('ext'))`
       self.finalized_expr_for_runtime_symbol("__reExport"),
       importer_namespace_ref_expr,
-      self.external_require_expr(importee, false),
+      importee_expr,
       self,
     );
     ast::Statement::new_expression_statement(
@@ -1608,6 +1606,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       Expression::CallExpression(re_export_call_expr.into_in(self.allocator())),
       self,
     )
+  }
+
+  /// `__reExport(x_exports, require("ext"))` for `export * from 'ext'` in CommonJS output.
+  fn cjs_external_re_export_stmt(
+    &self,
+    importee: &rolldown_common::ExternalModule,
+  ) -> Statement<'ast> {
+    self.external_re_export_stmt(self.external_require_expr(importee, false))
   }
 
   /// Whether this module loads its external modules lazily: CommonJS output, and the module is in
@@ -1770,12 +1776,22 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         // ```js
         // import React from './node_modules/react/index.js';
         // ```
-        if merge_info.is_some() {
-          let chunk_idx = self.ctx.chunk_idx;
-          if let Some(symbol_ref_to_be_merged) =
-            self.ctx.chunk_graph.finalized_cjs_ns_map_idx_vec[chunk_idx].get(&rec.namespace_ref)
-          {
+        // The first importer in the chunk declares the namespace of each interop mode.
+        let mut other_mode_namespace = None;
+        if let Some(info) = merge_info {
+          let cjs_ns_map = &self.ctx.chunk_graph.finalized_cjs_ns_map_idx_vec[self.ctx.chunk_idx];
+          if let Some(symbol_ref_to_be_merged) = cjs_ns_map.get(&rec.namespace_ref) {
             if symbol_ref_to_be_merged != &rec.namespace_ref {
+              return true;
+            }
+            other_mode_namespace = info
+              .namespace_refs
+              .iter()
+              .copied()
+              .find(|ns| *ns != rec.namespace_ref && cjs_ns_map.get(ns) == Some(ns));
+            if other_mode_namespace.is_some_and(|ns| {
+              self.ctx.modules[ns.owner].exec_order() < self.ctx.module.exec_order
+            }) {
               return true;
             }
           }
@@ -1802,6 +1818,21 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           };
           let init_expr = self.cjs_import_init_expr(resolved_module_idx, needs_toesm);
           *stmt = Statement::new_var_decl(binding_name_for_wrapper_call_ret, init_expr, self);
+          if let Some(ns) = other_mode_namespace
+            && let Statement::VariableDeclaration(decl) = stmt
+          {
+            let node_mode = self.ctx.modules[ns.owner]
+              .as_normal()
+              .expect("namespace owner is a normal module")
+              .should_consider_node_esm_spec_for_static_import();
+            let to_esm = self.finalized_expr_for_runtime_symbol("__toESM");
+            let require_call = self.cjs_import_init_expr(resolved_module_idx, false);
+            let init = Expression::new_to_esm_wrapper(to_esm, require_call, node_mode, self);
+            let name = ast::Str::from_str_in(self.canonical_name_for(ns), self);
+            let id = ast::BindingPattern::new_binding_identifier(SPAN, name, self);
+            let declarator = ast::VariableDeclarator::new(SPAN, id, None, Some(init), false, self);
+            decl.declarations.push(declarator);
+          }
           if rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) {
             self.declare_cjs_star_named_exports(stmt, rec_idx, binding_name_for_wrapper_call_ret);
           }
@@ -2074,13 +2105,21 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let require_binding = &self.ctx.chunk_graph.chunk_table[cur_chunk_idx]
       .require_binding_names_for_other_chunks[&target_chunk_idx];
 
+    let meta = &self.ctx.linking_infos[canonical_ref.owner];
+    if meta.is_native_namespace(&self.ctx.modules[canonical_ref.owner], canonical_ref) {
+      return (
+        Expression::new_id_ref_expr(SPAN, require_binding, self),
+        FinalizedExprProcessHint::empty(),
+      );
+    }
+
     let chunk = &self.ctx.chunk_graph.chunk_table[target_chunk_idx];
 
     // Determine chunk type: Entry (symbol owner is entry module) vs Common
     let is_entry_chunk_for_symbol = chunk.entry_module_idx() == Some(canonical_ref.owner);
 
     // Get wrap kind for entry chunks
-    let wrap_kind = self.ctx.linking_infos[canonical_ref.owner].wrap_kind();
+    let wrap_kind = meta.wrap_kind();
 
     // For CJS-wrapped entry chunks, we access the wrapped module directly via `require_binding`
     // or `require_binding.default` depending on OutputExports.
@@ -2439,7 +2478,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           });
           re_export_external_stmts = Some(stmts.collect::<Vec<_>>());
         }
-        OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd => {
+        OutputFormat::Cjs => {
           // A module that loads its externals lazily calls `__reExport` at the position of the
           // `export *` statement, in its init.
           let lazy = self.loads_externals_lazily();
@@ -2452,6 +2491,22 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             let importee = self.ctx.modules[importee_idx].as_external()?;
             self.rendered_external_imports.push(importee_idx);
             Some(self.cjs_external_re_export_stmt(importee))
+          });
+          re_export_external_stmts = Some(stmts.collect());
+        }
+        OutputFormat::Iife | OutputFormat::Umd => {
+          let stmts = export_all_externals_rec_ids.iter().copied().filter_map(|idx| {
+            let rec = &self.ctx.module.import_records[idx];
+            let importee_idx = rec.resolved_module?;
+            let importee = self.ctx.modules[importee_idx].as_external()?;
+            let canonical_ref = self.ctx.symbol_db.canonical_ref_for(importee.namespace_ref);
+            let importee_name =
+              self.ctx.chunk.raw_external_ns_names.get(&canonical_ref).map_or_else(
+                || self.canonical_name_for(importee.namespace_ref),
+                CompactStr::as_str,
+              );
+            let importee_expr = Expression::new_id_ref_expr(SPAN, importee_name, self);
+            Some(self.external_re_export_stmt(importee_expr))
           });
           re_export_external_stmts = Some(stmts.collect());
         }
@@ -3798,6 +3853,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
               // Check if we need to add __name() helper for anonymous function/class expressions or arrow functions
               if self.ctx.options.keep_names {
+                let only_default = matches!(
+                  init_expr.without_parentheses(),
+                  ast::Expression::ClassExpression(class_expression)
+                    if Self::class_body_has_unknown_static_key(&class_expression.body)
+                );
                 let inner_expr = init_expr.without_parentheses_mut();
                 let needs_inline_name = match inner_expr {
                   ast::Expression::FunctionExpression(func) if func.id.is_none() => true,
@@ -3835,6 +3895,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     init_expr,
                     finalized_callee,
                     true, // pure annotation for tree-shaking
+                    only_default,
                     self,
                   );
                 }
@@ -3866,6 +3927,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     insert_position,
                     CompactStr::new("default"),
                     CompactStr::new(canonical_name_for_default_export_ref),
+                    false,
                   ));
                 }
               }
@@ -3913,11 +3975,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                 let (finalized_callee, _) =
                   self.finalized_expr_for_symbol_ref(name_ref, false, false);
                 class.r#type = ast::ClassType::ClassExpression;
+                let only_default = Self::class_body_has_unknown_static_key(&class.body);
                 let init_expr = Expression::new_keep_name_call(
                   "default",
                   Expression::ClassExpression(class),
                   finalized_callee,
                   true,
+                  only_default,
                   self,
                 );
                 top_stmt =
@@ -4040,7 +4104,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let name_ref = self.canonical_ref_for_runtime("__name");
           let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
           expr.replace_with(|fn_expr| {
-            Expression::new_keep_name_call(&original_name, fn_expr, finalized_callee, true, self)
+            Expression::new_keep_name_call(
+              &original_name,
+              fn_expr,
+              finalized_callee,
+              true,
+              false,
+              self,
+            )
           });
         }
       }
@@ -4051,7 +4122,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let name_ref = self.canonical_ref_for_runtime("__name");
           let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
           expr.replace_with(|fn_expr| {
-            Expression::new_keep_name_call(&original_name, fn_expr, finalized_callee, true, self)
+            Expression::new_keep_name_call(
+              &original_name,
+              fn_expr,
+              finalized_callee,
+              true,
+              false,
+              self,
+            )
           });
         }
       }
@@ -4101,12 +4179,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       return None;
     }
     let original_name = self.keep_name_for_class(id, class_body)?;
+    let only_default = Self::class_body_has_unknown_static_key(class_body);
     let name_ref = self.canonical_ref_for_runtime("__name");
     let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
     if !self.ctx.options.transform_options.target.has_feature(ESFeature::ES2022ClassStaticBlock) {
       return Some(ClassElement::new_static_block_keep_name(
         &original_name,
         finalized_callee,
+        only_default,
         self,
       ));
     }
@@ -4117,6 +4197,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       &key,
       &original_name,
       finalized_callee,
+      only_default,
       self,
     ))
   }
@@ -4154,26 +4235,42 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let Some(original_name) = self.keep_name_for_class(id, &class_expression.body) else {
       return;
     };
+    let only_default = Self::class_body_has_unknown_static_key(&class_expression.body);
     let name_ref = self.canonical_ref_for_runtime("__name");
     let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
     expr.replace_with(|class_expr| {
-      Expression::new_keep_name_call(&original_name, class_expr, finalized_callee, true, self)
+      Expression::new_keep_name_call(
+        &original_name,
+        class_expr,
+        finalized_callee,
+        true,
+        only_default,
+        self,
+      )
     });
   }
 
   /// Check if a class body has a static `name` property, method, or accessor.
   fn class_body_has_static_name(body: &ast::ClassBody<'ast>) -> bool {
-    body.body.iter().any(|element| match element {
-      ClassElement::MethodDefinition(method) => {
-        method.r#static && method.key.static_name().is_some_and(|name| name == "name")
-      }
-      ClassElement::PropertyDefinition(prop) => {
-        prop.r#static && prop.key.static_name().is_some_and(|name| name == "name")
-      }
-      ClassElement::AccessorProperty(accessor) => {
-        accessor.r#static && accessor.key.static_name().is_some_and(|name| name == "name")
-      }
-      _ => false,
+    Self::static_keys(body).any(|key| key.static_name().is_some_and(|name| name == "name"))
+  }
+
+  /// Whether a class body has a static member whose computed key has no known name, such as
+  /// `static [key]() {}`. The key can be `name` at runtime, so the class gets
+  /// `__name(<class>, "<name>", 1)`: the helper then keeps a `name` member that the class
+  /// defines. See `__name` in `runtime/runtime-base.js`.
+  fn class_body_has_unknown_static_key(body: &ast::ClassBody<'ast>) -> bool {
+    Self::static_keys(body).any(|key| !key.is_private_identifier() && key.static_name().is_none())
+  }
+
+  fn static_keys<'b>(
+    body: &'b ast::ClassBody<'ast>,
+  ) -> impl Iterator<Item = &'b ast::PropertyKey<'ast>> {
+    body.body.iter().filter_map(|element| match element {
+      ClassElement::MethodDefinition(method) if method.r#static => Some(&method.key),
+      ClassElement::PropertyDefinition(prop) if prop.r#static => Some(&prop.key),
+      ClassElement::AccessorProperty(accessor) if accessor.r#static => Some(&accessor.key),
+      _ => None,
     })
   }
 
@@ -4192,8 +4289,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let hoisted = self.keep_name_statement_to_insert.extract_if(.., |(stmt_index, ..)| {
       can_hoist && matches!(statements[*stmt_index - 1], Statement::FunctionDeclaration(_))
     });
-    self.hoisted_keep_names.extend(hoisted.map(|(_, original, renamed)| (original, renamed)));
-    for (stmt_index, original_name, new_name) in self.keep_name_statement_to_insert.iter().rev() {
+    self.hoisted_keep_names.extend(hoisted.map(|(_, original, renamed, _)| (original, renamed)));
+    for (stmt_index, original_name, new_name, only_default) in
+      self.keep_name_statement_to_insert.iter().rev()
+    {
       let name_ref = self.canonical_ref_for_runtime("__name");
       let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
       let target = Expression::new_id_ref_expr(SPAN, new_name, self);
@@ -4201,7 +4300,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         *stmt_index,
         ast::Statement::new_expression_statement(
           SPAN,
-          Expression::new_keep_name_call(original_name, target, finalized_callee, false, self),
+          Expression::new_keep_name_call(
+            original_name,
+            target,
+            finalized_callee,
+            false,
+            *only_default,
+            self,
+          ),
           self,
         ),
       );
@@ -4308,11 +4414,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       let wrap_kind = importee_meta.wrap_kind();
       // Interop `WrapKind::Esm` wrappers and execution-order wrappers share the same
       // `.then(n => (n.init_xxx(), n.namespace))` shape via the `esm_init_target` view.
-      let consumer_local_targets =
-        self.ctx.order_wrap_state.consumer_local_namespace_targets(importee_idx);
-      let init_target = (!matches!(wrap_kind, WrapKind::Cjs) && consumer_local_targets.is_none())
-        .then(|| self.ctx.order_wrap_state.esm_init_target(importee_idx, importee_meta))
-        .flatten();
+      let forwards_namespace =
+        self.ctx.chunk_graph.entry_facade_forwards_namespace(importee_chunk_idx, importee_idx);
+      let consumer_local_targets = self
+        .ctx
+        .order_wrap_state
+        .consumer_local_namespace_targets(importee_idx)
+        .filter(|_| !forwards_namespace);
+      let init_target = (!forwards_namespace
+        && !matches!(wrap_kind, WrapKind::Cjs)
+        && consumer_local_targets.is_none())
+      .then(|| self.ctx.order_wrap_state.esm_init_target(importee_idx, importee_meta))
+      .flatten();
 
       // For wrapped modules, look up the wrapper_ref; for others, look up the namespace symbol
       let primary_export_symbol = if matches!(wrap_kind, WrapKind::Cjs) {

@@ -123,6 +123,12 @@ impl GenerateContext<'_> {
           let require_binding = &self.chunk_graph.chunk_table[cur_chunk_idx]
             .require_binding_names_for_other_chunks[&chunk_idx_of_canonical_symbol];
 
+          if self.link_output.metas[canonical_ref.owner]
+            .is_native_namespace(&self.link_output.module_table[canonical_ref.owner], canonical_ref)
+          {
+            return require_binding.clone();
+          }
+
           let exporter_chunk = &self.chunk_graph.chunk_table[chunk_idx_of_canonical_symbol];
           let exported_name = &exporter_chunk.exports_to_other_chunks[&canonical_ref][0];
           if exported_name == "default" {

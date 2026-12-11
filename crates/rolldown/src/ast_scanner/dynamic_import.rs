@@ -48,6 +48,24 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .dynamic_import_usage_info
       .dynamic_import_binding_to_import_record_idx
       .get(&symbol_id)?;
+    // A method called on an object rest gets the rest as `this`, and the rest holds a copy of every
+    // export that the pattern does not take out. So the call can read any export.
+    if self.dynamic_import_usage_info.rest_bindings.contains(&symbol_id)
+      && let Some(member_idx) = self
+        .visit_path
+        .iter()
+        .rposition(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)))
+      && self.visit_path[member_idx]
+        .as_member_expression_kind()
+        .is_some_and(|member| member.object().get_inner_expression().node_id() == ident.node_id())
+      && self.dynamic_import_member_is_called(member_idx)
+    {
+      self
+        .dynamic_import_usage_info
+        .dynamic_import_exports_usage
+        .insert(rec_idx, DynamicImportExportsUsage::Complete);
+      return None;
+    }
     let usage = match partial_name {
       Some(name) => {
         if self.dynamic_import_member_is_called(self.visit_path.len() - 1) {
@@ -142,6 +160,27 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
     }
     false
+  }
+
+  /// `import.source('mod')` resolves to the source of `mod`, which is the `default` export of the
+  /// module that holds it, not to a namespace. So only `default` is used, unless the result is
+  /// dropped. Without tree shaking, a dropped result still counts as used, so the source module
+  /// stays. See internal-docs/source-phase-imports/implementation.md.
+  pub fn init_source_phase_dynamic_import_usage_info(
+    &mut self,
+    import_record_idx: ImportRecordIdx,
+  ) {
+    let is_unused = self.immutable_ctx.options.treeshake.is_some()
+      && self.is_root_scope()
+      && matches!(self.visit_path.last(), Some(AstKind::ExpressionStatement(_)));
+    let mut used = FxHashSet::default();
+    if !is_unused {
+      used.insert(CompactStr::new("default"));
+    }
+    self
+      .dynamic_import_usage_info
+      .dynamic_import_exports_usage
+      .insert(import_record_idx, DynamicImportExportsUsage::Partial(used));
   }
 
   pub fn init_dynamic_import_binding_usage_info(&mut self, import_record_idx: ImportRecordIdx) {
@@ -323,6 +362,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         if let Some(rest) = &obj.rest {
           match &rest.argument {
             ast::BindingPattern::BindingIdentifier(id) => {
+              self.dynamic_import_usage_info.rest_bindings.insert(id.symbol_id());
               self.track_dynamic_import_binding(id.symbol_id(), import_record_idx);
             }
             // If the rest argument is not a BindingIdentifier, this is an unexpected case

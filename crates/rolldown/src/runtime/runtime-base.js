@@ -1,6 +1,12 @@
 export var __create = Object.create;
 export var __defProp = Object.defineProperty;
-export var __name = (target, value) => __defProp(target, 'name', { value, configurable: true });
+// A third argument `1` keeps a `name` member that the class defines with a computed static key,
+// such as `static [key]() {}` when `key` is 'name'. Such a member replaces the default name, which
+// is a string. `desc` is only a local variable.
+export var __name = (target, value, onlyDefault, desc) =>
+  onlyDefault && (desc = __getOwnPropDesc(target, 'name')) && typeof desc.value != 'string'
+    ? target
+    : __defProp(target, 'name', { value, configurable: true });
 export var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;

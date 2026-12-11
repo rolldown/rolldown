@@ -45,6 +45,7 @@ use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
 use super::resolve_utils::refresh_package_json;
 use super::runtime_module_task::RuntimeModuleTask;
+use super::source_phase;
 use super::task_context::{TaskContext, TaskContextMeta};
 
 pub struct IntermediateNormalModules {
@@ -895,6 +896,26 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               import_records.push(raw_rec.into_resolved(None));
               continue;
             }
+            if raw_rec.is_source_phase()
+              && let Some(diagnostic) = source_phase::check_source_phase_importee(
+                normal_module,
+                &raw_rec,
+                &resolved_id,
+                &self.shared_context.options,
+              )
+            {
+              // The importee has no source representation, so it is never loaded. A static
+              // import is an error. A dynamic import is a warning, and the finalizer renders a
+              // rejected promise for it.
+              if matches!(diagnostic.severity(), rolldown_error::Severity::Error) {
+                self.errors.push(diagnostic);
+              } else {
+                all_warnings.push(diagnostic);
+              }
+              import_records.push(raw_rec.into_resolved(None));
+              continue;
+            }
+
             if self.shared_context.options.experimental.vite_mode.unwrap_or_default()
               && resolved_id.id.raw_id().ends_with(".json")
             {

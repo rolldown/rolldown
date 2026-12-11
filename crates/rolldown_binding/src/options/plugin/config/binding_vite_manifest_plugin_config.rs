@@ -12,6 +12,7 @@ use crate::types::{
 pub struct BindingViteManifestPluginConfig {
   pub root: String,
   pub out_path: String,
+  pub keep_virtual_ids: Option<bool>,
   #[napi(ts_type = "(args: BindingNormalizedOptions) => boolean")]
   pub is_legacy: Option<JsCallback<BindingNormalizedOptions, bool>>,
   #[napi(ts_type = "() => Record<string, string>")]
@@ -23,6 +24,7 @@ impl From<BindingViteManifestPluginConfig> for ViteManifestPlugin {
     Self {
       root: value.root,
       out_path: value.out_path,
+      keep_virtual_ids: value.keep_virtual_ids.unwrap_or_default(),
       is_legacy: value.is_legacy.map(|cb| -> Arc<IsLegacyFn> {
         Arc::new(move |opts| {
           let opts = Arc::clone(opts);

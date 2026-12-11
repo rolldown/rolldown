@@ -1,12 +1,12 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
-use oxc::semantic::{NodeId, SymbolId};
+use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
-  MemberExprRefResolutionMap, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType, NormalModule,
-  OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef,
-  SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
+  MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
+  NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
+  SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -52,14 +52,6 @@ pub struct SharedDeferredEagerInit {
   pub targets: Vec<ModuleIdx>,
   /// True when the module had no included original statements before `contract_tracked_dependencies`.
   pub synthetic_only: bool,
-}
-
-/// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
-/// declaring module's side effects and initialization, not for a runtime binding.
-#[derive(Debug, Default)]
-pub struct InlinedConstantReads {
-  pub symbols: FxHashSet<(StmtInfoIdx, SymbolId)>,
-  pub members: FxHashSet<NodeId>,
 }
 
 #[derive(Debug)]
@@ -216,10 +208,10 @@ pub struct LinkingMetadata {
   /// from `module_namespace_included_reason` together with the module's `exports_kind` and
   /// `has_dynamic_exports`; only meaningful for passes that run after it.
   pub namespace_included: bool,
-  /// When `true` (only under `preserveModules` with ESM output), this module's preserved chunk
+  /// When `true` (only under `preserveModules` with ESM or CJS output), this module's preserved chunk
   /// exports its exact static namespace interface, so other chunks import it natively via
-  /// `import * as ns from './module.js'` and this module neither emits nor exports a synthesized
-  /// `__exportAll` namespace object.
+  /// `import * as ns from './module.js'` or `require('./module.cjs')` and this module neither emits
+  /// nor exports a synthesized `__exportAll` namespace object.
   pub native_chunk_namespace: bool,
   /// Tracks which statements in this module are included after tree-shaking.
   /// Each entry corresponds to a statement in the module's `stmt_infos`.
@@ -227,14 +219,15 @@ pub struct LinkingMetadata {
   /// Known branch decisions shared by dependency pruning and AST finalization.
   /// `if`/ternary: whether the consequent executes; logical expression: whether the RHS executes.
   pub constant_branches: FxHashMap<NodeId, bool>,
-  /// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
-  /// declaring module's side effects and initialization, not for a runtime binding.
-  pub inlined_constant_reads: Option<Box<InlinedConstantReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
 }
 
 impl LinkingMetadata {
+  pub fn is_native_namespace(&self, module: &Module, symbol: SymbolRef) -> bool {
+    self.native_chunk_namespace && module.namespace_object_ref() == Some(symbol)
+  }
+
   pub fn has_included_wrapper(&self) -> bool {
     self.wrapper_stmt_info.is_some_and(|stmt| self.stmt_info_included.has_bit(stmt))
   }
@@ -257,28 +250,6 @@ impl LinkingMetadata {
       "__commonJS"
     } else {
       "__commonJSMin"
-    }
-  }
-
-  /// Whether `reference` inside `stmt_idx` of `module_idx` is a smart-inlined constant read kept
-  /// only for its declaring module's side effects, not for a runtime binding.
-  #[inline]
-  pub fn is_inlined_constant_read(
-    &self,
-    module_idx: ModuleIdx,
-    stmt_idx: StmtInfoIdx,
-    reference: &SymbolOrMemberExprRef,
-  ) -> bool {
-    let Some(reads) = self.inlined_constant_reads.as_deref() else {
-      return false;
-    };
-    match reference {
-      SymbolOrMemberExprRef::Symbol(symbol) => {
-        symbol.owner == module_idx && reads.symbols.contains(&(stmt_idx, symbol.symbol))
-      }
-      SymbolOrMemberExprRef::MemberExpr(member) => {
-        !member.is_write && reads.members.contains(&member.node_id)
-      }
     }
   }
 

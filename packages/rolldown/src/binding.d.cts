@@ -1817,14 +1817,16 @@ export declare class BindingDevEngine {
   triggerFullBuild(): void
   /**
    * Answers a client's pull. `query` is the query string of the client's request:
-   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>` (other keys are ignored). Each set is
-   * `b` and a base64url bitset, or `d` and base64url gap varints (`HmrNumSet` in
+   * `s=<epoch>&g=<gen>&u=<set>&l=<set>&e=<set>&f=<set>&n=<nonce>` (other keys are ignored). Each
+   * set is `b` and a base64url bitset, or `d` and base64url gap varints (`HmrNumSet` in
    * `rolldown_common`). `l` names lazy `import()` targets: a route that is not in the graph yet
-   * is compiled first. A query longer than the runtime's `maxQueryLength` comes first as the
-   * body of `POST <haveUrl()>`, and the request carries only a token: pass the stored query, not
-   * the token. A query with no `g` is read as of the generation of the last output. A `Reload`
-   * answer means the client must reload; a bad query gets one too. Failures, such as a lazy
-   * route that does not compile, come back as `BindingErrors`.
+   * is compiled first. The payload passes `n` back to the runtime, which uses it to know which
+   * pull a payload answers and when to release it (`onPayloadReleased`), so pass `n` through
+   * unchanged. A query longer than the runtime's `maxQueryLength` comes first as the body of
+   * `POST <haveUrl()>`, and the request carries only a token: pass the stored query (it holds
+   * the same `n`), not the token. A query with no `g` is read as of the generation of the last
+   * output. A `Reload` answer means the client must reload; a bad query gets one too. Failures,
+   * such as a lazy route that does not compile, come back as `BindingErrors`.
    */
   renderPatch(query: string): Promise<BindingResult<BindingPatchResponse>>
   close(): Promise<void>
@@ -2658,6 +2660,7 @@ export interface BindingExperimentalOptions {
   importAttributes?: boolean
   importDefer?: boolean
   cache?: BindingExperimentalCacheOptions
+  wasmSourcePhase?: 'preserve' | 'default-import' | 'fetch' | 'fs'
 }
 
 export interface BindingFilterToken {
@@ -2711,9 +2714,15 @@ export interface BindingHookJsResolveIdOutput {
   packageJsonPath?: string
 }
 
+/**
+ * The extra arguments of `load`. Rolldown sends them only for a module with import attributes or
+ * a source phase module.
+ */
 export interface BindingHookLoadExtraArgs {
+  /** The id without the source phase marker and import attributes. */
   rawId: string
   attributes: Record<string, string>
+  sourcePhase: boolean
 }
 
 export interface BindingHookLoadOutput {
@@ -2734,16 +2743,21 @@ export interface BindingHookRenderChunkOutput {
 }
 
 /**
- * The extra arguments of `resolveDynamicImport`. Empty attributes and a raw id equal to the
- * importer are left out, and `bindingify-build-hooks.ts` fills them in.
+ * The extra arguments of `resolveDynamicImport`. Empty attributes, a raw id equal to the
+ * importer and a `false` phase are left out, and `bindingify-build-hooks.ts` fills them in.
  */
 export interface BindingHookResolveDynamicImportExtraArgs {
   /** The import attributes of the import being resolved. Omitted when empty. */
   attributes?: Record<string, string>
-  /** The importer without its import attributes. Omitted when equal to the importer. */
+  /**
+   * The importer without its source phase marker and import attributes. Omitted when equal to
+   * the importer.
+   */
   importerRawId?: string
   /** The import attributes of the importer itself. Omitted when empty. */
   importerAttributes?: Record<string, string>
+  /** Whether the importer is a source phase module. Omitted when `false`. */
+  importerSourcePhase?: boolean
 }
 
 export interface BindingHookResolveFileUrlArgs {
@@ -2779,10 +2793,15 @@ export interface BindingHookResolveIdExtraArgs {
   kind: 'import-statement' | 'dynamic-import' | 'require-call' | 'import-rule' | 'url-token' | 'new-url' | 'hot-accept'
   /** The import attributes of the import being resolved. Omitted when empty. */
   attributes?: Record<string, string>
-  /** The importer without its import attributes. Omitted when equal to the importer. */
+  /**
+   * The importer without its source phase marker and import attributes. Omitted when equal to
+   * the importer.
+   */
   importerRawId?: string
   /** The import attributes of the importer itself. Omitted when empty. */
   importerAttributes?: Record<string, string>
+  /** Whether the importer is a source phase module. Omitted when `false`. */
+  importerSourcePhase?: boolean
 }
 
 export interface BindingHookResolveIdOutput {
@@ -3137,6 +3156,11 @@ export interface BindingPluginContextLoadOptions {
    * when this call creates the module.
    */
   moduleOptionsReceipt?: number
+  /**
+   * Load the source phase module of `rawId`. Only this option sets the phase: a
+   * `?phase=source` in `rawId` is a normal query.
+   */
+  sourcePhase?: boolean
 }
 
 export interface BindingPluginContextResolvedId {
@@ -3332,8 +3356,11 @@ export interface BindingSourceMapOptions {
 
 export interface BindingTransformHookExtraArgs {
   moduleType: string
+  /** The id without the source phase marker and import attributes. Omitted when equal to the id. */
   rawId?: string
   attributes?: Record<string, string>
+  /** Omitted when `false`. */
+  sourcePhase?: boolean
 }
 
 export interface BindingTreeshake {
@@ -3454,6 +3481,7 @@ export type BindingViteJsonPluginStringify = boolean | string
 export interface BindingViteManifestPluginConfig {
   root: string
   outPath: string
+  keepVirtualIds?: boolean
   isLegacy?: (args: BindingNormalizedOptions) => boolean
   cssEntries: () => Record<string, string>
 }

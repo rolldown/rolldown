@@ -3,7 +3,6 @@ pub mod const_eval;
 pub mod dynamic_import;
 mod early_var_reads;
 mod facade_reserve;
-mod fresh_object_literals;
 mod hmr;
 pub mod impl_visit;
 mod import_analyzer;
@@ -1189,6 +1188,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     // The pre-processor keeps the phase only when `experimental.importDefer` is on.
     meta.set(ImportRecordMeta::DeferPhase, matches!(decl.phase, Some(ast::ImportPhase::Defer)));
+    // `import source x from 'mod'` binds the source of `mod`, which is the default export of
+    // the module that holds that source. See internal-docs/source-phase-imports/implementation.md.
+    meta.set(ImportRecordMeta::SourcePhase, matches!(decl.phase, Some(ast::ImportPhase::Source)));
     let rec_id = self.add_import_record(
       &to_usv_str(decl.source.value),
       ImportKind::Import,

@@ -1,0 +1,42 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## counter.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// counter.js
+var counter_exports = /* @__PURE__ */ __exportAll({
+	count: () => count,
+	increment: () => increment
+});
+let count = 0;
+function increment() {
+	count++;
+}
+export { counter_exports as n, increment as r, count as t };
+
+```
+
+## counter2.js
+
+```js
+export { t as count, r as increment, n as t } from "./counter.js";
+
+```
+
+## main.js
+
+```js
+import { n as counter_exports } from "./counter.js";
+// main.js
+const staticNamespace = counter_exports;
+const dynamicNamespace = await import("./counter2.js").then((n) => n.t);
+function loadCounter() {
+	return import("./counter2.js").then((n) => n.t);
+}
+export { dynamicNamespace, loadCounter, staticNamespace };
+
+```

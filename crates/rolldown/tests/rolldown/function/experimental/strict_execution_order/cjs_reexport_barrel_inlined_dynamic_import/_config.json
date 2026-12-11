@@ -1,0 +1,22 @@
+{
+  "configName": "esm-wrap-all",
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "codeSplitting": false,
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    {
+      "_configName": "esm-on-demand",
+      "onDemandWrapping": true
+    },
+    {
+      "_configName": "cjs-wrap-all",
+      "format": "cjs"
+    },
+    {
+      "_configName": "iife-wrap-all",
+      "format": "iife"
+    }
+  ]
+}

@@ -351,6 +351,36 @@ impl GenerateStage<'_> {
         }
       }
     }
+
+    // Merge external source phase imports at chunk level. Like a `default` import, a source has no
+    // intrinsic name, so pick the binding with the smallest `(exec_order, name)`.
+    for symbol_set in self.link_output.external_import_source_merger.values() {
+      for (_, mut group) in symbol_set
+        .iter()
+        .copied()
+        .filter(|item| {
+          self.link_output.metas[item.owner].is_included && used_symbol_refs_builder.contains(item)
+        })
+        .into_group_map_by(|item| {
+          chunk_graph.module_to_chunk[item.owner].expect("should have chunk idx")
+        })
+      {
+        if group.len() <= 1 {
+          continue;
+        }
+        group.sort_unstable_by_key(|item| {
+          (
+            self.link_output.module_table[item.owner].exec_order(),
+            item.name(&self.link_output.symbol_db),
+            item.symbol,
+          )
+        });
+        let target = group[0];
+        for symbol in &group[1..] {
+          self.link_output.symbol_db.link(*symbol, target);
+        }
+      }
+    }
   }
 
   pub fn ensure_lazy_module_initialization_order(&self, chunk_graph: &mut ChunkGraph) {

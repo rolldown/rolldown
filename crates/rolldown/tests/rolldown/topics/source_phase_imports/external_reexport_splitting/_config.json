@@ -1,0 +1,10 @@
+{
+  "_comment": "Re-exported and local external source phase imports merge per chunk, while cross-chunk references keep flowing through chunk exports.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "./entry1.js" },
+      { "name": "entry2", "import": "./entry2.js" }
+    ],
+    "external": ["wasm-pkg/add.wasm"]
+  }
+}

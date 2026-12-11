@@ -5,17 +5,14 @@ use std::{
 };
 
 use anyhow::Context;
-use arcstr::ArcStr;
 use async_lock::Mutex;
 use futures::{FutureExt, StreamExt};
 use rolldown_common::WatcherChangeKind;
 use rolldown_error::BuildResult;
 use rolldown_fs_watcher::{FsEvent, FsWatcher};
-use rolldown_utils::{
-  dashmap::FxDashSet, futures::spawn_detached, indexmap::FxIndexMap, pattern_filter,
-};
+use rolldown_utils::{futures::spawn_detached, indexmap::FxIndexMap, pattern_filter};
 
-use rolldown::Bundler;
+use rolldown::{Bundler, plugin::WatchFiles};
 
 use crate::{
   bundling_task::BundlingTask,
@@ -263,7 +260,7 @@ impl BundleCoordinator {
     &mut self,
     error_stage: Option<ErrorStage>,
     has_generated_bundle_output: bool,
-    hmr_stage_watch_files: Option<&FxDashSet<ArcStr>>,
+    hmr_stage_watch_files: Option<&WatchFiles>,
   ) {
     match self.state {
       CoordinatorState::Initialized
@@ -492,7 +489,7 @@ impl BundleCoordinator {
   /// (several ms in a large app), and lazy compiles wait for the same lock.
   async fn update_watch_paths(
     &self,
-    hmr_stage_watch_files: Option<&FxDashSet<ArcStr>>,
+    hmr_stage_watch_files: Option<&WatchFiles>,
   ) -> BuildResult<()> {
     let latest = Arc::clone(self.bundler.lock().await.watch_files());
     self.register_watch_files(hmr_stage_watch_files.into_iter().chain([&*latest]))
@@ -502,7 +499,7 @@ impl BundleCoordinator {
   /// `watch.include` / `watch.exclude`.
   fn register_watch_files<'a>(
     &self,
-    watch_files: impl IntoIterator<Item = &'a FxDashSet<ArcStr>>,
+    watch_files: impl IntoIterator<Item = &'a WatchFiles>,
   ) -> BuildResult<()> {
     let cwd = self.cwd.to_string_lossy();
 
@@ -511,7 +508,9 @@ impl BundleCoordinator {
 
     let mut watcher = self.watcher.lock().ok().context("Failed to acquire watcher lock")?;
     watcher.watch_paths(
-      watch_files.into_iter().flat_map(|list| list.iter().map(|file| PathBuf::from(file.as_str()))),
+      watch_files
+        .into_iter()
+        .flat_map(|list| list.files().into_iter().map(|file| PathBuf::from(file.as_str()))),
       |path| pattern_filter::filter(exclude, include, &path.to_string_lossy(), &cwd).inner(),
     )
   }

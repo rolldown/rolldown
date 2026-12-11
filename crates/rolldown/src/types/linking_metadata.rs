@@ -90,6 +90,8 @@ pub struct LinkingMetadata {
   /// `wrapper_ref` is the `require_cjs` identifier in above example.
   pub wrapper_ref: Option<SymbolRef>,
   pub wrapper_stmt_info: Option<StmtInfoIdx>,
+  /// The native `export default require_x()` binding of a preserved CommonJS chunk.
+  pub preserved_cjs_default_ref: Option<SymbolRef>,
   /// The module representation decided during linking.
   wrap_kind: WrapKind,
   // Store the export info for each module, including export named declaration and export star declaration.

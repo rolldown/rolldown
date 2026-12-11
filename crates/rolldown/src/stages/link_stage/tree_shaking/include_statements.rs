@@ -345,8 +345,10 @@ fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
   {
     ctx.bailout_cjs_tree_shaking_modules.insert(*idx);
   }
-  // If the symbol IS a CJS module's namespace object, bail out that module.
-  if ctx.modules[canonical_ref.owner].namespace_object_ref() == Some(canonical_ref) {
+  // Both the namespace and a preserved CommonJS chunk's default can expose all exports.
+  if ctx.modules[canonical_ref.owner].namespace_object_ref() == Some(canonical_ref)
+    || ctx.metas[canonical_ref.owner].preserved_cjs_default_ref == Some(canonical_ref)
+  {
     ctx.bailout_cjs_tree_shaking_modules.insert(canonical_ref.owner);
   }
 

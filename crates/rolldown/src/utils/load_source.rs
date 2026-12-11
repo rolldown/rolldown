@@ -37,6 +37,7 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
           id: &resolved_id.id,
           raw_id,
           attributes: &resolved_id.attributes,
+          source_phase: resolved_id.id.is_source_phase(),
           module_idx,
         },
         cache_recorder,
@@ -68,7 +69,13 @@ pub async fn load_source<Fs: FileSystem + Clone + 'static>(
   match (maybe_source, maybe_module_type) {
     (Some(source), Some(module_type)) => Ok((source.into(), module_type)),
     (source, None) => {
-      let guessed = get_module_loader_from_file_extension(raw_id, &options.module_types);
+      // A plugin gives the code of a source phase module, so the extension of its file does not
+      // tell the type of that code. See internal-docs/source-phase-imports/implementation.md.
+      let guessed = if source.is_some() && resolved_id.id.is_source_phase() {
+        None
+      } else {
+        get_module_loader_from_file_extension(raw_id, &options.module_types)
+      };
       match (source, guessed) {
         (None, None) => {
           // - Unknown module type,

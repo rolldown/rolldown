@@ -84,6 +84,10 @@ pub struct Chunk {
   /// For mixed-mode externals: maps external `namespace_ref` to the node-mode binding name.
   /// Only populated when an external has both ESM and non-ESM importers needing interop.
   pub node_mode_external_ns_names: FxHashMap<SymbolRef, CompactStr>,
+  /// For IIFE/UMD externals that need both `__toESM` interop and raw access (e.g. non-entry
+  /// `__reExport`): maps external `namespace_ref` to the raw wrapper parameter name so
+  /// `__toESM` binds to a separate `let` instead of overwriting the parameter.
+  pub raw_external_ns_names: FxHashMap<SymbolRef, CompactStr>,
   pub node_require_factory: Option<(CompactStr, OnceLock<Option<ModuleIdx>>)>,
   // Sorted by Chunk#exec_order of the imported chunks
   pub cross_chunk_imports: Vec<ChunkIdx>,
@@ -107,7 +111,8 @@ pub struct Chunk {
   pub chunk_reason_type: Box<ChunkReasonType>,
   pub preserve_entry_signature: Option<PreserveEntrySignatures>,
   pub depended_runtime_helper: RuntimeHelper,
-  /// related to [`crate::types::import_record::ImportRecordMeta::EntryLevelExternal`]
+  /// The externals that this entry chunk re-exports at entry level, sorted by exec order.
+  /// See `internal-docs/external-star-exports/implementation.md`.
   pub entry_level_external_module_idx: Vec<ModuleIdx>,
   /// Ordered chunk imports and external import candidates for rendering, including direct external
   /// imports, entry-level external re-exports, and the local require factory.
@@ -128,6 +133,10 @@ impl Chunk {
   pub fn node_require_import(&self) -> Option<(ModuleIdx, &str)> {
     let (name, module) = self.node_require_factory.as_ref()?;
     Some((module.get().copied().flatten()?, name.as_str()))
+  }
+
+  pub fn is_entry_level_external(&self, external_idx: ModuleIdx) -> bool {
+    self.entry_level_external_module_idx.contains(&external_idx)
   }
 
   pub fn new(

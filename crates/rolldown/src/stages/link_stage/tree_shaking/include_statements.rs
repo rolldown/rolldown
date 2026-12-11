@@ -2,12 +2,12 @@ use itertools::Itertools;
 use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordMeta,
-  IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
-  NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags,
-  StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedExternalSymbols, UsedSymbolRefsBuilder, WrapKind, is_lazy_proxy,
-  side_effects::DeterminedSideEffects,
+  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
+  ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
+  ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID,
+  RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
+  WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
 };
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
@@ -26,6 +26,7 @@ use crate::{
 };
 
 use super::{
+  dynamic_entries::is_dropped_source_phase_call,
   on_demand::{
     compute_body_demand_keys, is_gated_side_effect_stmt, side_effects_included_on_demand,
   },
@@ -153,6 +154,12 @@ pub struct IncludeContext<'a> {
   /// (an import binding, or the resolved member of `ns.SIZE`) and its canonical symbol. Order
   /// wrapping reads them in `collect_frozen_reexport_usage`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// The canonical symbol of an inlined constant to the modules that a read of it keeps, other
+  /// than the module that declares it: a later `inlineConst` pass folded their constants into its
+  /// value. Each module whose included code reads the constant loads them, so the key is the
+  /// constant and not the binding read: `ns.SIZE` resolves to the declaring module's own symbol.
+  /// See internal-docs/inline-const/design.md.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub pending_dynamic_entries: FxIndexSet<ModuleIdx>,
   pub module_namespace_included_reason: &'a mut ModuleNamespaceReasonVec,
   pub json_module_none_self_reference_included_symbol: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
@@ -224,6 +231,7 @@ impl<'a> IncludeContext<'a> {
       external_importer_modes: FxHashMap::default(),
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
+      inlined_constant_folded_owners: FxHashMap::default(),
       pending_dynamic_entries: FxIndexSet::default(),
       module_namespace_included_reason,
       json_module_none_self_reference_included_symbol: FxHashMap::default(),
@@ -359,6 +367,7 @@ fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
 
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_lines)]
   pub fn include_statements(
     &mut self,
     unreachable_import_expression_node_ids: &FxHashSet<(ModuleIdx, NodeId)>,
@@ -470,6 +479,8 @@ impl LinkStage<'_> {
     };
 
     self.kept_inlined_constant_reads = std::mem::take(&mut context.kept_inlined_constant_reads);
+    self.inlined_constant_folded_owners =
+      std::mem::take(&mut context.inlined_constant_folded_owners);
 
     // Setting the json module none self reference included symbol map
     for (mi, set) in std::mem::take(&mut context.json_module_none_self_reference_included_symbol) {
@@ -477,14 +488,31 @@ impl LinkStage<'_> {
       _ = module.ecma_view.json_module_none_self_reference_included_symbol.insert(Box::new(set));
     }
 
+    let dropped_source_phase_calls = if self.options.treeshake.is_some() {
+      dropped_source_phase_calls(&self.module_table)
+    } else {
+      vec![]
+    };
+
     // mark those dynamic import records as dead, in case we could eliminate them later in ast
     // visitor.
-    for (mi, record_idx) in unused_record_idxs {
+    for (mi, record_idx) in unused_record_idxs.into_iter().chain(dropped_source_phase_calls) {
       let module = self.module_table[mi].as_normal_mut().expect("should be a normal module");
       let rec = &mut module.import_records[record_idx];
       rec.meta.insert(ImportRecordMeta::DeadDynamicImport);
     }
 
+    // The statements are settled, so the modules that are, or depend on, a top-level `await` are
+    // final. Only runtime statements are included after this point.
+    self.compute_tla(|module, stmt| is_stmt_info_included_vec[module].has_bit(stmt));
+    self.select_async_esm_wrappers(false, |module, record| {
+      !record.meta.contains(ImportRecordMeta::DeadDynamicImport)
+        && record.dynamic_import_expr_info.as_ref().is_none_or(|info| {
+          is_stmt_info_included_vec[module].has_bit(info.stmt_info_idx)
+            && !unreachable_import_expression_node_ids.contains(&(module, info.node_id))
+        })
+    });
+    let profiler_names = self.options.profiler_names;
     self
       .module_table
       .modules
@@ -506,6 +534,20 @@ impl LinkStage<'_> {
           })
           .map(|(helper, _)| helper)
           .collect();
+        // Ordinary wrappers select their runtime helper after tree shaking.
+        if meta.wrap_kind() == WrapKind::Esm
+          && !meta.deferred_self_check
+          && meta.import_defer_tracked_deps.is_none()
+          && meta.wrapper_stmt_info.is_some_and(|stmt| is_stmt_info_included_vec[idx].has_bit(stmt))
+        {
+          meta.depended_runtime_helper.insert(if meta.uses_esm_async {
+            RuntimeHelper::EsmAsync
+          } else if profiler_names {
+            RuntimeHelper::Esm
+          } else {
+            RuntimeHelper::EsmMin
+          });
+        }
         meta.module_namespace_included_reason = module_namespace_included_reason[module.idx];
       });
 
@@ -552,6 +594,22 @@ impl LinkStage<'_> {
     // Store the final module inclusion results back to metas.
     for (module_idx, meta) in self.metas.iter_mut_enumerated() {
       meta.is_included = is_module_included_vec.has_bit(module_idx);
+      meta.inlined_dynamic_namespace = None;
+      if meta.module_namespace_included_reason
+        == ModuleNamespaceIncludedReason::InlinedDynamicImport
+      {
+        // Keep getters for known reads and for bindings kept by other code.
+        let used = &mut self.used_symbol_refs_builder;
+        self.stmt_infos[module_idx][StmtInfos::NAMESPACE_STMT_IDX].referenced_symbols.retain(
+          |reference| {
+            let symbol_ref = *reference.symbol_ref();
+            if used.contains(&self.symbols.canonical_ref_for(symbol_ref)) {
+              used.insert(symbol_ref);
+            }
+            used.contains(&symbol_ref)
+          },
+        );
+      }
     }
 
     tracing::trace!(
@@ -623,6 +681,26 @@ pub fn include_module(ctx: &mut IncludeContext, module: &NormalModule) {
   debug_assert!(ctx.pending.is_empty(), "public entry points must drain the queue to empty");
 }
 
+/// A call that drops the result of `import.source()` of a bundled module is dead, also when its
+/// importee is a user-defined or emitted entry, which `include_dynamic_entries` does not visit.
+/// See `is_dropped_source_phase_call`. Call it only with tree shaking: without it, no call is
+/// dropped.
+fn dropped_source_phase_calls(module_table: &ModuleTable) -> Vec<(ModuleIdx, ImportRecordIdx)> {
+  module_table
+    .modules
+    .iter()
+    .filter_map(Module::as_normal)
+    .flat_map(|module| {
+      module.import_records.iter_enumerated().filter_map(move |(record_idx, rec)| {
+        (rec.kind == ImportKind::DynamicImport
+          && is_dropped_source_phase_call(true, rec)
+          && rec.resolved_module.is_some_and(|idx| module_table[idx].is_normal()))
+        .then_some((module.idx, record_idx))
+      })
+    })
+    .collect()
+}
+
 fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   let Module::Normal(module) = &ctx.modules[module_idx] else {
     return;
@@ -649,6 +727,24 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   }
 
   include_side_effectful_dependencies(ctx, module);
+
+  // An unused source phase import of an external with side effects stays, as Rollup keeps
+  // `import 'ext'`. Without tree shaking, every unused source phase import stays. The output keeps
+  // `import source x from 'ext'`, which needs its binding. A bundled source also keeps the code of
+  // its derived module, which `LinkingMetadata::dependencies` includes.
+  // See internal-docs/source-phase-imports/design.md, principle 6.
+  module.named_imports.iter().for_each(|(symbol, named_import)| {
+    let rec = &module.import_records[named_import.record_idx];
+    if rec.is_source_phase()
+      && (!ctx.tree_shaking
+        || rec.resolved_module.is_some_and(|idx| {
+          let importee = &ctx.modules[idx];
+          importee.is_external() && importee.side_effects().has_side_effects()
+        }))
+    {
+      push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
+    }
+  });
 
   if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
     // `eval` can observe any module-level binding, so every import must survive.
@@ -785,26 +881,10 @@ fn handle_include_symbol(
 
   if is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
     // Reading the constant still evaluates its module, so the module's side effects and those of
-    // its dependencies stay, as when the constant is not inlined.
-    let owner = canonical_ref.owner;
-    let (modules, metas) = (ctx.modules, ctx.metas);
-    let has_side_effects =
-      *ctx.inlined_constant_owner_side_effects.entry(owner).or_insert_with(|| {
-        modules[owner].side_effects().has_side_effects()
-          || metas[owner].has_side_effectful_dependency(modules)
-      });
-    if has_side_effects {
-      ctx.kept_inlined_constant_reads.insert(symbol_ref);
-      ctx.kept_inlined_constant_reads.insert(canonical_ref);
-      // As for a constant that is not inlined, a module declared side-effect free runs its whole
-      // body, not only the side-effect statements that read no binding, and a wrapped module runs
-      // when the reader calls its `init_*`.
-      drain_body_demand_stmts(ctx, canonical_ref);
-      demand_esm_initialization(ctx, symbol_ref, canonical_ref);
-      if !ctx.is_module_included_vec.has_bit(owner) {
-        ctx.pending.push(WorkItem::Module(owner));
-      }
-    }
+    // its dependencies stay, as when the constant is not inlined. A later `inlineConst` pass folds
+    // this value from other constants and drops the declaration, so those constants are visited
+    // here too. See internal-docs/inline-const/design.md.
+    retain_inlined_constant_side_effects(ctx, symbol_ref, canonical_ref);
     return;
   }
 
@@ -832,7 +912,7 @@ fn handle_include_symbol(
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
 
   let is_simulated_facade_chunk =
-    note_namespace_inclusion_reason(ctx, canonical_ref, include_reason);
+    note_namespace_inclusion_reason(ctx, symbol_ref, canonical_ref, include_reason);
 
   ctx.used_symbol_refs_builder.insert(canonical_ref);
   if ctx.modules[canonical_ref.owner].is_external() {
@@ -871,6 +951,113 @@ fn is_bypassed_inlined_constant(
     return true;
   }
   false
+}
+
+/// Keep the module that declares `canonical_ref`, and the modules that declare constants folded
+/// into it by a later `inlineConst` pass, when that module or one of its dependencies has side
+/// effects.
+///
+/// `reader_symbol` is the binding the included code actually reads. The kept modules other than
+/// the owner of `canonical_ref` go to `inlined_constant_folded_owners`, so code splitting can still
+/// reach a declaring module that no included statement names.
+fn retain_inlined_constant_side_effects(
+  ctx: &mut IncludeContext<'_>,
+  reader_symbol: SymbolRef,
+  canonical_ref: SymbolRef,
+) {
+  let mut kept_owners = FxHashSet::default();
+  retain_inlined_constant_owner(ctx, reader_symbol, canonical_ref, canonical_ref, &mut kept_owners);
+  let mut pending = constituent_inlined_constants(ctx, canonical_ref);
+  if pending.is_empty() {
+    return;
+  }
+  // Depth-first, in source order, and each constant only once: several folded constants can name
+  // the same constant, and a walk per path grows with the number of paths, not of constants.
+  let mut visited = FxHashSet::default();
+  visited.insert(canonical_ref);
+  pending.reverse();
+  while let Some(constant_ref) = pending.pop() {
+    if !visited.insert(constant_ref) {
+      continue;
+    }
+    retain_inlined_constant_owner(
+      ctx,
+      reader_symbol,
+      canonical_ref,
+      constant_ref,
+      &mut kept_owners,
+    );
+    pending.extend(constituent_inlined_constants(ctx, constant_ref).into_iter().rev());
+  }
+}
+
+/// The part of [`retain_inlined_constant_side_effects`] for one constant: `constant_ref` is
+/// `canonical_ref`, or a constant that a later `inlineConst` pass folded into it.
+fn retain_inlined_constant_owner(
+  ctx: &mut IncludeContext<'_>,
+  reader_symbol: SymbolRef,
+  canonical_ref: SymbolRef,
+  constant_ref: SymbolRef,
+  kept_owners: &mut FxHashSet<ModuleIdx>,
+) {
+  let owner = constant_ref.owner;
+  if !inlined_constant_owner_has_side_effects(ctx, owner) || !kept_owners.insert(owner) {
+    return;
+  }
+  ctx.kept_inlined_constant_reads.insert(reader_symbol);
+  ctx.kept_inlined_constant_reads.insert(constant_ref);
+  // As for a constant that is not inlined, a module declared side-effect free runs its whole
+  // body, not only the side-effect statements that read no binding, and a wrapped module runs
+  // when the reader calls its `init_*`.
+  drain_body_demand_stmts(ctx, constant_ref);
+  demand_esm_initialization(ctx, reader_symbol, constant_ref);
+  if !ctx.is_module_included_vec.has_bit(owner) {
+    ctx.pending.push(WorkItem::Module(owner));
+  }
+  if owner != canonical_ref.owner {
+    ctx.inlined_constant_folded_owners.entry(canonical_ref).or_default().insert(owner);
+  }
+}
+
+fn inlined_constant_owner_has_side_effects(ctx: &mut IncludeContext<'_>, owner: ModuleIdx) -> bool {
+  let (modules, metas) = (ctx.modules, ctx.metas);
+  *ctx.inlined_constant_owner_side_effects.entry(owner).or_insert_with(|| {
+    modules[owner].side_effects().has_side_effects()
+      || metas[owner].has_side_effectful_dependency(modules)
+  })
+}
+
+/// Constants named by the declaration of `canonical_ref`. A later inline pass substitutes them
+/// into the value, and the declaration itself is not included.
+fn constituent_inlined_constants(
+  ctx: &IncludeContext<'_>,
+  canonical_ref: SymbolRef,
+) -> Vec<SymbolRef> {
+  let owner = canonical_ref.owner;
+  if ctx.modules[owner].as_normal().is_none() {
+    return Vec::new();
+  }
+  let mut next = Vec::new();
+  for &stmt_idx in ctx.stmt_infos[owner].declared_stmts_by_symbol(&canonical_ref) {
+    for reference in &ctx.stmt_infos[owner][stmt_idx].referenced_symbols {
+      let Some(symbol_ref) = (match reference {
+        SymbolOrMemberExprRef::Symbol(symbol_ref) => Some(*symbol_ref),
+        SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+          member_expr.represent_symbol_ref(&ctx.metas[owner].resolved_member_expr_refs)
+        }
+      }) else {
+        continue;
+      };
+      let next_canonical = ctx.symbols.canonical_ref_for(symbol_ref);
+      if next_canonical != canonical_ref
+        && ctx.constant_symbol_map.contains_key(&next_canonical)
+        && !next.contains(&next_canonical)
+      {
+        next.push(next_canonical);
+      }
+    }
+  }
+  next
 }
 
 /// Demanding a user-declared side-effect-free module's own export (or its
@@ -1044,18 +1231,32 @@ fn external_importer_modes(
 /// included.
 fn note_namespace_inclusion_reason(
   ctx: &mut IncludeContext,
+  symbol_ref: SymbolRef,
   canonical_ref: SymbolRef,
   include_reason: SymbolIncludeReason,
 ) -> bool {
   let is_module_namespace =
     ctx.modules[canonical_ref.owner].namespace_object_ref() == Some(canonical_ref);
   if is_module_namespace {
-    if include_reason.intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport) {
-      ctx.module_namespace_included_reason[canonical_ref.owner]
-        .insert(ModuleNamespaceIncludedReason::Unknown);
+    let owner = canonical_ref.owner;
+    let reasons = &mut ctx.module_namespace_included_reason[owner];
+    let was_partial = *reasons == ModuleNamespaceIncludedReason::InlinedDynamicImport;
+    if ctx.metas[owner]
+      .inlined_dynamic_namespace
+      .as_ref()
+      .is_some_and(|namespace| namespace.alias == symbol_ref)
+    {
+      reasons.insert(ModuleNamespaceIncludedReason::InlinedDynamicImport);
+    } else if include_reason
+      .intersects(SymbolIncludeReason::Normal | SymbolIncludeReason::EntryExport)
+    {
+      reasons.insert(ModuleNamespaceIncludedReason::Unknown);
     } else if include_reason.contains(SymbolIncludeReason::ReExportDynamicExports) {
-      ctx.module_namespace_included_reason[canonical_ref.owner]
-        .insert(ModuleNamespaceIncludedReason::ReExportDynamicExports);
+      reasons.insert(ModuleNamespaceIncludedReason::ReExportDynamicExports);
+    }
+    if was_partial && *reasons != ModuleNamespaceIncludedReason::InlinedDynamicImport {
+      // A later opaque read must visit the full namespace's dependencies.
+      ctx.is_included_vec[owner].clear_bit(StmtInfos::NAMESPACE_STMT_IDX);
     }
     include_reason.intersects(SymbolIncludeReason::SimulatedFacadeChunk)
   } else {
@@ -1157,6 +1358,15 @@ fn handle_include_statement(
   scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
+  } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.options.preserve_modules
+    && matches!(ctx.options.format, rolldown_common::OutputFormat::Esm)
+  {
+    // Under `preserveModules` + ESM, another chunk may import this module's native ESM namespace
+    // (`import * as ns from './M.js'`) instead of a synthesized `__exportAll` object. Keep every
+    // exported binding — including inlinable constants — materialized as a live export rather
+    // than letting `is_bypassed_inlined_constant` drop it.
+    SymbolIncludeReason::EntryExport
   } else {
     SymbolIncludeReason::Normal
   };
@@ -1164,11 +1374,23 @@ fn handle_include_statement(
   let is_json_module = module.module_type == ModuleType::Json;
 
   // For a transformed json module
-  if is_json_module && !stmt_info.referenced_symbols.is_empty() {
+  if is_json_module
+    && stmt_info_idx != StmtInfos::NAMESPACE_STMT_IDX
+    && !stmt_info.referenced_symbols.is_empty()
+  {
     include_kind |= SymbolIncludeReason::JsonDefaultExportSelfReference;
   }
 
-  stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
+  let referenced_symbols = if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX
+    && ctx.module_namespace_included_reason[module_idx]
+      == ModuleNamespaceIncludedReason::InlinedDynamicImport
+    && let Some(namespace) = &ctx.metas[module_idx].inlined_dynamic_namespace
+  {
+    &namespace.referenced_symbols
+  } else {
+    &stmt_info.referenced_symbols
+  };
+  referenced_symbols.iter().for_each(|reference_ref| {
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
       SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
@@ -1243,8 +1465,11 @@ fn scan_import_records_for_cjs_bailout(
       // `process_and_retain_dynamic_entry`. Without this check, a dead dynamic
       // import's CJS bailout would mark the module as included while the entry
       // is later removed, causing an empty-bits assertion in code splitting.
+      // With tree shaking, an unused `import.source()` is dead even when its importee has side
+      // effects (Principle 6 of internal-docs/source-phase-imports/design.md).
       if import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
-        && !m.side_effects.has_side_effects()
+        && (!m.side_effects.has_side_effects()
+          || (ctx.tree_shaking && import_record.is_source_phase()))
       {
         return;
       }

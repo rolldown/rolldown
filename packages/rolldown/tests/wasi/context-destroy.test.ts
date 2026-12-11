@@ -28,7 +28,13 @@ test.skipIf(!isWasiTest)(
           for (const id of [1, 2]) {
             emnapi.createContext = (options) => {
               const context = createContext(options);
-              context.addCleanupHook(undefined, () => events.push('teardown:' + id), 0);
+              // emnapi 2.0.0-beta.5+ reads each hook's env while draining, so attach it to the real env.
+              const createEnv = context.createEnv;
+              context.createEnv = function (...envArgs) {
+                const env = createEnv.apply(this, envArgs);
+                context.addCleanupHook(env, () => events.push('teardown:' + id), 0);
+                return env;
+              };
               contexts.push(context);
               return context;
             };

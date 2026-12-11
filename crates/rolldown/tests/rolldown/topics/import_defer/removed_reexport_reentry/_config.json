@@ -1,0 +1,25 @@
+{
+  "_comment": "`lib/b.js` is side-effect free, and tree shaking removes it. `t.js` imports `c.js` through `a.js` and `lib/b.js`. `c.js` reads `t` while it evaluates, so the read throws a `TypeError`. The state record of `a.js` lists `c.js` in the place of `lib/b.js`. In the `preserve` build, `a.js` imports `init_c` only for that list.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "preserve",
+      "preserveModules": true
+    },
+    {
+      "_configName": "preserve_cjs",
+      "preserveModules": true,
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function(vue, lodash_es) {
+	// HIDDEN [\0rolldown/runtime.js]
+	// demi.js
+	var demi_exports = /* @__PURE__ */ __exportAll({
+		isVue3: () => true,
+		localValues: () => localValues
+	}, 2);
+	__reExport(demi_exports, vue);
+	__reExport(demi_exports, lodash_es);
+	const vue$1 = globalThis.makeLocal("vue");
+	const lodash_es$1 = globalThis.makeLocal("lodash");
+	const localValues = [
+		vue$1,
+		lodash_es$1,
+		`${vue$1}:${lodash_es$1}`
+	];
+	// main.js
+	globalThis.result = [
+		(0, demi_exports.ref)(1),
+		(0, vue.computed)(2),
+		(0, demi_exports.debounce)(3),
+		...localValues,
+		true
+	];
+})(Vue, _);
+
+```
+
+# Variant: umd: [format: Umd]
+
+## Assets
+
+### main.js
+
+```js
+(function(global, factory) {
+	typeof exports === "object" && typeof module !== "undefined" ? factory(require("vue"), require("lodash-es")) : typeof define === "function" && define.amd ? define(["vue", "lodash-es"], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.Vue, global._));
+})(this, function(vue, lodash_es) {
+	// HIDDEN [\0rolldown/runtime.js]
+	// demi.js
+	var demi_exports = /* @__PURE__ */ __exportAll({
+		isVue3: () => true,
+		localValues: () => localValues
+	}, 2);
+	__reExport(demi_exports, vue);
+	__reExport(demi_exports, lodash_es);
+	const vue$1 = globalThis.makeLocal("vue");
+	const lodash_es$1 = globalThis.makeLocal("lodash");
+	const localValues = [
+		vue$1,
+		lodash_es$1,
+		`${vue$1}:${lodash_es$1}`
+	];
+	// main.js
+	globalThis.result = [
+		(0, demi_exports.ref)(1),
+		(0, vue.computed)(2),
+		(0, demi_exports.debounce)(3),
+		...localValues,
+		true
+	];
+});
+
+```

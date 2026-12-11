@@ -1,4 +1,4 @@
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use oxc::{
@@ -6,14 +6,19 @@ use oxc::{
   codegen::Codegen,
   isolated_declarations::{IsolatedDeclarations, IsolatedDeclarationsOptions},
 };
-use rolldown_common::{ModuleType, ResolvedExternal};
+use rolldown_common::{ModuleInfo, ModuleType, NormalModule, ResolvedExternal};
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, EventKind, Severity};
-use rolldown_plugin::{HookUsage, Plugin, PluginHookMeta, PluginOrder};
+use rolldown_plugin::{
+  HookNoopReturn, HookUsage, Plugin, PluginContext, PluginHookMeta, PluginOrder,
+};
 use rolldown_utils::ecmascript::to_usv_str;
 use sugar_path::SugarPath;
 use type_import_visitor::TypeImportVisitor;
 
 mod type_import_visitor;
+
+/// The module meta key of the type-only imports of a module.
+const TYPE_IMPORTS: &str = "type-imports";
 
 #[derive(Debug, Default)]
 pub struct IsolatedDeclarationPlugin {
@@ -34,22 +39,11 @@ impl Plugin for IsolatedDeclarationPlugin {
       let mut visitor = TypeImportVisitor::default();
       visitor.visit_program(args.ast.program());
 
-      for specifier in visitor.imported {
-        let resolved_id = ctx.resolve(&to_usv_str(specifier), Some(args.id), None).await??;
-        if matches!(resolved_id.external, ResolvedExternal::Bool(false)) {
-          // Like Rollup's `this.load({ ...resolved })`: a module that this call creates starts
-          // with the module options of the resolution.
-          ctx
-            .load(
-              resolved_id.id.raw_id(),
-              resolved_id.attributes.clone(),
-              resolved_id.side_effects,
-              resolved_id.module_def_format,
-              false,
-              resolved_id.module_options_receipt,
-            )
-            .await?;
-        }
+      if !visitor.imported.is_empty() {
+        // `module_parsed` loads them: awaiting `this.load` here hangs on an import cycle.
+        let imports = visitor.imported.iter().map(|s| to_usv_str(*s)).collect::<Vec<_>>();
+        ctx.set_module_meta(args.id, TYPE_IMPORTS, imports.join("\0").into_bytes());
+        ctx.mark_not_cacheable(|| format!("plugin `{}` loads its type imports", self.name()));
       }
 
       let ret = args.ast.program_cell().with_dependent(|owner, dep| {
@@ -95,7 +89,41 @@ impl Plugin for IsolatedDeclarationPlugin {
     Some(PluginHookMeta { order: Some(PluginOrder::Post), cache: None })
   }
 
+  async fn module_parsed(
+    &self,
+    ctx: &PluginContext,
+    module_info: Arc<ModuleInfo>,
+    _normal_module: &NormalModule,
+  ) -> HookNoopReturn {
+    let id = module_info.id.as_str();
+    if !ctx.has_module_meta_in_this_build(id, TYPE_IMPORTS) {
+      return Ok(());
+    }
+    let Some(imports) = ctx.get_module_meta(id, TYPE_IMPORTS) else {
+      return Ok(());
+    };
+    for specifier in std::str::from_utf8(&imports)?.split('\0') {
+      let resolved_id = ctx.resolve(specifier, Some(id), None).await??;
+      if matches!(resolved_id.external, ResolvedExternal::Bool(false)) {
+        // Like Rollup's `this.load({ ...resolved })`: a module that this call creates starts
+        // with the module options of the resolution.
+        ctx
+          .load(
+            resolved_id.id.raw_id(),
+            resolved_id.attributes.clone(),
+            false,
+            resolved_id.side_effects,
+            resolved_id.module_def_format,
+            false,
+            resolved_id.module_options_receipt,
+          )
+          .await?;
+      }
+    }
+    Ok(())
+  }
+
   fn register_hook_usage(&self) -> HookUsage {
-    HookUsage::TransformAst
+    HookUsage::TransformAst | HookUsage::ModuleParsed
   }
 }

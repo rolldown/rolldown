@@ -43,6 +43,8 @@ pub struct EsmWrapperStmtOptions<'ast, 'data> {
   pub call_kind: EsmWrapperCallKind,
   pub body_kind: EsmWrapperBodyKind,
   pub decl_kind: EsmWrapperDeclKind,
+  /// Calls emitted in the wrapper's optional dependency callback.
+  pub async_deps: allocator::Vec<'ast, Expression<'ast>>,
   /// `Some` for the `__esmState` wrapper of a module that a deferred access observes
   /// (`import defer`).
   pub state: Option<EsmWrapperState<'ast>>,
@@ -279,12 +281,15 @@ pub trait ExpressionFactoryExt<'ast> {
     }
   }
 
-  /// `<callee>(<original_name as target>, "<original_name>")`, optionally `@__PURE__`.
+  /// `<callee>(<original_name as target>, "<original_name>")`, optionally `@__PURE__`. With
+  /// `only_default`, `<callee>(<target>, "<original_name>", 1)`: the `__name` helper then keeps a
+  /// static `name` member of the class.
   fn new_keep_name_call<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     original_name: &str,
     target: Expression<'ast>,
     callee: Expression<'ast>,
     pure: bool,
+    only_default: bool,
     builder: &B,
   ) -> Expression<'ast> {
     Expression::new_call_expression_with_pure(
@@ -292,7 +297,7 @@ pub trait ExpressionFactoryExt<'ast> {
       callee,
       None,
       {
-        let mut items = oxc::allocator::Vec::with_capacity_in(2, builder);
+        let mut items = oxc::allocator::Vec::with_capacity_in(3, builder);
         items.push(target.into());
         items.push(
           Expression::new_string_literal(
@@ -303,6 +308,9 @@ pub trait ExpressionFactoryExt<'ast> {
           )
           .into(),
         );
+        if only_default {
+          items.push(Argument::new_numeric_literal(SPAN, 1.0, None, builder));
+        }
         items
       },
       false,
@@ -446,35 +454,24 @@ impl<'ast> ObjectPropertyKindFactoryExt<'ast> for ObjectPropertyKind<'ast> {}
 
 /// rolldown's recurring `ClassElement` constructions.
 pub trait ClassElementFactoryExt<'ast> {
-  /// `static { <callee>(this, "<name>"); }`
+  /// `static { <callee>(this, "<name>"); }`. See [`ExpressionFactoryExt::new_keep_name_call`] for
+  /// `only_default`.
   fn new_static_block_keep_name<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     name: &str,
     callee: Expression<'ast>,
+    only_default: bool,
     builder: &B,
   ) -> ClassElement<'ast> {
     ClassElement::new_static_block(
       SPAN,
       [Statement::new_expression_statement(
         SPAN,
-        Expression::new_call_expression(
-          SPAN,
+        Expression::new_keep_name_call(
+          name,
+          Expression::new_this_expression(SPAN, builder),
           callee,
-          None,
-          {
-            let mut items = oxc::allocator::Vec::with_capacity_in(2, builder);
-            items.push(Expression::new_this_expression(SPAN, builder).into());
-            items.push(
-              Expression::new_string_literal(
-                SPAN,
-                oxc::ast::ast::Str::from_str_in(name, builder),
-                None,
-                builder,
-              )
-              .into(),
-            );
-            items
-          },
           false,
+          only_default,
           builder,
         ),
         builder,
@@ -483,11 +480,13 @@ pub trait ClassElementFactoryExt<'ast> {
     )
   }
 
-  /// `static #<key> = <callee>(this, "<name>");`
+  /// `static #<key> = <callee>(this, "<name>");`. See
+  /// [`ExpressionFactoryExt::new_keep_name_call`] for `only_default`.
   fn new_private_static_field_keep_name<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     key: &str,
     name: &str,
     callee: Expression<'ast>,
+    only_default: bool,
     builder: &B,
   ) -> ClassElement<'ast> {
     ClassElement::new_property_definition(
@@ -505,6 +504,7 @@ pub trait ClassElementFactoryExt<'ast> {
         Expression::new_this_expression(SPAN, builder),
         callee,
         false,
+        only_default,
         builder,
       )),
       true, // static
@@ -900,6 +900,7 @@ pub trait StatementFactoryExt<'ast> {
       body_kind,
       decl_kind,
       state,
+      async_deps,
     } = options;
     let has_state = state.is_some();
     let (state_deps, state_flags, end_and_fail, dependency_count) = match state {
@@ -981,6 +982,18 @@ pub trait StatementFactoryExt<'ast> {
           Expression::new_numeric_literal(SPAN, f64::from(state_flags), None, builder).into(),
         );
       }
+    } else if !async_deps.is_empty() {
+      // `() => init_a()`, or `() => (init_a(), init_b())`
+      let deps = if async_deps.len() == 1 {
+        async_deps.into_iter().next().expect("one dependency call")
+      } else {
+        Expression::new_parenthesized_expression(
+          SPAN,
+          Expression::new_sequence_expression(SPAN, async_deps, builder),
+          builder,
+        )
+      };
+      esm_call_expr.arguments.push(Argument::from(Expression::new_arrow_returning(deps, builder)));
     }
     debug_assert!(
       !has_state || matches!(decl_kind, EsmWrapperDeclKind::HoistedFunction),

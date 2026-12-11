@@ -91,6 +91,8 @@ pub struct LinkStageOutput {
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   /// See `IncludeContext::kept_inlined_constant_reads`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// See `IncludeContext::inlined_constant_folded_owners`.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
   /// True if any module has enum member values to inline. Computed once to avoid
   /// repeated full module table scans.
@@ -122,12 +124,15 @@ pub struct LinkStage<'a> {
   pub used_symbol_refs_builder: UsedSymbolRefsBuilder,
   pub used_external_symbols: UsedExternalSymbols,
   pub safely_merge_cjs_ns_map: FxHashMap<ModuleIdx, SafelyMergeCjsNsInfo>,
+  /// Filled in by `create_exports_for_ecma_modules`.
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub star_reexport_records_by_imported_symbol:
     FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
+  /// See `IncludeContext::inlined_constant_folded_owners`.
+  pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
   pub async_fallback_importers: Vec<ModuleIdx>,
@@ -213,6 +218,18 @@ impl<'a> LinkStage<'a> {
           | ImportKind::Require
           | ImportKind::HotAccept
           | ImportKind::NewUrl => None,
+          // A source phase import of a bundled module has no side effects (Principle 6 of
+          // internal-docs/source-phase-imports/design.md). A derived source module runs only
+          // when code reads its `default` export, and then `patch_module_dependencies` adds the
+          // owner of that symbol as a dependency. Without tree shaking, every source phase
+          // import stays, so the edge stays too. An external stays a dependency, as for an
+          // evaluation import.
+          _ if rec.is_source_phase()
+            && options.treeshake.is_some()
+            && rec.resolved_module.is_some_and(|idx| !modules_ref[idx].is_external()) =>
+          {
+            None
+          }
           _ => rec.resolved_module,
         })
         .collect();
@@ -262,7 +279,7 @@ impl<'a> LinkStage<'a> {
       runtime: scan_stage_output.runtime,
       diagnostics: scan_stage_output.warnings.into(),
       ast_table: scan_stage_output.index_ecma_ast,
-      dynamic_import_exports_usage_map: scan_stage_output.dynamic_import_exports_usage_map,
+      dynamic_import_exports_usage_map: FxHashMap::default(),
       options,
       used_symbol_refs_builder: UsedSymbolRefsBuilder::default(),
       used_external_symbols: UsedExternalSymbols::default(),
@@ -271,6 +288,7 @@ impl<'a> LinkStage<'a> {
       star_reexport_records_by_imported_symbol: FxHashMap::default(),
       member_read_star_reexport_paths: Vec::new(),
       kept_inlined_constant_reads: FxHashSet::default(),
+      inlined_constant_folded_owners: FxHashMap::default(),
       lazy_barrel_uncertain_bindings: Vec::new(),
       external_import_namespace_merger: FxHashMap::default(),
       overrode_preserve_entry_signature_map: scan_stage_output
@@ -294,9 +312,10 @@ impl<'a> LinkStage<'a> {
     }
     self.determine_module_exports_kind();
     self.determine_safely_merge_cjs_ns();
-    let deferred_esm_targets = self.wrap_modules();
+    let (deferred_esm_targets, dominated_modules) = self.wrap_modules();
     self.generate_lazy_export();
     self.create_deferred_namespaces(&deferred_esm_targets);
+    self.normalize_dynamic_cjs_star_reexports();
     self.determine_side_effects();
     self.bind_imports_and_exports();
     self.create_exports_for_ecma_modules();
@@ -308,11 +327,18 @@ impl<'a> LinkStage<'a> {
     // The passes above only relax statement flags. Module verdicts must follow before
     // `reference_needed_symbols` derives import flags from them.
     self.recompute_analyzed_side_effects();
+    if self.options.experimental.is_import_defer_enabled() {
+      self.reference_deferred_completions();
+    }
     self.reference_needed_symbols();
     self.prune_constant_branches();
     self.drop_fetched_lazy_routes();
+    let dominator_refs = self.reference_tracked_dominators(&dominated_modules);
     self.include_statements(&unreachable_import_expression_node_ids);
-    self.compute_tla();
+    self.unreference_tracked_dominators(dominator_refs);
+    if self.options.experimental.is_import_defer_enabled() {
+      self.contract_tracked_dependencies();
+    }
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();
@@ -348,6 +374,7 @@ impl<'a> LinkStage<'a> {
         star_reexport_records_by_imported_symbol: self.star_reexport_records_by_imported_symbol,
         member_read_star_reexport_paths: self.member_read_star_reexport_paths,
         kept_inlined_constant_reads: self.kept_inlined_constant_reads,
+        inlined_constant_folded_owners: self.inlined_constant_folded_owners,
         user_defined_entry_modules: self.user_defined_entry_modules,
         has_enum_inlining: self.has_enum_inlining,
       },

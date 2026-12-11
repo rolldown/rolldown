@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   Converter,
+  DeclarationReflection,
   ReflectionKind,
   type Application,
   type Comment,
   type Reflection,
+  type SomeType,
 } from 'typedoc';
 import {
   type MarkdownPageEvent,
@@ -16,6 +18,33 @@ import {
 } from 'typedoc-plugin-markdown';
 
 const symbolSubpathMap = new Map<number, string>();
+const optionPaths = new Map<number, Set<string>>();
+
+function collectOptionPaths(model: DeclarationReflection | SomeType | undefined, prefix: string) {
+  if (model instanceof DeclarationReflection) {
+    for (const field of model.children ?? []) {
+      if (field.isDeprecated()) continue;
+      const fieldPath = prefix ? `${prefix}.${field.name}` : field.name;
+      const paths = optionPaths.get(field.id) ?? new Set<string>();
+      paths.add(fieldPath);
+      optionPaths.set(field.id, paths);
+      collectOptionPaths(field.type, fieldPath);
+    }
+    collectOptionPaths(model.type, prefix);
+  } else if (model?.type === 'reflection') {
+    collectOptionPaths(model.declaration, prefix);
+  } else if (model?.type === 'reference') {
+    if (model.reflection instanceof DeclarationReflection) {
+      collectOptionPaths(model.reflection, prefix);
+    } else if (model.name === 'Partial') {
+      collectOptionPaths(model.typeArguments?.[0], prefix);
+    }
+  } else if (model?.type === 'array') {
+    collectOptionPaths(model.elementType, `${prefix}[]`);
+  } else if (model?.type === 'union' || model?.type === 'intersection') {
+    for (const type of model.types) collectOptionPaths(type, prefix);
+  }
+}
 
 export function load(app: Application) {
   const root = path.resolve(import.meta.dirname, '../../..');
@@ -41,6 +70,13 @@ export function load(app: Application) {
       for (const child of mod.children ?? []) {
         symbolSubpathMap.set(child.id, `rolldown/${subpath.slice(2)}`);
       }
+    }
+  });
+
+  app.converter.on(Converter.EVENT_END, ({ project }) => {
+    for (const [name, prefix] of Object.entries({ InputOptions: '', OutputOptions: 'output' })) {
+      const model = project.getChildByName(name);
+      if (model instanceof DeclarationReflection) collectOptionPaths(model, prefix);
     }
   });
 
@@ -70,10 +106,16 @@ class CustomThemeContext extends MarkdownThemeContext {
         return `<DefinedIn :sources="${escapeAttr(JSON.stringify(sources))}" />`;
       },
       comment: (model, options) => {
-        // `@kind` is rendered by `signatureTitle` / `declarationTitle` instead
-        const result = superPartials.comment.call(this, withoutKindTag(model), options);
+        // `@kind` and `@since` are rendered by title partials instead
+        const result = superPartials.comment.call(this, withoutCustomTags(model), options);
         // Remove the `**`Experimental`**` text that comes from `@experimental` tag
         return result.replace(/\*\*`Experimental`\*\*/g, '');
+      },
+      memberWithGroups: (model, options) => {
+        const result = superPartials.memberWithGroups.call(this, model, options);
+        if (model.kind === ReflectionKind.TypeAlias) return result;
+        const sinceBadge = formatSinceBadge(model.comment);
+        return sinceBadge ? `${sinceBadge}\n\n${result}` : result;
       },
       signatureTitle: (model, _options) => {
         const md: string[] = [];
@@ -108,11 +150,16 @@ class CustomThemeContext extends MarkdownThemeContext {
           md.push('- **Experimental**');
         }
 
-        return md.join('\n');
+        const sinceBadge =
+          formatSinceBadge(model.comment) ?? formatSinceBadge(model.parent?.comment);
+        const meta = md.join('\n');
+        return sinceBadge ? `${sinceBadge}\n\n${meta}` : meta;
       },
       declarationTitle: (model) => {
         // https://github.com/typedoc2md/typedoc-plugin-markdown/blob/typedoc-plugin-markdown%404.9.0/packages/typedoc-plugin-markdown/src/theme/context/partials/member.declarationTitle.ts#L6
         const md: string[] = [];
+        const paths = optionPaths.get(model.id);
+        if (paths) md.push(`- **Path**: ${Array.from(paths, (path) => `\`${path}\``).join(', ')}`);
 
         if (model === this.page.model) {
           // skip properties
@@ -168,7 +215,9 @@ class CustomThemeContext extends MarkdownThemeContext {
           md.push('- **Experimental**');
         }
 
-        return md.join('\n');
+        const sinceBadge = formatSinceBadge(model.comment);
+        const meta = md.join('\n');
+        return sinceBadge ? `${sinceBadge}\n\n${meta}` : meta;
       },
     };
   }
@@ -179,6 +228,7 @@ function escapeAttr(str: string) {
 }
 
 const KIND_TAG = '@kind';
+const SINCE_TAG = '@since';
 
 /**
  * Formats a `@kind async parallel` tag as `` `async`, `parallel` ``.
@@ -197,13 +247,50 @@ function formatKindTag(comment: Comment | undefined): string | undefined {
   return kinds.map((kind) => `\`${kind}\``).join(', ');
 }
 
+const RELEASE_URL = 'https://github.com/rolldown/rolldown/releases/tag/';
+
 /**
- * Returns a copy of `comment` without the `@kind` tag, so that the default comment
- * partial does not render it a second time below the title.
+ * Formats a `@since` tag as a VitePress `<Badge>` component. `styles.css` styles the
+ * `since-badge-*` parts, e.g.:
+ * - `@since 1.3.0` -> "Added in" label + `v1.3.0` version, neutral (`type="info"`),
+ *   linked to the GitHub release notes of `v1.3.0`
+ * - `@since unreleased` -> "Unreleased" label only, brand color (`type="tip"`), no link
  */
-function withoutKindTag(comment: Comment): Comment {
-  if (!comment.getTag(KIND_TAG)) return comment;
+function formatSinceBadge(comment: Comment | undefined): string | undefined {
+  const tag = comment?.getTag(SINCE_TAG);
+  if (!tag) return undefined;
+
+  const raw = tag.content
+    .map((part) => part.text)
+    .join('')
+    .trim()
+    .replace(/^`|`$/g, '');
+  if (!raw) return undefined;
+
+  if (/^v?\d/.test(raw)) {
+    const version = raw.startsWith('v') ? raw : `v${raw}`;
+    const href = `${RELEASE_URL}${encodeURIComponent(version)}`;
+    const title = escapeAttr(`Release notes for ${version}`);
+    // The space between the spans keeps "Added in v1.3.0" readable in copied and indexed text
+    return `<Badge class="since-badge" type="info"><a class="since-badge-link" href="${href}" target="_blank" rel="noreferrer" title="${title}"><span class="since-badge-label">Added in</span> <span class="since-badge-version">${escapeHtml(version)}</span></a></Badge>`;
+  }
+
+  const text = raw.toLowerCase() === 'unreleased' ? 'Unreleased' : raw;
+  return `<Badge class="since-badge" type="tip"><span class="since-badge-label">${escapeHtml(text)}</span></Badge>`;
+}
+
+function escapeHtml(str: string) {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Returns a copy of `comment` without tags rendered by custom partials (`@kind`, `@since`),
+ * so that the default comment partial does not render them a second time below the title.
+ */
+function withoutCustomTags(comment: Comment): Comment {
+  if (!comment.getTag(KIND_TAG) && !comment.getTag(SINCE_TAG)) return comment;
   const cloned = comment.clone();
   cloned.removeTags(KIND_TAG);
+  cloned.removeTags(SINCE_TAG);
   return cloned;
 }

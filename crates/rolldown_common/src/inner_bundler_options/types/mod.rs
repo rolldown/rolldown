@@ -44,4 +44,5 @@ pub mod transform_options;
 pub mod treeshake;
 pub mod tsconfig;
 pub mod tsconfig_merge;
+pub mod wasm_source_phase;
 pub mod watch_option;

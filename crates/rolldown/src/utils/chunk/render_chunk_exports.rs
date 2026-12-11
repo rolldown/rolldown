@@ -60,6 +60,7 @@ pub fn render_wrapped_entry_chunk(
               "default",
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
+              ctx.options.format,
             ))
           } else {
             // module.exports = require_xxx();
@@ -72,6 +73,7 @@ pub fn render_wrapped_entry_chunk(
               "default",
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
+              ctx.options.format,
             ))
           } else {
             // return require_xxx();
@@ -97,6 +99,15 @@ pub fn render_wrapped_entry_chunk(
               .order_cjs_carrier(*key)
               .expect("entry CJS carrier should exist")
               .wrapper_ref
+          }
+          WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+            let meta = &ctx.link_output.metas[*module_idx];
+            debug_assert!(!meta.is_tla_or_contains_tla_dependency);
+            meta
+              .shared_deferred_eager_init
+              .as_ref()
+              .expect("shared deferred eager init target should have metadata")
+              .symbol
           }
         };
         let wrapper_name = ctx.finalized_string_pattern_for_symbol_ref(
@@ -359,7 +370,12 @@ pub fn render_chunk_exports(
                        freeze the pre-rebind function and re-run the module body",
                     );
                     if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
-                      render_object_define_property(&exported_name, &exported_value, ascii_only)
+                      render_object_define_property(
+                        &exported_name,
+                        &exported_value,
+                        ascii_only,
+                        options.format,
+                      )
                     } else if exported_name.as_str() == "__proto__" {
                       // `__proto__` has special semantics - assigning to it sets the prototype
                       // instead of creating a property. We must use Object.defineProperty to
@@ -423,6 +439,24 @@ pub fn render_chunk_exports(
                 .expect("Should be external module here");
               external.namespace_ref
             }))
+            .chain(
+              matches!(options.format, OutputFormat::Cjs)
+                .then(|| {
+                  ctx
+                    .chunk_graph
+                    .hoisted_entry_external_imports
+                    .iter()
+                    .filter(|&&(chunk_idx, _)| chunk_idx == ctx.chunk_idx)
+                    .map(|&(_, idx)| {
+                      ctx.link_output.module_table[idx]
+                        .as_external()
+                        .expect("Should be external module here")
+                        .namespace_ref
+                    })
+                })
+                .into_iter()
+                .flatten(),
+            )
             .collect();
           external_modules.iter().for_each(|idx| {
           let external = &ctx.link_output.module_table[*idx].as_external().expect("Should be external module here");
@@ -431,12 +465,18 @@ pub fn render_chunk_exports(
             .symbol_db
             .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
           let binding_ref_name = escape_non_ascii(binding_ref_name, ascii_only);
+          // The CommonJS lexer recognizes this re-export pattern with function syntax.
+          let (for_each, getter_start, getter_end) = if matches!(options.format, OutputFormat::Cjs | OutputFormat::Umd) {
+            (").forEach(function (k) {\n", "function () { return ", "; }\n")
+          } else {
+            (").forEach((k) => {\n", "() => ", ",\n")
+          };
           let import_stmt = if ctx.options.external_live_bindings {
             concat_string!(
-              "Object.keys(",binding_ref_name, ").forEach(function (k) {\n",
+              "Object.keys(",binding_ref_name, for_each,
               "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {\n",
               "    enumerable: true,\n",
-              "    get: function () { return ",binding_ref_name,"[k]; }\n",
+              "    get: ",getter_start,binding_ref_name,"[k]",getter_end,
               "  });\n",
               "});\n"
             )
@@ -446,7 +486,7 @@ pub fn render_chunk_exports(
               "Object.prototype.hasOwnProperty.call(",binding_ref_name, ", '__proto__') &&\n",
               "  !Object.prototype.hasOwnProperty.call(exports, '__proto__') &&\n",
               "  Object.defineProperty(exports, '__proto__', { enumerable: true, value: ",binding_ref_name,"['__proto__'] });\n",
-              "Object.keys(",binding_ref_name, ").forEach(function (k) {\n",
+              "Object.keys(",binding_ref_name, for_each,
               "  if (k !== 'default' && !Object.prototype.hasOwnProperty.call(exports, k)) exports[k] = ",binding_ref_name,"[k];\n",
               "});\n"
             )
@@ -477,6 +517,7 @@ pub fn render_chunk_exports(
                 &exported_name,
                 &escape_non_ascii(&exported_value, ascii_only),
                 ascii_only,
+                options.format,
               )
             })
             .collect::<Vec<_>>();
@@ -493,18 +534,29 @@ pub fn render_chunk_exports(
 }
 
 #[inline]
-pub fn render_object_define_property(key: &str, value: &str, ascii_only: bool) -> String {
+pub fn render_object_define_property(
+  key: &str,
+  value: &str,
+  ascii_only: bool,
+  format: OutputFormat,
+) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
+  // Keep the function-expression getter syntax supported by Node's CommonJS lexer.
+  let (getter_start, getter_end) = if matches!(format, OutputFormat::Cjs | OutputFormat::Umd) {
+    ("function () {\n    return ", ";\n  }")
+  } else {
+    ("() => ", "")
+  };
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
     ", {
   enumerable: true,
-  get: function () {
-    return ",
+  get: ",
+    getter_start,
     value,
-    ";
-  }
+    getter_end,
+    "
 });"
   )
 }

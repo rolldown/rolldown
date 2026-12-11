@@ -1,0 +1,13 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "M", "import": "./M.js" }
+    ],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "preserveModules": true,
+    "preserveEntrySignatures": "strict"
+  },
+  "snapshot": false
+}

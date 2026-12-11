@@ -1,0 +1,8 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "main.js" }],
+    "codeSplitting": {
+      "groups": [{ "name": "group", "test": "[\\\\/][ab]\\.js$" }]
+    }
+  }
+}

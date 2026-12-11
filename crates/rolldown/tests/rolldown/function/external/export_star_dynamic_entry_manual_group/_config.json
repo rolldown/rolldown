@@ -1,0 +1,15 @@
+{
+  "_comment": "A dynamic entry (`dyn.js`) placed in a manual group (`g`) has its dynamic-entry facade removed, so its `export * from 'ext'` is no longer at entry level and `load()` must keep `x` on the returned namespace object.",
+  "config": {
+    "external": ["ext"],
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "g",
+          "test": "dyn\\.js$"
+        }
+      ]
+    }
+  },
+  "configVariants": [{ "format": "cjs" }]
+}

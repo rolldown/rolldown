@@ -87,15 +87,17 @@ ChunkGraph
     │
     ├─ used_symbol_refs.seal()                        Freeze liveness; the sweep is the last writer
     │
-    ├─ select_inline_common_chunks()                 experimentalInlineCommonChunks: pick records on the derived edges, register registry demand, derive again
+    ├─ select_inline_common_chunks()                 inlineChunks: pick records on the derived edges, register registry demand, derive again
     ├─ commit_cross_chunk_links()                     Write the derived links into the chunk graph
     │
-    ├─ apply_inline_common_chunks_links()             experimentalInlineCommonChunks: project record edges onto files
+    ├─ apply_inline_common_chunks_links()             inlineChunks: project record edges onto files
     │
     ├─ ensure_lazy_module_initialization_order()      Reorder wrapped module init calls
     │
     └─ merge_cjs_namespace()                          Merge CJS namespace objects
 ```
+
+`merge_cjs_namespace()` follows the same rule as the deferred merge: the canonical symbol of each `exports_to_other_chunks` key stays a key. See [Shared CommonJS namespaces](../import-defer/implementation.md#shared-commonjs-namespaces).
 
 **Key files:**
 
@@ -110,14 +112,14 @@ ChunkGraph
 - `crates/rolldown/src/stages/generate_stage/dynamic_already_loaded.rs` — Rollup-style dynamic import already-loaded atom reduction
 - `crates/rolldown/src/stages/generate_stage/chunk_optimizer.rs` — merge/optimization
 - `crates/rolldown/src/stages/generate_stage/runtime_module_sweep.rs` — post-optimization runtime-demand sweep
-- `crates/rolldown/src/stages/generate_stage/inline_common_chunks/` — `experimentalInlineCommonChunks`: selection, placement, physical projection, per-carrier finalization of records (see `internal-docs/inline-common-chunks/`)
+- `crates/rolldown/src/stages/generate_stage/inline_common_chunks/` — `inlineChunks`: selection, placement, physical projection, per-carrier finalization of records (see `internal-docs/inline-common-chunks/`)
 - `crates/rolldown/src/chunk_graph.rs` — output data structure
 - `crates/rolldown_utils/src/bitset.rs` — compact reachability representation
 - `crates/rolldown/src/types/linking_metadata.rs` — immutable link-stage `wrap_kind()`
 
 Wrap-all (the default strict mode) seeds the plan from the expected orders alone and skips prediction; `experimental.onDemandWrapping` enables the selective analysis. Namespace usage and entry-level external re-exports are first finalized on the provisional graph. They are recomputed when order wrapping or strict entry facades change topology.
 
-`plan_grouped_dynamic_imports` can remove an empty dynamic facade that imports back into a manual group. At least one same-chunk waiter precedes the target in the provisional module order. A waiter schedules target initialization only when it reaches its `await import(...)`. Each live site uses a one-argument `await import(...)` as a whole top-level expression, an unexported single-declarator initializer, or the value of a simple identifier assignment. The scanner can split declarations with multiple identifier bindings into individual statements. The target must be synchronous, with no static importers or retained static dependencies other than the runtime. The first call to the shared initializer creates the namespace object that every qualifying import receives.
+`plan_grouped_dynamic_imports` can remove an empty dynamic facade that imports back into a manual group. At least one waiter is in the target's chunk. The facade imports that chunk while the waiter's `await` holds it, so it never settles, whatever the module order. The target's initializer runs only when a waiter reaches its `await import(...)`, so the target's position in the chunk does not matter. Each live site uses a one-argument `await import(...)` as a whole top-level expression, an unexported single-declarator initializer, or the value of a simple identifier assignment. The scanner can split declarations with multiple identifier bindings into individual statements. The target must be synchronous, with no static importers or retained static dependencies other than the runtime. The first call to the shared initializer creates the namespace object that every qualifying import receives.
 
 `create_order_wrap_entry_facades` and `restore_order_wrap_entry_facades` share one statement-aware scan of live dynamic importers. When a pure dynamic entry has a synchronous activation target and every surviving call site can be rewritten, the create path avoids minting a strict-only facade (or the restore path leaves an optimizer-removed facade dead): the implementation chunk is marked common, `common_chunk_exported_facade_chunk_namespace` requests namespace extraction, and `rewrite_dynamic_import_for_merged_entry` carries the trigger at each call site. An ordinary entry carries its single ESM init target; a consumer-local entry carries its complete cached namespace target list, so the intentionally empty shared barrel wrapper is never used as activation. Same-chunk rewrites call the list directly. Cross-chunk rewrites make the host chunk depend on and export every leaf/carrier wrapper alongside the simulated namespace, then invoke those exported wrappers in list order before returning the namespace. TLA-tainted entries or targets, callable-`then` host namespaces, emitted/user entries, and entries with any entry-level external star retain a real facade. Converting an external-star entry to a common chunk removes the facade's format-specific merge. ESM loses its chunk-level `export *`; CJS-like formats replace a deduplicated `Object.keys` merge with per-record `__reExport` calls, which also differ for primitive module values, and a transitive star is not available from the entry module's direct records at all. The chunk's `entry_level_external_module_idx` covers direct and transitive chains, so one format-independent guard preserves all of these interfaces. This external-star guard is create-path-only; the restore path relies on the chunk optimizer's simulated-namespace handling, whose external-star preservation is handled separately. If the restore path has already revived an empty facade because its own collapse proof failed, the create path cannot reclassify that facade as an implementation chunk.
 
@@ -238,7 +240,7 @@ The pass then runs against the cycle graph of the plan, starting from the atoms,
 
 The plan is decided only when the pass has work (dynamic entries and groups); otherwise `apply_manual_code_splitting` decides it after the pass, as before. In both cases `test` and `name` run once per group, in `stable_id` order, and the runtime module, the only module placed before the groups, is left out.
 
-When `experimentalInlineCommonChunks` is enabled, module groups below its size threshold that pass its module-level checks keep their common placement instead of being reduced or merged into a single entry. The final inline selector still validates the completed graph. This lets a shared module be copied into its main and lazy consumers instead of forcing an entry-trigger facade; see `../inline-common-chunks/design.md#keeping-shared-code-available-for-inlining`.
+When `inlineChunks` is enabled, module groups below its size threshold that pass its module-level checks keep their common placement instead of being reduced or merged into a single entry. The final inline selector still validates the completed graph. This lets a shared module be copied into its main and lazy consumers instead of forcing an entry-trigger facade; see `../inline-common-chunks/design.md#keeping-shared-code-available-for-inlining`.
 
 Runtime may participate in this bit reduction, but only as placement metadata. It is extracted into a standalone runtime chunk before manual and normal chunk materialization, so this pass does not assign runtime code to user chunks. Only the cycle graph against the planned group chunks gives it a node of its own (see above).
 
@@ -339,6 +341,8 @@ For each leaking entry, `apply_dynamic_entry_namespace_extractions` replays incl
 
 The importers then read the namespace export: `import("./form.js").then((n) => n.t)` (`issues/11397`). The chunk stays an entry chunk, so the chunk sort key, the chunk import ranks and the lazy-init roots do not change. This is the Rollup rule: `generateFacades` adds the module namespace to the chunk when the chunk cannot be the facade of the module. Rollup never adds a facade file for a pure dynamic entry. Only a module that is also a user or emitted entry can get one.
 
+An empty ESM facade can survive chunking, for example when top-level `await` prevents chunk merging. If eager static code already uses the entry module's namespace object and a dynamic importer can observe that object, the facade re-exports it from the implementation chunk. Rewritten `import()` calls still load the facade, then read that shared namespace instead of returning the facade's own namespace. This retains the evaluation boundary and keeps static and dynamic namespace reads reference-equal.
+
 Two kinds of entries cannot use an extraction, so their `import()` can still give extra keys, as before:
 
 - An entry that exports `then` or has dynamic exports (`dynamic_entry_supports_namespace_extraction`). An `export *` of an external module gives dynamic exports, also through a barrel. Later, `find_entry_level_external_module` moves such an `export *` to the chunk and clears `has_dynamic_exports` of the barrels. So the skip reason also reads `entry_level_external_module_idx` of the chunk, and the debug assertion sees the same reason after that step (`issues/11397_external_star_barrel`).
@@ -435,7 +439,7 @@ Before moving the runtime, every candidate path rejects a host containing a modu
 - **Safe target found** → runtime moves into that chunk, and the empty standalone runtime chunk is marked removed.
 - **No safe target** → keep the standalone runtime chunk. Runtime imports that resolve only to externals are ignored for chunk-cycle checks; live internal runtime imports keep the runtime standalone instead.
 
-With `experimentalInlineCommonChunks` enabled (`maxSize > 0`), `try_merge_runtime_chunk` returns before any of this: the registry demand that feature registers on every reading file (`insert_runtime_helper_demand`) appears after every merge proof has run, so the standalone runtime placed above is final, and the post-order-lowering fold below is skipped for the same reason. See `internal-docs/inline-common-chunks/implementation.md`.
+With `inlineChunks` enabled (`maxSize > 0`), `try_merge_runtime_chunk` returns before any of this: the registry demand that feature registers on every reading file (`insert_runtime_helper_demand`) appears after every merge proof has run, so the standalone runtime placed above is final, and the post-order-lowering fold below is skipped for the same reason. See `internal-docs/inline-common-chunks/implementation.md`.
 
 ### Post-Order-Lowering Runtime Fold (`ensure_runtime_module_for_order_wraps`)
 
@@ -457,11 +461,11 @@ The fold is deliberately narrower than the optimization-time merge:
 
 ### Unused-Runtime Sweep (`sweep_unused_runtime_module`)
 
-Tree-shaking includes runtime helpers at link time, before chunks exist, and some of its reasons are pessimistic: a star re-export chain ending at an external module registers `__reExport`/`__exportAll` demand that only chunking can invalidate. `find_entry_level_external_module` performs that walk-back (flattening the chain to chunk-level `export * from '<external>'` statements and re-propagating `has_dynamic_exports` to `false` through transitive star importers), and `finalized_module_namespace_ref_usage` then drops the namespace objects that only served the chain. The finalizer consequently emits no helper call — but the runtime module was already included and placed, so it used to ship as a dead chunk plus bare imports (#9374, #7233).
+Tree-shaking includes runtime helpers at link time, before chunks exist, and some of its reasons are pessimistic: a star re-export chain ending at an external module registers `__reExport`/`__exportAll` demand that only chunking can invalidate. `find_entry_level_external_module` performs that walk-back. It flattens the chain to chunk-level `export * from '<external>'` statements and re-propagates `has_dynamic_exports` to `false` through transitive star importers (see `../external-star-exports/implementation.md`). Then `finalized_module_namespace_ref_usage` drops the namespace objects that only served the chain. The finalizer consequently emits no helper call — but the runtime module was already included and placed, so it used to ship as a dead chunk plus bare imports (#9374, #7233).
 
-`sweep_unused_runtime_module` (in `runtime_module_sweep.rs`) closes that gap. In `finalize_chunk_plan()`, it runs after order lowering and namespace/external finalization, before deriving entry-signature exports and final cross-chunk links. It re-derives runtime demand from the same post-walk-back facts the module finalizer renders from, through four source-module channels: per-module `depended_runtime_helper` flags (with `ReExport` discounted unless some included `export * from './normal'` importee still has `has_dynamic_exports` — the exact condition the finalizer checks; CommonJS importees always keep it), the namespace-object channel gated on `namespace_included` (sharing `LinkingMetadata::ns_star_external_re_export_emitted` with the finalizer so the prediction cannot diverge from the emission), runtime-owned symbols referenced by included statements, and `referenced_symbols_by_entry_point_chunk`. If `OrderWrapState` reports synthetic runtime-helper demand, the sweep is skipped conservatively because that demand does not live in link-stage metadata. `experimentalInlineCommonChunks` registers its `__share`/`__share_require`/`__share_export` demand through that same channel, but only after the sweep, inside the cross-chunk link step (`select_inline_common_chunks`); it never needs to keep the runtime alive itself, because every candidate's members already demand `__esmMin`/`__esm` (order-wrapped) or `__commonJS` (CommonJS), so the runtime survives the sweep whenever a record can be selected.
+`sweep_unused_runtime_module` (in `runtime_module_sweep.rs`) closes that gap. In `finalize_chunk_plan()`, it runs after order lowering and namespace/external finalization, before deriving entry-signature exports and final cross-chunk links. It re-derives runtime demand from the same post-walk-back facts the module finalizer renders from, through four source-module channels: per-module `depended_runtime_helper` flags (with `ReExport` discounted unless some included `export * from './normal'` importee still has `has_dynamic_exports` — the exact condition the finalizer checks; CommonJS importees always keep it), the namespace-object channel gated on `namespace_included` (sharing `LinkingMetadata::ns_star_external_re_export_emitted` with the finalizer so the prediction cannot diverge from the emission), runtime-owned symbols referenced by included statements, and `referenced_symbols_by_entry_point_chunk`. If `OrderWrapState` reports synthetic runtime-helper demand, the sweep is skipped conservatively because that demand does not live in link-stage metadata. `inlineChunks` registers its `__share`/`__share_require`/`__share_export` demand through that same channel, but only after the sweep, inside the cross-chunk link step (`select_inline_common_chunks`); it never needs to keep the runtime alive itself, because every candidate's members already demand `__esmMin`/`__esm` (order-wrapped) or `__commonJS` (CommonJS), so the runtime survives the sweep whenever a record can be selected.
 
-The sweep is **all-or-nothing and conservative**: any remaining demand — or any bail-out condition (tree-shaking disabled, runtime not included, runtime has side effects as in dev/HMR mode) — leaves everything exactly as tree-shaking decided. Only a runtime with zero demand is un-included: its statement/module inclusion is cleared, its symbols are purged from `used_symbol_refs` via `remove_owned_by`, it is removed from its chunk, and a now-empty chunk is tombstoned with `PostChunkOptimizationOperation::Removed`.
+The sweep is **all-or-nothing and conservative**: any remaining demand — or any bail-out condition (runtime not included, runtime has side effects as in dev/HMR mode or a plugin transform) — leaves everything as decided at link time. Even with `treeshake: false`, an unmodified runtime module is included strictly on demand (`handle_include_module`), so sweeping it when zero helpers remain demanded is safe. Only a runtime with zero demand is un-included: its statement/module inclusion is cleared, its symbols are purged from `used_symbol_refs` via `remove_owned_by`, it is removed from its chunk, and a now-empty chunk is tombstoned with `PostChunkOptimizationOperation::Removed`.
 
 **Liveness invariants the sweep relies on.** Stale references to runtime symbols survive the sweep by design — namespace statements that will not render keep their `__exportAll` reference, and chunk-level `depended_runtime_helper` bits keep their flags. All of these are filtered against `used_symbol_refs` before becoming imports or exports, so purging the runtime's symbols is what actually severs every cross-chunk edge. Every bare-import emitter tolerates `module_to_chunk == None`, and naming/rendering already skip tombstoned chunks (the same lifecycle the chunk optimizer's removals use). If the sweep removes the runtime after the provisional execution-order assignment, `finalize_chunk_plan()` re-derives chunk `exec_order`s and then rebuilds the live sorted-chunk list. Re-sorting the existing values is not enough when the runtime merely co-hosted a still-live `Common` chunk: a `Common` chunk keys on `modules[0]`, which the runtime occupied, so that chunk would otherwise keep an `exec_order` derived from the module it just lost and sort ahead of chunks it should follow. An entry chunk skips the runtime module in its key, so losing the runtime does not move it. The sweep remains the **last writer** of `used_symbol_refs`: `generate()` seals the builder immediately after `finalize_chunk_plan()` returns.
 
@@ -521,7 +525,7 @@ In the default mode, imported chunks and external modules evaluate before the ch
 
 ### The Problem
 
-When `strict_execution_order` is **not** enabled, CJS modules are wrapped in `__commonJSMin()` and their body doesn't execute until the wrapper's init function (`require_xxx()`) is explicitly called. Some ESM modules may also be wrapped in `__esm()` (e.g., those with circular dependencies or TLA), but most ESM modules remain unwrapped — their top-level code executes eagerly in the order it appears in the bundle.
+With `strict_execution_order` disabled, CJS modules wrapped in `__commonJSMin()` run on the first call to `require_xxx()`. Wrapped ESM modules initialize through an `init_*()` call. Unwrapped ESM modules execute at their position in the bundle.
 
 During scope hoisting, each `require_xxx()` init call is placed at the point where the CJS module is first referenced. This default placement can produce incorrect initialization order when unwrapped ESM modules reference different wrapped CJS modules that have a dependency between them.
 
@@ -656,6 +660,14 @@ pub struct ChunkGraph {
     That chunk provides the exports of the entry.
   - If `apply_common_chunk_merges` merges that chunk into another chunk, it stores the index of the destination chunk.
   - `restore_order_wrap_entry_facades` stores the index of a restored facade.
+
+  In multi-file ESM and CommonJS output, an emitted entry whose ESM-wrapped module is merged into a manual group keeps its own facade.
+  `getFileName()` returns the filename of that facade.
+
+  The optimizer keeps the facade of an emitted entry with an explicit `fileName`.
+  `getFileName()` returns that filename, so the facade must write the file.
+  The facade re-exports from the group chunk, so the output has one more file than Rollup's output.
+  See the `plugin/context/emit-chunk-with-filename-in-code-splitting-group` test.
 
   `set_emitted_chunk_preliminary_filenames` and `set_emitted_chunk_filenames` use `emitted_chunk_reference_ids_by_file`.
   The preliminary and final filenames from `getFileName()` identify the same output chunk, even when the filename pattern contains `[hash]`.

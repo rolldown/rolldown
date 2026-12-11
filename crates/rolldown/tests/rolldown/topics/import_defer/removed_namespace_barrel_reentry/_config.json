@@ -1,0 +1,9 @@
+{
+  "_comment": "The same as `removed_star_barrel_reentry`, with `export * as ns` in the side-effect-free barrel.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

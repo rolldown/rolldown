@@ -48,13 +48,13 @@ jobs:
           git switch "$branch"
           echo "branch=${branch}" >> "$GITHUB_OUTPUT"
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: just
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
-          version: '1.9.0'
+          version: '1.10.0'
           cache: true
 
       - uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
@@ -95,6 +95,17 @@ jobs:
 
       - run: just bump-packages ${VERSION}
 
+      # Older maintenance branches predate `@since` tags and lack this script.
+      - name: Update @since unreleased tags
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          if [ "$TARGET_BRANCH" = "main" ] || [ -f scripts/misc/update-since-unreleased.mjs ]; then
+            node scripts/misc/update-since-unreleased.mjs --version "$VERSION"
+          else
+            echo "Skipping: scripts/misc/update-since-unreleased.mjs is not present on ${TARGET_BRANCH}."
+          fi
+
       - name: Regenerate binding.js after version bump
         run: vp run --filter rolldown build-binding
 
@@ -129,6 +140,8 @@ jobs:
             CHANGELOG.md
             packages/**/package.json
             packages/rolldown/src/binding.cjs
+            packages/rolldown/src/*.ts
+            packages/rolldown/src/**/*.ts
             Cargo.toml
             Cargo.lock
             crates/**/Cargo.toml

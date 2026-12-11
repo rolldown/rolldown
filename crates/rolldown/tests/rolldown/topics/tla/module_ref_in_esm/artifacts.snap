@@ -1,0 +1,18 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// log.js
+const log = [];
+// a.js
+await Promise.resolve();
+log.push(typeof module === "object" ? "a as cjs" : "a");
+// main.js
+log.push("main");
+export { log };
+
+```

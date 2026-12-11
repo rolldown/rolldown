@@ -27,11 +27,18 @@ impl CjsExportSpan {
   }
 }
 
+/// The syntax that makes the file an ECMAScript module.
+#[derive(Debug, Clone, Copy)]
+pub enum EsmSyntaxSpan {
+  Export(Span),
+  TopLevelAwait(Span),
+}
+
 #[derive(Debug)]
 pub struct CommonJsVariableInEsm {
   pub filename: String,
   pub source: ArcStr,
-  pub esm_export_span: Span,
+  pub esm_syntax_span: EsmSyntaxSpan,
   pub cjs_export_ident_span: CjsExportSpan,
 }
 
@@ -64,11 +71,14 @@ impl BuildEvent for CommonJsVariableInEsm {
       String::new(),
     );
 
+    let (span, reason) = match self.esm_syntax_span {
+      EsmSyntaxSpan::Export(span) => (span, "the `export` keyword"),
+      EsmSyntaxSpan::TopLevelAwait(span) => (span, "the top-level `await`"),
+    };
     diagnostic.add_label(
       &file_id,
-      self.esm_export_span.start..self.esm_export_span.end,
-      "This file is considered to be an ECMAScript module because of the `export` keyword here:"
-        .to_string(),
+      span.start..span.end,
+      format!("This file is considered to be an ECMAScript module because of {reason} here:"),
     );
   }
 }

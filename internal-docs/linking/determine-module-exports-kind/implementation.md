@@ -73,6 +73,8 @@ The top-level `this` of a CommonJS module creates an implicit reference to `expo
 
 `ModuleOrExports` includes this reference. The linker uses `ModuleOrExports` to add a CommonJS wrapper to IIFE and UMD entries. The finalizer prints the `this` as the third parameter of the wrapper. The renamer gives this parameter its name (`EcmaView::cjs_this_ref`), and the runtime passes the initial exports object of the module to it. See [renaming/design.md](../../renaming/design.md), principles 6 and 7.
 
+The scanner gives `ExportsKind::Esm` to a module with `export` or a top-level `await`, even when the module also uses `module` or `exports`. CommonJS has no top-level `await`, and a CommonJS wrapper would not wait for it. If such a module assigns to `module.exports` or `exports.x`, the scanner warns with `COMMONJS_VARIABLE_IN_ESM`.
+
 A module without module syntax gets `ExportsKind::None` from the scanner, which maps its top-level `this` to `ThisExprReplaceKind::Context`. When the pre-pass promotes such a module to `CommonJs`, `promote_to_commonjs` switches those entries to `ThisExprReplaceKind::Exports`, sets `ExportsRef` and creates `cjs_this_ref`, as the scanner does for a module with CommonJS syntax. Node runs the module as CommonJS, so its top-level `this` is `module.exports` (#11269).
 
 > **Why "lazy export" is excluded from the `Import` + `None` arm:**

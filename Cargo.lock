@@ -1500,7 +1500,7 @@ checksum = "87951d615e539b79093477ecd12fd25e8870d41a7f842dfb76bbda747f971117"
 [[package]]
 name = "oxc"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1538,7 +1538,7 @@ dependencies = [
 [[package]]
 name = "oxc_allocator"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "allocator-api2",
  "hashbrown 0.17.1",
@@ -1554,7 +1554,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1571,7 +1571,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast_macros"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "phf",
  "proc-macro2",
@@ -1582,7 +1582,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast_visit"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1593,7 +1593,7 @@ dependencies = [
 [[package]]
 name = "oxc_codegen"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1614,7 +1614,7 @@ dependencies = [
 [[package]]
 name = "oxc_compat"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "cow-utils",
  "oxc-browserslist",
@@ -1626,7 +1626,7 @@ dependencies = [
 [[package]]
 name = "oxc_data_structures"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "ropey",
 ]
@@ -1634,7 +1634,7 @@ dependencies = [
 [[package]]
 name = "oxc_diagnostics"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bytecount",
  "cow-utils",
@@ -1651,7 +1651,7 @@ dependencies = [
 [[package]]
 name = "oxc_ecmascript"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -1674,7 +1674,7 @@ dependencies = [
 [[package]]
 name = "oxc_estree"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "itoa",
  "oxc_data_structures",
@@ -1695,7 +1695,7 @@ dependencies = [
 [[package]]
 name = "oxc_isolated_declarations"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1712,7 +1712,7 @@ dependencies = [
 [[package]]
 name = "oxc_mangler"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "itertools",
  "oxc_allocator",
@@ -1730,7 +1730,7 @@ dependencies = [
 [[package]]
 name = "oxc_minifier"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "lazy-regex",
  "oxc_allocator",
@@ -1751,7 +1751,7 @@ dependencies = [
 [[package]]
 name = "oxc_minify_napi"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "lazy-regex",
  "napi",
@@ -1770,7 +1770,7 @@ dependencies = [
 [[package]]
 name = "oxc_napi"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "napi",
  "napi-build",
@@ -1788,7 +1788,7 @@ dependencies = [
 [[package]]
 name = "oxc_parser"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1812,7 +1812,7 @@ dependencies = [
 [[package]]
 name = "oxc_parser_napi"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "napi",
  "napi-build",
@@ -1829,7 +1829,7 @@ dependencies = [
 [[package]]
 name = "oxc_regular_expression"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1887,7 +1887,7 @@ dependencies = [
 [[package]]
 name = "oxc_semantic"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "itertools",
  "memchr",
@@ -1925,7 +1925,7 @@ dependencies = [
 [[package]]
 name = "oxc_span"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "oxc_allocator",
  "oxc_ast_macros",
@@ -1936,7 +1936,7 @@ dependencies = [
 [[package]]
 name = "oxc_str"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "compact_str",
  "hashbrown 0.17.1",
@@ -1950,7 +1950,7 @@ dependencies = [
 [[package]]
 name = "oxc_syntax"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1970,7 +1970,7 @@ dependencies = [
 [[package]]
 name = "oxc_transform_napi"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "napi",
  "napi-build",
@@ -1984,7 +1984,7 @@ dependencies = [
 [[package]]
 name = "oxc_transformer"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "base64",
  "compact_str",
@@ -2014,7 +2014,7 @@ dependencies = [
 [[package]]
 name = "oxc_transformer_plugins"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -2036,7 +2036,7 @@ dependencies = [
 [[package]]
 name = "oxc_traverse"
 version = "0.162.0"
-source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#7db71f345735dc5587ef8e48a4995930761978c9"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#82f628ce8b2f51e5ad2e724a1495f4aad8c4f92d"
 dependencies = [
  "itoa",
  "oxc_allocator",

@@ -103,26 +103,23 @@ impl EcmaAst {
   }
 
   /// Copies the program and its semantic IDs to an independent arena for caching or finalization.
-  /// The arena has exactly the size the copy needs. Strings from the source text are not copied.
-  /// They become slices of the module's source, which the copy keeps.
+  /// The arena is created with the size the copy needs, so it doesn't grow. Strings from the source
+  /// text are not copied. They become slices of the module's source, which the copy keeps.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
     let program = self.program.program();
     let source = self.source().clone();
     let size = program.clone_in_size(&clone_in_options(program, &source));
-    let mut capacity = 0;
     let cell = ProgramCell::new(
-      ProgramCellOwner { source, allocator: Allocator::with_exact_capacity(size) },
+      ProgramCellOwner { source, allocator: Allocator::with_capacity(size) },
       |owner| {
-        capacity = owner.allocator.capacity();
         let options = clone_in_options(program, &owner.source);
         ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }
       },
     );
-    debug_assert_eq!(
-      cell.borrow_owner().allocator.capacity(),
-      capacity,
-      "the clone outgrew its size"
+    debug_assert!(
+      cell.borrow_owner().allocator.used_bytes() <= size,
+      "the clone used more than its size"
     );
     EcmaAst { program: cell, source_type: self.source_type }
   }

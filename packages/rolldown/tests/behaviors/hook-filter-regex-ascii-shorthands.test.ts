@@ -127,5 +127,20 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
     expect(new RolldownMagicString(' \u212a').replace(/\B\u212a/iu, '[$&]').toString()).toBe(
       ' \u212a',
     );
+
+    const pad = ' '.repeat(5000);
+    expect(
+      new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
+        .replace(/\bconst\b/iu, 'let')
+        .toString(),
+    ).toBe(`let a = 1;${pad}// \u017ftyle`);
+    expect(
+      new RolldownMagicString(`\u017ftyle style ${pad}`).replace(/\bstyle\b/iu, '[$&]').toString(),
+    ).toBe(`[\u017ftyle] style ${pad}`);
+    expect(
+      new RolldownMagicString(`const ${pad}x`)
+        .replace(/\b(?:const.*x|const)\b/iu, 'HIT')
+        .toString(),
+    ).toBe('HIT');
   });
 });

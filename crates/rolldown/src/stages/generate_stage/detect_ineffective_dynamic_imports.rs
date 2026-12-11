@@ -45,7 +45,8 @@ impl GenerateStage<'_> {
         if has_ineffective {
           self.link_output.diagnostics.push(
             BuildDiagnostic::ineffective_dynamic_import(
-              module.id.to_string(),
+              // See internal-docs/source-phase-imports/implementation.md.
+              module.id.without_source_phase().into_owned(),
               module.ecma_view.importers.iter().map(ToString::to_string).collect(),
               module.ecma_view.dynamic_importers.iter().map(ToString::to_string).collect(),
             )

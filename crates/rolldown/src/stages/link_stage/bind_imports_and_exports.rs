@@ -40,7 +40,7 @@ use crate::{
   },
 };
 
-use super::LinkStage;
+use super::{LinkStage, refine_stmt_side_effects::ImportCycles};
 
 #[derive(Clone, Debug)]
 struct ImportTracker {
@@ -410,6 +410,7 @@ impl LinkStage<'_> {
     let mut normal_symbol_exports_chain_map = FxHashMap::default();
     let mut binding_ctx = BindImportsAndExportsContext {
       index_modules: &self.module_table.modules,
+      import_cycles: &self.import_cycles,
       metas: &mut self.metas,
       symbol_db: &mut self.symbols,
       options: self.options,
@@ -1308,6 +1309,10 @@ impl LinkStage<'_> {
                     .last()
                     .map_or(object_canonical_ref, |&symbol| self.symbols.canonical_ref_for(symbol));
                   let maybe_namespace_symbol = self.symbols.get(maybe_namespace);
+                  let is_cjs_default = self.metas[maybe_namespace.owner].preserved_cjs_default_ref
+                    == Some(maybe_namespace);
+                  let is_default_import =
+                    is_cjs_default || maybe_namespace_symbol.namespace_alias.is_some();
                   let continue_resolve =
                     if let Some(ref ns) = maybe_namespace_symbol.namespace_alias {
                       // If the property_name is not "default", it means the symbol reference a imported binding
@@ -1340,7 +1345,8 @@ impl LinkStage<'_> {
                         })
                         .copied()
                     })
-                    .flatten();
+                    .flatten()
+                    .or_else(|| is_cjs_default.then_some(maybe_namespace.owner));
                   if let Some(cjs_idx) = cjs_module_idx
                     && let Some(m) = self.metas[cjs_idx]
                       .resolved_exports
@@ -1366,7 +1372,7 @@ impl LinkStage<'_> {
 
                     // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
-                      && maybe_namespace_symbol.namespace_alias.is_none()
+                      && !is_default_import
                       && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                     {
                       if let Some(property) = self.metas[cjs_idx]
@@ -1404,7 +1410,7 @@ impl LinkStage<'_> {
                       // An unresolved CommonJS default access stays at runtime;
                       // include_statements keeps the CommonJS exports alive.
                       if member_expr_ref.is_write
-                        && maybe_namespace_symbol.namespace_alias.is_some()
+                        && is_default_import
                         && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                         && let Some(property) = self.metas[cjs_idx]
                           .resolved_exports
@@ -1695,6 +1701,7 @@ impl LinkStage<'_> {
 
 struct BindImportsAndExportsContext<'a> {
   pub index_modules: &'a IndexModules,
+  pub import_cycles: &'a ImportCycles,
   pub metas: &'a mut LinkingMetadataVec,
   pub symbol_db: &'a mut SymbolRefDb,
   pub options: &'a SharedOptions,
@@ -1959,6 +1966,16 @@ impl BindImportsAndExportsContext<'_> {
     // TODO: Deal with https://github.com/evanw/esbuild/blob/109449e5b80886f7bc7fc7e0cee745a0221eef8d/internal/linker/linker.go#L3062-L3072
 
     if matches!(importee.exports_kind, ExportsKind::CommonJs) {
+      // The preserved ESM chunk already exports module.exports as its default. Bind to it
+      // directly so a reader in a cycle can use it before the importer's own body runs.
+      if let Some(symbol) = self.metas[importee.idx].preserved_cjs_default_ref
+        && importer.should_consider_node_esm_spec_for_static_import()
+        && matches!(&named_import.imported, Specifier::Literal(name) if name == "default")
+        && !self.import_cycles.imports_finish_before_evaluation(self.index_modules, importer.idx)
+        && !self.import_cycles.same_cycle(self.index_modules, importer.idx, importee.idx)
+      {
+        return ImportStatus::Found { symbol, potentially_ambiguous_export_star_refs: vec![] };
+      }
       return ImportStatus::CommonJS;
     }
 

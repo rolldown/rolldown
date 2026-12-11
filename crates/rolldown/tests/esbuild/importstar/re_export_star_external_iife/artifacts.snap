@@ -21,7 +21,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## entry.js
 
 ```js
-(function() {
+var mod = (function(exports) {
+	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	var foo = require("foo");
 	Object.keys(foo).forEach((k) => {
 		if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
@@ -29,6 +30,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 			get: () => foo[k]
 		});
 	});
-})();
+	return exports;
+})({});
 
 ```

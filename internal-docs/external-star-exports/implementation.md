@@ -44,6 +44,7 @@ One walk in the generate stage decides which live entry chunks re-export which e
   - `chunk_import_ranks` ranks an empty entry facade's entry-module host chunk ahead of direct re-export shortcut chunks when the facade has entry-level externals.
 - **ESM** (`render_esm_chunk_imports`). `render_esm_chunk_imports` emits `export * from` in place for externals in `hoisted_entry_external_imports`, `render_esm` prints the remaining `entry_level_external_module_idx` re-exports, and `has_evaluation_phase_import` mirrors `external_star_needs_chunk_import` so `experimental.importDefer` keeps bare imports for external star records that need a chunk import.
 - **CJS, IIFE, UMD.** `render_cjs_chunk_imports` emits `var <name> = require(...)` at the `static_imports` position for CJS externals in `hoisted_entry_external_imports` (and binds direct bare imports of entry-level externals so `Object.keys(<name>)` never hits `ReferenceError`). `render_chunk_exports` merges keys for CJS, IIFE, and UMD, skipping `var <name> = require(...)` when already bound.
+- **Export mode.** `compute_chunk_output_exports` counts each entry-level external as an export named `*<stable id>`, as Rollup does, so an entry with entry-level externals is never in `default` or `none` mode. IIFE and UMD count them in `has_exports`.
 - **Guards.** The order-wrap facade collapse, dynamic-entry namespace extraction, deferred-import facade selection, `preserveModules` export-mode selection, and inline common chunk selection check `entry_level_external_module_idx`.
 
 ## Tests

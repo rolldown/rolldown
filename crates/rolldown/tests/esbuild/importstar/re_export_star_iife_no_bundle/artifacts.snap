@@ -1,12 +1,22 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
+# warnings
+
+## MISSING_NAME_OPTION_FOR_IIFE_EXPORT
+
+```text
+[MISSING_NAME_OPTION_FOR_IIFE_EXPORT] If you do not supply "output.name", you may not be able to access the exports of an IIFE bundle.
+
+```
+
 # Assets
 
 ## entry.js
 
 ```js
-(function() {
+(function(exports) {
+	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	var foo = require("foo");
 	Object.keys(foo).forEach((k) => {
 		if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
@@ -14,6 +24,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 			get: () => foo[k]
 		});
 	});
-})();
+	return exports;
+})({});
 
 ```

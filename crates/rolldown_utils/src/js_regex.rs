@@ -294,7 +294,7 @@ fn build_regex_crate_pattern(pattern: &str, engine_flags: &str) -> Option<String
       }
       b'[' => {
         out.push_str(&pattern[last_copied..i]);
-        i = rewrite_char_class(pattern, i, has_u, &mut out)?;
+        i = rewrite_char_class(pattern, i, has_i, has_u, &mut out)?;
         last_copied = i;
       }
       _ => i += 1,
@@ -309,8 +309,12 @@ fn next_char_end(s: &str, pos: usize) -> usize {
   pos + s[pos..].chars().next().map_or(1, char::len_utf8)
 }
 
-fn has_hex_digits(bytes: &[u8], pos: usize, count: usize) -> bool {
-  bytes.get(pos..pos + count).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
+fn parse_hex_byte(bytes: &[u8], pos: usize) -> Option<u8> {
+  let pair = bytes.get(pos..pos + 2)?;
+  pair
+    .iter()
+    .all(u8::is_ascii_hexdigit)
+    .then(|| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
 }
 
 fn scan_braced(bytes: &[u8], pos: usize, pred: fn(&u8) -> bool) -> Option<usize> {
@@ -324,28 +328,62 @@ fn scan_braced(bytes: &[u8], pos: usize, pred: fn(&u8) -> bool) -> Option<usize>
   (j > pos + 1 && bytes.get(j) == Some(&b'}')).then_some(j + 1)
 }
 
-/// Scans one ECMAScript `ClassAtom` inside `[...]`, returning `(shorthand_replacement, next_pos)`,
+#[derive(Clone, Copy)]
+enum ClassAtom {
+  Word,
+  NonWord,
+  Digit,
+  NonDigit,
+  Space,
+  NonSpace,
+  Ascii(u8),
+  NonAscii,
+}
+
+impl ClassAtom {
+  fn shorthand_replacement(self) -> Option<&'static str> {
+    match self {
+      Self::Word => Some("[0-9A-Za-z_]"),
+      Self::NonWord => Some("[^0-9A-Za-z_]"),
+      Self::Digit => Some("[0-9]"),
+      Self::NonDigit => Some("[^0-9]"),
+      _ => None,
+    }
+  }
+}
+
+/// Scans one ECMAScript `ClassAtom` inside `[...]`, returning `(atom, next_pos)`,
 /// or `None` to fall back to `regress` on syntax that differs from Rust `regex`.
-fn scan_class_atom(
-  pattern: &str,
-  pos: usize,
-  has_u: bool,
-) -> Option<(Option<&'static str>, usize)> {
+fn scan_class_atom(pattern: &str, pos: usize, has_u: bool) -> Option<(ClassAtom, usize)> {
   let bytes = pattern.as_bytes();
   match bytes[pos] {
     b'[' => None,
     b'\\' => match *bytes.get(pos + 1)? {
-      b'w' => Some((Some("[0-9A-Za-z_]"), pos + 2)),
-      b'W' => Some((Some("[^0-9A-Za-z_]"), pos + 2)),
-      b'd' => Some((Some("[0-9]"), pos + 2)),
-      b'D' => Some((Some("[^0-9]"), pos + 2)),
+      b'w' => Some((ClassAtom::Word, pos + 2)),
+      b'W' => Some((ClassAtom::NonWord, pos + 2)),
+      b'd' => Some((ClassAtom::Digit, pos + 2)),
+      b'D' => Some((ClassAtom::NonDigit, pos + 2)),
+      b's' => Some((ClassAtom::Space, pos + 2)),
+      b'S' => Some((ClassAtom::NonSpace, pos + 2)),
+      b'n' => Some((ClassAtom::Ascii(b'\n'), pos + 2)),
+      b'r' => Some((ClassAtom::Ascii(b'\r'), pos + 2)),
+      b't' => Some((ClassAtom::Ascii(b'\t'), pos + 2)),
+      b'f' => Some((ClassAtom::Ascii(0x0c), pos + 2)),
+      b'v' => Some((ClassAtom::Ascii(0x0b), pos + 2)),
       b'b' | b'B' | b'c' | b'U' => None,
-      b'x' => has_hex_digits(bytes, pos + 2, 2).then_some((None, pos + 4)),
+      b'x' => {
+        let val = parse_hex_byte(bytes, pos + 2)?;
+        Some((if val.is_ascii() { ClassAtom::Ascii(val) } else { ClassAtom::NonAscii }, pos + 4))
+      }
       b'u' => {
         if has_u && let Some(end) = scan_braced(bytes, pos + 2, u8::is_ascii_hexdigit) {
-          return Some((None, end));
+          return Some((ClassAtom::NonAscii, end));
         }
-        has_hex_digits(bytes, pos + 2, 4).then_some((None, pos + 6))
+        let hi = parse_hex_byte(bytes, pos + 2)?;
+        let lo = parse_hex_byte(bytes, pos + 4)?;
+        let atom =
+          if hi == 0 && lo.is_ascii() { ClassAtom::Ascii(lo) } else { ClassAtom::NonAscii };
+        Some((atom, pos + 6))
       }
       b'p' | b'P' => {
         if !has_u {
@@ -354,12 +392,134 @@ fn scan_class_atom(
         let end = scan_braced(bytes, pos + 2, |&b| {
           b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'=')
         })?;
-        Some((None, end))
+        Some((ClassAtom::NonAscii, end))
       }
-      _ => Some((None, next_char_end(pattern, pos + 1))),
+      c if c.is_ascii() && !c.is_ascii_alphanumeric() => Some((ClassAtom::Ascii(c), pos + 2)),
+      c if c.is_ascii() => None,
+      _ => Some((ClassAtom::NonAscii, next_char_end(pattern, pos + 1))),
     },
-    _ => Some((None, next_char_end(pattern, pos))),
+    b if b.is_ascii() => Some((ClassAtom::Ascii(b), pos + 1)),
+    _ => Some((ClassAtom::NonAscii, next_char_end(pattern, pos))),
   }
+}
+
+fn push_wrapped_class_item(raw: &str, out: &mut String) {
+  out.push('[');
+  if raw.starts_with('^') {
+    out.push('\\');
+  }
+  out.push_str(raw);
+  out.push(']');
+}
+
+/// Rewrites a character class under non-`u` `i` that mixes `\w` with non-ASCII items
+/// or `\W` with ASCII letters so `\w`/`\W` do not fold `ſ`/`K` via outer `(?i)`.
+fn rewrite_non_u_i_mixed_class(
+  pattern: &str,
+  body_start: usize,
+  body_end: usize,
+  negated: bool,
+  has_word: bool,
+  out: &mut String,
+) -> Option<()> {
+  let bytes = pattern.as_bytes();
+  let mut pos = body_start;
+
+  if negated {
+    // Negated class with `\W` and ASCII letters: `\W` already excludes all non-ASCII
+    // characters, so only `[0-9A-Za-z_]` minus ASCII-folded exclusions can match.
+    out.push_str("(?i-u:[0-9A-Za-z_--[");
+    while pos < body_end {
+      let atom_start = pos;
+      let (atom, atom_end) = scan_class_atom(pattern, pos, false)?;
+      if atom_end < body_end && bytes[atom_end] == b'-' && atom_end + 1 < body_end {
+        let (rhs, rhs_end) = scan_class_atom(pattern, atom_end + 1, false)?;
+        match (atom, rhs) {
+          (ClassAtom::Ascii(_), ClassAtom::Ascii(_)) => {
+            push_wrapped_class_item(&pattern[atom_start..rhs_end], out);
+          }
+          (ClassAtom::Ascii(_), ClassAtom::NonAscii) => {
+            out.push('[');
+            if pattern[atom_start..atom_end].starts_with('^') {
+              out.push('\\');
+            }
+            out.push_str(&pattern[atom_start..atom_end]);
+            out.push_str("-\\x7F]");
+          }
+          // Non-ASCII ranges may be reversed (e.g. `[\u0100-\u00ff]`); let `regress` validate.
+          _ => return None,
+        }
+        pos = rhs_end;
+      } else {
+        match atom {
+          ClassAtom::NonWord | ClassAtom::Space | ClassAtom::NonAscii => {}
+          ClassAtom::Digit => out.push_str("[0-9]"),
+          ClassAtom::NonDigit => out.push_str("[A-Za-z_]"),
+          ClassAtom::NonSpace | ClassAtom::Word => out.push_str("[0-9A-Za-z_]"),
+          ClassAtom::Ascii(_) => push_wrapped_class_item(&pattern[atom_start..atom_end], out),
+        }
+        pos = atom_end;
+      }
+    }
+    out.push_str("]])");
+    return Some(());
+  }
+
+  // Positive class mixing `\w` with non-ASCII items, or `\W` with ASCII letters:
+  // keep ASCII-closed items inside `(?-i:[...])` and fold remaining items under outer `(?i)`.
+  let mut nocase = String::from(if has_word { "[0-9A-Za-z_]" } else { "[^0-9A-Za-z_]" });
+  let mut icase = String::new();
+  while pos < body_end {
+    let atom_start = pos;
+    let (atom, atom_end) = scan_class_atom(pattern, pos, false)?;
+    if atom_end < body_end && bytes[atom_end] == b'-' && atom_end + 1 < body_end {
+      let (rhs, rhs_end) = scan_class_atom(pattern, atom_end + 1, false)?;
+      if has_word {
+        match (atom, rhs) {
+          (ClassAtom::Ascii(_), ClassAtom::Ascii(_)) => {
+            push_wrapped_class_item(&pattern[atom_start..rhs_end], &mut nocase);
+          }
+          (ClassAtom::Ascii(_), ClassAtom::NonAscii) => {
+            nocase.push('[');
+            if pattern[atom_start..atom_end].starts_with('^') {
+              nocase.push('\\');
+            }
+            nocase.push_str(&pattern[atom_start..atom_end]);
+            nocase.push_str("-\\x7F]");
+            icase.push_str("[\\u{80}-");
+            icase.push_str(&pattern[atom_end + 1..rhs_end]);
+            icase.push(']');
+          }
+          _ => push_wrapped_class_item(&pattern[atom_start..rhs_end], &mut icase),
+        }
+      } else {
+        push_wrapped_class_item(&pattern[atom_start..rhs_end], &mut icase);
+      }
+      pos = rhs_end;
+    } else {
+      match atom {
+        ClassAtom::Word | ClassAtom::NonWord => {}
+        ClassAtom::Digit => nocase.push_str("[0-9]"),
+        ClassAtom::NonDigit => nocase.push_str("[^0-9]"),
+        ClassAtom::Space => nocase.push_str("\\s"),
+        ClassAtom::NonSpace => nocase.push_str("\\S"),
+        ClassAtom::Ascii(b) if has_word || !b.is_ascii_alphabetic() => {
+          push_wrapped_class_item(&pattern[atom_start..atom_end], &mut nocase);
+        }
+        ClassAtom::Ascii(_) | ClassAtom::NonAscii => {
+          push_wrapped_class_item(&pattern[atom_start..atom_end], &mut icase);
+        }
+      }
+      pos = atom_end;
+    }
+  }
+
+  out.push_str("(?:(?-i:[");
+  out.push_str(&nocase);
+  out.push_str("])|[");
+  out.push_str(&icase);
+  out.push_str("])");
+  Some(())
 }
 
 /// Rewrites an ECMAScript character class starting at `class_start` (`'['`) into `out`,
@@ -367,13 +527,16 @@ fn scan_class_atom(
 fn rewrite_char_class(
   pattern: &str,
   class_start: usize,
+  has_i: bool,
   has_u: bool,
   out: &mut String,
 ) -> Option<usize> {
   let bytes = pattern.as_bytes();
   let mut pos = class_start + 1;
+  let out_class_start = out.len();
   out.push('[');
-  if bytes.get(pos) == Some(&b'^') {
+  let negated = bytes.get(pos) == Some(&b'^');
+  if negated {
     out.push('^');
     pos += 1;
   }
@@ -382,6 +545,10 @@ fn rewrite_char_class(
     return None;
   }
 
+  let body_start = pos;
+  let (mut has_word, mut has_non_word, mut has_ascii_letter, mut has_non_ascii) =
+    (false, false, false, false);
+
   while pos < bytes.len() && bytes[pos] != b']' {
     // Rust `regex` treats `--`, `&&`, and `~~` inside `[...]` as set operators.
     if matches!(bytes[pos], b'&' | b'~' | b'-') && bytes.get(pos + 1) == Some(&bytes[pos]) {
@@ -389,7 +556,7 @@ fn rewrite_char_class(
     }
 
     let atom_start = pos;
-    let (shorthand, atom_end) = scan_class_atom(pattern, pos, has_u)?;
+    let (atom, atom_end) = scan_class_atom(pattern, pos, has_u)?;
 
     if bytes.get(atom_end) == Some(&b'-') && bytes.get(atom_end + 1).is_some_and(|&b| b != b']') {
       if bytes[atom_start] == b'-'
@@ -399,16 +566,40 @@ fn rewrite_char_class(
       {
         return None;
       }
-      let (rhs_shorthand, rhs_end) = scan_class_atom(pattern, atom_end + 1, has_u)?;
-      if shorthand.is_some() || rhs_shorthand.is_some() {
+      let (rhs, rhs_end) = scan_class_atom(pattern, atom_end + 1, has_u)?;
+      if atom.shorthand_replacement().is_some() || rhs.shorthand_replacement().is_some() {
         return None;
+      }
+      match (atom, rhs) {
+        (ClassAtom::Ascii(lo), ClassAtom::Ascii(hi)) => {
+          has_ascii_letter |= (lo <= b'Z' && hi >= b'A') || (lo <= b'z' && hi >= b'a');
+        }
+        (ClassAtom::Ascii(lo), ClassAtom::NonAscii) => {
+          has_non_ascii = true;
+          has_ascii_letter |= lo <= b'z';
+        }
+        _ => {
+          has_non_ascii = true;
+          has_ascii_letter = true;
+        }
       }
       out.push_str(&pattern[atom_start..rhs_end]);
       pos = rhs_end;
     } else {
-      match shorthand {
-        Some(repl) => out.push_str(repl),
-        None => out.push_str(&pattern[atom_start..atom_end]),
+      match atom.shorthand_replacement() {
+        Some(repl) => {
+          has_word |= matches!(atom, ClassAtom::Word);
+          has_non_word |= matches!(atom, ClassAtom::NonWord);
+          out.push_str(repl);
+        }
+        None => {
+          match atom {
+            ClassAtom::Ascii(b) => has_ascii_letter |= b.is_ascii_alphabetic(),
+            ClassAtom::NonAscii => has_non_ascii = true,
+            _ => {}
+          }
+          out.push_str(&pattern[atom_start..atom_end]);
+        }
       }
       pos = atom_end;
     }
@@ -418,6 +609,18 @@ fn rewrite_char_class(
     return None;
   }
   out.push(']');
+
+  // Under non-`u` `i`, `\w`/`\W` must stay strictly ASCII (no `ſ`/`K` folding).
+  if has_i && !has_u && (has_word || has_non_word) {
+    if (has_word && (has_non_word || !has_non_ascii)) || (has_non_word && !has_ascii_letter) {
+      out.insert_str(out_class_start, "(?-i:");
+      out.push(')');
+    } else if !(negated && has_word) {
+      out.truncate(out_class_start);
+      rewrite_non_u_i_mixed_class(pattern, body_start, pos, negated, has_word, out)?;
+    }
+  }
+
   Some(pos + 1)
 }
 
@@ -648,11 +851,35 @@ mod test {
   #[test]
   fn flags_and_iu_word_boundaries() {
     check_cases(&[
-      // Non-`u` `i`: `\w`, `\W`, `\b`, `\D` stay ASCII (no `ſ`/`K` folding)
+      // Non-`u` `i`: `\w`, `\W`, `\b`, `\D` and `[\w]`/`[\W]` stay ASCII (no `ſ`/`K` folding)
       (r"\w", "i", false, &["a", "A", "_"], &["é", "\u{017f}", "\u{212a}"]),
       (r"\W", "i", false, &["é", "\u{017f}", "\u{212a}"], &["a", "A", "s", "k"]),
       ("\\b\u{017f}", "i", false, &["a\u{017f}"], &["\u{017f}a"]),
-      (r"[\W]", "i", false, &["é"], &["a", "s", "k"]),
+      (r"[\w]", "i", false, &["a", "A", "_"], &["é", "\u{017f}", "\u{212a}"]),
+      (r"[\w-]+", "i", false, &["foo-bar", "-"], &["é", "\u{017f}", "\u{212a}"]),
+      (r"[\W]", "i", false, &["é", "\u{017f}", "\u{212a}"], &["a", "s", "k", "_"]),
+      (r"[^\w]", "i", false, &["é", "\u{017f}", "\u{212a}"], &["a", "s", "k", "_"]),
+      (r"[^\W]", "i", false, &["a", "A", "s", "k", "_"], &["é", "\u{017f}", "\u{212a}"]),
+      (r"[\W_]", "i", false, &["_", "é", "\u{017f}", "\u{212a}"], &["a", "s", "k"]),
+      (r"[^\W_]", "i", false, &["a", "s", "k"], &["_", "é", "\u{017f}", "\u{212a}"]),
+      (r"[é\w]", "i", false, &["é", "É", "a", "s"], &["\u{017f}", "\u{212a}", "à"]),
+      (r"[és\w]", "i", false, &["é", "É", "s", "S"], &["\u{017f}", "\u{212a}", "à"]),
+      (r"[a\W]", "i", false, &["a", "A", "é", "\u{017f}", "\u{212a}"], &["b", "s", "k", "_"]),
+      (r"[s\W]", "i", false, &["s", "S", "é", "\u{017f}", "\u{212a}"], &["a", "k", "_"]),
+      (r"[^a\w]", "i", false, &["é", "\u{017f}", "\u{212a}"], &["a", "A", "s", "k"]),
+      (r"[^a\W]", "i", false, &["b", "B", "s", "k", "_"], &["a", "A", "é", "\u{017f}", "\u{212a}"]),
+      (r"[^s\W]", "i", false, &["a", "A", "k", "_"], &["s", "S", "é", "\u{017f}", "\u{212a}"]),
+      (
+        r"[^a-m\W]",
+        "i",
+        false,
+        &["n", "Z", "s", "0", "_"],
+        &["a", "M", "k", "é", "\u{017f}", "\u{212a}"],
+      ),
+      (r"[^é\W]", "i", false, &["a", "s", "k", "_"], &["é", "É", "\u{017f}", "\u{212a}"]),
+      (r"[a-é\w]", "i", false, &["a", "A", "é", "É", "s"], &["\u{017f}", "\u{212a}", "ÿ"]),
+      (r"[\w\W]", "i", false, &["a", "é", "\u{017f}", "\n"], &[]),
+      (r"[^\w\W]", "i", false, &[], &["a", "é", "\u{017f}", "\n"]),
       (r"\D", "i", false, &["١", "a"], &["5"]),
       // `u` alone stays ASCII on the fast engine
       (r"\w", "u", false, &["a"], &["é", "\u{017f}", "\u{212a}"]),
@@ -676,5 +903,9 @@ mod test {
     assert!(!reg.uses_ecma());
     assert_eq!(reg.replace("éfoo-42!", "$2:$1"), "é42:foo!");
     assert_eq!(reg.replace("é-١٢", "$2:$1"), "é-١٢");
+
+    // Reversed ranges inside non-`u` `i` shorthand classes still error.
+    HybridRegex::with_flags(r"[\w\Wz-a]", "i").unwrap_err();
+    HybridRegex::with_flags(r"[^a\W\u0100-\u00ff]", "i").unwrap_err();
   }
 }

@@ -1,0 +1,42 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// log.js
+var log;
+function init_log() {
+	return (init_log = __esmState((() => {
+		log = [];
+	}), () => []))(arguments[0]);
+}
+// p.js
+var p_exports = /* @__PURE__ */ __exportAll({ value: () => "p" });
+var p_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_p), p_exports), p_exports);
+function init_p() {
+	return (init_p = __esmState((() => {
+		init_log(init_p);
+		log.push("p");
+	}), () => [init_log]))(arguments[0]);
+}
+// q.js
+var q_exports = /* @__PURE__ */ __exportAll({ value: () => "q" });
+var q_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_q), q_exports), q_exports);
+function init_q() {
+	return (init_q = __esmState((() => {
+		init_log(init_q);
+		log.push("q");
+	}), () => [init_log]))(arguments[0]);
+}
+// main.js
+init_log();
+const ns = await (globalThis.usePForDeferTest ? (async () => p_deferred)() : (async () => q_deferred)());
+log.push("after import");
+const value = ns.value;
+export { log, value };
+
+```

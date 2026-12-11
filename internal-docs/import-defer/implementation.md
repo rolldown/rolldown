@@ -318,6 +318,7 @@ The splits do not run with `strictExecutionOrder`, `preserveModules`, dev mode, 
 `import.defer('./x.js')` gives a promise for the deferred namespace object of `x.js`. The call loads the chunk of `x.js` and evaluates nothing. When the closure of `x.js` reaches a top-level `await`, the promise first waits for the modules with top-level `await`, as a static deferred import does (see "Top-level await").
 
 - The pre-processor lowers a call to `import()`, with a warning, when the specifier is not a string literal or a template literal with no expressions (`NonStaticSpecifier` in `crates/rolldown/src/utils/tweak_ast_for_scanning.rs`). The bundler does not know the target of such a call, so it cannot wrap a closure for it. The pre-processor also lowers a call with a `/* @vite-ignore */` comment, with a warning (`IgnoredByComment`). The scanner adds no import record for such a call (`is_import_expr_ignored_by_comment`), so the build cannot defer its module either.
+- Before these checks, the pre-processor splits `import.defer(c ? 'a' : 'b')` into `c ? import.defer('a') : import.defer('b')`, as it does for `import()`. Each call keeps the phase, so the checks above apply to each call. A call with a `/* @vite-ignore */` comment is not split.
 - The finalizer removes the phase from each import expression (`crates/rolldown/src/module_finalizers/impl_visit_mut.rs`). A call that the build keeps gets a new form (see below). In a build that falls back, each call becomes `import()`.
 - `wrap_import_defer_closures` (`crates/rolldown/src/stages/link_stage/wrapping.rs`) takes the ES module target of each call as the target of a closure, as for the static form, and sets `dynamic_defer_target` (`crates/rolldown/src/types/linking_metadata.rs`). `track_import_defer_modules` also follows these records. A JSON target loses its wrapper later (see "Link stage"), so the call gives its deferred namespace object with no init call. A CommonJS target makes the build fall back (see "Whole-build fallback").
 - `create_exports_for_ecma_modules` keeps `x_deferred` for each target, because the form of the call reads it. `reference_needed_symbols` adds `__esmGatherDynamic` when the target reaches a top-level `await`.
@@ -350,6 +351,7 @@ Tests:
 - `dynamic_json_target`, `dynamic_json_target_eager_and_deferred` and `dynamic_json_target_strict_user_entry`: JSON targets.
 - `preserve_modules` and `user_entry_dynamic_target`: a call with `preserveModules`, and a call of a user-defined entry.
 - `non_literal_specifier` and `vite_ignore_specifier`: the warnings for a specifier that is not static and for a call with a `/* @vite-ignore */` comment.
+- `dynamic_conditional_specifier`: a call with a conditional specifier defers the module of the branch that runs.
 - The Node test `packages/rolldown/tests/import-defer-fallback.test.ts`: the fallback for an external target in `iife` output, for a CommonJS target, and for a module with no module syntax with `codeSplitting: false`, and a kept call.
 - The test262 tests in `language/expressions/dynamic-import/import-defer` (`crates/rolldown/tests/integration/test262.rs`).
 

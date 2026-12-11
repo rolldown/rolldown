@@ -31,6 +31,14 @@ owns an Emscripten module, an emnapi context and a linear memory.
   `wasm.emscripten.environment` set to `web,worker` and links into
   `src/emscripten-web` (not committed). TypeScript reads
   `src/workerd-emscripten-loader.d.ts`, so type checks do not need those files.
+- `build-binding.ts` builds std for `wasm32-unknown-emscripten` with
+  `-Zbuild-std` (`RUSTC_BOOTSTRAP=1`, needs the `rust-src` component). Rustup's
+  prebuilt std for this target is built with another Emscripten version (3.1.68
+  in the target's documentation), and Emscripten's ABI can change between
+  versions. std, core and alloc get `opt-level = 3`, like the prebuilt std:
+  `release-wasi`'s `"s"` made builds 2-4% slower. The binding then has no Wasm
+  exception instructions at all (the prebuilt std kept 264 unused legacy `try`
+  blocks under `panic=abort`).
 - `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd.ts` into one
   `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
   writes `workerd.d.mts`; the `.wasm` and `src/workerd-wasm.d.ts` are copied

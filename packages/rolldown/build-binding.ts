@@ -28,9 +28,11 @@ if (emscriptenWeb && argsOptions.target !== EMSCRIPTEN_TARGET) {
   throw new Error(`${EMSCRIPTEN_WEB_FLAG} needs --target ${EMSCRIPTEN_TARGET}`);
 }
 const outputDir = emscriptenWeb ? './src/emscripten-web' : './src';
+const emscriptenStdOptions = configureEmscriptenStd(argsOptions);
 
 const napiArgs = {
   ...argsOptions,
+  cargoOptions: emscriptenStdOptions,
   outputDir,
   configPath: emscriptenWeb ? writeEmscriptenWebConfig() : argsOptions.configPath,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
@@ -77,6 +79,25 @@ function writeEmscriptenWebConfig(): string {
   const file = join(mkdtempSync(join(tmpdir(), 'rolldown-napi-')), 'napi.json');
   writeFileSync(file, JSON.stringify(napi));
   return file;
+}
+
+// Rust's prebuilt std for this target is built with another Emscripten version, whose ABI can
+// differ, so build std with the installed emsdk, as the target's documentation asks.
+// `RUSTC_BOOTSTRAP` allows the unstable `build-std` on the pinned stable toolchain.
+function configureEmscriptenStd(options: {
+  target?: string;
+  profile?: string;
+  release?: boolean;
+}): string[] {
+  if (options.target !== EMSCRIPTEN_TARGET) return [];
+  process.env.RUSTC_BOOTSTRAP ??= '1';
+  process.env.CARGO_UNSTABLE_BUILD_STD ??= 'std,panic_abort';
+  // At the opt-level of the prebuilt std: `release-wasi`'s "s" made builds 2-4% slower.
+  const profile = options.profile ?? (options.release ? 'release' : 'dev');
+  return ['std', 'core', 'alloc'].flatMap((name) => [
+    '--config',
+    `profile.${profile}.package.${name}.opt-level=3`,
+  ]);
 }
 
 function configureWasiRustc(target: unknown): void {

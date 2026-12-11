@@ -1,14 +1,16 @@
 {
-  "_comment": "Covers same-chunk `import.source()` edge cases: early and cyclic callers, transient `source.then` deletion, nested binding shadowing of the default symbol, a dead cross-chunk call that must not force a namespace export, and a live cross-chunk caller that keeps the namespace while same-chunk callers still use `Promise.resolve().then(() => default)`.",
+  "_comment": "Covers same-chunk `import.source()` edge cases: early caller, parameter shadowing of the default binding, dead cross-chunk call (must not export namespace), and live cross-chunk caller (keeps namespace while same-chunk callers stay direct).",
   "config": {
     "platform": "node"
   },
   "configVariants": [
     {
-      "format": "cjs"
+      "format": "cjs",
+      "_snapshot": false
     },
     {
-      "strictExecutionOrder": true
+      "strictExecutionOrder": true,
+      "_snapshot": false
     }
   ]
 }

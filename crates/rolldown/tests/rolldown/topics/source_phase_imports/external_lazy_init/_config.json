@@ -1,0 +1,12 @@
+{
+  "_comment": "Merging external source-phase or namespace imports onto a wrapped module's binding must not trigger that module's init wrapper early.",
+  "config": {
+    "external": ["wasm-pkg/add.wasm", "ext-pkg"]
+  },
+  "configVariants": [
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true
+    }
+  ]
+}

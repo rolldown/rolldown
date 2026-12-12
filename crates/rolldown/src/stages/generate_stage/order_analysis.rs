@@ -1200,18 +1200,24 @@ impl GenerateStage<'_> {
     current: &FxHashSet<ModuleIdx>,
   ) -> bool {
     let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
+    let canonical_is_external_import = canonical_ref
+      .is_created_by_import_stmt_that_target_external(
+        &self.link_output.symbol_db,
+        &self.link_output.module_table.modules,
+      );
     current.contains(&symbol_ref.owner)
-      || current.contains(&canonical_ref.owner)
+      || (!canonical_is_external_import && current.contains(&canonical_ref.owner))
       || self
         .link_output
         .normal_symbol_exports_chain_map
         .get(&symbol_ref)
         .is_some_and(|refs| refs.iter().any(|ref_| current.contains(&ref_.owner)))
-      || self
-        .link_output
-        .normal_symbol_exports_chain_map
-        .get(&canonical_ref)
-        .is_some_and(|refs| refs.iter().any(|ref_| current.contains(&ref_.owner)))
+      || (!canonical_is_external_import
+        && self
+          .link_output
+          .normal_symbol_exports_chain_map
+          .get(&canonical_ref)
+          .is_some_and(|refs| refs.iter().any(|ref_| current.contains(&ref_.owner))))
   }
 
   fn is_order_sensitive(&self, module_idx: ModuleIdx) -> bool {

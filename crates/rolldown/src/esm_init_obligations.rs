@@ -246,6 +246,11 @@ pub fn collect_entry_reexported_wrapper_inits(
       if owner_meta.deferred_namespace_ref == Some(canonical_ref) {
         return None;
       }
+      // An external import binding sits at the chunk top level outside `init_x`, so reading it
+      // (including when merged onto a wrapped module's binding) needs no module initialization.
+      if canonical_ref.is_created_by_import_stmt_that_target_external(symbol_db, modules) {
+        return None;
+      }
       let canonical_wrapper_ref = symbol_db.canonical_ref_for(wrapper_ref);
       // Emission may only call a wrapper the chunk declares or imports; anything else would
       // render as a dangling identifier. Registration passes `None`: it runs before chunk names
@@ -407,6 +412,11 @@ fn collect_esm_init_targets_for_record(
   let mut targets = Vec::new();
   let record = &ctx.importer.import_records[rec_idx];
   let Some(importee_idx) = record.resolved_module else { return targets };
+  // Reading a binding of an external needs no bundled module to be initialized, even if that
+  // binding was merged onto a wrapped module's external import.
+  if ctx.modules[importee_idx].is_external() {
+    return targets;
+  }
   let importee_meta = &ctx.metas[importee_idx];
   let routes_reexport_records =
     ctx.order_wrap_state.has_consumer_local_reexport_records(importee_idx);
@@ -917,6 +927,11 @@ fn add_wrapped_esm_init_target_for_symbol(
   // evaluate `x`: an access through the object evaluates it. An import of a re-exported deferred
   // namespace (`export { ns }`) reaches this symbol.
   if meta.deferred_namespace_ref == Some(canonical_ref) {
+    return;
+  }
+  // An external import binding sits at the chunk top level outside `init_x`, so reading it
+  // (including when merged onto a wrapped module's binding) needs no module initialization.
+  if canonical_ref.is_created_by_import_stmt_that_target_external(ctx.symbol_db, ctx.modules) {
     return;
   }
   let transparent_order_wrapper =

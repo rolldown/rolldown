@@ -794,17 +794,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .insert(SymbolRefFlags::NeverReadsThis);
   }
 
-  fn add_local_default_export(&mut self, local: SymbolId, span: Span) {
-    // The default symbol ref never get reassigned.
-    let symbol_ref: SymbolRef = (self.immutable_ctx.idx, local).into();
-    symbol_ref.flags_mut(&mut self.result.symbol_ref_db).insert(SymbolRefFlags::IsNotReassigned);
-
-    self.result.named_exports.insert(
-      "default".into(),
-      LocalExport { referenced: symbol_ref, span, came_from_commonjs: false },
-    );
-  }
-
   /// Record `export { [imported] as [export_name] } from ...` statement.
   ///
   /// Notice that we will pretend
@@ -1184,7 +1173,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
 
     self.declare_normal_symbol_ref(reference);
-    self.add_local_default_export(reference, span);
+    self.add_local_export("default", reference, span);
   }
 
   fn scan_import_decl(&mut self, decl: &ImportDeclaration) {

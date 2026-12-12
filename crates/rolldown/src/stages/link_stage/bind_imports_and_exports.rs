@@ -395,6 +395,8 @@ impl LinkStage<'_> {
           &mut module_stack,
           None,
           None,
+          None,
+          &mut FxHashMap::default(),
         );
       }
       meta.resolved_exports = resolved_exports;
@@ -716,6 +718,11 @@ impl LinkStage<'_> {
     }
   }
 
+  /// `cjs_host` is the first CommonJS module on the `export *` path to `module_idx`. Its
+  /// `module.exports` provides every name below it at runtime. `cjs_host_by_name` records it for
+  /// each name found below a CommonJS module, to tell an ambiguous name from the branches of a
+  /// conditional `module.exports = require(...)`.
+  #[expect(clippy::too_many_arguments)]
   fn add_exports_for_export_star(
     normal_modules: &IndexModules,
     resolve_exports: &mut FxHashMap<CompactStr, ResolvedExport>,
@@ -724,6 +731,8 @@ impl LinkStage<'_> {
     module_stack: &mut Vec<ModuleIdx>,
     root_record: Option<ImportRecordIdx>,
     shimmed_exports: Option<&LinkingMetadataVec>,
+    cjs_host: Option<ModuleIdx>,
+    cjs_host_by_name: &mut FxHashMap<CompactStr, ModuleIdx>,
   ) {
     if module_stack.contains(&module_idx) {
       return;
@@ -759,6 +768,8 @@ impl LinkStage<'_> {
       // if matches!(dep_module.exports_kind, ExportsKind::CommonJs) {
       //   continue;
       // }
+      let dep_cjs_host = cjs_host
+        .or_else(|| matches!(dep_module.exports_kind, ExportsKind::CommonJs).then_some(dep_id));
 
       let exports = dep_module
         .named_exports
@@ -800,6 +811,14 @@ impl LinkStage<'_> {
                 .cjs_conflicting_symbol_refs
                 .get_or_insert(Box::default())
                 .push(referenced);
+              // A name outside any CommonJS module comes from the module that owns it.
+              let existing_host = cjs_host_by_name
+                .get(exported_name)
+                .copied()
+                .unwrap_or(resolved_export.symbol_ref.owner);
+              if dep_cjs_host.unwrap_or(referenced.owner) != existing_host {
+                resolved_export.ambiguous_across_commonjs = true;
+              }
             } else {
               resolved_export
                 .potentially_ambiguous_symbol_refs
@@ -810,6 +829,9 @@ impl LinkStage<'_> {
         } else {
           resolve_exports
             .insert(exported_name.clone(), ResolvedExport::new(referenced, came_from_commonjs));
+          if let Some(host) = dep_cjs_host {
+            cjs_host_by_name.insert(exported_name.clone(), host);
+          }
           if let Some(root_record) = root_record
             && let Some(map) = star_export_record_by_name.as_deref_mut()
           {
@@ -826,6 +848,8 @@ impl LinkStage<'_> {
         module_stack,
         root_record,
         shimmed_exports,
+        dep_cjs_host,
+        cjs_host_by_name,
       );
     }
 
@@ -876,6 +900,8 @@ impl LinkStage<'_> {
           &mut vec![],
           None,
           Some(&self.metas),
+          None,
+          &mut FxHashMap::default(),
         );
         Some((module.idx, exports, records))
       })

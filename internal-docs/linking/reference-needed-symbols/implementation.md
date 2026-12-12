@@ -81,6 +81,13 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → __reExport(index_exports, __toESM(require_foo()));
   ```
 
+  In CommonJS output, a user-defined entry whose `export *` chain reaches a bundled CommonJS module references its own namespace object (`entry_copies_namespace_to_exports`, set in `create_exports_for_ecma_modules`). This keeps the `__reExport` calls even with `treeshake.commonjs`, and the entry chunk copies the namespace onto `exports` (`render_chunk_exports`), as it does for an `export *` of an external module. The copy skips names that are ambiguous between ES module `export *` targets. It is left out, and the names stay missing, when the copy could be wrong or unused:
+  - IIFE and UMD output, and `output.exports` set to `default` or `none` or resolving to `default`: there may be no `exports` object to fill.
+  - `preserveModules`, or another user-defined entry on the chain: the chunk of that other module would export its namespace object as an extra export, and a cycle of entries can leave the namespace in another chunk.
+  - The namespace object ends up in another chunk anyway: `render_chunk_exports` checks this and skips the copy.
+
+  The copy also skips a name that two different modules provide when at least one of them is CommonJS (`ResolvedExport::ambiguous_across_commonjs`), as Node does. `add_exports_for_export_star` sets it: each name below a CommonJS module belongs to the first CommonJS module on its `export *` path, whose `module.exports` provides it at runtime. So the branches of one module's conditional `module.exports = require(...)` are not ambiguous, but two sibling CommonJS modules are. Names the linker cannot see statically are still copied first-wins.
+
 - **`Import`, `WrapKind::Esm`, not reexport** — push `wrapper_ref` (`init_foo`); `side_effect = importee.side_effects.has_side_effects()`.
 
   ```js

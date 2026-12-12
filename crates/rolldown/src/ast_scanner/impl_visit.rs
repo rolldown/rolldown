@@ -796,6 +796,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              computed_write_target: None,
+              in_strict_scope: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -819,6 +821,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               }
               // The chain holds the nearest ancestors, so its last prop is at this index.
               let write_target = self.member_expr_write_kind(self.visit_path.len() - props.len());
+              let computed_write_target = if write_target.is_none() {
+                self.direct_computed_member_write_at(props.len() + 1, node_id).map(|(kind, _)| kind)
+              } else {
+                None
+              };
+              let in_strict_scope = (write_target.is_some() || computed_write_target.is_some())
+                && self.is_in_authored_strict_scope();
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -827,20 +836,39 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 object_ref_type: ty,
                 reference_id: ident_ref.reference_id.get(),
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
-                is_write: is_member_write || write_target.is_some(),
+                is_write: is_member_write
+                  || write_target.is_some()
+                  || computed_write_target.is_some(),
                 write_target,
+                computed_write_target,
+                in_strict_scope,
               });
             }
-          } else if is_member_write
-            && matches!(
-              ty,
-              MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
-            )
-          {
-            // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
-            // Mark the import symbol so all CJS exports of the target module won't be inlined.
-            let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
-            *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+          } else {
+            if let Some((kind, member_span)) =
+              self.direct_computed_member_write_at(1, ident_ref.node_id())
+              && !self.is_in_authored_strict_scope()
+            {
+              self.result.dynamic_import_member_writes.push(
+                rolldown_common::DynamicImportMemberWrite {
+                  stmt_idx: self.current_stmt_idx,
+                  symbol_ref: root_symbol_id,
+                  span: member_span,
+                  kind,
+                },
+              );
+            }
+            if is_member_write
+              && matches!(
+                ty,
+                MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
+              )
+            {
+              // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
+              // Mark the import symbol so all CJS exports of the target module won't be inlined.
+              let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
+              *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+            }
           }
         }
         if !is_inserted_before {
@@ -881,6 +909,71 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       super::IdentifierReferenceKind::Other => {}
     }
+  }
+
+  /// Returns the write kind and span when `visit_path[len - depth_from_end]` is a
+  /// `ComputedMemberExpression` whose `object` is `expected_object_node_id` and that is itself
+  /// written to or deleted (e.g. `ns[key] = 2`, `ns[key] ??= 2`, `delete ns.inner[key]`,
+  /// excluding `obj[ns] = 2`).
+  fn direct_computed_member_write_at(
+    &self,
+    depth_from_end: usize,
+    expected_object_node_id: oxc::semantic::NodeId,
+  ) -> Option<(rolldown_common::ComputedMemberWriteKind, Span)> {
+    let idx = self.visit_path.len().checked_sub(depth_from_end)?;
+    let AstKind::ComputedMemberExpression(expr) = self.visit_path[idx] else {
+      return None;
+    };
+    if expr.object.get_inner_expression().node_id() != expected_object_node_id {
+      return None;
+    }
+    let kind = match self.member_expr_write_kind(idx)? {
+      rolldown_common::MemberExprWriteKind::Delete => {
+        rolldown_common::ComputedMemberWriteKind::MayNoop
+      }
+      rolldown_common::MemberExprWriteKind::Assign => {
+        if self.computed_member_write_is_conditional(idx) {
+          rolldown_common::ComputedMemberWriteKind::MayNoop
+        } else {
+          rolldown_common::ComputedMemberWriteKind::UnconditionalAssign
+        }
+      }
+    };
+    Some((kind, expr.span))
+  }
+
+  /// Returns `true` when an assignment to the computed member expression at `member_idx` can
+  /// succeed at runtime without writing (short-circuiting logical assignments `??=`, `||=`, `&&=`,
+  /// or zero-iteration `for-of` / `for-in` loops).
+  fn computed_member_write_is_conditional(&self, member_idx: usize) -> bool {
+    let mut cursor = member_idx;
+    while let Some(parent_idx) = cursor.checked_sub(1) {
+      match self.visit_path[parent_idx] {
+        AstKind::AssignmentExpression(expr) => return expr.operator.is_logical(),
+        AstKind::ForOfStatement(_) | AstKind::ForInStatement(_) => return true,
+        AstKind::ArrayAssignmentTarget(_)
+        | AstKind::ObjectAssignmentTarget(_)
+        | AstKind::AssignmentTargetPropertyProperty(_)
+        | AstKind::AssignmentTargetRest(_)
+        | AstKind::AssignmentTargetWithDefault(_) => {
+          cursor = parent_idx;
+        }
+        _ => return false,
+      }
+    }
+    false
+  }
+
+  /// Returns `true` when the current node is inside a `class` or a function/arrow with its own
+  /// `"use strict"` directive, which stays strict even when bundled into a sloppy non-ESM chunk.
+  fn is_in_authored_strict_scope(&self) -> bool {
+    self.visit_path.iter().any(|kind| match kind {
+      AstKind::Class(_) => true,
+      AstKind::FunctionBody(body) => {
+        body.directives.iter().any(oxc::ast::ast::Directive::is_use_strict)
+      }
+      _ => false,
+    })
   }
 
   fn process_global_identifier_ref_by_ancestor(

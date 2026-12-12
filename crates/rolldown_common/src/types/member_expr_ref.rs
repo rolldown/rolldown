@@ -37,6 +37,14 @@ pub struct MemberExprRef {
   /// How the recorded expression (`object_ref` plus `prop_and_span_list`) is itself written, if it
   /// is. `ns.a[k] = 1` records only `ns.a`, so `is_write` is true but this is `None`.
   pub write_target: Option<MemberExprWriteKind>,
+  /// How an immediately following computed property (`ns.a[k] = 1`, `ns.a[k] ??= 1`,
+  /// `delete ns.a[k]`) is written, when `prop_and_span_list` stopped right before that computed
+  /// member expression and that expression is itself the write target (not a deeper write like
+  /// `ns.a[k].b = 1`).
+  pub computed_write_target: Option<ComputedMemberWriteKind>,
+  /// Whether this write target is already inside an authored strict scope (a `class` body or a
+  /// function/arrow with a `"use strict"` directive), which remains strict inside sloppy chunks.
+  pub in_strict_scope: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,6 +53,15 @@ pub enum MemberExprWriteKind {
   Assign,
   /// `delete ns.a`, `delete ns?.a`
   Delete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComputedMemberWriteKind {
+  /// Unconditional computed assignment (`ns[k] = 1`, `ns[k] += 1`, `ns[k]++`).
+  UnconditionalAssign,
+  /// Computed write or delete that may succeed without mutating the namespace (`delete ns[k]`,
+  /// `ns[k] ??= 1`, `ns[k] ||= 1`, `ns[k] &&= 1`, `for (ns[k] of items)`, `for (ns[k] in obj)`).
+  MayNoop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

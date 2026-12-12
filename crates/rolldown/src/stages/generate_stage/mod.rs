@@ -17,8 +17,9 @@ use rolldown_std_utils::{
   strip_path_prefix_to_slash,
 };
 use rolldown_utils::{
-  dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator, index_vec_ext::IndexVecExt as _,
-  indexmap::FxIndexSet, node_style_absolute, rayon::ParallelIterator as _, url::clean_url,
+  concat_string, dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator,
+  index_vec_ext::IndexVecExt as _, indexmap::FxIndexSet, node_style_absolute,
+  rayon::ParallelIterator as _, url::clean_url,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath as _;
@@ -698,7 +699,15 @@ impl<'a> GenerateStage<'a> {
     let mut chunk_export_data = Vec::new();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
       if let Some(entry_module) = self.export_mode_module(chunk, &cyclic_modules) {
-        let export_names = get_chunk_export_names(chunk, self.link_output);
+        let mut export_names = get_chunk_export_names(chunk, self.link_output);
+        // Like Rollup, each external that the entry re-exports with `export *` counts as an
+        // export named `*<id>`, so the chunk keeps an `exports` object for its keys.
+        export_names.extend(chunk.entry_level_external_module_idx.iter().map(|&idx| {
+          let external =
+            self.link_output.module_table[idx].as_external().expect("should be external module");
+          CompactStr::from(concat_string!("*", external.stable_id.as_str()))
+        }));
+        export_names.sort_unstable();
         chunk_export_data.push((chunk_idx, entry_module, export_names));
       }
     }

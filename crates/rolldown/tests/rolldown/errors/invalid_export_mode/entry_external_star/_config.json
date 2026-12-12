@@ -1,0 +1,8 @@
+{
+  "config": {
+    "exports": "default",
+    "format": "cjs",
+    "external": ["node:path"]
+  },
+  "expectError": true
+}

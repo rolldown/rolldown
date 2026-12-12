@@ -1869,11 +1869,16 @@ impl GenerateStage<'_> {
     {
       return;
     }
+    let is_external_import_binding = symbol_ref.is_created_by_import_stmt_that_target_external(
+      &self.link_output.symbol_db,
+      &self.link_output.module_table.modules,
+    );
     if !self.options.is_strict_execution_order_enabled() {
       // Off-strict keeps main's exact shape: lowering never mutates the chunk graph, so the
       // liveness guards below can never fire.
       depended_symbols.insert(symbol_ref);
-      if matches!(meta.wrap_kind(), WrapKind::Esm)
+      if !is_external_import_binding
+        && matches!(meta.wrap_kind(), WrapKind::Esm)
         && let Some(wrapper_ref) = meta.wrapper_ref
         && wrapper_ref != symbol_ref
       {
@@ -1911,7 +1916,7 @@ impl GenerateStage<'_> {
         return;
       }
       depended_symbols.insert(symbol_ref);
-      if target.wrapper_ref != symbol_ref && target_is_live {
+      if !is_external_import_binding && target.wrapper_ref != symbol_ref && target_is_live {
         depended_symbols.insert(target.wrapper_ref);
       }
       return;

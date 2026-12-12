@@ -83,7 +83,7 @@ impl SymbolRef {
 
     let Some(module_idx) = owner
       .named_imports
-      .get(self)
+      .get(&canonical_ref)
       .and_then(|named_import| owner.import_records[named_import.record_idx].resolved_module)
     else {
       return false;

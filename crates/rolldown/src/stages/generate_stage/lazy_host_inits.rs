@@ -123,23 +123,45 @@ impl OtherImporterMinPos {
   }
 }
 
+/// Indexed `declined` statements built lazily when memoizing repeating candidates across passes.
+struct DeclinedMemoIndex {
+  /// All `declined` statements grouped by importer (sorted, deduped) so `RootOrderWalk` stops at
+  /// any candidate statement, including leaf-root candidates.
+  by_module: FxHashMap<ModuleIdx, Vec<StmtInfoIdx>>,
+  /// Non-leaf `declined` statements eligible as cross-importer preceders on later passes.
+  non_leaf_stmts: FxHashSet<(ModuleIdx, StmtInfoIdx)>,
+}
+
+/// Recording mode for [`RootOrderWalk`]: either streaming a pass's delta stayed statements against
+/// all needed candidates, or collecting all `declined` statements that can precede a single
+/// repeating candidate for memoization across subsequent fixed-point passes.
+enum WalkRecorder<'a> {
+  Stream {
+    other_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
+    cands_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>>,
+    blocked: &'a [bool],
+    /// `(start_clock, importer, chunk_pos)` for non-leaf delta stayed statements in DFS start order.
+    stayed_by_start: &'a mut Vec<(usize, ModuleIdx, usize)>,
+    /// `(end_imports_clock, cand_idx)` for unblocked needed candidates in DFS post-import order.
+    cands_by_end: &'a mut Vec<(usize, usize)>,
+  },
+  MemoizeOne {
+    cand_stmt: (ModuleIdx, StmtInfoIdx),
+    declined_stmts: &'a FxHashSet<(ModuleIdx, StmtInfoIdx)>,
+    preceders: &'a mut FxHashSet<(ModuleIdx, StmtInfoIdx)>,
+  },
+}
+
 /// Mutable state for a single native-ESM depth-first walk from a non-leaf chunk root.
 struct RootOrderWalk<'a> {
   chunk_graph: &'a ChunkGraph,
   link_output: &'a LinkStageOutput,
   chunk_idx: ChunkIdx,
   tracked_by_module: &'a FxHashMap<ModuleIdx, Vec<StmtInfoIdx>>,
-  other_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
-  leaf_roots: &'a FxHashSet<ModuleIdx>,
-  cands_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>>,
-  blocked: &'a [bool],
   visited: &'a mut FxHashSet<ModuleIdx>,
   remaining_cands: usize,
   clock: usize,
-  /// `(start_clock, importer, chunk_pos)` for non-leaf stayed statements in DFS start order.
-  stayed_by_start: &'a mut Vec<(usize, ModuleIdx, usize)>,
-  /// `(end_imports_clock, cand_idx)` for unblocked needed candidates in DFS post-import order.
-  cands_by_end: &'a mut Vec<(usize, usize)>,
+  recorder: WalkRecorder<'a>,
 }
 
 impl RootOrderWalk<'_> {
@@ -229,27 +251,43 @@ impl RootOrderWalk<'_> {
   }
 
   fn record_stmt_start(&mut self, cur: ModuleIdx, s_idx: StmtInfoIdx) {
-    if !self.leaf_roots.contains(&cur)
-      && let Some(&chunk_pos) = self.other_by_stmt.get(&(cur, s_idx))
-    {
-      self.stayed_by_start.push((self.clock, cur, chunk_pos));
-      self.clock += 1;
+    match &mut self.recorder {
+      WalkRecorder::Stream { other_by_stmt, stayed_by_start, .. } => {
+        if let Some(&chunk_pos) = other_by_stmt.get(&(cur, s_idx)) {
+          stayed_by_start.push((self.clock, cur, chunk_pos));
+          self.clock += 1;
+        }
+      }
+      WalkRecorder::MemoizeOne { declined_stmts, preceders, .. } => {
+        if declined_stmts.contains(&(cur, s_idx)) {
+          preceders.insert((cur, s_idx));
+        }
+      }
     }
   }
 
   fn record_stmt_end(&mut self, cur: ModuleIdx, s_idx: StmtInfoIdx) {
-    if let Some(cand_indices) = self.cands_by_stmt.get(&(cur, s_idx)) {
-      let end_imports = self.clock;
-      let mut recorded = false;
-      for &cand_idx in cand_indices {
-        if !self.blocked[cand_idx] {
-          self.cands_by_end.push((end_imports, cand_idx));
-          self.remaining_cands -= 1;
-          recorded = true;
+    match &mut self.recorder {
+      WalkRecorder::Stream { cands_by_stmt, blocked, cands_by_end, .. } => {
+        if let Some(cand_indices) = cands_by_stmt.get(&(cur, s_idx)) {
+          let end_imports = self.clock;
+          let mut recorded = false;
+          for &cand_idx in cand_indices {
+            if !blocked[cand_idx] {
+              cands_by_end.push((end_imports, cand_idx));
+              self.remaining_cands -= 1;
+              recorded = true;
+            }
+          }
+          if recorded {
+            self.clock += 1;
+          }
         }
       }
-      if recorded {
-        self.clock += 1;
+      WalkRecorder::MemoizeOne { cand_stmt, .. } => {
+        if (cur, s_idx) == *cand_stmt {
+          self.remaining_cands = 0;
+        }
       }
     }
   }
@@ -1775,41 +1813,83 @@ impl LazyHostInitPlanner<'_> {
     let mut root_partition: Option<(FxHashSet<ModuleIdx>, Vec<ModuleIdx>)> = None;
     let mut own_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
     let mut other_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> = FxHashMap::default();
+    let mut leaf_root_limits = OtherImporterMinPos::new();
+    let mut ever_walked_cands: FxHashSet<(ModuleIdx, StmtInfoIdx)> = FxHashSet::default();
+    let mut memoized_preceders: FxHashMap<
+      (ModuleIdx, StmtInfoIdx),
+      FxHashSet<(ModuleIdx, StmtInfoIdx)>,
+    > = FxHashMap::default();
+    let mut declined_memo_index: Option<DeclinedMemoIndex> = None;
+    let mut walk_passes = 0usize;
     let mut stayed_cursor = 0;
     loop {
+      let mut tightened_stmts: Vec<((ModuleIdx, StmtInfoIdx), usize)> = vec![];
       for entry in &stayed[stayed_cursor..] {
         own_limits
           .entry(entry.importer)
           .and_modify(|limit| *limit = (*limit).min(entry.effective_pos))
           .or_insert(entry.effective_pos);
-        other_by_stmt
-          .entry((entry.importer, entry.stmt_idx))
-          .and_modify(|limit| *limit = (*limit).min(entry.chunk_pos))
-          .or_insert(entry.chunk_pos);
+        let key = (entry.importer, entry.stmt_idx);
+        let tightened = match other_by_stmt.entry(key) {
+          std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(entry.chunk_pos);
+            true
+          }
+          std::collections::hash_map::Entry::Occupied(mut slot) => {
+            if entry.chunk_pos < *slot.get() {
+              *slot.get_mut() = entry.chunk_pos;
+              true
+            } else {
+              false
+            }
+          }
+        };
+        if tightened {
+          tightened_stmts.push((key, entry.chunk_pos));
+        }
       }
       stayed_cursor = stayed.len();
 
-      let mut leaf_root_limits = OtherImporterMinPos::new();
-      let mut checked_other_limits = OtherImporterMinPos::new();
+      // Any candidate surviving earlier passes was already checked against every non-leaf stayed
+      // statement present then, so each pass only needs to check newly added or tightened non-leaf
+      // stayed statements (`delta_other_by_stmt`).
+      let mut delta_other_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> =
+        FxHashMap::default();
+      let mut delta_other_limits = OtherImporterMinPos::new();
       let has_cross_importer_stayed = own_limits.len() > 1
         || own_limits
           .keys()
           .next()
           .is_some_and(|imp| declined.iter().zip(&active).any(|(c, &a)| a && c.importer != *imp));
       if has_cross_importer_stayed {
+        let first_partition = root_partition.is_none();
         let (leaf_roots, _) =
           root_partition.get_or_insert_with(|| self.partition_declined_init_chunk_roots(chunk_idx));
-        for (&(importer, _), &chunk_pos) in &other_by_stmt {
-          if leaf_roots.contains(&importer) {
-            leaf_root_limits.record(importer, chunk_pos);
-          } else {
-            checked_other_limits.record(importer, chunk_pos);
+        if first_partition {
+          for (&(importer, stmt_idx), &chunk_pos) in &other_by_stmt {
+            if leaf_roots.contains(&importer) {
+              leaf_root_limits.record(importer, chunk_pos);
+            } else {
+              delta_other_by_stmt.insert((importer, stmt_idx), chunk_pos);
+              delta_other_limits.record(importer, chunk_pos);
+            }
+          }
+        } else {
+          for (key, chunk_pos) in tightened_stmts {
+            let chunk_pos = other_by_stmt[&key].min(chunk_pos);
+            if leaf_roots.contains(&key.0) {
+              leaf_root_limits.record(key.0, chunk_pos);
+            } else {
+              delta_other_by_stmt.insert(key, chunk_pos);
+              delta_other_limits.record(key.0, chunk_pos);
+            }
           }
         }
       }
 
       let mut blocked = vec![false; declined.len()];
-      let mut needed_cands = vec![];
+      let mut fresh_cands = vec![];
+      let mut unmemoized_repeat_cands = vec![];
       for (idx, cand) in declined.iter().enumerate() {
         if !active[idx] {
           continue;
@@ -1818,21 +1898,77 @@ impl LazyHostInitPlanner<'_> {
         let leaf_limit = leaf_root_limits.min_excluding(cand.importer);
         if cand.position >= own_limit.min(leaf_limit) {
           blocked[idx] = true;
-        } else if cand.position >= checked_other_limits.min_excluding(cand.importer) {
-          needed_cands.push(idx);
+        } else if cand.position >= delta_other_limits.min_excluding(cand.importer) {
+          let cand_stmt = (cand.importer, cand.stmt_idx);
+          if let Some(preceders) = memoized_preceders.get(&cand_stmt) {
+            if delta_other_by_stmt.iter().any(|(&(other_imp, other_stmt), &chunk_pos)| {
+              other_imp != cand.importer
+                && cand.position >= chunk_pos
+                && preceders.contains(&(other_imp, other_stmt))
+            }) {
+              blocked[idx] = true;
+            }
+          } else if ever_walked_cands.contains(&cand_stmt) {
+            unmemoized_repeat_cands.push(idx);
+          } else {
+            fresh_cands.push(idx);
+          }
         }
       }
-      if !needed_cands.is_empty() {
-        let (leaf_roots, non_leaf_roots) = root_partition
+
+      if !unmemoized_repeat_cands.is_empty() {
+        let mut distinct_repeats: Vec<(ModuleIdx, StmtInfoIdx)> = unmemoized_repeat_cands
+          .iter()
+          .map(|&idx| (declined[idx].importer, declined[idx].stmt_idx))
+          .collect();
+        distinct_repeats.sort_unstable();
+        distinct_repeats.dedup();
+        // Memoize repeating candidates once the number of streaming passes reaches their count
+        // (2-competitive: avoids both O(K^2) on large 2-pass batches and O(P * R * N) on deep
+        // multi-pass cascades with a few surviving candidates).
+        if walk_passes >= distinct_repeats.len() {
+          let (leaf_roots, non_leaf_roots) = root_partition
+            .as_ref()
+            .expect("root_partition is populated whenever repeat candidates exist");
+          self.memoize_declined_preceders(
+            chunk_idx,
+            leaf_roots,
+            non_leaf_roots,
+            declined,
+            &distinct_repeats,
+            &mut declined_memo_index,
+            &mut memoized_preceders,
+          );
+          for idx in unmemoized_repeat_cands {
+            let cand = &declined[idx];
+            let preceders = &memoized_preceders[&(cand.importer, cand.stmt_idx)];
+            if delta_other_by_stmt.iter().any(|(&(other_imp, other_stmt), &chunk_pos)| {
+              other_imp != cand.importer
+                && cand.position >= chunk_pos
+                && preceders.contains(&(other_imp, other_stmt))
+            }) {
+              blocked[idx] = true;
+            }
+          }
+        } else {
+          fresh_cands.extend(unmemoized_repeat_cands);
+        }
+      }
+
+      if !fresh_cands.is_empty() {
+        let (_, non_leaf_roots) = root_partition
           .as_ref()
-          .expect("root_partition is populated whenever needed_cands is non-empty");
+          .expect("root_partition is populated whenever fresh_cands is non-empty");
+        for &idx in &fresh_cands {
+          ever_walked_cands.insert((declined[idx].importer, declined[idx].stmt_idx));
+        }
+        walk_passes += 1;
         self.mark_non_leaf_blocked_candidates(
           chunk_idx,
           non_leaf_roots,
           declined,
-          &needed_cands,
-          leaf_roots,
-          &other_by_stmt,
+          &fresh_cands,
+          &delta_other_by_stmt,
           &mut blocked,
         );
       }
@@ -1945,28 +2081,23 @@ impl LazyHostInitPlanner<'_> {
   }
 
   /// Streams each root in `non_leaf_roots` once in native ESM depth-first order for the candidates
-  /// in `needed_cands`, immediately folding each root's stayed-statement constraints into `blocked`
-  /// without retaining per-root maps across roots. Each root stops as soon as every remaining
-  /// unblocked candidate in `needed_cands` has recorded its post-import timestamp, while roots that
-  /// miss any remaining candidate walk to completion so their stayed statements constrain all
-  /// unvisited candidates.
-  #[expect(clippy::too_many_arguments)]
+  /// in `needed_cands`, immediately folding each root's delta stayed-statement constraints into
+  /// `blocked` without retaining per-root maps across roots. Newly blocked candidates also
+  /// propagate their `chunk_pos` immediately within the sweep so same-root fixed-point chains
+  /// collapse in a single pass.
   fn mark_non_leaf_blocked_candidates(
     &self,
     chunk_idx: ChunkIdx,
     non_leaf_roots: &[ModuleIdx],
     declined: &[DeclinedInit],
     needed_cands: &[usize],
-    leaf_roots: &FxHashSet<ModuleIdx>,
     other_by_stmt: &FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
     blocked: &mut [bool],
   ) {
     let mut tracked_by_module: FxHashMap<ModuleIdx, Vec<StmtInfoIdx>> = FxHashMap::default();
     let mut cands_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>> = FxHashMap::default();
     for &(importer, stmt_idx) in other_by_stmt.keys() {
-      if !leaf_roots.contains(&importer) {
-        tracked_by_module.entry(importer).or_default().push(stmt_idx);
-      }
+      tracked_by_module.entry(importer).or_default().push(stmt_idx);
     }
     for &cand_idx in needed_cands {
       let cand = &declined[cand_idx];
@@ -2001,15 +2132,16 @@ impl LazyHostInitPlanner<'_> {
         link_output: self.link_output,
         chunk_idx,
         tracked_by_module: &tracked_by_module,
-        other_by_stmt,
-        leaf_roots,
-        cands_by_stmt: &cands_by_stmt,
-        blocked,
         visited: &mut visited,
         remaining_cands: remaining_needed.len(),
         clock: 0,
-        stayed_by_start: &mut stayed_by_start,
-        cands_by_end: &mut cands_by_end,
+        recorder: WalkRecorder::Stream {
+          other_by_stmt,
+          cands_by_stmt: &cands_by_stmt,
+          blocked,
+          stayed_by_start: &mut stayed_by_start,
+          cands_by_end: &mut cands_by_end,
+        },
       };
       walk.visit(root);
       let missed_any_cand = walk.remaining_cands > 0;
@@ -2030,9 +2162,15 @@ impl LazyHostInitPlanner<'_> {
           min_all_stayed = min_all_stayed.min(chunk_pos);
           stayed_cursor += 1;
         }
-        if declined[cand_idx].position >= min_pos.min_excluding(declined[cand_idx].importer) {
+        let cand = &declined[cand_idx];
+        if cand.position >= min_pos.min_excluding(cand.importer) {
           blocked[cand_idx] = true;
           newly_blocked = true;
+          // Every later distinct-importer candidate in `cands_by_end` (and every unvisited
+          // candidate when `missed_any_cand`) runs after `cand` starts, so propagating `cand`
+          // immediately collapses same-root fixed-point chains into one pass.
+          min_pos.record(cand.importer, cand.chunk_pos);
+          min_all_stayed = min_all_stayed.min(cand.chunk_pos);
         }
       }
 
@@ -2054,6 +2192,62 @@ impl LazyHostInitPlanner<'_> {
       if newly_blocked {
         remaining_needed.retain(|&cand_idx| !blocked[cand_idx]);
       }
+    }
+  }
+
+  /// Populates `memoized_preceders` for each candidate statement in `cand_stmts`, collecting all
+  /// non-leaf `declined` statements that can execute before it on any root in `non_leaf_roots`.
+  #[expect(clippy::too_many_arguments)]
+  fn memoize_declined_preceders(
+    &self,
+    chunk_idx: ChunkIdx,
+    leaf_roots: &FxHashSet<ModuleIdx>,
+    non_leaf_roots: &[ModuleIdx],
+    declined: &[DeclinedInit],
+    cand_stmts: &[(ModuleIdx, StmtInfoIdx)],
+    declined_memo_index: &mut Option<DeclinedMemoIndex>,
+    memoized_preceders: &mut FxHashMap<
+      (ModuleIdx, StmtInfoIdx),
+      FxHashSet<(ModuleIdx, StmtInfoIdx)>,
+    >,
+  ) {
+    let memo_index = declined_memo_index.get_or_insert_with(|| {
+      let mut by_module: FxHashMap<ModuleIdx, Vec<StmtInfoIdx>> = FxHashMap::default();
+      let mut non_leaf_stmts: FxHashSet<(ModuleIdx, StmtInfoIdx)> = FxHashSet::default();
+      for cand in declined {
+        by_module.entry(cand.importer).or_default().push(cand.stmt_idx);
+        if !leaf_roots.contains(&cand.importer) {
+          non_leaf_stmts.insert((cand.importer, cand.stmt_idx));
+        }
+      }
+      for list in by_module.values_mut() {
+        list.sort_unstable();
+        list.dedup();
+      }
+      DeclinedMemoIndex { by_module, non_leaf_stmts }
+    });
+    let mut visited = FxHashSet::default();
+    for &cand_stmt in cand_stmts {
+      let mut preceders = FxHashSet::default();
+      for &root in non_leaf_roots {
+        visited.clear();
+        let mut walk = RootOrderWalk {
+          chunk_graph: self.chunk_graph,
+          link_output: self.link_output,
+          chunk_idx,
+          tracked_by_module: &memo_index.by_module,
+          visited: &mut visited,
+          remaining_cands: 1,
+          clock: 0,
+          recorder: WalkRecorder::MemoizeOne {
+            cand_stmt,
+            declined_stmts: &memo_index.non_leaf_stmts,
+            preceders: &mut preceders,
+          },
+        };
+        walk.visit(root);
+      }
+      memoized_preceders.insert(cand_stmt, preceders);
     }
   }
 

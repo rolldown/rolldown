@@ -8,17 +8,18 @@ use crate::esm_init_obligations::{
 use crate::utils::chunk::conflict_resolver::{ConflictResolver, deconflict_order_key};
 use crate::utils::chunk::determine_export_mode::classify_export_mode;
 use crate::utils::chunk::normalize_preserve_entry_signature;
-use crate::utils::external_import_interop::external_import_needs_interop;
+use crate::utils::external_import_interop::record_external_ref_interop;
 use itertools::{Itertools, multizip};
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind, ImportKind,
-  ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason, NamedImport,
-  NormalModule, OutputExports, OutputFormat, PostChunkOptimizationOperation,
-  PreserveEntrySignatures, RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord,
-  RuntimeHelper, StaticImport, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
-  UsedSymbolRefs, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind,
+  ExternalInteropUse, ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx,
+  ModuleNamespaceIncludedReason, ModuleType, NamedImport, NormalModule, OutputExports,
+  OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, RUNTIME_HELPER_NAMES,
+  ResolvedExport, ResolvedImportRecord, RuntimeHelper, StaticImport, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder,
+  UsedSymbolRefsView, WrapKind,
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -34,6 +35,8 @@ type IndexChunkDependedSymbols = IndexVec<ChunkIdx, FxIndexSet<SymbolRef>>;
 type IndexChunkImportsFromExternalModules =
   IndexVec<ChunkIdx, FxHashMap<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>>;
 type IndexChunkAllImportsFromExternalModules = IndexVec<ChunkIdx, FxIndexSet<ModuleIdx>>;
+type IndexChunkExternalInterop =
+  IndexVec<ChunkIdx, FxHashMap<ModuleIdx, (ExternalInteropUse, bool)>>;
 type IndexChunkExportedSymbols = IndexVec<ChunkIdx, FxHashMap<SymbolRef, Vec<CompactStr>>>;
 type IndexCrossChunkImports = IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>;
 type IndexCrossChunkDynamicImports = IndexVec<ChunkIdx, FxIndexSet<ChunkIdx>>;
@@ -65,6 +68,7 @@ pub(super) struct CrossChunkLinkState {
   pub(super) index_chunk_direct_imports_from_external_modules: IndexChunkImportsFromExternalModules,
   pub(super) index_chunk_indirect_imports_from_external_modules:
     IndexChunkAllImportsFromExternalModules,
+  index_chunk_external_interop: IndexChunkExternalInterop,
   index_imports_from_other_chunks: IndexImportsFromOtherChunks,
   index_cross_chunk_imports: IndexCrossChunkImports,
   pub(super) index_cross_chunk_dynamic_imports: IndexCrossChunkDynamicImports,
@@ -213,6 +217,7 @@ impl GenerateStage<'_> {
       index_chunk_exported_symbols,
       mut index_chunk_direct_imports_from_external_modules,
       mut index_chunk_indirect_imports_from_external_modules,
+      index_chunk_external_interop,
       index_imports_from_other_chunks,
       index_cross_chunk_imports,
       index_cross_chunk_dynamic_imports,
@@ -379,6 +384,7 @@ impl GenerateStage<'_> {
       index_cross_chunk_dynamic_imports,
       index_chunk_dynamic_imports_from_external_modules,
       index_chunk_indirect_imports_from_external_modules.iter_mut(),
+      index_chunk_external_interop,
     ))
     .par_bridge()
     .for_each(
@@ -391,6 +397,7 @@ impl GenerateStage<'_> {
         cross_chunk_dynamic_imports,
         dynamic_imports_from_external_modules,
         chunk_indirect_imports_from_external_modules,
+        chunk_external_interop,
       )| {
         // deduplicated
         for (module_idx, _) in &imports_from_external_modules {
@@ -406,6 +413,7 @@ impl GenerateStage<'_> {
           dynamic_imports_from_external_modules.into_iter().collect::<Vec<_>>();
         chunk.import_symbol_from_external_modules =
           std::mem::take(chunk_indirect_imports_from_external_modules);
+        chunk.external_interop = chunk_external_interop;
       },
     );
 
@@ -579,6 +587,40 @@ impl GenerateStage<'_> {
           if module_table[module_idx].is_external() {
             external_ranks.insert(module_idx, take_rank());
           }
+        }
+      }
+    }
+    if let ChunkKind::EntryPoint { module: entry_idx, .. } = chunk.kind
+      && chunk_graph.module_to_chunk[entry_idx].is_some_and(|host| host != chunk_idx)
+    {
+      // Rank non-runtime chunks backing a facade entry's re-exports after its host chunk (rank 0)
+      // so a cross-chunk re-export cannot jump ahead of the host via `exec_order` and flip a cycle.
+      let meta = &self.link_output.metas[entry_idx];
+      let symbol_db = &self.link_output.symbol_db;
+      let mut owners: Vec<ModuleIdx> = meta
+        .referenced_symbols_by_entry_point_chunk
+        .iter()
+        .map(|(sym, _)| symbol_db.canonical_ref_resolving_namespace(*sym).owner)
+        .chain(
+          collect_entry_reexported_wrapper_inits(
+            entry_idx,
+            meta,
+            &self.link_output.metas,
+            &module_table.modules,
+            symbol_db,
+            None,
+          )
+          .into_iter()
+          .map(|init| init.wrapper_ref.owner),
+        )
+        .filter(|&owner| owner != runtime_idx)
+        .collect();
+      owners.sort_unstable_by_key(|&owner| module_table[owner].exec_order());
+      for owner in owners {
+        if let Some(importee) = chunk_graph.module_to_chunk[owner]
+          && importee != chunk_idx
+        {
+          ranks.entry(importee).or_insert_with(&mut take_rank);
         }
       }
     }
@@ -1118,6 +1160,8 @@ impl GenerateStage<'_> {
     // Used for cjs,umd,iife only
     let mut index_chunk_indirect_imports_from_external_modules: IndexChunkAllImportsFromExternalModules =
       index_vec![FxIndexSet::<ModuleIdx>::default(); chunk_graph.chunk_table.len()];
+    let mut index_chunk_external_interop: IndexChunkExternalInterop =
+      index_vec![FxHashMap::default(); chunk_graph.chunk_table.len()];
 
     let mut index_imports_from_other_chunks: IndexImportsFromOtherChunks = index_vec![FxHashMap::<ChunkIdx, Vec<CrossChunkImportItem>>::default(); chunk_graph.chunk_table.len()];
     let mut index_cross_chunk_imports: IndexCrossChunkImports =
@@ -1150,19 +1194,21 @@ impl GenerateStage<'_> {
       &mut index_chunk_direct_imports_from_external_modules,
       &mut index_cross_chunk_dynamic_imports,
       &mut index_chunk_dynamic_imports_from_external_modules,
+      &mut index_chunk_external_interop,
       used_symbol_refs_view,
       order_state,
+      &order_live_symbols,
       final_esm_init_metadata,
     );
 
     self.compute_chunk_imports(
       chunk_graph,
       &index_chunk_depended_symbols,
-      &index_chunk_direct_imports_from_external_modules,
       &mut index_chunk_exported_symbols,
       &mut index_cross_chunk_imports,
       &mut index_imports_from_other_chunks,
       &mut index_chunk_indirect_imports_from_external_modules,
+      &mut index_chunk_external_interop,
       used_symbol_refs_view,
       order_state,
       &order_live_symbols,
@@ -1173,6 +1219,7 @@ impl GenerateStage<'_> {
       index_chunk_exported_symbols,
       index_chunk_direct_imports_from_external_modules,
       index_chunk_indirect_imports_from_external_modules,
+      index_chunk_external_interop,
       index_imports_from_other_chunks,
       index_cross_chunk_imports,
       index_cross_chunk_dynamic_imports,
@@ -1275,14 +1322,13 @@ impl GenerateStage<'_> {
       }
       return;
     }
-    // The finalizer rewrites `import()` specifiers through `entry_module_to_entry_chunk`, which
-    // diverges from the hosting chunk whenever the dynamic entry's facade chunk survives while
-    // another chunk hosts its body (order-wrap facade splits, or kept facades when common-chunk
-    // merging is off); record the chunk the emitted specifier actually names.
+    // The finalizer rewrites `import()` specifiers through `ChunkGraph::dynamic_import_chunk`,
+    // which diverges from the hosting chunk whenever the dynamic entry's facade chunk survives
+    // while another chunk hosts its body (order-wrap facade splits, or kept facades when
+    // common-chunk merging is off), and from the entry chunk when an emitted entry keeps its facade
+    // only for code outside the bundle; record the chunk the emitted specifier actually names.
     let importee_chunk = chunk_graph
-      .entry_module_to_entry_chunk
-      .get(&importee_module_idx)
-      .copied()
+      .dynamic_import_chunk(importee_module_idx)
       .or(chunk_graph.module_to_chunk[importee_module_idx])
       .expect("importee chunk should exist");
     if chunk_graph.module_to_chunk[importer_idx]
@@ -1304,11 +1350,15 @@ impl GenerateStage<'_> {
     index_chunk_imports_from_external_modules: &mut IndexChunkImportsFromExternalModules,
     index_cross_chunk_dynamic_imports: &mut IndexCrossChunkDynamicImports,
     index_chunk_dynamic_imports_from_external_modules: &mut IndexChunkDynamicImportsFromExternalModules,
+    index_chunk_external_interop: &mut IndexChunkExternalInterop,
     used_symbol_refs_view: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
+    order_live_symbols: &FxHashSet<SymbolRef>,
     final_esm_init_metadata: FinalEsmInitMetadataAvailability<'_>,
   ) -> SymbolChunkTable {
     let symbols = &self.link_output.symbol_db;
+    let track_external_interop = !self.options.format.keep_esm_import_export_syntax()
+      && self.link_output.used_external_symbols.has_interop_use();
 
     // Identify any module whose symbols are declared by a synthetic statement in another chunk.
     // Other same-chunk references can skip the dependency set. Debug builds check the skipped
@@ -1340,6 +1390,7 @@ impl GenerateStage<'_> {
        imports_from_external_modules: &mut FxHashMap<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>,
        cross_chunk_dynamic_imports: &mut FxIndexSet<ChunkIdx>,
        dynamic_imports_from_external_modules: &mut FxIndexSet<ModuleIdx>,
+       external_interop: &mut FxHashMap<ModuleIdx, (ExternalInteropUse, bool)>,
        local_declared_sets: &mut Vec<(ModuleIdx, SmallSymbolBitSet)>,
        cross_owner_declared: &mut Vec<(SymbolRef, ChunkIdx)>| {
         #[cfg(debug_assertions)]
@@ -1348,6 +1399,7 @@ impl GenerateStage<'_> {
           let Module::Normal(module) = &self.link_output.module_table[module_id] else {
             continue;
           };
+          let reader_is_node_esm = Some(module.should_consider_node_esm_spec_for_static_import());
           module
             .import_records
             .iter_enumerated()
@@ -1395,7 +1447,6 @@ impl GenerateStage<'_> {
                   .push((module.idx, import.clone()));
               }
             });
-
           for external_idx in namespace_star_external_imports(
             self.options.format,
             &self.link_output.module_table.modules,
@@ -1405,9 +1456,22 @@ impl GenerateStage<'_> {
             imports_from_external_modules.entry(external_idx).or_default();
           }
 
+          if track_external_interop
+            && module.meta.has_eval()
+            && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx)
+          {
+            for &local_ref in module.named_imports.keys() {
+              record_external_ref_interop(
+                external_interop,
+                self.link_output,
+                local_ref,
+                reader_is_node_esm,
+              );
+            }
+          }
+
           let module_is_in_this_chunk = chunk_graph.module_to_chunk[module.idx] == Some(chunk_id);
           let mut local_declared = SmallSymbolBitSet::default();
-
           self.link_output.stmt_infos[module.idx].iter_enumerated().for_each(
             |(stmt_info_idx, stmt_info)| {
               let is_order_runtime_stmt =
@@ -1446,27 +1510,58 @@ impl GenerateStage<'_> {
               }
 
               stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
-                let resolved = match reference_ref {
+                let (sym_ref, member_resolution) = match reference_ref {
                   rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => {
-                    Some(symbols.canonical_ref_resolving_namespace(*referenced))
+                    (Some(*referenced), None)
                   }
-                  rolldown_common::SymbolOrMemberExprRef::MemberExpr(member_expr) => member_expr
-                    .represent_symbol_ref(
-                      &self.link_output.metas[module.idx].resolved_member_expr_refs,
-                    )
-                    .map(|sym_ref| symbols.canonical_ref_resolving_namespace(sym_ref)),
+                  rolldown_common::SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+                    let resolution = member_expr
+                      .resolution(&self.link_output.metas[module.idx].resolved_member_expr_refs);
+                    let sym_ref = match resolution {
+                      Some(resolution) => resolution.resolved,
+                      None => Some(member_expr.object_ref),
+                    };
+                    (sym_ref, resolution)
+                  }
                 };
-                let Some(sym) = resolved else { return };
-                if can_skip_same_chunk(chunk_id, sym) {
+                let Some(sym_ref) = sym_ref else { return };
+                let resolved = symbols.canonical_ref_resolving_namespace(sym_ref);
+                if can_skip_same_chunk(chunk_id, resolved) {
                   #[cfg(debug_assertions)]
-                  skipped.insert(sym);
+                  skipped.insert(resolved);
                   return;
+                }
+                if track_external_interop
+                  && (used_symbol_refs_view.contains(&sym_ref)
+                    || order_live_symbols.contains(&resolved))
+                {
+                  let interop_ref = if self.link_output.module_table[sym_ref.owner].is_external()
+                    && let Some(resolution) = member_resolution
+                  {
+                    resolution
+                      .depended_refs
+                      .iter()
+                      .copied()
+                      .find(|reference| {
+                        self.link_output.module_table[reference.owner].as_normal().is_some()
+                          && symbols.canonical_ref_for(*reference) == sym_ref
+                      })
+                      .unwrap_or(sym_ref)
+                  } else {
+                    sym_ref
+                  };
+                  record_external_ref_interop(
+                    external_interop,
+                    self.link_output,
+                    interop_ref,
+                    reader_is_node_esm,
+                  );
                 }
                 self.add_depended_symbol_with_wrapped_esm_init(
                   chunk_graph,
                   order_state,
                   depended_symbols,
-                  sym,
+                  resolved,
                 );
               });
             },
@@ -1484,6 +1579,18 @@ impl GenerateStage<'_> {
             depended_symbols,
             module.idx,
           );
+          if track_external_interop {
+            for (_, overlay) in order_state.import_overlays_for_importer(module.idx) {
+              for &referenced in &overlay.referenced_symbols {
+                record_external_ref_interop(
+                  external_interop,
+                  self.link_output,
+                  referenced,
+                  reader_is_node_esm,
+                );
+              }
+            }
+          }
         }
         #[cfg(debug_assertions)]
         skipped_by_slice.lock().unwrap().push((chunk_id, skipped));
@@ -1495,6 +1602,7 @@ impl GenerateStage<'_> {
       index_chunk_imports_from_external_modules.iter_mut(),
       index_cross_chunk_dynamic_imports.iter_mut(),
       index_chunk_dynamic_imports_from_external_modules.iter_mut(),
+      index_chunk_external_interop.iter_mut(),
     ));
 
     // Chunks arrive in no fixed order; `build_symbol_chunk_table` does not depend on it.
@@ -1507,6 +1615,7 @@ impl GenerateStage<'_> {
           imports_from_external_modules,
           cross_chunk_dynamic_imports,
           dynamic_imports_from_external_modules,
+          external_interop,
         )| {
           let mut local_declared_sets = Vec::new();
           let mut cross_owner_declared = Vec::new();
@@ -1521,6 +1630,8 @@ impl GenerateStage<'_> {
                   FxHashMap::default();
                 let mut b_dyn_chunks = FxIndexSet::default();
                 let mut b_dyn_ext = FxIndexSet::default();
+                let mut b_ext_interop: FxHashMap<ModuleIdx, (ExternalInteropUse, bool)> =
+                  FxHashMap::default();
                 let mut b_local_declared = Vec::with_capacity(slice.len());
                 let mut b_cross_declared = Vec::new();
                 process_module_slice(
@@ -1530,6 +1641,7 @@ impl GenerateStage<'_> {
                   &mut b_ext_imports,
                   &mut b_dyn_chunks,
                   &mut b_dyn_ext,
+                  &mut b_ext_interop,
                   &mut b_local_declared,
                   &mut b_cross_declared,
                 );
@@ -1538,6 +1650,7 @@ impl GenerateStage<'_> {
                   b_ext_imports,
                   b_dyn_chunks,
                   b_dyn_ext,
+                  b_ext_interop,
                   b_local_declared,
                   b_cross_declared,
                 )
@@ -1550,6 +1663,7 @@ impl GenerateStage<'_> {
               b_ext_imports,
               b_dyn_chunks,
               b_dyn_ext,
+              b_ext_interop,
               b_local_declared,
               b_cross_declared,
             ) in batches
@@ -1560,6 +1674,12 @@ impl GenerateStage<'_> {
               }
               cross_chunk_dynamic_imports.extend(b_dyn_chunks);
               dynamic_imports_from_external_modules.extend(b_dyn_ext);
+              for (ext_idx, (modes, reads_node_esm)) in b_ext_interop {
+                let entry = external_interop.entry(ext_idx).or_default();
+                entry.0.node_esm |= modes.node_esm;
+                entry.0.non_node_esm |= modes.non_node_esm;
+                entry.1 |= reads_node_esm;
+              }
               local_declared_sets.extend(b_local_declared);
               cross_owner_declared.extend(b_cross_declared);
             }
@@ -1572,6 +1692,7 @@ impl GenerateStage<'_> {
               imports_from_external_modules,
               cross_chunk_dynamic_imports,
               dynamic_imports_from_external_modules,
+              external_interop,
               &mut local_declared_sets,
               &mut cross_owner_declared,
             );
@@ -1630,6 +1751,9 @@ impl GenerateStage<'_> {
               cross_owner_declared.push((declared.inner(), chunk_id));
             }
             for referenced in &synthetic.referenced_symbols {
+              if track_external_interop {
+                record_external_ref_interop(external_interop, self.link_output, *referenced, None);
+              }
               self.add_depended_symbol_with_wrapped_esm_init(
                 chunk_graph,
                 order_state,
@@ -2173,11 +2297,11 @@ impl GenerateStage<'_> {
     &self,
     chunk_graph: &ChunkGraph,
     index_chunk_depended_symbols: &IndexChunkDependedSymbols,
-    index_chunk_direct_imports_from_external_modules: &IndexChunkImportsFromExternalModules,
     index_chunk_exported_symbols: &mut IndexChunkExportedSymbols,
     index_cross_chunk_imports: &mut IndexCrossChunkImports,
     index_imports_from_other_chunks: &mut IndexImportsFromOtherChunks,
     index_chunk_indirect_imports_from_external_modules: &mut IndexChunkAllImportsFromExternalModules,
+    index_chunk_external_interop: &mut IndexChunkExternalInterop,
     used_symbol_refs_view: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
     order_live_symbols: &FxHashSet<SymbolRef>,
@@ -2202,6 +2326,8 @@ impl GenerateStage<'_> {
       } else {
         IndexVec::new()
       };
+    let track_external_interop = !self.options.format.keep_esm_import_export_syntax()
+      && self.link_output.used_external_symbols.has_interop_use();
     // For each module that has been absorbed as a facade namespace, we need to know
     // which other modules dynamically import it so we can tell whether the absorbed
     // namespace must be published cross-chunk. `EntryPoint::related_stmt_infos` only
@@ -2330,6 +2456,20 @@ impl GenerateStage<'_> {
               // (#10020).
               if self.is_inlined_json_key(self.link_output.symbol_db.canonical_ref_for(symbol)) {
                 continue;
+              }
+              if track_external_interop
+                && self.cross_chunk_symbol_is_live(
+                  used_symbol_refs_view,
+                  order_live_symbols,
+                  symbol,
+                )
+              {
+                record_external_ref_interop(
+                  &mut index_chunk_external_interop[chunk_id],
+                  self.link_output,
+                  symbol,
+                  None,
+                );
               }
               index_chunk_exported_symbols[chunk_id].entry(symbol).or_default().push(name.clone());
             }
@@ -2460,21 +2600,24 @@ impl GenerateStage<'_> {
           // related to https://github.com/rolldown/rolldown/blob/c100a53c6cfc67b4f92e230da072eef8494862ef/crates/rolldown/src/ecmascript/format/cjs.rs?plain=1#L120-L124
           let import_ref = if self.link_output.module_table[import_ref.owner].is_external() {
             index_chunk_indirect_imports_from_external_modules[chunk_id].insert(import_ref.owner);
-            if matches!(self.options.format, OutputFormat::Esm) {
-              continue;
-            }
-
-            if !index_chunk_direct_imports_from_external_modules[chunk_id]
-              .get(&import_ref.owner)
-              .is_some_and(|imports| external_import_needs_interop(imports))
+            if matches!(self.options.format, OutputFormat::Esm)
+              || !index_chunk_external_interop[chunk_id].contains_key(&import_ref.owner)
             {
               continue;
             }
 
-            // Note: `__toESM` might have been referenced during `collect_depended_symbols` for
-            // namespace or default imports from external modules. Named-only imports render as
-            // direct `require()` bindings and must not inherit another chunk's `__toESM`.
-            let to_esm_ref = self.link_output.runtime.resolve_symbol("__toESM");
+            // Note: `__toESM` (or `__toESMCached` when the external also has a lazy deferred load
+            // in CommonJS output) is only required when this chunk has a live namespace or default
+            // reference to the external module. Named-only reads stay on the raw `require()`.
+            let to_esm_ref = self.link_output.runtime.resolve_symbol(
+              if matches!(self.options.format, OutputFormat::Cjs)
+                && self.link_output.metas[import_ref.owner].has_lazy_namespace_load
+              {
+                "__toESMCached"
+              } else {
+                "__toESM"
+              },
+            );
             if symbol_chunk_table.chunk_of(to_esm_ref, &self.link_output.symbol_db).is_some() {
               // __toESM is in a chunk, so it's being used
               to_esm_ref

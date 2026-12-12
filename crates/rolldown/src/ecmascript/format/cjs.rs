@@ -3,11 +3,8 @@ use crate::utils::chunk::render_chunk_exports::{
   get_chunk_export_names_with_ctx, render_wrapped_entry_chunk,
 };
 use crate::{
-  chunk_graph::LazyHostInits,
-  ecmascript::ecma_generator::RenderedModuleSources,
-  types::generator::GenerateContext,
-  utils::chunk::render_chunk_exports::render_chunk_exports,
-  utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
+  chunk_graph::LazyHostInits, ecmascript::ecma_generator::RenderedModuleSources,
+  types::generator::GenerateContext, utils::chunk::render_chunk_exports::render_chunk_exports,
 };
 use itertools::Either;
 use rolldown_common::{AddonRenderContext, EsModuleFlag, ExportsKind, OutputExports, StaticImport};
@@ -199,7 +196,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           }
         }
       }
-      Either::Right((importee_idx, named_imports, hoisted_entry_star)) => {
+      Either::Right((importee_idx, _, hoisted_entry_star)) => {
         let importee = ctx.link_output.module_table[importee_idx]
           .as_external()
           .expect("Should be external module here");
@@ -224,17 +221,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             .canonical_name_for_or_original(importee.namespace_ref, &ctx.chunk.canonical_names);
           let external_module_symbol_name =
             escape_non_ascii(external_module_symbol_name, ascii_only);
-          // `named_imports` only covers imports written by modules that live in this chunk, so the
-          // mode set also folds in what the inclusion pass recorded for observers landing here.
-          // Deconflicting derives the mixed-mode binding names from this same call.
-          let interop_modes = chunk_external_interop_modes(
-            ctx.link_output,
-            ChunkAssignments::from_graph(ctx.chunk_graph),
-            ctx.chunk_idx,
-            importee.namespace_ref,
-            named_imports.map(Vec::as_slice),
-          );
-          if let Some(interop_modes) = interop_modes {
+          if let Some(&(interop_modes, _)) = ctx.chunk.external_interop.get(&importee_idx) {
             // A module of a deferred closure loads the external lazily with `__toESMCached`, in
             // this chunk or in another chunk (`has_lazy_namespace_load`). The binding of each chunk
             // uses the same helper and key, so all loads give one namespace object. The key is the

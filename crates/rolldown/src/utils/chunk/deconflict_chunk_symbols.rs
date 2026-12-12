@@ -9,14 +9,9 @@ use crate::{
     },
     link_stage::LinkStageOutput,
   },
-  utils::{
-    external_import_interop::{
-      ChunkAssignments, chunk_external_interop_modes, chunk_has_node_esm_reader,
-    },
-    renamer::{
-      InnerBindingNames, NestedScopeRenamer, Renamer, RootBindingKind, cjs_wrapper_fixed_params,
-      fixed_names_in_module_body,
-    },
+  utils::renamer::{
+    InnerBindingNames, NestedScopeRenamer, Renamer, RootBindingKind, cjs_wrapper_fixed_params,
+    fixed_names_in_module_body,
   },
 };
 use arcstr::ArcStr;
@@ -60,7 +55,6 @@ pub fn deconflict_chunk_symbols(
   chunk_modules_order: ChunkModulesOrderBy,
   node_require_ref: Option<SymbolRef>,
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
-  chunk_assignments: ChunkAssignments<'_>,
   finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
   inline: Option<&InlineNamingInput>,
 ) -> Option<FileInlineNames> {
@@ -305,33 +299,19 @@ pub fn deconflict_chunk_symbols(
     let externals = chunk
       .direct_imports_from_external_modules
       .iter()
-      .map(|(ext_idx, named_imports)| (*ext_idx, Some(named_imports.as_slice())))
-      .chain(indirect_externals.map(|ext_idx| (*ext_idx, None)));
-    for (ext_idx, named_imports) in externals {
-      let ext =
-        link_output.module_table[ext_idx].as_external().expect("Should be external module here");
-      let Some(modes) = chunk_external_interop_modes(
-        link_output,
-        chunk_assignments,
-        chunk_idx,
-        ext.namespace_ref,
-        named_imports,
-      ) else {
+      .map(|(ext_idx, _)| *ext_idx)
+      .chain(indirect_externals.copied());
+    for ext_idx in externals {
+      let Some(&(modes, has_node_esm_reader)) = chunk.external_interop.get(&ext_idx) else {
         continue;
       };
+      let ext =
+        link_output.module_table[ext_idx].as_external().expect("Should be external module here");
       let canonical_ref = link_output.symbol_db.canonical_ref_for(ext.namespace_ref);
-      // Both modes are needed *and* some module here will actually read the node one. Without the
-      // second test the binding is dead on arrival and only its `__toESM(mod, 1)` call survives DCE.
-      if modes.node_esm
-        && modes.non_node_esm
-        && chunk_has_node_esm_reader(
-          link_output,
-          chunk_assignments,
-          chunk_idx,
-          ext.namespace_ref,
-          named_imports,
-        )
-      {
+      // Both modes are needed *and* some module or entry export here will actually read the node
+      // binding. Without the second test the binding is dead on arrival and only its
+      // `__toESM(mod, 1)` call survives DCE.
+      if modes.node_esm && modes.non_node_esm && has_node_esm_reader {
         let original_name = canonical_ref.name(&link_output.symbol_db);
         let node_name = renamer.create_conflictless_name(original_name);
         node_mode_names.insert(canonical_ref, node_name);

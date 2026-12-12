@@ -40,6 +40,12 @@
         "src/rolldown-binding.wasi-browser.js",
         "src/{wasi,webcontainer}-*.*",
         "src/api/experimental.ts",
+        "src/workerd.ts", // the @rolldown/workerd entry, bundled by build.ts
+        // build.ts aliases src/binding.cjs and src/binding-magic-string.ts to these in that bundle
+        "src/binding-workerd-proxy.ts",
+        "src/workerd-stubs/binding-magic-string.ts",
+        // imported as ./workerd-emscripten-loader.js, which TypeScript reads from its .d.ts
+        "src/workerd-emscripten-loader.js",
       ],
       "ignore": ["src/binding.cjs", "src/rolldown-binding.wasi.cjs", "src/browser.js"],
       "ignoreDependencies": [
@@ -66,6 +72,11 @@
         "meta-info-lib", // fixture dependency in packages/rolldown/tests/behaviors/emit-debug-data
         "unused-lib", // fixture dependency in packages/rolldown/tests/behaviors/emit-debug-data
       ],
+    },
+    "packages/workerd-tests": {
+      "entry": ["worker.js"],
+      // worker.js runs inside workerd; suite.mjs serves these modules through Miniflare.
+      "ignoreUnresolved": ["./config.js", "./files.js"],
     },
     "packages/perf-kit": {
       // `lib/*.mjs` are toolkit modules: each exports its own primitives (VLQ decode,

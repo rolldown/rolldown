@@ -28,8 +28,10 @@ pub use crate::{
     HookTransformAstReturn, HookTransformReturn, Plugin,
   },
   plugin_context::{
-    LoadPluginContext, PluginContext, SharedLoadPluginContext, SharedNativePluginContext,
-    SharedTransformPluginContext, TransformPluginContext,
+    COMBINED_SOURCEMAP_AFTER_RELEASE_ERROR, LoadPluginContext, NativePluginContextImpl,
+    PluginContext, PluginContextMeta, SEND_AFTER_HOOK_ERROR, SharedLoadPluginContext,
+    SharedNativePluginContext, SharedTransformPluginContext, TransformPluginContext,
+    WeakPluginContext,
   },
   plugin_driver::{ContextLoadProgress, PluginDriver, PluginDriverFactory, SharedPluginDriver},
   pluginable::Pluginable,
@@ -63,6 +65,7 @@ pub use crate::{
   types::module_meta_store::{ModuleMetaStore, SharedModuleMetaStore},
   types::plugin_context_resolve_options::PluginContextResolveOptions,
   types::plugin_hook_meta::{PluginHookMeta, PluginOrder},
+  types::watch_files::WatchFiles,
 };
 
 pub use rolldown_common::PluginIdx;

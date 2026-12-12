@@ -136,6 +136,7 @@ export default defineConfig({
       'packages/rolldown/src/binding.cjs',
       'packages/rolldown/src/binding.d.cts',
       'packages/rolldown/src/browser.js',
+      'packages/rolldown/src/emscripten-web/**',
       'packages/rolldown/src/rolldown-binding.wasi-browser.js',
       'packages/rolldown/src/rolldown-binding.wasi.cjs',
       'packages/rolldown/src/rolldown-binding.wasi.d.cts',

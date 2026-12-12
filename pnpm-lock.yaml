@@ -1235,6 +1235,20 @@ importers:
         specifier: 'catalog:'
         version: 2.9.1
 
+  packages/workerd: {}
+
+  packages/workerd-tests:
+    devDependencies:
+      '@rolldown/workerd':
+        specifier: workspace:*
+        version: link:../workerd
+      miniflare:
+        specifier: 5.20261201.0-beta
+        version: 5.20261201.0-beta(@types/node@24.10.3)
+      rolldown:
+        specifier: workspace:*
+        version: link:../rolldown
+
   scripts:
     dependencies:
       '@pnpm/find-workspace-packages':

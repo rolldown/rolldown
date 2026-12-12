@@ -48,7 +48,7 @@ pub struct PersistentScanCache {
   /// Empty when the option is not set, or when `resolve.symlinks` is `false`.
   assume_unchanged: Vec<StringOrRegex>,
   cwd: String,
-  pending_flush: Mutex<Option<std::thread::JoinHandle<std::io::Result<()>>>>,
+  pending_flush: Mutex<Option<PendingFlush>>,
   /// The hash of the build dependencies at the first scan. The options and plugins of this
   /// factory were made from them. See `start_scan`.
   first_build_dependencies_hash: std::sync::OnceLock<u128>,
@@ -158,10 +158,15 @@ impl PersistentScanCache {
       return;
     }
     let store = Arc::clone(&self.store);
-    let handle = std::thread::spawn(move || store.flush());
+    // The Emscripten build links no pthreads, so `std::thread::spawn` fails there: write inline.
+    let pending = if cfg!(target_os = "emscripten") {
+      PendingFlush::Done(store.flush())
+    } else {
+      PendingFlush::Thread(std::thread::spawn(move || store.flush()))
+    };
     if let Ok(mut slot) = self.pending_flush.lock() {
       // A flush that is still running stays correct: a store never changes data on disk.
-      if let Some(previous) = slot.replace(handle) {
+      if let Some(previous) = slot.replace(pending) {
         let _ = previous.join();
       }
     }
@@ -228,6 +233,22 @@ fn apply_file_time(time: SystemTime) -> Duration {
     }
   }
   Duration::from_millis(precision)
+}
+
+/// A write `start_flush` started: on its own thread, or already done inline.
+#[derive(Debug)]
+enum PendingFlush {
+  Thread(std::thread::JoinHandle<std::io::Result<()>>),
+  Done(std::io::Result<()>),
+}
+
+impl PendingFlush {
+  fn join(self) -> std::thread::Result<std::io::Result<()>> {
+    match self {
+      Self::Thread(handle) => handle.join(),
+      Self::Done(result) => Ok(result),
+    }
+  }
 }
 
 impl Drop for PersistentScanCache {

@@ -2,7 +2,7 @@ use super::Bundler;
 use crate::SharedOptions;
 use arcstr::ArcStr;
 use rolldown_common::Module;
-use rolldown_utils::dashmap::FxDashSet;
+use rolldown_plugin::WatchFiles;
 use std::sync::{Arc, LazyLock};
 use sugar_path::SugarPath;
 
@@ -84,9 +84,8 @@ impl Bundler {
     self.bundle_factory.module_side_effects_overrides()
   }
 
-  pub fn watch_files(&self) -> &Arc<FxDashSet<ArcStr>> {
-    static EMPTY_SET: LazyLock<Arc<FxDashSet<ArcStr>>> =
-      LazyLock::new(|| Arc::new(FxDashSet::default()));
+  pub fn watch_files(&self) -> &Arc<WatchFiles> {
+    static EMPTY_SET: LazyLock<Arc<WatchFiles>> = LazyLock::new(Arc::default);
     if let Some(last_bundle_handle) = &self.last_bundle_handle {
       &last_bundle_handle.plugin_driver.watch_files
     } else {

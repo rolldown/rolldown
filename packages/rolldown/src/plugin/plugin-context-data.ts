@@ -6,11 +6,7 @@ import type {
   OutputOptions,
   RolldownPlugin,
 } from '..';
-import type {
-  BindingModuleMetaEntry,
-  BindingOutputChunk,
-  BindingPluginContext,
-} from '../binding.cjs';
+import type { BindingModuleMetaEntry, BindingPluginContext } from '../binding.cjs';
 import { type BindingNormalizedOptions } from '../binding.cjs';
 import type { LogHandler } from '../log/log-handler';
 import { LOG_LEVEL_WARN } from '../log/logging';
@@ -38,22 +34,19 @@ import { metaFromEntriesJson, toSavableMetaEntries } from './savable-meta';
 export interface OutputCodeCacheEntry {
   /**
    * This is the `BindingOutputChunk.getCodeIdentity()` value of the chunk data that `code` came
-   * from. The identity is the address of that chunk data in Rust memory. The `chunk.code` getter in
+   * from. The identity is the address of that data in Rust memory. The `chunk.code` getter in
    * `transformToMutableRollupOutputChunk` compares only the identity, never the code. When the
    * identity is the same, the getter returns `code`. Otherwise, the getter copies the code again
    * and replaces this entry.
+   *
+   * The build keeps every chunk data that a hook got until the build finishes, and the cache is
+   * cleared at the end of the output stage. So no other chunk data can get this address while the
+   * entry exists, and `update_output_chunk`
+   * (`crates/rolldown_binding/src/types/binding_output_chunk.rs`) cannot write a plugin change
+   * into this chunk data, because `Arc::get_mut` fails while the build keeps a second reference. It
+   * writes the change into new chunk data at a new address, so the getter copies the new code.
    */
   identity: number;
-  /**
-   * This reference to the chunk data keeps `identity` correct while this entry exists:
-   * - Rust does not free the chunk data, so new chunk data cannot get the same address.
-   * - `update_output_chunk` (`crates/rolldown_binding/src/types/binding_output_chunk.rs:163`)
-   *   cannot write a plugin change into this chunk data, because `Arc::get_mut` fails while this
-   *   second reference exists. The function writes the change into new chunk data at a new
-   *   address. So the getter sees a new identity and copies the new code. It does not return the
-   *   old `code`.
-   */
-  holder: BindingOutputChunk;
   code: string;
 }
 
@@ -283,15 +276,16 @@ export class PluginContextData {
     context: BindingPluginContext,
     warnWriteAfterBuildEnd: (moduleId: string) => void,
   ): ModuleInfo | null {
-    const bindingInfo = context.getModuleInfo(id);
-    if (!bindingInfo) {
+    const key = context.getModuleInfoKey(id);
+    if (key == null) {
       return null;
     }
     const option = this.getModuleOption(id);
     const info = transformModuleInfo(
-      bindingInfo,
-      option,
       context,
+      key,
+      id,
+      option,
       this.moduleSideEffectsOption,
       warnWriteAfterBuildEnd,
     );

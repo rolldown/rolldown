@@ -202,11 +202,10 @@ test(
   },
 );
 
-// The dev engine keeps its plugin driver after its close, so a kept plugin context can still reach
-// an option function. After `bundle.close()`, the same call fails earlier, because that close drops
-// the plugin driver.
+// The close ends the last build, so a kept plugin context fails before it reaches an option
+// function, as after `bundle.close()`.
 test(
-  'a kept plugin context gets a clear error when an option function runs after close',
+  'a kept plugin context gets a clear error after close',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { input, outDir } = createInput('dev-close-kept-context', onTestFinished);
@@ -236,17 +235,14 @@ test(
     await expect(context!.resolve('ext')).resolves.toMatchObject({ id: 'ext', external: true });
     await withTimeout(engine.close(), 'The close');
 
-    const error = await context!.resolve('ext').catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe('Errored while resolving "ext" in `this.resolve`.');
-    expect(((error as Error).cause as Error).message).toContain(
-      'external option: A JS function of the bundler options was called after the bundle closed.',
+    await expect(context!.resolve('ext')).rejects.toThrow(
+      'This plugin context or build data can no longer be used because its build has finished',
     );
   },
 );
 
 test(
-  'a kept plugin context can settle a load after close',
+  'a load through a kept plugin context settles after close',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const { input, outDir } = createInput('dev-close-kept-load', onTestFinished);
@@ -273,7 +269,9 @@ test(
     await engine.ensureCurrentBuildFinish();
     await withTimeout(engine.close(), 'The close');
 
-    await expect(withTimeout(load(), 'The load')).resolves.toBeNull();
+    await expect(withTimeout(load(), 'The load')).rejects.toThrow(
+      'This plugin context or build data can no longer be used because its build has finished',
+    );
   },
 );
 

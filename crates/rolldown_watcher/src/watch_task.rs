@@ -1,8 +1,12 @@
 use arcstr::ArcStr;
 use async_lock::Mutex as TokioMutex;
 use rolldown::{Bundler, BundlerBuilder, BundlerConfig};
-use rolldown_common::{BundleMode, NormalizedBundlerOptions, ScanMode, WatcherChangeKind};
-use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult};
+use rolldown_common::{
+  BundleMode, LogLevel, LogWithoutPlugin, NormalizedBundlerOptions, ScanMode, WatcherChangeKind,
+};
+use rolldown_error::{
+  BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, CausedPlugin, EventKind,
+};
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
 use rolldown_utils::pattern_filter;
 use std::path::Path;
@@ -99,11 +103,6 @@ impl WatchTask {
     let (result, new_watch_files, bundle_handle) = {
       let mut bundler = self.bundler.lock().await;
 
-      // Clear stale plugin driver state from previous build.
-      if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
-        last_bundle_handle.plugin_driver().clear();
-      }
-
       // Always clear the resolver and tsconfig caches before each rebuild in
       // watch mode to avoid stale resolution and transform results from
       // modified package.json/tsconfig/export maps.
@@ -119,8 +118,7 @@ impl WatchTask {
 
           // Register watch files discovered during scan BEFORE checking scan errors
           // (so files are watched even on error — enables recovery when user fixes the issue)
-          let watch_files: Vec<ArcStr> =
-            bundle.get_watch_files().iter().map(|f| f.clone()).collect();
+          let watch_files: Vec<ArcStr> = bundle.get_watch_files().files();
           Self::update_watch_files_from(fs_watcher_ref, options_ref, &watch_files)?;
 
           let scan_output = scan_result?;
@@ -144,8 +142,7 @@ impl WatchTask {
         bundler.last_bundle_handle.clone().expect("bundle handle should exist after build");
 
       // Collect watch files while we have the lock (may include render-phase files)
-      let new_watch_files: Vec<ArcStr> =
-        bundle_handle.watch_files().iter().map(|f| f.clone()).collect();
+      let new_watch_files: Vec<ArcStr> = bundle_handle.watch_files().files();
 
       (result, new_watch_files, bundle_handle)
     };
@@ -190,6 +187,28 @@ impl WatchTask {
         cwd: self.options.cwd.clone(),
         bundle_handle,
       })),
+    }
+  }
+
+  /// The previous build ends before the next one starts, after its `closeBundle`: run the hooks
+  /// now when its result was not closed, as `Bundler` does before each build, or wait for a close
+  /// that runs. A later `result.close()` then does nothing. The close runs on its own task, so the
+  /// coordinator can stop waiting for a hook that awaits `watcher.close()`, and the close still
+  /// ends the build when the hooks end. See internal-docs/bundler-data-lifecycle/implementation.md
+  /// ("When a build finishes").
+  pub(crate) async fn close_last_build(&self) {
+    let Some(handle) = self.bundler.lock().await.last_bundle_handle.clone() else {
+      return;
+    };
+    let close = rolldown_utils::futures::spawn(async move {
+      if let Err(err) = handle.close().await {
+        warn_close_error(&err, handle.options()).await;
+      }
+      handle.plugin_driver().clear();
+      handle.finish();
+    });
+    if let Err(err) = close.await {
+      tracing::error!("closing the previous build failed: {err}");
     }
   }
 
@@ -271,17 +290,44 @@ impl WatchTask {
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
-  pub(crate) async fn close(&self) -> anyhow::Result<()> {
+  pub(crate) async fn close(&self) {
     let mut bundler = self.bundler.lock().await;
-    let result = bundler.close().await;
+    // Close the last result here when the user has not, so that an error of its `closeBundle`
+    // reaches `onLog`. Do not wait for a close that runs: its hook may wait for this close.
+    if let Some(handle) = &bundler.last_bundle_handle
+      && let Err(err) = handle.close_unless_closing().await
+    {
+      warn_close_error(&err, handle.options()).await;
+    }
+    if let Err(err) = bundler.close().await {
+      tracing::error!("Error closing bundler: {err:?}");
+    }
     if let Some(handle) = &bundler.last_bundle_handle {
       handle.plugin_driver().clear();
     }
-    result.map_err(Into::into)
   }
 
   fn is_watched_file(&self, path: &str) -> bool {
     self.fs_watcher.lock().expect("fs_watcher lock poisoned").is_watched(Path::new(path))
+  }
+}
+
+/// An error of a `closeBundle` that the watcher runs itself goes to `onLog` as a warning of the
+/// plugin, as the Rollup CLI prints a failed `result.close()` and goes on. An `ERROR` event would
+/// say that a build failed, and it would come after the next `BUNDLE_START`.
+async fn warn_close_error(err: &anyhow::Error, options: &NormalizedBundlerOptions) {
+  let Some(on_log) = &options.on_log else {
+    tracing::error!("closeBundle hook error: {err:?}");
+    return;
+  };
+  let log = LogWithoutPlugin {
+    code: Some(EventKind::PluginError.to_string()),
+    message: rolldown_error::root_error_message(err),
+    ..Default::default()
+  }
+  .into_log(err.downcast_ref::<CausedPlugin>().map(|plugin| plugin.name.to_string()));
+  if let Err(log_err) = on_log.call(LogLevel::Warn, log).await {
+    tracing::error!("closeBundle hook error: {err:?}, onLog error: {log_err:?}");
   }
 }
 

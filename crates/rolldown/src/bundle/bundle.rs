@@ -1,4 +1,7 @@
-use crate::{bundle::bundle_handle::BundleHandle, persistent_cache::SharedPersistentScanCache};
+use crate::{
+  bundle::bundle_handle::{BundleHandle, CloseState},
+  persistent_cache::SharedPersistentScanCache,
+};
 
 use super::super::{
   SharedOptions, SharedResolver,
@@ -24,7 +27,6 @@ use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{
   HookBuildEndArgs, HookCloseBundleArgs, HookRenderErrorArgs, SharedPluginDriver,
 };
-use rolldown_utils::dashmap::FxDashSet;
 use rolldown_utils::rustc_hash::FxHashSetExt as _;
 use rustc_hash::FxHashSet;
 use std::{
@@ -51,6 +53,8 @@ pub struct Bundle<Fs: FileSystem + Clone + 'static = OsFileSystem> {
   pub(crate) bundle_span: tracing::Span,
   pub(crate) _activity: crate::utils::build_activity::BuildActivity,
   pub(crate) close_hooks_completed: Arc<AtomicBool>,
+  /// See [`BundleHandle::close`].
+  pub(crate) close_state: Arc<CloseState>,
   pub(crate) persistent_cache: Option<SharedPersistentScanCache>,
   pub(crate) hmr_session: SharedHmrSession,
 }
@@ -321,7 +325,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &self.options
   }
 
-  pub fn get_watch_files(&self) -> &Arc<FxDashSet<ArcStr>> {
+  pub fn get_watch_files(&self) -> &Arc<rolldown_plugin::WatchFiles> {
     &self.plugin_driver.watch_files
   }
 
@@ -329,8 +333,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     BundleHandle {
       options: Arc::clone(&self.options),
       plugin_driver: Arc::clone(&self.plugin_driver),
-      closed: Arc::default(),
       close_hooks_completed: Arc::clone(&self.close_hooks_completed),
+      close_state: Arc::clone(&self.close_state),
     }
   }
 

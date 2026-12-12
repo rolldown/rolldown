@@ -1270,9 +1270,9 @@ dependencies = [
 
 [[package]]
 name = "mio"
-version = "1.2.2"
+version = "1.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30d65c71f1ce40ab09135ce117d742b9f8a19ff91a41a8b57ed50bc2de59c427"
+checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
 dependencies = [
  "libc",
  "log",
@@ -1283,8 +1283,7 @@ dependencies = [
 [[package]]
 name = "napi"
 version = "3.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6590f9ebfdb0a83d95f51418a2553ddc15351f56777059f63ef4f77f7453aa07"
+source = "git+https://github.com/danlapid/napi-rs?rev=af058712ce79301e44bfc9ff48a6ba958f68a1f6#af058712ce79301e44bfc9ff48a6ba958f68a1f6"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -1305,14 +1304,12 @@ dependencies = [
 [[package]]
 name = "napi-build"
 version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
+source = "git+https://github.com/danlapid/napi-rs?rev=af058712ce79301e44bfc9ff48a6ba958f68a1f6#af058712ce79301e44bfc9ff48a6ba958f68a1f6"
 
 [[package]]
 name = "napi-derive"
 version = "3.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60484ef47346bd235846174aadcafbad82c419d269c77ad61e942bd2eb743897"
+source = "git+https://github.com/danlapid/napi-rs?rev=af058712ce79301e44bfc9ff48a6ba958f68a1f6#af058712ce79301e44bfc9ff48a6ba958f68a1f6"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -1325,8 +1322,7 @@ dependencies = [
 [[package]]
 name = "napi-derive-backend"
 version = "9.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5cb00f40ad6d2064ce1c7ea998b17ca082012f2cd7b651f5f187da709516bfb"
+source = "git+https://github.com/danlapid/napi-rs?rev=af058712ce79301e44bfc9ff48a6ba958f68a1f6#af058712ce79301e44bfc9ff48a6ba958f68a1f6"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1338,8 +1334,7 @@ dependencies = [
 [[package]]
 name = "napi-sys"
 version = "3.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d153beb7d5c973f4b9395be8a83054a28968b61188f1dd1a2cc2321af22daea2"
+source = "git+https://github.com/danlapid/napi-rs?rev=af058712ce79301e44bfc9ff48a6ba958f68a1f6#af058712ce79301e44bfc9ff48a6ba958f68a1f6"
 dependencies = [
  "libloading",
 ]
@@ -1524,8 +1519,7 @@ dependencies = [
 [[package]]
 name = "oxc-browserslist"
 version = "5.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "456720daa870e4f69f8d29fded1c8deea82da4780a6b8553baa160eb0cd8d864"
+source = "git+https://github.com/shulaoda/oxc-browserslist?rev=f9565a855a9a7bcfc4971c8223172c3ea479442c#f9565a855a9a7bcfc4971c8223172c3ea479442c"
 dependencies = [
  "js-sys",
  "libc",
@@ -2427,6 +2421,7 @@ dependencies = [
  "cow-utils",
  "dashmap",
  "dunce",
+ "event-listener",
  "futures",
  "indexmap",
  "insta",
@@ -3848,8 +3843,7 @@ dependencies = [
 [[package]]
 name = "tokio"
 version = "1.54.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+source = "git+https://github.com/tokio-rs/tokio?rev=a1c5169b82bea354656ef3c96eb3bf42cf0afb80#a1c5169b82bea354656ef3c96eb3bf42cf0afb80"
 dependencies = [
  "bytes",
  "libc",

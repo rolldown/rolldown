@@ -263,13 +263,17 @@ File change detected by per-task FsWatcher
       4. handler.on_event(START)
       5. For each task with needs_rebuild:
          a. handler.on_event(BUNDLE_START)
-         b. task.build():
+         b. task.close_last_build() (close-aware, like a callback):
+            - on its own task: close the previous result unless the user did, or wait for a
+              close that runs; then clear the driver and finish the build
+            - a closeBundle error goes to onLog as a PLUGIN_ERROR warning
+         c. task.build():
             - bundler.with_cached_bundle_experimental(FullBuild, |bundle| { ... })
               1. bundle.scan_modules() → discover module graph
               2. bundle.get_watch_files() → register FS watches (before render, before checking scan result for error recovery)
               3. bundle.bundle_write() or bundle.bundle_generate() (if skip_write)
             - update_watch_files() again with any render-phase files
-         c. handler.on_event(BUNDLE_END or ERROR)
+         d. handler.on_event(BUNDLE_END or ERROR)
       6. handler.on_event(END)
       7. drain_buffered_events() → process events that arrived during build
 ```
@@ -283,7 +287,8 @@ watcher.close() sends WatcherMsg::Close (fire-and-forget)
   → handle_close():
       1. State → Closing
       2. task.call_hook_close_watcher() for each task (plugin hook, awaited)
-      3. task.close() for each task (bundler cleanup)
+      3. task.close() for each task: close the last result unless a close runs (a closeBundle
+         error goes to onLog as a warning), then bundler cleanup
       4. handler.on_close() (awaited)
       5. State → Closed
       6. coordinator future completes → all wait_for_close() callers resolve
@@ -295,7 +300,10 @@ dedicated close signal. If an `event`, `change`, or `restart` listener calls and
 for that callback. The JavaScript callback and its promise continue running. The coordinator then
 runs the normal close hooks, closes every bundler, and emits `close`; only after that does the
 original `watcher.close()` promise resolve. This breaks the self-wait cycle without weakening the
-meaning of a resolved close promise.
+meaning of a resolved close promise. The close of the previous build before a rebuild is waited
+for the same way, so a `closeBundle` hook there can await `watcher.close()` too. That close runs on
+its own task and still finishes the build when its hooks end. See
+[Build data that hooks get](../bundler-data-lifecycle/implementation.md#build-data-that-hooks-get).
 
 ### Error Recovery
 
@@ -335,9 +343,9 @@ Configured via `WatcherOptions`, fires **immediately** on file change (before de
 
 - The watched path is `raw_id`: the id without Rolldown's import-attributes suffix.
 - Example: a plugin loads `/src/logo.png` and returns `export default "/assets/logo.png"`. The file exists, so it is watched, and an edit runs the `load` hook again. `\0virtual:x`, `/src/logo.png?raw` and `/@react-refresh` (no such file) are not watched.
-- The file check is one `metadata` call. It is skipped when the persistent cache made a module key (the key is made only for a file) or when a plugin already watches the path, as the builtin asset-module plugin does.
+- The file check is one `metadata` call, made when the watch files are read: `ModuleTask` adds the path with `WatchFiles::insert_if_file`, and `WatchFiles::files` (`crates/rolldown_plugin/src/types/watch_files.rs`) checks it. Every reader goes through `files`: `bundle.watchFiles`, the `watch()` task and coordinator, and the dev engine. So a build whose watch files nothing reads makes no file system call for this, which matters in a Wasm build where a failed lookup is slow (about 5% of a build of 1,500 small modules in `@rolldown/workerd`). The check is skipped when the persistent cache made a module key (the key is made only for a file) or when a plugin already watches the path, as the builtin asset-module plugin does.
 - An id with a `?` is left out without a stat. A query names another module than the file, and whether `/a.svg?raw` should follow `/a.svg` is open in [#10962](https://github.com/rolldown/rolldown/issues/10962).
-- The check runs when the module is loaded. A file that is created later at that id is not seen until the next load.
+- The check runs when the watch files are read, which `watch()` and the dev engine do right after a build. A file that is created later at that id is not seen until the next build.
 - The persistent cache gives the same answer: a reused result runs the same check with the saved `is_read_from_disk`. A changed file changes the module key, because the key hashes the file before any hook runs.
 - In bundled dev, the HMR stage and a rebuild find the changed module by its id (`module_idx_by_abs_path`) and fetch it again, which runs the `load` hook again.
 

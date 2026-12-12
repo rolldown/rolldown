@@ -1,0 +1,72 @@
+name: Emscripten
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      changed:
+        required: true
+        type: boolean
+
+jobs:
+  run:
+    name: Emscripten
+    if: ${{ inputs.changed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Emscripten target needs the CLI of napi-rs/napi-rs#3781, which is not released yet.
+      # Build it at the revision that `Cargo.toml` pins for the napi crates.
+      - name: Build the napi-rs CLI
+        run: |
+          rev="$(sed -n 's|^napi = { git = "https://github.com/danlapid/napi-rs", rev = "\([0-9a-f]*\)" }$|\1|p' Cargo.toml)"
+          test -n "$rev"
+          git clone --quiet --filter=blob:none https://github.com/danlapid/napi-rs "$RUNNER_TEMP/napi-rs"
+          cd "$RUNNER_TEMP/napi-rs"
+          git checkout --quiet "$rev"
+          corepack enable
+          yarn workspaces focus @napi-rs/cli
+          yarn workspace @napi-rs/cli build
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          version: '1.10.0'
+          cache: true
+
+      - name: Setup Rust
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          tools: just
+          cache-key: emscripten-build
+          save-cache: ${{ github.ref_name == 'main' }}
+
+      # `build-binding.ts` builds std for this target with `-Zbuild-std`, which needs the std source.
+      - name: Add the Emscripten target
+        run: rustup target add wasm32-unknown-emscripten && rustup component add rust-src
+
+      - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: '7.0.4'
+          actions-cache-folder: emsdk-cache
+
+      # `build.ts` bundles `@rolldown/workerd` with Rolldown itself, so it needs the native binding.
+      - name: Build Rolldown
+        run: just build-rolldown
+
+      # `pnpm run` checks the installed dependencies first (`verifyDepsBeforeRun`) and would put the
+      # released CLI back, so the scripts run with node.
+      - name: Build `@rolldown/workerd`
+        working-directory: packages/rolldown
+        run: |
+          ln -sfn "$RUNNER_TEMP/napi-rs/cli" node_modules/@napi-rs/cli
+          node --import @oxc-node/core/register ./build-binding.ts --profile release-wasi --target wasm32-unknown-emscripten
+          TARGET=workerd node --enable-source-maps --import @oxc-node/core/register -C dev ./build.ts
+
+      - name: Test `@rolldown/workerd` in workerd
+        working-directory: packages/workerd-tests
+        run: node suite.mjs

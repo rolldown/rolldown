@@ -1,0 +1,155 @@
+# Workerd Managed Instance: Implementation
+
+> The rationale lives in [design.md](./design.md).
+
+## Summary
+
+`@rolldown/workerd` (`packages/workerd`) runs Rolldown on the single-thread
+Emscripten binding linked for web pages and workers. Each `createInstance()`
+owns an Emscripten module, an emnapi context and a linear memory.
+
+```
+  src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build(), transform(), minify()
+        │  each call: runOperation(rolldown build / transformSync / minifySync)
+  src/workerd-managed-instance.ts          instance handle: operations, broken state, dispose gate
+        │
+  src/workerd-emscripten-loader.js         re-exports createInstance of the generated loader
+  src/emscripten-web/rolldown-binding.emscripten-deferred.js
+        │                                  @napi-rs/cli loader: one Emscripten module and
+        │                                  emnapi context per instance, dispose()
+  src/workerd-wasm-trap-guard.ts           Emscripten `instantiateWasm`/`printErr` overrides:
+                                           guards every call into the instance's wasm, caps memory
+```
+
+## Package build
+
+- `pnpm --filter rolldown build-workerd-pkg:release` builds the native binding
+  (`build.ts` runs on Rolldown itself), then
+  `build-binding --target wasm32-unknown-emscripten`, then `build.ts` with
+  `TARGET=workerd`.
+- The Emscripten binding is linked only for web pages and workers: the package's
+  napi config sets `wasm.emscripten.environment` to `web,worker`. Node.js keeps
+  the WASI fallback. `build-binding.ts` writes it into `src/emscripten-web`
+  (not committed), so its generated `binding.cjs` does not replace the native
+  one. TypeScript reads `src/workerd-emscripten-loader.d.ts`, so type checks do
+  not need those files.
+- `build-binding.ts` builds std for `wasm32-unknown-emscripten` with
+  `-Zbuild-std` (`RUSTC_BOOTSTRAP=1`, needs the `rust-src` component). Rustup's
+  prebuilt std for this target matches an older Emscripten (the target's
+  documentation installs 3.1.68), and Emscripten's ABI can change between
+  versions. std, core and alloc get `opt-level = 3`, like the prebuilt std:
+  `release-wasi`'s `"s"` made builds 2-4% slower. The binding then has no Wasm
+  exception instructions at all (the prebuilt std kept 264 unused legacy `try`
+  blocks under `panic=abort`).
+- `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd.ts` into one
+  `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
+  writes `workerd.d.mts`; the `.wasm` and `src/workerd-wasm.d.ts` are copied
+  next to it. The package has no runtime dependencies.
+- The Wasm export is `@rolldown/workerd/rolldown.wasm`: Wrangler matches its
+  `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
+  that does not end with `.wasm` would need a rule in every project.
+- The pipeline imports `src/binding.cjs` at module evaluation, so the bundle
+  aliases it to `src/binding-workerd-proxy.ts`: one `lazyExport` per
+  `export const X = __napiExports.X` line of the generated
+  `rolldown-binding.emscripten.mjs`, each forwarding to the instance entered by
+  the running operation. `src/binding-magic-string.ts` (which patches a binding
+  prototype at evaluation) is aliased to a stub.
+
+## Runtime behavior the binding needs
+
+These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
+
+- **Init at module scope.** The hosted Tokio loop starts on first use, not at
+  module registration: Tokio's `Builder` reads random bytes for its seed, and
+  workerd forbids random values in a Worker's global scope.
+- **Scheduling.** Without `setImmediate` and a window (a Web Worker, workerd
+  without `nodejs_compat`), the glue schedules on a `MessageChannel`, and in
+  workerd it does so even when `nodejs_compat` defines `setImmediate`, which is
+  a timer of about 0.2 ms there. emnapi gets the same scheduler in workerd.
+  Before, a Web Worker fell back to `setTimeout(0)`, which browsers clamp to
+  4 ms once calls nest: builds were 2 to 6 times slower.
+
+## Invariants
+
+1. **One active instance per bundled copy.** The binding proxy routes the
+   pipeline to one instance's exports at a time; entering another instance
+   throws "Another workerd Rolldown instance is currently active".
+2. **Operations.** `runOperation` enters the binding proxy synchronously,
+   starts the call, and holds the instance until its result settles, so it
+   covers `closeBundle` and a failed build.
+3. **Dispose gate.** `dispose()` rejects while an operation runs on a healthy
+   instance. Otherwise it marks disposal as started and runs the loader's
+   `dispose()`; if that rejects, the handle stays undisposed and a later call
+   retries. A broken instance is dropped even then.
+4. **No use after disposal starts, and no wasm call after a trap.**
+5. **No tsconfig lookup by default.** `build()` passes `tsconfig: false` unless the
+   caller sets it. There is no file system to find one in, and each failed
+   lookup in Emscripten's in-memory file system throws in JS: tsconfig
+   discovery was half of the about 3,500 file lookups of a 1,500-module build.
+6. **Plain results.** On wasm, Rolldown's own `build()` (`src/api/build.ts`)
+   moves the outputs to plain data with `takeData()`, so a kept result never
+   calls into an instance that is disposed by then.
+7. **Released hooks.** emnapi releases a threadsafe function's references (the
+   plugin hooks, and through them the build's plugin context data) in a later
+   task, and workerd cancels a request's pending tasks when the request returns.
+   So the workerd `build()` waits one macrotask before its operation ends. This
+   is a workerd concern, so Rolldown's own `build()` does not wait.
+
+## Traps
+
+A trap (`unreachable` from a Rust abort on out-of-memory or panic, an
+out-of-bounds access, V8's stack-overflow `RangeError`) unwinds the wasm frames
+on the stack without running their cleanup, so the instance's memory and Rust
+state can be inconsistent from then on. Without a guard, a trap in a build left
+its promise pending: Emscripten stops running callbacks after an abort, so the
+hosted Tokio loop never woke the build again, and in workerd the request hung.
+
+- **Where the guard sits.** `guardedModule()` gives the deferred loader
+  Emscripten's `instantiateWasm` option: it instantiates the module itself and
+  hands the glue an instance whose function exports are guarded, and gives the
+  function table an own `get()` that returns guarded functions (a Proxy would
+  not pass for a `WebAssembly.Table`). Every call from the glue, emnapi, the
+  hosted loop's callbacks and `malloc`/`free` goes through these.
+- **Guard.** A depth counter. An exception out of a guarded call latches the
+  trap and calls the listeners. A nested guarded call rethrows it; the
+  outermost one returns `undefined` to its caller (an emnapi turn, an
+  immediate, a plugin), so nothing reaches the host as an uncaught exception.
+  After the latch no guarded call enters wasm. A trap during the loader's
+  registration makes `createInstance()` throw.
+- **Out of memory.** `printErr` keeps the tail of stderr, where Rust prints
+  "memory allocation of N bytes failed" and an arena that cannot grow panics
+  with "out of memory". The error then says the instance ran out of memory.
+- **Memory cap.** `maximumMemoryPages` gives the instance's exported memory an
+  own `grow()` that throws past the cap. Emscripten treats a throwing `grow()`
+  as a full heap, so `malloc` fails and Rust aborts, as at the module's own
+  maximum.
+- **Instance.** The listener sets `broken` to an error naming the memory in use
+  and the cap, with the trap as `cause`, and rejects every running operation
+  with it. Every later call rejects with the same error. `dispose()` of a broken
+  instance does not wait for operations, and drops the loader even if its
+  `dispose()` rejects.
+
+## Memory across builds
+
+The build data that hooks get is released when the build ends, and `build()`
+frees the Wasm memory of its outputs before it returns (see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)). Without
+that, Wasm memory grew with each build on one instance: two copies of three.js
+with `minify` and source maps went 172, 210, 212, 249 MiB over four builds; now
+171 to 173 MiB over eight (local workerd, 2026-12-10).
+
+## Tests
+
+`packages/workerd-tests/suite.mjs` runs `packages/workerd/dist` in workerd
+(Miniflare): output equal to native Rolldown with and without `nodejs_compat`,
+an instance made at module scope and in a request, overlapping builds,
+`transform()` and `minify()`, and a 10 MiB cap that breaks the instance, after
+which a new instance builds again. The `Emscripten` CI job
+(`.github/workflows/reusable-emscripten.yml`) builds the package and runs this
+suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision `Cargo.toml`
+pins until that CLI is released.
+
+## Related
+
+- [design.md](./design.md)
+- [../bundler-data-lifecycle/implementation.md](../bundler-data-lifecycle/implementation.md)

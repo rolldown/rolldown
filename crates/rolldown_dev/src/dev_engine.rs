@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex as StdMutex, atomic::Ordering};
 
 use anyhow::Context;
-use arcstr::ArcStr;
 use async_lock::Mutex;
 use futures::channel::mpsc::unbounded;
 use futures::{FutureExt, future::Shared};
@@ -10,11 +9,13 @@ use rolldown_common::WatcherChangeKind;
 use rolldown_common::{ClientHave, ClientHaveError, HmrPatch, HmrPullResponse};
 use rolldown_error::{BuildResult, ResultExt};
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
-use rolldown_utils::{dashmap::FxDashSet, futures::try_spawn};
+use rolldown_utils::futures::try_spawn;
 #[cfg(feature = "testing")]
 use rustc_hash::FxHashSet;
 
-use rolldown::{Bundler, BundlerBuilder, BundlerConfig, NormalizedBundlerOptions};
+use rolldown::{
+  Bundler, BundlerBuilder, BundlerConfig, NormalizedBundlerOptions, plugin::WatchFiles,
+};
 
 use crate::{
   BundleOutput, DevOptions,
@@ -396,11 +397,7 @@ impl DevEngine {
   /// Tells the coordinator that a lazy pull ran. The coordinator always watches `watch_files`,
   /// and queues a build only when `recover_lost_update` is true. Returns once the files are
   /// watched.
-  async fn notify_lazy_compiled(
-    &self,
-    watch_files: Arc<FxDashSet<ArcStr>>,
-    recover_lost_update: bool,
-  ) {
+  async fn notify_lazy_compiled(&self, watch_files: Arc<WatchFiles>, recover_lost_update: bool) {
     let (reply, watched) = futures::channel::oneshot::channel();
     let sent = self.coordinator_sender.unbounded_send(CoordinatorMsg::LazyCompiled {
       watch_files,

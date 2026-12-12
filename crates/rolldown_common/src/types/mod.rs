@@ -1,6 +1,7 @@
 pub mod asset;
 pub mod asset_meta;
 pub mod ast_scopes;
+pub mod build_scope;
 pub mod bundle_mode;
 pub mod chunk_idx;
 pub mod chunk_kind;

@@ -57,6 +57,7 @@ pub mod bundler_options {
       make_absolute_externals_relative::MakeAbsoluteExternalsRelative,
       manual_code_splitting_options::{
         ChunkingContext, ManualCodeSplittingOptions, MatchGroup, MatchGroupName, MatchGroupTest,
+        WeakChunkingContext,
       },
       minify_options::{
         EnabledMinifyOptions, ManglePropertiesPattern, ManglePropertiesPatterns, MinifyOptions,
@@ -162,6 +163,7 @@ pub use crate::{
   types::asset::Asset,
   types::asset_meta::{InstantiationKind, SourcemapAssetMeta},
   types::ast_scopes::AstScopes,
+  types::build_scope::BuildScope,
   types::bundle_mode::BundleMode,
   types::chunk_idx::ChunkIdx,
   types::chunk_kind::ChunkKind,

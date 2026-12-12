@@ -24,7 +24,11 @@ const buildMeta = (function makeBuildMeta() {
 
   type TargetRolldownPkgWasi = 'rolldown-pkg-wasi';
 
-  const target: TargetBrowserPkg | TargetRolldownPkg | TargetRolldownPkgWasi =
+  // Refer to `@rolldown/workerd` package: only the managed-instance entry on the
+  // single-thread Emscripten binding linked for web pages and workers.
+  type TargetWorkerdPkg = 'workerd-pkg';
+
+  const target: TargetBrowserPkg | TargetRolldownPkg | TargetRolldownPkgWasi | TargetWorkerdPkg =
     (function determineTarget() {
       switch (process.env.TARGET) {
         case undefined:
@@ -34,13 +38,20 @@ const buildMeta = (function makeBuildMeta() {
           return 'browser-pkg';
         case 'rolldown-wasi':
           return 'rolldown-pkg-wasi';
+        case 'workerd':
+          return 'workerd-pkg';
         default:
           console.warn(`Unknown target: ${process.env.TARGET}, defaulting to 'rolldown-pkg'`);
           return 'rolldown-pkg';
       }
     })();
 
-  const pkgRoot = target === 'browser-pkg' ? nodePath.resolve(__dirname, '../browser') : __dirname;
+  const pkgRoot =
+    target === 'browser-pkg'
+      ? nodePath.resolve(__dirname, '../browser')
+      : target === 'workerd-pkg'
+        ? nodePath.resolve(__dirname, '../workerd')
+        : __dirname;
 
   return {
     isCI: !!process.env.CI,
@@ -56,6 +67,8 @@ const buildMeta = (function makeBuildMeta() {
 const bindingFile = nodePath.resolve('src/binding.cjs');
 const bindingFileWasi = nodePath.resolve('src/rolldown-binding.wasi.cjs');
 const bindingFileWasiBrowser = nodePath.resolve('src/rolldown-binding.wasi-browser.js');
+// The Emscripten binding for web pages and workers (`build-binding --target wasm32-unknown-emscripten`).
+const emscriptenWebDir = nodePath.resolve('src/emscripten-web');
 const threadedWasiLoaderArtifactDir = nodePath.resolve('artifacts/threaded-wasi-loaders');
 const threadedWasiFiles = {
   binding: nodePath.resolve('src/rolldown-binding.wasi.cjs'),
@@ -111,6 +124,17 @@ if (buildMeta.target === 'browser-pkg') {
   // clean up unused files that may be left from previous builds
   fs.rmSync(buildMeta.buildOutputDir, { recursive: true, force: true });
   fs.mkdirSync(buildMeta.buildOutputDir, { recursive: true });
+
+  if (buildMeta.target === 'workerd-pkg') {
+    await bundleWorkerdEntry();
+    for (const file of [
+      nodePath.join(emscriptenWebDir, 'rolldown-binding.wasm32-emscripten.wasm'),
+      nodePath.resolve('src/workerd-wasm.d.ts'),
+    ]) {
+      fs.copyFileSync(file, nodePath.join(buildMeta.buildOutputDir, nodePath.basename(file)));
+    }
+    return;
+  }
 
   for (const config of configs) {
     await build(config);
@@ -275,6 +299,97 @@ function resolveWasiBinding(isBrowserBuild?: boolean): Plugin {
         }
 
         return resolution;
+      },
+    },
+  };
+}
+
+// One self-contained file: `@rolldown/workerd` has no runtime dependencies, so
+// the deferred loader, the Emscripten glue and `@emnapi/runtime` are inlined.
+// See internal-docs/workerd-managed-instance/implementation.md.
+async function bundleWorkerdEntry() {
+  const input = nodePath.resolve('src/workerd.ts');
+  await build({
+    input,
+    platform: 'browser',
+    output: {
+      file: nodePath.join(buildMeta.buildOutputDir, 'workerd.mjs'),
+      format: 'esm',
+      codeSplitting: false,
+    },
+    plugins: [aliasWorkerdPipelineModules(), removeBuiltModules()],
+    transform: {
+      target: 'es2022',
+      // The entry drives the browser pipeline against managed instances.
+      define: {
+        'import.meta.browserBuild': 'true',
+        // workerd has no `process`, and the logger init reads this flag.
+        'process.env.ROLLDOWN_TEST': 'false',
+        // There is no file system to read the default dev runtime from.
+        __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
+      },
+    },
+  });
+  await build({
+    input: { workerd: input },
+    output: {
+      dir: buildMeta.buildOutputDir,
+      format: 'esm',
+      entryFileNames: '[name].mjs',
+      codeSplitting: false,
+    },
+    plugins: [dts({ dtsOnly: true }), removeIncludeTagsFromDts()],
+  });
+}
+
+// The names the generated Emscripten loader exports from the binding.
+function readEmscriptenWebExports(): string[] {
+  const loader = nodePath.join(emscriptenWebDir, 'rolldown-binding.emscripten.mjs');
+  const names = [
+    ...fs.readFileSync(loader, 'utf8').matchAll(/^export const (\w+) = __napiExports\.\1$/gm),
+  ].map((match) => match[1]);
+  if (names.length === 0) throw new Error(`${loader} exports no binding names`);
+  return names;
+}
+
+// The bundled workerd entry must never evaluate ambient-binding side effects;
+// the binding is entered per managed instance instead.
+// - `src/binding.cjs` -> forwarding proxy (`binding-workerd-proxy`); the
+//   `transform` hook appends one `lazyExport` per binding export, marked pure
+//   so the unused ones tree-shake away
+// - `src/binding-magic-string.ts` -> throwing stub (prototype mutation at
+//   module evaluation needs a live binding)
+// The dts-only build omits this plugin so declarations keep coming from the
+// real modules.
+function aliasWorkerdPipelineModules(): Plugin {
+  const proxyFile = nodePath.resolve('src/binding-workerd-proxy.ts');
+  const aliases = new Map([
+    [bindingFile, proxyFile],
+    [
+      nodePath.resolve('src/binding-magic-string.ts'),
+      nodePath.resolve('src/workerd-stubs/binding-magic-string.ts'),
+    ],
+  ]);
+  return {
+    name: 'alias-workerd-pipeline-modules',
+    resolveId: {
+      filter: { id: /binding/ },
+      async handler(id, importer, options) {
+        const resolution = await this.resolve(id, importer, options);
+        if (!resolution) return resolution;
+        const target = aliases.get(resolution.id);
+        if (target) return { id: target };
+        return resolution;
+      },
+    },
+    transform: {
+      filter: { id: /binding-workerd-proxy\.ts$/ },
+      handler(code, id) {
+        if (id !== proxyFile) return;
+        const lazyExports = readEmscriptenWebExports().map(
+          (name) => `export const ${name} = /* @__PURE__ */ lazyExport(${JSON.stringify(name)});`,
+        );
+        return `${code}\n${lazyExports.join('\n')}\n`;
       },
     },
   };

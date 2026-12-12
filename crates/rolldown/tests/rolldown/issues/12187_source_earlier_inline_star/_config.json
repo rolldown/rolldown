@@ -1,0 +1,11 @@
+{
+  "_comment": "Regression test for https://github.com/rolldown/rolldown/issues/12187 - Do not hoist a shared chunk external star ahead of another inline external star imported earlier in source order.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./e0.js" },
+      { "name": "e3", "import": "./e3.js" }
+    ],
+    "external": ["x0", "x1"]
+  },
+  "configVariants": [{ "format": "cjs" }]
+}

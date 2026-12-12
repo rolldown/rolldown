@@ -1,0 +1,11 @@
+{
+  "_comment": "Regression test for https://github.com/rolldown/rolldown/issues/12187 - Do not emit duplicate CJS declarations when a hoisted entry-level external star is also imported for re-exported symbols.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./e0.js" },
+      { "name": "e1", "import": "./e1.js" }
+    ],
+    "external": ["x0", "x1"]
+  },
+  "configVariants": [{ "format": "cjs" }]
+}

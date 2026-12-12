@@ -3290,6 +3290,16 @@ impl GenerateStage<'_> {
         (later_direct_exts, reachable_mods)
       })
       .collect();
+    let mut reachable_chunks_cache: FxHashMap<ChunkIdx, FxHashSet<ChunkIdx>> = FxHashMap::default();
+    let body_triggers = self.compute_common_chunk_body_triggers(
+      chunk_graph,
+      index_cross_chunk_imports,
+      &candidates,
+      &after_reach,
+      format,
+      order_state,
+      &mut reachable_chunks_cache,
+    );
     loop {
       let mut changed = false;
       for (idx, &(chunk_idx, module_idx, rec_idx, external_idx)) in candidates.iter().enumerate() {
@@ -3300,30 +3310,20 @@ impl GenerateStage<'_> {
           continue;
         }
         let (later_direct_exts, reachable_mods) = &after_reach[idx];
-        if later_direct_exts.is_empty() && reachable_mods.is_empty() {
-          continue;
-        }
+        let mut loads_later_external = body_triggers[idx];
         let chunk_emits_star_ext = |c: ChunkIdx, ext: ModuleIdx| {
           index_chunk_direct_imports_from_external_modules[c].contains_key(&ext)
             && self.chunk_star_added_external(chunk_graph, c, ext)
         };
-        let mut loads_later_external = later_direct_exts
-          .iter()
-          .any(|&ext| ext != external_idx && chunk_emits_star_ext(chunk_idx, ext));
+        if !loads_later_external {
+          loads_later_external = later_direct_exts
+            .iter()
+            .any(|&ext| ext != external_idx && chunk_emits_star_ext(chunk_idx, ext));
+        }
         if !loads_later_external && !reachable_mods.is_empty() {
-          let mut reachable_chunks = FxHashSet::default();
-          let mut stack = vec![chunk_idx];
-          while let Some(curr) = stack.pop() {
-            if !reachable_chunks.insert(curr) {
-              continue;
-            }
-            stack.extend(
-              index_cross_chunk_imports[curr]
-                .iter()
-                .copied()
-                .chain(chunk_graph.chunk_table[curr].imports_from_other_chunks.keys().copied()),
-            );
-          }
+          let reachable_chunks = reachable_chunks_cache.entry(chunk_idx).or_insert_with(|| {
+            Self::collect_reachable_chunks(chunk_graph, index_cross_chunk_imports, chunk_idx)
+          });
           'mods: for &target_mod in reachable_mods {
             let Some(target_chunk) = chunk_graph.module_to_chunk[target_mod] else {
               continue;
@@ -3363,6 +3363,246 @@ impl GenerateStage<'_> {
         break;
       }
     }
+  }
+
+  fn collect_reachable_chunks(
+    chunk_graph: &ChunkGraph,
+    index_cross_chunk_imports: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
+    start_chunk: ChunkIdx,
+  ) -> FxHashSet<ChunkIdx> {
+    let mut reachable_chunks = FxHashSet::default();
+    let mut stack = vec![start_chunk];
+    while let Some(curr) = stack.pop() {
+      if !reachable_chunks.insert(curr) {
+        continue;
+      }
+      stack.extend(
+        index_cross_chunk_imports[curr]
+          .iter()
+          .copied()
+          .chain(chunk_graph.chunk_table[curr].imports_from_other_chunks.keys().copied()),
+      );
+    }
+    reachable_chunks
+  }
+
+  #[expect(clippy::too_many_arguments)]
+  fn compute_common_chunk_body_triggers(
+    &self,
+    chunk_graph: &ChunkGraph,
+    index_cross_chunk_imports: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
+    candidates: &[(ChunkIdx, ModuleIdx, ImportRecordIdx, ModuleIdx)],
+    after_reach: &[(Vec<ModuleIdx>, Vec<ModuleIdx>)],
+    format: OutputFormat,
+    order_state: &super::order_wrap_state::OrderWrapState,
+    reachable_chunks_cache: &mut FxHashMap<ChunkIdx, FxHashSet<ChunkIdx>>,
+  ) -> Vec<bool> {
+    let mut eager_side_effect_cache: IndexVec<ModuleIdx, Option<bool>> =
+      index_vec![None; self.link_output.module_table.len()];
+    let CommonChunkEarlierState { module_state: module_earlier_state, chunk_inline_stars } = self
+      .collect_common_chunk_earlier_state(
+        chunk_graph,
+        candidates,
+        format,
+        order_state,
+        &mut eager_side_effect_cache,
+      );
+    let mut externals_before_module_cache: FxHashMap<ModuleIdx, FxHashSet<ModuleIdx>> =
+      FxHashMap::default();
+    candidates
+      .iter()
+      .enumerate()
+      .map(|(idx, &(chunk_idx, module_idx, rec_idx, external_idx))| {
+        let (has_earlier_side_effect, earlier_inline_star) = module_earlier_state[&module_idx];
+        if has_earlier_side_effect || earlier_inline_star.has_other(external_idx) {
+          return false;
+        }
+        if let Some(chunk_stars) = chunk_inline_stars.get(&chunk_idx)
+          && chunk_stars.iter().any(|&ext| ext != external_idx)
+        {
+          let has_earlier_in_self =
+            self.link_output.module_table[module_idx].as_normal().is_some_and(|normal| {
+              normal.import_records.iter_enumerated().take_while(|&(r_idx, _)| r_idx < rec_idx).any(
+                |(_, rec)| {
+                  rec
+                    .resolved_module
+                    .is_some_and(|ext| ext != external_idx && chunk_stars.contains(&ext))
+                },
+              )
+            });
+          if has_earlier_in_self {
+            return false;
+          }
+          let reached_before = externals_before_module_cache
+            .entry(module_idx)
+            .or_insert_with(|| self.externals_reached_before_module(module_idx));
+          if chunk_stars.iter().any(|&ext| ext != external_idx && reached_before.contains(&ext)) {
+            return false;
+          }
+        }
+        if self.cached_module_has_eager_side_effect_body(
+          module_idx,
+          order_state,
+          &mut eager_side_effect_cache,
+        ) {
+          return true;
+        }
+        let (_, reachable_mods) = &after_reach[idx];
+        if reachable_mods.is_empty() {
+          return false;
+        }
+        let reachable_chunks = reachable_chunks_cache.entry(chunk_idx).or_insert_with(|| {
+          Self::collect_reachable_chunks(chunk_graph, index_cross_chunk_imports, chunk_idx)
+        });
+        reachable_mods.iter().any(|&target_mod| {
+          chunk_graph.module_to_chunk[target_mod]
+            .is_some_and(|target_chunk| reachable_chunks.contains(&target_chunk))
+            && self.cached_module_has_eager_side_effect_body(
+              target_mod,
+              order_state,
+              &mut eager_side_effect_cache,
+            )
+        })
+      })
+      .collect()
+  }
+
+  fn cached_module_has_eager_side_effect_body(
+    &self,
+    module_idx: ModuleIdx,
+    order_state: &super::order_wrap_state::OrderWrapState,
+    cache: &mut IndexVec<ModuleIdx, Option<bool>>,
+  ) -> bool {
+    *cache[module_idx]
+      .get_or_insert_with(|| self.module_has_eager_side_effect_body(module_idx, order_state))
+  }
+
+  fn collect_common_chunk_earlier_state(
+    &self,
+    chunk_graph: &ChunkGraph,
+    candidates: &[(ChunkIdx, ModuleIdx, ImportRecordIdx, ModuleIdx)],
+    format: OutputFormat,
+    order_state: &super::order_wrap_state::OrderWrapState,
+    eager_side_effect_cache: &mut IndexVec<ModuleIdx, Option<bool>>,
+  ) -> CommonChunkEarlierState {
+    let runtime_idx = self.link_output.runtime.id();
+    let mut visited_chunks = FxHashSet::default();
+    let mut module_earlier_state = FxHashMap::default();
+    let mut chunk_inline_stars: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>> = FxHashMap::default();
+    for &(chunk_idx, _, _, _) in candidates {
+      if !visited_chunks.insert(chunk_idx) {
+        continue;
+      }
+      let mut has_earlier_side_effect = false;
+      let mut earlier_inline_star = EarlierInlineExternalStar::None;
+      for &m_idx in &chunk_graph.chunk_table[chunk_idx].modules {
+        module_earlier_state.insert(m_idx, (has_earlier_side_effect, earlier_inline_star));
+        if m_idx == runtime_idx {
+          continue;
+        }
+        let Some(normal) = self.link_output.module_table[m_idx].as_normal() else {
+          continue;
+        };
+        if !has_earlier_side_effect
+          && (normal.side_effects.has_side_effects()
+            || self.cached_module_has_eager_side_effect_body(
+              m_idx,
+              order_state,
+              eager_side_effect_cache,
+            ))
+        {
+          has_earlier_side_effect = true;
+        }
+        let meta = &self.link_output.metas[m_idx];
+        if meta.namespace_included {
+          for (r_idx, rec) in normal.import_records.iter_enumerated() {
+            if rec.kind == ImportKind::Import
+              && rec.meta.contains(ImportRecordMeta::IsExportStar)
+              && let Some(ext) = rec.resolved_module
+              && self.link_output.module_table[ext].is_external()
+              && chunk_graph.namespace_renders_external_star(meta, m_idx, r_idx, rec.meta, format)
+            {
+              earlier_inline_star.record(ext);
+              chunk_inline_stars.entry(chunk_idx).or_default().insert(ext);
+            }
+          }
+        }
+      }
+    }
+    CommonChunkEarlierState { module_state: module_earlier_state, chunk_inline_stars }
+  }
+
+  fn externals_reached_before_module(&self, target_mod: ModuleIdx) -> FxHashSet<ModuleIdx> {
+    let mut earlier_externals = FxHashSet::default();
+    for &entry_mod in self.link_output.entries.keys() {
+      if entry_mod == target_mod || !self.link_output.metas[entry_mod].is_included {
+        continue;
+      }
+      let mut visited = FxHashSet::default();
+      let mut seen_externals = vec![];
+      let mut stack = vec![entry_mod];
+      let mut reached = false;
+      while let Some(curr) = stack.pop() {
+        if curr == target_mod {
+          reached = true;
+          break;
+        }
+        if !visited.insert(curr) {
+          continue;
+        }
+        if self.link_output.module_table[curr].is_external() {
+          seen_externals.push(curr);
+          continue;
+        }
+        let Some(module) = self.link_output.module_table[curr].as_normal() else {
+          continue;
+        };
+        for rec in module.import_records.iter().rev() {
+          if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+            continue;
+          }
+          let Some(target) = rec.resolved_module else {
+            continue;
+          };
+          if self.link_output.module_table[target].is_external()
+            || self.link_output.metas[target].is_included
+          {
+            stack.push(target);
+          }
+        }
+      }
+      if reached {
+        earlier_externals.extend(seen_externals);
+      }
+    }
+    earlier_externals
+  }
+
+  fn module_has_eager_side_effect_body(
+    &self,
+    module_idx: ModuleIdx,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) -> bool {
+    let Some(normal) = self.link_output.module_table[module_idx].as_normal() else {
+      return false;
+    };
+    let meta = &self.link_output.metas[module_idx];
+    if !meta.wrap_kind().is_none() || order_state.has_order_wrapper(module_idx) {
+      return false;
+    }
+    self.link_output.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt().any(
+      |(stmt_idx, stmt_info)| {
+        meta.stmt_info_included.has_bit(stmt_idx)
+          && stmt_info.eval_flags.has_side_effect_for_tree_shaking()
+          && !stmt_info
+            .eval_flags
+            .contains(rolldown_common::StmtEvalFlags::ReadsOnlyFreshObjectLiterals)
+          && !stmt_info
+            .import_records
+            .iter()
+            .any(|&r| normal.import_records[r].kind == ImportKind::Import)
+      },
+    )
   }
 
   /// Marks entry-level external re-exports on ESM/CJS entry chunks that precede a side-effectful
@@ -3841,4 +4081,34 @@ pub fn namespace_star_external_imports<'a>(
       let importee_idx = module.import_records[rec_idx].resolved_module?;
       modules[importee_idx].is_external().then_some(importee_idx)
     })
+}
+
+struct CommonChunkEarlierState {
+  module_state: FxHashMap<ModuleIdx, (bool, EarlierInlineExternalStar)>,
+  chunk_inline_stars: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
+}
+
+#[derive(Clone, Copy)]
+enum EarlierInlineExternalStar {
+  None,
+  One(ModuleIdx),
+  Multiple,
+}
+
+impl EarlierInlineExternalStar {
+  fn record(&mut self, ext: ModuleIdx) {
+    *self = match *self {
+      Self::None => Self::One(ext),
+      Self::One(prev) if prev == ext => Self::One(prev),
+      Self::One(_) | Self::Multiple => Self::Multiple,
+    };
+  }
+
+  fn has_other(self, ext: ModuleIdx) -> bool {
+    match self {
+      Self::None => false,
+      Self::One(prev) => prev != ext,
+      Self::Multiple => true,
+    }
+  }
 }

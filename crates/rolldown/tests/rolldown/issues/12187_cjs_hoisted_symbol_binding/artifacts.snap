@@ -1,0 +1,109 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+export { t as m4_x0 } from "./m4.js";
+export * from "x1";
+// e0.js
+globalThis.order.push("e0");
+
+```
+
+## e1.js
+
+```js
+export * from "x0";
+export { t as m4_x0 } from "./m4.js";
+export * from "x1";
+// e1.js
+globalThis.order.push("e1");
+
+```
+
+## m4.js
+
+```js
+export { x0_v as t } from "x0";
+import "x1";
+// m4.js
+globalThis.order.push("m4");
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### e0.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+require("./m4.js");
+let x0 = require("x0");
+// e0.js
+globalThis.order.push("e0");
+Object.defineProperty(exports, "m4_x0", {
+	enumerable: true,
+	get: function() {
+		return x0.x0_v;
+	}
+});
+var x1 = require("x1");
+Object.keys(x1).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return x1[k];
+		}
+	});
+});
+
+```
+
+### e1.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+let x0 = require("x0");
+require("./m4.js");
+// e1.js
+globalThis.order.push("e1");
+Object.defineProperty(exports, "m4_x0", {
+	enumerable: true,
+	get: function() {
+		return x0.x0_v;
+	}
+});
+Object.keys(x0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return x0[k];
+		}
+	});
+});
+var x1 = require("x1");
+Object.keys(x1).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return x1[k];
+		}
+	});
+});
+
+```
+
+### m4.js
+
+```js
+require("x0");
+require("x1");
+// m4.js
+globalThis.order.push("m4");
+
+```

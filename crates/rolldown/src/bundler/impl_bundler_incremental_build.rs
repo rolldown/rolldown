@@ -9,7 +9,7 @@ use rolldown_common::{BundleMode, ModuleIdx, ScanMode};
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
 #[cfg(feature = "experimental")]
-use std::mem;
+use std::{mem, sync::atomic::Ordering};
 #[cfg(feature = "experimental")]
 use sugar_path::SugarPath;
 
@@ -47,7 +47,7 @@ impl Bundler {
     if let Some(handle) = &self.last_bundle_handle
       && handle.close_hooks_completed()
     {
-      handle.mark_closed();
+      handle.closed.store(true, Ordering::SeqCst);
     }
     result
   }

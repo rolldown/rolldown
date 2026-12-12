@@ -263,15 +263,13 @@ File change detected by per-task FsWatcher
       4. handler.on_event(START)
       5. For each task with needs_rebuild:
          a. handler.on_event(BUNDLE_START)
-         b. task.wait_for_last_close() (close-aware, like a callback): wait for a running
-            close of the previous result
-         c. task.build():
+         b. task.build():
             - bundler.with_cached_bundle_experimental(FullBuild, |bundle| { ... })
               1. bundle.scan_modules() → discover module graph
               2. bundle.get_watch_files() → register FS watches (before render, before checking scan result for error recovery)
               3. bundle.bundle_write() or bundle.bundle_generate() (if skip_write)
             - update_watch_files() again with any render-phase files
-         d. handler.on_event(BUNDLE_END or ERROR)
+         c. handler.on_event(BUNDLE_END or ERROR)
       6. handler.on_event(END)
       7. drain_buffered_events() → process events that arrived during build
 ```
@@ -299,16 +297,13 @@ runs the normal close hooks, closes every bundler, and emits `close`; only after
 original `watcher.close()` promise resolve. This breaks the self-wait cycle without weakening the
 meaning of a resolved close promise.
 
-### Result close before a rebuild
+### Result close during a rebuild
 
-`result.close()` runs the `closeBundle` hooks, then clears the plugin driver. That clear also
-clears state that the next build shares, such as the emitted files. Vite calls `result.close()` in
-`BUNDLE_END` and does not wait, so a slow `closeBundle` could end during the next build and remove
-that build's emitted files. So a rebuild waits for a running close of the previous result
-(`BundleHandle::wait_for_running_close`) before it starts. The coordinator waits for it like a
-callback, so a `closeBundle` hook there can await `watcher.close()`. A second `result.close()`
-during a running close still returns at once, because a `closeBundle` hook may await the close of
-its own result.
+`result.close()` runs the `closeBundle` hooks, then clears the plugin driver. The driver shares the
+file emitter and the module infos with the next build. Vite calls `result.close()` in `BUNDLE_END`
+and does not await it, so a close can end during the next build. As in Rollup, the rebuild does not
+wait for it. The watch task clears the previous driver when the next build starts
+(`BundleHandle::clear_for_next_build`), and a close that ends after that does not clear it again.
 
 ### Error Recovery
 

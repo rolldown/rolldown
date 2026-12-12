@@ -101,7 +101,7 @@ impl WatchTask {
 
       // Clear stale plugin driver state from previous build.
       if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
-        last_bundle_handle.plugin_driver().clear();
+        last_bundle_handle.clear_for_next_build();
       }
 
       // Always clear the resolver and tsconfig caches before each rebuild in
@@ -191,16 +191,6 @@ impl WatchTask {
         bundle_handle,
       })),
     }
-  }
-
-  /// Wait until a running close of the previous build's result ends. The end of a close clears
-  /// plugin driver state that the next build shares, such as the emitted files, so it must not
-  /// come during the next build. Vite closes each result in `BUNDLE_END` and does not wait.
-  pub(crate) async fn wait_for_last_close(&self) {
-    let Some(handle) = self.bundler.lock().await.last_bundle_handle.clone() else {
-      return;
-    };
-    handle.wait_for_running_close().await;
   }
 
   /// Start event data for this task

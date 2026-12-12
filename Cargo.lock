@@ -2427,7 +2427,6 @@ dependencies = [
  "cow-utils",
  "dashmap",
  "dunce",
- "event-listener",
  "futures",
  "indexmap",
  "insta",

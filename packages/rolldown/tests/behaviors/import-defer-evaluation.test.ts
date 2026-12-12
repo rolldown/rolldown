@@ -12,6 +12,7 @@ async function bundle(
   entries = ['main'],
   fallback: boolean | string = false,
   expectedChunks?: number,
+  external?: string[],
 ) {
   const cwd = await mkdtemp(path.join(tmpdir(), 'rolldown-import-defer-'));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
@@ -25,6 +26,7 @@ async function bundle(
   const build = await rolldown({
     cwd,
     input: Object.fromEntries(entries.map((name) => [name, `./${name}.mjs`])),
+    ...(external ? { external } : {}),
     experimental: { importDefer: true },
     onLog(level, log) {
       if (level === 'warn') warnings.push(log.message);
@@ -1309,3 +1311,98 @@ test.each(
     );
   },
 );
+
+test('a deferred named re-export initializes its external across preserved files', async () => {
+  const run = await bundle(
+    {
+      'package.json': '{"sideEffects":false}',
+      'main.mjs': "import defer * as ns from './a.mjs'; console.log(ns.token);",
+      'a.mjs': "export { token } from './b.mjs';",
+      'b.mjs': "export { token } from './c.mjs';",
+      'c.mjs': "export { sep as token } from 'node:path';",
+    },
+    { format: 'cjs', preserveModules: true },
+  );
+  expect(run()).toEqual([path.sep]);
+});
+
+test.each([
+  { format: 'cjs', preserveModules: true },
+  { format: 'cjs', preserveModules: false },
+] satisfies OutputOptions[])(
+  'a deferred re-exported external evaluates once on first read, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'package.json': '{"sideEffects":false}',
+        'node_modules/ext/package.json': '{"name":"ext","main":"index.cjs"}',
+        'node_modules/ext/index.cjs': "console.log('ext evaluated'); exports.token = 'ext';",
+        'main.mjs': `import defer * as ns from './a.mjs';
+          console.log('before');
+          console.log('read', ns.token);
+          console.log('again', ns.token);`,
+        'idle.mjs': "import defer * as ns from './a.mjs'; console.log('loaded', typeof ns);",
+        'a.mjs': "export { token } from './b.mjs';",
+        'b.mjs': "export { token } from './c.mjs';",
+        'c.mjs': "export { token } from 'ext';",
+      },
+      output,
+      ['main', 'idle'],
+      false,
+      undefined,
+      ['ext'],
+    );
+    expect(run('idle')).toEqual(['loaded object']);
+    expect(run('main')).toEqual(['before', 'ext evaluated', 'read ext', 'again ext']);
+  },
+);
+
+test('a deferred re-exported external initializes across split CJS chunks', async () => {
+  const run = await bundle(
+    {
+      'package.json': '{"sideEffects":false}',
+      'node_modules/ext/package.json': '{"name":"ext","main":"index.cjs"}',
+      'node_modules/ext/index.cjs': "console.log('ext evaluated'); exports.token = 'ext';",
+      'main.mjs': `import defer * as ns from './a.mjs';
+        console.log('before');
+        console.log('read', ns.token, ns.bVal());
+        console.log('again', ns.token);`,
+      'a.mjs': "export { token, bVal } from './b.mjs';",
+      'b.mjs': "export { token } from './c.mjs'; export const bVal = () => 'b';",
+      'c.mjs': "export { token } from 'ext';",
+    },
+    {
+      format: 'cjs',
+      codeSplitting: { groups: [{ name: 'c-chunk', test: /[\\/]c\.mjs$/ }] },
+    },
+    ['main'],
+    false,
+    undefined,
+    ['ext'],
+  );
+  expect(run()).toEqual(['before', 'ext evaluated', 'read ext b', 'again ext']);
+});
+
+test('a re-exported deferred external namespace initializes across preserved CJS files', async () => {
+  const run = await bundle(
+    {
+      'package.json': '{"sideEffects":false}',
+      'node_modules/ext/package.json': '{"name":"ext","main":"index.cjs"}',
+      'node_modules/ext/index.cjs': "console.log('ext evaluated'); exports.token = 'ext';",
+      'main.mjs': `import defer * as ns from './a.mjs';
+        console.log('before');
+        const ext = ns.ext;
+        console.log('got ext');
+        console.log('read', ext.token);`,
+      'a.mjs': "export { ext } from './b.mjs';",
+      'b.mjs': "export { ext } from './c.mjs';",
+      'c.mjs': "import defer * as ext from 'ext'; export { ext };",
+    },
+    { format: 'cjs', preserveModules: true },
+    ['main'],
+    false,
+    undefined,
+    ['ext'],
+  );
+  expect(run()).toEqual(['before', 'got ext', 'ext evaluated', 'read ext']);
+});

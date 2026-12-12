@@ -2298,9 +2298,21 @@ impl BindImportsAndExportsContext<'_> {
             if let Some(resolved_module_idx) = rec.resolved_module {
               match &self.index_modules[resolved_module_idx] {
                 Module::External(_) => {
+                  // CommonJS output: when `symbol.owner` loads the external lazily (either via
+                  // `import defer * as ns` or inside a deferred closure's init wrapper), the
+                  // binding lives on `symbol.owner` and is initialized when its init runs (see
+                  // `match_external_import` and `is_lazy_external_import`). Keep the forwarding
+                  // chain so tree shaking retains the intermediate re-exports that call that init.
+                  let reexports = if matches!(self.options.format, OutputFormat::Cjs)
+                    && (rec.is_defer_phase() || self.metas[symbol.owner].wrapped_by_import_defer)
+                  {
+                    reexports
+                  } else {
+                    vec![]
+                  };
                   break MatchImportKind::Normal(MatchImportKindNormal {
                     symbol: another_named_import.imported_as,
-                    reexports: vec![],
+                    reexports,
                   });
                 }
                 Module::Normal(importee) => {

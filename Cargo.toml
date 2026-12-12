@@ -215,7 +215,7 @@ json-strip-comments = "3"
 jsonschema = { version = "0.64.0", default-features = false }
 libc = "0.2.191"
 memchr = "2.8.2"
-mimalloc-safe = "0.2.0"
+mimalloc-safe = "0.2.1"
 mime = "0.3.17"
 nodejs-built-in-modules = "1.0.0"
 nom = "8.0.0"

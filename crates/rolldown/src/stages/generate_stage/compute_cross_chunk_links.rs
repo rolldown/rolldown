@@ -2257,6 +2257,7 @@ impl GenerateStage<'_> {
             if rec.kind == ImportKind::DynamicImport
               && let Some(resolved) = rec.resolved_module
               && absorbed_targets.contains(&resolved)
+              && self.is_live_dynamic_import(importer_idx, rec, resolved)
             {
               map.entry(resolved).or_default().insert(importer_idx);
             }

@@ -1,5 +1,10 @@
 {
   "config": {
     "platform": "node"
-  }
+  },
+  "configVariants": [
+    {
+      "codeSplitting": false
+    }
+  ]
 }

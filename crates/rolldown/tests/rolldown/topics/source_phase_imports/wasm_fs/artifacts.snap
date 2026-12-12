@@ -18,12 +18,10 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { readFileSync } from "node:fs";
-// HIDDEN [\0rolldown/runtime.js]
 // add.wasm?phase=source
-var add_exports = /* @__PURE__ */ __exportAll({ default: () => add_default });
 var add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)));
 // main.js
-const loadWasm = () => Promise.resolve().then(() => add_exports).then((m) => m.default);
+const loadWasm = () => Promise.resolve().then(() => add_default);
 export { loadWasm, add_default as wasm };
 
 ```
@@ -47,14 +45,53 @@ export { loadWasm, add_default as wasm };
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-// HIDDEN [\0rolldown/runtime.js]
 let node_fs = require("node:fs");
 // add.wasm?phase=source
-var add_exports = /* @__PURE__ */ __exportAll({ default: () => add_default });
 var add_default = new WebAssembly.Module((0, node_fs.readFileSync)(new URL(new URL("assets/add-DkMAU0Nf.wasm", require("url").pathToFileURL(__filename).href).href)));
 // main.js
-const loadWasm = () => Promise.resolve().then(() => add_exports).then((m) => m.default);
+const loadWasm = () => Promise.resolve().then(() => add_default);
 exports.loadWasm = loadWasm;
 exports.wasm = add_default;
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## warnings
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] add.wasm?phase=source is dynamically imported by main.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+## Assets
+
+### assets/add-DkMAU0Nf.wasm
+
+### main.js
+
+```js
+import { readFileSync } from "node:fs";
+// HIDDEN [\0rolldown/runtime.js]
+// add.wasm?phase=source
+var add_exports = /* @__PURE__ */ __exportAll({ default: () => add_default });
+var add_default;
+function init_add() {
+	return (init_add = __esmMin((() => {
+		add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)));
+	})))();
+}
+// main.js
+var loadWasm;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_add();
+		loadWasm = () => Promise.resolve().then(() => (init_add(), add_exports)).then((m) => m.default);
+	})))();
+}
+init_main();
+export { loadWasm, add_default as wasm };
 
 ```

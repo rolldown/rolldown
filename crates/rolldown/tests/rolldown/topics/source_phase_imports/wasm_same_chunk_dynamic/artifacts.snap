@@ -1,0 +1,61 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] add.wasm?phase=source is dynamically imported by early.js, main.js, other.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] b.wasm?phase=source is dynamically imported by main.js, other.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## assets/b-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+export { i as b, s as early, t as loadB, n as loadOther, r as loadShadowed, o as wasm } from "./main2.js";
+
+```
+
+## main2.js
+
+```js
+import { readFileSync } from "node:fs";
+// HIDDEN [\0rolldown/runtime.js]
+// early.js
+const early = Promise.resolve().then(() => add_default$1);
+// add.wasm?phase=source
+var add_default$1 = new WebAssembly.Module(readFileSync(new URL(new URL("assets/b-DkMAU0Nf.wasm", import.meta.url).href)));
+// b.wasm?phase=source
+var b_exports = /* @__PURE__ */ __exportAll({ default: () => b_default });
+var b_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/b-DkMAU0Nf.wasm", import.meta.url).href)));
+// main.js
+function loadShadowed(add_default) {
+	return [add_default, Promise.resolve().then(() => add_default$1)];
+}
+const loadB = () => Promise.resolve().then(() => b_default);
+const loadOther = () => import("./other.js");
+export { b_exports as a, b_default as i, loadOther as n, add_default$1 as o, loadShadowed as r, early as s, loadB as t };
+
+```
+
+## other.js
+
+```js
+// other.js
+Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null })).then((m) => m.default);
+const loadShared = () => import("./main2.js").then((n) => n.a).then((m) => m.default);
+export { loadShared };
+
+```

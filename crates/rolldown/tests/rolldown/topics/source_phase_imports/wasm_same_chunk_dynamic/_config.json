@@ -1,0 +1,16 @@
+{
+  "_comment": "Covers same-chunk `import.source()` edge cases: early caller, parameter shadowing of the default binding, dead cross-chunk call (must not export namespace), and live cross-chunk caller (keeps namespace while same-chunk callers stay direct).",
+  "config": {
+    "platform": "node"
+  },
+  "configVariants": [
+    {
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

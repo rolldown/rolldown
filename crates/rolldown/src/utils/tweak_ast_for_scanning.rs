@@ -4,7 +4,7 @@ use oxc::allocator::{Allocator, ReplaceWith, TakeIn};
 use oxc::ast::ast::{self, BindingPattern, Declaration, Statement};
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use oxc::ast_visit::{VisitJsMut, walk_js_mut};
-use oxc::span::{SPAN, Span};
+use oxc::span::{GetSpan, SPAN, Span};
 use rolldown_ecmascript_utils::{ExpressionExt, StatementExt};
 use rustc_hash::FxHashSet;
 
@@ -25,7 +25,6 @@ pub struct PreProcessor<'ast, 'a> {
   /// `/* @vite-ignore */` comment.
   import_defer: bool,
   /// The positions that the `/* @vite-ignore */` comments attach to, in order.
-  /// Empty when `import_defer` is off.
   vite_ignore_positions: Vec<u32>,
   /// The `import defer ...` statements / expressions whose `defer` phase
   /// was lowered to a regular import. Read after `visit_program` to emit the
@@ -188,15 +187,13 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    if self.import_defer {
-      self.vite_ignore_positions = program
-        .comments
-        .iter()
-        .filter(|comment| comment.is_vite())
-        .map(|comment| comment.attached_to)
-        .collect();
-      self.vite_ignore_positions.sort_unstable();
-    }
+    self.vite_ignore_positions = program
+      .comments
+      .iter()
+      .filter(|comment| comment.is_vite())
+      .map(|comment| comment.attached_to)
+      .collect();
+    self.vite_ignore_positions.sort_unstable();
     let original_body = program.body.take_in(self);
     program.body.reserve_exact(original_body.len());
     self.top_level_stmt_temp_storage = Vec::with_capacity(
@@ -315,22 +312,40 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
         )
       });
     }
-    // transpose `import(test ? 'a' : 'b')` into `test ? import('a') : import('b')`
+    // transpose `import(test ? 'a' : 'b')` into `test ? import('a') : import('b')`. Both imports
+    // keep the phase. An import with a `/* @vite-ignore */` comment stays as it is, so the
+    // scanner still ignores it.
     else if matches!(it, ast::Expression::ImportExpression(expr)
       if expr.options.is_none()
-        && matches!(expr.source, ast::Expression::ConditionalExpression(_)))
+        && matches!(expr.source, ast::Expression::ConditionalExpression(_))
+        && !self.has_vite_ignore_comment(expr.span))
     {
       it.replace_with(|old| {
         let ast::Expression::ImportExpression(import_expr) = old else { unreachable!() };
-        let ast::Expression::ConditionalExpression(cond_expr) = import_expr.unbox().source else {
+        let import_expr = import_expr.unbox();
+        let ast::Expression::ConditionalExpression(cond_expr) = import_expr.source else {
           unreachable!()
         };
         let cond_expr = cond_expr.unbox();
+        let (consequent_span, alternate_span) =
+          (cond_expr.consequent.span(), cond_expr.alternate.span());
         ast::Expression::new_conditional_expression(
           SPAN,
           cond_expr.test,
-          ast::Expression::new_import_expression(SPAN, cond_expr.consequent, None, None, self),
-          ast::Expression::new_import_expression(SPAN, cond_expr.alternate, None, None, self),
+          ast::Expression::new_import_expression(
+            consequent_span,
+            cond_expr.consequent,
+            None,
+            import_expr.phase,
+            self,
+          ),
+          ast::Expression::new_import_expression(
+            alternate_span,
+            cond_expr.alternate,
+            None,
+            import_expr.phase,
+            self,
+          ),
           self,
         )
       });

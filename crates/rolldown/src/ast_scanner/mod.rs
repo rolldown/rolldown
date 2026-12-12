@@ -1247,15 +1247,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       ast::ModuleDeclaration::ExportDefaultDeclaration(decl) => {
         self.set_esm_export_keyword(Span::new(decl.span.start, decl.span.start + 6));
         self.scan_export_default_decl(decl);
-        match &decl.declaration {
-          ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-            self.visit_class_decl(class);
-          }
-          ast::ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
-            self.visit_function_decl(func, ScopeFlags::Function);
-          }
-          _ => {}
-        }
       }
       _ => {}
     }

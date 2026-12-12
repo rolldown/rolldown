@@ -589,7 +589,7 @@ When `strict_execution_order` **is** enabled, the order plan wraps the eager car
 
 The function iterates over every chunk in the `ChunkGraph` and performs six steps:
 
-**Step 1 — Find DFS roots.** Entry chunks use the entry module as root. Common chunks have no single entry module, so roots are computed as modules not imported (via `ImportKind::Import`) by any other module _within the same chunk_ — i.e., the "top" of the chunk-local import graph. These are the modules that would execute first when the chunk loads, making them the correct starting points for the DFS that determines eager initialization order. Roots are sorted by execution order to ensure deterministic traversal.
+**Step 1 — Find DFS roots.** Entry chunks use the entry module. In a common chunk, a static `ImportKind::Import` edge removes its target from the roots if the target has a lower execution order than its importer. A back edge revisits a module already on the evaluation stack, so the module that started a cycle can still be a root. Roots are sorted by execution order for deterministic traversal.
 
 **Step 2 — Build execution order map.** Collects execution order for all modules in the chunk, plus any wrapped modules from other chunks whose symbols are imported. This cross-chunk awareness is needed because a wrapped module in another chunk still requires its init call to run before dependents in this chunk.
 

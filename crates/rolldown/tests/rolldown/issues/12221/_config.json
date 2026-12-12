@@ -1,0 +1,9 @@
+{
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "./entry1.mjs" },
+      { "name": "entry2", "import": "./entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

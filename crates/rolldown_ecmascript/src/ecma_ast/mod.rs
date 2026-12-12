@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use crate::EcmaCompiler;
 use arcstr::ArcStr;
 use oxc::{
-  allocator::{Allocator, CloneIn},
+  allocator::{Allocator, CloneIn, CloneInOptions, CloneInSemanticIds, CloneInSize},
   ast::ast::{Program, Statement},
   span::SourceType,
 };
@@ -103,20 +103,34 @@ impl EcmaAst {
   }
 
   /// Copies the program and its semantic IDs to an independent arena for caching or finalization.
+  /// The arena is sized with `clone_in_size`, so the copy doesn't make it grow. Strings from the
+  /// source text are not copied. They stay slices of the module's source, which the copy keeps.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
-    let program = ProgramCell::new(
-      ProgramCellOwner {
-        source: self.source().clone(),
-        allocator: Allocator::with_capacity(self.program.borrow_owner().allocator.used_bytes()),
-      },
+    let program = self.program.program();
+    let source = self.source().clone();
+    let size = program.clone_in_size(&clone_in_options(&source));
+    let cell = ProgramCell::new(
+      ProgramCellOwner { source, allocator: Allocator::with_capacity(size) },
       |owner| {
-        let program = self.program.program().clone_in_with_semantic_ids(&owner.allocator);
-        ProgramCellDependent { program }
+        let options = clone_in_options(&owner.source);
+        ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }
       },
     );
-    EcmaAst { program, source_type: self.source_type }
+    debug_assert!(
+      cell.borrow_owner().allocator.used_bytes() <= size,
+      "the clone used more than its size"
+    );
+    EcmaAst { program: cell, source_type: self.source_type }
   }
+}
+
+/// Options which clone strings inside `source` as slices of `source` itself.
+///
+/// `Parser::new` parses the module's own text in place, so most strings of the AST are slices of
+/// `source`, which the clone keeps, and sharing them costs nothing. Other strings are copied.
+fn clone_in_options(source: &str) -> CloneInOptions<'_, '_> {
+  CloneInOptions::new(CloneInSemanticIds::With).share_source_uncloned(source)
 }
 
 impl Debug for EcmaAst {

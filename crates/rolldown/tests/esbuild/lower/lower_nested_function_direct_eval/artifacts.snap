@@ -99,7 +99,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // 1.js
-if (foo) {}
+foo;
 
 ```
 
@@ -140,7 +140,7 @@ if (foo) {
 
 ```js
 // 5.js
-if (foo) {}
+foo;
 
 ```
 

@@ -1500,8 +1500,7 @@ checksum = "87951d615e539b79093477ecd12fd25e8870d41a7f842dfb76bbda747f971117"
 [[package]]
 name = "oxc"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "310f666e5f5f0472121cbf6c3bbf88a9edb04f7a9d69a162b27e2ca503117411"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1539,11 +1538,11 @@ dependencies = [
 [[package]]
 name = "oxc_allocator"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8cd84b91eac32875df49acbea713a22ea75e01d7d0697851268a91b1b1209e4"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "allocator-api2",
  "hashbrown 0.17.1",
+ "libc",
  "oxc_ast_macros",
  "oxc_data_structures",
  "oxc_estree",
@@ -1555,8 +1554,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "296d37ceb1536c228787c5370537304972b1e6b364af9dc60002d7400dda986e"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1573,8 +1571,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast_macros"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c186c2c08c187562f0395b4c128ad6b0f530bf95736c182c033c7952090d6a87"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "phf",
  "proc-macro2",
@@ -1585,8 +1582,7 @@ dependencies = [
 [[package]]
 name = "oxc_ast_visit"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5fe673586ce03d72c5f1812285e0760c178c7467b1424227bab9b6d5eb6acbf"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1597,8 +1593,7 @@ dependencies = [
 [[package]]
 name = "oxc_codegen"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32045f0bdd9cbb957f6d7f60046ae2eb92b374fdf07f13c9696b14d0062830b6"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1619,8 +1614,7 @@ dependencies = [
 [[package]]
 name = "oxc_compat"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbcb82395a72088e2d4bc74a04674729a2fd69a1956364f387161f0c73784e7a"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "cow-utils",
  "oxc-browserslist",
@@ -1632,8 +1626,7 @@ dependencies = [
 [[package]]
 name = "oxc_data_structures"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8c0621cfcad8fd57171fb1f7406e354a79057a031aebebb7a4c4fbcb24cd268"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "ropey",
 ]
@@ -1641,8 +1634,7 @@ dependencies = [
 [[package]]
 name = "oxc_diagnostics"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f231ad8b3e02bbbf408ec79713a3a680fbf4e4656526b1d9725e0af495720f7"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bytecount",
  "cow-utils",
@@ -1659,8 +1651,7 @@ dependencies = [
 [[package]]
 name = "oxc_ecmascript"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0379a5cb1c9313de2759ccfdde95cf84a46bd3db3833033df0f826763515f53"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -1683,8 +1674,7 @@ dependencies = [
 [[package]]
 name = "oxc_estree"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e4049cac2ae24b2a18b78dbbbee69b6051906283cf807f59b59530b42a29252"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "itoa",
  "oxc_data_structures",
@@ -1705,8 +1695,7 @@ dependencies = [
 [[package]]
 name = "oxc_isolated_declarations"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad4909922ecc0d55d68efd3c6df77753c20c07b594f77db98c5a9750f1f7acf2"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1723,8 +1712,7 @@ dependencies = [
 [[package]]
 name = "oxc_mangler"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77490517656089aeb49814bec3c2f2e81ee6cb5e37eb7fd7f5014adde07d0f02"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "itertools",
  "oxc_allocator",
@@ -1742,10 +1730,8 @@ dependencies = [
 [[package]]
 name = "oxc_minifier"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "624b6e318a02fccec6f1fef51e8702d94178f41985e659551aed099e17578fb1"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
- "itoa",
  "lazy-regex",
  "oxc_allocator",
  "oxc_ast",
@@ -1755,20 +1741,17 @@ dependencies = [
  "oxc_ecmascript",
  "oxc_index",
  "oxc_mangler",
- "oxc_parser",
  "oxc_semantic",
  "oxc_span",
  "oxc_str",
  "oxc_syntax",
- "oxc_traverse",
  "rustc-hash",
 ]
 
 [[package]]
 name = "oxc_minify_napi"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8d786accd548b134c84fc87717ee4f1ea986a5174fd5a3ee4d4da42f52ba892"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "lazy-regex",
  "napi",
@@ -1787,8 +1770,7 @@ dependencies = [
 [[package]]
 name = "oxc_napi"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "574397830fbba87d79a03851f92e942d053afa875fc893641404b4b1a7f171cc"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "napi",
  "napi-build",
@@ -1806,8 +1788,7 @@ dependencies = [
 [[package]]
 name = "oxc_parser"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5cedfca2baea6833fca92d234d84dd151a46ab21aa21b815aa2518383a2e45e"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1831,8 +1812,7 @@ dependencies = [
 [[package]]
 name = "oxc_parser_napi"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de7753ec3cd8fff35e46ddb7acea722a33a97e390d5a97df3c230fa57cc69690"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "napi",
  "napi-build",
@@ -1849,8 +1829,7 @@ dependencies = [
 [[package]]
 name = "oxc_regular_expression"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4df46f0c2326ce8dc3e31f762d6d07a0dedc237b4a3ce6707e6ce5e76b1fc11f"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1908,13 +1887,13 @@ dependencies = [
 [[package]]
 name = "oxc_semantic"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "192102a5094f187ce5d09a64aed3f06aa1349cf10e3f39a5242a277e815de18e"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "itertools",
  "memchr",
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_macros",
  "oxc_ast_visit",
  "oxc_data_structures",
  "oxc_diagnostics",
@@ -1947,8 +1926,7 @@ dependencies = [
 [[package]]
 name = "oxc_span"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d293f4835018e98795876e6e091185f4ec94cddbd7fa937f4b61603c0428a41"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "oxc_allocator",
  "oxc_ast_macros",
@@ -1959,8 +1937,7 @@ dependencies = [
 [[package]]
 name = "oxc_str"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "019126cb98cb61290b5737b5eb66f2a26fe9b8b0922a488da628c98fb376f735"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "compact_str",
  "hashbrown 0.17.1",
@@ -1974,8 +1951,7 @@ dependencies = [
 [[package]]
 name = "oxc_syntax"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc2b63e812b2a79c11caec208ad3b8e73d70146b87c016f0f81b5c6b125f7296"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1995,8 +1971,7 @@ dependencies = [
 [[package]]
 name = "oxc_transform_napi"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ade27d7f8c19380fa4ba3036d62ba36c6dd06553d8c390f297862a0d898c0fd5"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "napi",
  "napi-build",
@@ -2010,8 +1985,7 @@ dependencies = [
 [[package]]
 name = "oxc_transformer"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "433cdc8500be27669e2d4df5fbf944c8dc077be3bbb390b3fb268037e67dc294"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "base64",
  "compact_str",
@@ -2041,8 +2015,7 @@ dependencies = [
 [[package]]
 name = "oxc_transformer_plugins"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "241212b1ec517e79231f57f818a876ccc9ecf810db5995b5d63be71cf2ea9fb6"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -2064,8 +2037,7 @@ dependencies = [
 [[package]]
 name = "oxc_traverse"
 version = "0.162.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b92e99a68ec61e51795372dceb9a93f139e1ebf1180154d9287c1ad215a921fc"
+source = "git+https://github.com/shulaoda/oxc?branch=feat%2Fallocator-exact-size-clone#e0f0876491eb26363554607af99cedc8fd8deff3"
 dependencies = [
  "itoa",
  "oxc_allocator",

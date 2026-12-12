@@ -44,7 +44,9 @@ use rolldown_common::{
   generate_replace_this_expr_map,
 };
 use rolldown_ecmascript_utils::FunctionExt;
-use rolldown_error::{BuildDiagnostic, BuildResult, CjsExportSpan, EventKindSwitcher};
+use rolldown_error::{
+  BuildDiagnostic, BuildResult, CjsExportSpan, EsmSyntaxSpan, EventKindSwitcher,
+};
 use rolldown_std_utils::PathExt;
 use rolldown_utils::concat_string;
 use rolldown_utils::ecmascript::{legitimize_identifier_name, to_usv_str};
@@ -394,14 +396,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     self.visit_program(program);
     let mut exports_kind = ExportsKind::None;
 
-    if let Some(esm_export_keyword) = self.esm_export_keyword {
+    // A top-level `await` is never valid in CommonJS, so it makes the module ESM like `export`.
+    let esm_syntax = self
+      .esm_export_keyword
+      .map(EsmSyntaxSpan::Export)
+      .or_else(|| self.result.tla_keyword_span.map(EsmSyntaxSpan::TopLevelAwait));
+    if let Some(esm_syntax) = esm_syntax {
       exports_kind = ExportsKind::Esm;
       if let Some(start) = self.cjs_module_ident {
         self.result.warnings.push(
           BuildDiagnostic::commonjs_variable_in_esm(
             self.immutable_ctx.id.to_string(),
             self.immutable_ctx.source.clone(),
-            esm_export_keyword,
+            esm_syntax,
             CjsExportSpan::Module(start),
           )
           .with_severity_warning(),
@@ -412,7 +419,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           BuildDiagnostic::commonjs_variable_in_esm(
             self.immutable_ctx.id.to_string(),
             self.immutable_ctx.source.clone(),
-            esm_export_keyword,
+            esm_syntax,
             CjsExportSpan::Exports(start),
           )
           .with_severity_warning(),
@@ -432,7 +439,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           exports_kind = ExportsKind::Esm;
         }
         ModuleDefFormat::Unknown => {
-          if self.esm_import_keyword.is_some() || self.result.tla_keyword_span.is_some() {
+          if self.esm_import_keyword.is_some() {
             exports_kind = ExportsKind::Esm;
           }
         }

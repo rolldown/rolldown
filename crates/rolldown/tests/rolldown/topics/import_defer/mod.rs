@@ -1140,6 +1140,312 @@ async fn lazy_host_init_declined_ancestor_stmt_order() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn lazy_host_init_declined_many_candidates() {
+  // Issue #12230 shape: one shared non-leaf root (`shared.js`) fans out to many candidate
+  // importers (`use*`) around a stayed import (`before.js`). `use1` (before `before.js`) still
+  // hoists ahead of `setup.js`, while `use2..use{K-1}` (after `before.js`) are blocked.
+  const K: usize = 32;
+  let mut owned_files: Vec<(String, String)> = Vec::new();
+  for i in 0..K {
+    owned_files.push((
+      format!("feature{i}.js"),
+      format!("globalThis.__initLog.push('f{i}'); export const value = {i};"),
+    ));
+    owned_files.push((
+      format!("use{i}.js"),
+      format!("import {{ value }} from './feature{i}.js'; globalThis.__initLog.push('u{i}'); export const v = value;"),
+    ));
+  }
+  owned_files.push((
+    "setup.js".to_string(),
+    "globalThis.__initLog.push('setup'); export const ready = true;".to_string(),
+  ));
+  owned_files
+    .push(("setup_entry.js".to_string(), "export { ready } from './setup.js';".to_string()));
+  owned_files.push((
+    "before.js".to_string(),
+    format!(
+      "import {{ ready }} from './setup.js'; import {{ value }} from './feature{last}.js'; globalThis.__initLog.push('before'); export const b = [ready, value];",
+      last = K - 1,
+    ),
+  ));
+  let mut shared_lines = vec![
+    "import './use0.js';".to_string(),
+    "import './use1.js';".to_string(),
+    "import './before.js';".to_string(),
+  ];
+  for i in 2..K {
+    shared_lines.push(format!("import './use{i}.js';"));
+  }
+  shared_lines.push("globalThis.__initLog.push('shared');".to_string());
+  owned_files.push(("shared.js".to_string(), shared_lines.join("\n")));
+  owned_files
+    .push(("a.js".to_string(), "import './shared.js'; export const result = 'a';".to_string()));
+  owned_files
+    .push(("b.js".to_string(), "import './shared.js'; export const result = 'b';".to_string()));
+  let defer_imports: Vec<String> =
+    (0..K).map(|i| format!("import defer * as f{i} from './feature{i}.js';")).collect();
+  let defer_reads: Vec<String> = (0..K).map(|i| format!("f{i}.value")).collect();
+  owned_files.push((
+    "defer.js".to_string(),
+    format!(
+      "{}\nexport const read = () => [{}];",
+      defer_imports.join("\n"),
+      defer_reads.join(", ")
+    ),
+  ));
+  let file_refs: Vec<(&str, &str)> =
+    owned_files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+
+  let bundle = TempBundle::build(
+    "declined-many-candidates",
+    &file_refs,
+    &["defer", "setup_entry", "a", "b"],
+    BundlerOptions { format: Some(OutputFormat::Esm), ..Default::default() },
+  )
+  .await;
+  assert_eq!(bundle.init_files(), vec!["feature1.init.js"]);
+  let mut expected_log = vec![
+    "f0".to_string(),
+    "f1".to_string(),
+    "setup".to_string(),
+    "u0".to_string(),
+    "u1".to_string(),
+    format!("f{}", K - 1),
+    "before".to_string(),
+  ];
+  for i in 2..(K - 1) {
+    expected_log.push(format!("f{i}"));
+    expected_log.push(format!("u{i}"));
+  }
+  expected_log.push(format!("u{}", K - 1));
+  expected_log.push("shared".to_string());
+  assert_eq!(bundle.run_eager("a.js"), json!({ "result": "a", "log": expected_log }));
+  assert_eq!(
+    bundle.run_defer("defer.js"),
+    json!({
+      "atLoad": [],
+      "value": (0..K).collect::<Vec<_>>(),
+      "log": (0..K).map(|i| format!("f{i}")).collect::<Vec<_>>(),
+    }),
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lazy_host_init_declined_multi_root_and_cascade() {
+  // Two disjoint non-leaf roots (`r1 -> m1`, `r2 -> m2`) in one common chunk: `r1` does not visit
+  // `m2`, so `m1`'s stayed import of `f1` (after `setup`) must block `m2`'s declined init of `f2`.
+  let disjoint_roots_files = [
+    ("f0.js", "globalThis.__initLog.push('f0'); export const f0 = 'f0';"),
+    ("f1.js", "globalThis.__initLog.push('f1'); export const f1 = 'f1';"),
+    ("f2.js", "globalThis.__initLog.push('f2'); export const f2 = 'f2';"),
+    ("setup.js", "globalThis.__initLog.push('setup'); export const setup = 'setup';"),
+    (
+      "r0.js",
+      "import { f0 } from './f0.js'; globalThis.__initLog.push('r0'); export const r0 = f0;",
+    ),
+    (
+      "m1.js",
+      "import { setup } from './setup.js'; import { f1 } from './f1.js'; globalThis.__initLog.push('m1'); export const m1 = [setup, f1];",
+    ),
+    (
+      "r1.js",
+      "import { m1 } from './m1.js'; globalThis.__initLog.push('r1'); export const r1 = m1;",
+    ),
+    (
+      "m2.js",
+      "import { f2 } from './f2.js'; globalThis.__initLog.push('m2'); export const m2 = f2;",
+    ),
+    (
+      "r2.js",
+      "import { m2 } from './m2.js'; globalThis.__initLog.push('r2'); export const r2 = m2;",
+    ),
+    (
+      "entry_a.js",
+      "import { r0 } from './r0.js'; import { r1 } from './r1.js'; import { r2 } from './r2.js'; globalThis.__initLog.push('entry_a'); export const result = [r0, r1, r2];",
+    ),
+    (
+      "entry_b.js",
+      "import { r0 } from './r0.js'; import { r1 } from './r1.js'; import { r2 } from './r2.js'; export const result = [r0, r1, r2];",
+    ),
+    ("entry_setup.js", "export { setup } from './setup.js';"),
+    (
+      "entry_defer.js",
+      "import defer * as f0 from './f0.js'; import defer * as f1 from './f1.js'; import defer * as f2 from './f2.js'; export const read = () => [f0.f0, f1.f1, f2.f2];",
+    ),
+  ];
+  let disjoint_bundle = TempBundle::build(
+    "declined-disjoint-non-leaf-roots",
+    &disjoint_roots_files,
+    &["entry_defer", "entry_setup", "entry_a", "entry_b"],
+    BundlerOptions { format: Some(OutputFormat::Esm), ..Default::default() },
+  )
+  .await;
+  assert!(
+    disjoint_bundle.assets.values().any(|code| {
+      code.contains(r#"globalThis.__initLog.push("r1")"#)
+        && code.contains(r#"globalThis.__initLog.push("m1")"#)
+        && code.contains(r#"globalThis.__initLog.push("r2")"#)
+        && code.contains(r#"globalThis.__initLog.push("m2")"#)
+    }),
+    "expected `r1`, `m1`, `r2`, and `m2` in one shared chunk"
+  );
+  assert_eq!(disjoint_bundle.init_files(), vec!["f0.init.js"]);
+  assert_eq!(
+    disjoint_bundle.run_eager("entry_a.js"),
+    json!({
+      "result": ["f0", ["setup", "f1"], "f2"],
+      "log": ["f0", "setup", "r0", "f1", "m1", "r1", "f2", "m2", "r2", "entry_a"],
+    }),
+  );
+
+  // Two non-leaf roots in one common chunk where `r1` visits candidate `m2` BEFORE stayed `m1`,
+  // while `r2` visits only `{r2, extra}` (no stayed imports): `m2`'s declined init of `f2` must
+  // still hoist alongside `f0` ahead of `setup`.
+  let ordered_roots_files = [
+    ("f0.js", "globalThis.__initLog.push('f0'); export const f0 = 'f0';"),
+    ("f1.js", "globalThis.__initLog.push('f1'); export const f1 = 'f1';"),
+    ("f2.js", "globalThis.__initLog.push('f2'); export const f2 = 'f2';"),
+    ("setup.js", "globalThis.__initLog.push('setup'); export const setup = 'setup';"),
+    ("extra.js", "globalThis.__initLog.push('extra'); export const extra = 'extra';"),
+    (
+      "r0.js",
+      "import { f0 } from './f0.js'; globalThis.__initLog.push('r0'); export const r0 = f0;",
+    ),
+    (
+      "m2.js",
+      "import { f2 } from './f2.js'; globalThis.__initLog.push('m2'); export const m2 = f2;",
+    ),
+    (
+      "m1.js",
+      "import { setup } from './setup.js'; import { f1 } from './f1.js'; globalThis.__initLog.push('m1'); export const m1 = [setup, f1];",
+    ),
+    (
+      "r1.js",
+      "import { m2 } from './m2.js'; import { m1 } from './m1.js'; globalThis.__initLog.push('r1'); export const r1 = [m2, m1];",
+    ),
+    (
+      "r2.js",
+      "import { extra } from './extra.js'; globalThis.__initLog.push('r2'); export const r2 = extra;",
+    ),
+    (
+      "entry_a.js",
+      "import { r0 } from './r0.js'; import { r1 } from './r1.js'; import { r2 } from './r2.js'; globalThis.__initLog.push('entry_a'); export const result = [r0, r1, r2];",
+    ),
+    (
+      "entry_b.js",
+      "import { r0 } from './r0.js'; import { r1 } from './r1.js'; import { r2 } from './r2.js'; export const result = [r0, r1, r2];",
+    ),
+    ("entry_setup.js", "export { setup } from './setup.js';"),
+    (
+      "entry_defer.js",
+      "import defer * as f0 from './f0.js'; import defer * as f1 from './f1.js'; import defer * as f2 from './f2.js'; export const read = () => [f0.f0, f1.f1, f2.f2];",
+    ),
+  ];
+  let ordered_bundle = TempBundle::build(
+    "declined-ordered-non-leaf-roots",
+    &ordered_roots_files,
+    &["entry_defer", "entry_setup", "entry_a", "entry_b"],
+    BundlerOptions { format: Some(OutputFormat::Esm), ..Default::default() },
+  )
+  .await;
+  assert!(
+    ordered_bundle.assets.values().any(|code| {
+      code.contains(r#"globalThis.__initLog.push("r1")"#)
+        && code.contains(r#"globalThis.__initLog.push("r2")"#)
+        && code.contains(r#"globalThis.__initLog.push("m1")"#)
+        && code.contains(r#"globalThis.__initLog.push("m2")"#)
+    }),
+    "expected `r1`, `r2`, `m1`, and `m2` in one shared chunk"
+  );
+  assert_eq!(ordered_bundle.init_files(), vec!["f2.init.js"]);
+  assert_eq!(
+    ordered_bundle.run_eager("entry_a.js"),
+    json!({
+      "result": ["f0", ["f2", ["setup", "f1"]], "extra"],
+      "log": ["f0", "f2", "setup", "r0", "m2", "f1", "m1", "r1", "extra", "r2", "entry_a"],
+    }),
+  );
+
+  // Two-pass fixed-point propagation across one non-leaf root: `m0` establishes `static_imports`
+  // order `[host_a (0), host_b (1), mid (2), setup (3)]`. `before.js` stays on `b1` (chunk pos 1
+  // after `setup` at the last pos 3), blocking `m1.js`'s declined `a1` (effective pos 2 after
+  // `mid`, raw chunk pos 0) on pass 1; `m1.js` then joins `stayed` with chunk pos 0 and blocks
+  // `m2.js`'s declined `a2` (pos 0) on pass 2.
+  let cascade_files = [
+    ("a0.js", "globalThis.__initLog.push('a0'); export const a0 = 'a0';"),
+    ("a1.js", "globalThis.__initLog.push('a1'); export const a1 = 'a1';"),
+    ("a2.js", "globalThis.__initLog.push('a2'); export const a2 = 'a2';"),
+    ("b0.js", "globalThis.__initLog.push('b0'); export const b0 = 'b0';"),
+    ("b1.js", "globalThis.__initLog.push('b1'); export const b1 = 'b1';"),
+    ("mid.js", "globalThis.__initLog.push('mid'); export const mid = 'mid';"),
+    ("setup.js", "globalThis.__initLog.push('setup'); export const setup = 'setup';"),
+    (
+      "m0.js",
+      "import { a0 } from './a0.js'; import { b0 } from './b0.js'; import { mid } from './mid.js'; globalThis.__initLog.push('m0'); export const m0 = [a0, b0, mid];",
+    ),
+    (
+      "before.js",
+      "import { setup } from './setup.js'; import { b1 } from './b1.js'; globalThis.__initLog.push('before'); export const before = [setup, b1];",
+    ),
+    (
+      "m1.js",
+      "import { mid } from './mid.js'; import { a1 } from './a1.js'; globalThis.__initLog.push('m1'); export const m1 = [mid, a1];",
+    ),
+    (
+      "m2.js",
+      "import { a2 } from './a2.js'; globalThis.__initLog.push('m2'); export const m2 = a2;",
+    ),
+    (
+      "shared.js",
+      "import { m0 } from './m0.js'; import { before } from './before.js'; import { m1 } from './m1.js'; import { m2 } from './m2.js'; globalThis.__initLog.push('shared'); export const shared = [m0, before, m1, m2];",
+    ),
+    (
+      "entry_a.js",
+      "import { shared } from './shared.js'; globalThis.__initLog.push('entry_a'); export const result = shared;",
+    ),
+    (
+      "entry_b.js",
+      "import { shared } from './shared.js'; globalThis.__initLog.push('entry_b'); export const result = shared;",
+    ),
+    ("entry_mid.js", "export { mid } from './mid.js';"),
+    ("entry_setup.js", "export { setup } from './setup.js';"),
+    (
+      "entry_b_group.js",
+      "import { b0 } from './b0.js'; import { b1 } from './b1.js'; export const bg = [b0, b1];",
+    ),
+    (
+      "entry_defer.js",
+      "import defer * as a0 from './a0.js'; import defer * as a1 from './a1.js'; import defer * as a2 from './a2.js'; import defer * as b0 from './b0.js'; import defer * as b1 from './b1.js'; export const read = () => [a0.a0, a1.a1, a2.a2, b0.b0, b1.b1];",
+    ),
+  ];
+  let cascade_bundle = TempBundle::build(
+    "declined-fixed-point-cascade",
+    &cascade_files,
+    &["entry_defer", "entry_mid", "entry_setup", "entry_b_group", "entry_a", "entry_b"],
+    BundlerOptions { format: Some(OutputFormat::Esm), ..Default::default() },
+  )
+  .await;
+  assert!(
+    cascade_bundle.assets.values().any(|code| {
+      code.contains(r#"globalThis.__initLog.push("before")"#)
+        && code.contains(r#"globalThis.__initLog.push("m1")"#)
+        && code.contains(r#"globalThis.__initLog.push("m2")"#)
+    }),
+    "expected `before`, `m1`, and `m2` in one shared chunk"
+  );
+  // Only `a0` and `b0` (from `m0`) hoist; `a1` (pass 1) and `a2` (pass 2) stay in body order.
+  assert_eq!(cascade_bundle.init_files(), vec!["a0.init.js", "b0.init.js"]);
+  assert_eq!(
+    cascade_bundle.run_eager("entry_a.js"),
+    json!({
+      "result": [["a0", "b0", "mid"], ["setup", "b1"], ["mid", "a1"], "a2"],
+      "log": ["a0", "b0", "mid", "setup", "m0", "b1", "before", "a1", "m1", "a2", "m2", "shared", "entry_a"],
+    }),
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lazy_host_init_external_tla() {
   let files = [
     (

@@ -6,9 +6,11 @@ use rolldown_utils::ecmascript::{escape_non_ascii, to_ecma_string_literal};
 
 use crate::{
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
+  stages::link_stage::LinkStageOutput,
   types::generator::GenerateContext,
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
+use rolldown_common::UsedSymbolRefs;
 
 pub mod namespace;
 
@@ -33,21 +35,28 @@ impl<'a> ExternalImportKind<'a> {
   }
 }
 
+/// Merged external imports share a canonical binding across chunks, so check liveness on the
+/// original import binding. Re-exported imports that skip the merger use their local canonical
+/// binding.
+pub fn is_esm_external_binding_used(
+  link_output: &LinkStageOutput,
+  used_symbol_refs: &UsedSymbolRefs,
+  local: SymbolRef,
+) -> bool {
+  let canonical = link_output.symbol_db.canonical_ref_for(local);
+  let binding =
+    if link_output.module_table[canonical.owner].is_external() { local } else { canonical };
+  used_symbol_refs.contains(&binding)
+}
+
 pub fn external_import_kind<'a>(
   ctx: &GenerateContext<'_>,
   importee: &'a ExternalModule,
   mut named_imports: impl Iterator<Item = SymbolRef>,
 ) -> Option<ExternalImportKind<'a>> {
   let used = match ctx.options.format {
-    // Merged external imports share a canonical binding across chunks, so check liveness on the
-    // original import binding. Re-exported imports that skip the merger use their local canonical
-    // binding.
-    OutputFormat::Esm => named_imports.any(|local| {
-      let canonical = ctx.link_output.symbol_db.canonical_ref_for(local);
-      let binding =
-        if ctx.link_output.module_table[canonical.owner].is_external() { local } else { canonical };
-      ctx.used_symbol_refs.contains(&binding)
-    }),
+    OutputFormat::Esm => named_imports
+      .any(|local| is_esm_external_binding_used(ctx.link_output, ctx.used_symbol_refs, local)),
     _ => ctx.link_output.used_external_symbols.contains(&importee.namespace_ref),
   };
   if used {

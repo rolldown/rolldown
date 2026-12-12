@@ -293,6 +293,8 @@ impl<'a> GenerateStage<'a> {
         module_to_chunk,
         post_chunk_optimization_operations,
         finalized_cjs_ns_map_idx_vec,
+        entry_level_star_records,
+        entry_level_star_records_needing_chunk_import,
         ..
       } = &mut chunk_graph;
       let chunk_assignments =
@@ -305,13 +307,17 @@ impl<'a> GenerateStage<'a> {
             chunk_idx,
             chunk,
             self.link_output,
+            &used_symbol_refs,
             &order_state,
             self.options.format,
+            import_defer,
             self.options.experimental.chunk_modules_order.unwrap_or_default(),
             node_require_ref,
             &index_chunk_id_to_name,
             chunk_assignments,
             finalized_cjs_ns_map_idx_vec,
+            entry_level_star_records,
+            entry_level_star_records_needing_chunk_import,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))

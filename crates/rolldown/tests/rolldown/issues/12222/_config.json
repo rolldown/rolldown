@@ -1,0 +1,4 @@
+{
+  "config": { "input": [{ "name": "main", "import": "./a.mjs" }] },
+  "snapshot": false
+}

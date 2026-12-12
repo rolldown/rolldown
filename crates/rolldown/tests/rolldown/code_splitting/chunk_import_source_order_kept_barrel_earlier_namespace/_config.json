@@ -1,0 +1,27 @@
+{
+  "config": {
+    "input": [
+      { "name": "seed", "import": "seed.js" },
+      { "name": "entry", "import": "entry.js" },
+      { "name": "entry-named", "import": "entry-named.js" },
+      { "name": "entry-default", "import": "entry-default.js" },
+      { "name": "entry-chain", "import": "entry-chain.js" },
+      { "name": "entry-helper", "import": "entry-helper.js" },
+      { "name": "barrel", "import": "barrel.js" },
+      { "name": "leaf", "import": "leaf.js" }
+    ]
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "preserve-modules",
+      "preserveModules": true,
+      "_snapshot": false
+    }
+  ],
+  "snapshot": false
+}

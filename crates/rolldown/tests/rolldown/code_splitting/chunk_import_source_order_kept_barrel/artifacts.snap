@@ -1,0 +1,66 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## barrel.js
+
+```js
+import "./eff.js";
+// barrel.js
+globalThis.log.push("barrel");
+
+```
+
+## e0.js
+
+```js
+import "./barrel.js";
+import { t as E } from "./eff.js";
+// e0.js
+const live = () => E;
+export { live };
+
+```
+
+## e1.js
+
+```js
+import "./first.js";
+import "./barrel.js";
+import "./eff.js";
+// e1.js
+globalThis.log.push("e1");
+const run = (x) => x && "very-long-string-constant";
+export { run };
+
+```
+
+## e2.js
+
+```js
+import "./first.js";
+import { t as E } from "./eff.js";
+// e2.js
+const live2 = () => E;
+export { live2 };
+
+```
+
+## eff.js
+
+```js
+// eff.js
+globalThis.log.push("eff");
+const E = "very-long-string-constant";
+export { E as t };
+
+```
+
+## first.js
+
+```js
+// first.js
+globalThis.log.push("first");
+
+```

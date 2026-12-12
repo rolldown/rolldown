@@ -1,0 +1,21 @@
+{
+  "config": {
+    "input": [
+      { "name": "e0", "import": "e0.js" },
+      { "name": "e1", "import": "e1.js" },
+      { "name": "e2", "import": "e2.js" }
+    ]
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "no-inline-const",
+      "inlineConst": false,
+      "_snapshot": false
+    }
+  ]
+}

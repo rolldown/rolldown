@@ -588,91 +588,99 @@ impl BindingMagicString<'_> {
       .map_err(|e| napi::Error::from_reason(format!("Invalid regex: {e}")))?;
     let source = self.inner.source();
 
+    let is_sticky = js_regex.flags.contains('y');
+
     // Track last match end (byte offset) for lastIndex writeback.
     // This includes no-op matches (where replacement == matched text).
     let mut last_match_end: Option<u32> = None;
 
     // Collect into Vec to release the borrow on `source` before mutating `self.inner`.
     #[expect(clippy::cast_possible_truncation)]
-    let overwrites: Vec<(u32, u32, String)> = match reg.as_optimized() {
-      Some(r) => {
-        // The `regex` crate path is only used for non-sticky patterns
-        // (`HybridRegex::with_flags` sends the `y` flag to the ECMAScript engine).
-        // For non-sticky regexes, JS resets `lastIndex` before matching, so we
-        // always start from the beginning.
-        let iter = r.captures_iter(source);
-        let iter = if global {
-          itertools::Either::Left(iter)
-        } else {
-          itertools::Either::Right(iter.take(1))
-        };
-        iter
-          .filter_map(|caps| {
-            let full = caps.get(0).unwrap();
-            let matched = full.as_str();
-            let group_count = caps.len();
-            last_match_end = Some(full.end() as u32);
-            let rep = apply_replacement_regex(replacement, matched, &caps, group_count);
-            (rep != matched).then(|| (full.start() as u32, full.end() as u32, rep))
-          })
-          .collect()
-      }
-      None => {
-        let is_sticky = js_regex.flags.contains('y');
-        // For global regexes, JS resets lastIndex to 0 before matching.
-        // For non-global sticky, use the caller's lastIndex (converted from UTF-16 to byte offset).
-        // If lastIndex is out of bounds, sticky must immediately fail (no match).
-        let start = if global || !is_sticky {
-          0
-        } else {
-          match self.utf16_to_byte_mapper.utf16_to_byte(js_regex.last_index) {
-            Some(byte_offset) => byte_offset as usize,
-            None => return Ok(None),
-          }
-        };
-
-        if is_sticky {
-          // Sticky: only accept contiguous matches starting at `start`.
-          // For non-global sticky, this is at most one match.
-          let mut results = Vec::new();
-          let mut pos = start;
-          let matches =
-            reg.find_from(source, start).expect("fallback regex should use the ECMAScript engine");
-          for m in matches {
-            let range = m.range();
-            if range.start != pos {
-              break; // non-contiguous — stop
-            }
-            pos = range.end;
-            last_match_end = Some(range.end as u32);
-            let matched = &source[range.clone()];
-            let rep = apply_replacement_ecma(replacement, matched, &m, source);
-            if rep != matched {
-              results.push((range.start as u32, range.end as u32, rep));
-            }
-            if !global {
-              break; // non-global: one match only
-            }
-          }
-          results
-        } else {
-          // Non-sticky
-          let iter =
-            reg.find_from(source, 0).expect("fallback regex should use the ECMAScript engine");
-          let iter = if global {
-            itertools::Either::Left(iter)
+    let overwrites: Vec<(u32, u32, String)> = if !global && !is_sticky {
+      // Single non-sticky replace: use `find_first` so bounded `iu` `\b`/`\B`
+      // patterns can finish inside the early prefix without scanning or copying
+      // the rest of `source`.
+      reg
+        .find_first(source)
+        .and_then(|m| {
+          let range = m.range();
+          last_match_end = Some(range.end as u32);
+          let matched = &source[range.clone()];
+          let rep = apply_replacement_ecma(replacement, matched, &m, source);
+          (rep != matched).then_some((range.start as u32, range.end as u32, rep))
+        })
+        .into_iter()
+        .collect()
+    } else {
+      match reg.as_optimized_for(source) {
+        Some(r) => {
+          // The `regex` crate path is only used for non-sticky patterns
+          // (`HybridRegex::with_flags` sends the `y` flag to the ECMAScript engine).
+          // For non-sticky regexes, JS resets `lastIndex` before matching, so we
+          // always start from the beginning.
+          r.captures_iter(source)
+            .filter_map(|caps| {
+              let full = caps.get(0).unwrap();
+              let matched = full.as_str();
+              let group_count = caps.len();
+              last_match_end = Some(full.end() as u32);
+              let rep = apply_replacement_regex(replacement, matched, &caps, group_count);
+              (rep != matched).then(|| (full.start() as u32, full.end() as u32, rep))
+            })
+            .collect()
+        }
+        None => {
+          // For global regexes, JS resets lastIndex to 0 before matching.
+          // For non-global sticky, use the caller's lastIndex (converted from UTF-16 to byte offset).
+          // If lastIndex is out of bounds, sticky must immediately fail (no match).
+          let start = if global || !is_sticky {
+            0
           } else {
-            itertools::Either::Right(iter.take(1))
+            match self.utf16_to_byte_mapper.utf16_to_byte(js_regex.last_index) {
+              Some(byte_offset) => byte_offset as usize,
+              None => return Ok(None),
+            }
           };
-          iter
-            .filter_map(|m| {
+
+          if is_sticky {
+            // Sticky: only accept contiguous matches starting at `start`.
+            // For non-global sticky, this is at most one match.
+            let mut results = Vec::new();
+            let mut pos = start;
+            let matches = reg
+              .find_from(source, start)
+              .expect("fallback regex should use the ECMAScript engine");
+            for m in matches {
               let range = m.range();
+              if range.start != pos {
+                break; // non-contiguous — stop
+              }
+              pos = range.end;
               last_match_end = Some(range.end as u32);
               let matched = &source[range.clone()];
               let rep = apply_replacement_ecma(replacement, matched, &m, source);
-              (rep != matched).then_some((range.start as u32, range.end as u32, rep))
-            })
-            .collect()
+              if rep != matched {
+                results.push((range.start as u32, range.end as u32, rep));
+              }
+              if !global {
+                break; // non-global: one match only
+              }
+            }
+            results
+          } else {
+            // Global non-sticky
+            reg
+              .find_from(source, 0)
+              .expect("fallback regex should use the ECMAScript engine")
+              .filter_map(|m| {
+                let range = m.range();
+                last_match_end = Some(range.end as u32);
+                let matched = &source[range.clone()];
+                let rep = apply_replacement_ecma(replacement, matched, &m, source);
+                (rep != matched).then_some((range.start as u32, range.end as u32, rep))
+              })
+              .collect()
+          }
         }
       }
     };

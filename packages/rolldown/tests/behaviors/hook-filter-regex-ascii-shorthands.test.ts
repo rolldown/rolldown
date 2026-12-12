@@ -1,5 +1,5 @@
 import type { Plugin } from 'rolldown';
-import { rolldown } from 'rolldown';
+import { rolldown, RolldownMagicString } from 'rolldown';
 import { describe, expect, test } from 'vitest';
 
 async function transformFilterCalled(re: RegExp, code: string): Promise<boolean> {
@@ -96,5 +96,51 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
     } finally {
       await bundle.close();
     }
+  });
+
+  test('iu \\b/\\B hook filters and RolldownMagicString.replace stay linear-time and preserve ſ/K', async () => {
+    const pathological = /\b(?:(?:a*){2})+x/iu;
+    const longS = `${'a'.repeat(24)}\u017f`;
+    const kelvin = `${'a'.repeat(24)}\u212a`;
+    expect(await transformFilterCalled(pathological, longS)).toBe(false);
+    expect(await transformFilterCalled(pathological, kelvin)).toBe(false);
+
+    expect(new RolldownMagicString(longS).replace(pathological, '!').toString()).toBe(longS);
+    expect(new RolldownMagicString(kelvin).replace(pathological, '!').toString()).toBe(kelvin);
+    expect(new RolldownMagicString('\u017fa').replace(/\b\u017f/iu, '[$&]').toString()).toBe(
+      '[\u017f]a',
+    );
+    expect(new RolldownMagicString('a\u017f').replace(/\b\u017f/iu, '[$&]').toString()).toBe(
+      'a\u017f',
+    );
+    expect(
+      new RolldownMagicString(' \u017ftyle \u212aelvin ')
+        .replace(/\b(\w+)\b/giu, '<$1>')
+        .toString(),
+    ).toBe(' <\u017ftyle> <\u212aelvin> ');
+    expect(
+      new RolldownMagicString(' \u017ftyle \u212aelvin ').replace(/\b(\w+)\b/iu, '<$1>').toString(),
+    ).toBe(' <\u017ftyle> \u212aelvin ');
+    expect(new RolldownMagicString('a\u212a').replace(/\B\u212a/iu, '[$&]').toString()).toBe(
+      'a[\u212a]',
+    );
+    expect(new RolldownMagicString(' \u212a').replace(/\B\u212a/iu, '[$&]').toString()).toBe(
+      ' \u212a',
+    );
+
+    const pad = ' '.repeat(5000);
+    expect(
+      new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
+        .replace(/\bconst\b/iu, 'let')
+        .toString(),
+    ).toBe(`let a = 1;${pad}// \u017ftyle`);
+    expect(
+      new RolldownMagicString(`\u017ftyle style ${pad}`).replace(/\bstyle\b/iu, '[$&]').toString(),
+    ).toBe(`[\u017ftyle] style ${pad}`);
+    expect(
+      new RolldownMagicString(`const ${pad}x`)
+        .replace(/\b(?:const.*x|const)\b/iu, 'HIT')
+        .toString(),
+    ).toBe('HIT');
   });
 });

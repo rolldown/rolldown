@@ -33,8 +33,12 @@ vite's order: 1-2 arguments, literal glob strings, a literal options object with
 the right types, `base` starting with `/`, `./` or `../`, and the `as` / `query` / `import`
 combinations. A failed check is a transform error carrying vite's message, not a silent skip.
 `as` is deprecated but still converted to `query` (with a warning, like vite); `with` stays a
-rolldown extension vite's JS plugin does not know. A glob that resolves to something that is not
-an absolute path is an error too, same as vite's `toAbsoluteGlob`.
+rolldown extension vite's JS plugin does not know.
+
+One check deliberately diverges from vite: a glob that does not resolve to an absolute path is a
+warning and the call is left untransformed, although vite's `toAbsoluteGlob` throws there. #6106
+chose that so tsdown builds don't fail — tsdown enables the plugin by default and libraries in
+the wild carry such globs (`import.meta.glob('*.js')` from #6033).
 
 Where vite `evalValue`s the options object, the plugin matches literal AST nodes instead (parens
 and TS wrappers are unwrapped), so a computed-but-static expression like `eager: !false` is "not

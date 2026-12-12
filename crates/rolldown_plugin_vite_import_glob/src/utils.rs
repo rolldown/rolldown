@@ -432,7 +432,7 @@ impl GlobImportVisit<'_> {
   }
 
   fn to_absolute_glob<'a>(
-    &mut self,
+    &self,
     glob: &'a str,
     dir: &str,
     root: &str,
@@ -461,12 +461,20 @@ impl GlobImportVisit<'_> {
         return Some(PathWithGlob::new(id.clone(), glob));
       }
 
-      // vite's `toAbsoluteGlob` throws for a glob that did not resolve to an absolute
-      // path; keep the same error.
-      self.errors.push(anyhow::anyhow!(
-        "Invalid glob: \"{glob}\" (resolved: \"{}\"). It must start with '/' or './'",
-        resolved_id.map_or(glob, String::as_str)
-      ));
+      // Deliberately a warning, not an error, although vite's `toAbsoluteGlob` throws
+      // here: tsdown enables this plugin by default and libraries in the wild carry
+      // such globs, so the build keeps going with the call left untransformed (#6106).
+      self.ctx.warn(LogWithoutPlugin {
+        message: format!(
+          "Invalid glob pattern: `{glob}`{} in file '{}'. Glob patterns must start with:\n  • '/' for absolute paths from project root\n  • './' or '../' for relative paths\n  • '**/' for recursive matching from project root\n  • '#' for subpath imports (with '*' wildcard)",
+         resolved_id
+              .map(|id| format!(" (resolved: `{id}`)"))
+              .unwrap_or_default(),
+          self.id.relative(self.root).display()
+        ),
+        ..Default::default()
+      });
+
       return None;
     };
     Some(PathWithGlob::new(absolute_glob.into_owned(), glob))
@@ -527,9 +535,7 @@ impl GlobImportVisit<'_> {
     files: &mut Vec<ImportGlobFileData>,
     options: &ImportGlobOptions,
   ) -> Option<()> {
-    // Copy the reference out of `self`, so the mutable `to_absolute_glob` calls below
-    // do not conflict with the borrow of the field.
-    let root: &Path = self.root;
+    let root = Path::new(&self.root);
     let is_virtual_module = self.is_virtual_module();
 
     let dir = if is_virtual_module {

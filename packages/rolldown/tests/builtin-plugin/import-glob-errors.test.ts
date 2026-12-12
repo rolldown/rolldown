@@ -121,17 +121,32 @@ const errorCases: [code: string, expected: string][] = [
     'import.meta.glob("./a.js", { as: "raw", import: "setup" })',
     'Option "import" can only be "default" or "*" when "as" is "raw", but got "setup"',
   ],
-  // glob resolution
-  [
-    'import.meta.glob("$missing/*.js")',
-    'Invalid glob: "$missing/*.js" (resolved: "$missing/*.js"). It must start with \'/\' or \'./\'',
-  ],
   // virtual modules
   ['import.meta.glob("./a.js")', "In virtual modules, all globs must start with '/'"],
 ];
 
 test.each(errorCases)('errors on `%s`', async (code, expected) => {
   expect(await globError(code)).toContain(expected);
+});
+
+// Unlike vite, a glob that does not resolve to an absolute path is a warning, not
+// an error: the build keeps the call as-is. #6106 chose this on purpose so tsdown
+// builds (which enable the plugin by default) don't fail on such libraries.
+test('unresolvable glob warns and keeps the call untransformed', async () => {
+  const warnings: string[] = [];
+  const build = await rolldown({
+    input: 'virtual:entry',
+    onLog(level, log) {
+      if (level === 'warn') warnings.push(log.message);
+    },
+    plugins: [
+      viteImportGlobPlugin(),
+      virtualEntry(`export const m = import.meta.glob("$missing/*.js");\n`),
+    ],
+  });
+  const { output } = await build.generate({ format: 'esm' });
+  expect(output[0].code).toContain('import.meta.glob("$missing/*.js")');
+  expect(warnings).toEqual([expect.stringContaining('Invalid glob pattern')]);
 });
 
 // The deprecated `as` option still works, converted to `query` with a warning,

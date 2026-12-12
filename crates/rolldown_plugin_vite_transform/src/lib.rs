@@ -127,7 +127,11 @@ impl Plugin for ViteTransformPlugin {
         HookTransformOutputMap::Omitted
       },
       code: Some(code),
-      module_type: Some(ModuleType::Js),
+      module_type: Some(if source_type.is_jsx() && !transform_options.jsx.jsx_plugin {
+        ModuleType::Jsx
+      } else {
+        ModuleType::Js
+      }),
       ..Default::default()
     }))
   }

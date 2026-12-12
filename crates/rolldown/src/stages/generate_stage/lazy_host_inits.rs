@@ -84,84 +84,34 @@ struct StayedInBody {
   effective_pos: usize,
 }
 
-/// Tracks the minimum `chunk_pos` seen across distinct importers so any query can exclude its own
-/// importer in O(1).
-struct OtherImporterMinPos {
-  first: Option<(usize, ModuleIdx)>,
-  second: usize,
-}
-
-impl OtherImporterMinPos {
-  fn new() -> Self {
-    Self { first: None, second: usize::MAX }
-  }
-
-  fn record(&mut self, importer: ModuleIdx, pos: usize) {
-    match self.first {
-      None => self.first = Some((pos, importer)),
-      Some((first_pos, first_imp)) if first_imp == importer => {
-        if pos < first_pos {
-          self.first = Some((pos, importer));
-        }
-      }
-      Some((first_pos, _)) if pos < first_pos => {
-        self.second = first_pos;
-        self.first = Some((pos, importer));
-      }
-      Some(_) => {
-        self.second = self.second.min(pos);
-      }
-    }
-  }
-
-  fn min_excluding(&self, importer: ModuleIdx) -> usize {
-    match self.first {
-      Some((first_pos, first_imp)) if first_imp != importer => first_pos,
-      Some(_) => self.second,
-      None => usize::MAX,
-    }
-  }
-}
-
-/// Statement-level DFS timestamps from a single non-leaf root of a chunk.
-///
-/// For any two distinct importers `other != cand` in the chunk, `other`'s statement can execute
-/// before `cand`'s statement on this root's walk iff `other`'s module is reachable from this root
-/// and either:
-/// - `cand`'s module is not reachable from this root (so the walk completes `other` fully), or
-/// - `other`'s pre-import timestamp (`stmts_by_start`) is strictly less than `cand`'s post-import
-///   timestamp (`cands_by_end`).
+/// Pre-import and post-import DFS timestamps from a single non-leaf root of a chunk.
 struct RootStmtOrder {
-  /// `(start_clock, importer, stmt_idx)` for each tracked statement reachable from this root, in
-  /// ascending `start_clock` order as emitted by the DFS.
-  stmts_by_start: Vec<(usize, ModuleIdx, StmtInfoIdx)>,
-  /// `(end_imports_clock, cand_idx)` for each declined candidate reachable from this root, in
-  /// non-decreasing `end_imports_clock` order as emitted by the DFS.
-  cands_by_end: Vec<(usize, usize)>,
-  /// Modules reachable from this root (used to detect candidates not visited by this root).
-  visited_modules: FxHashSet<ModuleIdx>,
+  /// Clock value right before each tracked statement's intra-chunk imports are walked.
+  stmt_starts: FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
+  /// Clock value right after each live declined-init candidate statement's intra-chunk imports.
+  cand_ends: FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
 }
 
-/// Mutable state for a single full native-ESM depth-first walk from a non-leaf chunk root.
+/// Mutable state for a single native-ESM depth-first walk from a non-leaf chunk root.
 struct RootOrderWalk<'a> {
   chunk_graph: &'a ChunkGraph,
   link_output: &'a LinkStageOutput,
   chunk_idx: ChunkIdx,
   tracked_by_module: &'a FxHashMap<ModuleIdx, Vec<StmtInfoIdx>>,
-  cands_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>>,
-  visited: FxHashSet<ModuleIdx>,
+  live_cand_stmts: &'a FxHashSet<(ModuleIdx, StmtInfoIdx)>,
+  visited: &'a mut FxHashSet<ModuleIdx>,
   clock: usize,
-  stmts_by_start: Vec<(usize, ModuleIdx, StmtInfoIdx)>,
-  cands_by_end: Vec<(usize, usize)>,
+  order: RootStmtOrder,
 }
 
 impl RootOrderWalk<'_> {
   /// Preorder DFS matching ESM evaluation order from `cur`, crossing `chunk_idx` modules and
   /// tree-shaken barrel modules (`module_to_chunk == None`). Records `start` right before each
-  /// tracked statement's intra-chunk imports and `end_imports` right after them so unfinished
-  /// ancestors constrain descendants only for statements `<=` the active import statement.
+  /// tracked statement's intra-chunk imports and `end` right after them so unfinished ancestors
+  /// constrain descendants only for statements `<=` the active import statement. Stops once every
+  /// live candidate statement has been recorded.
   fn visit(&mut self, cur: ModuleIdx) {
-    if !self.visited.insert(cur) {
+    if self.is_done() || !self.visited.insert(cur) {
       return;
     }
     let Some(module) = self.link_output.module_table[cur].as_normal() else {
@@ -180,6 +130,9 @@ impl RootOrderWalk<'_> {
         for &s_idx in tracked_stmts {
           self.record_stmt_start(cur, s_idx);
           self.record_stmt_end(cur, s_idx);
+          if self.is_done() {
+            return;
+          }
         }
       }
       return;
@@ -199,6 +152,9 @@ impl RootOrderWalk<'_> {
         && self.chunk_graph.module_to_chunk[target].is_none_or(|c| c == self.chunk_idx)
       {
         self.visit(target);
+        if self.is_done() {
+          return;
+        }
       }
     }
     let tracked_stmts = self.tracked_by_module.get(&cur).map(Vec::as_slice).unwrap_or(&[]);
@@ -219,28 +175,34 @@ impl RootOrderWalk<'_> {
           && self.chunk_graph.module_to_chunk[target].is_none_or(|c| c == self.chunk_idx)
         {
           self.visit(target);
+          if self.is_done() {
+            return;
+          }
         }
       }
       if is_tracked {
         self.record_stmt_end(cur, s_idx);
+        if self.is_done() {
+          return;
+        }
       }
     }
     debug_assert_eq!(tracked_pos, tracked_stmts.len());
   }
 
+  fn is_done(&self) -> bool {
+    self.order.cand_ends.len() == self.live_cand_stmts.len()
+  }
+
   fn record_stmt_start(&mut self, cur: ModuleIdx, s_idx: StmtInfoIdx) {
-    let start = self.clock;
+    self.order.stmt_starts.insert((cur, s_idx), self.clock);
     self.clock += 1;
-    self.stmts_by_start.push((start, cur, s_idx));
   }
 
   fn record_stmt_end(&mut self, cur: ModuleIdx, s_idx: StmtInfoIdx) {
-    let end_imports = self.clock;
-    self.clock += 1;
-    if let Some(cand_indices) = self.cands_by_stmt.get(&(cur, s_idx)) {
-      for &cand_idx in cand_indices {
-        self.cands_by_end.push((end_imports, cand_idx));
-      }
+    if self.live_cand_stmts.contains(&(cur, s_idx)) {
+      self.order.cand_ends.insert((cur, s_idx), self.clock);
+      self.clock += 1;
     }
   }
 }
@@ -1749,10 +1711,9 @@ impl LazyHostInitPlanner<'_> {
   /// Within the same importer, a stayed-in-body module constrains candidates at or after its
   /// effective position. Across distinct importers, a stayed-in-body statement constrains a
   /// candidate at or after its raw `static_imports` position whenever that statement can execute
-  /// before the candidate's import statement in a native ESM depth-first walk from any root of
-  /// `chunk_idx` (`build_declined_init_root_orders`). Tentative candidates never suppress
-  /// constraints from earlier reachable statements; dropped candidates join `stayed` on the next
-  /// pass until no more candidates are blocked.
+  /// before the candidate's import statement (`stayed_stmt_may_precede_candidate`). Tentative
+  /// candidates never suppress constraints from earlier reachable statements; dropped candidates
+  /// join `stayed` on the next pass until no more candidates are blocked.
   fn filter_declined_inits(
     &self,
     chunk_idx: ChunkIdx,
@@ -1765,11 +1726,10 @@ impl LazyHostInitPlanner<'_> {
     }
     let mut root_partition: Option<(FxHashSet<ModuleIdx>, Vec<ModuleIdx>)> = None;
     let mut root_orders: Option<Vec<RootStmtOrder>> = None;
-    let mut own_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
-    let mut other_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> = FxHashMap::default();
-    let mut stayed_cursor = 0;
     loop {
-      for entry in &stayed[stayed_cursor..] {
+      let mut own_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+      let mut other_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> = FxHashMap::default();
+      for entry in &stayed {
         own_limits
           .entry(entry.importer)
           .and_modify(|limit| *limit = (*limit).min(entry.effective_pos))
@@ -1779,10 +1739,9 @@ impl LazyHostInitPlanner<'_> {
           .and_modify(|limit| *limit = (*limit).min(entry.chunk_pos))
           .or_insert(entry.chunk_pos);
       }
-      stayed_cursor = stayed.len();
-
-      let mut leaf_root_limits = OtherImporterMinPos::new();
-      let mut checked_other_limits = OtherImporterMinPos::new();
+      let mut leaf_root_limit_first: Option<(usize, ModuleIdx)> = None;
+      let mut leaf_root_limit_second = usize::MAX;
+      let mut checked_others: Vec<(ModuleIdx, StmtInfoIdx, usize)> = vec![];
       let has_cross_importer_stayed = own_limits.len() > 1
         || own_limits
           .keys()
@@ -1791,54 +1750,68 @@ impl LazyHostInitPlanner<'_> {
       if has_cross_importer_stayed {
         let (leaf_roots, _) =
           root_partition.get_or_insert_with(|| self.partition_declined_init_chunk_roots(chunk_idx));
-        for (&(importer, _), &chunk_pos) in &other_by_stmt {
+        let mut leaf_min_by_importer: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+        for (&(importer, stmt_idx), &chunk_pos) in &other_by_stmt {
           if leaf_roots.contains(&importer) {
-            leaf_root_limits.record(importer, chunk_pos);
+            leaf_min_by_importer
+              .entry(importer)
+              .and_modify(|limit| *limit = (*limit).min(chunk_pos))
+              .or_insert(chunk_pos);
           } else {
-            checked_other_limits.record(importer, chunk_pos);
+            checked_others.push((importer, stmt_idx, chunk_pos));
+          }
+        }
+        for (importer, chunk_pos) in leaf_min_by_importer {
+          match leaf_root_limit_first {
+            None => leaf_root_limit_first = Some((chunk_pos, importer)),
+            Some((first_pos, _)) if chunk_pos < first_pos => {
+              leaf_root_limit_second = first_pos;
+              leaf_root_limit_first = Some((chunk_pos, importer));
+            }
+            Some(_) => {
+              leaf_root_limit_second = leaf_root_limit_second.min(chunk_pos);
+            }
           }
         }
       }
-
-      let mut blocked = vec![false; declined.len()];
-      let mut need_root_check = false;
+      let mut changed = false;
       for (idx, cand) in declined.iter().enumerate() {
         if !active[idx] {
           continue;
         }
         let own_limit = own_limits.get(&cand.importer).copied().unwrap_or(usize::MAX);
-        let leaf_limit = leaf_root_limits.min_excluding(cand.importer);
-        if cand.position >= own_limit.min(leaf_limit) {
-          blocked[idx] = true;
-        } else if cand.position >= checked_other_limits.min_excluding(cand.importer) {
-          need_root_check = true;
-        }
-      }
-
-      if need_root_check {
-        let (leaf_roots, non_leaf_roots) = root_partition
-          .as_ref()
-          .expect("root_partition is populated whenever need_root_check is true");
-        let orders = root_orders.get_or_insert_with(|| {
-          self.build_declined_init_root_orders(chunk_idx, non_leaf_roots, declined, &stayed)
-        });
-        Self::mark_non_leaf_blocked_candidates(
-          declined,
-          &active,
-          leaf_roots,
-          &other_by_stmt,
-          orders,
-          &mut blocked,
-        );
-      }
-
-      let mut changed = false;
-      let mut any_active = false;
-      for (idx, cand) in declined.iter().enumerate() {
-        if !active[idx] {
-          continue;
-        }
-        if blocked[idx] {
+        let leaf_root_other_limit = match leaf_root_limit_first {
+          Some((first_pos, first_importer)) if first_importer != cand.importer => first_pos,
+          Some(_) => leaf_root_limit_second,
+          None => usize::MAX,
+        };
+        let blocked = cand.position >= own_limit.min(leaf_root_other_limit)
+          || checked_others.iter().any(|&(other_importer, other_stmt_idx, chunk_pos)| {
+            if other_importer == cand.importer || cand.position < chunk_pos {
+              return false;
+            }
+            let orders = root_orders.get_or_insert_with(|| {
+              let non_leaf_roots = &root_partition
+                .as_ref()
+                .expect("root_partition is populated whenever checked_others is non-empty")
+                .1;
+              self.build_declined_init_root_orders(
+                chunk_idx,
+                non_leaf_roots,
+                declined,
+                &active,
+                &stayed,
+              )
+            });
+            Self::stayed_stmt_may_precede_candidate(
+              other_importer,
+              other_stmt_idx,
+              cand.importer,
+              cand.stmt_idx,
+              orders,
+            )
+          });
+        if blocked {
           active[idx] = false;
           stayed.push(StayedInBody {
             importer: cand.importer,
@@ -1847,85 +1820,33 @@ impl LazyHostInitPlanner<'_> {
             effective_pos: cand.position,
           });
           changed = true;
-        } else {
-          any_active = true;
         }
       }
-      if !changed || !any_active {
+      if !changed || !active.iter().any(|&a| a) {
         break;
       }
     }
     active
   }
 
-  /// Marks active candidates blocked by any non-leaf stayed statement in `other_by_stmt` along the
-  /// DFS order of any root in `root_orders`.
-  fn mark_non_leaf_blocked_candidates(
-    declined: &[DeclinedInit],
-    active: &[bool],
-    leaf_roots: &FxHashSet<ModuleIdx>,
-    other_by_stmt: &FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
+  /// Whether `(other_importer, other_stmt_idx)` (with `other_importer != cand_importer`) can
+  /// execute before `(cand_importer, cand_stmt_idx)` in a native ESM depth-first walk from any
+  /// non-leaf root of the chunk.
+  fn stayed_stmt_may_precede_candidate(
+    other_importer: ModuleIdx,
+    other_stmt_idx: StmtInfoIdx,
+    cand_importer: ModuleIdx,
+    cand_stmt_idx: StmtInfoIdx,
     root_orders: &[RootStmtOrder],
-    blocked: &mut [bool],
-  ) {
-    let mut roots_by_min_pos: Vec<(usize, usize)> = vec![];
-    for (root_idx, order) in root_orders.iter().enumerate() {
-      let mut min_pos = OtherImporterMinPos::new();
-      let mut stmt_cursor = 0;
-      let mut min_other_pos = usize::MAX;
-      for &(cand_end, cand_idx) in &order.cands_by_end {
-        if !active[cand_idx] || blocked[cand_idx] {
-          continue;
-        }
-        while stmt_cursor < order.stmts_by_start.len()
-          && order.stmts_by_start[stmt_cursor].0 < cand_end
-        {
-          let (_, other_importer, other_stmt_idx) = order.stmts_by_start[stmt_cursor];
-          if let Some(&chunk_pos) = other_by_stmt.get(&(other_importer, other_stmt_idx))
-            && !leaf_roots.contains(&other_importer)
-          {
-            min_pos.record(other_importer, chunk_pos);
-            min_other_pos = min_other_pos.min(chunk_pos);
-          }
-          stmt_cursor += 1;
-        }
-        if declined[cand_idx].position >= min_pos.min_excluding(declined[cand_idx].importer) {
-          blocked[cand_idx] = true;
-        }
-      }
-      // Finish scanning remaining statements in this root so `min_other_pos` covers all non-leaf
-      // stayed statements reachable from this root (needed for unvisited candidates below).
-      for &(_, other_importer, other_stmt_idx) in &order.stmts_by_start[stmt_cursor..] {
-        if let Some(&chunk_pos) = other_by_stmt.get(&(other_importer, other_stmt_idx))
-          && !leaf_roots.contains(&other_importer)
-        {
-          min_other_pos = min_other_pos.min(chunk_pos);
-        }
-      }
-      if min_other_pos < usize::MAX {
-        roots_by_min_pos.push((min_other_pos, root_idx));
-      }
-    }
-    if roots_by_min_pos.is_empty() {
-      return;
-    }
-    // A root that does not reach a candidate runs all of its reachable stayed statements before
-    // exiting, so its minimum stayed `chunk_pos` constrains every unvisited candidate.
-    roots_by_min_pos.sort_unstable_by_key(|&(min_pos, _)| min_pos);
-    for (cand_idx, cand) in declined.iter().enumerate() {
-      if !active[cand_idx] || blocked[cand_idx] {
-        continue;
-      }
-      for &(min_other_pos, root_idx) in &roots_by_min_pos {
-        if cand.position < min_other_pos {
-          break;
-        }
-        if !root_orders[root_idx].visited_modules.contains(&cand.importer) {
-          blocked[cand_idx] = true;
-          break;
-        }
-      }
-    }
+  ) -> bool {
+    root_orders.iter().any(|order| {
+      order.stmt_starts.get(&(other_importer, other_stmt_idx)).is_some_and(|&other_start| {
+        order
+          .cand_ends
+          .get(&(cand_importer, cand_stmt_idx))
+          .is_none_or(|&cand_end| other_start < cand_end)
+      })
+    })
   }
 
   /// Partitions the roots of `chunk_idx` (entry modules, dynamically imported modules, or modules
@@ -2010,46 +1931,49 @@ impl LazyHostInitPlanner<'_> {
   }
 
   /// Walks each root in `non_leaf_roots` once in native ESM depth-first order, recording pre-import
-  /// and post-import timestamps for every statement that appears in `declined` or `stayed`.
+  /// timestamps for statements in `stayed` or `declined` and post-import timestamps for active
+  /// candidate statements. Each root stops once every live candidate statement is recorded, while
+  /// roots that miss any candidate walk to completion so their stayed statements still constrain
+  /// unvisited candidates.
   fn build_declined_init_root_orders(
     &self,
     chunk_idx: ChunkIdx,
     non_leaf_roots: &[ModuleIdx],
     declined: &[DeclinedInit],
+    active: &[bool],
     stayed: &[StayedInBody],
   ) -> Vec<RootStmtOrder> {
     let mut tracked_by_module: FxHashMap<ModuleIdx, Vec<StmtInfoIdx>> = FxHashMap::default();
-    let mut cands_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>> = FxHashMap::default();
+    let mut live_cand_stmts: FxHashSet<(ModuleIdx, StmtInfoIdx)> = FxHashSet::default();
     for entry in stayed {
       tracked_by_module.entry(entry.importer).or_default().push(entry.stmt_idx);
     }
-    for (cand_idx, cand) in declined.iter().enumerate() {
+    for (cand, &is_active) in declined.iter().zip(active) {
       tracked_by_module.entry(cand.importer).or_default().push(cand.stmt_idx);
-      cands_by_stmt.entry((cand.importer, cand.stmt_idx)).or_default().push(cand_idx);
+      if is_active {
+        live_cand_stmts.insert((cand.importer, cand.stmt_idx));
+      }
     }
     for stmts in tracked_by_module.values_mut() {
       stmts.sort_unstable();
       stmts.dedup();
     }
+    let mut visited = FxHashSet::default();
     let mut orders = Vec::with_capacity(non_leaf_roots.len());
     for &root in non_leaf_roots {
+      visited.clear();
       let mut walk = RootOrderWalk {
         chunk_graph: self.chunk_graph,
         link_output: self.link_output,
         chunk_idx,
         tracked_by_module: &tracked_by_module,
-        cands_by_stmt: &cands_by_stmt,
-        visited: FxHashSet::default(),
+        live_cand_stmts: &live_cand_stmts,
+        visited: &mut visited,
         clock: 0,
-        stmts_by_start: vec![],
-        cands_by_end: vec![],
+        order: RootStmtOrder { stmt_starts: FxHashMap::default(), cand_ends: FxHashMap::default() },
       };
       walk.visit(root);
-      orders.push(RootStmtOrder {
-        stmts_by_start: walk.stmts_by_start,
-        cands_by_end: walk.cands_by_end,
-        visited_modules: walk.visited,
-      });
+      orders.push(walk.order);
     }
     orders
   }
@@ -2412,224 +2336,5 @@ impl LazyHostInitPlanner<'_> {
       }
       false
     })
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn dummy_declined(importer: u32, stmt_idx: u32, position: usize) -> DeclinedInit {
-    DeclinedInit {
-      importer: ModuleIdx::from_raw(importer),
-      stmt_idx: StmtInfoIdx::from_raw(stmt_idx),
-      position,
-      chunk_pos: position,
-      init: LazyHostInit {
-        after: ChunkIdx::from_raw(0),
-        host: ChunkIdx::from_raw(0),
-        module: ModuleIdx::from_raw(0),
-      },
-      moved_call: None,
-    }
-  }
-
-  #[test]
-  fn other_importer_min_pos_excludes_self() {
-    let a = ModuleIdx::from_raw(1);
-    let b = ModuleIdx::from_raw(2);
-    let c = ModuleIdx::from_raw(3);
-
-    let mut tracker = OtherImporterMinPos::new();
-    assert_eq!(tracker.min_excluding(a), usize::MAX);
-
-    tracker.record(a, 10);
-    assert_eq!(tracker.min_excluding(a), usize::MAX);
-    assert_eq!(tracker.min_excluding(b), 10);
-
-    // Higher value for the same importer must not pollute `second`.
-    tracker.record(a, 20);
-    assert_eq!(tracker.min_excluding(a), usize::MAX);
-    assert_eq!(tracker.min_excluding(b), 10);
-
-    // Lower value for the same importer tightens `first` without changing `second`.
-    tracker.record(a, 5);
-    assert_eq!(tracker.min_excluding(a), usize::MAX);
-    assert_eq!(tracker.min_excluding(b), 5);
-
-    // Distinct importer with a larger value updates `second`.
-    tracker.record(b, 8);
-    assert_eq!(tracker.min_excluding(a), 8);
-    assert_eq!(tracker.min_excluding(b), 5);
-    assert_eq!(tracker.min_excluding(c), 5);
-
-    // Distinct importer beating `first` shifts previous `first` into `second`.
-    tracker.record(c, 3);
-    assert_eq!(tracker.min_excluding(c), 5);
-    assert_eq!(tracker.min_excluding(a), 3);
-    assert_eq!(tracker.min_excluding(b), 3);
-  }
-
-  /// Brute-force reference for `mark_non_leaf_blocked_candidates`: checks every `(root, other)`
-  /// pair directly against every active candidate.
-  fn reference_mark_non_leaf_blocked(
-    declined: &[DeclinedInit],
-    active: &[bool],
-    leaf_roots: &FxHashSet<ModuleIdx>,
-    other_by_stmt: &FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
-    root_orders: &[RootStmtOrder],
-    blocked: &mut [bool],
-  ) {
-    for (cand_idx, cand) in declined.iter().enumerate() {
-      if !active[cand_idx] || blocked[cand_idx] {
-        continue;
-      }
-      for order in root_orders {
-        let cand_end =
-          order.cands_by_end.iter().find_map(|&(end, idx)| (idx == cand_idx).then_some(end));
-        for &(start, other_importer, other_stmt_idx) in &order.stmts_by_start {
-          if other_importer == cand.importer || leaf_roots.contains(&other_importer) {
-            continue;
-          }
-          let Some(&chunk_pos) = other_by_stmt.get(&(other_importer, other_stmt_idx)) else {
-            continue;
-          };
-          if cand.position < chunk_pos {
-            continue;
-          }
-          let precedes = match cand_end {
-            Some(end) => start < end,
-            None => !order.visited_modules.contains(&cand.importer),
-          };
-          if precedes {
-            blocked[cand_idx] = true;
-            break;
-          }
-        }
-        if blocked[cand_idx] {
-          break;
-        }
-      }
-    }
-  }
-
-  /// Emits randomized nested DFS intervals so ancestor statements wrap child subtrees
-  /// (`start(parent, s) < start(child, ..) < end(child, ..) < end(parent, s)`).
-  fn emit_nested_order(
-    modules: &[u32],
-    cursor: &mut usize,
-    next_u32: &mut impl FnMut() -> u32,
-    declined: &[DeclinedInit],
-    clock: &mut usize,
-    stmts_by_start: &mut Vec<(usize, ModuleIdx, StmtInfoIdx)>,
-    cands_by_end: &mut Vec<(usize, usize)>,
-  ) {
-    let mod_idx = ModuleIdx::from_raw(modules[*cursor]);
-    *cursor += 1;
-    for s in 0..3u32 {
-      let stmt_idx = StmtInfoIdx::from_raw(s);
-      let start = *clock;
-      *clock += 1;
-      stmts_by_start.push((start, mod_idx, stmt_idx));
-      while *cursor < modules.len() && next_u32().is_multiple_of(3) {
-        emit_nested_order(modules, cursor, next_u32, declined, clock, stmts_by_start, cands_by_end);
-      }
-      let end = *clock;
-      *clock += 1;
-      for (cand_idx, cand) in declined.iter().enumerate() {
-        if cand.importer == mod_idx && cand.stmt_idx == stmt_idx {
-          cands_by_end.push((end, cand_idx));
-        }
-      }
-    }
-  }
-
-  #[test]
-  fn mark_non_leaf_blocked_matches_reference_across_multi_root_cases() {
-    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
-    let mut next_u32 = || -> u32 {
-      seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-      (seed >> 32) as u32
-    };
-
-    for _case in 0..200 {
-      let num_modules = (next_u32() % 6) + 2;
-      let num_cands = (next_u32() % 8) + 1;
-      let num_roots = (next_u32() % 4) + 1;
-
-      let declined: Vec<DeclinedInit> = (0..num_cands)
-        .map(|_| {
-          dummy_declined(next_u32() % num_modules, next_u32() % 3, (next_u32() % 4) as usize)
-        })
-        .collect();
-      let active: Vec<bool> = (0..num_cands).map(|_| !next_u32().is_multiple_of(4)).collect();
-      let init_blocked: Vec<bool> = (0..num_cands).map(|_| next_u32().is_multiple_of(5)).collect();
-
-      let mut leaf_roots = FxHashSet::default();
-      for m in 0..num_modules {
-        if next_u32().is_multiple_of(5) {
-          leaf_roots.insert(ModuleIdx::from_raw(m));
-        }
-      }
-      let mut other_by_stmt = FxHashMap::default();
-      for m in 0..num_modules {
-        for s in 0..3 {
-          if next_u32().is_multiple_of(3) {
-            other_by_stmt.insert(
-              (ModuleIdx::from_raw(m), StmtInfoIdx::from_raw(s)),
-              (next_u32() % 4) as usize,
-            );
-          }
-        }
-      }
-
-      let mut root_orders = Vec::with_capacity(num_roots as usize);
-      for _ in 0..num_roots {
-        let mut modules: Vec<u32> =
-          (0..num_modules).filter(|_| next_u32().is_multiple_of(2)).collect();
-        for i in (1..modules.len()).rev() {
-          let j = (next_u32() as usize) % (i + 1);
-          modules.swap(i, j);
-        }
-        let visited_modules: FxHashSet<ModuleIdx> =
-          modules.iter().map(|&m| ModuleIdx::from_raw(m)).collect();
-        let mut clock = 0usize;
-        let mut stmts_by_start = vec![];
-        let mut cands_by_end = vec![];
-        let mut cursor = 0;
-        while cursor < modules.len() {
-          emit_nested_order(
-            &modules,
-            &mut cursor,
-            &mut next_u32,
-            &declined,
-            &mut clock,
-            &mut stmts_by_start,
-            &mut cands_by_end,
-          );
-        }
-        root_orders.push(RootStmtOrder { stmts_by_start, cands_by_end, visited_modules });
-      }
-
-      let mut expected = init_blocked.clone();
-      reference_mark_non_leaf_blocked(
-        &declined,
-        &active,
-        &leaf_roots,
-        &other_by_stmt,
-        &root_orders,
-        &mut expected,
-      );
-      let mut actual = init_blocked;
-      LazyHostInitPlanner::mark_non_leaf_blocked_candidates(
-        &declined,
-        &active,
-        &leaf_roots,
-        &other_by_stmt,
-        &root_orders,
-        &mut actual,
-      );
-      assert_eq!(actual, expected);
-    }
   }
 }

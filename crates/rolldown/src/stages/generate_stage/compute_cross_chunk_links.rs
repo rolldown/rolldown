@@ -2,8 +2,8 @@ use super::{FinalEsmInitMetadata, GenerateStage, Sealed};
 use crate::chunk_graph::ChunkGraph;
 use crate::esm_init_obligations::{
   ObligationPurpose, WrappedEsmInitTarget, WrappedEsmInitTargetContext,
-  collect_entry_reexported_wrapper_inits, collect_wrapped_esm_init_targets_for_import_record,
-  for_each_init_obligation_record,
+  canonical_ref_resolving_namespace_before_external_merge, collect_entry_reexported_wrapper_inits,
+  collect_wrapped_esm_init_targets_for_import_record, for_each_init_obligation_record,
 };
 use crate::utils::chunk::conflict_resolver::{ConflictResolver, deconflict_order_key};
 use crate::utils::chunk::determine_export_mode::classify_export_mode;
@@ -1446,27 +1446,38 @@ impl GenerateStage<'_> {
               }
 
               stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
-                let resolved = match reference_ref {
-                  rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => {
-                    Some(symbols.canonical_ref_resolving_namespace(*referenced))
-                  }
+                let raw_sym = match reference_ref {
+                  rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => Some(*referenced),
                   rolldown_common::SymbolOrMemberExprRef::MemberExpr(member_expr) => member_expr
                     .represent_symbol_ref(
                       &self.link_output.metas[module.idx].resolved_member_expr_refs,
-                    )
-                    .map(|sym_ref| symbols.canonical_ref_resolving_namespace(sym_ref)),
+                    ),
                 };
-                let Some(sym) = resolved else { return };
+                let Some(raw_sym) = raw_sym else { return };
+                let sym = symbols.canonical_ref_resolving_namespace(raw_sym);
                 if can_skip_same_chunk(chunk_id, sym) {
                   #[cfg(debug_assertions)]
-                  skipped.insert(sym);
+                  skipped.insert((
+                    sym,
+                    canonical_ref_resolving_namespace_before_external_merge(
+                      symbols,
+                      &self.link_output.module_table.modules,
+                      raw_sym,
+                    ),
+                  ));
                   return;
                 }
+                let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+                  symbols,
+                  &self.link_output.module_table.modules,
+                  raw_sym,
+                );
                 self.add_depended_symbol_with_wrapped_esm_init(
                   chunk_graph,
                   order_state,
                   depended_symbols,
                   sym,
+                  init_sym,
                 );
               });
             },
@@ -1630,11 +1641,18 @@ impl GenerateStage<'_> {
               cross_owner_declared.push((declared.inner(), chunk_id));
             }
             for referenced in &synthetic.referenced_symbols {
+              let sym = symbols.canonical_ref_resolving_namespace(*referenced);
+              let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+                symbols,
+                &self.link_output.module_table.modules,
+                *referenced,
+              );
               self.add_depended_symbol_with_wrapped_esm_init(
                 chunk_graph,
                 order_state,
                 depended_symbols,
-                symbols.canonical_ref_resolving_namespace(*referenced),
+                sym,
+                init_sym,
               );
             }
             for helper in synthetic.runtime_helpers {
@@ -1659,7 +1677,7 @@ impl GenerateStage<'_> {
     #[cfg(debug_assertions)]
     for (chunk_id, skipped) in skipped_by_slice.into_inner().unwrap() {
       let mut dependencies = FxIndexSet::default();
-      for sym in skipped {
+      for (sym, init_sym) in skipped {
         debug_assert!(
           table.chunk_of(sym, symbols).is_none_or(|owner| owner == chunk_id),
           "skipped {sym:?} in {chunk_id:?} but its declaration is in another chunk",
@@ -1669,6 +1687,7 @@ impl GenerateStage<'_> {
           order_state,
           &mut dependencies,
           sym,
+          init_sym,
         );
       }
       // A wrapper or carrier in another chunk still needs an import. Another dependency may
@@ -1822,17 +1841,29 @@ impl GenerateStage<'_> {
       .filter(|export| {
         self.entry_export_needs_service(
           entry_idx,
-          symbols.canonical_ref_resolving_namespace(export.symbol_ref).owner,
+          canonical_ref_resolving_namespace_before_external_merge(
+            symbols,
+            &self.link_output.module_table.modules,
+            export.symbol_ref,
+          )
+          .owner,
           &mut verdicts,
         )
       });
     if self.options.is_strict_execution_order_enabled() {
       for export_ref in sorted_export_refs {
+        let sym = symbols.canonical_ref_resolving_namespace(export_ref.symbol_ref);
+        let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+          symbols,
+          &self.link_output.module_table.modules,
+          export_ref.symbol_ref,
+        );
         self.add_depended_symbol_with_wrapped_esm_init(
           chunk_graph,
           order_state,
           depended_symbols,
-          symbols.canonical_ref_resolving_namespace(export_ref.symbol_ref),
+          sym,
+          init_sym,
         );
       }
     } else {
@@ -1860,6 +1891,7 @@ impl GenerateStage<'_> {
     order_state: &super::order_wrap_state::OrderWrapState,
     depended_symbols: &mut FxIndexSet<SymbolRef>,
     symbol_ref: SymbolRef,
+    init_ref: SymbolRef,
   ) {
     let meta = &self.link_output.metas[symbol_ref.owner];
     if order_state.is_consumer_local_reexport_route(symbol_ref.owner)
@@ -1869,18 +1901,14 @@ impl GenerateStage<'_> {
     {
       return;
     }
-    let is_external_import_binding = symbol_ref.is_created_by_import_stmt_that_target_external(
-      &self.link_output.symbol_db,
-      &self.link_output.module_table.modules,
-    );
+    let init_meta = &self.link_output.metas[init_ref.owner];
     if !self.options.is_strict_execution_order_enabled() {
       // Off-strict keeps main's exact shape: lowering never mutates the chunk graph, so the
       // liveness guards below can never fire.
       depended_symbols.insert(symbol_ref);
-      if !is_external_import_binding
-        && matches!(meta.wrap_kind(), WrapKind::Esm)
-        && let Some(wrapper_ref) = meta.wrapper_ref
-        && wrapper_ref != symbol_ref
+      if matches!(init_meta.wrap_kind(), WrapKind::Esm)
+        && let Some(wrapper_ref) = init_meta.wrapper_ref
+        && wrapper_ref != init_ref
       {
         depended_symbols.insert(wrapper_ref);
       }
@@ -1905,24 +1933,31 @@ impl GenerateStage<'_> {
       return;
     }
 
-    if let Some(target) = order_state.esm_init_target(symbol_ref.owner, meta) {
-      let target_is_live = order_state.init_target_included_in_live_chunk(
+    if let Some(target) = order_state.esm_init_target(symbol_ref.owner, meta)
+      && target.wrapper_ref == symbol_ref
+      && !order_state.init_target_included_in_live_chunk(
         &target,
         meta,
         symbol_ref.owner,
         chunk_graph,
-      );
-      if target.wrapper_ref == symbol_ref && !target_is_live {
-        return;
-      }
-      depended_symbols.insert(symbol_ref);
-      if !is_external_import_binding && target.wrapper_ref != symbol_ref && target_is_live {
-        depended_symbols.insert(target.wrapper_ref);
-      }
+      )
+    {
       return;
     }
 
     depended_symbols.insert(symbol_ref);
+
+    if let Some(target) = order_state.esm_init_target(init_ref.owner, init_meta)
+      && target.wrapper_ref != init_ref
+      && order_state.init_target_included_in_live_chunk(
+        &target,
+        init_meta,
+        init_ref.owner,
+        chunk_graph,
+      )
+    {
+      depended_symbols.insert(target.wrapper_ref);
+    }
   }
 
   /// All ESM `init_*` wrappers a module's chunk must reach: its excluded re-export forwards
@@ -2156,11 +2191,18 @@ impl GenerateStage<'_> {
             && overlay.requires_importee_namespace)
       );
       for referenced in &overlay.referenced_symbols {
+        let sym = self.link_output.symbol_db.canonical_ref_resolving_namespace(*referenced);
+        let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+          &self.link_output.symbol_db,
+          &self.link_output.module_table.modules,
+          *referenced,
+        );
         self.add_depended_symbol_with_wrapped_esm_init(
           chunk_graph,
           order_state,
           depended_symbols,
-          self.link_output.symbol_db.canonical_ref_resolving_namespace(*referenced),
+          sym,
+          init_sym,
         );
       }
       for helper in overlay.runtime_helpers {

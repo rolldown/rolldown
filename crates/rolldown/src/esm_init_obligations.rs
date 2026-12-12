@@ -165,6 +165,60 @@ pub fn reexport_record_owns_hop(
     && !order_state.is_consumer_local_reexport_record(importer_idx, rec_idx)
 }
 
+/// Whether `symbol_ref` is declared in its owner module by a static import targeting an external
+/// module (`import ... from 'ext'`, `import * as ns from 'ext'`, `import source x from 'ext'`).
+fn is_direct_external_import(symbol_ref: SymbolRef, modules: &IndexModules) -> bool {
+  let Module::Normal(owner) = &modules[symbol_ref.owner] else {
+    return false;
+  };
+  owner
+    .named_imports
+    .get(&symbol_ref)
+    .and_then(|named_import| owner.import_records[named_import.record_idx].resolved_module)
+    .is_some_and(|module_idx| modules[module_idx].is_external())
+}
+
+/// Follow `SymbolRefDb::link` up to the original declaring or external-importing symbol before
+/// `merge_external_import_symbols` merges distinct modules' external imports within a chunk.
+///
+/// Initialization obligations follow the static module graph, not post-chunking external-binding
+/// merges: stopping at a direct external import preserves wrapped initializers behind a static
+/// re-export chain (even when that external import was merged onto an unwrapped module) while
+/// avoiding spurious `init_*()` calls when an unrelated module's external import was merged onto a
+/// wrapped module.
+pub fn canonical_ref_before_external_merge(
+  symbol_db: &SymbolRefDb,
+  modules: &IndexModules,
+  symbol_ref: SymbolRef,
+) -> SymbolRef {
+  let mut current = symbol_ref;
+  loop {
+    let Some(next) = symbol_db.get(current).link else {
+      return current;
+    };
+    if is_direct_external_import(current, modules) && is_direct_external_import(next, modules) {
+      return current;
+    }
+    debug_assert_ne!(next, symbol_ref);
+    current = next;
+  }
+}
+
+/// Like [`SymbolRefDb::canonical_ref_resolving_namespace`], but stops before cross-module
+/// external-import merges added by `merge_external_import_symbols`.
+pub fn canonical_ref_resolving_namespace_before_external_merge(
+  symbol_db: &SymbolRefDb,
+  modules: &IndexModules,
+  symbol_ref: SymbolRef,
+) -> SymbolRef {
+  let canonical_ref = canonical_ref_before_external_merge(symbol_db, modules, symbol_ref);
+  if let Some(namespace_alias) = &symbol_db.get(canonical_ref).namespace_alias {
+    namespace_alias.namespace_ref
+  } else {
+    canonical_ref
+  }
+}
+
 /// An ESM-wrapped module whose `init_*` an entry must run because the entry re-exports one of its
 /// bindings (issue #10543).
 pub struct EntryReexportedWrapperInit {
@@ -222,7 +276,11 @@ pub fn collect_entry_reexported_wrapper_inits(
       if resolved_export.came_from_commonjs {
         return None;
       }
-      let canonical_ref = symbol_db.canonical_ref_resolving_namespace(resolved_export.symbol_ref);
+      let canonical_ref = canonical_ref_resolving_namespace_before_external_merge(
+        symbol_db,
+        modules,
+        resolved_export.symbol_ref,
+      );
       if canonical_ref.owner == entry_id {
         return None;
       }
@@ -244,11 +302,6 @@ pub fn collect_entry_reexported_wrapper_inits(
       // The deferred namespace object (`x_deferred`) sits outside `init_x`, and a read of it must
       // not evaluate `x`: an access through the object evaluates it.
       if owner_meta.deferred_namespace_ref == Some(canonical_ref) {
-        return None;
-      }
-      // An external import binding sits at the chunk top level outside `init_x`, so reading it
-      // (including when merged onto a wrapped module's binding) needs no module initialization.
-      if canonical_ref.is_created_by_import_stmt_that_target_external(symbol_db, modules) {
         return None;
       }
       let canonical_wrapper_ref = symbol_db.canonical_ref_for(wrapper_ref);
@@ -642,10 +695,14 @@ fn collect_consumer_local_target_order(
   };
   let mut named_owners = FxHashMap::<ImportRecordIdx, FxHashSet<ModuleIdx>>::default();
   for (symbol_ref, import) in &forwarder.named_imports {
-    named_owners
-      .entry(import.record_idx)
-      .or_default()
-      .insert(ctx.symbol_db.canonical_ref_resolving_namespace(*symbol_ref).owner);
+    named_owners.entry(import.record_idx).or_default().insert(
+      canonical_ref_resolving_namespace_before_external_merge(
+        ctx.symbol_db,
+        ctx.modules,
+        *symbol_ref,
+      )
+      .owner,
+    );
   }
 
   for (rec_idx, rec) in forwarder.import_records.iter_enumerated() {
@@ -682,7 +739,12 @@ fn collect_consumer_local_target_order(
       && let Some(importee_idx) = rec.resolved_module
     {
       owners.extend(ctx.metas[importee_idx].resolved_exports.values().map(|resolved_export| {
-        ctx.symbol_db.canonical_ref_resolving_namespace(resolved_export.symbol_ref).owner
+        canonical_ref_resolving_namespace_before_external_merge(
+          ctx.symbol_db,
+          ctx.modules,
+          resolved_export.symbol_ref,
+        )
+        .owner
       }));
     }
     for owner in owners {
@@ -908,7 +970,8 @@ fn add_wrapped_esm_init_target_for_symbol(
   targets: &mut Vec<WrappedEsmInitTarget>,
   visited_symbols: &mut FxHashSet<SymbolRef>,
 ) {
-  let canonical_ref = ctx.symbol_db.canonical_ref_resolving_namespace(symbol_ref);
+  let canonical_ref =
+    canonical_ref_resolving_namespace_before_external_merge(ctx.symbol_db, ctx.modules, symbol_ref);
   let mut carrier_keys = ctx.order_wrap_state.order_cjs_carriers_for_symbol(symbol_ref);
   if carrier_keys.is_empty() && canonical_ref != symbol_ref {
     carrier_keys = ctx.order_wrap_state.order_cjs_carriers_for_symbol(canonical_ref);
@@ -927,11 +990,6 @@ fn add_wrapped_esm_init_target_for_symbol(
   // evaluate `x`: an access through the object evaluates it. An import of a re-exported deferred
   // namespace (`export { ns }`) reaches this symbol.
   if meta.deferred_namespace_ref == Some(canonical_ref) {
-    return;
-  }
-  // An external import binding sits at the chunk top level outside `init_x`, so reading it
-  // (including when merged onto a wrapped module's binding) needs no module initialization.
-  if canonical_ref.is_created_by_import_stmt_that_target_external(ctx.symbol_db, ctx.modules) {
     return;
   }
   let transparent_order_wrapper =

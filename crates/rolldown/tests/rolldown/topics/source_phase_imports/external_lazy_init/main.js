@@ -1,9 +1,13 @@
 import source wasm from 'wasm-pkg/add.wasm';
-import * as extNs from 'ext-pkg';
+export { extNs } from './unwrapped_ns.js';
 export { loadLazy, loadLazy2 } from './loaders.js';
 import { barrelWasm } from './barrel.js';
-export { staticWasm } from './eager_static.js';
+export { staticWasm, eagerNs, namedValue } from './pure/barrel.js';
 
-export const loadEager = () => require('./eager_static.js');
+export const loadEager = () => [
+  require('./eager_static.js'),
+  require('./eager_ns.js'),
+  require('./eager_named.js'),
+];
 export const loadConsumer = () => import('./consumer.js');
-export { barrelWasm, extNs, wasm };
+export { barrelWasm, wasm };

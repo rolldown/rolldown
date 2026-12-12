@@ -6,14 +6,18 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## consumer.js
 
 ```js
-export { o as barrelWasm } from "./main2.js";
+export { l as barrelWasm } from "./main2.js";
 
 ```
 
 ## main.js
 
 ```js
-export { o as barrelWasm, o as staticWasm, o as wasm, a as extNs, t as loadConsumer, n as loadEager, r as loadLazy, i as loadLazy2 } from "./main2.js";
+import { a as init_eager_ns, c as loadLazy2, i as namedValue, l as wasm, n as loadEager, o as init_eager_static, r as init_eager_named, s as loadLazy, t as loadConsumer, u as extNs } from "./main2.js";
+init_eager_static();
+init_eager_ns();
+init_eager_named();
+export { wasm as barrelWasm, wasm as staticWasm, wasm, extNs as eagerNs, extNs, loadConsumer, loadEager, loadLazy, loadLazy2, namedValue };
 
 ```
 
@@ -22,6 +26,7 @@ export { o as barrelWasm, o as staticWasm, o as wasm, a as extNs, t as loadConsu
 ```js
 import source wasm from "wasm-pkg/add.wasm";
 import * as extNs from "ext-pkg";
+import { value as namedValue } from "ext-pkg";
 // HIDDEN [\0rolldown/runtime.js]
 // lazy.js
 var lazy_exports = /* @__PURE__ */ __exportAll({
@@ -47,11 +52,25 @@ var eager_static_exports = /* @__PURE__ */ __exportAll({ staticWasm: () => wasm 
 var init_eager_static = __esmMin((() => {
 	globalThis.__runs.push("eager_static");
 }));
+// eager_ns.js
+var eager_ns_exports = /* @__PURE__ */ __exportAll({ eagerNs: () => extNs });
+var init_eager_ns = __esmMin((() => {
+	globalThis.__runs.push("eager_ns");
+}));
+// eager_named.js
+var eager_named_exports = /* @__PURE__ */ __exportAll({ namedValue: () => namedValue });
+var init_eager_named = __esmMin((() => {
+	globalThis.__runs.push("eager_named");
+}));
 // main.js
-init_eager_static();
-const loadEager = () => (init_eager_static(), __requireESM(eager_static_exports));
+init_eager_static(), init_eager_ns(), init_eager_named();
+const loadEager = () => [
+	(init_eager_static(), __requireESM(eager_static_exports)),
+	(init_eager_ns(), __requireESM(eager_ns_exports)),
+	(init_eager_named(), __requireESM(eager_named_exports))
+];
 const loadConsumer = () => import("./consumer.js");
-export { extNs as a, loadLazy2 as i, loadEager as n, wasm as o, loadLazy as r, loadConsumer as t };
+export { init_eager_ns as a, loadLazy2 as c, namedValue as i, wasm as l, loadEager as n, init_eager_static as o, init_eager_named as r, loadLazy as s, loadConsumer as t, extNs as u };
 
 ```
 
@@ -63,7 +82,7 @@ export { extNs as a, loadLazy2 as i, loadEager as n, wasm as o, loadLazy as r, l
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { c as wasm, t as init_main } from "./main2.js";
+import { f as wasm, t as init_main } from "./main2.js";
 // consumer.js
 function init_consumer() {
 	return (init_consumer = __esmMin((() => {
@@ -78,9 +97,9 @@ export { wasm as barrelWasm };
 ### main.js
 
 ```js
-import { a as loadLazy, c as wasm, n as loadConsumer, o as loadLazy2, r as loadEager, s as extNs, t as init_main } from "./main2.js";
+import { a as namedValue, d as loadLazy2, f as wasm, n as loadConsumer, p as extNs, r as loadEager, t as init_main, u as loadLazy } from "./main2.js";
 init_main();
-export { wasm as barrelWasm, wasm as staticWasm, wasm, extNs, loadConsumer, loadEager, loadLazy, loadLazy2 };
+export { wasm as barrelWasm, wasm as staticWasm, wasm, extNs as eagerNs, extNs, loadConsumer, loadEager, loadLazy, loadLazy2, namedValue };
 
 ```
 
@@ -90,6 +109,11 @@ export { wasm as barrelWasm, wasm as staticWasm, wasm, extNs, loadConsumer, load
 import { n as __exportAll, r as __requireESM, t as __esmMin } from "./rolldown-runtime.js";
 import source wasm from "wasm-pkg/add.wasm";
 import * as extNs from "ext-pkg";
+import { value as namedValue } from "ext-pkg";
+// unwrapped_ns.js
+function init_unwrapped_ns() {
+	return (init_unwrapped_ns = __esmMin((() => {})))();
+}
 // lazy.js
 var lazy_exports = /* @__PURE__ */ __exportAll({
 	extNs: () => extNs,
@@ -123,18 +147,134 @@ var eager_static_exports = /* @__PURE__ */ __exportAll({ staticWasm: () => wasm 
 var init_eager_static = __esmMin((() => {
 	globalThis.__runs.push("eager_static");
 }));
+// eager_ns.js
+var eager_ns_exports = /* @__PURE__ */ __exportAll({ eagerNs: () => extNs });
+var init_eager_ns = __esmMin((() => {
+	globalThis.__runs.push("eager_ns");
+}));
+// eager_named.js
+var eager_named_exports = /* @__PURE__ */ __exportAll({ namedValue: () => namedValue });
+var init_eager_named = __esmMin((() => {
+	globalThis.__runs.push("eager_named");
+}));
+// main.js
+var loadEager, loadConsumer;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_unwrapped_ns();
+		init_loaders();
+		init_barrel();
+		init_eager_static(), init_eager_ns(), init_eager_named();
+		loadEager = () => [
+			(init_eager_static(), __requireESM(eager_static_exports)),
+			(init_eager_ns(), __requireESM(eager_ns_exports)),
+			(init_eager_named(), __requireESM(eager_named_exports))
+		];
+		loadConsumer = () => import("./consumer.js");
+	})))();
+}
+export { namedValue as a, init_barrel as c, loadLazy2 as d, wasm as f, init_eager_named as i, init_loaders as l, init_unwrapped_ns as m, loadConsumer as n, init_eager_ns as o, extNs as p, loadEager as r, init_eager_static as s, init_main as t, loadLazy as u };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __requireESM as r, __esmMin as t };
+
+```
+
+# Variant: on_demand: [on_demand_wrapping: true] [strict_execution_order: true]
+
+## Assets
+
+### consumer.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { d as wasm, t as init_main } from "./main2.js";
+// consumer.js
+function init_consumer() {
+	return (init_consumer = __esmMin((() => {
+		init_main();
+	})))();
+}
+init_consumer();
+export { wasm as barrelWasm };
+
+```
+
+### main.js
+
+```js
+import { a as namedValue, d as wasm, f as extNs, l as loadLazy, n as loadConsumer, r as loadEager, t as init_main, u as loadLazy2 } from "./main2.js";
+init_main();
+export { wasm as barrelWasm, wasm as staticWasm, wasm, extNs as eagerNs, extNs, loadConsumer, loadEager, loadLazy, loadLazy2, namedValue };
+
+```
+
+### main2.js
+
+```js
+import { n as __exportAll, r as __requireESM, t as __esmMin } from "./rolldown-runtime.js";
+import source wasm from "wasm-pkg/add.wasm";
+import * as extNs from "ext-pkg";
+import { value as namedValue } from "ext-pkg";
+// lazy.js
+var lazy_exports = /* @__PURE__ */ __exportAll({
+	extNs: () => extNs,
+	wasm: () => wasm
+});
+var init_lazy = __esmMin((() => {
+	globalThis.__runs.push("lazy");
+}));
+// lazy2.js
+var lazy2_exports = /* @__PURE__ */ __exportAll({
+	extNs: () => extNs,
+	wasm: () => wasm
+});
+var init_lazy2 = __esmMin((() => {
+	globalThis.__runs.push("lazy2");
+}));
+// loaders.js
+var loadLazy, loadLazy2;
+function init_loaders() {
+	return (init_loaders = __esmMin((() => {
+		loadLazy = () => (init_lazy(), __requireESM(lazy_exports));
+		loadLazy2 = () => (init_lazy2(), __requireESM(lazy2_exports));
+	})))();
+}
+// eager_static.js
+var eager_static_exports = /* @__PURE__ */ __exportAll({ staticWasm: () => wasm });
+var init_eager_static = __esmMin((() => {
+	globalThis.__runs.push("eager_static");
+}));
+// eager_ns.js
+var eager_ns_exports = /* @__PURE__ */ __exportAll({ eagerNs: () => extNs });
+var init_eager_ns = __esmMin((() => {
+	globalThis.__runs.push("eager_ns");
+}));
+// eager_named.js
+var eager_named_exports = /* @__PURE__ */ __exportAll({ namedValue: () => namedValue });
+var init_eager_named = __esmMin((() => {
+	globalThis.__runs.push("eager_named");
+}));
 // main.js
 var loadEager, loadConsumer;
 function init_main() {
 	return (init_main = __esmMin((() => {
 		init_loaders();
-		init_barrel();
-		init_eager_static();
-		loadEager = () => (init_eager_static(), __requireESM(eager_static_exports));
+		init_eager_static(), init_eager_ns(), init_eager_named();
+		loadEager = () => [
+			(init_eager_static(), __requireESM(eager_static_exports)),
+			(init_eager_ns(), __requireESM(eager_ns_exports)),
+			(init_eager_named(), __requireESM(eager_named_exports))
+		];
 		loadConsumer = () => import("./consumer.js");
 	})))();
 }
-export { loadLazy as a, wasm as c, init_loaders as i, loadConsumer as n, loadLazy2 as o, loadEager as r, extNs as s, init_main as t };
+export { namedValue as a, init_loaders as c, wasm as d, extNs as f, init_eager_named as i, loadLazy as l, loadConsumer as n, init_eager_ns as o, loadEager as r, init_eager_static as s, init_main as t, loadLazy2 as u };
 
 ```
 

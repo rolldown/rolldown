@@ -51,6 +51,10 @@ pub struct ChunkGraph {
   /// Modules from emitted chunks with AllowExtension that were merged into common chunks.
   /// Their export names should be preserved (not minified).
   pub common_chunk_preserve_export_names_modules: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
+  /// Pure-reexport ESM chunk aggregating multiple external `export *` sources for a module.
+  pub external_star_aggregator_chunks: FxHashMap<ModuleIdx, ChunkIdx>,
+  /// Requesting chunk whose relative external specifiers an aggregator chunk rebases against.
+  pub external_star_aggregator_origins: FxHashMap<ChunkIdx, ChunkIdx>,
   /// Tracks chunks that have been removed during post-optimization of code splitting.
   ///
   /// Since chunks are stored in an `IndexVec`, we have two options when removing chunks:
@@ -183,6 +187,8 @@ impl ChunkGraph {
       chunk_idx_to_reference_ids: FxHashMap::default(),
       common_chunk_exported_facade_chunk_namespace: FxHashMap::default(),
       common_chunk_preserve_export_names_modules: FxHashMap::default(),
+      external_star_aggregator_chunks: FxHashMap::default(),
+      external_star_aggregator_origins: FxHashMap::default(),
       post_chunk_optimization_operations: FxHashMap::default(),
       lazy_host_inits: LazyHostInits::default(),
       async_consumer_layers: FxHashMap::default(),

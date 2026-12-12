@@ -2435,48 +2435,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if !export_all_externals_rec_ids.is_empty() {
       match self.ctx.options.format {
         OutputFormat::Esm => {
-          let re_export_name = self.canonical_name_for_runtime("__reExport");
-          let stmts = export_all_externals_rec_ids.iter().copied().flat_map(|idx| {
-            let rec = &self.ctx.module.import_records[idx];
-            if !self.ctx.linking_info.ns_star_external_re_export_emitted(
-              self.ctx.chunk_graph.is_entry_level_star_record(self.ctx.module.idx, idx),
-              self.ctx.options.format,
-            ) {
-              return vec![];
-            }
-            // importee_exports
-            let importee_namespace_name = self.canonical_name_for(rec.namespace_ref);
-            let Some(Module::External(module)) =
-              rec.resolved_module.and_then(|module_idx| self.ctx.modules.get(module_idx))
-            else {
-              return vec![];
-            };
-            self.rendered_external_imports.push(module.idx);
-            let importee_name = &module.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
-            // construct `__reExport(importer_exports, importee_exports)`
-            let call_expr = CallExpression::new_re_export_call(
-              Expression::new_id_ref_expr(SPAN, re_export_name, self),
-              Expression::new_id_ref_expr(SPAN, binding_name_for_namespace_object_ref, self),
-              Expression::new_id_ref_expr(SPAN, importee_namespace_name, self),
-              self,
-            );
-            // Insert `import * as ns from 'ext'`external module in esm format
-            let mut import_stmt =
-              Statement::new_import_star_stmt(importee_name, importee_namespace_name, self);
-            if let Statement::ImportDeclaration(decl) = &mut import_stmt {
-              decl.with_clause = self.new_with_clause(&module.attributes);
-            }
-            vec![
-              import_stmt,
-              // Insert `__reExport(foo_exports, ns)`
-              ast::Statement::new_expression_statement(
-                SPAN,
-                Expression::CallExpression(call_expr.into_in(self.allocator())),
-                self,
-              ),
-            ]
-          });
-          re_export_external_stmts = Some(stmts.collect::<Vec<_>>());
+          re_export_external_stmts = Some(self.esm_external_star_re_export_stmts(
+            export_all_externals_rec_ids,
+            binding_name_for_namespace_object_ref,
+          ));
         }
         OutputFormat::Cjs => {
           // A module that loads its externals lazily calls `__reExport` at the position of the
@@ -2574,6 +2536,88 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       Expression::CallExpression(call.into_in(self.allocator())),
       self,
     ))
+  }
+
+  fn esm_external_star_re_export_stmts(
+    &mut self,
+    export_all_externals_rec_ids: &[ImportRecordIdx],
+    binding_name_for_namespace_object_ref: &str,
+  ) -> Vec<ast::Statement<'ast>> {
+    let re_export_name = self.canonical_name_for_runtime("__reExport");
+    let emit_pair =
+      |this: &Self,
+       importee_name: &str,
+       importee_namespace_name: &str,
+       with_clause: Option<oxc::allocator::Box<'ast, ast::WithClause<'ast>>>| {
+        let call_expr = CallExpression::new_re_export_call(
+          Expression::new_id_ref_expr(SPAN, re_export_name, this),
+          Expression::new_id_ref_expr(SPAN, binding_name_for_namespace_object_ref, this),
+          Expression::new_id_ref_expr(SPAN, importee_namespace_name, this),
+          this,
+        );
+        let mut import_stmt =
+          Statement::new_import_star_stmt(importee_name, importee_namespace_name, this);
+        if let Statement::ImportDeclaration(decl) = &mut import_stmt {
+          decl.with_clause = with_clause;
+        }
+        [
+          import_stmt,
+          ast::Statement::new_expression_statement(
+            SPAN,
+            Expression::CallExpression(call_expr.into_in(this.allocator())),
+            this,
+          ),
+        ]
+      };
+    if let Some(&agg_chunk_idx) =
+      self.ctx.chunk_graph.external_star_aggregator_chunks.get(&self.ctx.idx)
+    {
+      let first_rec = export_all_externals_rec_ids
+        .iter()
+        .copied()
+        .find_map(|idx| {
+          let rec = &self.ctx.module.import_records[idx];
+          (self.ctx.linking_info.ns_star_external_re_export_emitted(
+            self.ctx.chunk_graph.is_entry_level_star_record(self.ctx.module.idx, idx),
+            self.ctx.options.format,
+          ) && rec.resolved_module.is_some_and(|id| self.ctx.modules[id].is_external()))
+          .then_some(rec)
+        })
+        .expect("external star aggregator chunk requires at least one emitted external star");
+      let importee_name =
+        self.ctx.chunk.import_path_for(&self.ctx.chunk_graph.chunk_table[agg_chunk_idx]);
+      return emit_pair(
+        self,
+        &importee_name,
+        self.canonical_name_for(first_rec.namespace_ref),
+        None,
+      )
+      .into();
+    }
+    let mut stmts = Vec::new();
+    for &idx in export_all_externals_rec_ids {
+      let rec = &self.ctx.module.import_records[idx];
+      if !self.ctx.linking_info.ns_star_external_re_export_emitted(
+        self.ctx.chunk_graph.is_entry_level_star_record(self.ctx.module.idx, idx),
+        self.ctx.options.format,
+      ) {
+        continue;
+      }
+      let Some(Module::External(module)) =
+        rec.resolved_module.and_then(|module_idx| self.ctx.modules.get(module_idx))
+      else {
+        continue;
+      };
+      self.rendered_external_imports.push(module.idx);
+      let importee_name = module.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
+      stmts.extend(emit_pair(
+        self,
+        &importee_name,
+        self.canonical_name_for(rec.namespace_ref),
+        self.new_with_clause(&module.attributes),
+      ));
+    }
+    stmts
   }
 
   // Handle `import.meta.xxx`, `import.meta['xxx']`, `import.meta?.xxx` and `import.meta?.['xxx']`

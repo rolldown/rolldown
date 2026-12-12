@@ -396,15 +396,7 @@ Each failure needs its own guard. Also, the module-level import prediction must 
 
 A kept facade is a different object than the namespace object of the entry in the group chunk. `import()` of the entry returns that namespace object when the facade is removed. Another module can also read the namespace object as a value (`import * as ns`), and `import()` must return that same object. Thus the facade stays for code outside the bundle, and each `import()` of the entry in the bundle reads the namespace object in the group chunk. `entry_module_to_entry_chunk` still names the facade, and a second map gives the target of `import()`.
 
-The redirect applies only when the cross-chunk check is the only reason for the facade. A facade that the name check keeps is still the target of `import()`. In strict execution order, an emitted entry in the order wrap plan keeps a facade in all layouts, so `import()` of such an entry also loads the facade.
-
-**Only ESM exports.** A facade can read a CommonJS export when it loads. Then a getter can run one more time, or earlier than in Node. In a trial, a separate entry that forwarded such an export ran a CommonJS getter three times in ESM output, and its CJS output threw a `ReferenceError`. Node ran the getter one time. CommonJS exports need their own design. Until then, an entry with an export that can come from CommonJS gets the result of the name check for all of its exports. The same applies to an entry with an `export *` from an external module, because the check uses one flag (`has_dynamic_exports`) for both kinds of `export *`. A separate check for each kind is possible, but the issue does not need it.
-
-**Named imports from external modules in CJS output.** In CJS output, the linker makes such an import a property of the namespace of the external module. Thus the check treats it as a named import from a CommonJS module. In a trial, an emitted entry re-exported `x` from an external module with a getter that throws, and it also exported `own = 17`. With `externalLiveBindings: false`, the group chunk loaded, and `own` was `17`. A forced facade wrote `exports.x = counter.x`, so its load threw. In ESM output, the facade imports the binding and does not read it when it loads.
-
-**Rejected alternative: ignore the namespace of an external module in the `namespace_alias` rule.** Then the entry also keeps its facade in CJS output. But with `externalLiveBindings: false`, that facade can throw when it loads, as in the trial. A test with `node:path` does not show this risk, because `sep` has no getter.
-
-**Rejected alternative: a facade with only the ESM exports of such an entry.** Code outside the bundle then gets an interface that matches neither the source nor the output of the name check.
+The redirect applies only when the export check is the only reason for the facade. A facade that the name check keeps is still the target of `import()`. In strict execution order, an emitted entry in the order wrap plan keeps a facade in all layouts, so `import()` of such an entry also loads the facade.
 
 **Rejected alternative: remove the facade of an `import()` target.** Then `import()` and a static namespace import get the same object without a redirect. But the entry loses its re-exports from other chunks for code outside the bundle, as in the issue.
 

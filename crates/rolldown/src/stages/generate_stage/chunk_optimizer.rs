@@ -1252,79 +1252,34 @@ impl GenerateStage<'_> {
     (facade_eliminations, common_chunk_merges, emitted_chunk_groups)
   }
 
-  /// Returns `true` if the module exports an ESM binding that is in a chunk other than
-  /// `chunk_idx`. The chunk `chunk_idx` does not export such a binding with the export name of the
-  /// module. Thus an emitted entry with such an export keeps its facade (issue #11767).
-  ///
-  /// The function returns `false` if one export of the module can come from CommonJS or, in CJS
-  /// output, from an external module. It also returns `false` if the linker does not know all
-  /// exports of the module. Then the entry gets the same result as an entry with only exports of
-  /// the group chunk. The function returns `false` for:
-  /// - A CommonJS module.
-  /// - A module with dynamic exports: an `export *` chain reaches a CommonJS module or an
-  ///   external module. The linker does not know all names of such a chain.
-  /// - A property of a namespace, for example a named import from a CommonJS module. In CJS
-  ///   output, a named import from an external module is also such a property. When
-  ///   `externalLiveBindings` is `false`, a facade reads it when the facade loads.
-  /// - The namespace of a CommonJS module, for example `export * as lib from './lib.cjs'`. The
-  ///   facade reads no property of it, but its value comes from CommonJS.
-  ///
-  /// A binding that a CommonJS module owns gets to an ESM module only through an `export *` chain
-  /// or as a property of a namespace. A binding that an external module owns is in no chunk,
-  /// because each chunk imports it from the external module itself. The function does not count
-  /// such a binding.
-  ///
-  /// See internal-docs/code-splitting/implementation.md.
-  fn exports_binding_from_other_chunk(
+  /// Returns `true` if `chunk_idx` cannot directly expose all exports of `module_idx`
+  /// (wrapped CJS, dynamic `export *`, `namespace_alias`, external, or cross-chunk bindings),
+  /// so the entry must keep its facade (#11767). See `internal-docs/code-splitting/implementation.md`.
+  fn needs_facade_for_group_exports(
     &self,
     chunk_graph: &ChunkGraph,
     module_idx: ModuleIdx,
     chunk_idx: ChunkIdx,
   ) -> bool {
     let module_meta = &self.link_output.metas[module_idx];
-    let is_commonjs = self.link_output.module_table[module_idx]
-      .as_normal()
-      .is_some_and(|module| module.exports_kind.is_commonjs());
-    // The flag still has its value from the link stage, which includes an `export *` from an
-    // external module. The generate stage computes it again after the chunk optimizer.
-    if is_commonjs || module_meta.has_dynamic_exports {
-      return false;
+    // Link-stage value; includes `export *` chains reaching external modules.
+    if matches!(module_meta.wrap_kind(), WrapKind::Cjs) || module_meta.has_dynamic_exports {
+      return true;
     }
     let symbol_db = &self.link_output.symbol_db;
-    let mut has_binding_from_other_chunk = false;
-    for name in module_meta.sorted_and_non_ambiguous_resolved_exports.keys() {
+    module_meta.sorted_and_non_ambiguous_resolved_exports.keys().any(|name| {
       let binding = symbol_db.canonical_ref_for(module_meta.resolved_exports[name].symbol_ref);
-      if symbol_db.get(binding).namespace_alias.is_some()
-        || self.link_output.metas[binding.owner]
-          .import_record_ns_to_cjs_module
-          .contains_key(&binding)
-      {
-        return false;
-      }
-      has_binding_from_other_chunk |= chunk_graph.module_to_chunk[binding.owner]
-        .is_some_and(|owner_chunk| owner_chunk != chunk_idx);
-    }
-    has_binding_from_other_chunk
+      symbol_db.get(binding).namespace_alias.is_some()
+        || self.link_output.module_table[binding.owner].is_external()
+        || chunk_graph.module_to_chunk[binding.owner]
+          .is_some_and(|owner_chunk| owner_chunk != chunk_idx)
+    })
   }
 
-  /// Decides which emitted entries keep their facade chunks when a group chunk holds their
-  /// modules. It adds a facade elimination for all other entries. The function checks the
-  /// entries of each group chunk in reverse execution order. An entry keeps its facade in two
-  /// cases:
-  /// - Name check: an entry that the function checked before has the same export name for a
-  ///   different binding.
-  /// - Cross-chunk check: the entry exports an ESM binding that is in another chunk
-  ///   (`exports_binding_from_other_chunk`).
-  ///
-  /// The function returns the entries that keep their facades only because of the cross-chunk
-  /// check and that the bundle also loads with `import()`. Each item is the group chunk and the
-  /// entry module. The facade stays for code outside the bundle. An `import()` in the bundle loads
-  /// the group chunk and reads the namespace object of the entry, as it does when the facade is
-  /// removed (`ChunkGraph::entry_module_to_dynamic_import_chunk`). Thus a static namespace import
-  /// and an `import()` of the entry get the same object. The facade does not give that object:
-  /// for example, in CJS output the exports object of the facade is writable.
-  ///
-  /// See internal-docs/code-splitting/implementation.md.
+  /// Eliminates emitted entry facades unless blocked by an export-name conflict or
+  /// `needs_facade_for_group_exports`. Returns `(group_chunk, entry_module)` pairs for async
+  /// entries kept only by the export check so internal `import()` redirects to the group's
+  /// simulated namespace. See `internal-docs/code-splitting/implementation.md`.
   fn resolve_emitted_chunk_group_conflicts(
     &self,
     chunk_graph: &ChunkGraph,
@@ -1354,11 +1309,7 @@ impl GenerateStage<'_> {
       // its facade chunk cannot be removed.
       for (chunk_idx, entry_module_idx) in emitted_entry_modules {
         let module_meta = &self.link_output.metas[entry_module_idx];
-        // The name check runs first, so the names that it assigns do not depend on the
-        // cross-chunk check. Thus the cross-chunk check only keeps more facades. It does not
-        // change the decision for the other entries. If the cross-chunk check runs first, it can
-        // cause a merge that does not occur without that check. Then the group chunk can export
-        // the wrong binding when `minifyInternalExports` is `false` (issue #10500).
+        // Run name check first so export-check facades do not alter name allocation (#10500).
         let has_name_conflict =
           module_meta.resolved_exports.iter().any(|(export_name, resolved_export)| {
             let canonical_ref =
@@ -1374,7 +1325,7 @@ impl GenerateStage<'_> {
         if has_name_conflict {
           continue;
         }
-        if self.exports_binding_from_other_chunk(chunk_graph, entry_module_idx, target_chunk_idx) {
+        if self.needs_facade_for_group_exports(chunk_graph, entry_module_idx, target_chunk_idx) {
           if chunk_graph.chunk_table[chunk_idx].is_async_entry() {
             dynamic_import_redirects.push((target_chunk_idx, entry_module_idx));
           }

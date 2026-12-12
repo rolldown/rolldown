@@ -2431,7 +2431,7 @@ impl GenerateStage<'_> {
             is_dynamic_imported
               || !matches!(normalized_entry_signatures, PreserveEntrySignatures::False)
           };
-          if needs_export_entry_signatures {
+          if needs_export_entry_signatures && self.entry_can_export_bindings(module_idx) {
             // If the entry point is external, we don't need to compute exports.
             let meta = &self.link_output.metas[module_idx];
             // `preserveModules` emits the complete interface (`UserDefined` kind bypasses the

@@ -71,6 +71,7 @@ const errorCases: [code: string, expected: string][] = [
     'Invalid glob import syntax: Expected the second argument to be an object literal, but got "ArrayExpression"',
   ],
   // unknown option / not static
+  // spellchecker:ignore-next-line
   ['import.meta.glob("./a.js", { inport: "setup" })', 'Unknown glob option "inport"'],
   [
     'import.meta.glob("./a.js", { eager: value })',

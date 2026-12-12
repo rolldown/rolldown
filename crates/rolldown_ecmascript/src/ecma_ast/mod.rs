@@ -103,17 +103,17 @@ impl EcmaAst {
   }
 
   /// Copies the program and its semantic IDs to an independent arena for caching or finalization.
-  /// The arena has exactly the size the copy needs. Strings from the source text are not copied.
-  /// They become slices of the module's source, which the copy keeps.
+  /// The arena is sized with `clone_in_size`, so the copy doesn't make it grow. Strings from the
+  /// source text are not copied. They stay slices of the module's source, which the copy keeps.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
     let program = self.program.program();
     let source = self.source().clone();
-    let size = program.clone_in_size(&clone_in_options(program, &source));
+    let size = program.clone_in_size(&clone_in_options(&source));
     let cell = ProgramCell::new(
-      ProgramCellOwner { source, allocator: Allocator::with_exact_capacity(size) },
+      ProgramCellOwner { source, allocator: Allocator::with_capacity(size) },
       |owner| {
-        let options = clone_in_options(program, &owner.source);
+        let options = clone_in_options(&owner.source);
         ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }
       },
     );
@@ -125,13 +125,12 @@ impl EcmaAst {
   }
 }
 
-/// Options which clone strings inside `program.source_text` as slices of `source`.
+/// Options which clone strings inside `source` as slices of `source` itself.
 ///
-/// Most strings of the AST are slices of `program.source_text`. `Parser::new` parses the module's
-/// own text in place, so that is `source`, which the clone keeps, and sharing costs nothing.
-/// oxc shares a string only if `source` has the same bytes at its offset, and copies it otherwise.
-fn clone_in_options<'a>(program: &Program<'_>, source: &'a str) -> CloneInOptions<'a> {
-  CloneInOptions::new(CloneInSemanticIds::With).share_source(program.source_text, source)
+/// `Parser::new` parses the module's own text in place, so most strings of the AST are slices of
+/// `source`, which the clone keeps, and sharing them costs nothing. Other strings are copied.
+fn clone_in_options(source: &str) -> CloneInOptions<'_, '_> {
+  CloneInOptions::new(CloneInSemanticIds::With).share_source_uncloned(source)
 }
 
 impl Debug for EcmaAst {

@@ -22,8 +22,8 @@ import "./d.js";
 ## c.js
 
 ```js
-export { foo } from "./d.js";
 import "./a.js";
+export { foo } from "./d.js";
 
 ```
 
@@ -39,8 +39,8 @@ export { foo };
 ## index.js
 
 ```js
-import { foo } from "./d.js";
 import "./a.js";
+import { foo } from "./d.js";
 import { zfoo } from "./z.js";
 // index.js
 console.log(foo, zfoo);

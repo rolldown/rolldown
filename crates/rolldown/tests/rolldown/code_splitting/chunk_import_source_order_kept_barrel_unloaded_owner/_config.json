@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [
+      { "name": "entry", "import": "entry.js" },
+      { "name": "seed", "import": "seed.js" },
+      { "name": "barrel-entry", "import": "barrel-entry.js" }
+    ]
+  },
+  "snapshot": false
+}

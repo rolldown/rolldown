@@ -1884,7 +1884,7 @@ impl GenerateStage<'_> {
       if importees.len() > 1 {
         let ranks = ranks
           .entry(chunk_idx)
-          .or_insert_with(|| self.chunk_importee_ranks(chunk_graph, chunk_idx));
+          .or_insert_with(|| self.chunk_importee_ranks(chunk_graph, chunk_idx, import_edges));
         if hosted {
           sort_chunk_importees_by(
             &mut importees,

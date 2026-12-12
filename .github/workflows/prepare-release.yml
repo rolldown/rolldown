@@ -57,7 +57,7 @@ jobs:
           version: '1.10.0'
           cache: true
 
-      - uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+      - uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           cache-key: warm
           tools: cargo-release-oxc

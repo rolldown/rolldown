@@ -366,26 +366,24 @@ impl GenerateStage<'_> {
     let keeps_deferral = self.options.experimental.is_import_defer_enabled()
       && self.link_output.metas.iter().any(|meta| meta.wrapped_by_import_defer);
     chunk_graph.chunk_table.iter_mut().for_each(|chunk| {
-      // Determine DFS roots based on chunk kind.
-      // For entry chunks, the root is the entry module.
-      // For common chunks, roots are modules not imported by any other module in the chunk.
       let roots: Vec<ModuleIdx> = match &chunk.kind {
         ChunkKind::EntryPoint { module, .. } => vec![*module],
         ChunkKind::Common => {
-          let chunk_modules_set: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
-          let imported_in_chunk: FxHashSet<ModuleIdx> = chunk
-            .modules
-            .iter()
-            .filter_map(|&idx| self.link_output.module_table[idx].as_normal())
-            .flat_map(|normal| &normal.import_records)
-            .filter_map(|rec| {
-              let resolved_module = rec.resolved_module?;
-              (rec.kind == ImportKind::Import && chunk_modules_set.contains(&resolved_module))
-                .then_some(resolved_module)
-            })
-            .collect();
-          let mut roots: Vec<ModuleIdx> =
-            chunk.modules.iter().filter(|idx| !imported_in_chunk.contains(idx)).copied().collect();
+          let mut roots: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
+          for &idx in &chunk.modules {
+            let Some(importer) = self.link_output.module_table[idx].as_normal() else { continue };
+            for rec in &importer.import_records {
+              // A back edge revisits a module already being evaluated. Counting it as a
+              // parent would remove the entry into a cycle from the chunk's roots.
+              if rec.kind == ImportKind::Import
+                && let Some(target) = rec.resolved_module
+                && self.link_output.module_table[target].exec_order() < importer.exec_order
+              {
+                roots.remove(&target);
+              }
+            }
+          }
+          let mut roots = roots.into_iter().collect_vec();
           roots.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
           roots
         }

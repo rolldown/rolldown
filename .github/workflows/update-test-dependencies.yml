@@ -99,7 +99,7 @@ jobs:
 
       - name: Setup Rust
         if: steps.check-update.outputs.update_needed == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: native-build
@@ -221,7 +221,7 @@ jobs:
 
       - name: Setup Rust
         if: steps.check-update.outputs.update_needed == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: native-build
@@ -333,7 +333,7 @@ jobs:
       # as this step will call `git restore .` which will reset the changes to urls.ts
       - name: Setup Rust
         if: steps.check-update.outputs.update_needed == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: native-build

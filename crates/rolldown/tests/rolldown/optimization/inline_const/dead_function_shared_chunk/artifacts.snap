@@ -61,7 +61,7 @@ function e(e){throw Error(`https://example.com/oops`)}function t(){return`produc
 ### b.js
 
 ```js
-function e(e){console.warn(`https://example.com/careful`)}function t(t){return t||e({name:`b`}),t}export{t as b};
+function e(e){return e||console.warn(`https://example.com/careful`),e}export{e as b};
 ```
 
 # Variant: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 1 })]

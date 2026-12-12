@@ -28,6 +28,18 @@ The `transform` hook runs in three steps. It copies each `import.meta.glob` call
 (`collect_glob_call`), awaits the resolve of the globs that need it, like `$lib/*.js`
 (`resolve_globs`), and then walks the filesystem for each call (`GlobImportVisit::transform`).
 
+`collect_glob_call` validates each call like vite's `parseImportGlob` / `parseGlobOptions`, in
+vite's order: 1-2 arguments, literal glob strings, a literal options object with known options of
+the right types, `base` starting with `/`, `./` or `../`, and the `as` / `query` / `import`
+combinations. A failed check is a transform error carrying vite's message, not a silent skip.
+`as` is deprecated but still converted to `query` (with a warning, like vite); `with` stays a
+rolldown extension vite's JS plugin does not know. A glob that resolves to something that is not
+an absolute path is an error too, same as vite's `toAbsoluteGlob`.
+
+Where vite `evalValue`s the options object, the plugin matches literal AST nodes instead (parens
+and TS wrappers are unwrapped), so a computed-but-static expression like `eager: !false` is "not
+static" here although vite would accept it.
+
 `eval_glob_expr` turns every glob of a call into a `PathWithGlob`, a `(path, glob)` pair. `path` is
 the literal part, up to the last `/` before the first glob syntax. `glob` is the rest, so `path` and
 `glob` joined give the absolute glob again. The `/` between them goes with `glob` (`/p` and

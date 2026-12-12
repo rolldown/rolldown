@@ -456,19 +456,21 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
   /// when the persistent cache made a module key, which it does only for a file.
   /// See internal-docs/watch-mode/implementation.md.
-  async fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
-    let raw_id = self.resolved_id.id.raw_id();
-    // A plugin may already watch the path, as the builtin asset-module plugin does.
-    if is_read_from_disk
-      || self.ctx.plugin_driver.watch_files.contains(raw_id)
-      || self.is_existing_file_id(has_module_key).await
-    {
+  fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
+    if is_read_from_disk || self.is_file_path_id() {
+      let raw_id = self.resolved_id.id.raw_id();
       let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
         self.resolved_id.id.as_arc_str().clone()
       } else {
         raw_id.into()
       };
-      self.ctx.plugin_driver.watch_files.insert(watch_id);
+      let watch_files = &self.ctx.plugin_driver.watch_files;
+      if is_read_from_disk || has_module_key {
+        watch_files.insert(watch_id);
+      } else {
+        // Checked when the watch files are read, so a build that nothing watches makes no stat.
+        watch_files.insert_if_file(watch_id);
+      }
     }
     if let Some(tsconfig_path) = self.governing_tsconfig() {
       if records && let Some(session) = &self.ctx.persistent_cache {
@@ -484,30 +486,12 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
   }
 
-  /// Whether the module id, without import attributes, is the absolute path of an existing file.
-  /// An id with a `?` is not checked: a query names another module than the file, and whether
+  /// Whether the module id, without import attributes, is an absolute path, so it may name a file.
+  /// An id with a `?` is left out: a query names another module than the file, and whether
   /// `a.svg?raw` follows `a.svg` is the open question in
   /// https://github.com/rolldown/rolldown/issues/10962.
-  /// `is_known_file` skips the stat when the caller already knows that the file exists.
-  async fn is_existing_file_id(&self, is_known_file: bool) -> bool {
-    let Some(path) = self.resolved_id.id.as_path() else { return false };
-    if self.resolved_id.id.raw_id().contains('?') {
-      return false;
-    }
-    if is_known_file {
-      return true;
-    }
-    let fs = self.ctx.fs.clone();
-    let path = path.to_path_buf();
-    let is_file = move || matches!(fs.metadata(&path), Ok(m) if m.is_file());
-    #[cfg(not(target_family = "wasm"))]
-    {
-      rolldown_utils::futures::read_on_io_pool(is_file).await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-      is_file()
-    }
+  fn is_file_path_id(&self) -> bool {
+    self.resolved_id.id.as_path().is_some() && !self.resolved_id.id.raw_id().contains('?')
   }
 
   async fn lookup_saved_result(&self, cache: Option<&ScanCacheSession>) -> CacheLookup {
@@ -548,7 +532,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false, true).await;
+    self.watch_module_files(saved.is_read_from_disk, false, true);
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -647,7 +631,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
     // Without a saved result, the task records exactly when the cache made a module key.
     let records = cache_recorder.is_some();
-    self.watch_module_files(is_read_from_disk, records, records).await;
+    self.watch_module_files(is_read_from_disk, records, records);
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
         // The builtin source phase loader rejects a strategy that cannot work in the output.

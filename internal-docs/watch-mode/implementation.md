@@ -335,9 +335,9 @@ Configured via `WatcherOptions`, fires **immediately** on file change (before de
 
 - The watched path is `raw_id`: the id without Rolldown's import-attributes suffix.
 - Example: a plugin loads `/src/logo.png` and returns `export default "/assets/logo.png"`. The file exists, so it is watched, and an edit runs the `load` hook again. `\0virtual:x`, `/src/logo.png?raw` and `/@react-refresh` (no such file) are not watched.
-- The file check is one `metadata` call. It is skipped when the persistent cache made a module key (the key is made only for a file) or when a plugin already watches the path, as the builtin asset-module plugin does.
+- The file check is one `metadata` call, made when the watch files are read: `ModuleTask` adds the path with `WatchFiles::insert_if_file`, and `WatchFiles::files` (`crates/rolldown_plugin/src/types/watch_files.rs`) checks it. Every reader goes through `files`: `bundle.watchFiles`, the `watch()` task and coordinator, and the dev engine. So a build whose watch files nothing reads makes no file system call for this: `generate()` of 3,000 files that a `load` hook returns took about 9% less time. `files` checks the paths in parallel, so a `watch()` rebuild takes as long as when each module task checked its path. The check is skipped when the persistent cache made a module key (the key is made only for a file) or when a plugin already watches the path, as the builtin asset-module plugin does.
 - An id with a `?` is left out without a stat. A query names another module than the file, and whether `/a.svg?raw` should follow `/a.svg` is open in [#10962](https://github.com/rolldown/rolldown/issues/10962).
-- The check runs when the module is loaded. A file that is created later at that id is not seen until the next load.
+- The check runs when the watch files are read, which `watch()` and the dev engine do right after a build. A file that is created later at that id is not seen until the next build.
 - The persistent cache gives the same answer: a reused result runs the same check with the saved `is_read_from_disk`. A changed file changes the module key, because the key hashes the file before any hook runs.
 - In bundled dev, the HMR stage and a rebuild find the changed module by its id (`module_idx_by_abs_path`) and fetch it again, which runs the `load` hook again.
 

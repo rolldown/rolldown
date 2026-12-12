@@ -452,7 +452,7 @@ function createSchemas() {
     ),
     debounceTickRate: v.pipe(
       v.optional(v.number()),
-      v.description('Tick rate in milliseconds for debouncer (only used when useDebounce is true)'),
+      v.description('Deprecated and ignored (the debouncer is event-driven)'),
     ),
   });
 

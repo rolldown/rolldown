@@ -14,7 +14,7 @@ impl<W: NotifyWatcherTrait + Send> WatcherBackend for NotifyWatcher<W> {
 impl<T: FsEventHandler> ::notify::EventHandler for NotifyEventHandlerAdapter<T> {
   fn handle_event(&mut self, event_result: ::notify::Result<::notify::Event>) {
     match event_result {
-      Ok(event) => self.deliver([event]),
+      Ok(event) => self.deliver(event),
       Err(error) => tracing::error!("notify error: {error:?}"),
     }
   }

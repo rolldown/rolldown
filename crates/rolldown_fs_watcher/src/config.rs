@@ -31,11 +31,8 @@ pub struct FsWatcherConfig {
   /// ⚠️Only take effect for poll-based watchers.
   pub compare_contents_for_polling: bool,
 
-  /// Tick rate for debounced watchers (in milliseconds).
-  /// Controls how frequently the debouncer checks for events to process.
-  /// When None, the debouncer will auto-select an appropriate tick rate (1/4 of the debounce duration).
-  ///
-  /// ⚠️Only take effect for debounced watchers.
+  /// Deprecated and ignored: the debouncer is event-driven and flushes `debounce_delay`
+  /// after the first pending event without periodic polling.
   pub debounce_tick_rate: Option<u64>,
 
   /// Whether to use polling-based file watching instead of native OS events.

@@ -121,9 +121,9 @@ export interface WatcherFileWatcherOptions {
    */
   debounceDelay?: number;
   /**
-   * Tick rate in milliseconds for the debouncer's internal polling.
-   * Only used when {@linkcode useDebounce} is `true`.
-   * When undefined, auto-selects 1/4 of debounceDelay.
+   * Deprecated and ignored: the debouncer is event-driven and flushes
+   * {@linkcode debounceDelay} after the first pending event without periodic polling.
+   * @deprecated No longer has any effect.
    * @since 1.0.0-rc.8
    */
   debounceTickRate?: number;

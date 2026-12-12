@@ -12,7 +12,6 @@ readme = "../../README.md"
 [dependencies]
 globstar = { workspace = true }
 rolldown-notify = { workspace = true }
-rolldown-notify-debouncer-full = { workspace = true }
 rolldown_common = { workspace = true }
 rolldown_error = { workspace = true }
 rolldown_utils = { workspace = true }

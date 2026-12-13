@@ -24,9 +24,12 @@ use rolldown_error::EventKindSwitcher;
 use rolldown_utils::{js_regex::HybridRegex, pattern_filter::StringOrRegex};
 use xxhash_rust::xxh3::Xxh3;
 
-use super::types::{
-  optimization::{NormalizedInlineConstConfig, NormalizedOptimizationConfig},
-  sanitize_filename::SanitizeFilename,
+use super::{
+  cache_path_relocator::CachePathRelocator,
+  types::{
+    optimization::{NormalizedInlineConstConfig, NormalizedOptimizationConfig},
+    sanitize_filename::SanitizeFilename,
+  },
 };
 use crate::{
   AddonOutputOption, AssetFilenamesOutputOption, AssumeCacheableHooks, AttachDebugInfo,
@@ -50,6 +53,9 @@ use crate::{
 
 /// Hashes the options that decide scan results, for the module key of the persistent scan cache.
 ///
+/// Paths rooted under `options.cwd` are hashed in a `cwd`-relative form so the same options in a
+/// moved project or another worktree produce the same hash.
+///
 /// `resolve` and `tsconfig` are not part of `NormalizedBundlerOptions`, so the caller must keep
 /// them before they are moved into the resolver. Plugins are not hashed here.
 pub fn options_cache_hash(
@@ -57,11 +63,54 @@ pub fn options_cache_hash(
   resolve: &ResolveOptions,
   tsconfig: &TsConfig,
 ) -> u128 {
+  let relocator = CachePathRelocator::new(&options.cwd);
   let mut h = Xxh3::new();
-  options.cache_hash(&mut h);
-  resolve.cache_hash(&mut h);
-  tsconfig.cache_hash(&mut h);
+  options.cache_hash_with_relocator(&mut h, &relocator);
+  resolve.cache_hash_with_relocator(&mut h, &relocator);
+  tsconfig.cache_hash_with_relocator(&mut h, &relocator);
   h.digest128()
+}
+
+struct RelocatedStr<'a>(&'a str, &'a CachePathRelocator);
+
+impl CacheHash for RelocatedStr<'_> {
+  fn cache_hash(&self, h: &mut Xxh3) {
+    self.1.hash_path_str(self.0, |bytes| h.update(bytes));
+  }
+}
+
+struct RelocatedPath<'a>(&'a Path, &'a CachePathRelocator);
+
+impl CacheHash for RelocatedPath<'_> {
+  fn cache_hash(&self, h: &mut Xxh3) {
+    match self.0.to_str() {
+      Some(s) => {
+        h.update(&[0]);
+        self.1.hash_path_str(s, |bytes| h.update(bytes));
+      }
+      None => {
+        h.update(&[1]);
+        self.0.cache_hash(h);
+      }
+    }
+  }
+}
+
+struct RelocatedStringOrRegex<'a>(&'a StringOrRegex, &'a CachePathRelocator);
+
+impl CacheHash for RelocatedStringOrRegex<'_> {
+  fn cache_hash(&self, h: &mut Xxh3) {
+    match self.0 {
+      StringOrRegex::String(value) => {
+        tag(h, "String");
+        RelocatedStr(value, self.1).cache_hash(h);
+      }
+      StringOrRegex::Regex(regex) => {
+        tag(h, "Regex");
+        regex.cache_hash(h);
+      }
+    }
+  }
 }
 
 trait CacheHash {
@@ -332,8 +381,8 @@ impl_cache_hash_for_unit_enum!(WasmSourcePhase { Preserve, DefaultImport, Fetch,
 
 // --- Top level
 
-impl CacheHash for NormalizedBundlerOptions {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl NormalizedBundlerOptions {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     let Self {
       input,
       cwd,
@@ -378,7 +427,8 @@ impl CacheHash for NormalizedBundlerOptions {
       define,
       keep_names,
       inject,
-      oxc_inject_global_variables_config,
+      // Derived deterministically from `inject`, which is hashed below with relocated paths.
+      oxc_inject_global_variables_config: _,
       external_live_bindings,
       code_splitting,
       dynamic_import_in_cjs,
@@ -415,11 +465,23 @@ impl CacheHash for NormalizedBundlerOptions {
       strict,
     } = self;
 
-    input.cache_hash(h);
-    cwd.cache_hash(h);
-    normalized_cwd.cache_hash(h);
-    external.cache_hash(h);
-    treeshake.as_ref().cache_hash(h);
+    input.len().cache_hash(h);
+    for item in input {
+      item.cache_hash_with_relocator(h, relocator);
+    }
+    relocator.is_enabled().cache_hash(h);
+    if !relocator.is_enabled() {
+      cwd.cache_hash(h);
+      normalized_cwd.cache_hash(h);
+    }
+    external.cache_hash_with_relocator(h, relocator);
+    match treeshake.as_ref() {
+      None => h.update(&[0]),
+      Some(inner) => {
+        h.update(&[1]);
+        inner.cache_hash_with_relocator(h, relocator);
+      }
+    }
     platform.cache_hash(h);
     shim_missing_exports.cache_hash(h);
     hash_unordered(h, module_types.iter());
@@ -428,16 +490,22 @@ impl CacheHash for NormalizedBundlerOptions {
     chunk_filenames.cache_hash(h);
     asset_filenames.cache_hash(h);
     sanitize_filename.cache_hash(h);
-    dir.cache_hash(h);
-    out_dir.cache_hash(h);
-    file.cache_hash(h);
+    dir.as_deref().map(|s| RelocatedStr(s, relocator)).cache_hash(h);
+    RelocatedStr(out_dir, relocator).cache_hash(h);
+    file.as_deref().map(|s| RelocatedStr(s, relocator)).cache_hash(h);
     charset.cache_hash(h);
     format.cache_hash(h);
     exports.cache_hash(h);
     es_module.cache_hash(h);
     hash_characters.cache_hash(h);
-    globals.cache_hash(h);
-    paths.cache_hash(h);
+    globals.cache_hash_with_relocator(h, relocator);
+    match paths {
+      None => h.update(&[0]),
+      Some(paths) => {
+        h.update(&[1]);
+        paths.cache_hash_with_relocator(h, relocator);
+      }
+    }
     generated_code.cache_hash(h);
     sourcemap.cache_hash(h);
     banner.cache_hash(h);
@@ -458,9 +526,10 @@ impl CacheHash for NormalizedBundlerOptions {
     // A list, not a map: the order of `define` entries is kept as the user wrote it.
     define.cache_hash(h);
     keep_names.cache_hash(h);
-    inject.cache_hash(h);
-    // Safe for `Debug`: a list of import sources and names, built from `inject`.
-    ByDebug(oxc_inject_global_variables_config).cache_hash(h);
+    inject.len().cache_hash(h);
+    for item in inject {
+      item.cache_hash_with_relocator(h, relocator);
+    }
     external_live_bindings.cache_hash(h);
     code_splitting.cache_hash(h);
     dynamic_import_in_cjs.cache_hash(h);
@@ -468,7 +537,7 @@ impl CacheHash for NormalizedBundlerOptions {
     inline_common_chunks.cache_hash(h);
     checks.cache_hash(h);
     profiler_names.cache_hash(h);
-    watch.cache_hash(h);
+    watch.cache_hash_with_relocator(h, relocator);
     legal_comments.cache_hash(h);
     comments.cache_hash(h);
     hash_unordered(h, drop_labels.iter());
@@ -478,7 +547,7 @@ impl CacheHash for NormalizedBundlerOptions {
     log_level.cache_hash(h);
     preserve_modules.cache_hash(h);
     virtual_dirname.cache_hash(h);
-    preserve_modules_root.cache_hash(h);
+    preserve_modules_root.as_deref().map(|s| RelocatedStr(s, relocator)).cache_hash(h);
     preserve_entry_signatures.cache_hash(h);
     devtools.cache_hash(h);
     optimization.cache_hash(h);
@@ -491,8 +560,8 @@ impl CacheHash for NormalizedBundlerOptions {
   }
 }
 
-impl CacheHash for ResolveOptions {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl ResolveOptions {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     let Self {
       alias,
       alias_fields,
@@ -507,7 +576,20 @@ impl CacheHash for ResolveOptions {
       yarn_pnp,
     } = self;
     // Lists, not maps: the resolver tries `alias` and `extension_alias` entries in order.
-    alias.cache_hash(h);
+    match alias {
+      None => h.update(&[0]),
+      Some(entries) => {
+        h.update(&[1]);
+        entries.len().cache_hash(h);
+        for (from, targets) in entries {
+          from.cache_hash(h);
+          targets.len().cache_hash(h);
+          for target in targets {
+            target.as_deref().map(|s| RelocatedStr(s, relocator)).cache_hash(h);
+          }
+        }
+      }
+    }
     alias_fields.cache_hash(h);
     condition_names.cache_hash(h);
     exports_fields.cache_hash(h);
@@ -515,14 +597,23 @@ impl CacheHash for ResolveOptions {
     extension_alias.cache_hash(h);
     main_fields.cache_hash(h);
     main_files.cache_hash(h);
-    modules.cache_hash(h);
+    match modules {
+      None => h.update(&[0]),
+      Some(entries) => {
+        h.update(&[1]);
+        entries.len().cache_hash(h);
+        for entry in entries {
+          RelocatedStr(entry, relocator).cache_hash(h);
+        }
+      }
+    }
     symlinks.cache_hash(h);
     yarn_pnp.cache_hash(h);
   }
 }
 
-impl CacheHash for TsConfig {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl TsConfig {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     match self {
       TsConfig::Auto(value) => {
         tag(h, "Auto");
@@ -530,7 +621,7 @@ impl CacheHash for TsConfig {
       }
       TsConfig::Manual(path) => {
         tag(h, "Manual");
-        path.cache_hash(h);
+        RelocatedPath(path, relocator).cache_hash(h);
       }
     }
   }
@@ -538,16 +629,16 @@ impl CacheHash for TsConfig {
 
 // --- Input options
 
-impl CacheHash for InputItem {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl InputItem {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     let Self { name, import } = self;
     name.cache_hash(h);
-    import.cache_hash(h);
+    RelocatedStr(import, relocator).cache_hash(h);
   }
 }
 
-impl CacheHash for IsExternal {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl IsExternal {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     match self {
       IsExternal::Fn(function) => {
         tag(h, "Fn");
@@ -555,14 +646,17 @@ impl CacheHash for IsExternal {
       }
       IsExternal::StringOrRegex(patterns) => {
         tag(h, "StringOrRegex");
-        patterns.cache_hash(h);
+        patterns.len().cache_hash(h);
+        for pattern in patterns {
+          RelocatedStringOrRegex(pattern, relocator).cache_hash(h);
+        }
       }
     }
   }
 }
 
-impl CacheHash for InnerOptions {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl InnerOptions {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     let Self {
       module_side_effects,
       annotations,
@@ -573,7 +667,7 @@ impl CacheHash for InnerOptions {
       property_write_side_effects,
       invalid_import_side_effects,
     } = self;
-    module_side_effects.cache_hash(h);
+    module_side_effects.cache_hash_with_relocator(h, relocator);
     annotations.cache_hash(h);
     match manual_pure_functions {
       None => tag(h, "None"),
@@ -590,8 +684,8 @@ impl CacheHash for InnerOptions {
   }
 }
 
-impl CacheHash for ModuleSideEffects {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl ModuleSideEffects {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     match self {
       ModuleSideEffects::Rules(rules) => {
         tag(h, "Rules");
@@ -599,7 +693,7 @@ impl CacheHash for ModuleSideEffects {
       }
       ModuleSideEffects::IdSet(ids) => {
         tag(h, "IdSet");
-        hash_unordered(h, ids.iter());
+        hash_unordered(h, ids.iter().map(|id| RelocatedStr(id, relocator)));
       }
       ModuleSideEffects::Boolean(value) => {
         tag(h, "Boolean");
@@ -683,24 +777,24 @@ impl CacheHash for SanitizeFilename {
   }
 }
 
-impl CacheHash for GlobalsOutputOption {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl GlobalsOutputOption {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     match self {
       Self::FxHashMap(map) => {
         tag(h, "Map");
-        hash_unordered(h, map.iter());
+        hash_unordered(h, map.iter().map(|(k, v)| (RelocatedStr(k, relocator), v)));
       }
       Self::Fn(_) => tag(h, FUNCTION_TAG),
     }
   }
 }
 
-impl CacheHash for PathsOutputOption {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl PathsOutputOption {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     match self {
       Self::FxHashMap(map) => {
         tag(h, "Map");
-        hash_unordered(h, map.iter());
+        hash_unordered(h, map.iter().map(|(k, v)| (RelocatedStr(k, relocator), v)));
       }
       Self::Fn(_) => tag(h, FUNCTION_TAG),
     }
@@ -751,19 +845,19 @@ impl CacheHash for CommentsOptions {
   }
 }
 
-impl CacheHash for InjectImport {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl InjectImport {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     match self {
       InjectImport::Named { imported, alias, from } => {
         tag(h, "Named");
         imported.cache_hash(h);
         alias.cache_hash(h);
-        from.cache_hash(h);
+        RelocatedStr(from, relocator).cache_hash(h);
       }
       InjectImport::Namespace { alias, from } => {
         tag(h, "Namespace");
         alias.cache_hash(h);
-        from.cache_hash(h);
+        RelocatedStr(from, relocator).cache_hash(h);
       }
     }
   }
@@ -927,15 +1021,25 @@ impl CacheHash for NormalizedInlineCommonChunksOptions {
 
 // --- Watch
 
-impl CacheHash for WatchOption {
-  fn cache_hash(&self, h: &mut Xxh3) {
+impl WatchOption {
+  fn cache_hash_with_relocator(&self, h: &mut Xxh3, relocator: &CachePathRelocator) {
     // `on_invalidate` is a callback into the host, like `on_log`.
     let Self { skip_write, build_delay, watcher, include, exclude, on_invalidate: _ } = self;
     skip_write.cache_hash(h);
     build_delay.cache_hash(h);
     watcher.cache_hash(h);
-    include.cache_hash(h);
-    exclude.cache_hash(h);
+    for patterns in [include, exclude] {
+      match patterns {
+        None => h.update(&[0]),
+        Some(patterns) => {
+          h.update(&[1]);
+          patterns.len().cache_hash(h);
+          for pattern in patterns {
+            RelocatedStringOrRegex(pattern, relocator).cache_hash(h);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -1588,5 +1692,36 @@ mod tests {
     assert_eq!(base, other_dir);
     assert_eq!(base, max_age);
     assert_ne!(base, hooks);
+  }
+
+  #[test]
+  fn moved_cwd_with_equivalent_paths_gives_same_hash() {
+    use std::path::PathBuf;
+
+    use crate::InputItem;
+
+    let build_options = |root: &str| {
+      let options = NormalizedBundlerOptions {
+        cwd: PathBuf::from(root),
+        normalized_cwd: PathBuf::from(root),
+        input: vec![InputItem { name: Some("main".into()), import: format!("{root}/src/main.js") }],
+        dir: Some(format!("{root}/dist")),
+        out_dir: format!("{root}/dist"),
+        preserve_modules_root: Some(format!("{root}/src")),
+        external: IsExternal::StringOrRegex(vec![StringOrRegex::String(format!(
+          "{root}/src/external.js"
+        ))]),
+        ..Default::default()
+      };
+      let resolve = ResolveOptions {
+        alias: Some(vec![("@".into(), vec![Some(format!("{root}/src"))])]),
+        modules: Some(vec![format!("{root}/node_modules"), "node_modules".into()]),
+        ..Default::default()
+      };
+      let tsconfig = TsConfig::Manual(PathBuf::from(format!("{root}/tsconfig.app.json")));
+      options_cache_hash(&options, &resolve, &tsconfig)
+    };
+
+    assert_eq!(build_options("/tmp/worktree-a"), build_options("/Users/ci/worktree-b/nested"));
   }
 }

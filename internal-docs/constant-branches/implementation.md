@@ -9,7 +9,7 @@ exports, which otherwise become roots for the per-chunk minifier.
 
 ## Shared decision, not independent optimizations
 
-The linker records each decision in `LinkingMetadata::constant_branches`, keyed by the original
+The linker records each branch decision in `LinkingMetadata::constant_branches`, keyed by the original
 post-semantic `NodeId`. The scope-hoisting finalizer consumes those decisions **before** visiting
 children, so removed references never reach symbol rewriting. This is required even with
 `minify: false`; pruning dependencies without removing their AST references produces invalid
@@ -42,9 +42,24 @@ same rule as `try_extract_const_literal` (`contains_object_literal`).
 Statements containing import records are skipped: import lowering adds synthetic symbol and
 runtime-helper dependencies, and these cannot be removed by merely revisiting identifier
 references. Namespace helper references in dead branches are pruned by their semantic reference
-IDs, while direct-symbol references are kept if any reachable use of that symbol remains.
-Dependencies without a corresponding AST reference are preserved; the pass only removes
-references explicitly observed in deleted subtrees, never reconstructs the entire dependency list.
+IDs. Direct-symbol references stay if any reachable use needs the binding. Dependencies without
+a corresponding AST reference are preserved.
+
+In a multi-entry or `preserveModules` build, smart inlining can replace `VALUE` in `x && VALUE`
+(or `if`/`?:` conditions and logical expressions) while another importer still reads the binding in
+`console.log(VALUE)`. The latter keeps the declaration live. The first read must stop contributing a
+dependency before chunk placement or the first importer will import the shared chunk just to
+evaluate it (#12002).
+
+The pass recognizes direct named imports and direct namespace member reads in the same
+`SmartInlineConst` expression contexts as the finalizer (`&&`/`||`/`??`, `if` tests, and ternary
+tests). It only drops the reference for a shared, unwrapped leaf ESM module (`importers_idx.len() >
+1`, no imports, no side effects, not `ExecutionOrderSensitive`). A plugin setting
+`moduleSideEffects: false` keeps the original dependency because plugins such as Vite's CSS Modules
+plugin use the modules reachable through the chunk graph to collect CSS (#12231). The
+`PluginSetModuleSideEffectsFalse` flag distinguishes a plugin `false` verdict from
+`treeshake.moduleSideEffects: false` or `package.json#sideEffects`, without being tripped by
+resolver plugins that forward `this.resolve()` (`moduleSideEffects: true`).
 
 An `if` whose dead branch contains `var` or function declarations is not simplified: hoisted
 declarations must survive even when their initializers never execute. Supporting these cases

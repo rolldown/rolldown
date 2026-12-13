@@ -151,6 +151,10 @@ pub async fn create_ecma_view(
     side_effects,
     meta: {
       let mut meta = ecma_view_meta;
+      meta.set(
+        EcmaViewMeta::PluginSetModuleSideEffectsFalse,
+        matches!(hook_side_effects, Some(HookSideEffects::False)),
+      );
       meta.set(EcmaViewMeta::HasLazyExport, has_lazy_export);
       meta.set(
         EcmaViewMeta::SafelyTreeshakeCommonjs,

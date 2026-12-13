@@ -70,6 +70,7 @@ pub async fn render_chunks(
           ),
           options,
           chunk_table,
+          chunk_idx: asset.originate_from,
           module_table,
           chunks,
         })

@@ -58,10 +58,13 @@ flowchart TD
   time.
 - `ScanCacheSession` lives for one scan. `ScanStage::scan` and the two HMR
   loaders in `hmr_stage.rs` create it with `start_scan`. It holds the module key without
-  the module part, the start time of the scan, and the state of each file that
-  the scan has read, so each file is read once per scan. A module file is the
-  one exception: `module_key` reads it again, so that the module key and the code come
-  from one read.
+  the module part, the start time of the scan, a short-lived `CacheReader` that
+  caches open segment file handles and buffers `maxAge` usage marks for the scan,
+  a per-scan `is_file` metadata cache for resolved targets, and the state of each
+  file that the scan has read, so each file is read once per scan. A module file
+  is the one exception: `module_key` reads it again, so that the module key and
+  the code come from one read. `finish` releases the reader's handles and flushes
+  its usage marks before `start_flush` runs maintenance.
 - `ModuleCacheRecorder` lives for one module task, and only when the task can
   get a saved result and did not find one.
 - `ModuleMetaStore` lives in `BundleFactory`, as long as the bundler. It

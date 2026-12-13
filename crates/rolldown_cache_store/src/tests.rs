@@ -561,3 +561,69 @@ fn damaged_bytes_never_panic_or_give_wrong_values() {
     }
   }
 }
+
+#[test]
+fn reader_reads_concurrently_and_flushes_usage_marks() {
+  let tmp = tempfile::tempdir().unwrap();
+  let first = open_with_max_age(tmp.path(), 1000);
+  first.set_now_ms(10_000);
+  for n in 0..64u128 {
+    first.put(n, list(&[&format!("/dep-{n}")]), n * 10, value(n));
+  }
+  first.flush().unwrap();
+
+  let reopened = Arc::new(open_with_max_age(tmp.path(), 1000));
+  reopened.set_now_ms(10_600);
+  {
+    let reader = reopened.reader();
+    // Pending entries added before flush are visible through the reader as well.
+    reopened.put(1000, list(&["/pending"]), 1000, value(1000));
+    std::thread::scope(|scope| {
+      for t in 0..4u128 {
+        let reader = &reader;
+        scope.spawn(move || {
+          for i in 0..16u128 {
+            let n = t * 16 + i;
+            assert_eq!(reader.dependency_lists(n), vec![list(&[&format!("/dep-{n}")])]);
+            assert_eq!(reader.get(n, n * 10), Some(value(n)));
+          }
+          assert_eq!(reader.get(1000, 1000), Some(value(1000)));
+        });
+      }
+    });
+    // Marks stay buffered until `finish` or drop, then flush into the store.
+    reader.finish();
+  }
+  assert!(reopened.has_pending());
+  reopened.flush().unwrap();
+
+  // At 11_200, entries marked at 10_600 remain live past the 1000ms max_age window.
+  let third = open_with_max_age(tmp.path(), 1000);
+  third.set_now_ms(11_200);
+  third.put(2000, list(&["/keep"]), 2000, value(2000));
+  third.flush().unwrap();
+
+  let final_store = Arc::new(open_with_max_age(tmp.path(), 1000));
+  let reader = final_store.reader();
+  for n in 0..64u128 {
+    assert_eq!(reader.get(n, n * 10), Some(value(n)));
+  }
+}
+
+#[test]
+fn reader_follows_a_merge_by_another_store() {
+  let tmp = tempfile::tempdir().unwrap();
+  let writer = open(tmp.path());
+  for n in 0..10u128 {
+    writer.put(n, list(&["/a"]), n, value(n));
+    writer.flush().unwrap();
+  }
+  let store = Arc::new(open(tmp.path()));
+  let reader = store.reader();
+  for n in 10..20u128 {
+    writer.put(n, list(&["/a"]), n, value(n));
+    writer.flush().unwrap();
+  }
+  assert!(segment_files(tmp.path()).len() <= 16);
+  assert_eq!(reader.get(3, 3), Some(value(3)));
+}

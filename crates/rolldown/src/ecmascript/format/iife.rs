@@ -47,7 +47,7 @@ pub async fn render_iife<'code>(
   addon_render_context: AddonRenderContext<'code>,
   module_sources: &mut RenderedModuleSources,
   warnings: &mut Vec<BuildDiagnostic>,
-) -> BuildResult<SourceJoiner<'code>> {
+) -> BuildResult<(SourceJoiner<'code>, std::ops::Range<usize>)> {
   let mut source_joiner = SourceJoiner::default();
   let AddonRenderContext { hashbang, banner, intro, outro, footer, directives } =
     addon_render_context;
@@ -144,7 +144,7 @@ pub async fn render_iife<'code>(
     }
   }
 
-  render_modules_with_peek_runtime_module_at_first(
+  let module_slots = render_modules_with_peek_runtime_module_at_first(
     ctx,
     &mut source_joiner,
     module_sources,
@@ -178,7 +178,7 @@ pub async fn render_iife<'code>(
     source_joiner.append_source(footer);
   }
 
-  Ok(source_joiner)
+  Ok((source_joiner, module_slots))
 }
 
 async fn render_iife_factory_arguments(

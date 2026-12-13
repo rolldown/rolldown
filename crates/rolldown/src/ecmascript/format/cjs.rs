@@ -27,7 +27,7 @@ pub fn render_cjs<'code>(
   ctx: &GenerateContext<'_>,
   addon_render_context: AddonRenderContext<'code>,
   module_sources: &mut RenderedModuleSources,
-) -> SourceJoiner<'code> {
+) -> (SourceJoiner<'code>, std::ops::Range<usize>) {
   let mut source_joiner = SourceJoiner::default();
   let AddonRenderContext { hashbang, banner, intro, outro, footer, directives } =
     addon_render_context;
@@ -84,7 +84,7 @@ pub fn render_cjs<'code>(
 
   // Runtime module should be placed before the generated `requires` in CJS format.
   // Because, we might need to generate `__toESM(require(...))` that relies on the runtime module.
-  render_modules_with_peek_runtime_module_at_first(
+  let module_slots = render_modules_with_peek_runtime_module_at_first(
     ctx,
     &mut source_joiner,
     module_sources,
@@ -107,7 +107,7 @@ pub fn render_cjs<'code>(
     source_joiner.append_source(footer);
   }
 
-  source_joiner
+  (source_joiner, module_slots)
 }
 
 // Make sure the imports generate stmts keep live bindings.

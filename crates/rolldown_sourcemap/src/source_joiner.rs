@@ -40,6 +40,29 @@ impl<'source> SourceJoiner<'source> {
     self.prepend_source.push(Box::new(source));
   }
 
+  pub fn inner_len(&self) -> usize {
+    self.inner.len()
+  }
+
+  /// Byte range of `self.inner[range]` in the string returned by [`Self::join`].
+  pub fn inner_source_byte_range(
+    &self,
+    range: std::ops::Range<usize>,
+  ) -> Option<std::ops::Range<usize>> {
+    if range.is_empty() || range.end > self.inner.len() {
+      return None;
+    }
+    let start: usize = self
+      .prepend_source
+      .iter()
+      .chain(self.inner[..range.start].iter())
+      .map(|source| source.content().len() + 1)
+      .sum();
+    let len = self.inner[range.clone()].iter().map(|source| source.content().len()).sum::<usize>()
+      + (range.end - range.start - 1);
+    Some(start..start + len)
+  }
+
   pub fn join(&mut self) -> (String, Option<SourceMap>) {
     let sources_len = self.prepend_source.len() + self.inner.len();
 

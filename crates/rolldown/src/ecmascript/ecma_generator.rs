@@ -27,9 +27,7 @@ use rolldown_sourcemap::{Source, SourceJoiner, SourceMap};
 use rolldown_utils::{concat_string, ecmascript::escape_line_terminators, indexmap::FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::format::utils::{
-  external_import_kind, is_use_strict_directive, render_chunk_directives,
-};
+use super::format::utils::{external_import_kind, is_use_strict_directive};
 use super::format::{cjs::render_cjs, esm::render_esm, iife::render_iife, umd::render_umd};
 
 pub type RenderedModuleSources = Vec<RenderedModuleSource>;
@@ -105,6 +103,7 @@ pub struct ChunkAddons<'a> {
   footer: Option<String>,
   post_banner: Option<String>,
   post_footer: Option<String>,
+  deferred_write_diagnostics: Vec<BuildDiagnostic>,
 }
 
 impl ChunkAddons<'_> {
@@ -342,11 +341,12 @@ impl<'a> EcmaGenerator<'a> {
     }
     .filter(|footer| !footer.is_empty());
 
+    let mut deferred_write_diagnostics = Vec::new();
     // In non-ESM output, a Proxy `set` or `deleteProperty` trap returning `false` throws
     // `TypeError` only in strict mode. Emit `"use strict"` under `output.strict: 'auto'` when
-    // the chunk does not already have a strict directive prologue, every non-runtime module in
-    // the chunk is ESM or already strict, and no emitted addon adds code; otherwise report
-    // `ASSIGN_TO_IMPORT` for unconditional writes outside nested strict scopes.
+    // every non-runtime module in the chunk is ESM or already strict and no emitted addon adds
+    // code; otherwise defer reporting `ASSIGN_TO_IMPORT` until the rendered chunk (including
+    // addons and wrappers) can be checked for an enclosing strict scope.
     // See internal-docs/import-defer/implementation.md.
     if ctx.options.experimental.is_import_defer_enabled() && !ctx.options.format.is_esm() {
       let already_strict_without_banner = banner.is_none()
@@ -354,16 +354,7 @@ impl<'a> EcmaGenerator<'a> {
         && directives.iter().any(|d| is_use_strict_directive(d));
       if !already_strict_without_banner {
         let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
-        if writes.needs_strict
-          && !chunk_has_strict_prologue(
-            ctx.options.format,
-            hashbang,
-            post_banner.as_deref(),
-            banner.as_deref(),
-            &directives,
-            intro.as_deref(),
-          )
-        {
+        if writes.needs_strict {
           let addons_allow_strict = [
             banner.as_deref(),
             intro.as_deref(),
@@ -374,17 +365,22 @@ impl<'a> EcmaGenerator<'a> {
           ]
           .into_iter()
           .all(addon_is_whitespace_or_comments);
-          if matches!(ctx.options.strict, StrictMode::Auto)
-            && addons_allow_strict
-            && chunk_can_emit_use_strict(
-              &ctx.link_output.module_table.modules,
-              ctx.link_output.runtime.id(),
-              ctx.chunk,
-            )
-          {
-            directives.insert(0, "\"use strict\"");
+          if addons_allow_strict {
+            if !directives.iter().any(|d| is_use_strict_directive(d)) {
+              if matches!(ctx.options.strict, StrictMode::Auto)
+                && chunk_can_emit_use_strict(
+                  &ctx.link_output.module_table.modules,
+                  ctx.link_output.runtime.id(),
+                  ctx.chunk,
+                )
+              {
+                directives.insert(0, "\"use strict\"");
+              } else {
+                self.warnings.extend(writes.diagnostics);
+              }
+            }
           } else {
-            self.warnings.extend(writes.diagnostics);
+            deferred_write_diagnostics = writes.diagnostics;
           }
         }
       }
@@ -424,29 +420,46 @@ impl<'a> EcmaGenerator<'a> {
       }
     }
 
-    Ok(ChunkAddons { hashbang, directives, banner, intro, outro, footer, post_banner, post_footer })
+    Ok(ChunkAddons {
+      hashbang,
+      directives,
+      banner,
+      intro,
+      outro,
+      footer,
+      post_banner,
+      post_footer,
+      deferred_write_diagnostics,
+    })
   }
 
   pub(crate) fn assemble_module(mut self, addons: ChunkAddons<'_>) -> GenerateOutput {
-    let joiner = match self.ctx.options.format {
-      OutputFormat::Esm => render_esm(
-        &self.ctx,
-        addons.render_context(),
-        &mut self.rendered_module_sources,
-        &mut self.carried_sources,
+    let (joiner, module_slots) = match self.ctx.options.format {
+      OutputFormat::Esm => (
+        render_esm(
+          &self.ctx,
+          addons.render_context(),
+          &mut self.rendered_module_sources,
+          &mut self.carried_sources,
+        ),
+        None,
       ),
       OutputFormat::Cjs => {
-        render_cjs(&self.ctx, addons.render_context(), &mut self.rendered_module_sources)
+        let (joiner, slots) =
+          render_cjs(&self.ctx, addons.render_context(), &mut self.rendered_module_sources);
+        (joiner, Some(slots))
       }
       _ => unreachable!("module assembly requires ESM or CommonJS"),
     };
-    let (code, map) = self.join_sources(joiner);
-    self.finish(code, map, addons)
+    let module_slots =
+      (!addons.deferred_write_diagnostics.is_empty()).then_some(module_slots).flatten();
+    let (code, map, module_byte_range) = self.join_sources(joiner, module_slots);
+    self.finish(code, map, addons, module_byte_range)
   }
 
   pub(crate) async fn instantiate_wrapped(mut self) -> Result<BuildResult<GenerateOutput>> {
     let addons = self.addons().await?;
-    let (code, map) = {
+    let (code, map, module_byte_range) = {
       let rendered = match self.ctx.options.format {
         OutputFormat::Iife => {
           render_iife(
@@ -468,16 +481,21 @@ impl<'a> EcmaGenerator<'a> {
         }
         _ => unreachable!("wrapped assembly requires IIFE or UMD"),
       };
-      let joiner = match rendered {
-        Ok(joiner) => joiner,
+      let (joiner, module_slots) = match rendered {
+        Ok(rendered) => rendered,
         Err(errors) => return Ok(Err(errors)),
       };
-      self.join_sources(joiner)
+      let module_slots = (!addons.deferred_write_diagnostics.is_empty()).then_some(module_slots);
+      self.join_sources(joiner, module_slots)
     };
-    Ok(Ok(self.finish(code, map, addons)))
+    Ok(Ok(self.finish(code, map, addons, module_byte_range)))
   }
 
-  fn join_sources(&self, mut source_joiner: SourceJoiner<'_>) -> (String, Option<SourceMap>) {
+  fn join_sources(
+    &self,
+    mut source_joiner: SourceJoiner<'_>,
+    module_slots: Option<std::ops::Range<usize>>,
+  ) -> (String, Option<SourceMap>, Option<std::ops::Range<usize>>) {
     let ctx = &self.ctx;
     if ctx.options.experimental.is_attach_debug_info_full() && !ctx.chunk.debug_info.is_empty() {
       // Module ids and chunk names can hold line terminators. Escape them, so that each item
@@ -492,7 +510,10 @@ impl<'a> EcmaGenerator<'a> {
       source_joiner.prepend_source(concat_string!("//! ", debug_info_str));
     }
 
-    source_joiner.join()
+    let module_byte_range =
+      module_slots.and_then(|range| source_joiner.inner_source_byte_range(range));
+    let (code, map) = source_joiner.join();
+    (code, map, module_byte_range)
   }
 
   fn finish(
@@ -500,6 +521,7 @@ impl<'a> EcmaGenerator<'a> {
     content: String,
     map: Option<SourceMap>,
     addons: ChunkAddons<'_>,
+    module_byte_range: Option<std::ops::Range<usize>>,
   ) -> GenerateOutput {
     let Self {
       ctx,
@@ -507,9 +529,22 @@ impl<'a> EcmaGenerator<'a> {
       static_imports,
       rendered_module_sources,
       carried_sources,
-      warnings,
+      mut warnings,
     } = self;
-    let ChunkAddons { post_banner, post_footer, .. } = addons;
+    let ChunkAddons { post_banner, post_footer, deferred_write_diagnostics, .. } = addons;
+    if !deferred_write_diagnostics.is_empty()
+      && !module_byte_range.is_some_and(|range| {
+        is_rendered_module_range_strict(
+          ctx.options.format,
+          &content,
+          post_banner.as_deref(),
+          post_footer.as_deref(),
+          range,
+        )
+      })
+    {
+      warnings.extend(deferred_write_diagnostics);
+    }
     drop(rendered_module_sources);
     drop(carried_sources);
     // Here file path is generated by chunk file name template, it maybe including path segments.
@@ -573,61 +608,103 @@ enum DeferredWriteEffect {
   NeedsStrictOnly,
 }
 
-fn source_has_use_strict_prologue(source: &str) -> bool {
-  let allocator = oxc::allocator::Allocator::default();
-  let ret = oxc::parser::Parser::new(&allocator, source, oxc::span::SourceType::cjs()).parse();
-  ret.program.has_use_strict_directive()
+struct EnclosingStrictScopeFinder {
+  target_start: u32,
+  target_end: u32,
+  found: bool,
 }
 
-fn chunk_has_strict_prologue(
+impl<'a> oxc::ast_visit::VisitJs<'a> for EnclosingStrictScopeFinder {
+  fn visit_statement(&mut self, it: &oxc::ast::ast::Statement<'a>) {
+    let span = oxc::span::GetSpan::span(it);
+    if self.found || span.end < self.target_end || span.start >= self.target_start {
+      return;
+    }
+    oxc::ast_visit::walk_js::walk_statement(self, it);
+  }
+
+  fn visit_function_body(&mut self, it: &oxc::ast::ast::FunctionBody<'a>) {
+    if self.found || it.span.end < self.target_end || it.span.start >= self.target_start {
+      return;
+    }
+    if it.has_use_strict_directive() {
+      self.found = true;
+      return;
+    }
+    oxc::ast_visit::walk_js::walk_function_body(self, it);
+  }
+
+  fn visit_class(&mut self, it: &oxc::ast::ast::Class<'a>) {
+    if self.found || it.span.end < self.target_end || it.span.start >= self.target_start {
+      return;
+    }
+    self.found = true;
+  }
+}
+
+fn is_rendered_module_range_strict(
   format: OutputFormat,
-  hashbang: Option<&str>,
+  content: &str,
   post_banner: Option<&str>,
-  banner: Option<&str>,
-  directives: &[&str],
-  intro: Option<&str>,
+  post_footer: Option<&str>,
+  module_byte_range: std::ops::Range<usize>,
 ) -> bool {
-  let mut prefix = String::new();
-  let push_part = |buf: &mut String, part: &str| {
-    if !part.is_empty() {
-      if !buf.is_empty() {
-        buf.push('\n');
-      }
-      buf.push_str(part);
+  let joined;
+  let (source, target_range) = if post_banner.is_none() && post_footer.is_none() {
+    (content, module_byte_range)
+  } else {
+    // Match `GenerateStage::post_banner_footer` output layout (shebang, post_banner, rest, post_footer).
+    let (shebang_end, has_shebang) = crate::utils::shebang::find_shebang_end(content);
+    let mut buf = String::with_capacity(
+      content.len()
+        + post_banner.map_or(0, |s| s.len() + 1)
+        + post_footer.map_or(0, |s| s.len() + 1),
+    );
+    if has_shebang {
+      buf.push_str(content[..shebang_end].trim_end());
+      buf.push('\n');
     }
+    if let Some(pb) = post_banner {
+      buf.push_str(pb);
+      buf.push('\n');
+    }
+    let rest_offset = buf.len();
+    buf.push_str(&content[shebang_end..]);
+    if let Some(pf) = post_footer {
+      buf.push('\n');
+      buf.push_str(pf);
+    }
+    let (Some(start), Some(end)) = (
+      module_byte_range.start.checked_sub(shebang_end).map(|off| rest_offset + off),
+      module_byte_range.end.checked_sub(shebang_end).map(|off| rest_offset + off),
+    ) else {
+      return false;
+    };
+    joined = buf;
+    (joined.as_str(), start..end)
   };
-  if let Some(hashbang) = hashbang
-    && !matches!(format, OutputFormat::Umd)
-  {
-    push_part(&mut prefix, hashbang);
+
+  let (Ok(target_start), Ok(target_end)) =
+    (u32::try_from(target_range.start), u32::try_from(target_range.end))
+  else {
+    return false;
+  };
+  let source_type = match format {
+    OutputFormat::Cjs => oxc::span::SourceType::cjs(),
+    _ => oxc::span::SourceType::script(),
+  };
+  let allocator = oxc::allocator::Allocator::default();
+  let ret = oxc::parser::Parser::new(&allocator, source, source_type).parse();
+  if !ret.diagnostics.is_empty() {
+    return false;
   }
-  if let Some(post_banner) = post_banner {
-    push_part(&mut prefix, post_banner);
+  if ret.program.has_use_strict_directive() {
+    return true;
   }
-  if let Some(banner) = banner {
-    push_part(&mut prefix, banner);
-  }
-  if !directives.is_empty() {
-    push_part(&mut prefix, &render_chunk_directives(directives.iter()));
-  }
-  if matches!(format, OutputFormat::Cjs)
-    && let Some(intro) = intro
-  {
-    push_part(&mut prefix, intro);
-  }
-  if !prefix.is_empty() {
-    // In IIFE and UMD, the wrapper starts with `(function(...) {` right after the file-level
-    // prefix, so an unterminated `"use strict"` without a semicolon is parsed as a call.
-    if matches!(format, OutputFormat::Iife | OutputFormat::Umd) {
-      push_part(&mut prefix, "(function(){})();");
-    }
-    if source_has_use_strict_prologue(&prefix) {
-      return true;
-    }
-  }
-  // In IIFE and UMD, `intro` is emitted at the very start of the wrapper factory body.
-  matches!(format, OutputFormat::Iife | OutputFormat::Umd)
-    && intro.is_some_and(|intro| !intro.is_empty() && source_has_use_strict_prologue(intro))
+
+  let mut finder = EnclosingStrictScopeFinder { target_start, target_end, found: false };
+  oxc::ast_visit::VisitJs::visit_program(&mut finder, &ret.program);
+  finder.found
 }
 
 fn addon_is_whitespace_or_comments(addon: Option<&str>) -> bool {

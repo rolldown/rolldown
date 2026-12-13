@@ -1576,6 +1576,182 @@ async fn deferred_namespace_write_non_esm_addons_and_conditional() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_wrapper_addons() {
+  let run_iife = |dist_dir: &std::path::Path| -> Value {
+    let script = "import fs from 'node:fs'; import vm from 'node:vm'; const ctx = { __initLog: [] }; vm.runInNewContext(fs.readFileSync('./main.js', 'utf8'), ctx); console.log(JSON.stringify({ result: ctx.__result, log: ctx.__initLog, marker: ctx.lib?.marker ?? null }));";
+    let output = Command::new("node")
+      .current_dir(dist_dir)
+      .args(["--input-type=module", "-e", script])
+      .output()
+      .expect("Node.js should run");
+    assert!(
+      output.status.success(),
+      "running iife failed\nstdout:\n{}\nstderr:\n{}",
+      String::from_utf8_lossy(&output.stdout),
+      String::from_utf8_lossy(&output.stderr),
+    );
+    serde_json::from_slice(&output.stdout).expect("Node stdout should be valid JSON")
+  };
+
+  // Named IIFE with a semicolonless `"use strict"` in `banner` or `postBanner`: ASI applies
+  // before `var lib = (function(...)`, so the rendered chunk is strict without `ASSIGN_TO_IMPORT`.
+  let named_iife_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+    (
+      "main.js",
+      "import defer * as ns from './x.js'; export const marker = 1; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; }",
+    ),
+  ];
+  for (name, options) in [
+    (
+      "iife-named-asi-banner",
+      BundlerOptions {
+        format: Some(OutputFormat::Iife),
+        name: Some("lib".to_string()),
+        banner: Some(AddonOutputOption::String(Some("\"use strict\"".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "iife-named-asi-post-banner",
+      BundlerOptions {
+        format: Some(OutputFormat::Iife),
+        name: Some("lib".to_string()),
+        post_banner: Some(AddonOutputOption::String(Some("\"use strict\"".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "iife-banner-code-with-strict-intro",
+      BundlerOptions {
+        format: Some(OutputFormat::Iife),
+        name: Some("lib".to_string()),
+        banner: Some(AddonOutputOption::String(Some("var __outer = 1;".to_string()))),
+        intro: Some(AddonOutputOption::String(Some("\"use strict\";".to_string()))),
+        ..Default::default()
+      },
+    ),
+  ] {
+    let bundle = TempBundle::build(name, &named_iife_files, &["main"], options).await;
+    assert_eq!(
+      run_iife(&bundle.dist_dir),
+      json!({ "result": "TypeError", "log": [], "marker": 1 }),
+      "{name}",
+    );
+  }
+
+  // Anonymous IIFE with semicolonless `"use strict"` parses as a call `"use strict"(function...)`,
+  // not a directive prologue, so it must still report `ASSIGN_TO_IMPORT`.
+  let anon_iife_files =
+    [("x.js", "export const a = 1;"), ("main.js", "import defer * as ns from './x.js'; ns.a = 2;")];
+  for (name, options) in [
+    (
+      "iife-anon-asi-banner",
+      BundlerOptions {
+        format: Some(OutputFormat::Iife),
+        banner: Some(AddonOutputOption::String(Some("\"use strict\"".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "iife-anon-asi-post-banner",
+      BundlerOptions {
+        format: Some(OutputFormat::Iife),
+        post_banner: Some(AddonOutputOption::String(Some("\"use strict\"".to_string()))),
+        ..Default::default()
+      },
+    ),
+  ] {
+    let err = TempBundle::try_build(name, &anon_iife_files, &["main"], options)
+      .await
+      .err()
+      .unwrap_or_else(|| panic!("expected ASSIGN_TO_IMPORT for {name}"));
+    assert_eq!(err, vec!["ASSIGN_TO_IMPORT"], "{name}");
+  }
+
+  // CJS addon wrappers (`banner` + `footer`) whose enclosing function has `"use strict"` (from
+  // the banner or from the entry directive) run the module body in strict mode.
+  for (name, main_code, banner) in [
+    (
+      "cjs-addon-strict-wrapper",
+      "import defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; }",
+      "(function () {\n\"use strict\";",
+    ),
+    (
+      "cjs-wrapped-authored-directive",
+      "\"use strict\";\nimport defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; }",
+      "(function () {",
+    ),
+  ] {
+    let bundle = TempBundle::build(
+      name,
+      &[("x.js", "globalThis.__initLog.push('x'); export const a = 1;"), ("main.js", main_code)],
+      &["main"],
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        banner: Some(AddonOutputOption::String(Some(banner.to_string()))),
+        footer: Some(AddonOutputOption::String(Some("})();".to_string()))),
+        ..Default::default()
+      },
+    )
+    .await;
+    assert_eq!(
+      bundle.run_node(
+        "main.js",
+        "",
+        "console.log(JSON.stringify({ result: globalThis.__result, log: globalThis.__initLog }));",
+      ),
+      json!({ "result": "TypeError", "log": [] }),
+      "{name}",
+    );
+  }
+
+  // Negative controls: a strict IIFE closed before the module body, a sloppy wrapper whose entry
+  // directive was stripped by `strict: false`, or a wrapper statement preceding the directive
+  // leave the module body sloppy and must still report `ASSIGN_TO_IMPORT`.
+  for (name, main_code, strict, banner, footer) in [
+    (
+      "cjs-closed-strict-banner",
+      "import defer * as ns from './x.js'; ns.a = 2;",
+      StrictMode::Auto,
+      "(function () { \"use strict\"; })();",
+      None,
+    ),
+    (
+      "cjs-wrapped-strict-never",
+      "\"use strict\";\nimport defer * as ns from './x.js'; ns.a = 2;",
+      StrictMode::Never,
+      "(function () {",
+      Some("})();"),
+    ),
+    (
+      "cjs-wrapped-statement-before-directive",
+      "\"use strict\";\nimport defer * as ns from './x.js'; ns.a = 2;",
+      StrictMode::Auto,
+      "(function () {\nvar __before = 1;",
+      Some("})();"),
+    ),
+  ] {
+    let err = TempBundle::try_build(
+      name,
+      &[("x.js", "export const a = 1;"), ("main.js", main_code)],
+      &["main"],
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        strict: Some(strict),
+        banner: Some(AddonOutputOption::String(Some(banner.to_string()))),
+        footer: footer.map(|f| AddonOutputOption::String(Some(f.to_string()))),
+        ..Default::default()
+      },
+    )
+    .await
+    .err()
+    .unwrap_or_else(|| panic!("expected ASSIGN_TO_IMPORT for {name}"));
+    assert_eq!(err, vec!["ASSIGN_TO_IMPORT"], "{name}");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deferred_namespace_write_non_esm_assign_to_import() {
   // `output.strict: false` reports `ASSIGN_TO_IMPORT` in `cjs`, `iife`, and `umd`.
   let write_cases: &[(&str, &[(&str, &str)])] = &[

@@ -203,7 +203,7 @@ pub fn render_modules_with_peek_runtime_module_at_first(
   source_joiner: &mut SourceJoiner<'_>,
   module_sources: &mut RenderedModuleSources,
   import_code: String,
-) {
+) -> std::ops::Range<usize> {
   let mut module_sources_peekable = module_sources.iter_mut().peekable();
   match module_sources_peekable.peek() {
     Some(RenderedModuleSource { module_idx, .. })
@@ -222,9 +222,12 @@ pub fn render_modules_with_peek_runtime_module_at_first(
   render_hoisted_keep_names(ctx, source_joiner);
 
   // chunk content
+  let start = source_joiner.inner_len();
   module_sources_peekable.for_each(|module_source| {
     module_source.append_all_to(source_joiner);
   });
+  let end = source_joiner.inner_len();
+  start..end
 }
 
 pub fn render_chunk_directives<'a, T: Iterator<Item = &'a &'a str>>(directives: T) -> String {

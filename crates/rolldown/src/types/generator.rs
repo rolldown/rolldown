@@ -198,6 +198,8 @@ pub struct DeferredWriteStrictCheck {
   /// Set before minification when the chunk's deferred writes are already enclosed in a strict
   /// `FunctionBody` or `Class` (which minification and valid `postBanner`/`postFooter` preserve).
   pub strict_inner_before_minify: bool,
+  /// Whether `renderChunk` or minification modified the chunk content.
+  pub code_modified: bool,
 }
 
 pub struct GenerateOutput {

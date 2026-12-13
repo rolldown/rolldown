@@ -99,6 +99,7 @@ pub async fn render_chunks(
         if unchanged_by_hook && check.initially_strict && !will_minify {
           deferred_check = None;
         } else {
+          check.code_modified = !unchanged_by_hook || will_minify;
           if !unchanged_by_hook {
             check.module_byte_range = orig_module_code.as_deref().and_then(|module_code| {
               let start = code.find(module_code)?;

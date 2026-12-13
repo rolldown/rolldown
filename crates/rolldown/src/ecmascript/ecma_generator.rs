@@ -548,6 +548,7 @@ impl<'a> EcmaGenerator<'a> {
       module_byte_range,
       initially_strict: pending.initially_strict,
       strict_inner_before_minify: false,
+      code_modified: false,
     });
     drop(rendered_module_sources);
     drop(carried_sources);
@@ -648,11 +649,13 @@ impl<'a> oxc::ast_visit::VisitJs<'a> for EnclosingStrictScopeFinder {
   }
 }
 
-fn member_root_ident<'a>(expr: &'a oxc::ast::ast::Expression<'a>) -> Option<&'a str> {
+fn member_root_ident_ref<'a>(
+  expr: &'a oxc::ast::ast::Expression<'a>,
+) -> Option<&'a oxc::ast::ast::IdentifierReference<'a>> {
   let mut cur = expr.without_parentheses();
   loop {
     match cur {
-      oxc::ast::ast::Expression::Identifier(ident) => return Some(ident.name.as_str()),
+      oxc::ast::ast::Expression::Identifier(ident) => return Some(ident),
       oxc::ast::ast::Expression::ChainExpression(chain) => {
         cur = chain.expression.as_member_expression()?.object().without_parentheses();
       }
@@ -661,6 +664,10 @@ fn member_root_ident<'a>(expr: &'a oxc::ast::ast::Expression<'a>) -> Option<&'a 
       }
     }
   }
+}
+
+fn member_root_ident<'a>(expr: &'a oxc::ast::ast::Expression<'a>) -> Option<&'a str> {
+  member_root_ident_ref(expr).map(|ident| ident.name.as_str())
 }
 
 struct StrictWriteScopeFinder<'w> {
@@ -875,6 +882,192 @@ pub fn is_unminified_chunk_enclosed_in_strict_scope(
     && finder.matched_in_strict.iter().all(|&matched| matched)
 }
 
+fn is_provably_non_namespace_binding(
+  semantic: &oxc::semantic::Semantic<'_>,
+  sym_id: oxc::semantic::SymbolId,
+) -> bool {
+  let scoping = semantic.scoping();
+  if scoping.get_resolved_references(sym_id).any(oxc::semantic::Reference::is_write) {
+    return false;
+  }
+  let decl_node = semantic.nodes().get_node(scoping.symbol_declaration(sym_id));
+  matches!(
+    decl_node.kind(),
+    oxc::ast::AstKind::VariableDeclarator(decl)
+      if matches!(
+        decl.init.as_ref().map(oxc::ast::ast::Expression::without_parentheses),
+        Some(
+          oxc::ast::ast::Expression::ObjectExpression(_)
+            | oxc::ast::ast::Expression::ArrayExpression(_)
+            | oxc::ast::ast::Expression::FunctionExpression(_)
+            | oxc::ast::ast::Expression::ArrowFunctionExpression(_)
+            | oxc::ast::ast::Expression::ClassExpression(_)
+            | oxc::ast::ast::Expression::StringLiteral(_)
+            | oxc::ast::ast::Expression::NumericLiteral(_)
+            | oxc::ast::ast::Expression::BooleanLiteral(_)
+            | oxc::ast::ast::Expression::NullLiteral(_)
+        )
+      )
+  )
+}
+
+/// Checks whether a transformed chunk (modified by `renderChunk` or minification) still contains
+/// any sloppy-scope write or delete targeting a locally bound non-literal receiver on one of the
+/// chunk's deferred write property names.
+struct SloppyBoundWriteFinder<'s, 'w> {
+  semantic: &'s oxc::semantic::Semantic<'s>,
+  writes: &'w [(CompactStr, CompactStr)],
+  found: bool,
+}
+
+impl SloppyBoundWriteFinder<'_, '_> {
+  fn check_member_expr(&mut self, member: &oxc::ast::ast::MemberExpression<'_>) {
+    if self.found {
+      return;
+    }
+    let Some(ident) = member_root_ident_ref(member.object()) else {
+      return;
+    };
+    let Some(sym_id) = self.semantic.scoping().get_reference(ident.reference_id()).symbol_id()
+    else {
+      return;
+    };
+    if is_provably_non_namespace_binding(self.semantic, sym_id) {
+      return;
+    }
+    match member {
+      oxc::ast::ast::MemberExpression::StaticMemberExpression(expr) => {
+        let name = expr.property.name.as_str();
+        if self.writes.iter().any(|(_, prop)| prop.as_str() == name) {
+          self.found = true;
+        }
+      }
+      oxc::ast::ast::MemberExpression::ComputedMemberExpression(expr) => {
+        let static_name = match &expr.expression {
+          oxc::ast::ast::Expression::StringLiteral(lit) => Some(lit.value.display().to_string()),
+          oxc::ast::ast::Expression::TemplateLiteral(lit) if lit.quasis.len() == 1 => {
+            lit.quasis[0].value.cooked.map(|cooked| cooked.display().to_string())
+          }
+          _ => None,
+        };
+        match static_name {
+          Some(name) => {
+            if self.writes.iter().any(|(_, prop)| prop.as_str() == name.as_str()) {
+              self.found = true;
+            }
+          }
+          None => self.found = true,
+        }
+      }
+      oxc::ast::ast::MemberExpression::PrivateFieldExpression(_) => {}
+    }
+  }
+
+  fn check_assignment_target(&mut self, target: &oxc::ast::ast::AssignmentTarget<'_>) {
+    if self.found {
+      return;
+    }
+    if let Some(member) = target.as_member_expression() {
+      self.check_member_expr(member);
+      return;
+    }
+    match target {
+      oxc::ast::ast::AssignmentTarget::ArrayAssignmentTarget(arr) => {
+        for elem in &arr.elements {
+          if let Some(target) = elem.as_assignment_target_maybe_default() {
+            self.check_assignment_target_maybe_default(target);
+          }
+        }
+        if let Some(rest) = &arr.rest {
+          self.check_assignment_target(&rest.target);
+        }
+      }
+      oxc::ast::ast::AssignmentTarget::ObjectAssignmentTarget(obj) => {
+        for prop in &obj.properties {
+          if let oxc::ast::ast::AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) = prop
+          {
+            self.check_assignment_target_maybe_default(&p.binding);
+          }
+        }
+        if let Some(rest) = &obj.rest {
+          self.check_assignment_target(&rest.target);
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn check_assignment_target_maybe_default(
+    &mut self,
+    target: &oxc::ast::ast::AssignmentTargetMaybeDefault<'_>,
+  ) {
+    match target {
+      oxc::ast::ast::AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_default) => {
+        self.check_assignment_target(&with_default.binding);
+      }
+      _ => {
+        if let Some(inner) = target.as_assignment_target() {
+          self.check_assignment_target(inner);
+        }
+      }
+    }
+  }
+}
+
+impl<'a> oxc::ast_visit::VisitJs<'a> for SloppyBoundWriteFinder<'_, '_> {
+  fn visit_function_body(&mut self, it: &oxc::ast::ast::FunctionBody<'a>) {
+    if self.found || it.has_use_strict_directive() {
+      return;
+    }
+    oxc::ast_visit::walk_js::walk_function_body(self, it);
+  }
+
+  fn visit_class(&mut self, _it: &oxc::ast::ast::Class<'a>) {}
+
+  fn visit_assignment_expression(&mut self, it: &oxc::ast::ast::AssignmentExpression<'a>) {
+    if self.found {
+      return;
+    }
+    if !it.operator.is_logical() {
+      self.check_assignment_target(&it.left);
+    }
+    if !self.found {
+      oxc::ast_visit::walk_js::walk_assignment_expression(self, it);
+    }
+  }
+
+  fn visit_update_expression(&mut self, it: &oxc::ast::ast::UpdateExpression<'a>) {
+    if self.found {
+      return;
+    }
+    if let Some(member) = it.argument.as_member_expression() {
+      self.check_member_expr(member);
+    }
+    if !self.found {
+      oxc::ast_visit::walk_js::walk_update_expression(self, it);
+    }
+  }
+
+  fn visit_unary_expression(&mut self, it: &oxc::ast::ast::UnaryExpression<'a>) {
+    if self.found {
+      return;
+    }
+    if it.operator == oxc::syntax::operator::UnaryOperator::Delete {
+      let arg = it.argument.without_parentheses();
+      if let oxc::ast::ast::Expression::ChainExpression(chain) = arg
+        && let Some(member) = chain.expression.as_member_expression()
+      {
+        self.check_member_expr(member);
+      } else if let Some(member) = arg.as_member_expression() {
+        self.check_member_expr(member);
+      }
+    }
+    if !self.found {
+      oxc::ast_visit::walk_js::walk_unary_expression(self, it);
+    }
+  }
+}
+
 /// Checks whether the final emitted chunk (after `renderChunk`, minification, and
 /// `postBanner`/`postFooter`) executes its unconditional deferred namespace writes in strict mode.
 pub fn is_final_chunk_deferred_writes_strict(
@@ -882,6 +1075,8 @@ pub fn is_final_chunk_deferred_writes_strict(
   source: &str,
   module_byte_range: Option<std::ops::Range<usize>>,
   strict_inner_before_minify: bool,
+  code_modified: bool,
+  writes: &[(CompactStr, CompactStr)],
 ) -> bool {
   let source_type = format.source_type().with_jsx(true);
   let allocator = oxc::allocator::Allocator::default();
@@ -893,16 +1088,26 @@ pub fn is_final_chunk_deferred_writes_strict(
     return true;
   }
 
-  let Some(range) = module_byte_range else {
+  if let Some(range) = module_byte_range
+    && let (Ok(target_start), Ok(target_end)) =
+      (u32::try_from(range.start), u32::try_from(range.end))
+  {
+    let mut finder = EnclosingStrictScopeFinder { target_start, target_end, found: false };
+    oxc::ast_visit::VisitJs::visit_program(&mut finder, &ret.program);
+    if finder.found {
+      return true;
+    }
+  }
+
+  if !code_modified {
     return false;
-  };
-  let (Ok(target_start), Ok(target_end)) = (u32::try_from(range.start), u32::try_from(range.end))
-  else {
-    return false;
-  };
-  let mut finder = EnclosingStrictScopeFinder { target_start, target_end, found: false };
+  }
+
+  let semantic =
+    oxc::semantic::SemanticBuilder::new().with_build_nodes(true).build(&ret.program).semantic;
+  let mut finder = SloppyBoundWriteFinder { semantic: &semantic, writes, found: false };
   oxc::ast_visit::VisitJs::visit_program(&mut finder, &ret.program);
-  finder.found
+  !finder.found
 }
 
 fn addon_is_whitespace_or_comments(addon: Option<&str>) -> bool {

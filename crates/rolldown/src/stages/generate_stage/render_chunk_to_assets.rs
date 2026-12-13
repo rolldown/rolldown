@@ -108,6 +108,8 @@ impl GenerateStage<'_> {
             code,
             check.module_byte_range,
             check.strict_inner_before_minify,
+            check.code_modified,
+            &check.writes,
           )
         });
         if !is_strict {

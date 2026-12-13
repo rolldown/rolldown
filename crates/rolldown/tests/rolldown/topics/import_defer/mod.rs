@@ -2165,6 +2165,112 @@ async fn deferred_namespace_write_non_esm_outer_writes_and_transforms() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_removed_and_mangled() {
+  // Writes dead-code eliminated by minification after a `renderChunk` replacement must not report
+  // `ASSIGN_TO_IMPORT` under either `strict: false` or `strict: 'auto'` with a code-bearing intro.
+  let debug_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+    (
+      "main.js",
+      "import defer * as ns from './x.js'; if (globalThis.__debugFlag) ns.a = 2; globalThis.a = 7; var local = {}; local.a = 9; globalThis.__initLog.push('ready:' + globalThis.a + ':' + local.a);",
+    ),
+  ];
+  for (name, strict, intro, expected_log) in [
+    ("minified-away-strict-never", StrictMode::Never, None, json!(["ready:7:9"])),
+    (
+      "minified-away-auto-intro",
+      StrictMode::Auto,
+      Some("globalThis.__initLog.push('intro');"),
+      json!(["intro", "ready:7:9"]),
+    ),
+  ] {
+    let bundle = TempBundle::try_build_with_plugins(
+      name,
+      &debug_files,
+      &["main"],
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        strict: Some(strict),
+        minify: Some(RawMinifyOptions::Bool(true)),
+        intro: intro.map(|s| AddonOutputOption::String(Some(s.to_string()))),
+        ..Default::default()
+      },
+      vec![Plugin::new_shared(RenderChunkTransformPlugin {
+        transform: |code| code.replace("globalThis.__debugFlag", "false"),
+      })],
+    )
+    .await
+    .unwrap_or_else(|err| panic!("expected {name} to succeed, got {err:?}"));
+    assert_eq!(
+      bundle.run_node("main.js", "", "console.log(JSON.stringify(globalThis.__initLog));"),
+      expected_log,
+      "{name}",
+    );
+  }
+
+  // `renderChunk` wrapping in a strict IIFE while renaming the namespace receiver (e.g. via
+  // Terser) succeeds even alongside outer `globalThis` and plain-object writes.
+  let direct_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+    (
+      "main.js",
+      "import defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; }",
+    ),
+  ];
+  let mangled_strict = TempBundle::try_build_with_plugins(
+    "render-chunk-mangled-strict-wrapper",
+    &direct_files,
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      strict: Some(StrictMode::Never),
+      ..Default::default()
+    },
+    vec![Plugin::new_shared(RenderChunkTransformPlugin {
+      transform: |code| {
+        let renamed = code.replace("x_deferred", "u");
+        format!(
+          "globalThis.a = 7; globalThis[globalThis.__k ?? 'note'] = 8; var local = {{}}; local.a = 9; (function () {{\n\"use strict\";\n{renamed}\n}})();"
+        )
+      },
+    })],
+  )
+  .await
+  .expect("renamed receiver inside strict renderChunk wrapper should succeed");
+  assert_eq!(
+    mangled_strict.run_node(
+      "main.js",
+      "",
+      "console.log(JSON.stringify({ result: globalThis.__result, log: globalThis.__initLog }));",
+    ),
+    json!({ "result": "TypeError", "log": [] }),
+  );
+
+  // Negative control: renaming the receiver inside a sloppy wrapper must still report
+  // `ASSIGN_TO_IMPORT`.
+  let mangled_sloppy_err = TempBundle::try_build_with_plugins(
+    "render-chunk-mangled-sloppy-wrapper",
+    &direct_files,
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      strict: Some(StrictMode::Never),
+      ..Default::default()
+    },
+    vec![Plugin::new_shared(RenderChunkTransformPlugin {
+      transform: |code| {
+        let renamed = code.replace("x_deferred", "u");
+        format!("(function () {{\n{renamed}\n}})();")
+      },
+    })],
+  )
+  .await
+  .err()
+  .expect("expected ASSIGN_TO_IMPORT for renamed receiver in sloppy wrapper");
+  assert_eq!(mangled_sloppy_err, vec!["ASSIGN_TO_IMPORT"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deferred_namespace_write_non_esm_assign_to_import() {
   // `output.strict: false` reports `ASSIGN_TO_IMPORT` in `cjs`, `iife`, and `umd`.
   let write_cases: &[(&str, &[(&str, &str)])] = &[

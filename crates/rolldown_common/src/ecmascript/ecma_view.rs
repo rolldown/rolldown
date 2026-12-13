@@ -37,6 +37,7 @@ pub struct ImportDeferScan {
 /// The data of the `assign_to_import` error of a write to a deferred namespace.
 #[derive(Debug, Clone)]
 pub struct DeferredNamespaceWrite {
+  pub stmt_idx: StmtInfoIdx,
   pub span: Span,
   pub name: ArcStr,
   pub import_decl_span: Span,

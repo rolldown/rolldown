@@ -1,8 +1,14 @@
 {
-  "_comment": "A write to a deferred namespace throws a `TypeError` at run time, as in native ESM. A plain write does not evaluate the module. A compound assignment and `delete` evaluate it first. With the option off, the same writes are build errors.",
+  "_comment": "A write to a deferred namespace throws a `TypeError` at run time, as in native ESM. A plain write does not evaluate the module. A compound assignment and `delete` evaluate it first. With the option off, the same writes are build errors. In `cjs` output with `output.strict: 'auto'`, pure-strict chunks emit `\"use strict\"` so the traps still throw.",
   "config": {
     "experimental": {
       "importDefer": true
     }
-  }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs"
+    }
+  ]
 }

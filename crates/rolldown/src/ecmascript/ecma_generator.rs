@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use crate::{
   stages::link_stage::LinkStageOutput,
-  types::generator::{GenerateContext, GenerateOutput},
+  types::{
+    generator::{GenerateContext, GenerateOutput},
+    linking_metadata::LinkingMetadataVec,
+  },
   utils::{
     chunk::generate_rendered_chunk,
     render_ecma_module::{RenderEcmaModuleOutput, render_ecma_module},
@@ -10,16 +13,19 @@ use crate::{
 };
 
 use anyhow::Result;
+use arcstr::ArcStr;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  AddonRenderContext, ChunkIdx, EcmaAssetMeta, InstantiatedChunk, ModuleId, ModuleIdx,
+  AddonRenderContext, Chunk, ChunkIdx, EcmaAssetMeta, IndexModules, InstantiatedChunk,
+  MemberExprProp, MemberExprRef, MemberExprWriteKind, ModuleId, ModuleIdx, NormalModule,
   OutputFormat, RenderedModule, RollupRenderedChunk, StaticImport, StrictMode,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::HookAddonArgs;
 use rolldown_sourcemap::{Source, SourceJoiner, SourceMap};
 use rolldown_utils::{concat_string, ecmascript::escape_line_terminators, indexmap::FxIndexSet};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::format::utils::{external_import_kind, is_use_strict_directive};
 use super::format::{cjs::render_cjs, esm::render_esm, iife::render_iife, umd::render_umd};
@@ -262,8 +268,33 @@ impl<'a> EcmaGenerator<'a> {
       }
       StrictMode::Never => {
         directives.retain(|d| !is_use_strict_directive(d));
+        if ctx.options.experimental.is_import_defer_enabled() && !ctx.options.format.is_esm() {
+          self.warnings.extend(collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk));
+        }
       }
-      StrictMode::Auto => {}
+      StrictMode::Auto => {
+        // In non-ESM output, a Proxy `set` or `deleteProperty` trap returning `false` throws
+        // `TypeError` only in strict mode. Emit `"use strict"` when every non-runtime module in
+        // the chunk is ESM or already strict; otherwise keep `ASSIGN_TO_IMPORT`.
+        // See internal-docs/import-defer/implementation.md.
+        if ctx.options.experimental.is_import_defer_enabled()
+          && !ctx.options.format.is_esm()
+          && !directives.iter().any(|d| is_use_strict_directive(d))
+        {
+          let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
+          if !writes.is_empty() {
+            if chunk_can_emit_use_strict(
+              &ctx.link_output.module_table.modules,
+              ctx.link_output.runtime.id(),
+              ctx.chunk,
+            ) {
+              directives.insert(0, "\"use strict\"");
+            } else {
+              self.warnings.extend(writes);
+            }
+          }
+        }
+      }
     }
 
     let banner = {
@@ -500,4 +531,171 @@ impl<'a> EcmaGenerator<'a> {
       warnings,
     }
   }
+}
+
+fn chunk_can_emit_use_strict(modules: &IndexModules, runtime_id: ModuleIdx, chunk: &Chunk) -> bool {
+  chunk.modules.iter().all(|&module_idx| {
+    if module_idx == runtime_id {
+      return true;
+    }
+    let Some(module) = modules[module_idx].as_normal() else {
+      return true;
+    };
+    module.exports_kind.is_esm()
+      || module.ecma_view.directive_range.iter().any(|range| {
+        is_use_strict_directive(&module.source[range.start as usize..range.end as usize])
+      })
+  })
+}
+
+fn deferred_namespace_write_error(
+  modules: &IndexModules,
+  metas: &LinkingMetadataVec,
+  symbol_db: &SymbolRefDb,
+  module: &NormalModule,
+  member: &MemberExprRef,
+) -> Option<BuildDiagnostic> {
+  let write_kind = member.write_target?;
+  let prop_count = member.prop_and_span_list.len();
+  if prop_count == 0 {
+    return None;
+  }
+
+  let is_deferred_cjs = |sym: SymbolRef| {
+    metas[sym.owner].deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+  };
+  let make_diag = |prop: &MemberExprProp| {
+    BuildDiagnostic::assign_to_import(
+      module.id.as_arc_str().clone(),
+      module.source.clone(),
+      prop.span,
+      ArcStr::from(prop.name.as_str()),
+      module.named_imports.get(&member.object_ref).map(|import| import.span_imported),
+      Some(ArcStr::from(member.object_ref.name(symbol_db))),
+    )
+  };
+  let cjs_target_error = |prop: &MemberExprProp| {
+    if write_kind == MemberExprWriteKind::Delete && prop.name.as_str() == "then" {
+      return None;
+    }
+    Some(make_diag(prop))
+  };
+
+  if metas[module.idx].deferred_cjs_namespace_imports.contains_key(&member.object_ref) {
+    return (prop_count == 1).then(|| cjs_target_error(&member.prop_and_span_list[0])).flatten();
+  }
+  let canonical = symbol_db.canonical_ref_for(member.object_ref);
+  if is_deferred_cjs(canonical) {
+    return (prop_count == 1).then(|| cjs_target_error(&member.prop_and_span_list[0])).flatten();
+  }
+
+  let mut owner_idx = canonical.owner;
+  let mut saw_deferred = metas[owner_idx].deferred_namespace_ref == Some(canonical);
+  let mut cur_is_deferred = saw_deferred;
+  if !saw_deferred
+    && modules[owner_idx].as_normal().is_none_or(|m| m.namespace_object_ref != canonical)
+  {
+    return None;
+  }
+
+  for (cursor, prop) in member.prop_and_span_list.iter().enumerate() {
+    let meta = &metas[owner_idx];
+    if cursor + 1 == prop_count {
+      if !saw_deferred {
+        return None;
+      }
+      if write_kind == MemberExprWriteKind::Delete {
+        if cur_is_deferred && prop.name.as_str() == "then" {
+          return None;
+        }
+        let is_exported =
+          meta.resolved_exports.get(&prop.name).is_some_and(|export| !export.came_from_commonjs)
+            && meta.sorted_and_non_ambiguous_resolved_exports.contains_key(&prop.name);
+        if !is_exported && !meta.has_dynamic_exports {
+          return None;
+        }
+      }
+      return Some(make_diag(prop));
+    }
+
+    let export = meta.resolved_exports.get(&prop.name).filter(|export| {
+      !export.came_from_commonjs
+        && meta.sorted_and_non_ambiguous_resolved_exports.contains_key(&prop.name)
+    })?;
+    let next = symbol_db.canonical_ref_for(export.symbol_ref);
+    if is_deferred_cjs(next) {
+      return (cursor + 2 == prop_count)
+        .then(|| cjs_target_error(&member.prop_and_span_list[cursor + 1]))
+        .flatten();
+    }
+    if metas[next.owner].deferred_namespace_ref == Some(next) {
+      saw_deferred = true;
+      cur_is_deferred = true;
+      owner_idx = next.owner;
+    } else if modules[next.owner].as_normal().is_some_and(|m| m.namespace_object_ref == next) {
+      cur_is_deferred = false;
+      owner_idx = next.owner;
+    } else {
+      return None;
+    }
+  }
+  None
+}
+
+fn collect_chunk_deferred_namespace_writes(
+  link_output: &LinkStageOutput,
+  chunk: &Chunk,
+) -> Vec<BuildDiagnostic> {
+  let modules = &link_output.module_table.modules;
+  let metas = &link_output.metas;
+  let symbol_db = &link_output.symbol_db;
+  let mut diagnostics = Vec::new();
+  let mut inspected_write_spans = FxHashSet::default();
+
+  for &module_idx in &chunk.modules {
+    let Some(module) = modules[module_idx].as_normal() else {
+      continue;
+    };
+    let meta = &metas[module_idx];
+    inspected_write_spans.clear();
+    for (stmt_idx, stmt_info) in link_output.stmt_infos[module_idx].iter_enumerated() {
+      if !meta.stmt_info_included.has_bit(stmt_idx) {
+        continue;
+      }
+      for reference in &stmt_info.referenced_symbols {
+        let SymbolOrMemberExprRef::MemberExpr(member) = reference else {
+          continue;
+        };
+        if member.write_target.is_some()
+          && let Some(prop) = member.prop_and_span_list.last()
+        {
+          inspected_write_spans.insert(prop.span);
+          if let Some(diag) =
+            deferred_namespace_write_error(modules, metas, symbol_db, module, member)
+          {
+            diagnostics.push(diag);
+          }
+        }
+      }
+    }
+    // Also cover direct writes whose property name could not be represented as a UTF-8
+    // `MemberExprRef` (e.g. lone UTF-16 surrogates like `ns['\ud800'] = 1`).
+    if let Some(scan) = module.ecma_view.import_defer_scan.as_deref() {
+      for write in &scan.namespace_writes {
+        if meta.stmt_info_included.has_bit(write.stmt_idx)
+          && !inspected_write_spans.contains(&write.span)
+        {
+          diagnostics.push(BuildDiagnostic::assign_to_import(
+            module.id.as_arc_str().clone(),
+            module.source.clone(),
+            write.span,
+            write.name.clone(),
+            Some(write.import_decl_span),
+            Some(write.imported_name.clone()),
+          ));
+        }
+      }
+    }
+  }
+  diagnostics
 }

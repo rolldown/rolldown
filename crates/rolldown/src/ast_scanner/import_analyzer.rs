@@ -57,6 +57,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           if is_deferred {
             // A build that keeps the deferral keeps the write. See `EcmaView::import_defer_scan`.
             let write = DeferredNamespaceWrite {
+              stmt_idx: self.current_stmt_idx,
               span,
               name: name.display().to_string().into(),
               import_decl_span,

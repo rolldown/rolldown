@@ -6,7 +6,8 @@ use std::{
 };
 
 use rolldown::{
-  Bundler, BundlerOptions, InputItem, IsExternal, OutputFormat, RawMinifyOptions, TreeshakeOptions,
+  Bundler, BundlerOptions, InputItem, IsExternal, OutputFormat, RawMinifyOptions, StrictMode,
+  TreeshakeOptions,
 };
 use rolldown_common::{ModuleSideEffects, Output};
 use serde_json::{Value, json};
@@ -26,17 +27,19 @@ impl Drop for TempBundle {
 }
 
 impl TempBundle {
-  async fn build(
+  async fn try_build(
     name: &str,
     files: &[(&str, &str)],
     entries: &[&str],
     mut options: BundlerOptions,
-  ) -> Self {
+  ) -> Result<Self, Vec<String>> {
     let id = NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed);
     let root_dir = std::env::temp_dir()
       .join(format!("rolldown-import-defer-lazy-host-{}-{name}-{id}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root_dir);
     std::fs::create_dir_all(&root_dir).expect("temp fixture dir should be created");
+    let mut bundle =
+      Self { root_dir: root_dir.clone(), dist_dir: root_dir.join("dist"), assets: BTreeMap::new() };
     std::fs::write(root_dir.join("package.json"), "{\"type\":\"module\"}\n")
       .expect("package.json should be written");
     for &(rel_path, content) in files {
@@ -47,12 +50,11 @@ impl TempBundle {
       std::fs::write(&full_path, content).expect("source file should be written");
     }
 
-    let dist_dir = root_dir.join("dist");
     let format = options.format.unwrap_or(OutputFormat::Esm);
     let mut experimental = options.experimental.take().unwrap_or_default();
     experimental.import_defer = Some(true);
-    options.cwd = Some(root_dir.clone());
-    options.dir = Some(dist_dir.to_string_lossy().into_owned());
+    options.cwd = Some(root_dir);
+    options.dir = Some(bundle.dist_dir.to_string_lossy().into_owned());
     options.format = Some(format);
     options.entry_filenames.get_or_insert_with(|| "[name].js".to_string().into());
     options.chunk_filenames.get_or_insert_with(|| "[name].js".to_string().into());
@@ -68,9 +70,10 @@ impl TempBundle {
     options.experimental = Some(experimental);
 
     let mut bundler = Bundler::new(options).expect("bundler should initialize");
-    let assets = Box::pin(bundler.write())
-      .await
-      .expect("bundle should succeed")
+    let result = Box::pin(bundler.write()).await.map_err(|errors| {
+      errors.into_vec().into_iter().map(|err| err.kind().to_string()).collect::<Vec<_>>()
+    })?;
+    bundle.assets = result
       .assets
       .into_iter()
       .filter_map(|output| match output {
@@ -78,12 +81,21 @@ impl TempBundle {
         Output::Asset(_) => None,
       })
       .collect();
-    if matches!(format, OutputFormat::Cjs) {
-      std::fs::write(dist_dir.join("package.json"), "{\"type\":\"commonjs\"}\n")
+    if matches!(format, OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd) {
+      std::fs::write(bundle.dist_dir.join("package.json"), "{\"type\":\"commonjs\"}\n")
         .expect("cjs package marker should be written");
     }
 
-    Self { root_dir, dist_dir, assets }
+    Ok(bundle)
+  }
+
+  async fn build(
+    name: &str,
+    files: &[(&str, &str)],
+    entries: &[&str],
+    options: BundlerOptions,
+  ) -> Self {
+    Self::try_build(name, files, entries, options).await.expect("bundle should succeed")
   }
 
   fn init_files(&self) -> Vec<&str> {
@@ -1240,4 +1252,385 @@ async fn lazy_host_init_external_tla() {
   )
   .await;
   assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_strict_auto() {
+  // Pure-strict CJS, IIFE, and UMD chunks emit `"use strict"` so writes throw `TypeError`.
+  let base_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export let a = 1;"),
+    ("inner.js", "globalThis.__initLog.push('inner'); export let b = 1;"),
+    ("reexport.js", "import defer * as dns from './x.js'; export { dns };"),
+    ("wrap.js", "import * as inner from './inner.js'; export { inner };"),
+    (
+      "main.js",
+      r"import defer * as ns from './x.js';
+import defer * as wrap from './wrap.js';
+import { dns } from './reexport.js';
+import * as eagerWrap from './reexport.js';
+const err = (fn) => { try { fn(); return 'none'; } catch (e) { return e.constructor.name; } };
+export const result = {
+  set: err(() => { ns.a = 2; }),
+  computed: err(() => { ns['a'] = 2; }),
+  thenSet: err(() => { ns.then = 2; }),
+  surrogate: err(() => { ns['\ud800'] = 2; }),
+  reexport: err(() => { dns.a = 2; }),
+  throughEager: err(() => { eagerWrap.dns.a = 2; }),
+  afterPlain: [...globalThis.__initLog],
+  nestedInner: err(() => { wrap.inner.b = 2; }),
+  update: err(() => { ns.a += 1; }),
+  del: err(() => { delete ns.a; }),
+  val: ns.a,
+};",
+    ),
+  ];
+
+  for (format, minify) in [
+    (OutputFormat::Cjs, None),
+    (OutputFormat::Cjs, Some(RawMinifyOptions::Bool(true))),
+    (OutputFormat::Iife, None),
+    (OutputFormat::Umd, None),
+  ] {
+    let bundle = TempBundle::build(
+      "ns-write-auto",
+      &base_files,
+      &["main"],
+      BundlerOptions {
+        format: Some(format),
+        name: matches!(format, OutputFormat::Iife | OutputFormat::Umd).then(|| "lib".to_string()),
+        minify: minify.clone(),
+        ..Default::default()
+      },
+    )
+    .await;
+    let code = &bundle.assets["main.js"];
+    assert!(
+      code.starts_with("\"use strict\";") || code.starts_with("'use strict';"),
+      "expected strict directive for {format:?} minify={minify:?}:\n{code}",
+    );
+    let actual = if matches!(format, OutputFormat::Iife | OutputFormat::Umd) {
+      let script = "import fs from 'node:fs'; import vm from 'node:vm'; const ctx = { __initLog: [] }; vm.runInNewContext(fs.readFileSync('./main.js', 'utf8'), ctx); console.log(JSON.stringify({ result: ctx.lib.result }));";
+      let output = Command::new("node")
+        .current_dir(&bundle.dist_dir)
+        .args(["--input-type=module", "-e", script])
+        .output()
+        .expect("Node.js should run");
+      assert!(
+        output.status.success(),
+        "running {format:?} failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+      );
+      serde_json::from_slice(&output.stdout).expect("Node stdout should be valid JSON")
+    } else {
+      bundle.run_node("main.js", "", "console.log(JSON.stringify({ result: mod.result }));")
+    };
+    assert_eq!(
+      actual,
+      json!({
+        "result": {
+          "set": "TypeError",
+          "computed": "TypeError",
+          "thenSet": "TypeError",
+          "surrogate": "TypeError",
+          "reexport": "TypeError",
+          "throughEager": "TypeError",
+          "afterPlain": [],
+          "nestedInner": "TypeError",
+          "update": "TypeError",
+          "del": "TypeError",
+          "val": 1,
+        }
+      }),
+      "format={format:?} minify={minify:?}",
+    );
+  }
+
+  // Non-entry dynamic chunk gets `"use strict"` even when the entry chunk already has it.
+  let split_bundle = TempBundle::build(
+    "ns-write-split",
+    &[
+      ("x.js", "globalThis.__initLog.push('x'); export let a = 1;"),
+      (
+        "writer.js",
+        "import defer * as ns from './x.js'; export function run() { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } }",
+      ),
+      ("main.js", "'use strict'; export const load = () => import('./writer.js');"),
+    ],
+    &["main"],
+    BundlerOptions { format: Some(OutputFormat::Cjs), ..Default::default() },
+  )
+  .await;
+  assert!(split_bundle.assets["writer.js"].starts_with("\"use strict\";"));
+  assert_eq!(
+    split_bundle.run_node(
+      "main.js",
+      "",
+      "const w = await mod.load(); console.log(JSON.stringify({ err: w.run(), log: globalThis.__initLog }));",
+    ),
+    json!({ "err": "TypeError", "log": [] }),
+  );
+
+  // External deferred import in CJS output emits `"use strict"` and throws without requiring `ext`.
+  let ext_bundle = TempBundle::build(
+    "ns-write-ext",
+    &[(
+      "main.js",
+      "import defer * as ns from 'ext'; export const run = () => { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } };",
+    )],
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert!(ext_bundle.assets["main.js"].starts_with("\"use strict\";"));
+  assert_eq!(
+    ext_bundle.run_node("main.js", "", "console.log(JSON.stringify({ err: mod.run() }));"),
+    json!({ "err": "TypeError" }),
+  );
+
+  // A CommonJS module that already has `"use strict"` still allows chunk-level `"use strict"`.
+  let strict_cjs_bundle = TempBundle::build(
+    "ns-write-strict-cjs",
+    &[
+      ("helper.cjs", "\"use strict\"; exports.ok = true;"),
+      ("x.js", "export let a = 1;"),
+      (
+        "main.js",
+        "import h from './helper.cjs'; import defer * as ns from './x.js'; export const result = [h.ok, (() => { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } })()];",
+      ),
+    ],
+    &["main"],
+    BundlerOptions { format: Some(OutputFormat::Cjs), ..Default::default() },
+  )
+  .await;
+  assert!(strict_cjs_bundle.assets["main.js"].starts_with("\"use strict\";"));
+  assert_eq!(
+    strict_cjs_bundle.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
+    json!([true, "TypeError"]),
+  );
+
+  // With `preserveModules`, `main.js` is its own pure-strict chunk while sloppy `t.cjs` stays sloppy.
+  let preserved_cjs_bundle = TempBundle::build(
+    "ns-write-preserve-cjs",
+    &[
+      ("t.cjs", "exports.foo = 1; exports.isSloppy = function() { return (function() { return this === globalThis; })(); };"),
+      (
+        "main.js",
+        "import defer * as ns from './t.cjs'; export const result = [(() => { try { ns.foo = 2; return 'none'; } catch (e) { return e.constructor.name; } })(), ns.isSloppy()];",
+      ),
+    ],
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      preserve_modules: Some(true),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert!(preserved_cjs_bundle.assets["main.js"].starts_with("\"use strict\";"));
+  assert!(!preserved_cjs_bundle.assets["t.js"].contains("use strict"));
+  assert_eq!(
+    preserved_cjs_bundle.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
+    json!(["TypeError", true]),
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_assign_to_import_and_controls() {
+  // `output.strict: false` reports `ASSIGN_TO_IMPORT` in `cjs`, `iife`, and `umd`.
+  let write_cases: &[(&str, &[(&str, &str)])] = &[
+    (
+      "direct",
+      &[
+        ("x.js", "export let a = 1;"),
+        ("main.js", "import defer * as ns from './x.js'; ns.a = 2;"),
+      ],
+    ),
+    (
+      "delete-export",
+      &[
+        ("x.js", "export let a = 1;"),
+        ("main.js", "import defer * as ns from './x.js'; delete ns.a;"),
+      ],
+    ),
+    (
+      "surrogate",
+      &[
+        ("x.js", "export let a = 1;"),
+        ("main.js", "import defer * as ns from './x.js'; ns['\\ud800'] = 2;"),
+      ],
+    ),
+    (
+      "reexport",
+      &[
+        ("x.js", "export let a = 1;"),
+        ("r.js", "import defer * as ns from './x.js'; export { ns };"),
+        ("main.js", "import { ns } from './r.js'; ns.a = 2;"),
+      ],
+    ),
+    (
+      "cjs-target",
+      &[
+        ("t.cjs", "exports.foo = 1;"),
+        ("main.js", "import defer * as ns from './t.cjs'; ns.foo = 2;"),
+      ],
+    ),
+  ];
+  for format in [OutputFormat::Cjs, OutputFormat::Iife, OutputFormat::Umd] {
+    for &(case_name, files) in write_cases {
+      let err = TempBundle::try_build(
+        &format!("strict-never-{case_name}"),
+        files,
+        &["main"],
+        BundlerOptions {
+          format: Some(format),
+          strict: Some(StrictMode::Never),
+          name: matches!(format, OutputFormat::Iife | OutputFormat::Umd).then(|| "lib".to_string()),
+          ..Default::default()
+        },
+      )
+      .await
+      .err()
+      .unwrap_or_else(|| panic!("expected ASSIGN_TO_IMPORT for {format:?} {case_name}"));
+      assert_eq!(err, vec!["ASSIGN_TO_IMPORT"], "{format:?} {case_name}");
+    }
+  }
+
+  // Mixed chunks with a sloppy CommonJS module cannot add chunk-level `"use strict"`, so they
+  // report `ASSIGN_TO_IMPORT` instead of silently ignoring the write or breaking sloppy CJS.
+  for &(case_name, files) in &[
+    (
+      "sloppy-sibling",
+      &[
+        ("sloppy.cjs", "exports.isSloppy = function() { return this === globalThis; };"),
+        ("x.js", "export let a = 1;"),
+        (
+          "main.js",
+          "import s from './sloppy.cjs'; import defer * as ns from './x.js'; ns.a = 2; export const ok = s.isSloppy;",
+        ),
+      ][..],
+    ),
+    (
+      "sloppy-target",
+      &[
+        ("t.cjs", "exports.foo = 1;"),
+        ("main.js", "import defer * as ns from './t.cjs'; ns.foo = 2;"),
+      ][..],
+    ),
+  ] {
+    let err = TempBundle::try_build(
+      &format!("mixed-{case_name}"),
+      files,
+      &["main"],
+      BundlerOptions { format: Some(OutputFormat::Cjs), ..Default::default() },
+    )
+    .await
+    .err()
+    .unwrap_or_else(|| panic!("expected ASSIGN_TO_IMPORT for {case_name}"));
+    assert_eq!(err, vec!["ASSIGN_TO_IMPORT"], "{case_name}");
+  }
+
+  // `output.strict: true` and an entry with authored `'use strict'` are already strict, so writes
+  // throw `TypeError` even when a sloppy CJS module shares the chunk (with no duplicate directive).
+  let strict_override_files = [
+    ("sloppy.cjs", "exports.ok = 1;"),
+    ("x.js", "export let a = 1;"),
+    (
+      "main.js",
+      "import s from './sloppy.cjs'; import defer * as ns from './x.js'; export const result = [s.ok, (() => { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } })()];",
+    ),
+  ];
+  let strict_always = TempBundle::build(
+    "strict-always",
+    &strict_override_files,
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      strict: Some(StrictMode::Always),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert_eq!(strict_always.assets["main.js"].matches("use strict").count(), 1);
+  assert_eq!(
+    strict_always.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
+    json!([1, "TypeError"]),
+  );
+
+  let authored_strict_files = [
+    ("sloppy.cjs", "exports.ok = 1;"),
+    ("x.js", "export let a = 1;"),
+    (
+      "main.js",
+      "'use strict';\nimport s from './sloppy.cjs'; import defer * as ns from './x.js'; export const result = [s.ok, (() => { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } })()];",
+    ),
+  ];
+  let authored_strict = TempBundle::build(
+    "authored-strict",
+    &authored_strict_files,
+    &["main"],
+    BundlerOptions { format: Some(OutputFormat::Cjs), ..Default::default() },
+  )
+  .await;
+  assert_eq!(authored_strict.assets["main.js"].matches("use strict").count(), 1);
+  assert_eq!(
+    authored_strict.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
+    json!([1, "TypeError"]),
+  );
+
+  // Control cases: reads, mutations on exported objects, `delete` of absent ESM keys / `then`,
+  // and tree-shaken writes must neither emit `"use strict"` nor report `ASSIGN_TO_IMPORT`.
+  let control_files = [
+    (
+      "sloppy.cjs",
+      "exports.isSloppy = function() { return (function() { return this === globalThis; })(); };",
+    ),
+    ("x.js", "export const obj = { a: 1 }; export const val = 10;"),
+    ("t.cjs", "exports.obj = { a: 1 };"),
+    (
+      "main.js",
+      r"import s from './sloppy.cjs';
+import defer * as ns from './x.js';
+import defer * as cjsNs from './t.cjs';
+function dead() { ns.val = 99; }
+ns.obj.a = 2;
+cjsNs.obj.a = 3;
+export const result = [
+  ns.val,
+  ns.obj.a,
+  cjsNs.obj.a,
+  delete ns.missing,
+  delete ns.then,
+  delete cjsNs.then,
+  s.isSloppy(),
+];",
+    ),
+  ];
+  for strict in [StrictMode::Auto, StrictMode::Never] {
+    let bundle = TempBundle::build(
+      &format!("controls-{strict:?}"),
+      &control_files,
+      &["main"],
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        strict: Some(strict),
+        ..Default::default()
+      },
+    )
+    .await;
+    assert!(
+      !bundle.assets["main.js"].contains("use strict"),
+      "unexpected strict directive for {strict:?}:\n{}",
+      bundle.assets["main.js"],
+    );
+    assert_eq!(
+      bundle.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
+      json!([10, 2, 3, true, true, true, true]),
+      "strict={strict:?}",
+    );
+  }
 }

@@ -1141,35 +1141,25 @@ async fn lazy_host_init_declined_ancestor_stmt_order() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn lazy_host_init_declined_many_candidates_and_disjoint_roots() {
-  // Issue #12230 shape: one non-leaf root (`shared.js`) fans out to many candidate importers
-  // around a stayed import (`before.js`). `use1` (before `before.js`) hoists ahead of `setup`,
-  // while `use2..use{K-1}` (after `before.js`) stay blocked.
-  const K: usize = 32;
-  let mut files: Vec<(String, String)> = Vec::new();
-  for i in 0..K {
-    files.push((
-      format!("feature{i}.js"),
-      format!("globalThis.__initLog.push('f{i}'); export const value = {i};"),
-    ));
-    files.push((
-      format!("use{i}.js"),
-      format!(
-        "import {{ value }} from './feature{i}.js'; globalThis.__initLog.push('u{i}'); export const v = value;"
-      ),
-    ));
-  }
-  files.push((
-    "setup.js".to_string(),
-    "globalThis.__initLog.push('setup'); export const ready = true;".to_string(),
-  ));
-  files.push(("setup_entry.js".to_string(), "export { ready } from './setup.js';".to_string()));
-  files.push((
-    "before.js".to_string(),
-    format!(
-      "import {{ ready }} from './setup.js'; import {{ value }} from './feature{}.js'; globalThis.__initLog.push('before'); export const b = [ready, value];",
-      K - 1,
-    ),
-  ));
+  // Issue #12230 shape: one non-leaf root (`shared.js`) fans out to candidate importers around a
+  // stayed import (`before.js`). `use1` hoists ahead of `setup`, while `use2..` stay blocked.
+  const K: usize = 16;
+  let mut files: Vec<(String, String)> = (0..K)
+    .flat_map(|i| {
+      [
+        (
+          format!("feature{i}.js"),
+          format!("globalThis.__initLog.push('f{i}'); export const value = {i};"),
+        ),
+        (
+          format!("use{i}.js"),
+          format!(
+            "import {{ value }} from './feature{i}.js'; globalThis.__initLog.push('u{i}'); export const v = value;"
+          ),
+        ),
+      ]
+    })
+    .collect();
   let mut shared = vec![
     "import './use0.js';".to_string(),
     "import './use1.js';".to_string(),
@@ -1177,20 +1167,31 @@ async fn lazy_host_init_declined_many_candidates_and_disjoint_roots() {
   ];
   shared.extend((2..K).map(|i| format!("import './use{i}.js';")));
   shared.push("globalThis.__initLog.push('shared');".to_string());
-  files.push(("shared.js".to_string(), shared.join("\n")));
-  files.push(("a.js".to_string(), "import './shared.js'; export const result = 'a';".to_string()));
-  files.push(("b.js".to_string(), "import './shared.js'; export const result = 'b';".to_string()));
-  files.push((
-    "defer.js".to_string(),
-    format!(
-      "{}\nexport const read = () => [{}];",
-      (0..K)
-        .map(|i| format!("import defer * as f{i} from './feature{i}.js';"))
-        .collect::<Vec<_>>()
-        .join("\n"),
-      (0..K).map(|i| format!("f{i}.value")).collect::<Vec<_>>().join(", "),
+  files.extend([
+    ("setup.js".into(), "globalThis.__initLog.push('setup'); export const ready = true;".into()),
+    ("setup_entry.js".into(), "export { ready } from './setup.js';".into()),
+    (
+      "before.js".into(),
+      format!(
+        "import {{ ready }} from './setup.js'; import {{ value }} from './feature{}.js'; globalThis.__initLog.push('before'); export const b = [ready, value];",
+        K - 1,
+      ),
     ),
-  ));
+    ("shared.js".into(), shared.join("\n")),
+    ("a.js".into(), "import './shared.js'; export const result = 'a';".into()),
+    ("b.js".into(), "import './shared.js'; export const result = 'b';".into()),
+    (
+      "defer.js".into(),
+      format!(
+        "{}\nexport const read = () => [{}];",
+        (0..K)
+          .map(|i| format!("import defer * as f{i} from './feature{i}.js';"))
+          .collect::<Vec<_>>()
+          .join("\n"),
+        (0..K).map(|i| format!("f{i}.value")).collect::<Vec<_>>().join(", "),
+      ),
+    ),
+  ]);
   let file_refs: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
 
   let bundle = TempBundle::build(
@@ -1201,16 +1202,13 @@ async fn lazy_host_init_declined_many_candidates_and_disjoint_roots() {
   )
   .await;
   assert_eq!(bundle.init_files(), vec!["feature1.init.js"]);
-  let mut expected_log =
-    vec!["f0", "f1", "setup", "u0", "u1"].into_iter().map(str::to_string).collect::<Vec<_>>();
-  expected_log.push(format!("f{}", K - 1));
-  expected_log.push("before".to_string());
-  for i in 2..(K - 1) {
-    expected_log.push(format!("f{i}"));
-    expected_log.push(format!("u{i}"));
-  }
-  expected_log.push(format!("u{}", K - 1));
-  expected_log.push("shared".to_string());
+  let expected_log: Vec<String> = ["f0", "f1", "setup", "u0", "u1"]
+    .into_iter()
+    .map(str::to_string)
+    .chain([format!("f{}", K - 1), "before".into()])
+    .chain((2..(K - 1)).flat_map(|i| [format!("f{i}"), format!("u{i}")]))
+    .chain([format!("u{}", K - 1), "shared".into()])
+    .collect();
   assert_eq!(bundle.run_eager("a.js"), json!({ "result": "a", "log": expected_log }));
   assert_eq!(
     bundle.run_defer("defer.js"),

@@ -203,6 +203,10 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   /// `import()`. The flag is `true` when the call has a second argument, and `false` when
   /// `output.dynamicImportInCjs` keeps the native `import()`.
   pub lowered_external_dynamic_defer_imports: Vec<(Span, bool)>,
+  /// Member expression `NodeId` currently handled by an enclosing `AssignmentExpression` or
+  /// `UpdateExpression` deferred-write lowering, so `visit_simple_assignment_target` leaves it
+  /// intact instead of replacing it with a setter target.
+  pub skip_deferred_write_target: Option<NodeId>,
 }
 
 impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {

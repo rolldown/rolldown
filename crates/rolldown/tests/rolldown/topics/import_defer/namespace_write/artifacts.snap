@@ -15,12 +15,27 @@ function init_log() {
 	}), () => []))(arguments[0]);
 }
 // x.js
-var x_exports = /* @__PURE__ */ __exportAll({ value: () => 1 });
-var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports);
+var x_exports = /* @__PURE__ */ __exportAll({
+	nil: () => null,
+	obj: () => obj,
+	value: () => 1,
+	zero: () => 0
+});
+var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports), obj;
 function init_x() {
 	return (init_x = __esmState((() => {
 		init_log(init_x);
 		log.push("x");
+		obj = { count: 1 };
+	}), () => [init_log]))(arguments[0]);
+}
+// y.js
+var y_exports = /* @__PURE__ */ __exportAll({ value: () => 10 });
+var y_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_y), y_exports), y_exports);
+function init_y() {
+	return (init_y = __esmState((() => {
+		init_log(init_y);
+		log.push("y");
 	}), () => [init_log]))(arguments[0]);
 }
 // main.js
@@ -34,17 +49,288 @@ const errorName = (fn) => {
 	}
 };
 const setError = errorName(() => {
-	x_deferred.value = 2;
+	x_deferred.value = (log.push("rhs"), 2);
 });
+const computedSetError = errorName(() => {
+	x_deferred["value"] = 3;
+});
+const destructureError = errorName(() => {
+	[x_deferred.value] = [4];
+});
+const objectDestructureError = errorName(() => {
+	({a: x_deferred.value} = { a: 4 });
+});
+const emptyForOfError = errorName(() => {
+	for (x_deferred.value of []) log.push("empty-for-of");
+});
+const forOfError = errorName(() => {
+	for (x_deferred.value of [5]) log.push("for-of-body");
+});
+const emptyForInError = errorName(() => {
+	for (x_deferred.value in {}) log.push("empty-for-in");
+});
+const forInError = errorName(() => {
+	for (x_deferred.value in { k: 1 }) log.push("for-in-body");
+});
+const reflectSetResult = Reflect.set(x_deferred, "value", 6);
+const reflectDeleteThenResult = Reflect.deleteProperty(y_deferred, "then");
+const deleteThenResult = delete y_deferred.then;
 const afterSet = [...log];
 const updateError = errorName(() => {
 	x_deferred.value += 1;
 });
 const afterUpdate = [...log];
+const incrementError = errorName(() => {
+	x_deferred.value++;
+});
+const andShortCircuit = x_deferred.zero &&= (log.push("and-short"), 2);
+const andAssignError = errorName(() => {
+	x_deferred.value &&= (log.push("and-run"), 2);
+});
+const orShortCircuit = x_deferred.value ||= (log.push("or-short"), 2);
+const orAssignError = errorName(() => {
+	x_deferred.zero ||= (log.push("or-run"), 2);
+});
+const nullishShortCircuit = x_deferred.zero ??= (log.push("nullish-short"), 2);
+const nullishAssignError = errorName(() => {
+	x_deferred.nil ??= (log.push("nullish-run"), 2);
+});
+const deleteMissingResult = delete y_deferred.missing;
+const afterDeleteMissing = [...log];
+const negatedDeleteMissingResult = !delete y_deferred.missing;
+const deleteOptionalMissingResult = delete y_deferred?.missing;
+const reflectDeleteMissingResult = Reflect.deleteProperty(y_deferred, "missing");
+const reflectDeleteValueResult = Reflect.deleteProperty(y_deferred, "value");
 const deleteError = errorName(() => {
-	delete x_deferred.value;
+	delete y_deferred.value;
+});
+const deleteOptionalError = errorName(() => {
+	delete y_deferred?.value;
+});
+x_deferred.obj.count = 2;
+x_deferred.obj.count += 1;
+x_deferred.obj.extra = 1;
+const deleteExportedPropResult = delete x_deferred.obj.extra;
+const objCount = (__esmDefer(init_x), obj).count;
+const dynamicKey = "value";
+const dynamicSetError = errorName(() => {
+	x_deferred[dynamicKey] = 7;
+});
+const alias = x_deferred;
+const aliasedSetError = errorName(() => {
+	alias.value = 8;
 });
 const value = (__esmDefer(init_x), 1);
-export { afterSet, afterUpdate, deleteError, setError, updateError, value };
+const yValue = (__esmDefer(init_y), 10);
+const finalLog = [...log];
+export { afterDeleteMissing, afterSet, afterUpdate, aliasedSetError, andAssignError, andShortCircuit, computedSetError, deleteError, deleteExportedPropResult, deleteMissingResult, deleteOptionalError, deleteOptionalMissingResult, deleteThenResult, destructureError, dynamicSetError, emptyForInError, emptyForOfError, finalLog, forInError, forOfError, incrementError, negatedDeleteMissingResult, nullishAssignError, nullishShortCircuit, objCount, objectDestructureError, orAssignError, orShortCircuit, reflectDeleteMissingResult, reflectDeleteThenResult, reflectDeleteValueResult, reflectSetResult, setError, updateError, value, yValue };
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// log.js
+var log;
+function init_log() {
+	return (init_log = __esmState((() => {
+		log = [];
+	}), () => []))(arguments[0]);
+}
+// x.js
+var x_exports = /* @__PURE__ */ __exportAll({
+	nil: () => null,
+	obj: () => obj,
+	value: () => 1,
+	zero: () => 0
+});
+var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports), obj;
+function init_x() {
+	return (init_x = __esmState((() => {
+		init_log(init_x);
+		log.push("x");
+		obj = { count: 1 };
+	}), () => [init_log]))(arguments[0]);
+}
+// y.js
+var y_exports = /* @__PURE__ */ __exportAll({ value: () => 10 });
+var y_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_y), y_exports), y_exports);
+function init_y() {
+	return (init_y = __esmState((() => {
+		init_log(init_y);
+		log.push("y");
+	}), () => [init_log]))(arguments[0]);
+}
+// main.js
+init_log();
+const errorName = (fn) => {
+	try {
+		fn();
+		return "none";
+	} catch (error) {
+		return error.constructor.name;
+	}
+};
+const setError = errorName(() => {
+	x_deferred.value = (log.push("rhs"), 2), (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const computedSetError = errorName(() => {
+	x_deferred["value"] = 3, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const destructureError = errorName(() => {
+	[{ set _(_) {
+		throw new TypeError("Cannot modify a module namespace object");
+	} }._] = [4];
+});
+const objectDestructureError = errorName(() => {
+	({a: { set _(_) {
+		throw new TypeError("Cannot modify a module namespace object");
+	} }._} = { a: 4 });
+});
+const emptyForOfError = errorName(() => {
+	for ({ set _(_) {
+		throw new TypeError("Cannot modify a module namespace object");
+	} }._ of []) log.push("empty-for-of");
+});
+const forOfError = errorName(() => {
+	for ({ set _(_) {
+		throw new TypeError("Cannot modify a module namespace object");
+	} }._ of [5]) log.push("for-of-body");
+});
+const emptyForInError = errorName(() => {
+	for ({ set _(_) {
+		throw new TypeError("Cannot modify a module namespace object");
+	} }._ in {}) log.push("empty-for-in");
+});
+const forInError = errorName(() => {
+	for ({ set _(_) {
+		throw new TypeError("Cannot modify a module namespace object");
+	} }._ in { k: 1 }) log.push("for-in-body");
+});
+const reflectSetResult = Reflect.set(x_deferred, "value", 6);
+const reflectDeleteThenResult = Reflect.deleteProperty(y_deferred, "then");
+const deleteThenResult = delete y_deferred.then || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
+const afterSet = [...log];
+const updateError = errorName(() => {
+	x_deferred.value += 1, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const afterUpdate = [...log];
+const incrementError = errorName(() => {
+	x_deferred.value++, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const andShortCircuit = x_deferred.zero &&= (log.push("and-short"), (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})());
+const andAssignError = errorName(() => {
+	x_deferred.value &&= (log.push("and-run"), (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})());
+});
+const orShortCircuit = x_deferred.value ||= (log.push("or-short"), (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})());
+const orAssignError = errorName(() => {
+	x_deferred.zero ||= (log.push("or-run"), (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})());
+});
+const nullishShortCircuit = x_deferred.zero ??= (log.push("nullish-short"), (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})());
+const nullishAssignError = errorName(() => {
+	x_deferred.nil ??= (log.push("nullish-run"), (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})());
+});
+const deleteMissingResult = delete y_deferred.missing || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
+const afterDeleteMissing = [...log];
+const negatedDeleteMissingResult = !(delete y_deferred.missing || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})());
+const deleteOptionalMissingResult = delete y_deferred?.missing || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
+const reflectDeleteMissingResult = Reflect.deleteProperty(y_deferred, "missing");
+const reflectDeleteValueResult = Reflect.deleteProperty(y_deferred, "value");
+const deleteError = errorName(() => {
+	delete y_deferred.value || (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const deleteOptionalError = errorName(() => {
+	delete y_deferred?.value || (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+x_deferred.obj.count = 2;
+x_deferred.obj.count += 1;
+x_deferred.obj.extra = 1;
+const deleteExportedPropResult = delete x_deferred.obj.extra;
+const objCount = (__esmDefer(init_x), obj).count;
+const dynamicKey = "value";
+const dynamicSetError = errorName(() => {
+	x_deferred[dynamicKey] = 7;
+});
+const alias = x_deferred;
+const aliasedSetError = errorName(() => {
+	alias.value = 8;
+});
+const value = (__esmDefer(init_x), 1);
+const yValue = (__esmDefer(init_y), 10);
+const finalLog = [...log];
+exports.afterDeleteMissing = afterDeleteMissing;
+exports.afterSet = afterSet;
+exports.afterUpdate = afterUpdate;
+exports.aliasedSetError = aliasedSetError;
+exports.andAssignError = andAssignError;
+exports.andShortCircuit = andShortCircuit;
+exports.computedSetError = computedSetError;
+exports.deleteError = deleteError;
+exports.deleteExportedPropResult = deleteExportedPropResult;
+exports.deleteMissingResult = deleteMissingResult;
+exports.deleteOptionalError = deleteOptionalError;
+exports.deleteOptionalMissingResult = deleteOptionalMissingResult;
+exports.deleteThenResult = deleteThenResult;
+exports.destructureError = destructureError;
+exports.dynamicSetError = dynamicSetError;
+exports.emptyForInError = emptyForInError;
+exports.emptyForOfError = emptyForOfError;
+exports.finalLog = finalLog;
+exports.forInError = forInError;
+exports.forOfError = forOfError;
+exports.incrementError = incrementError;
+exports.negatedDeleteMissingResult = negatedDeleteMissingResult;
+exports.nullishAssignError = nullishAssignError;
+exports.nullishShortCircuit = nullishShortCircuit;
+exports.objCount = objCount;
+exports.objectDestructureError = objectDestructureError;
+exports.orAssignError = orAssignError;
+exports.orShortCircuit = orShortCircuit;
+exports.reflectDeleteMissingResult = reflectDeleteMissingResult;
+exports.reflectDeleteThenResult = reflectDeleteThenResult;
+exports.reflectDeleteValueResult = reflectDeleteValueResult;
+exports.reflectSetResult = reflectSetResult;
+exports.setError = setError;
+exports.updateError = updateError;
+exports.value = value;
+exports.yValue = yValue;
 
 ```

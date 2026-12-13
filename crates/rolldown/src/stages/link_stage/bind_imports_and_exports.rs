@@ -11,8 +11,8 @@ use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportRecordIdx, ImportRecordMeta, IndexModules, LocalExport,
   MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution, MemberExprWriteKind,
   Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule, OutputFormat,
-  ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef,
-  SymbolRef, SymbolRefDb, SymbolRefFlags,
+  ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos, StrictMode,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_error::{
   AmbiguousExternalNamespaceModule, BuildDiagnostic, Diagnostics, EventKindSwitcher,
@@ -1052,9 +1052,18 @@ impl LinkStage<'_> {
           let mut written_cjs_exports: Vec<SymbolRef> = vec![];
           let mut star_reexport_consumptions: Vec<MemberReadConsumption> = vec![];
           let mut deferred_access_targets = FxHashMap::default();
+          let mut deferred_namespace_writes = FxHashMap::default();
           let deferred_cjs_namespace_imports =
             &self.metas[module.idx].deferred_cjs_namespace_imports;
           let import_defer = self.options.experimental.is_import_defer_enabled();
+          let enforce_deferred_namespace_writes = import_defer
+            && !self.options.format.is_esm()
+            && !matches!(self.options.strict, StrictMode::Always);
+          let is_deferred_namespace_symbol = |sym: SymbolRef| {
+            let meta = &self.metas[sym.owner];
+            meta.deferred_namespace_ref == Some(sym)
+              || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+          };
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
             stmt_info.referenced_symbols.iter().for_each(|symbol_ref| {
               // `depended_refs` is used to store necessary symbols that must be included once the resolved symbol gets included
@@ -1079,6 +1088,12 @@ impl LinkStage<'_> {
                   // cannot assign `import_x` of the other module.
                   if meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == canonical_ref)
                   {
+                    if enforce_deferred_namespace_writes
+                      && member_expr_ref.prop_and_span_list.len() == 1
+                      && let Some(write_kind) = member_expr_ref.write_target
+                    {
+                      deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+                    }
                     return;
                   }
                   (meta.deferred_namespace_ref == Some(canonical_ref))
@@ -1098,6 +1113,12 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
+                    if enforce_deferred_namespace_writes
+                      && member_expr_ref.prop_and_span_list.len() == 1
+                      && let Some(write_kind) = member_expr_ref.write_target
+                    {
+                      deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+                    }
                     return;
                   }
                   // The key `then` of a deferred namespace is always absent, and reading it
@@ -1297,6 +1318,14 @@ impl LinkStage<'_> {
                   cursor += 1;
                   is_namespace_ref = canonical_ref_owner.namespace_object_ref == canonical_ref;
                 }
+                if enforce_deferred_namespace_writes
+                  && cursor > 0
+                  && cursor + 1 == member_expr_ref.prop_and_span_list.len()
+                  && let Some(write_kind) = member_expr_ref.write_target
+                  && is_deferred_namespace_symbol(canonical_ref)
+                {
+                  deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+                }
                 let mut target_commonjs_exported_symbol = None;
                 // Although the last one may not be a namespace ref, but it may reference a cjs
                 // import record namespace, which may reference a export in commonjs module.
@@ -1489,11 +1518,18 @@ impl LinkStage<'_> {
             written_cjs_exports,
             star_reexport_consumptions,
             deferred_access_targets,
+            deferred_namespace_writes,
           )
         }
-        Module::External(_) => {
-          (FxHashMap::default(), FxHashMap::default(), vec![], vec![], vec![], FxHashMap::default())
-        }
+        Module::External(_) => (
+          FxHashMap::default(),
+          FxHashMap::default(),
+          vec![],
+          vec![],
+          vec![],
+          FxHashMap::default(),
+          FxHashMap::default(),
+        ),
       })
       .collect::<Vec<_>>();
 
@@ -1506,7 +1542,7 @@ impl LinkStage<'_> {
     // `cjs[name] = value`, or writes through `ns.default`), bail out all CJS exports of the
     // target module since we can't determine which specific property is affected.
     let mut written_cjs_export_symbols: Vec<SymbolRef> = Vec::new();
-    for (meta, (_, _, _, written_cjs_exports, _, _)) in
+    for (meta, (_, _, _, written_cjs_exports, _, _, _)) in
       self.metas.iter().zip(resolved_meta_data.iter())
     {
       written_cjs_export_symbols.extend(written_cjs_exports);
@@ -1537,7 +1573,7 @@ impl LinkStage<'_> {
     // retains each recorded path while its reading statement is included.
     if strict_execution_order {
       let mut recorded = FxHashSet::default();
-      for (module, (_, _, _, _, star_reexport_consumptions, _)) in
+      for (module, (_, _, _, _, star_reexport_consumptions, _, _)) in
         self.module_table.modules.iter().zip(&resolved_meta_data)
       {
         for (stmt_info_idx, resolved, steps) in star_reexport_consumptions {
@@ -1578,11 +1614,13 @@ impl LinkStage<'_> {
           _,
           _,
           deferred_access_targets,
+          deferred_namespace_writes,
         ),
       )| {
         meta.resolved_member_expr_refs = resolved_map;
         meta.folded_namespace_in_checks = folded_namespace_in_checks;
         meta.deferred_access_targets = deferred_access_targets;
+        meta.deferred_namespace_writes = deferred_namespace_writes;
         meta.dependencies.extend(side_effects_dependency);
       },
     );

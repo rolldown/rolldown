@@ -44,8 +44,11 @@ pub struct MemberExprRef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MemberExprWriteKind {
-  /// `ns.a = 1`, `ns.a++`, `[ns.a] = []`, `for (ns.a of [])`
+  /// Unconditional assignment: `ns.a = 1`, `ns.a += 1`, `ns.a++`, `[ns.a] = []`
   Assign,
+  /// Assignment that may skip writing at runtime: `ns.a ||= 1`, `ns.a &&= 1`, `ns.a ??= 1`,
+  /// `for (ns.a of items)`, `for (ns.a in obj)`
+  ConditionalAssign,
   /// `delete ns.a`, `delete ns?.a`
   Delete,
 }

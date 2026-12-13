@@ -27,7 +27,9 @@ use rolldown_sourcemap::{Source, SourceJoiner, SourceMap};
 use rolldown_utils::{concat_string, ecmascript::escape_line_terminators, indexmap::FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::format::utils::{external_import_kind, is_use_strict_directive};
+use super::format::utils::{
+  external_import_kind, is_use_strict_directive, render_chunk_directives,
+};
 use super::format::{cjs::render_cjs, esm::render_esm, iife::render_iife, umd::render_umd};
 
 pub type RenderedModuleSources = Vec<RenderedModuleSource>;
@@ -342,36 +344,49 @@ impl<'a> EcmaGenerator<'a> {
 
     // In non-ESM output, a Proxy `set` or `deleteProperty` trap returning `false` throws
     // `TypeError` only in strict mode. Emit `"use strict"` under `output.strict: 'auto'` when
-    // every non-runtime module in the chunk is ESM or already strict and no emitted addon adds
-    // code; otherwise report `ASSIGN_TO_IMPORT` for unconditional writes outside nested strict
-    // scopes. See internal-docs/import-defer/implementation.md.
-    if ctx.options.experimental.is_import_defer_enabled()
-      && !ctx.options.format.is_esm()
-      && !directives.iter().any(|d| is_use_strict_directive(d))
-    {
-      let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
-      let addons_allow_strict = [
-        banner.as_deref(),
-        intro.as_deref(),
-        outro.as_deref(),
-        footer.as_deref(),
-        post_banner.as_deref(),
-        post_footer.as_deref(),
-      ]
-      .into_iter()
-      .all(addon_is_whitespace_or_comments);
-      if matches!(ctx.options.strict, StrictMode::Auto)
-        && writes.needs_strict
-        && addons_allow_strict
-        && chunk_can_emit_use_strict(
-          &ctx.link_output.module_table.modules,
-          ctx.link_output.runtime.id(),
-          ctx.chunk,
-        )
-      {
-        directives.insert(0, "\"use strict\"");
-      } else {
-        self.warnings.extend(writes.diagnostics);
+    // the chunk does not already have a strict directive prologue, every non-runtime module in
+    // the chunk is ESM or already strict, and no emitted addon adds code; otherwise report
+    // `ASSIGN_TO_IMPORT` for unconditional writes outside nested strict scopes.
+    // See internal-docs/import-defer/implementation.md.
+    if ctx.options.experimental.is_import_defer_enabled() && !ctx.options.format.is_esm() {
+      let already_strict_without_banner = banner.is_none()
+        && post_banner.is_none()
+        && directives.iter().any(|d| is_use_strict_directive(d));
+      if !already_strict_without_banner {
+        let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
+        if writes.needs_strict
+          && !chunk_has_strict_prologue(
+            ctx.options.format,
+            hashbang,
+            post_banner.as_deref(),
+            banner.as_deref(),
+            &directives,
+            intro.as_deref(),
+          )
+        {
+          let addons_allow_strict = [
+            banner.as_deref(),
+            intro.as_deref(),
+            outro.as_deref(),
+            footer.as_deref(),
+            post_banner.as_deref(),
+            post_footer.as_deref(),
+          ]
+          .into_iter()
+          .all(addon_is_whitespace_or_comments);
+          if matches!(ctx.options.strict, StrictMode::Auto)
+            && addons_allow_strict
+            && chunk_can_emit_use_strict(
+              &ctx.link_output.module_table.modules,
+              ctx.link_output.runtime.id(),
+              ctx.chunk,
+            )
+          {
+            directives.insert(0, "\"use strict\"");
+          } else {
+            self.warnings.extend(writes.diagnostics);
+          }
+        }
       }
     }
 
@@ -558,6 +573,63 @@ enum DeferredWriteEffect {
   NeedsStrictOnly,
 }
 
+fn source_has_use_strict_prologue(source: &str) -> bool {
+  let allocator = oxc::allocator::Allocator::default();
+  let ret = oxc::parser::Parser::new(&allocator, source, oxc::span::SourceType::cjs()).parse();
+  ret.program.has_use_strict_directive()
+}
+
+fn chunk_has_strict_prologue(
+  format: OutputFormat,
+  hashbang: Option<&str>,
+  post_banner: Option<&str>,
+  banner: Option<&str>,
+  directives: &[&str],
+  intro: Option<&str>,
+) -> bool {
+  let mut prefix = String::new();
+  let push_part = |buf: &mut String, part: &str| {
+    if !part.is_empty() {
+      if !buf.is_empty() {
+        buf.push('\n');
+      }
+      buf.push_str(part);
+    }
+  };
+  if let Some(hashbang) = hashbang
+    && !matches!(format, OutputFormat::Umd)
+  {
+    push_part(&mut prefix, hashbang);
+  }
+  if let Some(post_banner) = post_banner {
+    push_part(&mut prefix, post_banner);
+  }
+  if let Some(banner) = banner {
+    push_part(&mut prefix, banner);
+  }
+  if !directives.is_empty() {
+    push_part(&mut prefix, &render_chunk_directives(directives.iter()));
+  }
+  if matches!(format, OutputFormat::Cjs)
+    && let Some(intro) = intro
+  {
+    push_part(&mut prefix, intro);
+  }
+  if !prefix.is_empty() {
+    // In IIFE and UMD, the wrapper starts with `(function(...) {` right after the file-level
+    // prefix, so an unterminated `"use strict"` without a semicolon is parsed as a call.
+    if matches!(format, OutputFormat::Iife | OutputFormat::Umd) {
+      push_part(&mut prefix, "(function(){})();");
+    }
+    if source_has_use_strict_prologue(&prefix) {
+      return true;
+    }
+  }
+  // In IIFE and UMD, `intro` is emitted at the very start of the wrapper factory body.
+  matches!(format, OutputFormat::Iife | OutputFormat::Umd)
+    && intro.is_some_and(|intro| !intro.is_empty() && source_has_use_strict_prologue(intro))
+}
+
 fn addon_is_whitespace_or_comments(addon: Option<&str>) -> bool {
   let Some(mut rest) = addon else {
     return true;
@@ -640,6 +712,7 @@ fn classify_deferred_namespace_write(
   };
   let cjs_target_effect = |prop: &MemberExprProp| match write_kind {
     MemberExprWriteKind::Assign => Some(DeferredWriteEffect::AlwaysInvalid(make_diag(prop))),
+    MemberExprWriteKind::ConditionalAssign => Some(DeferredWriteEffect::NeedsStrictOnly),
     MemberExprWriteKind::Delete => {
       (prop.name.as_str() != "then").then_some(DeferredWriteEffect::NeedsStrictOnly)
     }
@@ -670,6 +743,7 @@ fn classify_deferred_namespace_write(
       }
       return match write_kind {
         MemberExprWriteKind::Assign => Some(DeferredWriteEffect::AlwaysInvalid(make_diag(prop))),
+        MemberExprWriteKind::ConditionalAssign => Some(DeferredWriteEffect::NeedsStrictOnly),
         MemberExprWriteKind::Delete => {
           if cur_is_deferred && prop.name.as_str() == "then" {
             return None;
@@ -778,6 +852,9 @@ fn collect_chunk_deferred_namespace_writes(
                 Some(write.import_decl_span),
                 Some(write.imported_name.clone()),
               ));
+            }
+            MemberExprWriteKind::ConditionalAssign => {
+              result.needs_strict = true;
             }
             MemberExprWriteKind::Delete => {
               // Lone surrogates are never valid static ESM export names, so `delete` on a static

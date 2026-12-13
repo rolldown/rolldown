@@ -1440,7 +1440,7 @@ export const result = {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deferred_namespace_write_non_esm_assign_to_import() {
+async fn deferred_namespace_write_non_esm_addons_and_conditional() {
   // Comment-only addons still allow automatic chunk-level `"use strict"`, while addons containing
   // code (such as a sloppy `intro` with `with`) block it and fall back to `ASSIGN_TO_IMPORT`.
   let comment_banner_bundle = TempBundle::build(
@@ -1483,6 +1483,100 @@ async fn deferred_namespace_write_non_esm_assign_to_import() {
   .expect("expected ASSIGN_TO_IMPORT when code in intro prevents chunk-level use strict");
   assert_eq!(sloppy_intro_err, vec!["ASSIGN_TO_IMPORT"]);
 
+  // A `"use strict"` directive supplied by `banner`, `intro`, or `postBanner` already activates
+  // strict mode in output order, while a CJS `intro` directive after code in `banner` does not.
+  let addon_strict_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export let a = 1;"),
+    (
+      "main.js",
+      "import defer * as ns from './x.js'; export const run = () => { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } };",
+    ),
+  ];
+  for (name, options) in [
+    (
+      "banner",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        banner: Some(AddonOutputOption::String(Some("/* header */\n\"use strict\";".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "intro",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        intro: Some(AddonOutputOption::String(Some("\"use strict\";".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "post-banner",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        post_banner: Some(AddonOutputOption::String(Some("\"use strict\";".to_string()))),
+        ..Default::default()
+      },
+    ),
+  ] {
+    let bundle = TempBundle::build(
+      &format!("ns-write-strict-{name}"),
+      &addon_strict_files,
+      &["main"],
+      options,
+    )
+    .await;
+    assert_eq!(bundle.assets["main.js"].matches("use strict").count(), 1, "{name}");
+    assert_eq!(
+      bundle.run_node(
+        "main.js",
+        "",
+        "console.log(JSON.stringify({ err: mod.run(), log: globalThis.__initLog }));",
+      ),
+      json!({ "err": "TypeError", "log": [] }),
+      "{name}",
+    );
+  }
+
+  let shadowed_intro_err = TempBundle::try_build(
+    "ns-write-banner-before-intro-strict",
+    &addon_strict_files,
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      banner: Some(AddonOutputOption::String(Some("globalThis.__banner = 1;".to_string()))),
+      intro: Some(AddonOutputOption::String(Some("\"use strict\";".to_string()))),
+      ..Default::default()
+    },
+  )
+  .await
+  .err()
+  .expect("expected ASSIGN_TO_IMPORT when banner code precedes CJS intro directive");
+  assert_eq!(shadowed_intro_err, vec!["ASSIGN_TO_IMPORT"]);
+
+  // Pure-strict `strict: 'auto'` still emits `"use strict"` for logical assignments and `for-of`
+  // so branches that reach the setter throw `TypeError`.
+  let conditional_strict = TempBundle::build(
+    "ns-write-conditional-auto",
+    &[
+      ("x.js", "globalThis.__initLog.push('x'); export let zero = 0; export let one = 1;"),
+      (
+        "main.js",
+        "import defer * as ns from './x.js'; const err = (fn) => { try { fn(); return 'none'; } catch (e) { return e.constructor.name; } }; export const result = [ns.one ||= 2, err(() => { ns.zero ||= 2; }), err(() => { for (ns.one of [2]) {} })];",
+      ),
+    ],
+    &["main"],
+    BundlerOptions { format: Some(OutputFormat::Cjs), ..Default::default() },
+  )
+  .await;
+  assert!(conditional_strict.assets["main.js"].starts_with("\"use strict\";"));
+  assert_eq!(
+    conditional_strict.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
+    json!([1, "TypeError", "TypeError"]),
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_assign_to_import() {
   // `output.strict: false` reports `ASSIGN_TO_IMPORT` in `cjs`, `iife`, and `umd`.
   let write_cases: &[(&str, &[(&str, &str)])] = &[
     (
@@ -1663,7 +1757,12 @@ const fnErr = err(() => strictFn());
 const arrowErr = err(() => strictArrow());
 const nestedThenErr = err(() => { thenNs.then.a = 2; });
 const nestedThenDel = delete thenNs.then?.a;
+const thenAndShort = (ns.then &&= (globalThis.__initLog.push('rhs'), 2));
+for (ns.val of []) {}
+for ([ns.val] of []) {}
 const logBeforeEval = [...globalThis.__initLog];
+const orShort = (ns.val ||= (globalThis.__initLog.push('rhs'), 2));
+const nullishShort = (ns.val ??= (globalThis.__initLog.push('rhs'), 2));
 ns.obj.a = 2;
 cjsNs.obj.a = 3;
 export const result = {
@@ -1673,7 +1772,10 @@ export const result = {
   arrowErr,
   nestedThenErr,
   nestedThenDel,
+  thenAndShort: thenAndShort === undefined,
   logBeforeEval,
+  orShort,
+  nullishShort,
   val: ns.val,
   objA: ns.obj.a,
   cjsObjA: cjsNs.obj.a,
@@ -1725,7 +1827,10 @@ export const result = {
         "arrowErr": "TypeError",
         "nestedThenErr": "TypeError",
         "nestedThenDel": true,
+        "thenAndShort": true,
         "logBeforeEval": expected_before,
+        "orShort": 10,
+        "nullishShort": 10,
         "val": 10,
         "objA": 2,
         "cjsObjA": 3,

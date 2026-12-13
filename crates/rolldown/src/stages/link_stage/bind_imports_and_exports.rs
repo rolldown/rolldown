@@ -2530,7 +2530,7 @@ fn namespace_member_write_error(
   }
   let prop = &member_expr_ref.prop_and_span_list[cursor];
   match member_expr_ref.write_target? {
-    MemberExprWriteKind::Assign => {}
+    MemberExprWriteKind::Assign | MemberExprWriteKind::ConditionalAssign => {}
     // Deleting a name that the namespace does not export is legal and returns `true`, so let the
     // caller handle `delete ns.missing` like a read of a missing export.
     MemberExprWriteKind::Delete => {

@@ -106,7 +106,35 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let parent_kind = ancestor(1)?;
     let is_unary_expression_with_delete_operator = |kind: &AstKind| matches!(kind, AstKind::UnaryExpression(expr) if expr.operator == UnaryOperator::Delete);
     if member_expr_kind.is_assigned_to_in_parent(parent_kind) {
-      return Some(MemberExprWriteKind::Assign);
+      let mut is_conditional =
+        matches!(
+          parent_kind,
+          AstKind::AssignmentExpression(expr) if expr.operator.is_logical()
+        ) || matches!(parent_kind, AstKind::ForInStatement(_) | AstKind::ForOfStatement(_));
+      if !is_conditional {
+        // Destructuring assignment target directly inside `for-in` / `for-of` (e.g. `for ([ns.a] of [])`).
+        let mut depth = 1;
+        while let Some(kind) = ancestor(depth) {
+          match kind {
+            AstKind::ArrayAssignmentTarget(_)
+            | AstKind::ObjectAssignmentTarget(_)
+            | AstKind::AssignmentTargetRest(_)
+            | AstKind::AssignmentTargetWithDefault(_)
+            | AstKind::AssignmentTargetPropertyProperty(_)
+            | AstKind::AssignmentTargetPropertyIdentifier(_) => depth += 1,
+            AstKind::ForInStatement(_) | AstKind::ForOfStatement(_) => {
+              is_conditional = true;
+              break;
+            }
+            _ => break,
+          }
+        }
+      }
+      return Some(if is_conditional {
+        MemberExprWriteKind::ConditionalAssign
+      } else {
+        MemberExprWriteKind::Assign
+      });
     }
     // delete namespace.module
     let is_deleted = is_unary_expression_with_delete_operator(parent_kind)

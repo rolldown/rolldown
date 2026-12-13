@@ -49,7 +49,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           }
         }
 
-        if let Some((span, name)) = self.get_span_if_namespace_specifier_updated() {
+        if let Some((span, name, write_kind)) = self.get_span_if_namespace_specifier_updated() {
           // For namespace imports, get the actual imported name (the namespace identifier)
           let imported_name = self.result.symbol_ref_db.symbol_name(symbol_id);
           let is_deferred = named_import
@@ -58,6 +58,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             // A build that keeps the deferral keeps the write. See `EcmaView::import_defer_scan`.
             let write = DeferredNamespaceWrite {
               stmt_idx: self.current_stmt_idx,
+              object_ref: symbol_ref,
+              write_kind,
+              in_strict_scope: self.is_in_nested_strict_scope(),
               span,
               name: name.display().to_string().into(),
               import_decl_span,
@@ -112,17 +115,32 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     is_deleted.then_some(MemberExprWriteKind::Delete)
   }
 
-  pub fn get_span_if_namespace_specifier_updated(&self) -> Option<(Span, JSStr<'ast>)> {
+  /// Returns `true` when the current node is inside a nested strict scope (`class` or a
+  /// function/arrow with a `"use strict"` directive) that stays strict inside a sloppy chunk.
+  pub fn is_in_nested_strict_scope(&self) -> bool {
+    self.visit_path.iter().any(|kind| match kind {
+      AstKind::Class(_) => true,
+      AstKind::Function(func) => {
+        func.body.as_ref().is_some_and(|body| body.has_use_strict_directive())
+      }
+      AstKind::ArrowFunctionExpression(func) => func.body.has_use_strict_directive(),
+      _ => false,
+    })
+  }
+
+  pub fn get_span_if_namespace_specifier_updated(
+    &self,
+  ) -> Option<(Span, JSStr<'ast>, MemberExprWriteKind)> {
     let ancestor_cursor = self.visit_path.len() - 1;
     let parent_node = self.visit_path.get(ancestor_cursor)?;
     if let Some(member_expr_kind) = parent_node.as_member_expression_kind() {
-      if self.member_expr_write_kind(ancestor_cursor).is_some() {
+      if let Some(write_kind) = self.member_expr_write_kind(ancestor_cursor) {
         return match member_expr_kind {
           MemberExpressionKind::Computed(expr) => match &expr.expression {
-            Expression::StringLiteral(lit) => Some((lit.span, lit.value)),
+            Expression::StringLiteral(lit) => Some((lit.span, lit.value, write_kind)),
             Expression::TemplateLiteral(lit) => {
               if lit.quasis.len() == 1 {
-                lit.quasis[0].value.cooked.map(|cooked| (lit.span, cooked))
+                lit.quasis[0].value.cooked.map(|cooked| (lit.span, cooked, write_kind))
               } else {
                 None
               }
@@ -130,7 +148,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             _ => None,
           },
           MemberExpressionKind::Static(expr) => {
-            Some((expr.property.span, expr.property.name.into()))
+            Some((expr.property.span, expr.property.name.into(), write_kind))
           }
           MemberExpressionKind::PrivateField(_) => None,
         };

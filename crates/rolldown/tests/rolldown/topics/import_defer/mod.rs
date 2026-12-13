@@ -6,8 +6,8 @@ use std::{
 };
 
 use rolldown::{
-  Bundler, BundlerOptions, InputItem, IsExternal, OutputFormat, RawMinifyOptions, StrictMode,
-  TreeshakeOptions,
+  AddonOutputOption, Bundler, BundlerOptions, InputItem, IsExternal, OutputFormat,
+  RawMinifyOptions, StrictMode, TreeshakeOptions,
 };
 use rolldown_common::{ModuleSideEffects, Output};
 use serde_json::{Value, json};
@@ -1420,7 +1420,7 @@ export const result = {
       ("t.cjs", "exports.foo = 1; exports.isSloppy = function() { return (function() { return this === globalThis; })(); };"),
       (
         "main.js",
-        "import defer * as ns from './t.cjs'; export const result = [(() => { try { ns.foo = 2; return 'none'; } catch (e) { return e.constructor.name; } })(), ns.isSloppy()];",
+        "import defer * as ns from './t.cjs'; export const result = [(() => { try { ns.foo = 2; return 'none'; } catch (e) { return e.constructor.name; } })(), (() => { try { delete ns.foo; return 'none'; } catch (e) { return e.constructor.name; } })(), delete ns.missing, ns.isSloppy()];",
       ),
     ],
     &["main"],
@@ -1435,12 +1435,54 @@ export const result = {
   assert!(!preserved_cjs_bundle.assets["t.js"].contains("use strict"));
   assert_eq!(
     preserved_cjs_bundle.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
-    json!(["TypeError", true]),
+    json!(["TypeError", "TypeError", true, true]),
   );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deferred_namespace_write_non_esm_assign_to_import_and_controls() {
+async fn deferred_namespace_write_non_esm_assign_to_import() {
+  // Comment-only addons still allow automatic chunk-level `"use strict"`, while addons containing
+  // code (such as a sloppy `intro` with `with`) block it and fall back to `ASSIGN_TO_IMPORT`.
+  let comment_banner_bundle = TempBundle::build(
+    "ns-write-comment-banner",
+    &[
+      ("x.js", "export let a = 1;"),
+      (
+        "main.js",
+        "import defer * as ns from './x.js'; export const run = () => { try { ns.a = 2; return 'none'; } catch (e) { return e.constructor.name; } };",
+      ),
+    ],
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      banner: Some(AddonOutputOption::String(Some("/* header */\n// line\n".to_string()))),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert!(comment_banner_bundle.assets["main.js"].contains("\"use strict\";"));
+  assert_eq!(
+    comment_banner_bundle.run_node("main.js", "", "console.log(JSON.stringify(mod.run()));"),
+    json!("TypeError"),
+  );
+
+  let sloppy_intro_err = TempBundle::try_build(
+    "ns-write-sloppy-intro",
+    &[("x.js", "export let a = 1;"), ("main.js", "import defer * as ns from './x.js'; ns.a = 2;")],
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      intro: Some(AddonOutputOption::String(Some(
+        "with ({ value: 7 }) { globalThis.__initLog.push('intro:' + value); }".to_string(),
+      ))),
+      ..Default::default()
+    },
+  )
+  .await
+  .err()
+  .expect("expected ASSIGN_TO_IMPORT when code in intro prevents chunk-level use strict");
+  assert_eq!(sloppy_intro_err, vec!["ASSIGN_TO_IMPORT"]);
+
   // `output.strict: false` reports `ASSIGN_TO_IMPORT` in `cjs`, `iife`, and `umd`.
   let write_cases: &[(&str, &[(&str, &str)])] = &[
     (
@@ -1581,36 +1623,79 @@ async fn deferred_namespace_write_non_esm_assign_to_import_and_controls() {
     authored_strict.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
     json!([1, "TypeError"]),
   );
+}
 
-  // Control cases: reads, mutations on exported objects, `delete` of absent ESM keys / `then`,
-  // and tree-shaken writes must neither emit `"use strict"` nor report `ASSIGN_TO_IMPORT`.
+#[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_controls() {
+  // Control cases: reads, mutations on exported objects, `delete` of absent/unknown-existence
+  // exports (CJS, lone surrogate, `then`), writes inside nested strict scopes (`class`, `"use strict"`
+  // functions/arrows), intermediate `ns.then.a` chains, sloppy `intro` with class writes, and
+  // tree-shaken writes must neither emit `"use strict"` nor report `ASSIGN_TO_IMPORT`.
   let control_files = [
     (
       "sloppy.cjs",
       "exports.isSloppy = function() { return (function() { return this === globalThis; })(); };",
     ),
-    ("x.js", "export const obj = { a: 1 }; export const val = 10;"),
-    ("t.cjs", "exports.obj = { a: 1 };"),
+    ("leaf.js", "globalThis.__initLog.push('leaf'); export const a = 1;"),
+    (
+      "then_reexport.js",
+      "globalThis.__initLog.push('then_reexport'); export * as then from './leaf.js';",
+    ),
+    ("x.js", "globalThis.__initLog.push('x'); export const obj = { a: 1 }; export const val = 10;"),
+    ("t.cjs", "globalThis.__initLog.push('t'); exports.obj = { a: 1 }; exports.present = 1;"),
     (
       "main.js",
       r"import s from './sloppy.cjs';
 import defer * as ns from './x.js';
 import defer * as cjsNs from './t.cjs';
+import defer * as thenNs from './then_reexport.js';
 function dead() { ns.val = 99; }
+const err = (fn) => { try { fn(); return 'none'; } catch (e) { return e.constructor.name; } };
+class Writer {
+  static run() { ns.val = 2; }
+  static runSurrogate() { ns['\ud800'] = 2; }
+}
+function strictFn() { 'use strict'; ns.val = 2; }
+const strictArrow = () => { 'use strict'; ns.val = 2; };
+const classErr = err(() => Writer.run());
+const classSurrogateErr = err(() => Writer.runSurrogate());
+const fnErr = err(() => strictFn());
+const arrowErr = err(() => strictArrow());
+const nestedThenErr = err(() => { thenNs.then.a = 2; });
+const nestedThenDel = delete thenNs.then?.a;
+const logBeforeEval = [...globalThis.__initLog];
 ns.obj.a = 2;
 cjsNs.obj.a = 3;
-export const result = [
-  ns.val,
-  ns.obj.a,
-  cjsNs.obj.a,
-  delete ns.missing,
-  delete ns.then,
-  delete cjsNs.then,
-  s.isSloppy(),
-];",
+export const result = {
+  classErr,
+  classSurrogateErr,
+  fnErr,
+  arrowErr,
+  nestedThenErr,
+  nestedThenDel,
+  logBeforeEval,
+  val: ns.val,
+  objA: ns.obj.a,
+  cjsObjA: cjsNs.obj.a,
+  delMissingEsm: delete ns.missing,
+  delSurrogateEsm: delete ns['\ud800'],
+  delMissingCjs: delete cjsNs.missing,
+  delThenEsm: delete ns.then,
+  delThenCjs: delete cjsNs.then,
+  sloppy: s.isSloppy(),
+};",
     ),
   ];
-  for strict in [StrictMode::Auto, StrictMode::Never] {
+  for (strict, minify, intro) in [
+    (StrictMode::Auto, None, None),
+    (StrictMode::Never, None, None),
+    (StrictMode::Never, Some(RawMinifyOptions::Bool(true)), None),
+    (
+      StrictMode::Auto,
+      None,
+      Some("with ({ value: 7 }) { globalThis.__initLog.push('intro:' + value); }"),
+    ),
+  ] {
     let bundle = TempBundle::build(
       &format!("controls-{strict:?}"),
       &control_files,
@@ -1618,19 +1703,40 @@ export const result = [
       BundlerOptions {
         format: Some(OutputFormat::Cjs),
         strict: Some(strict),
+        minify: minify.clone(),
+        intro: intro.map(|s| AddonOutputOption::String(Some(s.to_string()))),
         ..Default::default()
       },
     )
     .await;
     assert!(
-      !bundle.assets["main.js"].contains("use strict"),
-      "unexpected strict directive for {strict:?}:\n{}",
+      !bundle.assets["main.js"].starts_with("\"use strict\";")
+        && !bundle.assets["main.js"].starts_with("'use strict';"),
+      "unexpected top-level strict directive for {strict:?} minify={minify:?}:\n{}",
       bundle.assets["main.js"],
     );
+    let expected_before = if intro.is_some() { json!(["intro:7"]) } else { json!([]) };
     assert_eq!(
       bundle.run_node("main.js", "", "console.log(JSON.stringify(mod.result));"),
-      json!([10, 2, 3, true, true, true, true]),
-      "strict={strict:?}",
+      json!({
+        "classErr": "TypeError",
+        "classSurrogateErr": "TypeError",
+        "fnErr": "TypeError",
+        "arrowErr": "TypeError",
+        "nestedThenErr": "TypeError",
+        "nestedThenDel": true,
+        "logBeforeEval": expected_before,
+        "val": 10,
+        "objA": 2,
+        "cjsObjA": 3,
+        "delMissingEsm": true,
+        "delSurrogateEsm": true,
+        "delMissingCjs": true,
+        "delThenEsm": true,
+        "delThenCjs": true,
+        "sloppy": true,
+      }),
+      "strict={strict:?} minify={minify:?} intro={intro:?}",
     );
   }
 }

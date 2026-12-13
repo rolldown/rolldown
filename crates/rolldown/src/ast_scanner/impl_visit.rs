@@ -796,6 +796,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              in_strict_scope: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -819,6 +820,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               }
               // The chain holds the nearest ancestors, so its last prop is at this index.
               let write_target = self.member_expr_write_kind(self.visit_path.len() - props.len());
+              let in_strict_scope = write_target.is_some() && self.is_in_nested_strict_scope();
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -829,6 +831,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
+                in_strict_scope,
               });
             }
           } else if is_member_write

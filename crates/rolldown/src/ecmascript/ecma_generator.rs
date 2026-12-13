@@ -268,33 +268,8 @@ impl<'a> EcmaGenerator<'a> {
       }
       StrictMode::Never => {
         directives.retain(|d| !is_use_strict_directive(d));
-        if ctx.options.experimental.is_import_defer_enabled() && !ctx.options.format.is_esm() {
-          self.warnings.extend(collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk));
-        }
       }
-      StrictMode::Auto => {
-        // In non-ESM output, a Proxy `set` or `deleteProperty` trap returning `false` throws
-        // `TypeError` only in strict mode. Emit `"use strict"` when every non-runtime module in
-        // the chunk is ESM or already strict; otherwise keep `ASSIGN_TO_IMPORT`.
-        // See internal-docs/import-defer/implementation.md.
-        if ctx.options.experimental.is_import_defer_enabled()
-          && !ctx.options.format.is_esm()
-          && !directives.iter().any(|d| is_use_strict_directive(d))
-        {
-          let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
-          if !writes.is_empty() {
-            if chunk_can_emit_use_strict(
-              &ctx.link_output.module_table.modules,
-              ctx.link_output.runtime.id(),
-              ctx.chunk,
-            ) {
-              directives.insert(0, "\"use strict\"");
-            } else {
-              self.warnings.extend(writes);
-            }
-          }
-        }
-      }
+      StrictMode::Auto => {}
     }
 
     let banner = {
@@ -364,6 +339,41 @@ impl<'a> EcmaGenerator<'a> {
       None => None,
     }
     .filter(|footer| !footer.is_empty());
+
+    // In non-ESM output, a Proxy `set` or `deleteProperty` trap returning `false` throws
+    // `TypeError` only in strict mode. Emit `"use strict"` under `output.strict: 'auto'` when
+    // every non-runtime module in the chunk is ESM or already strict and no emitted addon adds
+    // code; otherwise report `ASSIGN_TO_IMPORT` for unconditional writes outside nested strict
+    // scopes. See internal-docs/import-defer/implementation.md.
+    if ctx.options.experimental.is_import_defer_enabled()
+      && !ctx.options.format.is_esm()
+      && !directives.iter().any(|d| is_use_strict_directive(d))
+    {
+      let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
+      let addons_allow_strict = [
+        banner.as_deref(),
+        intro.as_deref(),
+        outro.as_deref(),
+        footer.as_deref(),
+        post_banner.as_deref(),
+        post_footer.as_deref(),
+      ]
+      .into_iter()
+      .all(addon_is_whitespace_or_comments);
+      if matches!(ctx.options.strict, StrictMode::Auto)
+        && writes.needs_strict
+        && addons_allow_strict
+        && chunk_can_emit_use_strict(
+          &ctx.link_output.module_table.modules,
+          ctx.link_output.runtime.id(),
+          ctx.chunk,
+        )
+      {
+        directives.insert(0, "\"use strict\"");
+      } else {
+        self.warnings.extend(writes.diagnostics);
+      }
+    }
 
     // Warn when multiple shebang sources would produce duplicate shebangs in the output.
     // UMD format silently drops the entry hashbang, so it doesn't count as a shebang source.
@@ -533,6 +543,43 @@ impl<'a> EcmaGenerator<'a> {
   }
 }
 
+#[derive(Default)]
+struct ChunkDeferredNamespaceWrites {
+  needs_strict: bool,
+  diagnostics: Vec<BuildDiagnostic>,
+}
+
+enum DeferredWriteEffect {
+  /// Unconditionally invalid on a module namespace (assignment, or `delete` of a known static ESM
+  /// export): emit `"use strict"` if safe, otherwise report `ASSIGN_TO_IMPORT`.
+  AlwaysInvalid(BuildDiagnostic),
+  /// May fail at runtime depending on runtime exports (`delete` on a CommonJS, external, or
+  /// dynamic-export namespace): emit `"use strict"` if safe, otherwise stay on the runtime path.
+  NeedsStrictOnly,
+}
+
+fn addon_is_whitespace_or_comments(addon: Option<&str>) -> bool {
+  let Some(mut rest) = addon else {
+    return true;
+  };
+  loop {
+    rest = rest.trim_start();
+    if rest.is_empty() {
+      return true;
+    }
+    if let Some(after) = rest.strip_prefix("//") {
+      rest = after.split_once(['\n', '\r', '\u{2028}', '\u{2029}']).map_or("", |(_, tail)| tail);
+    } else if let Some(after) = rest.strip_prefix("/*") {
+      let Some((_, tail)) = after.split_once("*/") else {
+        return false;
+      };
+      rest = tail;
+    } else {
+      return false;
+    }
+  }
+}
+
 fn chunk_can_emit_use_strict(modules: &IndexModules, runtime_id: ModuleIdx, chunk: &Chunk) -> bool {
   chunk.modules.iter().all(|&module_idx| {
     if module_idx == runtime_id {
@@ -548,13 +595,30 @@ fn chunk_can_emit_use_strict(modules: &IndexModules, runtime_id: ModuleIdx, chun
   })
 }
 
-fn deferred_namespace_write_error(
+fn is_static_esm_deferred_import(
+  metas: &LinkingMetadataVec,
+  symbol_db: &SymbolRefDb,
+  module: &NormalModule,
+  object_ref: SymbolRef,
+) -> bool {
+  if metas[module.idx].deferred_cjs_namespace_imports.contains_key(&object_ref) {
+    return false;
+  }
+  let canonical = symbol_db.canonical_ref_for(object_ref);
+  let owner_meta = &metas[canonical.owner];
+  owner_meta.deferred_namespace_ref == Some(canonical) && !owner_meta.has_dynamic_exports
+}
+
+fn classify_deferred_namespace_write(
   modules: &IndexModules,
   metas: &LinkingMetadataVec,
   symbol_db: &SymbolRefDb,
   module: &NormalModule,
   member: &MemberExprRef,
-) -> Option<BuildDiagnostic> {
+) -> Option<DeferredWriteEffect> {
+  if member.in_strict_scope {
+    return None;
+  }
   let write_kind = member.write_target?;
   let prop_count = member.prop_and_span_list.len();
   if prop_count == 0 {
@@ -574,19 +638,19 @@ fn deferred_namespace_write_error(
       Some(ArcStr::from(member.object_ref.name(symbol_db))),
     )
   };
-  let cjs_target_error = |prop: &MemberExprProp| {
-    if write_kind == MemberExprWriteKind::Delete && prop.name.as_str() == "then" {
-      return None;
+  let cjs_target_effect = |prop: &MemberExprProp| match write_kind {
+    MemberExprWriteKind::Assign => Some(DeferredWriteEffect::AlwaysInvalid(make_diag(prop))),
+    MemberExprWriteKind::Delete => {
+      (prop.name.as_str() != "then").then_some(DeferredWriteEffect::NeedsStrictOnly)
     }
-    Some(make_diag(prop))
   };
 
   if metas[module.idx].deferred_cjs_namespace_imports.contains_key(&member.object_ref) {
-    return (prop_count == 1).then(|| cjs_target_error(&member.prop_and_span_list[0])).flatten();
+    return (prop_count == 1).then(|| cjs_target_effect(&member.prop_and_span_list[0])).flatten();
   }
   let canonical = symbol_db.canonical_ref_for(member.object_ref);
   if is_deferred_cjs(canonical) {
-    return (prop_count == 1).then(|| cjs_target_error(&member.prop_and_span_list[0])).flatten();
+    return (prop_count == 1).then(|| cjs_target_effect(&member.prop_and_span_list[0])).flatten();
   }
 
   let mut owner_idx = canonical.owner;
@@ -604,18 +668,30 @@ fn deferred_namespace_write_error(
       if !saw_deferred {
         return None;
       }
-      if write_kind == MemberExprWriteKind::Delete {
-        if cur_is_deferred && prop.name.as_str() == "then" {
-          return None;
+      return match write_kind {
+        MemberExprWriteKind::Assign => Some(DeferredWriteEffect::AlwaysInvalid(make_diag(prop))),
+        MemberExprWriteKind::Delete => {
+          if cur_is_deferred && prop.name.as_str() == "then" {
+            return None;
+          }
+          let is_static_esm_export =
+            meta.resolved_exports.get(&prop.name).is_some_and(|export| !export.came_from_commonjs)
+              && meta.sorted_and_non_ambiguous_resolved_exports.contains_key(&prop.name);
+          if is_static_esm_export {
+            Some(DeferredWriteEffect::AlwaysInvalid(make_diag(prop)))
+          } else if meta.has_dynamic_exports {
+            Some(DeferredWriteEffect::NeedsStrictOnly)
+          } else {
+            None
+          }
         }
-        let is_exported =
-          meta.resolved_exports.get(&prop.name).is_some_and(|export| !export.came_from_commonjs)
-            && meta.sorted_and_non_ambiguous_resolved_exports.contains_key(&prop.name);
-        if !is_exported && !meta.has_dynamic_exports {
-          return None;
-        }
-      }
-      return Some(make_diag(prop));
+      };
+    }
+
+    // Reading `then` on a deferred namespace always yields `undefined` without evaluating it, so
+    // any deeper access (`ns.then.a = 2`, `delete ns.then?.a`) does not reach an exported `then`.
+    if cur_is_deferred && prop.name.as_str() == "then" {
+      return None;
     }
 
     let export = meta.resolved_exports.get(&prop.name).filter(|export| {
@@ -625,7 +701,7 @@ fn deferred_namespace_write_error(
     let next = symbol_db.canonical_ref_for(export.symbol_ref);
     if is_deferred_cjs(next) {
       return (cursor + 2 == prop_count)
-        .then(|| cjs_target_error(&member.prop_and_span_list[cursor + 1]))
+        .then(|| cjs_target_effect(&member.prop_and_span_list[cursor + 1]))
         .flatten();
     }
     if metas[next.owner].deferred_namespace_ref == Some(next) {
@@ -645,11 +721,11 @@ fn deferred_namespace_write_error(
 fn collect_chunk_deferred_namespace_writes(
   link_output: &LinkStageOutput,
   chunk: &Chunk,
-) -> Vec<BuildDiagnostic> {
+) -> ChunkDeferredNamespaceWrites {
   let modules = &link_output.module_table.modules;
   let metas = &link_output.metas;
   let symbol_db = &link_output.symbol_db;
-  let mut diagnostics = Vec::new();
+  let mut result = ChunkDeferredNamespaceWrites::default();
   let mut inspected_write_spans = FxHashSet::default();
 
   for &module_idx in &chunk.modules {
@@ -670,10 +746,15 @@ fn collect_chunk_deferred_namespace_writes(
           && let Some(prop) = member.prop_and_span_list.last()
         {
           inspected_write_spans.insert(prop.span);
-          if let Some(diag) =
-            deferred_namespace_write_error(modules, metas, symbol_db, module, member)
-          {
-            diagnostics.push(diag);
+          match classify_deferred_namespace_write(modules, metas, symbol_db, module, member) {
+            Some(DeferredWriteEffect::AlwaysInvalid(diag)) => {
+              result.needs_strict = true;
+              result.diagnostics.push(diag);
+            }
+            Some(DeferredWriteEffect::NeedsStrictOnly) => {
+              result.needs_strict = true;
+            }
+            None => {}
           }
         }
       }
@@ -682,20 +763,34 @@ fn collect_chunk_deferred_namespace_writes(
     // `MemberExprRef` (e.g. lone UTF-16 surrogates like `ns['\ud800'] = 1`).
     if let Some(scan) = module.ecma_view.import_defer_scan.as_deref() {
       for write in &scan.namespace_writes {
-        if meta.stmt_info_included.has_bit(write.stmt_idx)
+        if !write.in_strict_scope
+          && meta.stmt_info_included.has_bit(write.stmt_idx)
           && !inspected_write_spans.contains(&write.span)
         {
-          diagnostics.push(BuildDiagnostic::assign_to_import(
-            module.id.as_arc_str().clone(),
-            module.source.clone(),
-            write.span,
-            write.name.clone(),
-            Some(write.import_decl_span),
-            Some(write.imported_name.clone()),
-          ));
+          match write.write_kind {
+            MemberExprWriteKind::Assign => {
+              result.needs_strict = true;
+              result.diagnostics.push(BuildDiagnostic::assign_to_import(
+                module.id.as_arc_str().clone(),
+                module.source.clone(),
+                write.span,
+                write.name.clone(),
+                Some(write.import_decl_span),
+                Some(write.imported_name.clone()),
+              ));
+            }
+            MemberExprWriteKind::Delete => {
+              // Lone surrogates are never valid static ESM export names, so `delete` on a static
+              // ESM namespace always returns `true`; only CJS/dynamic targets may need strict
+              // mode, and unknown export existence stays on the runtime path.
+              if !is_static_esm_deferred_import(metas, symbol_db, module, write.object_ref) {
+                result.needs_strict = true;
+              }
+            }
+          }
         }
       }
     }
   }
-  diagnostics
+  result
 }

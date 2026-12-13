@@ -37,6 +37,9 @@ pub struct MemberExprRef {
   /// How the recorded expression (`object_ref` plus `prop_and_span_list`) is itself written, if it
   /// is. `ns.a[k] = 1` records only `ns.a`, so `is_write` is true but this is `None`.
   pub write_target: Option<MemberExprWriteKind>,
+  /// Whether this write target is inside a nested strict scope (a `class` or a function/arrow
+  /// with a `"use strict"` directive) that stays strict even inside a sloppy chunk.
+  pub in_strict_scope: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -13,9 +13,10 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
-  ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
-  SymbolRef, dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
+  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, MemberExprWriteKind,
+  ModuleDefFormat, ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags,
+  StmtInfoIdx, SymbolRef, dynamic_import_usage::DynamicImportExportsUsage,
+  side_effects::DeterminedSideEffects,
 };
 
 /// The scan results of a module that change when the build keeps the deferred evaluation of
@@ -38,6 +39,9 @@ pub struct ImportDeferScan {
 #[derive(Debug, Clone)]
 pub struct DeferredNamespaceWrite {
   pub stmt_idx: StmtInfoIdx,
+  pub object_ref: SymbolRef,
+  pub write_kind: MemberExprWriteKind,
+  pub in_strict_scope: bool,
   pub span: Span,
   pub name: ArcStr,
   pub import_decl_span: Span,

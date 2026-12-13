@@ -45,21 +45,31 @@ references. Namespace helper references in dead branches are pruned by their sem
 IDs. Direct-symbol references stay if any reachable use needs the binding. Dependencies without
 a corresponding AST reference are preserved.
 
-In a multi-entry or `preserveModules` build, smart inlining can replace `VALUE` in `x && VALUE`
-(or `if`/`?:` conditions and logical expressions) while another importer still reads the binding in
-`console.log(VALUE)`. The latter keeps the declaration live. The first read must stop contributing a
-dependency before chunk placement or the first importer will import the shared chunk just to
-evaluate it (#12002).
+In a multi-entry build, or a `preserveModules` build when the constant module has more than one
+importer, smart inlining can replace `VALUE` in `x && VALUE` (or `if`/`?:` conditions and logical
+expressions) while another importer still reads the binding in `console.log(VALUE)`. The latter
+keeps the declaration live. The first read must stop contributing a dependency before chunk
+placement or the first importer will import the shared chunk just to evaluate it (#12002).
 
 The pass recognizes direct named imports and direct namespace member reads in the same
 `SmartInlineConst` expression contexts as the finalizer (`&&`/`||`/`??`, `if` tests, and ternary
 tests). It only drops the reference for a shared, unwrapped leaf ESM module (`importers_idx.len() >
-1`, no imports, no side effects, not `ExecutionOrderSensitive`). A plugin setting
-`moduleSideEffects: false` keeps the original dependency because plugins such as Vite's CSS Modules
-plugin use the modules reachable through the chunk graph to collect CSS (#12231). The
-`PluginSetModuleSideEffectsFalse` flag distinguishes a plugin `false` verdict from
-`treeshake.moduleSideEffects: false` or `package.json#sideEffects`, without being tripped by
-resolver plugins that forward `this.resolve()` (`moduleSideEffects: true`).
+1`, no imports, no side effects, not `ExecutionOrderSensitive`). Under `preserveModules: true`, a
+constant module with only one importer still does not satisfy `importers_idx.len() > 1` and keeps
+its empty import.
+
+A plugin setting `moduleSideEffects: false` keeps the original dependency because plugins such as
+Vite's CSS Modules plugin use the modules reachable through the chunk graph to collect CSS
+(#12231). `PluginSetModuleSideEffectsFalse` records whether a plugin hook (`resolveId`, `load`,
+`transform`) or `getModuleInfo(id).moduleSideEffects` supplied `HookSideEffects::False`. When
+`treeshake.moduleSideEffects: false` or `package.json#sideEffects: false` is applied directly by
+Rolldown's native resolver, the flag stays unset; a resolver plugin that forwards `this.resolve()`
+also leaves it unset when `this.resolve()` reports `moduleSideEffects: true`. However, when
+`viteResolvePlugin` resolves a `package.json#sideEffects: false` module (returning
+`HookSideEffects::False` from `resolveId`) or a plugin forwards `this.resolve()` for a module whose
+reported `moduleSideEffects` is `false` (from `treeshake.moduleSideEffects: false` or
+`package.json#sideEffects: false`), the flag is set and the module stays on the conservative
+fallback path.
 
 An `if` whose dead branch contains `var` or function declarations is not simplified: hoisted
 declarations must survive even when their initializers never execute. Supporting these cases

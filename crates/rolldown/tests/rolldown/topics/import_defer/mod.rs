@@ -1976,6 +1976,195 @@ async fn deferred_namespace_write_non_esm_jsx_and_render_chunk() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_outer_writes_and_transforms() {
+  let direct_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+    (
+      "main.js",
+      "import defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; }",
+    ),
+  ];
+
+  // Unrelated outer writes (same property name `a`, or dynamic computed key) before a strict
+  // wrapper must not be mistaken for the deferred namespace write when `minify: true` or
+  // `postBanner`/`postFooter` is used.
+  for (name, options) in [
+    (
+      "minified-outer-static-write",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        minify: Some(RawMinifyOptions::Bool(true)),
+        banner: Some(AddonOutputOption::String(Some(
+          "globalThis.a = 7; globalThis.__initLog.push('addon:' + globalThis.a); (function () {\n\"use strict\";"
+            .to_string(),
+        ))),
+        footer: Some(AddonOutputOption::String(Some("})();".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "minified-outer-dynamic-write",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        minify: Some(RawMinifyOptions::Bool(true)),
+        banner: Some(AddonOutputOption::String(Some(
+          "globalThis[globalThis.__reviewKey ?? 'note'] = 7; globalThis.__initLog.push('addon:' + globalThis.note); (function () {\n\"use strict\";"
+            .to_string(),
+        ))),
+        footer: Some(AddonOutputOption::String(Some("})();".to_string()))),
+        ..Default::default()
+      },
+    ),
+    (
+      "minified-post-banner-strict-wrapper",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        minify: Some(RawMinifyOptions::Bool(true)),
+        post_banner: Some(AddonOutputOption::String(Some(
+          "globalThis.a = 7; globalThis.__initLog.push('addon:' + globalThis.a); (function () {\n\"use strict\";"
+            .to_string(),
+        ))),
+        post_footer: Some(AddonOutputOption::String(Some("})();".to_string()))),
+        ..Default::default()
+      },
+    ),
+  ] {
+    let bundle = TempBundle::build(name, &direct_files, &["main"], options).await;
+    assert_eq!(
+      bundle.run_node(
+        "main.js",
+        "",
+        "console.log(JSON.stringify({ result: globalThis.__result, log: globalThis.__initLog }));",
+      ),
+      json!({ "result": "TypeError", "log": ["addon:7"] }),
+      "{name}",
+    );
+  }
+
+  // `renderChunk` adding an outer `globalThis.a = 7` write before opening a strict wrapper works
+  // with both `minify: false` and `minify: true`, and also when `renderChunk` edits inside the
+  // module body (lowering preserved JSX).
+  for minify in [false, true] {
+    let bundle = TempBundle::try_build_with_plugins(
+      &format!("render-chunk-outer-write-minify-{minify}"),
+      &direct_files,
+      &["main"],
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        minify: minify.then_some(RawMinifyOptions::Bool(true)),
+        intro: Some(AddonOutputOption::String(Some(
+          "globalThis.__initLog.push('intro');".to_string(),
+        ))),
+        ..Default::default()
+      },
+      vec![Plugin::new_shared(RenderChunkTransformPlugin {
+        transform: |code| {
+          format!(
+            "globalThis.a = 7; globalThis.__initLog.push('addon:' + globalThis.a); (function () {{\n\"use strict\";\n{code}\n}})();"
+          )
+        },
+      })],
+    )
+    .await
+    .unwrap_or_else(|err| panic!("expected renderChunk outer write minify={minify} to succeed: {err:?}"));
+    assert_eq!(
+      bundle.run_node(
+        "main.js",
+        "",
+        "console.log(JSON.stringify({ result: globalThis.__result, log: globalThis.__initLog }));",
+      ),
+      json!({ "result": "TypeError", "log": ["addon:7", "intro"] }),
+      "minify={minify}",
+    );
+  }
+
+  let jsx_wrapped = TempBundle::try_build_with_plugins(
+    "render-chunk-jsx-lower-inside-strict-wrapper",
+    &[
+      ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+      (
+        "main.jsx",
+        "import defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; } globalThis.__jsx = <item />;",
+      ),
+    ],
+    &["main.jsx"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      minify: Some(RawMinifyOptions::Bool(true)),
+      transform: Some(BundlerTransformOptions {
+        jsx: Some(Either::Left("preserve".to_string())),
+        ..Default::default()
+      }),
+      ..Default::default()
+    },
+    vec![Plugin::new_shared(RenderChunkTransformPlugin {
+      transform: |code| {
+        let lowered = code.replace("<item />", "\"item\"");
+        format!(
+          "globalThis.a = 7; globalThis[globalThis.__k ?? 'note'] = 8; globalThis.__initLog.push('addon:' + globalThis.a); (function () {{\n\"use strict\";\n{lowered}\n}})();"
+        )
+      },
+    })],
+  )
+  .await
+  .expect("strict wrapper with outer writes and lowered JSX should succeed");
+  assert_eq!(
+    jsx_wrapped.run_node(
+      "main.js",
+      "",
+      "console.log(JSON.stringify({ result: globalThis.__result, jsx: globalThis.__jsx, log: globalThis.__initLog }));",
+    ),
+    json!({ "result": "TypeError", "jsx": "item", "log": ["addon:7"] }),
+  );
+
+  // Negative controls: a closed strict IIFE before the chunk body or a sloppy `renderChunk`
+  // transform still reports `ASSIGN_TO_IMPORT` even when `minify: true`.
+  let closed_post_banner_err = TempBundle::try_build(
+    "minified-closed-post-banner-strict",
+    &direct_files,
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      strict: Some(StrictMode::Never),
+      minify: Some(RawMinifyOptions::Bool(true)),
+      post_banner: Some(AddonOutputOption::String(Some(
+        "globalThis.a = 7; (function () { \"use strict\"; })();".to_string(),
+      ))),
+      ..Default::default()
+    },
+  )
+  .await
+  .err()
+  .expect("expected ASSIGN_TO_IMPORT when strict postBanner IIFE closes before chunk body");
+  assert_eq!(closed_post_banner_err, vec!["ASSIGN_TO_IMPORT"]);
+
+  let sloppy_jsx_err = TempBundle::try_build_with_plugins(
+    "render-chunk-jsx-lower-sloppy",
+    &[
+      ("x.js", "export const a = 1;"),
+      ("main.jsx", "import defer * as ns from './x.js'; ns.a = 2; console.log(<item />);"),
+    ],
+    &["main.jsx"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      strict: Some(StrictMode::Never),
+      transform: Some(BundlerTransformOptions {
+        jsx: Some(Either::Left("preserve".to_string())),
+        ..Default::default()
+      }),
+      ..Default::default()
+    },
+    vec![Plugin::new_shared(RenderChunkTransformPlugin {
+      transform: |code| code.replace("<item />", "\"item\""),
+    })],
+  )
+  .await
+  .err()
+  .expect("expected ASSIGN_TO_IMPORT for lowered JSX in sloppy chunk");
+  assert_eq!(sloppy_jsx_err, vec!["ASSIGN_TO_IMPORT"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deferred_namespace_write_non_esm_assign_to_import() {
   // `output.strict: false` reports `ASSIGN_TO_IMPORT` in `cjs`, `iife`, and `umd`.
   let write_cases: &[(&str, &[(&str, &str)])] = &[

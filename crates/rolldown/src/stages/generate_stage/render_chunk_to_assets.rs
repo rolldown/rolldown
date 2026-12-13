@@ -32,7 +32,7 @@ use crate::{
 
 use super::{CarriedRender, GenerateStage, minify_chunks::ChunkMinifier};
 
-type PendingDeferredWriteChecks = Vec<(InsChunkIdx, DeferredWriteStrictCheck)>;
+type PendingDeferredWriteChecks = FxHashMap<InsChunkIdx, DeferredWriteStrictCheck>;
 
 impl GenerateStage<'_> {
   pub async fn render_chunk_to_assets(
@@ -64,13 +64,6 @@ impl GenerateStage<'_> {
     self.trace_action_package_graph_ready(chunk_graph, &instantiated_chunks);
     self.trace_action_module_rendered(&instantiated_chunks);
 
-    let pre_render_chunk_hashes: Vec<u128> = pending_deferred_write_checks
-      .iter()
-      .map(|(ins_idx, _)| {
-        xxhash_rust::xxh3::xxh3_128(instantiated_chunks[*ins_idx].content.as_bytes())
-      })
-      .collect();
-
     // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
     let minifier =
@@ -83,6 +76,7 @@ impl GenerateStage<'_> {
         &chunk_graph.chunk_table,
         &self.link_output.module_table,
         minifier.as_ref(),
+        &mut pending_deferred_write_checks,
       )
       .await?,
     );
@@ -93,41 +87,32 @@ impl GenerateStage<'_> {
       Arc::into_inner(minifier).expect("minify jobs have finished").into_mangle_cache()
     });
 
-    if !pending_deferred_write_checks.is_empty() {
-      pending_deferred_write_checks = pending_deferred_write_checks
-        .into_iter()
-        .zip(pre_render_chunk_hashes)
-        .filter_map(|((ins_idx, mut check), pre_hash)| {
-          let chunk = &instantiated_chunks[ins_idx];
-          let unchanged = xxhash_rust::xxh3::xxh3_128(chunk.content.as_bytes()) == pre_hash;
-          if unchanged && check.initially_strict {
-            return None;
-          }
-          check.module_byte_range = if unchanged {
-            check
-              .module_byte_range
-              .and_then(|range| shift_module_range_for_post_banner_footer(chunk, range))
-          } else {
-            None
-          };
-          Some((ins_idx, check))
-        })
-        .collect();
+    for (&ins_idx, check) in &mut pending_deferred_write_checks {
+      let chunk = &instantiated_chunks[ins_idx];
+      if let Some(range) = check.module_byte_range.take() {
+        check.module_byte_range = shift_module_range_for_post_banner_footer(chunk, range);
+      } else if chunk.post_banner.is_some() || chunk.post_footer.is_some() {
+        check.module_byte_range = chunk_body_range_after_post_banner_footer(chunk);
+      }
     }
 
     Self::post_banner_footer(&mut instantiated_chunks)?;
 
-    for (ins_idx, check) in pending_deferred_write_checks {
-      let is_strict = instantiated_chunks[ins_idx].content.try_as_inner_str().is_ok_and(|code| {
-        is_final_chunk_deferred_writes_strict(
-          self.options.format,
-          code,
-          check.module_byte_range,
-          &check.written_props,
-        )
-      });
-      if !is_strict {
-        diagnostics.extend(check.diagnostics);
+    if !pending_deferred_write_checks.is_empty() {
+      let mut ordered: Vec<_> = pending_deferred_write_checks.into_iter().collect();
+      ordered.sort_unstable_by_key(|(ins_idx, _)| *ins_idx);
+      for (ins_idx, check) in ordered {
+        let is_strict = instantiated_chunks[ins_idx].content.try_as_inner_str().is_ok_and(|code| {
+          is_final_chunk_deferred_writes_strict(
+            self.options.format,
+            code,
+            check.module_byte_range,
+            check.strict_inner_before_minify,
+          )
+        });
+        if !is_strict {
+          diagnostics.extend(check.diagnostics);
+        }
       }
     }
 
@@ -240,7 +225,7 @@ impl GenerateStage<'_> {
       index_vec![None; chunk_graph.chunk_table.len()];
     let mut index_instantiated_chunks: IndexInstantiatedChunks =
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
-    let mut pending_deferred_write_checks = Vec::new();
+    let mut pending_deferred_write_checks = FxHashMap::default();
     let rendered_modules_by_chunk = self.prepare_chunk_modules(chunk_graph, printed_modules);
     let render_export_items_index_vec = &chunk_graph
       .chunk_table
@@ -315,7 +300,7 @@ impl GenerateStage<'_> {
         index_chunk_to_instance[base_chunk_idx] = Some(ins_chunk_idx);
         diagnostics.extend(generate_output.warnings);
         if let Some(check) = generate_output.deferred_write_check {
-          pending_deferred_write_checks.push((ins_chunk_idx, check));
+          pending_deferred_write_checks.insert(ins_chunk_idx, check);
         }
       }
       Err(e) => diagnostics.extend(e.into_vec()),
@@ -487,4 +472,12 @@ fn shift_module_range_for_post_banner_footer(
   let start = range.start.checked_sub(shebang_end)? + rest_offset;
   let end = range.end.checked_sub(shebang_end)? + rest_offset;
   Some(start..end)
+}
+
+fn chunk_body_range_after_post_banner_footer(
+  chunk: &InstantiatedChunk,
+) -> Option<std::ops::Range<usize>> {
+  let content = chunk.content.try_as_inner_str().ok()?;
+  let (shebang_end, _) = crate::utils::shebang::find_shebang_end(content);
+  shift_module_range_for_post_banner_footer(chunk, shebang_end..content.len())
 }

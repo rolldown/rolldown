@@ -96,7 +96,7 @@ impl RenderedModuleSource {
 
 struct PendingDeferredWrites {
   diagnostics: Vec<BuildDiagnostic>,
-  written_props: Vec<CompactStr>,
+  writes: Vec<(CompactStr, CompactStr)>,
   initially_strict: bool,
 }
 
@@ -355,7 +355,7 @@ impl<'a> EcmaGenerator<'a> {
     // `postBanner`/`postFooter` so the final emitted chunk can be checked for strictness.
     // See internal-docs/import-defer/implementation.md.
     if ctx.options.experimental.is_import_defer_enabled() && !ctx.options.format.is_esm() {
-      let writes = collect_chunk_deferred_namespace_writes(ctx.link_output, ctx.chunk);
+      let writes = collect_chunk_deferred_namespace_writes(ctx);
       if writes.needs_strict {
         let addons_allow_strict = [
           banner.as_deref(),
@@ -390,7 +390,7 @@ impl<'a> EcmaGenerator<'a> {
         if !writes.diagnostics.is_empty() {
           pending_deferred_writes = Some(PendingDeferredWrites {
             diagnostics: writes.diagnostics,
-            written_props: writes.written_props,
+            writes: writes.writes,
             initially_strict,
           });
         }
@@ -462,9 +462,7 @@ impl<'a> EcmaGenerator<'a> {
       }
       _ => unreachable!("module assembly requires ESM or CommonJS"),
     };
-    let need_module_range =
-      addons.pending_deferred_writes.as_ref().is_some_and(|pending| !pending.initially_strict);
-    let module_slots = need_module_range.then_some(module_slots).flatten();
+    let module_slots = addons.pending_deferred_writes.is_some().then_some(module_slots).flatten();
     let (code, map, module_byte_range) = self.join_sources(joiner, module_slots);
     self.finish(code, map, addons, module_byte_range)
   }
@@ -497,9 +495,7 @@ impl<'a> EcmaGenerator<'a> {
         Ok(rendered) => rendered,
         Err(errors) => return Ok(Err(errors)),
       };
-      let need_module_range =
-        addons.pending_deferred_writes.as_ref().is_some_and(|pending| !pending.initially_strict);
-      let module_slots = need_module_range.then_some(module_slots);
+      let module_slots = addons.pending_deferred_writes.is_some().then_some(module_slots);
       self.join_sources(joiner, module_slots)
     };
     Ok(Ok(self.finish(code, map, addons, module_byte_range)))
@@ -548,9 +544,10 @@ impl<'a> EcmaGenerator<'a> {
     let ChunkAddons { post_banner, post_footer, pending_deferred_writes, .. } = addons;
     let deferred_write_check = pending_deferred_writes.map(|pending| DeferredWriteStrictCheck {
       diagnostics: pending.diagnostics,
-      written_props: pending.written_props,
+      writes: pending.writes,
       module_byte_range,
       initially_strict: pending.initially_strict,
+      strict_inner_before_minify: false,
     });
     drop(rendered_module_sources);
     drop(carried_sources);
@@ -605,7 +602,7 @@ impl<'a> EcmaGenerator<'a> {
 struct ChunkDeferredNamespaceWrites {
   needs_strict: bool,
   diagnostics: Vec<BuildDiagnostic>,
-  written_props: Vec<CompactStr>,
+  writes: Vec<(CompactStr, CompactStr)>,
 }
 
 enum DeferredWriteEffect {
@@ -651,18 +648,39 @@ impl<'a> oxc::ast_visit::VisitJs<'a> for EnclosingStrictScopeFinder {
   }
 }
 
-struct SloppyWriteFinder<'p> {
-  written_props: &'p [CompactStr],
-  found: bool,
+fn member_root_ident<'a>(expr: &'a oxc::ast::ast::Expression<'a>) -> Option<&'a str> {
+  let mut cur = expr.without_parentheses();
+  loop {
+    match cur {
+      oxc::ast::ast::Expression::Identifier(ident) => return Some(ident.name.as_str()),
+      oxc::ast::ast::Expression::ChainExpression(chain) => {
+        cur = chain.expression.as_member_expression()?.object().without_parentheses();
+      }
+      _ => {
+        cur = cur.as_member_expression()?.object().without_parentheses();
+      }
+    }
+  }
 }
 
-impl SloppyWriteFinder<'_> {
+struct StrictWriteScopeFinder<'w> {
+  writes: &'w [(CompactStr, CompactStr)],
+  matched_in_strict: Vec<bool>,
+  strict_depth: usize,
+  found_in_sloppy: bool,
+}
+
+impl StrictWriteScopeFinder<'_> {
   fn check_member_expr(&mut self, member: &oxc::ast::ast::MemberExpression<'_>) {
+    if self.found_in_sloppy {
+      return;
+    }
+    let Some(root) = member_root_ident(member.object()) else {
+      return;
+    };
     match member {
       oxc::ast::ast::MemberExpression::StaticMemberExpression(expr) => {
-        if self.written_props.iter().any(|prop| prop.as_str() == expr.property.name.as_str()) {
-          self.found = true;
-        }
+        self.record_match(root, expr.property.name.as_str());
       }
       oxc::ast::ast::MemberExpression::ComputedMemberExpression(expr) => {
         let static_name = match &expr.expression {
@@ -673,21 +691,35 @@ impl SloppyWriteFinder<'_> {
           _ => None,
         };
         match static_name {
-          Some(name) => {
-            if self.written_props.iter().any(|prop| prop.as_str() == name.as_str()) {
-              self.found = true;
+          Some(name) => self.record_match(root, name.as_str()),
+          // Conservative only when the dynamic key writes to a deferred namespace receiver.
+          None => {
+            if self.strict_depth == 0
+              && self.writes.iter().any(|(expected_root, _)| expected_root.as_str() == root)
+            {
+              self.found_in_sloppy = true;
             }
           }
-          // Conservative for dynamic keys (e.g. rewritten by a `renderChunk` plugin).
-          None => self.found = true,
         }
       }
       oxc::ast::ast::MemberExpression::PrivateFieldExpression(_) => {}
     }
   }
 
+  fn record_match(&mut self, root: &str, prop_name: &str) {
+    for (idx, (expected_root, expected_prop)) in self.writes.iter().enumerate() {
+      if expected_root.as_str() == root && expected_prop.as_str() == prop_name {
+        if self.strict_depth > 0 {
+          self.matched_in_strict[idx] = true;
+        } else {
+          self.found_in_sloppy = true;
+        }
+      }
+    }
+  }
+
   fn check_assignment_target(&mut self, target: &oxc::ast::ast::AssignmentTarget<'_>) {
-    if self.found {
+    if self.found_in_sloppy {
       return;
     }
     if let Some(member) = target.as_member_expression() {
@@ -737,42 +769,56 @@ impl SloppyWriteFinder<'_> {
   }
 }
 
-impl<'a> oxc::ast_visit::VisitJs<'a> for SloppyWriteFinder<'_> {
+impl<'a> oxc::ast_visit::VisitJs<'a> for StrictWriteScopeFinder<'_> {
   fn visit_function_body(&mut self, it: &oxc::ast::ast::FunctionBody<'a>) {
-    if self.found || it.has_use_strict_directive() {
+    if self.found_in_sloppy {
       return;
     }
+    let enters_strict = it.has_use_strict_directive();
+    if enters_strict {
+      self.strict_depth += 1;
+    }
     oxc::ast_visit::walk_js::walk_function_body(self, it);
+    if enters_strict {
+      self.strict_depth -= 1;
+    }
   }
 
-  fn visit_class(&mut self, _it: &oxc::ast::ast::Class<'a>) {}
+  fn visit_class(&mut self, it: &oxc::ast::ast::Class<'a>) {
+    if self.found_in_sloppy {
+      return;
+    }
+    self.strict_depth += 1;
+    oxc::ast_visit::walk_js::walk_class(self, it);
+    self.strict_depth -= 1;
+  }
 
   fn visit_assignment_expression(&mut self, it: &oxc::ast::ast::AssignmentExpression<'a>) {
-    if self.found {
+    if self.found_in_sloppy {
       return;
     }
     if !it.operator.is_logical() {
       self.check_assignment_target(&it.left);
     }
-    if !self.found {
+    if !self.found_in_sloppy {
       oxc::ast_visit::walk_js::walk_assignment_expression(self, it);
     }
   }
 
   fn visit_update_expression(&mut self, it: &oxc::ast::ast::UpdateExpression<'a>) {
-    if self.found {
+    if self.found_in_sloppy {
       return;
     }
     if let Some(member) = it.argument.as_member_expression() {
       self.check_member_expr(member);
     }
-    if !self.found {
+    if !self.found_in_sloppy {
       oxc::ast_visit::walk_js::walk_update_expression(self, it);
     }
   }
 
   fn visit_unary_expression(&mut self, it: &oxc::ast::ast::UnaryExpression<'a>) {
-    if self.found {
+    if self.found_in_sloppy {
       return;
     }
     if it.operator == oxc::syntax::operator::UnaryOperator::Delete {
@@ -785,28 +831,26 @@ impl<'a> oxc::ast_visit::VisitJs<'a> for SloppyWriteFinder<'_> {
         self.check_member_expr(member);
       }
     }
-    if !self.found {
+    if !self.found_in_sloppy {
       oxc::ast_visit::walk_js::walk_unary_expression(self, it);
     }
   }
 }
 
-/// Checks whether the final emitted chunk (after `renderChunk`, minification, and
-/// `postBanner`/`postFooter`) executes its unconditional deferred namespace writes in strict mode.
-pub fn is_final_chunk_deferred_writes_strict(
+/// Checks whether unminified post-`renderChunk` code places its unconditional deferred namespace
+/// writes inside an enclosing strict `FunctionBody` or `Class` (which minification and valid
+/// `postBanner`/`postFooter` preserve).
+pub fn is_unminified_chunk_enclosed_in_strict_scope(
   format: OutputFormat,
   source: &str,
   module_byte_range: Option<std::ops::Range<usize>>,
-  written_props: &[CompactStr],
+  writes: &[(CompactStr, CompactStr)],
 ) -> bool {
   let source_type = format.source_type().with_jsx(true);
   let allocator = oxc::allocator::Allocator::default();
   let ret = oxc::parser::Parser::new(&allocator, source, source_type).parse();
   if !ret.diagnostics.is_empty() {
     return false;
-  }
-  if ret.program.has_use_strict_directive() {
-    return true;
   }
 
   if let Some(range) = module_byte_range {
@@ -819,9 +863,46 @@ pub fn is_final_chunk_deferred_writes_strict(
     return finder.found;
   }
 
-  let mut finder = SloppyWriteFinder { written_props, found: false };
+  let mut finder = StrictWriteScopeFinder {
+    writes,
+    matched_in_strict: vec![false; writes.len()],
+    strict_depth: 0,
+    found_in_sloppy: false,
+  };
   oxc::ast_visit::VisitJs::visit_program(&mut finder, &ret.program);
-  !finder.found
+  !finder.found_in_sloppy
+    && !finder.matched_in_strict.is_empty()
+    && finder.matched_in_strict.iter().all(|&matched| matched)
+}
+
+/// Checks whether the final emitted chunk (after `renderChunk`, minification, and
+/// `postBanner`/`postFooter`) executes its unconditional deferred namespace writes in strict mode.
+pub fn is_final_chunk_deferred_writes_strict(
+  format: OutputFormat,
+  source: &str,
+  module_byte_range: Option<std::ops::Range<usize>>,
+  strict_inner_before_minify: bool,
+) -> bool {
+  let source_type = format.source_type().with_jsx(true);
+  let allocator = oxc::allocator::Allocator::default();
+  let ret = oxc::parser::Parser::new(&allocator, source, source_type).parse();
+  if !ret.diagnostics.is_empty() {
+    return false;
+  }
+  if ret.program.has_use_strict_directive() || strict_inner_before_minify {
+    return true;
+  }
+
+  let Some(range) = module_byte_range else {
+    return false;
+  };
+  let (Ok(target_start), Ok(target_end)) = (u32::try_from(range.start), u32::try_from(range.end))
+  else {
+    return false;
+  };
+  let mut finder = EnclosingStrictScopeFinder { target_start, target_end, found: false };
+  oxc::ast_visit::VisitJs::visit_program(&mut finder, &ret.program);
+  finder.found
 }
 
 fn addon_is_whitespace_or_comments(addon: Option<&str>) -> bool {
@@ -987,12 +1068,18 @@ fn classify_deferred_namespace_write(
 }
 
 fn collect_chunk_deferred_namespace_writes(
-  link_output: &LinkStageOutput,
-  chunk: &Chunk,
+  ctx: &GenerateContext<'_>,
 ) -> ChunkDeferredNamespaceWrites {
+  let link_output = ctx.link_output;
+  let chunk = ctx.chunk;
   let modules = &link_output.module_table.modules;
   let metas = &link_output.metas;
   let symbol_db = &link_output.symbol_db;
+  let receiver_root = |sym: SymbolRef| -> CompactStr {
+    let pattern =
+      ctx.finalized_string_pattern_for_symbol_ref(sym, ctx.chunk_idx, &chunk.canonical_names);
+    CompactStr::from(pattern.split(['.', '[']).next().unwrap_or(pattern.as_str()))
+  };
   let mut result = ChunkDeferredNamespaceWrites::default();
   let mut inspected_write_spans = FxHashSet::default();
 
@@ -1018,7 +1105,10 @@ fn collect_chunk_deferred_namespace_writes(
             Some(DeferredWriteEffect::AlwaysInvalid(diag)) => {
               result.needs_strict = true;
               result.diagnostics.push(diag);
-              result.written_props.push(prop.name.clone());
+              let receiver = member
+                .represent_symbol_ref(&meta.resolved_member_expr_refs)
+                .unwrap_or(member.object_ref);
+              result.writes.push((receiver_root(receiver), prop.name.clone()));
             }
             Some(DeferredWriteEffect::NeedsStrictOnly) => {
               result.needs_strict = true;
@@ -1039,7 +1129,9 @@ fn collect_chunk_deferred_namespace_writes(
           match write.write_kind {
             MemberExprWriteKind::Assign => {
               result.needs_strict = true;
-              result.written_props.push(CompactStr::from(write.name.as_str()));
+              result
+                .writes
+                .push((receiver_root(write.object_ref), CompactStr::from(write.name.as_str())));
               result.diagnostics.push(BuildDiagnostic::assign_to_import(
                 module.id.as_arc_str().clone(),
                 module.source.clone(),

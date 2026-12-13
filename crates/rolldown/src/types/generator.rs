@@ -191,9 +191,13 @@ impl GenerateContext<'_> {
 
 pub struct DeferredWriteStrictCheck {
   pub diagnostics: Vec<BuildDiagnostic>,
-  pub written_props: Vec<CompactStr>,
+  /// `(receiver_root_ident, property_name)` for each unconditional deferred write in the chunk.
+  pub writes: Vec<(CompactStr, CompactStr)>,
   pub module_byte_range: Option<std::ops::Range<usize>>,
   pub initially_strict: bool,
+  /// Set before minification when the chunk's deferred writes are already enclosed in a strict
+  /// `FunctionBody` or `Class` (which minification and valid `postBanner`/`postFooter` preserve).
+  pub strict_inner_before_minify: bool,
 }
 
 pub struct GenerateOutput {

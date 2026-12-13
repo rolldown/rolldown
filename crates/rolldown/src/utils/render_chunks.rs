@@ -11,9 +11,12 @@ use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::{HookRenderChunkArgs, SharedPluginDriver};
 use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
 use rolldown_utils::indexmap::FxIndexMap;
+use rustc_hash::FxHashMap;
 
 use crate::{
+  ecmascript::ecma_generator::is_unminified_chunk_enclosed_in_strict_scope,
   stages::generate_stage::minify_chunks::ChunkMinifier, type_alias::IndexInstantiatedChunks,
+  types::generator::DeferredWriteStrictCheck,
 };
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -30,6 +33,7 @@ pub async fn render_chunks(
   chunk_table: &ChunkTable,
   module_table: &ModuleTable,
   minifier: Option<&Arc<ChunkMinifier>>,
+  deferred_write_checks: &mut FxHashMap<InsChunkIdx, DeferredWriteStrictCheck>,
 ) -> Result<Vec<BuildDiagnostic>> {
   let chunks = Arc::new(
     assets
@@ -61,10 +65,22 @@ pub async fn render_chunks(
   }
   let mut rendered = try_join_all(order.into_iter().map(|(index, asset)| {
     let chunks = Arc::clone(&chunks);
+    let mut deferred_check = deferred_write_checks.remove(&InsChunkIdx::from(index));
     async move {
+      let pre_render_code = std::mem::take(&mut asset.content).try_into_inner_string()?;
+      let pre_render_meta = deferred_check.as_ref().map(|check| {
+        let orig_module_code = check
+          .module_byte_range
+          .as_ref()
+          .and_then(|range| pre_render_code.get(range.clone()))
+          .filter(|slice| !slice.is_empty())
+          .map(str::to_owned);
+        (xxhash_rust::xxh3::xxh3_128(pre_render_code.as_bytes()), orig_module_code)
+      });
+
       let (code, sourcemaps, chunk_warnings) = plugin_driver
         .render_chunk(HookRenderChunkArgs {
-          code: Arc::new(std::mem::take(&mut asset.content).try_into_inner_string()?),
+          code: Arc::new(pre_render_code),
           chunk: Arc::clone(
             chunks.get(&asset.ecma_meta.rendered_chunk.filename).expect("should have chunk"),
           ),
@@ -75,8 +91,36 @@ pub async fn render_chunks(
         })
         .await?;
 
+      let will_minify = minifier.is_some() && ChunkMinifier::should_minify(asset);
+      if let (Some(check), Some((pre_hash, orig_module_code))) =
+        (&mut deferred_check, pre_render_meta)
+      {
+        let unchanged_by_hook = xxhash_rust::xxh3::xxh3_128(code.as_bytes()) == pre_hash;
+        if unchanged_by_hook && check.initially_strict && !will_minify {
+          deferred_check = None;
+        } else {
+          if !unchanged_by_hook {
+            check.module_byte_range = orig_module_code.as_deref().and_then(|module_code| {
+              let start = code.find(module_code)?;
+              (code.rfind(module_code) == Some(start)).then_some(start..start + module_code.len())
+            });
+          }
+          if will_minify || check.module_byte_range.is_none() {
+            check.strict_inner_before_minify = is_unminified_chunk_enclosed_in_strict_scope(
+              options.format,
+              &code,
+              check.module_byte_range.clone(),
+              &check.writes,
+            );
+          }
+          if will_minify {
+            check.module_byte_range = None;
+          }
+        }
+      }
+
       let minified = match minifier {
-        Some(minifier) if ChunkMinifier::should_minify(asset) => {
+        Some(minifier) if will_minify => {
           let job = MinifyJob {
             code,
             map: asset.map.take(),
@@ -98,7 +142,7 @@ pub async fn render_chunks(
           None
         }
       };
-      Ok::<_, anyhow::Error>((index, chunk_warnings, minified))
+      Ok::<_, anyhow::Error>((index, chunk_warnings, minified, deferred_check))
     }
   }))
   .await?;
@@ -106,12 +150,16 @@ pub async fn render_chunks(
   // Taken in chunk order, so warnings keep their order.
   rendered.sort_unstable_by_key(|(index, ..)| *index);
   let mut warnings = vec![];
-  for (index, chunk_warnings, minified) in rendered {
+  for (index, chunk_warnings, minified, deferred_check) in rendered {
+    let ins_idx = InsChunkIdx::from(index);
     if let Some(minified) = minified {
       let (code, map) = minified.await?;
-      let asset = &mut assets[InsChunkIdx::from(index)];
+      let asset = &mut assets[ins_idx];
       asset.content = code.into();
       asset.map = map;
+    }
+    if let Some(check) = deferred_check {
+      deferred_write_checks.insert(ins_idx, check);
     }
     warnings.extend(chunk_warnings);
   }

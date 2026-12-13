@@ -7,7 +7,15 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // internal-cjs.js
-var require_internal_cjs = /* @__PURE__ */ require("./main.js").__commonJSMin(((exports, module) => {
+var require_internal_cjs = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = {
 		value: 42,
 		hello: "world"
@@ -42,6 +50,5 @@ exports.value = value;
 Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("external"))).then(console.log);
 Promise.resolve().then(() => require("./internal.js")).then(console.log);
 Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./internal-cjs.js").default)).then(console.log);
-exports.__commonJSMin = __commonJSMin;
 
 ```

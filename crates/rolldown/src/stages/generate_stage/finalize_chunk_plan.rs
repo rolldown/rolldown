@@ -4,13 +4,9 @@ use rolldown_common::{
   ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder,
   UsedSymbolRefsView, WrapKind,
 };
-use rolldown_error::BuildResult;
 use rustc_hash::FxHashSet;
 
-use crate::{
-  chunk_graph::ChunkGraph,
-  utils::chunk::validate_options_for_multi_chunk_output::validate_options_for_multi_chunk_output,
-};
+use crate::chunk_graph::ChunkGraph;
 
 use super::compute_cross_chunk_links::{CrossChunkLinkState, FinalEsmInitMetadataAvailability};
 #[cfg(debug_assertions)]
@@ -91,33 +87,17 @@ impl GenerateStage<'_> {
     chunk_graph: &mut ChunkGraph,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
     cyclic_modules: &FxHashSet<ModuleIdx>,
-  ) -> BuildResult<FinalizedChunkPlan> {
+  ) -> FinalizedChunkPlan {
     // The order analysis reuses cross-chunk linking logic, which reads finalized namespace and
     // external-export facts. Prepare those inputs on the provisional topology first.
     self.find_entry_level_external_module(chunk_graph);
     let mut order_state = OrderWrapState::default();
     self.finalized_module_namespace_ref_usage(chunk_graph, &order_state);
 
-    let mut order_analysis = self.analyze_execution_order(chunk_graph, used_symbol_refs_builder);
-    let runtime_evicted_for_analysis = self.options.experimental.is_on_demand_wrapping_enabled()
-      && !self.options.code_splitting.is_disabled()
-      && chunk_graph.module_to_chunk[self.link_output.runtime.id()]
-        .is_some_and(|chunk_idx| chunk_graph.chunk_table[chunk_idx].modules.len() > 1)
-      && order_analysis.as_ref().is_some_and(|analysis| {
-        !analysis.plan.is_empty()
-          || self
-            .pre_chunk_order_state(used_symbol_refs_builder)
-            .has_consumer_local_reexport_routes()
-      });
-    if runtime_evicted_for_analysis {
-      self.ensure_runtime_module_for_order_wraps(chunk_graph);
-      chunk_graph.rebuild_sorted_chunk_idx_vec(true);
-      self.find_entry_level_external_module(chunk_graph);
-      self.finalized_module_namespace_ref_usage(chunk_graph, &order_state);
-      order_analysis = self.analyze_execution_order(chunk_graph, used_symbol_refs_builder);
-    }
-    let order_analysis =
-      order_analysis.or_else(|| self.plan_grouped_dynamic_imports(chunk_graph, &mut order_state));
+    // The runtime stays in its own chunk here, so order analysis sees the standalone layout.
+    let order_analysis = self
+      .analyze_execution_order(chunk_graph, used_symbol_refs_builder)
+      .or_else(|| self.plan_grouped_dynamic_imports(chunk_graph, &mut order_state));
     if let Some(analysis) = &order_analysis
       && self.apply_order_wraps(chunk_graph, analysis, used_symbol_refs_builder, &mut order_state)
     {
@@ -125,19 +105,6 @@ impl GenerateStage<'_> {
       self.assert_order_wrap_plan_applied(chunk_graph, &analysis.plan, &order_state);
       self.find_entry_level_external_module(chunk_graph);
       self.finalized_module_namespace_ref_usage(chunk_graph, &order_state);
-    }
-
-    if runtime_evicted_for_analysis
-      && order_analysis.as_ref().is_some_and(|analysis| analysis.plan.is_empty())
-      && !order_state.has_consumer_local_reexport_routes()
-    {
-      self.fold_runtime_chunk_after_order_lowering(
-        chunk_graph,
-        &order_state,
-        used_symbol_refs_builder,
-      );
-      chunk_graph.sort_chunk_modules(self.link_output, self.options);
-      self.renumber_live_chunks(chunk_graph);
     }
 
     self.extract_retained_dynamic_entry_namespaces(chunk_graph);
@@ -178,16 +145,6 @@ impl GenerateStage<'_> {
       used_symbol_refs_builder.view(),
       &link_state,
     ) {
-      // The common implementation chunk can export helpers without extending the entry signature.
-      // Strict execution order leaves runtime placement to order lowering.
-      if !self.options.is_strict_execution_order_enabled() {
-        self.try_merge_runtime_chunk(
-          chunk_graph,
-          None,
-          super::chunk_optimizer::RuntimeMergeCascade::Full,
-          used_symbol_refs_builder,
-        );
-      }
       chunk_graph.sort_chunk_modules(self.link_output, self.options);
       self.assign_chunk_exec_orders(chunk_graph);
       chunk_graph.rebuild_sorted_chunk_idx_vec(true);
@@ -238,15 +195,7 @@ impl GenerateStage<'_> {
       &link_state,
     );
 
-    let rendered_chunk_count = chunk_graph
-      .chunk_table
-      .len()
-      .saturating_sub(chunk_graph.post_chunk_optimization_operations.len());
-    if rendered_chunk_count > 1 {
-      validate_options_for_multi_chunk_output(self.options)?;
-    }
-
-    Ok(FinalizedChunkPlan { order_state, final_esm_init_metadata, link_state })
+    FinalizedChunkPlan { order_state, final_esm_init_metadata, link_state }
   }
 
   fn compute_final_chunk_links(

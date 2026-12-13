@@ -7,7 +7,15 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // lib.js
-var require_lib = /* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin(((exports) => {
+var require_lib = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports) => {
 	exports.foo = "foo_value";
 	exports.bar = 42;
 }));
@@ -24,34 +32,15 @@ Object.defineProperty(exports, "default", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_rolldown_runtime = require("./rolldown-runtime.js");
+// HIDDEN [\0rolldown/runtime.js]
 let node_assert = require("node:assert");
 const require_lib$1 = require("./lib.js");
-node_assert = require_rolldown_runtime.__toESM(node_assert);
+node_assert = __toESM(node_assert);
 // main.js
 var import_lib = require_lib$1.default;
 node_assert.default.strictEqual(import_lib.foo, "foo_value");
 node_assert.default.strictEqual(import_lib.bar, 42);
 exports.bar = import_lib.bar;
 exports.foo = import_lib.foo;
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
-});
-Object.defineProperty(exports, "__toESM", {
-	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
-});
 
 ```

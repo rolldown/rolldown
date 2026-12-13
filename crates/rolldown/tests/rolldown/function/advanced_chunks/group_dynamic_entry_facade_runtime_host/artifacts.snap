@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## layout-group.js
 
 ```js
-import { t as __commonJSMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // layout.js
 var import_dep = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { dep: "dep" };
@@ -34,21 +34,20 @@ import("./layout-group.js").then(async (layout) => {
 ## page.js
 
 ```js
-import { t as __commonJSMin } from "./rolldown-runtime.js";
 // page.js
-var import_p = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+var import_p = (/* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = { p: "p" };
 })))();
 var page_default = () => import_p.p;
 export { page_default as default };
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __commonJSMin as t };
 
 ```
 
@@ -57,4 +56,3 @@ export { __commonJSMin as t };
 - layout-group.js, is_entry false, is_dynamic_entry true, exports ["default", "loadPage"]
 - main.js, is_entry true, is_dynamic_entry false, exports []
 - page.js, is_entry false, is_dynamic_entry true, exports ["default"]
-- rolldown-runtime.js, is_entry false, is_dynamic_entry false, exports ["t"]

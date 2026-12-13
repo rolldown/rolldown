@@ -103,7 +103,7 @@ export { loadRoute };
 ### main2.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+import { a as __toESM, i as __reExport, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
 // node_modules/pure-barrel/cn.js
 globalThis.__events.push("cn");
 function cn(...values) {
@@ -134,6 +134,14 @@ function init_main() {
 	})))();
 }
 export { pure_barrel_exports as i, loadRoute as n, import_clone_deep as r, init_main as t };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __toESM as a, __reExport as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
 
 ```
 

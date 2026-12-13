@@ -6,10 +6,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## node0.js
 
 ```js
-import { i as __esmMin } from "./node12.js";
 // node0.js
 var node_0;
-__esmMin((() => {
+((fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+})((() => {
 	globalThis.__acyclic_output_fuzz_0 = 0;
 	import("./node12.js").then((n) => (n.n(), n.r));
 	node_0 = {};
@@ -45,7 +51,7 @@ var require_node1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	init_node2();
 	exports.node_1 = 1;
 }));
-export { __esmMin as i, init_node2 as n, node2_exports as r, require_node1 as t };
+export { init_node2 as n, node2_exports as r, require_node1 as t };
 
 ```
 
@@ -56,10 +62,16 @@ export { __esmMin as i, init_node2 as n, node2_exports as r, require_node1 as t 
 ### node0.js
 
 ```js
-import { i as __esmMin } from "./node12.js";
 // node0.js
 var node_0;
-__esmMin((() => {
+((fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+})((() => {
 	globalThis.__acyclic_output_fuzz_0 = 0;
 	import("./node12.js").then((n) => (n.n(), n.r));
 	node_0 = {};
@@ -95,6 +107,6 @@ var require_node1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	init_node2();
 	exports.node_1 = 1;
 }));
-export { __esmMin as i, init_node2 as n, node2_exports as r, require_node1 as t };
+export { init_node2 as n, node2_exports as r, require_node1 as t };
 
 ```

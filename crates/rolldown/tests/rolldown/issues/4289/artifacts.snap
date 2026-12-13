@@ -6,9 +6,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## lib.js
 
 ```js
-import { t as __commonJSMin } from "./main.js";
 // lib.js
-var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_lib = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.parse = "parse";
 }));
@@ -51,7 +58,7 @@ main();
 	main();
 	module.exports = {};
 })))();
-export { __commonJSMin as t };
+export {};
 
 ```
 
@@ -63,7 +70,15 @@ export { __commonJSMin as t };
 
 ```js
 // lib.js
-var require_lib = /* @__PURE__ */ require("./main.js").__commonJSMin(((exports) => {
+var require_lib = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.parse = "parse";
 }));
@@ -79,7 +94,6 @@ Object.defineProperty(exports, "default", {
 ### main.js
 
 ```js
-Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 let node_assert_strict = require("node:assert/strict");
 let node_assert = require("node:assert");
@@ -112,7 +126,6 @@ main();
 	main();
 	module.exports = {};
 })))();
-exports.__commonJSMin = __commonJSMin;
 
 ```
 

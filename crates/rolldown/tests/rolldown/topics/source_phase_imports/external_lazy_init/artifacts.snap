@@ -24,10 +24,10 @@ export { wasm as barrelWasm, wasm as staticWasm, wasm, extNs as eagerNs, extNs, 
 ## main2.js
 
 ```js
+import { n as __exportAll, r as __requireESM, t as __esmMin } from "./rolldown-runtime.js";
 import source wasm from "wasm-pkg/add.wasm";
 import * as extNs from "ext-pkg";
 import { value as namedValue } from "ext-pkg";
-// HIDDEN [\0rolldown/runtime.js]
 // lazy.js
 var lazy_exports = /* @__PURE__ */ __exportAll({
 	extNs: () => extNs,
@@ -71,6 +71,14 @@ const loadEager = () => [
 ];
 const loadConsumer = () => import("./consumer.js");
 export { init_eager_ns as a, loadLazy2 as c, namedValue as i, wasm as l, loadEager as n, init_eager_static as o, init_eager_named as r, loadLazy as s, loadConsumer as t, extNs as u };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __requireESM as r, __esmMin as t };
 
 ```
 

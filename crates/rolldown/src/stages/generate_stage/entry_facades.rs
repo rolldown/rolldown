@@ -5,7 +5,7 @@ use super::{
 };
 use crate::chunk_graph::ChunkGraph;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ExportsKind, ModuleIdx, OutputFormat,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkReasonType, ExportsKind, ModuleIdx, OutputFormat,
   PreserveEntrySignatures, UsedSymbolRefsView,
 };
 use rustc_hash::FxHashSet;
@@ -107,10 +107,12 @@ impl GenerateStage<'_> {
       chunk.input_base.clone(),
       chunk.preserve_entry_signature.take(),
     );
-    chunk.add_creation_reason(
-      ChunkCreationReason::CommonChunk { bits: &facade.bits, link_output: self.link_output },
-      self.options,
-    );
+    if !matches!(chunk.chunk_reason_type.as_ref(), ChunkReasonType::ManualCodeSplitting { .. }) {
+      chunk.add_creation_reason(
+        ChunkCreationReason::CommonChunk { bits: &facade.bits, link_output: self.link_output },
+        self.options,
+      );
+    }
     facade.add_creation_reason(
       ChunkCreationReason::Entry {
         is_user_defined_entry: meta.contains(ChunkMeta::UserDefinedEntry),

@@ -6,7 +6,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-(/* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin(((exports, module) => {
+// HIDDEN [\0rolldown/runtime.js]
+(/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = console.log("cjs-dep");
 })))();
 
@@ -15,21 +16,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main2.js
 
 ```js
-(/* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin(((exports, module) => {
+(/* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = console.log("cjs-dep2");
 })))();
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
-});
 
 ```

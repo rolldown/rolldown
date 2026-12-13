@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+import { t as __exportAll } from "./rolldown-runtime.js";
 __rolldown_runtime__.registerGraph({
 	ids: [
 		"hmr.js",
@@ -59,14 +59,23 @@ var main_exports = /* @__PURE__ */ __exportAll({});
 __rolldown_runtime__.createModuleHotContext("main.js");
 __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
 console.log(shared, typeof load);
-export { __exportAll as n, shared as t };
+export { shared as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as t };
 
 ```
 
 ## route.js
 
 ```js
-import { n as __exportAll, t as shared } from "./main.js";
+import { t as __exportAll } from "./rolldown-runtime.js";
+import { t as shared } from "./main.js";
 __rolldown_runtime__.registerGraph({
 	ids: [
 		"dep.js",

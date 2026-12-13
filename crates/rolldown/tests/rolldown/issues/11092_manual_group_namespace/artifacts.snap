@@ -14,7 +14,7 @@ export * from "ext1";
 ## grp.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+import { n as __reExport, t as __exportAll } from "./rolldown-runtime.js";
 // m2.js
 var m2_exports = /* @__PURE__ */ __exportAll({ v2: () => v2 }, 2);
 import * as import_ext0 from "ext0";
@@ -22,5 +22,13 @@ __reExport(m2_exports, import_ext0);
 const v2 = "val-2";
 // m1.js
 globalThis.nsKeys = Object.keys(m2_exports).sort().join(",");
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __reExport as n, __exportAll as t };
 
 ```

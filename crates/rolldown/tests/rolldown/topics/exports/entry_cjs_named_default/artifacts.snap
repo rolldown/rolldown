@@ -6,9 +6,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## lib.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
 // lib.js
-var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_lib = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = { value: 42 };
 	module.exports.named = "named_value";
 }));
@@ -18,7 +25,6 @@ Object.defineProperty(exports, "default", {
 		return require_lib();
 	}
 });
-exports.__toESM = __toESM;
 
 ```
 
@@ -26,11 +32,12 @@ exports.__toESM = __toESM;
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
 let node_assert = require("node:assert");
 const require_lib$1 = require("./lib.js");
-node_assert = require_lib$1.__toESM(node_assert);
+node_assert = __toESM(node_assert);
 // main.js
-var import_lib = /* @__PURE__ */ require_lib$1.__toESM(require_lib$1.default);
+var import_lib = /* @__PURE__ */ __toESM(require_lib$1.default);
 node_assert.default.strictEqual(import_lib.default.value, 42);
 exports.lib = import_lib.default;
 

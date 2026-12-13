@@ -29,12 +29,18 @@ export { foo as t };
 ### main.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import nodeAssert from "node:assert";
 import { n as init_foo, t as foo } from "./vendor.js";
 // main.js
 function init_main() {
-	return (init_main = __esmMin((() => {
+	return (init_main = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		init_foo();
 		nodeAssert.strictEqual(foo, "foo bar");
 	})))();
@@ -43,18 +49,10 @@ init_main();
 
 ```
 
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
-
-```
-
 ### vendor.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // foo.js
 var foo;
 function init_foo() {

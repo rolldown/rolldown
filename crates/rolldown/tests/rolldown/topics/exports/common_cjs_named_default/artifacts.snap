@@ -6,32 +6,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-const require_rolldown_runtime = require("./rolldown-runtime.js");
+// HIDDEN [\0rolldown/runtime.js]
 let node_assert = require("node:assert");
 const require_shared$1 = require("./shared.js");
-node_assert = require_rolldown_runtime.__toESM(node_assert);
+node_assert = __toESM(node_assert);
 // main.js
-var import_shared = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_shared$1.require_shared());
+var import_shared = /* @__PURE__ */ __toESM(require_shared$1.require_shared());
 node_assert.default.strictEqual(import_shared.default.value, 42);
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
-});
-Object.defineProperty(exports, "__toESM", {
-	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
-});
 
 ```
 
@@ -39,7 +20,15 @@ Object.defineProperty(exports, "__toESM", {
 
 ```js
 // shared.js
-var require_shared = /* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin(((exports, module) => {
+var require_shared = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = { value: 42 };
 }));
 Object.defineProperty(exports, "require_shared", {

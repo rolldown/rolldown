@@ -20,36 +20,61 @@ globalThis.run = async () => {
 ## page.js
 
 ```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
 const require_target = require("./target.js");
 // page.mjs
-var import_a = /* @__PURE__ */ require_target.__toESM(require_target.require_a(), 1);
+var import_a = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_target.require_a(), 1);
 globalThis.before = require_target.count;
 globalThis.data = import_a.default;
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
+	}
+});
+Object.defineProperty(exports, "__exportAll", {
+	enumerable: true,
+	get: function() {
+		return __exportAll;
+	}
+});
+Object.defineProperty(exports, "__toESM", {
+	enumerable: true,
+	get: function() {
+		return __toESM;
+	}
+});
 
 ```
 
 ## target.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+const require_rolldown_runtime = require("./rolldown-runtime.js");
 // a.cjs
-var require_a = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_a = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
 	exports.n = 7;
 	exports.bump = () => ++exports.n;
 }));
 // target.mjs
-var target_exports = /* @__PURE__ */ __exportAll({
+var target_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
 	count: () => count,
 	increment: () => increment,
 	ns: () => import_a
 });
-var import_a = /* @__PURE__ */ __toESM(require_a(), 1);
+var import_a = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_a(), 1);
 let count = 0;
 function increment() {
 	(0, import_a.bump)();
 	return ++count;
 }
-exports.__toESM = __toESM;
 Object.defineProperty(exports, "count", {
 	enumerable: true,
 	get: function() {

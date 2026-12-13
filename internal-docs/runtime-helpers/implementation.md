@@ -1,5 +1,9 @@
 # Runtime Helpers
 
+## Self-contained wrapper factories
+
+The [runtime placement pass](../code-splitting/implementation.md#runtime-module-placement) can move the initializer of `__commonJSMin` or `__esmMin` directly to a wrapper call. Both expressions are closed over their own parameters. Each call allocates all state for one module, including the cached result or error. If either initializer starts reading globals, capturing shared state or depending on its own identity, revisit the placement rules before changing it.
+
 ## `__commonJS` and `__commonJSMin`: release `cb` after initialization
 
 Both helpers set `mod` before calling the factory so that circular requires can read the current exports. If the factory throws, they clear `mod` and keep the factory for the next call. After successful initialization, `cb = null` releases the factory so that long-lived processes such as SSR servers do not retain it through the wrapper closure.

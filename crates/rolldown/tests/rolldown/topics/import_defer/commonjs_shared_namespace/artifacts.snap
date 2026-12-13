@@ -94,7 +94,7 @@ export { after, before, getB, loadOther, x_deferred as one, results, x_deferred$
 ### main2.js
 
 ```js
-import { a as __esmMin, i as __deferCJS, n as __commonJSMin, o as __esmSync, r as __commonJSShared, s as __toESM, t as __cjsNamespace } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // log.cjs
 var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = [];
@@ -174,15 +174,14 @@ function init_main() {
 		loadOther = () => import("./other.js");
 	})))();
 }
-export { results as a, x_deferred$3 as c, loadOther as i, getB as l, before as n, init_c as o, init_main as r, x_deferred$2 as s, after as t, init_b as u };
+export { results as a, x_deferred$3 as c, __esmMin as d, loadOther as i, getB as l, before as n, init_c as o, init_main as r, x_deferred$2 as s, after as t, init_b as u };
 
 ```
 
 ### other.js
 
 ```js
-import { a as __esmMin } from "./rolldown-runtime.js";
-import { c as x_deferred$1, r as init_main, s as x_deferred } from "./main2.js";
+import { c as x_deferred$1, d as __esmMin, r as init_main, s as x_deferred } from "./main2.js";
 // other.js
 var getOne, getTwo;
 function init_other() {
@@ -194,14 +193,6 @@ function init_other() {
 }
 init_other();
 export { getOne, getTwo };
-
-```
-
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as a, __deferCJS as i, __commonJSMin as n, __esmSync as o, __commonJSShared as r, __toESM as s, __cjsNamespace as t };
 
 ```
 

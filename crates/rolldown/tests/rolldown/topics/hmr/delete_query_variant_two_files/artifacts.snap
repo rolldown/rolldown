@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## a.js
 
 ```js
-import { t as __exportAll } from "./main.js";
+import { t as __exportAll } from "./rolldown-runtime.js";
 __rolldown_runtime__.registerGraph({
 	ids: ["a.js?split"],
 	localCount: 1,
@@ -26,8 +26,8 @@ export { value };
 ## main.js
 
 ```js
+import { t as __exportAll } from "./rolldown-runtime.js";
 import assert from "node:assert";
-// HIDDEN [\0rolldown/runtime.js]
 __rolldown_runtime__.registerGraph({
 	ids: [
 		"b.js",
@@ -69,6 +69,13 @@ process.on("beforeExit", (code) => {
 	if (code !== 0) return;
 	assert.strictEqual(globalThis.__delete_query_variant_two_files_app_reran, true, "step 0 (drop the import and delete a.js and b.js) should have re-run app.js");
 });
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
 export { __exportAll as t };
 
 ```

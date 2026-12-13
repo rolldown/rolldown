@@ -13,6 +13,7 @@ mod stmt_info_source;
 mod top_level_import_read;
 
 pub use facade_reserve::facade_symbol_reserve;
+pub use independent_init::has_independent_initialization;
 pub use stmt_info_source::StmtInfoSource;
 pub use top_level_import_read::local_tdz_readers;
 

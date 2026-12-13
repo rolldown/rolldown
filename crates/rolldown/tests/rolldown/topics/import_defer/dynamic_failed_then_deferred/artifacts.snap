@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## import-defer-throws.js
 
 ```js
-export { n as ns } from "./throws.js";
+export { n as ns } from "./throws2.js";
 
 ```
 
@@ -15,7 +15,7 @@ export { n as ns } from "./throws.js";
 ```js
 // main.js
 let err1;
-await import("./throws2.js").catch((e) => {
+await import("./throws.js").catch((e) => {
 	err1 = e;
 });
 const { ns } = await import("./import-defer-throws.js");
@@ -33,6 +33,14 @@ export { result };
 ## throws.js
 
 ```js
+import { t as init_throws } from "./throws2.js";
+init_throws();
+
+```
+
+## throws2.js
+
+```js
 // HIDDEN [\0rolldown/runtime.js]
 // throws.js
 var throws_exports = /* @__PURE__ */ __exportAll({});
@@ -43,13 +51,5 @@ function init_throws() {
 	})))();
 }
 export { throws_deferred as n, init_throws as t };
-
-```
-
-## throws2.js
-
-```js
-import { t as init_throws } from "./throws.js";
-init_throws();
 
 ```

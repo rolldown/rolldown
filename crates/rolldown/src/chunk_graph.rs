@@ -5,7 +5,7 @@ use oxc_str::CompactStr;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkMeta, ChunkModulesOrderBy, ChunkTable, EcmaViewMeta,
   ImportRecordIdx, ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation,
-  RuntimeHelper, SymbolRef, WrapKind,
+  RuntimeHelper, StmtInfoIdx, SymbolRef, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -13,9 +13,20 @@ use crate::{
   SharedOptions, stages::link_stage::LinkStageOutput, types::linking_metadata::LinkingMetadata,
 };
 
+/// One call to a self-contained runtime factory can use its initializer directly.
+/// See internal-docs/code-splitting/implementation.md#runtime-module-placement.
+#[derive(Debug)]
+pub struct InlineRuntimeFactory {
+  pub symbol: SymbolRef,
+  pub module: ModuleIdx,
+  pub initializer: CompactStr,
+  pub omitted_declaration: Option<StmtInfoIdx>,
+}
+
 #[derive(Debug)]
 pub struct ChunkGraph {
   pub chunk_table: ChunkTable,
+  pub inline_runtime_factory: Option<InlineRuntimeFactory>,
   /// ESM loading facades for deferred targets in chunks with a potentially callable `then`.
   pub deferred_import_facades: FxHashMap<ChunkIdx, ChunkIdx>,
   pub sorted_chunk_idx_vec: Vec<ChunkIdx>,
@@ -168,6 +179,7 @@ impl ChunkGraph {
   pub fn new(modules_len: usize) -> Self {
     Self {
       chunk_table: ChunkTable::default(),
+      inline_runtime_factory: None,
       deferred_import_facades: FxHashMap::default(),
       module_to_chunk: index_vec![None; modules_len],
       sorted_chunk_idx_vec: Vec::new(),
@@ -386,9 +398,8 @@ impl ChunkGraph {
   /// `c.modules` together). Every site that later removes a module from a chunk's `modules` list
   /// preserves it by pairing the removal with one of:
   ///   - clearing `module_to_chunk[m]` to `None` (unused-runtime sweep, `sweep_unused_runtime_module`);
-  ///   - reassigning `module_to_chunk[m]` to the destination chunk via `add_module_to_chunk`
-  ///     (runtime relocation in `ensure_runtime_module_for_order_wraps`, the runtime→target merge,
-  ///     and `apply_common_chunk_merges`);
+  ///   - reassigning `module_to_chunk[m]` to the destination as the module moves
+  ///     (`place_runtime_module` and `apply_common_chunk_merges`);
   ///   - marking the emptied source chunk `Removed` (so `chunk_is_live` returns false).
   ///
   /// No site removes a module while leaving `module_to_chunk[m]` pointed at a still-live chunk, so

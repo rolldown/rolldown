@@ -7,7 +7,15 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // a.js
-var require_a = /* @__PURE__ */ require("./main.js").__commonJSMin(((exports, module) => {
+var require_a = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = {
 		value: 42,
 		hello: "world"
@@ -28,6 +36,5 @@ Object.defineProperty(exports, "default", {
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
 Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./a.js").default)).then((m) => console.log(m.default));
-exports.__commonJSMin = __commonJSMin;
 
 ```

@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## g.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+import { n as __reExport, t as __exportAll } from "./rolldown-runtime.js";
 // shared.js
 const s = 1;
 // dyn.js
@@ -25,6 +25,14 @@ import { n as s } from "./g.js";
 // main.js
 const load = () => import("./g.js").then((n) => n.t);
 export { load, s };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __reExport as n, __exportAll as t };
 
 ```
 

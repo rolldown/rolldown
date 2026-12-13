@@ -602,7 +602,7 @@ export { loadNamespace, loadRoute };
 ### main2.js
 
 ```js
-import { i as __toESM, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // node_modules/pure-barrel/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -663,23 +663,21 @@ export { init_pure_barrel as a, import_clone_deep as i, loadNamespace as n, Stac
 
 ```
 
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
-
-```
-
 ### route.js
 
 ```js
-import { n as __esmMin } from "./rolldown-runtime.js";
 import { a as init_pure_barrel, i as import_clone_deep, o as Stack } from "./main2.js";
 // route.js
 var stack, value;
 function init_route() {
-	return (init_route = __esmMin((() => {
+	return (init_route = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		init_pure_barrel();
 		stack = new Stack();
 		stack.push((0, import_clone_deep.default)(1));

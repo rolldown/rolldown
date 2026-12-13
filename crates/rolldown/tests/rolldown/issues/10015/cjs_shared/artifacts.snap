@@ -58,7 +58,15 @@ export { POST, __commonJSMin, require_shared };
 ```js
 const require_main = require("./main2.js");
 // dynamic.cjs
-var require_dynamic = /* @__PURE__ */ require_main.__commonJSMin(((exports, module) => {
+var require_dynamic = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	const shared = require_main.require_shared();
 	module.exports = {
 		get: () => shared,
@@ -105,12 +113,6 @@ Object.defineProperty(exports, "POST", {
 	enumerable: true,
 	get: function() {
 		return POST;
-	}
-});
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
 	}
 });
 Object.defineProperty(exports, "require_shared", {

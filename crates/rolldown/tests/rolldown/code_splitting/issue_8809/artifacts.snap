@@ -27,16 +27,24 @@ function stop() {
 }
 // daemon.js
 var daemon_exports = /* @__PURE__ */ __exportAll({ start: () => start });
-export { __commonJSMin as i, start as n, stop as r, daemon_exports as t };
+export { start as n, stop as r, daemon_exports as t };
 
 ```
 
 ## entry.js
 
 ```js
-import { i as __commonJSMin, n as start, r as stop } from "./daemon.js";
+import { n as start, r as stop } from "./daemon.js";
 // gateway.js
-var import_cjs_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
+var import_cjs_dep = (/* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports) => {
 	exports.helper = function() {
 		return "cjs-helper";
 	};

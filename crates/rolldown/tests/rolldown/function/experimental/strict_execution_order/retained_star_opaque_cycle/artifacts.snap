@@ -27,8 +27,8 @@ if (namespaceCopy.x() !== 1 || namespaceCopy.common !== "common" || namespaceCop
 ## page-a.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as x } from "./bridge.js";
+// HIDDEN [\0rolldown/runtime.js]
 // common.js
 function init() {
 	globalThis.value = typeof globalThis.value === "number" ? globalThis.value + 1 : 0;
@@ -55,24 +55,22 @@ export { _, _ as underscoreLeaf, common, common as commonLeaf, x };
 ## page-b.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import { t as x } from "./bridge.js";
 // page-b.js
 function init_page_b() {
-	return (init_page_b = __esmMin((() => {
+	return (init_page_b = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		x();
 		if (globalThis.value !== void 0) throw new Error(`page-b observed ${globalThis.value}`);
 	})))();
 }
 init_page_b();
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
 
 ```
 

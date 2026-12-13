@@ -173,10 +173,8 @@ impl SmallSymbolBitSet {
 /// every link pass, including the what-if ones, to mutate shared state and undo it afterwards.
 /// Carried as pass-local data instead, the whole pass is read-only by construction: a pass whose
 /// result is never committed (the prediction pass, the entry-facade edge query) simply drops its
-/// table, and the final [`GenerateStage::compute_cross_chunk_links`] remains the single writer,
-/// flushing its table into the database in one place for the downstream consumers of
-/// `chunk_idx` (the CJS cross-chunk reference rendering in the module finalizer and the
-/// chunk-export generator).
+/// table. [`GenerateStage::commit_cross_chunk_links`] flushes the selected table to the database
+/// for the finalizer and chunk-export generator. A late fold only changes the runtime's own symbols.
 struct SymbolChunkTable {
   declared_in_owner_chunk: IndexVec<ModuleIdx, SmallSymbolBitSet>,
   module_to_chunk: IndexVec<ModuleIdx, Option<ChunkIdx>>,
@@ -204,11 +202,9 @@ impl SymbolChunkTable {
 }
 
 impl GenerateStage<'_> {
-  /// The final cross-chunk link pass is `compute_cross_chunk_link_state` followed by this commit,
-  /// the single writer of the cross-chunk facts: symbol ownership, export names, and every
-  /// chunk's import and export tables come from `state` and nothing else. `generate()` keeps the
-  /// two halves apart because `inlineChunks` decides on the derived state and
-  /// registers runtime demand in between; see internal-docs/inline-common-chunks/implementation.md.
+  /// Commit the logical links once, after `inlineChunks` has registered any registry demand.
+  /// File projection, deferred imports and runtime placement work on these ordered links.
+  /// See internal-docs/inline-common-chunks/implementation.md.
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn commit_cross_chunk_links(
     &mut self,
@@ -231,10 +227,8 @@ impl GenerateStage<'_> {
       symbol_chunk_table,
       inlined_constant_chunks,
     } = state;
-    // The single flush of symbol->chunk ownership into the shared symbol database. Everything
-    // downstream that reads `chunk_idx` — the module finalizer and the chunk-export generator
-    // rendering CJS cross-chunk references — sees exactly this pass's derivation; the what-if
-    // passes (prediction, the entry-facade edge query) never write at all.
+    // Commit symbol ownership for the standalone layout. Only the runtime's own symbols can
+    // move afterwards. Prediction and the entry-facade edge query never write ownership.
     self.commit_symbol_chunk_table(&symbol_chunk_table);
     self.mark_namespace_star_externals_used(
       chunk_graph,
@@ -312,13 +306,6 @@ impl GenerateStage<'_> {
         cross_chunk_imports
       })
       .collect::<Vec<_>>();
-
-    #[cfg(debug_assertions)]
-    self.debug_assert_runtime_host_keeps_evaluation_order(
-      chunk_graph,
-      &index_sorted_cross_chunk_imports,
-      &index_importee_ranks,
-    );
 
     let index_sorted_imports_from_other_chunks = index_imports_from_other_chunks
       .into_iter_enumerated()
@@ -548,7 +535,7 @@ impl GenerateStage<'_> {
   /// take their ranks from one sequence, so that `interleave_static_imports` can write the chunk
   /// imports and the external imports in one order.
   /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-  pub(super) fn chunk_import_ranks(
+  fn chunk_import_ranks(
     &self,
     chunk_graph: &ChunkGraph,
     chunk_idx: ChunkIdx,
@@ -804,7 +791,16 @@ impl GenerateStage<'_> {
             }
           }
         }
-        Self::push_static_import_targets(modules, idx, &mut pending);
+        // Follow the source graph, including static imports that tree shaking dropped.
+        if let Some(module) = modules[idx].as_normal() {
+          pending.extend(
+            module
+              .import_records
+              .iter()
+              .filter(|rec| rec.kind.is_static())
+              .filter_map(|rec| rec.resolved_module),
+          );
+        }
       }
     }
   }
@@ -848,23 +844,6 @@ impl GenerateStage<'_> {
       }
     }
     false
-  }
-
-  /// Whether the code of a chunk imports another chunk: a module of the chunk has a static import
-  /// that tree shaking keeps, and the import leads to a module of the other chunk.
-  pub(super) fn chunk_imports_chunk(
-    &self,
-    chunk_graph: &ChunkGraph,
-    chunk_idx: ChunkIdx,
-    importee_chunk_idx: ChunkIdx,
-  ) -> bool {
-    let mut importees = vec![];
-    chunk_graph.chunk_table[chunk_idx].modules.iter().any(|&module_idx| {
-      self.push_kept_static_importees(module_idx, &mut importees);
-      importees
-        .drain(..)
-        .any(|importee| chunk_graph.module_to_chunk[importee] == Some(importee_chunk_idx))
-    })
   }
 
   /// The modules that declare the constants that the included statements of a module read, by name
@@ -1137,8 +1116,7 @@ impl GenerateStage<'_> {
   /// together from this one pre-facade snapshot.
   ///
   /// The symbol->chunk ownership the pass derives stays in its pass-local [`SymbolChunkTable`] and
-  /// is dropped with the state, so this query is read-only by construction and the final pass is
-  /// still the only writer of the symbol database.
+  /// is dropped with the state, so this query is read-only by construction.
   pub(super) fn lowered_static_import_edges(
     &self,
     chunk_graph: &ChunkGraph,
@@ -1153,85 +1131,6 @@ impl GenerateStage<'_> {
       FinalEsmInitMetadataAvailability::Sealed(final_esm_init_metadata),
     );
     Self::static_import_edges_of(chunk_graph, state)
-  }
-
-  /// Asserts the rule of `runtime_host_keeps_evaluation_order` on the final links. A chunk that
-  /// hosts the runtime module has chunk `exec_order` 0, so a chunk that imports the host can list its
-  /// imports in a different order than with a standalone runtime. This is harmless only when the
-  /// chunks still evaluate in the same order. The host check predicts the import edges before the
-  /// merge, and `preserve_strict_entry_signatures` can turn an entry chunk host into a common chunk
-  /// after the check. So a change of the evaluation order shows up here in the test suite.
-  #[cfg(debug_assertions)]
-  fn debug_assert_runtime_host_keeps_evaluation_order(
-    &self,
-    chunk_graph: &ChunkGraph,
-    index_sorted_cross_chunk_imports: &[Vec<ChunkIdx>],
-    index_importee_ranks: &[Option<&ChunkImportRanks>],
-  ) {
-    if self.options.is_strict_execution_order_enabled() {
-      return;
-    }
-    let runtime_idx = self.link_output.runtime.id();
-    let Some(host) = chunk_graph.module_to_chunk[runtime_idx] else {
-      return;
-    };
-    let host_chunk = &chunk_graph.chunk_table[host];
-    if !matches!(host_chunk.kind, ChunkKind::Common) || host_chunk.modules.len() < 2 {
-      return;
-    }
-    // The key of `assign_chunk_exec_orders`, with the host keyed on its first module that is not
-    // the runtime module: the order that the host has with a standalone runtime.
-    let module_table = &self.link_output.module_table;
-    let standalone_key = |chunk_idx: ChunkIdx| {
-      let chunk = &chunk_graph.chunk_table[chunk_idx];
-      match chunk.kind {
-        ChunkKind::EntryPoint { module, .. } => (
-          self.entry_chunk_exec_order(&chunk_graph.module_to_chunk, chunk_idx, chunk, module),
-          false,
-        ),
-        ChunkKind::Common => {
-          let lead = chunk
-            .modules
-            .iter()
-            .copied()
-            .find(|&module_idx| module_idx != runtime_idx)
-            .unwrap_or(chunk.modules[0]);
-          (module_table[lead].exec_order(), true)
-        }
-      }
-    };
-    // The imports of a chunk in the order that they have with a standalone runtime. Only a list
-    // with the host can change.
-    let standalone_importees = |chunk_idx: ChunkIdx| {
-      let mut importees = index_sorted_cross_chunk_imports[chunk_idx.index()].clone();
-      if importees.contains(&host) {
-        sort_chunk_importees_by(
-          &mut importees,
-          standalone_key,
-          index_importee_ranks[chunk_idx.index()],
-        );
-      }
-      importees
-    };
-    let hosted_importees =
-      |chunk_idx: ChunkIdx| index_sorted_cross_chunk_imports[chunk_idx.index()].clone();
-    for (chunk_idx, _) in chunk_graph.chunk_table.iter_enumerated() {
-      let sorted = &index_sorted_cross_chunk_imports[chunk_idx.index()];
-      if chunk_idx == host
-        || sorted.len() < 2
-        || !sorted.contains(&host)
-        || !chunk_graph.chunk_is_live(chunk_idx)
-        || standalone_importees(chunk_idx) == *sorted
-      {
-        continue;
-      }
-      let standalone = chunk_evaluation_order(chunk_idx, &standalone_importees);
-      let hosted = chunk_evaluation_order(chunk_idx, &hosted_importees);
-      debug_assert!(
-        standalone == hosted,
-        "the runtime host {host:?} changes the evaluation order of chunk {chunk_idx:?}: {hosted:?} instead of {standalone:?}"
-      );
-    }
   }
 
   /// Reconciles the module-level prediction (`predicted_static_import_targets` plus
@@ -3044,8 +2943,6 @@ impl GenerateStage<'_> {
   ) {
     let module_table = &self.link_output.module_table;
     let symbol_db = &self.link_output.symbol_db;
-    let minify_internal_exports =
-      !self.options.preserve_modules && self.options.minify_internal_exports;
 
     for exports in &mut index_chunk_exported_symbols {
       exports.retain(|symbol_ref, names| {
@@ -3075,40 +2972,53 @@ impl GenerateStage<'_> {
     }
 
     for (chunk_idx, mut exports) in index_chunk_exported_symbols.into_iter_enumerated() {
-      let mut resolver = ConflictResolver::with_capacity(exports.len());
-      resolver.reserve(CompactStr::new_const(THENABLE_HAZARD_EXPORT_NAME));
-      for name in exports.values().flatten() {
-        resolver.reserve(name.clone());
-      }
-
-      let internal_exports =
-        exports.iter_mut().filter(|(_, names)| names.is_empty()).collect::<Vec<_>>();
-      if minify_internal_exports && self.options.experimental.uses_stable_export_names() {
-        self.assign_stable_export_names(internal_exports, &mut resolver);
-      } else {
-        // Reference: https://github.com/rollup/rollup/blob/f76339428586620ff3e4c32fce48f923e7be7b05/src/utils/exportNames.ts#L5
-        let mut minified_index = 0;
-        for (symbol_ref, names) in
-          internal_exports.into_iter().sorted_unstable_by_key(|(symbol_ref, _)| {
-            // Canonical naming order — see `deconflict_order_key`.
-            deconflict_order_key(**symbol_ref, module_table, symbol_db)
-          })
-        {
-          names.push(if minify_internal_exports {
-            loop {
-              minified_index += 1;
-              let name = generate_minified_names(minified_index);
-              if !resolver.contains(&name) {
-                break name;
-              }
-            }
-          } else {
-            resolver.resolve(CompactStr::new(symbol_ref.name(symbol_db)), |_, _| true)
-          });
-        }
-      }
-
+      self.assign_internal_export_names(&mut exports);
       chunk_graph.chunk_table[chunk_idx].exports_to_other_chunks = exports;
+    }
+  }
+
+  /// Late runtime placement adds internal exports to an already named host. Keep all assigned
+  /// names and use the same rules (including stable names) for the remaining bindings.
+  pub(super) fn assign_internal_export_names(
+    &self,
+    exports: &mut FxHashMap<SymbolRef, Vec<CompactStr>>,
+  ) {
+    let module_table = &self.link_output.module_table;
+    let symbol_db = &self.link_output.symbol_db;
+    let minify_internal_exports =
+      !self.options.preserve_modules && self.options.minify_internal_exports;
+
+    let mut resolver = ConflictResolver::with_capacity(exports.len());
+    resolver.reserve(CompactStr::new_const(THENABLE_HAZARD_EXPORT_NAME));
+    for name in exports.values().flatten() {
+      resolver.reserve(name.clone());
+    }
+
+    let internal_exports =
+      exports.iter_mut().filter(|(_, names)| names.is_empty()).collect::<Vec<_>>();
+    if minify_internal_exports && self.options.experimental.uses_stable_export_names() {
+      self.assign_stable_export_names(internal_exports, &mut resolver);
+    } else {
+      // Reference: https://github.com/rollup/rollup/blob/f76339428586620ff3e4c32fce48f923e7be7b05/src/utils/exportNames.ts#L5
+      let mut minified_index = 0;
+      for (symbol_ref, names) in
+        internal_exports.into_iter().sorted_unstable_by_key(|(symbol_ref, _)| {
+          // Canonical naming order — see `deconflict_order_key`.
+          deconflict_order_key(**symbol_ref, module_table, symbol_db)
+        })
+      {
+        names.push(if minify_internal_exports {
+          loop {
+            minified_index += 1;
+            let name = generate_minified_names(minified_index);
+            if !resolver.contains(&name) {
+              break name;
+            }
+          }
+        } else {
+          resolver.resolve(CompactStr::new(symbol_ref.name(symbol_db)), |_, _| true)
+        });
+      }
     }
   }
 
@@ -3986,21 +3896,11 @@ fn sort_chunk_importees(
   importees: &mut [ChunkIdx],
   ranks: Option<&ChunkImportRanks>,
 ) {
-  sort_chunk_importees_by(
+  sort_importees_by(
     importees,
     |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
-    ranks,
+    ranks.map(|ranks| &ranks.chunks),
   );
-}
-
-/// The sort of `sort_chunk_importees` with any order key in the place of `exec_order`. The runtime
-/// host check `runtime_host_keeps_evaluation_order` sorts with the key that a host would get.
-pub(super) fn sort_chunk_importees_by<K: Ord>(
-  importees: &mut [ChunkIdx],
-  key: impl Fn(ChunkIdx) -> K,
-  ranks: Option<&ChunkImportRanks>,
-) {
-  sort_importees_by(importees, key, ranks.map(|ranks| &ranks.chunks));
   if let Some(ranks) = ranks
     && !ranks.barrel_by_owner.is_empty()
   {
@@ -4075,7 +3975,7 @@ fn sort_importees_by<T: Copy + Eq + Hash, K: Ord>(
 /// without a rank, stays first. An importee that a list has twice is written once, at its first
 /// place.
 /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-pub(super) fn interleave_static_imports(
+fn interleave_static_imports(
   chunk_imports: &[ChunkIdx],
   external_imports: &[ModuleIdx],
   ranks: Option<&ChunkImportRanks>,
@@ -4108,37 +4008,6 @@ pub(super) fn interleave_static_imports(
     }
   }
   static_imports
-}
-
-/// The chunks in the order in which they evaluate when `root` loads and no other chunk has run: a
-/// depth-first walk that follows the importees of each chunk in the order that `importees` gives
-/// and lists a chunk after its importees. A chunk that the walk reaches again, also through a
-/// cycle, keeps its first position. The runtime host check compares this order with the runtime
-/// in its own chunk and in the host, with the external modules in the walk.
-pub(super) fn chunk_evaluation_order<T: Copy + Eq + Hash>(
-  root: T,
-  mut importees: impl FnMut(T) -> Vec<T>,
-) -> Vec<T> {
-  let mut order = vec![];
-  let mut visited = FxHashSet::default();
-  visited.insert(root);
-  // Each entry has a chunk and the importees that the walk did not enter yet, in reverse order.
-  let mut root_importees = importees(root);
-  root_importees.reverse();
-  let mut stack = vec![(root, root_importees)];
-  while let Some((chunk_idx, pending)) = stack.last_mut() {
-    if let Some(importee) = pending.pop() {
-      if visited.insert(importee) {
-        let mut next = importees(importee);
-        next.reverse();
-        stack.push((importee, next));
-      }
-    } else {
-      order.push(*chunk_idx);
-      stack.pop();
-    }
-  }
-  order
 }
 
 // The same implementation with https://github.com/oxc-project/oxc/blob/crates_v0.86.0/crates/oxc_mangler/src/base54.rs#L30-L31

@@ -6,10 +6,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## b.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 // b.js
 function init_b() {
-	return (init_b = __esmMin((() => {
+	return (init_b = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
 		console.log("B");
 	})))();
@@ -21,7 +27,7 @@ init_b();
 ## e.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // t.js
 var t;
 function init_t() {
@@ -37,14 +43,6 @@ function init_e() {
 	})))();
 }
 init_e();
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
 
 ```
 

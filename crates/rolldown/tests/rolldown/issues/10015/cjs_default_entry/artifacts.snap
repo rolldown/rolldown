@@ -8,7 +8,15 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 const require_main = require("./main2.js");
 // dynamic.cjs
-var require_dynamic = /* @__PURE__ */ require_main.__commonJSMin(((exports, module) => {
+var require_dynamic = /* @__PURE__ */ ((cb, mod) => () => {
+	if (!mod) try {
+		cb((mod = { exports: {} }).exports, mod, mod.exports);
+		cb = null;
+	} finally {
+		if (cb) mod = void 0;
+	}
+	return mod.exports;
+})(((exports, module) => {
 	module.exports = require_main.require_shared();
 }));
 Object.defineProperty(exports, "default", {
@@ -40,12 +48,6 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 // main.js
 var import_shared = /* @__PURE__ */ __toESM(require_shared());
 var main_default = async () => (await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default))).default === import_shared.default;
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
-});
 Object.defineProperty(exports, "main_default", {
 	enumerable: true,
 	get: function() {

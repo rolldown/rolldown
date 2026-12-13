@@ -548,8 +548,7 @@ A build with a code splitting group that sets `includeDependenciesRecursively: f
 ## Known gaps
 
 - The warnings of a fallback come again on each incremental rebuild.
-- With the option on, the devtools event `ChunkGraphReady` comes after the export modes and the init plan, so that it lists the init chunks. Thus a build whose export modes fail sends no such event. With the option off, the event keeps its place.
-- In `cjs` output with `strictExecutionOrder`, the runtime module goes into its own chunk. The link stage wraps the closure modules, and the order lowering then moves the runtime out of the entry chunk. It moves the runtime back only for `esm` output (`fold_runtime_chunk_after_order_lowering`). A build with the option off has the same layout when the link stage wraps a module, for example a CommonJS module.
+- The devtools event `ChunkGraphReady` follows export mode selection, the init plan and [runtime placement](../code-splitting/implementation.md#runtime-module-placement) so it reports the final files. A build that fails export mode selection emits no such event.
 - In a closure module, a top-level `arguments` is the arguments object of `init_x`, and direct `eval` code runs in `init_x`. The RFC (discussion #11887) lists this limitation for users.
 - A call `ns.fn()` of a CommonJS target gets `import_x` as `this`, not the deferred namespace object. Thus `this === ns` gives `false` in `fn` when `ns` escapes (`ns` is then `x_deferred`). Native Node and the eager import give `true`. A call through `x_deferred` gives the native result, but each call then goes through the `Proxy`.
 - The deferred namespace object of a CommonJS module, or of a module with dynamic exports, gets its keys at the first evaluation. Before that, `Object.isExtensible(ns)` gives `true`, and after `Object.preventExtensions(ns)`, the first evaluation throws a `TypeError` when the namespace has keys (see `__deferNs`).

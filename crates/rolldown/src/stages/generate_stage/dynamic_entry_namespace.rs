@@ -236,35 +236,9 @@ impl GenerateStage<'_> {
     }
   }
 
-  /// Whether the runtime can go into `target_chunk_idx` when that chunk is a pure dynamic entry
-  /// chunk. When a consumer other than the host uses helpers, the host exports them, and the
-  /// namespace of `import()` gets the helper keys. This is harmless only when no code can see the
-  /// keys, or when the importers read an extracted namespace (`issues/11397_runtime`).
-  ///
-  /// An entry with a reason in `dynamic_entry_extraction_skip_reason` keeps the host, as before.
-  /// Its chunk keeps the other extra keys, so a separate runtime file would not remove the leak.
-  pub(super) fn runtime_merge_preserves_dynamic_entry_namespace(
-    &self,
-    chunk_graph: &ChunkGraph,
-    target_chunk_idx: ChunkIdx,
-    consumer_chunks: &FxHashSet<ChunkIdx>,
-  ) -> bool {
-    if consumer_chunks.iter().all(|&chunk_idx| chunk_idx == target_chunk_idx) {
-      return true;
-    }
-    let ChunkKind::EntryPoint { meta, module, .. } = chunk_graph.chunk_table[target_chunk_idx].kind
-    else {
-      return true;
-    };
-    meta != ChunkMeta::DynamicImported
-      || !self.dynamic_entry_namespace_is_observable(chunk_graph, target_chunk_idx, module)
-      || self.dynamic_entry_extraction_skip_reason(chunk_graph, target_chunk_idx, module).is_some()
-  }
-
   /// Asserts the rule of `find_leaking_dynamic_entry_namespaces` on the final links: a pure dynamic
   /// entry chunk whose namespace code can see exports only public exports of its entry module. The
-  /// check runs before runtime placement and order lowering, so a gap in it
-  /// shows up here in the test suite. A release build keeps the extra keys in such a case.
+  /// check runs after order lowering. Late runtime placement never adds exports to entry chunks.
   #[cfg(debug_assertions)]
   pub(super) fn debug_assert_dynamic_entry_namespaces(
     &self,

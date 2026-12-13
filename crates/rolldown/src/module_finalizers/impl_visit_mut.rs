@@ -1,7 +1,7 @@
 use oxc::ast::AstType;
 use oxc::ast::ast::{AssignmentTarget, JSXMemberExpression};
 use oxc::{
-  allocator::{self, ReplaceWith, TakeIn},
+  allocator::{self, GetAllocator, ReplaceWith, TakeIn},
   ast::{
     ast::{self, BindingPattern, Expression, SimpleAssignmentTarget, Statement},
     match_member_expression,
@@ -17,7 +17,7 @@ use rolldown_ecmascript::ToSourceString;
 use rolldown_ecmascript_utils::{
   BindingPatternExt as _, EsmWrapperBodyKind, EsmWrapperCallKind, EsmWrapperDeclKind,
   EsmWrapperState, EsmWrapperStmtOptions, ExpressionFactoryExt as _, JsxExt,
-  JsxMemberExpressionObjectExt, StatementFactoryExt as _,
+  JsxMemberExpressionObjectExt, StatementFactoryExt as _, parse_injected_expression,
 };
 use rolldown_error::EmptyImportMetaKind;
 
@@ -219,6 +219,18 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     true
   }
 
+  fn wrapper_factory_expr(&self, symbol: SymbolRef) -> Expression<'ast> {
+    if let Some(factory) = &self.ctx.chunk_graph.inline_runtime_factory
+      && factory.module == self.ctx.idx
+      && factory.symbol == symbol
+    {
+      // The initializer comes from the parsed runtime. Give it synthetic source-map spans.
+      return parse_injected_expression(self.allocator(), &factory.initializer)
+        .expect("the parsed runtime factory is an expression");
+    }
+    self.finalized_expr_for_symbol_ref(symbol, false, false).0
+  }
+
   fn append_order_cjs_carriers(&self, program: &mut ast::Program<'ast>) {
     let carrier_keys =
       self.ctx.order_wrap_state.order_cjs_carriers_for_importee(self.ctx.idx).to_vec();
@@ -281,7 +293,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       } else {
         self.canonical_ref_for_runtime("__esmMin")
       };
-      let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
+      let esm_ref_expr = self.wrapper_factory_expr(esm_ref);
       program.body.push(Statement::new_esm_wrapper_stmt(
         EsmWrapperStmtOptions {
           binding_name: self.canonical_name_for(wrapper_ref),
@@ -444,11 +456,9 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     match wrapper_mode {
       ModuleWrapperMode::InteropCjs(wrapper_ref) => {
         let wrap_ref_name = self.canonical_name_for(wrapper_ref);
-        let commonjs_ref = self.canonical_ref_for_runtime(
+        let commonjs_ref_expr = self.wrapper_factory_expr(self.canonical_ref_for_runtime(
           self.ctx.linking_info.commonjs_wrapper_helper(self.ctx.options.profiler_names),
-        );
-
-        let (commonjs_ref_expr, _) = self.finalized_expr_for_symbol_ref(commonjs_ref, false, false);
+        ));
         let mut stmts_inside_closure = allocator::Vec::new_in(self);
         // Keep UMD dependencies on their CommonJS path. See internal-docs/renaming/design.md,
         // principle 7.
@@ -1091,7 +1101,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     } else {
       self.ctx.linking_info.is_tla_or_contains_tla_dependency
     };
-    let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
+    let esm_ref_expr = self.wrapper_factory_expr(esm_ref);
     let wrap_ref_name = self.canonical_name_for(wrapper_ref);
     program.body.push(Statement::new_esm_wrapper_stmt(
       EsmWrapperStmtOptions {

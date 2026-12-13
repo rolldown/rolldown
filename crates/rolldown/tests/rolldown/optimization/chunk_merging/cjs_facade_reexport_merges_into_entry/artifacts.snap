@@ -18,7 +18,7 @@ console.log("child", import_b.b());
 
 ```js
 //! User-defined Entry: [Entry-Module-Id: entry.js] [Name: entry]
-// HIDDEN [\0rolldown/runtime.js]
+import { n as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
 // a-impl.js
 var require_a_impl = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = "a";
@@ -40,7 +40,16 @@ var import_a = /* @__PURE__ */ __toESM(require_a());
 var import_b = require_b();
 console.log("entry", import_a.default, import_b.b());
 import("./route.js");
-export { require_a as n, __toESM as r, require_b as t };
+export { require_a as n, require_b as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+//! Common Chunk: [Shared-By: entry.js]
+// HIDDEN [\0rolldown/runtime.js]
+export { __toESM as n, __commonJSMin as t };
 
 ```
 
@@ -48,7 +57,8 @@ export { require_a as n, __toESM as r, require_b as t };
 
 ```js
 //! Dynamic Entry: [Entry-Module-Id: route.js] [Name: <none>]
-import { n as require_a, r as __toESM, t as require_b } from "./entry.js";
+import { n as __toESM } from "./rolldown-runtime.js";
+import { n as require_a, t as require_b } from "./entry.js";
 // route.js
 var import_a = /* @__PURE__ */ __toESM(require_a());
 var import_b = require_b();
@@ -60,5 +70,6 @@ import("./child.js");
 # Output Stats
 
 - child.js, is_entry false, is_dynamic_entry true, exports []
-- entry.js, is_entry true, is_dynamic_entry false, exports ["n", "r", "t"]
+- entry.js, is_entry true, is_dynamic_entry false, exports ["n", "t"]
+- rolldown-runtime.js, is_entry false, is_dynamic_entry false, exports ["n", "t"]
 - route.js, is_entry false, is_dynamic_entry true, exports []

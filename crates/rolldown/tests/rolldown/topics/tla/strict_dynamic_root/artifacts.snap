@@ -28,7 +28,7 @@ export { value };
 ### main.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // main.js
 var loaded;
 function init_main() {
@@ -41,22 +41,20 @@ export { loaded };
 
 ```
 
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
-
-```
-
 ### tla-target.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 // tla-target.js
 var value;
 function init_tla_target() {
-	return (init_tla_target = __esmMin((async () => {
+	return (init_tla_target = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((async () => {
 		value = await Promise.resolve("tla");
 	})))();
 }

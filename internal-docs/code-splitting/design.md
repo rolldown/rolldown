@@ -1,6 +1,6 @@
 # Code Splitting Design
 
-This document records the architecture for selective strict execution order. The current implementation is described in [implementation.md](./implementation.md). Order scheduling is not represented as interop wrapping, and generate-stage lowering cannot reopen user-code liveness.
+This document records the architecture for selective strict execution order. The current implementation is described in [implementation.md](./implementation.md). Order scheduling is not represented as interop wrapping, and generate-stage lowering cannot reopen user-code liveness. The last section records the design of [runtime placement](#runtime-placement).
 
 ## Problem
 
@@ -521,7 +521,7 @@ The API does not expose mutable `LinkingMetadata`, `StmtInfos`, or the chunk gra
 
 ### Final ESM init metadata
 
-After wrapper selection, `compute_wrapped_esm_init_metadata` derives the two facts that depend on both link and order state: whether an `init_*()` call is a no-op, and which wrapped modules must be initialized at each excluded statement. Interop and execution-order wrappers share one sealed result for a chunk layout. `finalize_chunk_plan` sweeps unused runtime helpers before deriving this result and replaces it if signature-facade creation changes the layout:
+After wrapper selection, `compute_wrapped_esm_init_metadata` derives the two facts that depend on both link and order state: whether an `init_*()` call is a no-op, and which wrapped modules must be initialized at each excluded statement. Interop and execution-order wrappers share one sealed result for a chunk layout. `finalize_chunk_plan` sweeps unused runtime helpers before deriving this result and replaces it if signature facades move user modules. The later runtime fold leaves every pair of user modules in the same relative layout.
 
 ```rust
 pub struct Sealed<T>(T); // private field and constructor; Deref only, never DerefMut or unwrap
@@ -613,7 +613,7 @@ Lowering precomputes the complete, source-ordered namespace target list for ever
 
 ### Topology
 
-`OrderWrapState` drives module and runtime placement. Strict entry facades can also change topology without an order wrapper. `finalize_chunk_plan()` remains the boundary after which topology-derived metadata is final.
+`OrderWrapState` drives module placement and order-wrapper runtime demand. `finalize_chunk_plan()` settles user module ownership and strict entry facades. File projection, lazy initializers and deferred import facades finish the physical graph. Only then can runtime placement remove the standalone file.
 
 ## Data Flow
 
@@ -621,14 +621,16 @@ Lowering precomputes the complete, source-ordered namespace target list for ever
 link + tree shaking
   -> immutable LinkingMetadata and execution dependencies
   -> pre-chunk order probe + retained init edges + importer-local entry-bit propagation
-  -> provisional ChunkGraph
+  -> provisional ChunkGraph (with standalone runtime chunk)
   -> OrderAnalysis / OrderWrapPlan
   -> lower plan into OrderWrapState
   -> sweep unused runtime
   -> derive sealed init metadata and cross-chunk links
   -> preserve strict entry signatures with public facades
   -> rederive init metadata and links if facades changed topology
-  -> seal liveness and commit cross-chunk links
+  -> seal liveness, select inline records and commit ordered cross-chunk links
+  -> project records onto files, plan lazy initializers and add deferred import facades
+  -> place runtime module, validate output and name files
   -> finalize modules using explicit interop/order wrapper cases + Sealed<FinalEsmInitMetadata>
   -> render entry prologues using the shared EsmInitTarget view
 ```
@@ -662,3 +664,25 @@ Verification stays at observable compiler boundaries rather than reaching into p
 5. Full Rust, Node, WASI, Vite, formatting, lint, and repository validation remain the merge gate.
 
 The migration is complete only after `override_wrap_kind()`, `hoist_esm_wrapper`, and order-specific reads of interop wrapper fields are removed.
+
+## Runtime placement
+
+The runtime module (`\0rolldown/runtime.js`) declares generated helpers such as `__exportAll`, `__toESM`, and `__commonJSMin`. Its implementation lives in `generate_stage/runtime_placement.rs` and is documented in [implementation.md](./implementation.md#runtime-module-placement).
+
+### Single late decision on the standalone baseline
+
+Keep the runtime in its own chunk until all user chunks, imports, initializer chunks and facades are settled. The unused-runtime sweep can remove it earlier. Otherwise `place_runtime_module()` reads the ordered dependencies that the renderer will see.
+
+- **Rule 0.** Preserve module boundaries, addressable runtime files and the shared registry of selected inline records. In split output, a plugin-modified runtime, explicit runtime import, top-level await, side effects or a potentially redirected external dependency also require a separate file.
+- **Rule 1.** Keep a single executable output file when it can contain the whole build. This includes single-file HMR builds.
+- **Rule 2.** With one consumer, keep helpers ahead of any code that can observe initialization. CJS prints local helpers before its generated `require()` calls. ESM evaluates imports before the body, so another dependency could call a hoisted function or modify a builtin captured by the helpers. Allow native, unredirected `node:` imports and direct dependencies with provably independent initialization. Such a dependency can have a bare import back to the consumer because ESM skips the module already being evaluated. The closed `__commonJSMin` factory alone can move past other dependencies because it captures no globals and only runs when constructing wrappers in the module body.
+- **Rule 3.** With several consumers, a private common chunk `H` can export helpers if it imports only the runtime and every other consumer already imports `[runtime, H]` first. Native ESM `node:` imports can be skipped under the same restriction as Rule 2. A shared CJS host must also contain only wrapped modules so it cannot run user code before publishing its exports.
+- **Late consumer.** Two ESM consumers can share a private synchronous host when one user entry imports the host as its only dependency and only that entry can start the dynamic imports that lead to the other consumer. A second route could run the host's side effects early (#12334).
+- **Local wrapper fallback.** Two files can sometimes avoid a third when one needs only a single call to `__commonJSMin` or `__esmMin` and the other satisfies Rule 2. Inline the factory expression at that call. Each wrapper keeps its own state. This costs at most one extra copy of a small factory, adds no import to an entry or lazy file, and keeps shared interop caches unique.
+- **Rule 4.** Keep the standalone runtime for every other layout. An extra file is preferable to exposing a helper on an entry, introducing a cycle, or loading lazy code eagerly.
+
+### Why use the committed import order
+
+The previous optimizer picked hosts from reachability and then had to reconsider them after order lowering and facade creation. Even a late prediction can miss an external import interleaved before the candidate or an initializer inserted during deferred import planning.
+
+The final pass only removes or redirects imports of the runtime. A late consumer can import a host that its entry has already loaded. It preserves the host's execution order and all previously assigned export names. No graph search, second link pass or speculative move is necessary. A build with `importDefer` or an empty `inlineChunks` selection gets the same opportunity to eliminate a file as any other build.

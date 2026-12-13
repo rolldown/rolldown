@@ -19,11 +19,17 @@ export { targetPromise };
 
 ```js
 if (import.meta.url.endsWith("/dyn.js")) queueMicrotask(() => (globalThis.events ??= []).push("checkpoint:" + Boolean(globalThis.ready)));
-import { t as __esmMin } from "./rolldown-runtime.js";
 import { r as init_observer } from "./dyn.js";
 // b.js
 function init_b() {
-	return (init_b = __esmMin((() => {
+	return (init_b = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		init_observer();
 		console.log("b done");
 	})))();
@@ -36,7 +42,7 @@ init_b();
 
 ```js
 if (import.meta.url.endsWith("/dyn.js")) queueMicrotask(() => (globalThis.events ??= []).push("checkpoint:" + Boolean(globalThis.ready)));
-import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // observer.js
 function init_observer() {
 	return (init_observer = __esmMin((() => {
@@ -56,15 +62,6 @@ function init_target() {
 	})))();
 }
 export { target_exports as n, init_observer as r, init_target as t };
-
-```
-
-## rolldown-runtime.js
-
-```js
-if (import.meta.url.endsWith("/dyn.js")) queueMicrotask(() => (globalThis.events ??= []).push("checkpoint:" + Boolean(globalThis.ready)));
-// HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
 
 ```
 

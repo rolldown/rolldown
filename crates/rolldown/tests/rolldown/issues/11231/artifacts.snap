@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## app.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+import { n as __esmMin } from "./rolldown-runtime.js";
 // base.ts
 var Base;
 var init_base = __esmMin((() => {
@@ -33,14 +33,14 @@ var init_app = __esmMin((() => {
 		}
 	};
 }));
-export { Base as a, __esmMin as c, init_child as i, __exportAll as l, init_app as n, init_base as o, Child as r, __commonJSMin as s, App as t, __requireESM as u };
+export { Base as a, init_child as i, init_app as n, init_base as o, Child as r, App as t };
 
 ```
 
 ## consumer.js
 
 ```js
-import { s as __commonJSMin, u as __requireESM } from "./app.js";
+import { i as __requireESM, t as __commonJSMin } from "./rolldown-runtime.js";
 import { n as lib_exports, t as init_lib } from "./lib2.js";
 // consumer.cts
 var require_consumer = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -63,7 +63,8 @@ init_lib();
 ## lib2.js
 
 ```js
-import { a as Base, c as __esmMin, i as init_child, l as __exportAll, n as init_app, o as init_base, r as Child, t as App } from "./app.js";
+import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+import { a as Base, i as init_child, n as init_app, o as init_base, r as Child, t as App } from "./app.js";
 // lib.ts
 var lib_exports = /* @__PURE__ */ __exportAll({
 	App: () => App,
@@ -87,6 +88,14 @@ import { a as Base, o as init_base } from "./app.js";
 init_base();
 const other = () => Base;
 export { other };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __requireESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
 
 ```
 

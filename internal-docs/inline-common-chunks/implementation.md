@@ -22,14 +22,16 @@ A fixture's `configVariants` entry with `codeSplitting: { experimentalInlineComm
 ```
 generate()
   ├─ prepare_inline_common_chunks()          evaluates `exclude` once (async), marks `.d.ts`
-  ├─ generate_chunks()                        try_merge_runtime_chunk() returns early while on
-  ├─ finalize_chunk_plan()                    order lowering, sweep, signature facades; returns final init metadata and derived logical links
+  ├─ generate_chunks()                        extracts standalone runtime chunk
+  ├─ finalize_chunk_plan()                    order lowering, sweep, signature facades, sealed init facts and logical links
   ├─ used_symbol_refs.seal()
   ├─ select_inline_common_chunks()            <- selection point: records, placement, registry demand
   ├─ compute_cross_chunk_link_state()         again, only when something was selected: the demand
   │                                            adds the runtime chunk's `__share*` imports/exports
-  ├─ commit_cross_chunk_links()               the single writer of the chunk graph's link fields
+  ├─ commit_cross_chunk_links()               commits ordered logical imports and exports
   ├─ apply_inline_common_chunks_links()       <- physical projection
+  ├─ plan_lazy_host_inits() and add_deferred_import_facades() where applicable
+  ├─ place_runtime_module()                   keeps the registry separate when records exist
   ├─ generate_chunk_name_and_preliminary_filenames()   record id; carriers' moduleIds
   ├─ deconflict_chunk_symbols()               per file, over own + carried modules
   ├─ finalize_modules()                       own modules in place and printed; finalize_inline_copies() per carried copy
@@ -58,7 +60,7 @@ pub struct InlineReader { pub file: ChunkIdx, pub reader: ChunkIdx }   // whose 
 
 ## Selection (`inline_common_chunks/select.rs`)
 
-Runs on the `CrossChunkLinkState` of the final link derivation: every module is in its final chunk, liveness is sealed, order lowering and the unused-runtime sweep are done. The runtime chunk must exist and be standalone (`try_merge_runtime_chunk` returns early while the option is on; the sweep keeps the runtime whenever a candidate exists, because a candidate's members demand `__esmMin`/`__esm` or `__commonJS`); otherwise nothing is selected. The static importee table is `index_imports_from_other_chunks` plus the edges chunk merging pre-populated on `Chunk::imports_from_other_chunks`, the same union `commit_cross_chunk_links` writes.
+Selection reads `CrossChunkLinkState` after order lowering, the unused-runtime sweep and liveness sealing. Every candidate already demands `__esmMin`, `__esm` or `__commonJS`, so the sweep keeps the runtime whenever a candidate exists. Selection needs a separate runtime file for the registry. [Runtime placement](../code-splitting/implementation.md#runtime-module-placement) runs later and preserves that file for any selected records. The static importee table is `index_imports_from_other_chunks` plus the edges chunk merging pre-populated on `Chunk::imports_from_other_chunks`, the same union `commit_cross_chunk_links` writes.
 
 `prefers_inline_common_chunk` lets dynamic already-loaded reduction and common-chunk merging preserve small, eligible module groups before entry assignment; dynamic already-loaded reduction still merges such a group into a static entry that strict execution order splits anyway, when another move into that entry is still rejected (`keep_preferring_moves_into_split_entries`, see [design.md](design.md#keeping-shared-code-available-for-inlining)). It shares `inline_common_chunk_module_bailout` with final selection and ignores runtime modules, whose placement is separate. `prefers_inline_with_dynamic_entries` is the same check with the modules that only `import()` makes entries accepted: common-chunk merging uses it, and dynamic already-loaded reduction uses it to pick the moves that `keep_inlinable_dynamic_entry_atoms_shared` decides.
 

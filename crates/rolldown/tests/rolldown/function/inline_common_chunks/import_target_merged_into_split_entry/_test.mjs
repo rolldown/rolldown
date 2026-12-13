@@ -13,7 +13,7 @@ assert.strictEqual(q.q, 'qstring');
 assert.strictEqual(d.d, 'd');
 const dist = path.join(import.meta.dirname, 'dist');
 const files = fs.readdirSync(dist).filter((file) => file.endsWith('.js'));
-assert.deepStrictEqual(files.sort(), ['main.js', 'main2.js', 'q.js', 'rolldown-runtime.js']);
+assert.deepStrictEqual(files.sort(), ['main.js', 'main2.js', 'q.js']);
 for (const file of files) {
   assert(!fs.readFileSync(path.join(dist, file), 'utf8').includes('__share('), file);
 }

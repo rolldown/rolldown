@@ -46,8 +46,7 @@ export { value as n, init_other as t };
 ### main.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
-import { n as value, t as init_other } from "./other2.js";
+import { n as value, r as __esmMin, t as init_other } from "./other2.js";
 // main.js
 var read;
 function init_main() {
@@ -73,7 +72,7 @@ export { value };
 ### other2.js
 
 ```js
-import { n as __esmSync } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // other.js
 var value;
 function init_other() {
@@ -82,14 +81,6 @@ function init_other() {
 		value = "other";
 	})))();
 }
-export { value as n, init_other as t };
-
-```
-
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmSync as n, __esmMin as t };
+export { value as n, __esmMin as r, init_other as t };
 
 ```

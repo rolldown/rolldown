@@ -54,6 +54,25 @@ test('keeps the runtime in the namespace chunk for a late consumer', async () =>
   });
 });
 
+test('a second entry can load a sibling of the late consumer before the host', async () => {
+  const built = await buildCase('late-runtime-consumer-second-entry', 'off', {
+    input: { c: 'c', d: 'd', early: 'early' },
+    inputOptions: { preserveEntrySignatures: 'strict' },
+    output: { strictExecutionOrder: false },
+    modules: {
+      c: `import * as ns from 'ns';
+          export const c = ns;
+          export const load = () => Promise.all([import('log'), import('x')]);`,
+      d: "import * as ns from 'ns'; export const d = ns;",
+      early: "globalThis.__chain = import('x').then(m => __log(m.l2));",
+      ns: "__log('ns'); export const value = 'ns';",
+      log: "export function log(m) { return 'log ' + m; }",
+      x: "import { log } from 'log'; export const l2 = log('l2');",
+    },
+  });
+  expect(runRoot(built, 'early.js')).toMatchObject({ error: null, logs: ['log l2:string'] });
+});
+
 // Compare source execution with bundled output in fresh processes. A comparison of two bundled
 // configurations can miss a runtime-placement bug shared by both configurations.
 // RUNTIME_HOST_FUZZ_SEEDS=<n> expands the corpus; each seed also selects an output configuration.

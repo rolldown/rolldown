@@ -3542,6 +3542,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       self.ctx.options.checks.contains(EventKindSwitcher::DroppedImportAttribute)
         && !self.ctx.options.format.keep_esm_import_export_syntax();
 
+    // A factory moved to its sole caller no longer needs a declaration in the runtime.
+    let omitted_factory = if self.ctx.idx == self.ctx.runtime.id() {
+      self.ctx.chunk_graph.inline_runtime_factory.as_ref().and_then(|f| f.omitted_declaration)
+    } else {
+      None
+    };
     let mut legal_comments =
       program.comments.iter().filter(|comment| comment.is_legal()).peekable();
     let mut legal_comment_owner = Some(NodeId::ROOT);
@@ -3550,6 +3556,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     old_body.into_iter().zip(self.ctx.stmt_infos.source_ranges()).for_each(
       |(mut top_stmt, range)| {
         let stmt_info_idx = StmtInfoIdx::new(range.start);
+        if Some(stmt_info_idx) == omitted_factory {
+          return;
+        }
         if tracked_tla && user_body_start.is_none() && !top_stmt.is_module_declaration_with_source()
         {
           user_body_start = Some(program.body.len());

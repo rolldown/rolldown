@@ -34,10 +34,10 @@ const late = 0;
 ## entry.js
 
 ```js
+import { n as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
 import { n as redeclared, r as replaced, t as restDefault } from "./rest-default.js";
 import { n as iterable, r as noop, t as coercible } from "./iterable.js";
 
-// HIDDEN [\0rolldown/runtime.js]
 // getter.cjs
 var require_getter = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "value", { get() {
@@ -126,4 +126,11 @@ var redeclared = () => globalThis.calls.push("redeclared");
 function restDefault(...[value = globalThis.calls.push("rest default")]) {}
 
 export { redeclared as n, replaced as r, restDefault as t };
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __toESM as n, __commonJSMin as t };
 ```

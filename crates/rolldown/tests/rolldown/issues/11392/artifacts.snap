@@ -29,11 +29,17 @@ assert.strictEqual(ns.default.k, 1);
 ### data.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 // data.json
 var data_default;
 function init_data() {
-	return (init_data = __esmMin((() => {
+	return (init_data = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		data_default = { k: 1 };
 	})))();
 }
@@ -45,8 +51,8 @@ export { data_default as default };
 ### main.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
 // main.js
 var ns;
 function init_main() {
@@ -56,13 +62,5 @@ function init_main() {
 	})))();
 }
 await init_main();
-
-```
-
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
 
 ```

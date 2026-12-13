@@ -45,12 +45,18 @@ export { value };
 ### b.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as value, t as init_entry_a } from "./entry-a.js";
 // entry-b.js
 var combined;
 function init_entry_b() {
-	return (init_entry_b = __esmMin((async () => {
+	return (init_entry_b = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((async () => {
 		await init_entry_a();
 		combined = `b:${value}`;
 	})))();
@@ -63,7 +69,7 @@ export { combined };
 ### entry-a.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // entry-a.js
 var value;
 function init_entry_a() {
@@ -72,14 +78,6 @@ function init_entry_a() {
 	})))();
 }
 export { value as n, init_entry_a as t };
-
-```
-
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
 
 ```
 

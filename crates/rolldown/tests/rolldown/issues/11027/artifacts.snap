@@ -14,16 +14,16 @@ module.exports = require_lib$1.require_lib();
 ## lib2.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
+const require_rolldown_runtime = require("./rolldown-runtime.js");
 // shared.js
-var shared_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var shared_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({ value: () => value });
 function value() {
 	return 43;
 }
-var init_shared = __esmMin((() => {}));
+var init_shared = require_rolldown_runtime.__esmMin((() => {}));
 // lib.cjs
-var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-	const shared = __requireESM(shared_exports);
+var require_lib = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports, module) => {
+	const shared = require_rolldown_runtime.__requireESM(shared_exports);
 	module.exports = {
 		value: 42,
 		default: "own-default",
@@ -32,12 +32,6 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		shared: shared.value
 	};
 }));
-Object.defineProperty(exports, "__toESM", {
-	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
-});
 Object.defineProperty(exports, "init_shared", {
 	enumerable: true,
 	get: function() {
@@ -62,15 +56,53 @@ Object.defineProperty(exports, "value", {
 ## main.js
 
 ```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
 let node_assert_strict = require("node:assert/strict");
 const require_lib$1 = require("./lib2.js");
-node_assert_strict = require_lib$1.__toESM(node_assert_strict);
+node_assert_strict = require_rolldown_runtime.__toESM(node_assert_strict);
 // main.js
-var import_lib = /* @__PURE__ */ require_lib$1.__toESM(require_lib$1.require_lib());
+var import_lib = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_lib$1.require_lib());
 node_assert_strict.default.equal(import_lib.default.value, 42);
 node_assert_strict.default.equal(import_lib.default.shared, require_lib$1.value);
 node_assert_strict.default.equal(import_lib.default.shared(), 43);
 var main_default = import_lib.default;
 module.exports = main_default;
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
+	}
+});
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+Object.defineProperty(exports, "__exportAll", {
+	enumerable: true,
+	get: function() {
+		return __exportAll;
+	}
+});
+Object.defineProperty(exports, "__requireESM", {
+	enumerable: true,
+	get: function() {
+		return __requireESM;
+	}
+});
+Object.defineProperty(exports, "__toESM", {
+	enumerable: true,
+	get: function() {
+		return __toESM;
+	}
+});
 
 ```

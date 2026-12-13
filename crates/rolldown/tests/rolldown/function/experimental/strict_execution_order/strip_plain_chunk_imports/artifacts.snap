@@ -15,8 +15,8 @@ await import("./page-b.js").then(console.log);
 ## page-a.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import nodeAssert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
 // common.js
 function foo() {
 	globalThis.value = typeof globalThis.value === "number" ? globalThis.value + 1 : 0;
@@ -46,25 +46,23 @@ export { render };
 ## page-b.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import nodeAssert from "node:assert";
 // page-b.js
 function render() {}
 function init_page_b() {
-	return (init_page_b = __esmMin((() => {
+	return (init_page_b = ((fn, res, err) => () => {
+		if (err) throw err[0];
+		try {
+			return fn && (res = fn(fn = 0)), res;
+		} catch (e) {
+			throw err = [e], e;
+		}
+	})((() => {
 		nodeAssert.strictEqual(globalThis.value, 0);
 	})))();
 }
 init_page_b();
 export { render };
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
 
 ```
 

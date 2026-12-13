@@ -1,5 +1,5 @@
 {
-  "_comment": "Two entries where `main` reads `lib`'s exports, and both entries pull runtime helpers via interop. The runtime-merge signature guard must respect `preserveEntrySignatures`: `strict` (and the default `exports-only`, since lib declares exports) must keep runtime helpers out of lib's public exports. `allow-extension` permits a runtime merge: the on-demand layout merges it and exposes helper extension exports, while wrap-all may validly keep a separate runtime chunk. The cases are explicit config variants, so their auto-generated extended-test variants are disabled.",
+  "_comment": "Two CJS entries where `main` reads `lib`'s exports and both pull runtime helpers via interop. None of the `preserveEntrySignatures` variants should leak runtime helpers onto `lib`'s public exports; the standalone runtime serves both entries.",
   "configName": "on-demand",
   "config": {
     "input": [

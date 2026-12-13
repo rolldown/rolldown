@@ -6,8 +6,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
+import { t as __exportAll } from "./rolldown-runtime.js";
 import assert from "node:assert";
-// HIDDEN [\0rolldown/runtime.js]
 __rolldown_runtime__.registerGraph({
 	ids: [
 		"app.js",
@@ -39,6 +39,13 @@ process.on("beforeExit", (code) => {
 	if (code !== 0) return;
 	assert.strictEqual(globalThis.__delete_query_variant_two_steps_app_reran, true, "step 0 (drop the import and delete route.js) should have re-run app.js");
 });
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
 export { __exportAll as t };
 
 ```
@@ -46,7 +53,7 @@ export { __exportAll as t };
 ## route.js
 
 ```js
-import { t as __exportAll } from "./main.js";
+import { t as __exportAll } from "./rolldown-runtime.js";
 __rolldown_runtime__.registerGraph({
 	ids: ["form.js", "route.js?split"],
 	localCount: 2,

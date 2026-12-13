@@ -117,6 +117,7 @@ use crate::{
     deconflict_chunk_symbols::deconflict_chunk_symbols,
     determine_export_mode::determine_export_mode, generate_pre_rendered_chunk,
     render_chunk_exports::get_chunk_export_names,
+    validate_options_for_multi_chunk_output::validate_options_for_multi_chunk_output,
   },
   utils::external_import_interop::ChunkAssignments,
 };
@@ -149,6 +150,7 @@ mod reduced_chunk_graph;
 mod render_chunk_to_assets;
 mod resolve_file_urls;
 mod runtime_module_sweep;
+mod runtime_placement;
 mod simulated_facade_inclusion;
 
 pub use compute_wrapped_esm_init_metadata::{FinalEsmInitMetadata, Sealed};
@@ -218,15 +220,12 @@ impl<'a> GenerateStage<'a> {
       mut order_state,
       final_esm_init_metadata,
       mut link_state,
-    } =
-      self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder, &cyclic_modules)?;
+    } = self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder, &cyclic_modules);
 
     // Order lowering and the unused-runtime sweep have had their last chance to update liveness.
     // Sealing consumes the builder, so nothing downstream can mutate the set.
     let used_symbol_refs = used_symbol_refs_builder.seal();
     self.compute_retained_export_symbols(&used_symbol_refs);
-
-    let ast_table = std::mem::take(&mut self.ast_table);
 
     // Cross-chunk linking in two halves. `inlineChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries
@@ -250,12 +249,6 @@ impl<'a> GenerateStage<'a> {
     self.merge_cjs_namespace(&mut chunk_graph, &order_state);
     self.merge_deferred_cjs_namespaces(&mut chunk_graph);
 
-    // With `import defer`, the trace comes after the plan below, so that it lists the init chunks.
-    let import_defer = self.options.experimental.is_import_defer_enabled();
-    if !import_defer {
-      self.trace_action_chunks_infos(&chunk_graph);
-    }
-
     let mut warnings = vec![];
     self.compute_chunk_output_exports(
       &mut chunk_graph,
@@ -275,10 +268,18 @@ impl<'a> GenerateStage<'a> {
       &used_symbol_refs,
       &final_esm_init_metadata,
     );
-    if import_defer {
+    if self.options.experimental.is_import_defer_enabled() {
       self.add_deferred_import_facades(&mut chunk_graph, &order_state);
-      self.trace_action_chunks_infos(&chunk_graph);
     }
+
+    // All physical files and their ordered dependencies now exist. No later pass can add a
+    // chunk or change a cross-chunk edge. See internal-docs/code-splitting/implementation.md.
+    self.place_runtime_module(&mut chunk_graph);
+    let ast_table = std::mem::take(&mut self.ast_table);
+    if chunk_graph.chunk_table.len() - chunk_graph.post_chunk_optimization_operations.len() > 1 {
+      validate_options_for_multi_chunk_output(self.options)?;
+    }
+    self.trace_action_chunks_infos(&chunk_graph);
 
     let (index_chunk_id_to_name, inline_record_ids) =
       self.generate_chunk_name_and_preliminary_filenames(&mut chunk_graph).await?;
@@ -820,6 +821,10 @@ impl<'a> GenerateStage<'a> {
     if trace_action_enabled!() {
       let mut chunk_infos = Vec::new();
       for (idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+        // A folded runtime leaves a vacant slot in the table, not an output chunk.
+        if !chunk_graph.chunk_is_live(idx) {
+          continue;
+        }
         let mut imports = chunk
           .imports_from_other_chunks
           .iter()

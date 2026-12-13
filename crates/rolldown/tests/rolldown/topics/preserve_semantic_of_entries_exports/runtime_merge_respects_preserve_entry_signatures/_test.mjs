@@ -14,21 +14,11 @@ assert.strictEqual(main.bar, 42);
 
 const runtimeHelpers = ['__esmMin', '__esm', '__toESM', '__commonJSMin'];
 
-if (variant === 'allow-extension-on-demand') {
-  // Keep the original positive control: this layout has a single valid runtime host, so allowing
-  // signature extensions should merge the runtime into lib and expose at least one helper.
+// Entry chunks in CJS multi-consumer builds never host the runtime for other consumers, so none of
+// the variants leak runtime helpers onto `lib`'s public exports.
+for (const leaked of runtimeHelpers) {
   assert.ok(
-    runtimeHelpers.some((helper) => helper in lib),
-    `${variant}: expected the runtime to merge into the lib entry chunk; exports were ${JSON.stringify(Object.keys(lib))}`,
+    !(leaked in lib),
+    `${variant}: lib signature leaked "${leaked}"; exports were ${JSON.stringify(Object.keys(lib))}`,
   );
-} else if (!variant.includes('allow-extension')) {
-  // `strict` fixes lib's signature, so neither wrapping mode may leak runtime helpers. The default
-  // `exports-only` behaves the same for an entry that declares exports. Other allow-extension
-  // variants permit either runtime topology, so they only assert the declared exports above.
-  for (const leaked of runtimeHelpers) {
-    assert.ok(
-      !(leaked in lib),
-      `${variant}: lib signature leaked "${leaked}"; exports were ${JSON.stringify(Object.keys(lib))}`,
-    );
-  }
 }

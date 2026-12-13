@@ -545,7 +545,7 @@ test('a throw before a shared await stops an external importer’s later request
     {},
     ['main'],
     'comes after a deferred import',
-    3,
+    4, // Keep the runtime separate from the throwing dependency.
   );
   expect(() =>
     run('main', ['--input-type=module', '-e', "import './out/main.mjs'; import './later.mjs';"]),

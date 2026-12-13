@@ -7,10 +7,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_main = require("./main.js");
 // dynamic.js
 var ddd;
-require_main.__esmMin((() => {
+((fn, res, err) => () => {
+	if (err) throw err[0];
+	try {
+		return fn && (res = fn(fn = 0)), res;
+	} catch (e) {
+		throw err = [e], e;
+	}
+})((() => {
 	ddd = 100;
 }))();
 exports.ddd = ddd;
@@ -20,7 +26,6 @@ exports.ddd = ddd;
 ## main.js
 
 ```js
-Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 let node_assert = require("node:assert");
 node_assert = __toESM(node_assert);
@@ -35,6 +40,5 @@ var import_lib = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	const mod = await import_lib.defaultProvider();
 	(0, node_assert.default)(mod.ddd === 100);
 })();
-exports.__esmMin = __esmMin;
 
 ```

@@ -189,7 +189,15 @@ impl GenerateContext<'_> {
   }
 }
 
+pub struct DeferredWriteStrictCheck {
+  pub diagnostics: Vec<BuildDiagnostic>,
+  pub written_props: Vec<CompactStr>,
+  pub module_byte_range: Option<std::ops::Range<usize>>,
+  pub initially_strict: bool,
+}
+
 pub struct GenerateOutput {
   pub chunk: InstantiatedChunk,
   pub warnings: Vec<BuildDiagnostic>,
+  pub deferred_write_check: Option<DeferredWriteStrictCheck>,
 }

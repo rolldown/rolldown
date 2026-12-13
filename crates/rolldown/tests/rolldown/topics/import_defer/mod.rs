@@ -1,15 +1,20 @@
 use std::{
+  borrow::Cow,
   collections::BTreeMap,
   path::PathBuf,
   process::Command,
   sync::atomic::{AtomicUsize, Ordering},
 };
 
+use itertools::Either;
 use rolldown::{
-  AddonOutputOption, Bundler, BundlerOptions, InputItem, IsExternal, OutputFormat,
-  RawMinifyOptions, StrictMode, TreeshakeOptions,
+  AddonOutputOption, Bundler, BundlerOptions, BundlerTransformOptions, InputItem, IsExternal,
+  OutputFormat, RawMinifyOptions, StrictMode, TreeshakeOptions,
 };
 use rolldown_common::{ModuleSideEffects, Output};
+use rolldown_plugin::{
+  __inner::SharedPluginable, HookRenderChunkOutput, HookTransformOutputMap, HookUsage, Plugin,
+};
 use serde_json::{Value, json};
 
 static NEXT_DIR_ID: AtomicUsize = AtomicUsize::new(0);
@@ -31,7 +36,17 @@ impl TempBundle {
     name: &str,
     files: &[(&str, &str)],
     entries: &[&str],
+    options: BundlerOptions,
+  ) -> Result<Self, Vec<String>> {
+    Self::try_build_with_plugins(name, files, entries, options, Vec::new()).await
+  }
+
+  async fn try_build_with_plugins(
+    name: &str,
+    files: &[(&str, &str)],
+    entries: &[&str],
     mut options: BundlerOptions,
+    plugins: Vec<SharedPluginable>,
   ) -> Result<Self, Vec<String>> {
     let id = NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed);
     let root_dir = std::env::temp_dir()
@@ -61,15 +76,18 @@ impl TempBundle {
     options.input = Some(
       entries
         .iter()
-        .map(|entry| InputItem {
-          name: Some((*entry).to_string()),
-          import: format!("./{entry}.js"),
+        .map(|entry| {
+          let (name, import) = match entry.split_once('.') {
+            Some((stem, _)) => (stem.to_string(), format!("./{entry}")),
+            None => ((*entry).to_string(), format!("./{entry}.js")),
+          };
+          InputItem { name: Some(name), import }
         })
         .collect(),
     );
     options.experimental = Some(experimental);
 
-    let mut bundler = Bundler::new(options).expect("bundler should initialize");
+    let mut bundler = Bundler::with_plugins(options, plugins).expect("bundler should initialize");
     let result = Box::pin(bundler.write()).await.map_err(|errors| {
       errors.into_vec().into_iter().map(|err| err.kind().to_string()).collect::<Vec<_>>()
     })?;
@@ -1749,6 +1767,212 @@ async fn deferred_namespace_write_non_esm_wrapper_addons() {
     .unwrap_or_else(|| panic!("expected ASSIGN_TO_IMPORT for {name}"));
     assert_eq!(err, vec!["ASSIGN_TO_IMPORT"], "{name}");
   }
+}
+
+#[derive(Debug)]
+struct RenderChunkTransformPlugin {
+  transform: fn(&str) -> String,
+}
+
+impl Plugin for RenderChunkTransformPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "render-chunk-transform".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::RenderChunk
+  }
+
+  async fn render_chunk(
+    &self,
+    _ctx: &rolldown_plugin::PluginContext,
+    args: &rolldown_plugin::HookRenderChunkArgs<'_>,
+  ) -> rolldown_plugin::HookRenderChunkReturn {
+    Ok(Some(HookRenderChunkOutput {
+      code: (self.transform)(&args.code),
+      map: HookTransformOutputMap::Null,
+    }))
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deferred_namespace_write_non_esm_jsx_and_render_chunk() {
+  let jsx_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+    (
+      "main.jsx",
+      "import defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; } globalThis.__jsx = <item />;",
+    ),
+  ];
+  let jsx_preserve = || {
+    Some(BundlerTransformOptions {
+      jsx: Some(Either::Left("preserve".to_string())),
+      ..Default::default()
+    })
+  };
+
+  // Preserved JSX under a strict banner parses without `ASSIGN_TO_IMPORT`, both when kept as
+  // JSX and when lowered in `renderChunk`.
+  let kept_jsx = TempBundle::try_build(
+    "jsx-preserve-kept",
+    &jsx_files,
+    &["main.jsx"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      banner: Some(AddonOutputOption::String(Some("\"use strict\";".to_string()))),
+      transform: jsx_preserve(),
+      ..Default::default()
+    },
+  )
+  .await
+  .expect("preserved JSX under strict banner should build");
+  assert!(kept_jsx.assets["main.js"].contains("<item />"));
+
+  let lowered_jsx = TempBundle::try_build_with_plugins(
+    "jsx-preserve-lowered",
+    &jsx_files,
+    &["main.jsx"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      banner: Some(AddonOutputOption::String(Some("\"use strict\";".to_string()))),
+      transform: jsx_preserve(),
+      ..Default::default()
+    },
+    vec![Plugin::new_shared(RenderChunkTransformPlugin {
+      transform: |code| code.replace("<item />", "\"item\""),
+    })],
+  )
+  .await
+  .expect("preserved JSX lowered in renderChunk should build");
+  assert_eq!(
+    lowered_jsx.run_node(
+      "main.js",
+      "",
+      "console.log(JSON.stringify({ result: globalThis.__result, jsx: globalThis.__jsx, log: globalThis.__initLog }));",
+    ),
+    json!({ "result": "TypeError", "jsx": "item", "log": [] }),
+  );
+
+  let direct_files = [
+    ("x.js", "globalThis.__initLog.push('x'); export const a = 1;"),
+    (
+      "main.js",
+      "import defer * as ns from './x.js'; try { ns.a = 2; globalThis.__result = 'none'; } catch (e) { globalThis.__result = e.constructor.name; }",
+    ),
+  ];
+
+  // A `renderChunk` hook supplying top-level `"use strict";` or a strict wrapper suppresses
+  // `ASSIGN_TO_IMPORT` even when `intro` has code or `output.strict` is `false`.
+  for (name, options, transform, expected_log) in [
+    (
+      "render-chunk-strict-intro",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        intro: Some(AddonOutputOption::String(Some(
+          "globalThis.__initLog.push('intro');".to_string(),
+        ))),
+        ..Default::default()
+      },
+      (|code: &str| format!("\"use strict\";\n{code}")) as fn(&str) -> String,
+      json!(["intro"]),
+    ),
+    (
+      "render-chunk-strict-never",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        strict: Some(StrictMode::Never),
+        ..Default::default()
+      },
+      (|code: &str| format!("\"use strict\";\n{code}")) as fn(&str) -> String,
+      json!([]),
+    ),
+    (
+      "render-chunk-strict-wrapper",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        intro: Some(AddonOutputOption::String(Some(
+          "globalThis.__initLog.push('intro');".to_string(),
+        ))),
+        ..Default::default()
+      },
+      (|code: &str| format!("(function () {{\n\"use strict\";\n{code}\n}})();"))
+        as fn(&str) -> String,
+      json!(["intro"]),
+    ),
+  ] {
+    let bundle = TempBundle::try_build_with_plugins(
+      name,
+      &direct_files,
+      &["main"],
+      options,
+      vec![Plugin::new_shared(RenderChunkTransformPlugin { transform })],
+    )
+    .await
+    .unwrap_or_else(|err| panic!("expected {name} to succeed, got {err:?}"));
+    assert_eq!(
+      bundle.run_node(
+        "main.js",
+        "",
+        "console.log(JSON.stringify({ result: globalThis.__result, log: globalThis.__initLog }));",
+      ),
+      json!({ "result": "TypeError", "log": expected_log }),
+      "{name}",
+    );
+  }
+
+  // Negative controls: a sloppy wrapper in `renderChunk` or code prepended before `"use strict";`
+  // must still report `ASSIGN_TO_IMPORT`.
+  for (name, options, transform) in [
+    (
+      "render-chunk-sloppy-wrapper",
+      BundlerOptions {
+        format: Some(OutputFormat::Cjs),
+        strict: Some(StrictMode::Never),
+        ..Default::default()
+      },
+      (|code: &str| format!("(function () {{\n{code}\n}})();")) as fn(&str) -> String,
+    ),
+    (
+      "render-chunk-shadow-strict",
+      BundlerOptions { format: Some(OutputFormat::Cjs), ..Default::default() },
+      (|code: &str| format!("globalThis.__before = 1;\n{code}")) as fn(&str) -> String,
+    ),
+  ] {
+    let err = TempBundle::try_build_with_plugins(
+      name,
+      &direct_files,
+      &["main"],
+      options,
+      vec![Plugin::new_shared(RenderChunkTransformPlugin { transform })],
+    )
+    .await
+    .err()
+    .unwrap_or_else(|| panic!("expected ASSIGN_TO_IMPORT for {name}"));
+    assert_eq!(err, vec!["ASSIGN_TO_IMPORT"], "{name}");
+  }
+
+  // Minified strict CJS addon wrapper keeps writes inside its strict function body.
+  let minified_wrapper = TempBundle::build(
+    "cjs-addon-strict-wrapper-minify",
+    &direct_files,
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      minify: Some(RawMinifyOptions::Bool(true)),
+      banner: Some(AddonOutputOption::String(Some("(function () {\n\"use strict\";".to_string()))),
+      footer: Some(AddonOutputOption::String(Some("})();".to_string()))),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert_eq!(
+    minified_wrapper.run_node(
+      "main.js",
+      "",
+      "console.log(JSON.stringify({ result: globalThis.__result, log: globalThis.__initLog }));",
+    ),
+    json!({ "result": "TypeError", "log": [] }),
+  );
 }
 
 #[tokio::test(flavor = "multi_thread")]

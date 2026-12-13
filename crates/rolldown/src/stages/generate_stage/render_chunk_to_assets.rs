@@ -4,9 +4,9 @@ use futures::future::try_join_all;
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Asset, ChunkIdx, ConcatenateWrappedModuleKind, EmittedChunkInfo, InstantiationKind,
-  ModuleRenderOutput, Output, OutputAsset, OutputChunk, SharedFileEmitter, SymbolRef,
-  UsedSymbolRefs,
+  Asset, ChunkIdx, ConcatenateWrappedModuleKind, EmittedChunkInfo, InsChunkIdx, InstantiatedChunk,
+  InstantiationKind, ModuleRenderOutput, Output, OutputAsset, OutputChunk, SharedFileEmitter,
+  SymbolRef, UsedSymbolRefs,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildResult, Diagnostics};
@@ -19,9 +19,9 @@ use rustc_hash::FxHashMap;
 use crate::{
   BundleOutput,
   chunk_graph::ChunkGraph,
-  ecmascript::ecma_generator::EcmaGenerator,
+  ecmascript::ecma_generator::{EcmaGenerator, is_final_chunk_deferred_writes_strict},
   type_alias::{AssetVec, IndexChunkToInstance, IndexInstantiatedChunks, IndexModuleRenderOutput},
-  types::generator::GenerateContext,
+  types::generator::{DeferredWriteStrictCheck, GenerateContext},
   utils::{
     augment_chunk_hash::augment_chunk_hash,
     chunk::{finalize_chunks::finalize_assets, render_chunk_exports::get_export_items},
@@ -31,6 +31,8 @@ use crate::{
 };
 
 use super::{CarriedRender, GenerateStage, minify_chunks::ChunkMinifier};
+
+type PendingDeferredWriteChecks = Vec<(InsChunkIdx, DeferredWriteStrictCheck)>;
 
 impl GenerateStage<'_> {
   pub async fn render_chunk_to_assets(
@@ -47,19 +49,27 @@ impl GenerateStage<'_> {
     // fates finally diverge (errors -> `Err`, warnings -> `BundleOutput`).
     let mut diagnostics = std::mem::take(&mut self.link_output.diagnostics);
     let inline_renders = std::mem::take(&mut self.inline_renders);
-    let (mut instantiated_chunks, index_chunk_to_instance) = self
-      .instantiate_chunks(
-        chunk_graph,
-        printed_modules,
-        &mut diagnostics,
-        used_symbol_refs,
-        order_state,
-        inline_renders,
-      )
-      .await?;
+    let (mut instantiated_chunks, index_chunk_to_instance, mut pending_deferred_write_checks) =
+      self
+        .instantiate_chunks(
+          chunk_graph,
+          printed_modules,
+          &mut diagnostics,
+          used_symbol_refs,
+          order_state,
+          inline_renders,
+        )
+        .await?;
 
     self.trace_action_package_graph_ready(chunk_graph, &instantiated_chunks);
     self.trace_action_module_rendered(&instantiated_chunks);
+
+    let pre_render_chunk_hashes: Vec<u128> = pending_deferred_write_checks
+      .iter()
+      .map(|(ins_idx, _)| {
+        xxhash_rust::xxh3::xxh3_128(instantiated_chunks[*ins_idx].content.as_bytes())
+      })
+      .collect();
 
     // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
@@ -83,7 +93,43 @@ impl GenerateStage<'_> {
       Arc::into_inner(minifier).expect("minify jobs have finished").into_mangle_cache()
     });
 
+    if !pending_deferred_write_checks.is_empty() {
+      pending_deferred_write_checks = pending_deferred_write_checks
+        .into_iter()
+        .zip(pre_render_chunk_hashes)
+        .filter_map(|((ins_idx, mut check), pre_hash)| {
+          let chunk = &instantiated_chunks[ins_idx];
+          let unchanged = xxhash_rust::xxh3::xxh3_128(chunk.content.as_bytes()) == pre_hash;
+          if unchanged && check.initially_strict {
+            return None;
+          }
+          check.module_byte_range = if unchanged {
+            check
+              .module_byte_range
+              .and_then(|range| shift_module_range_for_post_banner_footer(chunk, range))
+          } else {
+            None
+          };
+          Some((ins_idx, check))
+        })
+        .collect();
+    }
+
     Self::post_banner_footer(&mut instantiated_chunks)?;
+
+    for (ins_idx, check) in pending_deferred_write_checks {
+      let is_strict = instantiated_chunks[ins_idx].content.try_as_inner_str().is_ok_and(|code| {
+        is_final_chunk_deferred_writes_strict(
+          self.options.format,
+          code,
+          check.module_byte_range,
+          &check.written_props,
+        )
+      });
+      if !is_strict {
+        diagnostics.extend(check.diagnostics);
+      }
+    }
 
     let assets = finalize_assets(
       chunk_graph,
@@ -189,11 +235,12 @@ impl GenerateStage<'_> {
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
     mut inline_renders: FxHashMap<ChunkIdx, Vec<CarriedRender>>,
-  ) -> BuildResult<(IndexInstantiatedChunks, IndexChunkToInstance)> {
+  ) -> BuildResult<(IndexInstantiatedChunks, IndexChunkToInstance, PendingDeferredWriteChecks)> {
     let mut index_chunk_to_instance: IndexChunkToInstance =
       index_vec![None; chunk_graph.chunk_table.len()];
     let mut index_instantiated_chunks: IndexInstantiatedChunks =
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
+    let mut pending_deferred_write_checks = Vec::new();
     let rendered_modules_by_chunk = self.prepare_chunk_modules(chunk_graph, printed_modules);
     let render_export_items_index_vec = &chunk_graph
       .chunk_table
@@ -267,11 +314,14 @@ impl GenerateStage<'_> {
         let ins_chunk_idx = index_instantiated_chunks.push(generate_output.chunk);
         index_chunk_to_instance[base_chunk_idx] = Some(ins_chunk_idx);
         diagnostics.extend(generate_output.warnings);
+        if let Some(check) = generate_output.deferred_write_check {
+          pending_deferred_write_checks.push((ins_chunk_idx, check));
+        }
       }
       Err(e) => diagnostics.extend(e.into_vec()),
     });
 
-    Ok((index_instantiated_chunks, index_chunk_to_instance))
+    Ok((index_instantiated_chunks, index_chunk_to_instance, pending_deferred_write_checks))
   }
 
   fn prepare_chunk_modules(
@@ -416,4 +466,25 @@ fn set_emitted_chunk_filenames(
     })
     .flatten();
   file_emitter.set_emitted_chunk_info(emitted_chunk_info);
+}
+
+fn shift_module_range_for_post_banner_footer(
+  chunk: &InstantiatedChunk,
+  range: std::ops::Range<usize>,
+) -> Option<std::ops::Range<usize>> {
+  if chunk.post_banner.is_none() && chunk.post_footer.is_none() {
+    return Some(range);
+  }
+  let content = chunk.content.try_as_inner_str().ok()?;
+  let (shebang_end, has_shebang) = crate::utils::shebang::find_shebang_end(content);
+  let mut rest_offset = 0;
+  if has_shebang {
+    rest_offset += content[..shebang_end].trim_end().len() + 1;
+  }
+  if let Some(post_banner) = &chunk.post_banner {
+    rest_offset += post_banner.len() + 1;
+  }
+  let start = range.start.checked_sub(shebang_end)? + rest_offset;
+  let end = range.end.checked_sub(shebang_end)? + rest_offset;
+  Some(start..end)
 }

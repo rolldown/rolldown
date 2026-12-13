@@ -87,7 +87,7 @@ catalog:
   signal-exit: 4.1.0
   source-map: 0.8.0
   tinybench: ^6.0.0
-  tinyexec: ^1.4.0
+  tinyexec: ^1.5.0
   tsx: ^4.22.0
   typescript: ^6.0.0
   unified: ^11.0.5
@@ -105,7 +105,7 @@ catalogs:
   rollup-tests:
     '@jridgewell/sourcemap-codec': ^1.5.5
     '@rollup/plugin-commonjs': ^29.0.0
-    '@rollup/plugin-json': ^6.1.0
+    '@rollup/plugin-json': ^6.2.0
     '@rollup/plugin-node-resolve': ^16.0.0
     '@types/mocha': 10.0.10
     '@types/strip-comments': ^2.0.4

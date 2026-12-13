@@ -382,6 +382,7 @@ The reasons for the rules are in [design.md](./design.md#external-modules).
 ### `esm` output
 
 - The output keeps `import defer * as ns from 'ext'` and `import.defer('ext')`. `render_named_imports` (`crates/rolldown/src/ecmascript/format/esm.rs`) renders a deferred namespace import as its own `import defer` declaration. The chunk renders a bare `import "ext"` for the side effects of the external module only when a module of the chunk has an eager import of it (`has_evaluation_phase_import`). The finalizer sets the phase of an `import.defer()` call of an external module (`try_rewrite_import_expression`).
+- An unused `import defer * as ns from 'ext'` still runs any top-level `await` of `ext` in native ESM. When `ext` has side effects (or tree shaking is off), `handle_include_module` (`include_statements.rs`) marks its binding as used so `render_named_imports` keeps `import defer * as ns from "ext"` and `deconflict_chunk_symbols` reserves its name, and `render_chunks.rs` (`has_external_phase_import`) sets `invalid_import_side_effects` so the minifier (`dce-only` and `minify: true`) does not remove the unused declaration. When `ext` is side-effect free and tree shaking is on, the unused import leaves the output.
 - The chunk imports each external module at its start. Thus the build falls back when a module of a closure has an eager import or re-export of an external module.
 
 ### `iife` and `umd` output

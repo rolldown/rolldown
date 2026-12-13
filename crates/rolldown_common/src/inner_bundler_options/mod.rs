@@ -47,6 +47,7 @@ use crate::{
 };
 
 pub mod cache_hash;
+pub mod cache_path_relocator;
 pub mod types;
 
 #[derive(Default, Debug, Clone)]

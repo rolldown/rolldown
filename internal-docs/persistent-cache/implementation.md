@@ -37,6 +37,7 @@ flowchart TD
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | Option `experimental.cache`          | `crates/rolldown_common/src/inner_bundler_options/types/cache_options.rs`                                                     |
 | Options hash                         | `options_cache_hash` in `crates/rolldown_common/src/inner_bundler_options/cache_hash.rs`, computed in `prepare_build_context` |
+| Cross-directory path relocation      | `CachePathRelocator` in `crates/rolldown_common/src/inner_bundler_options/cache_path_relocator.rs`                            |
 | Per-hook `cache` flag                | `PluginHookMeta::cache` in `crates/rolldown_plugin/src/types/plugin_hook_meta.rs`                                             |
 | Which plugins are cacheable per hook | `CacheableHooks` in `crates/rolldown_plugin/src/plugin_driver/mod.rs`                                                         |
 | Counting the hook calls of a task    | `PluginDriver::check_cacheable_call` in `crates/rolldown_plugin/src/plugin_driver/build_hooks.rs`                             |
@@ -476,6 +477,36 @@ prints a failed write as a warning; `Drop` only waits.
 `CacheStore::flush` writes one new segment file. It never copies large
 segments: it only merges many small ones, and copies a segment for `maxAge`
 only when at least half of its data is expired.
+
+## Cross-directory portability
+
+Cache keys, dependency lists, and saved results relocate paths rooted under
+`cwd` (and its canonicalized real path when `cwd` traverses a symlink, such as
+macOS `/var` -> `/private/var`) via `CachePathRelocator`:
+
+- `options_cache_hash` hashes `cwd`-rooted option paths (`input`, `dir`,
+  `out_dir`, `file`, `preserve_modules_root`, `resolve.alias`,
+  `resolve.modules`, `tsconfig`, `external`, `moduleSideEffects`, `watch`,
+  `inject`, `globals`, `paths`) in portable `cwd`-relative form and omits raw
+  `cwd`/`normalized_cwd` unless `cwd` is a filesystem root (where relocation is
+  disabled).
+- `build_dependencies`, `module_key`, and `dependency_key` hash portable paths,
+  and `CacheStore` dependency lists store bijective portable strings that are
+  restored against the current `cwd` on lookup.
+- `SavedResult::encode` / `decode` relocate structured path fields across
+  `SavedResolvedId`, `RecordedAction`, and `SourceMap` (`file`, `sourceRoot`,
+  `sources`).
+- **Safety for `cwd`-dependent results:** on `save` (cache miss), Rolldown
+  checks whether the result references any absolute filesystem path outside
+  `cwd` (such as an ancestor workspace file or parent `node_modules`) or retains
+  literal occurrences of `cwd` anywhere in its encoded bytes (using precompiled
+  `memchr::memmem` matchers covering logical, canonicalized, forward-slash, and
+  JSON-escaped forms). Such modules are stored under a `cwd`-scoped sibling
+  `key1` rather than the portable `key1`; `lookup` checks the portable key
+  first and then the `cwd`-scoped key. This keeps portable modules reusable
+  across moved projects, worktrees, and CI checkouts while ensuring
+  `cwd`-dependent modules never leak stale paths and can coexist in a shared
+  cache directory.
 
 ## Invariants
 

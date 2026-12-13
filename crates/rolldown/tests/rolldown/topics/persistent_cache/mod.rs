@@ -1693,3 +1693,351 @@ async fn a_file_written_later_in_a_scan_is_still_checked_on_reuse() {
   assert!(second.files[0].1.contains("from-ts"), "{:?}", second.files);
   assert_eq!(second.files, clean.files);
 }
+
+fn copy_dir_recursive(src: &Path, dst: &Path) {
+  std::fs::create_dir_all(dst).unwrap();
+  for entry in std::fs::read_dir(src).unwrap() {
+    let entry = entry.unwrap();
+    let from = entry.path();
+    let to = dst.join(entry.file_name());
+    if entry.file_type().unwrap().is_dir() {
+      copy_dir_recursive(&from, &to);
+    } else {
+      std::fs::copy(&from, &to).unwrap();
+    }
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_project_reuses_cache_and_relocates_paths() {
+  use rolldown_common::{ResolveOptions, TsConfig};
+
+  let files = [
+    ("package.json", r#"{"name":"portable-test","type":"module"}"#),
+    ("tsconfig.app.json", r#"{"compilerOptions":{"target":"ES2022"}}"#),
+    ("theme.json", "orange"),
+    ("main.js", "import { a } from '@/a.js';\nconsole.log(a);\n"),
+    ("src/a.js", "import { b } from './b.js';\nexport const a = b + '!';\n"),
+    ("src/b.js", "export const b = 'hello';\n"),
+  ];
+  let project_a = Project::new(&files);
+  let project_b = Project::new(&files);
+
+  let make_options = |project: &Project, cache: Option<CacheOptions>| {
+    let root = dunce::canonicalize(&project.dir).unwrap();
+    let mut options = project.options(cache);
+    options.preserve_modules_root = Some("src".into());
+    options.tsconfig = Some(TsConfig::Manual(root.join("tsconfig.app.json")));
+    options.resolve = Some(ResolveOptions {
+      alias: Some(vec![("@".into(), vec![Some(root.join("src").to_string_lossy().into_owned())])]),
+      ..Default::default()
+    });
+    options
+  };
+  let make_cache = || CacheOptions {
+    dir: ".cache".into(),
+    build_dependencies: Some(vec!["package.json".into()]),
+    ..Default::default()
+  };
+
+  let (mut plugin_a, calls_a) = Recorder::new("p", Some(true));
+  Arc::make_mut(&mut plugin_a)
+    .watch
+    .push(("b.js", dunce::canonicalize(&project_a.dir).unwrap().join("theme.json")));
+  let cold = build(make_options(&project_a, Some(make_cache())), plugins(&[&plugin_a])).await;
+  assert_ne!(calls_a.take(), Vec::<String>::new());
+
+  // Copy only the cache directory into a completely different checkout path.
+  copy_dir_recursive(&project_a.cache_dir(), &project_b.cache_dir());
+
+  let (mut plugin_b, calls_b) = Recorder::new("p", Some(true));
+  Arc::make_mut(&mut plugin_b)
+    .watch
+    .push(("b.js", dunce::canonicalize(&project_b.dir).unwrap().join("theme.json")));
+  let mut bundler_b =
+    Bundler::with_plugins(make_options(&project_b, Some(make_cache())), plugins(&[&plugin_b]))
+      .unwrap();
+  let warm_output = bundler_b.generate().await.unwrap();
+  let watch_files: Vec<String> = bundler_b.watch_files().iter().map(|p| p.to_string()).collect();
+  bundler_b.close().await.unwrap();
+  let mut warm_files: Vec<(String, String)> = warm_output
+    .assets
+    .iter()
+    .map(|asset| {
+      (asset.filename().to_string(), String::from_utf8_lossy(asset.content_as_bytes()).into())
+    })
+    .collect();
+  warm_files.sort();
+  assert_eq!(
+    calls_b.take(),
+    Vec::<String>::new(),
+    "moved project should reuse every cached module without re-running hooks"
+  );
+  assert_eq!(warm_files, cold.files);
+  assert!(
+    watch_files.contains(&project_b.id("theme.json")),
+    "watched dependency should be relocated to the new cwd: {watch_files:?}"
+  );
+  assert!(
+    !watch_files.iter().any(|p| p.contains(&project_a.id(""))),
+    "relocated watch files must not retain the original cwd: {watch_files:?}"
+  );
+
+  // Editing the watched dependency in project B must invalidate only `b.js`.
+  project_b.write("theme.json", "blue");
+  let after_edit = build(make_options(&project_b, Some(make_cache())), plugins(&[&plugin_b])).await;
+  let edit_calls = calls_b.take();
+  assert!(edit_calls.iter().any(|c| c.contains("b.js")), "{edit_calls:?}");
+  assert!(!edit_calls.iter().any(|c| c.contains("main.js")), "{edit_calls:?}");
+  let clean = build(make_options(&project_b, None), plugins(&[&plugin_b])).await;
+  assert_eq!(after_edit.files, clean.files);
+}
+
+#[derive(Debug)]
+struct SourcemapPlugin {
+  calls: Arc<Calls>,
+}
+
+impl Plugin for SourcemapPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "sourcemap-plugin".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::Transform
+  }
+
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
+  async fn transform(
+    &self,
+    _ctx: SharedTransformPluginContext,
+    args: &HookTransformArgs<'_>,
+  ) -> HookTransformReturn {
+    if args.id.starts_with('\0') {
+      return Ok(None);
+    }
+    self.calls.push(format!("transform {}", args.id));
+    let mut builder = rolldown_sourcemap::SourceMapBuilder::default();
+    let src_id = builder.set_source_and_content(args.id, args.code);
+    builder.add_token(0, 0, 0, 0, Some(src_id), None);
+    Ok(Some(HookTransformOutput {
+      code: Some(format!("{}\n", args.code)),
+      map: rolldown::plugin::HookTransformOutputMap::Sourcemap(Box::new(
+        builder.into_sourcemap().into_owned(),
+      )),
+      ..Default::default()
+    }))
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_project_relocates_sourcemap_sources() {
+  use rolldown_common::SourceMapType;
+
+  let files = [
+    ("main.js", "import { x } from './a.js';\nconsole.log(x);\n"),
+    ("a.js", "export const x = 42;\n"),
+  ];
+  let project_a = Project::new(&files);
+  let project_b = Project::new(&files);
+
+  let make_options = |project: &Project, cache: Option<CacheOptions>| {
+    let mut options = project.options(cache);
+    options.sourcemap = Some(SourceMapType::File);
+    options
+  };
+
+  let calls_a = Arc::new(Calls::default());
+  build(
+    make_options(&project_a, Some(project_a.cache())),
+    vec![SourcemapPlugin::new_shared(SourcemapPlugin { calls: Arc::clone(&calls_a) })],
+  )
+  .await;
+  assert_ne!(calls_a.take(), Vec::<String>::new());
+
+  copy_dir_recursive(&project_a.cache_dir(), &project_b.cache_dir());
+
+  let calls_b = Arc::new(Calls::default());
+  let warm = build(
+    make_options(&project_b, Some(project_b.cache())),
+    vec![SourcemapPlugin::new_shared(SourcemapPlugin { calls: Arc::clone(&calls_b) })],
+  )
+  .await;
+  assert_eq!(calls_b.take(), Vec::<String>::new(), "moved project should reuse cached sourcemaps");
+
+  let clean = build(
+    make_options(&project_b, None),
+    vec![SourcemapPlugin::new_shared(SourcemapPlugin { calls: Arc::new(Calls::default()) })],
+  )
+  .await;
+  assert_eq!(warm.files, clean.files);
+}
+
+/// Embeds the absolute module path into `b.js`, while leaving other modules portable.
+#[derive(Debug)]
+struct CwdEmbeddingPlugin {
+  calls: Arc<Calls>,
+}
+
+impl Plugin for CwdEmbeddingPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "cwd-embedding-plugin".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::Transform
+  }
+
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
+  async fn transform(
+    &self,
+    _ctx: SharedTransformPluginContext,
+    args: &HookTransformArgs<'_>,
+  ) -> HookTransformReturn {
+    if args.id.starts_with('\0') {
+      return Ok(None);
+    }
+    let name = Path::new(args.id).file_name().unwrap_or_default().to_string_lossy();
+    self.calls.push(format!("transform {name}"));
+    if name == "b.js" {
+      Ok(Some(HookTransformOutput {
+        code: Some(format!("export const absPath = {:?};\n", args.id)),
+        ..Default::default()
+      }))
+    } else {
+      Ok(Some(HookTransformOutput {
+        code: Some(format!("/* portable */\n{}", args.code)),
+        ..Default::default()
+      }))
+    }
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cwd_embedded_in_output_is_scoped_to_cwd_and_coexists_in_shared_cache() {
+  let files = [
+    (
+      "main.js",
+      "import { a } from './a.js';\nimport { absPath } from './b.js';\nconsole.log(a, absPath);\n",
+    ),
+    ("a.js", "export const a = 'ok';\n"),
+    ("b.js", "export const absPath = '';\n"),
+  ];
+  let project_a = Project::new(&files);
+  let project_b = Project::new(&files);
+  let shared_cache_dir = project_a.cache_dir();
+
+  let shared_cache =
+    || CacheOptions { dir: shared_cache_dir.to_string_lossy().into_owned(), ..Default::default() };
+  let run = |project: &Project, calls: &Arc<Calls>| {
+    build(
+      project.options(Some(shared_cache())),
+      vec![CwdEmbeddingPlugin::new_shared(CwdEmbeddingPlugin { calls: Arc::clone(calls) })],
+    )
+  };
+
+  let calls = Arc::new(Calls::default());
+  let out_a1 = run(&project_a, &calls).await;
+  let _ = calls.take();
+  assert!(out_a1.files[0].1.contains(&project_a.id("b.js")));
+
+  // In project B: portable modules (`main.js`, `a.js`) hit the shared cache, while `b.js` misses
+  // and recomputes with project B's path.
+  let out_b1 = run(&project_b, &calls).await;
+  assert_eq!(calls.take(), vec!["transform b.js"]);
+  assert!(out_b1.files[0].1.contains(&project_b.id("b.js")));
+  assert!(!out_b1.files[0].1.contains(&project_a.id("b.js")));
+
+  // Both worktrees now hit 100% in the shared cache without clobbering each other.
+  let out_a2 = run(&project_a, &calls).await;
+  assert_eq!(calls.take(), Vec::<String>::new());
+  assert_eq!(out_a2.files, out_a1.files);
+
+  let out_b2 = run(&project_b, &calls).await;
+  assert_eq!(calls.take(), Vec::<String>::new());
+  assert_eq!(out_b2.files, out_b1.files);
+}
+
+/// Resolves `'shared-dep'` to a file outside `cwd` (simulating a parent workspace package).
+#[derive(Debug)]
+struct OutsideCwdResolver {
+  target: String,
+  calls: Arc<Calls>,
+}
+
+impl Plugin for OutsideCwdResolver {
+  fn name(&self) -> Cow<'static, str> {
+    "outside-cwd-resolver".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::ResolveId
+  }
+
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
+  async fn resolve_id(
+    &self,
+    _ctx: &PluginContext,
+    args: &HookResolveIdArgs<'_>,
+  ) -> HookResolveIdReturn {
+    if args.specifier == "shared-dep" {
+      self.calls.push(format!("resolve_id {}", args.specifier));
+      return Ok(Some(HookResolveIdOutput {
+        id: self.target.as_str().into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn outside_cwd_resolve_target_is_scoped_to_cwd() {
+  let shared_a = Project::new(&[("dep.js", "export const origin = 'from-a';\n")]);
+  let shared_b = Project::new(&[("dep.js", "export const origin = 'from-b';\n")]);
+
+  let files = [("main.js", "import { origin } from 'shared-dep';\nconsole.log(origin);\n")];
+  let project_a = Project::new(&files);
+  let project_b = Project::new(&files);
+
+  let calls_a = Arc::new(Calls::default());
+  let out_a = build(
+    project_a.options(Some(project_a.cache())),
+    vec![OutsideCwdResolver::new_shared(OutsideCwdResolver {
+      target: shared_a.id("dep.js"),
+      calls: Arc::clone(&calls_a),
+    })],
+  )
+  .await;
+  assert!(out_a.files[0].1.contains("from-a"));
+  assert_eq!(calls_a.take(), vec!["resolve_id shared-dep"]);
+
+  // Copy cache to project B while `shared_a/dep.js` STILL exists on disk.
+  copy_dir_recursive(&project_a.cache_dir(), &project_b.cache_dir());
+
+  let calls_b = Arc::new(Calls::default());
+  let out_b = build(
+    project_b.options(Some(project_b.cache())),
+    vec![OutsideCwdResolver::new_shared(OutsideCwdResolver {
+      target: shared_b.id("dep.js"),
+      calls: Arc::clone(&calls_b),
+    })],
+  )
+  .await;
+  assert_eq!(
+    calls_b.take(),
+    vec!["resolve_id shared-dep"],
+    "an import resolved outside cwd must not silently reuse the old worktree's resolution"
+  );
+  assert!(out_b.files[0].1.contains("from-b"));
+  assert!(!out_b.files[0].1.contains("from-a"));
+}

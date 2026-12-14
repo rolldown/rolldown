@@ -257,6 +257,13 @@ export var __toCommonJS = (mod) =>
   __hasOwnProp.call(mod, 'module.exports')
     ? mod['module.exports']
     : __copyProps(__defProp({}, '__esModule', { value: true }), mod);
+// Reads a named export of a CommonJS module as Node does for `import`: only an own property, and `undefined` when its getter throws.
+export var __cjsExport = (mod, key) => {
+  if (__hasOwnProp.call(mod, key))
+    try {
+      return mod[key];
+    } catch (e) {}
+};
 // `__share*`: the registry behind `codeSplitting.experimentalInlineCommonChunks`. A chunk factory
 // is registered under its record id by every file that carries it; the first registration wins,
 // `__share_require` runs the winning factory once and hands every reader the same exports object.

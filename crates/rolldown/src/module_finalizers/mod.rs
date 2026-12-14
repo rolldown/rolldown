@@ -1227,7 +1227,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
   /// Node reads the named exports of a CommonJS module when an `import` first loads the module, so
   /// the exports synthesized for a star export of it read their values right after `require`:
-  /// `var import_foo = require_foo(), a = __hasOwnProp.call(import_foo, "a") ? import_foo.a : void 0;`
+  /// `var import_foo = require_foo(), a = __cjsExport(import_foo, "a");`
   fn declare_cjs_star_named_exports(
     &self,
     stmt: &mut Statement<'ast>,
@@ -1240,34 +1240,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       if import.record_idx != rec_idx {
         continue;
       }
-      let namespace = || Expression::new_id_ref_expr(SPAN, namespace_name, self);
-      let has_own_prop_call = Expression::new_static_member_expression(
-        SPAN,
-        self.finalized_expr_for_runtime_symbol("__hasOwnProp"),
-        IdentifierName::new_id_name(SPAN, "call", self),
-        false,
-        self,
-      );
+      let namespace = Expression::new_id_ref_expr(SPAN, namespace_name, self);
       let key = Expression::new_string_literal(SPAN, ast::Str::from_str_in(name, self), None, self);
-      let has_own = Expression::new_call_expression(
+      let init = Expression::new_call_expression(
         SPAN,
-        has_own_prop_call,
+        self.finalized_expr_for_runtime_symbol("__cjsExport"),
         None,
-        allocator::Vec::from_iter_in([namespace().into(), key.into()], self),
+        allocator::Vec::from_iter_in([namespace.into(), key.into()], self),
         false,
-        self,
-      );
-      let value = Expression::new_member_expr_or_ident_ref(
-        namespace(),
-        &[MemberExprProp { name: name.clone(), span: SPAN, optional: false }],
-        SPAN,
-        self,
-      );
-      let init = Expression::new_conditional_expression(
-        SPAN,
-        has_own,
-        value,
-        Expression::new_void_0(SPAN, self),
         self,
       );
       let binding = ast::Str::from_str_in(self.canonical_name_for(import.imported_as), self);

@@ -1060,14 +1060,20 @@ impl LinkStage<'_> {
             && !self.options.format.is_esm()
             && !matches!(self.options.strict, StrictMode::Always);
           // See internal-docs/import-defer/implementation.md.
-          let mut record_deferred_write = |member_expr_ref: &MemberExprRef, prop_idx: usize| {
-            if enforce_deferred_namespace_writes
-              && prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
-              && let Some(write_kind) = member_expr_ref.write_target
-            {
-              deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
-            }
-          };
+          let mut record_deferred_write =
+            |member_expr_ref: &MemberExprRef, prop_idx: usize, forwarded: Option<SymbolRef>| {
+              if enforce_deferred_namespace_writes
+                && prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
+                && let Some(write_kind) = member_expr_ref.write_target
+                && forwarded.is_none_or(|sym| {
+                  let meta = &self.metas[sym.owner];
+                  meta.deferred_namespace_ref == Some(sym)
+                    || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+                })
+              {
+                deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+              }
+            };
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
             stmt_info.referenced_symbols.iter().for_each(|symbol_ref| {
               // `depended_refs` is used to store necessary symbols that must be included once the resolved symbol gets included
@@ -1092,7 +1098,7 @@ impl LinkStage<'_> {
                   // cannot assign `import_x` of the other module.
                   if meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == canonical_ref)
                   {
-                    record_deferred_write(member_expr_ref, 0);
+                    record_deferred_write(member_expr_ref, 0, None);
                     return;
                   }
                   (meta.deferred_namespace_ref == Some(canonical_ref))
@@ -1112,7 +1118,7 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
-                    record_deferred_write(member_expr_ref, 0);
+                    record_deferred_write(member_expr_ref, 0, None);
                     return;
                   }
                   // The key `then` of a deferred namespace is always absent, and reading it
@@ -1313,15 +1319,7 @@ impl LinkStage<'_> {
                   is_namespace_ref = canonical_ref_owner.namespace_object_ref == canonical_ref;
                 }
                 if cursor > 0 {
-                  let meta = &self.metas[canonical_ref.owner];
-                  if meta.deferred_namespace_ref == Some(canonical_ref)
-                    || meta
-                      .deferred_cjs_namespaces
-                      .values()
-                      .any(|ns| ns.symbol_ref == canonical_ref)
-                  {
-                    record_deferred_write(member_expr_ref, cursor);
-                  }
+                  record_deferred_write(member_expr_ref, cursor, Some(canonical_ref));
                 }
                 let mut target_commonjs_exported_symbol = None;
                 // Although the last one may not be a namespace ref, but it may reference a cjs

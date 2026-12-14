@@ -267,10 +267,11 @@ test('keeps the earlier owner load hidden behind a removed forwarder', async () 
 // The early barrel keeps its effect but loses the load of owner through pure.
 // A later barrel that still loads owner must not run the early effect first.
 test.each([
+  ['side-effect import', "import 'early';", 'value'],
   ['namespace', "import * as early from 'early';", 'early.value'],
   ['star', "export * from 'early';", 'value'],
   ['named', "import { value as early } from 'early';", 'early'],
-])('keeps the owner before an earlier %s re-export', async (kind, early, read) => {
+])('keeps the owner before the earlier barrel (%s)', async (kind, early, read) => {
   const built = await buildCase(`earlier-barrel-${kind}`, 'off', {
     input: { a: 'a', b: 'b', c: 'c', d: 'd' },
     inputOptions: {
@@ -294,6 +295,34 @@ test.each([
   expect(runRoot(built, 'b.js')).toMatchObject({
     error: null,
     logs: ['owner:string', 'early:string', 'first:string', 'barrel:string', 'v:string v:string'],
+  });
+});
+
+// When early still loads owner, its import can run after setup. Protecting every
+// source path to owner would pin the direct import ahead of first instead.
+test('allows setup before an earlier chunk that still loads the owner', async () => {
+  const built = await buildCase('earlier-barrel-kept-load', 'off', {
+    input: { a: 'a', b: 'b', c: 'c', d: 'd' },
+    inputOptions: {
+      preserveEntrySignatures: 'allow-extension',
+      optimization: { inlineConst: false },
+    },
+    output: { strictExecutionOrder: false },
+    modules: {
+      a: "export { value } from 'owner';",
+      b: "import 'first'; import 'early'; export { value } from 'barrel';",
+      c: "import 'first'; export { value } from 'barrel';",
+      d: "import 'first'; import 'early';",
+      early: "export { value } from 'owner'; __log('early');",
+      first: "__log('first');",
+      owner: "__log('owner'); export let value = 'v';",
+      barrel: "export { value } from 'owner'; __log('barrel');",
+    },
+  });
+  expect(runRoot(built, 'b.js')).toMatchObject({
+    error: null,
+    logs: ['first:string', 'owner:string', 'early:string', 'barrel:string'],
+    exports: { value: 'v:string' },
   });
 });
 

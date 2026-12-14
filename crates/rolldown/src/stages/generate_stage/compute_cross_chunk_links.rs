@@ -618,25 +618,17 @@ impl GenerateStage<'_> {
     };
     let mut barrels = FxHashMap::default();
     let mut protected = FxHashSet::default();
-    let mut star_targets = FxHashSet::default();
-    // A later pass can fold a value from a different owner into a constant,
-    // even if the declaration disappears. See internal-docs/inline-const/design.md.
-    let folded_owners = |symbol: SymbolRef| {
-      self.link_output.inlined_constant_folded_owners.get(&symbol).into_iter().flatten().copied()
-    };
     for &idx in &chunk_graph.chunk_table[chunk_idx].modules {
       let Some(module) = modules[idx].as_normal() else { continue };
-      if module.has_star_export() {
-        star_targets.extend(module.star_export_module_ids());
-      }
       for import in module.named_imports.values() {
         let record = &module.import_records[import.record_idx];
-        if import.imported.is_star() && record.kind.is_static() {
-          star_targets.extend(record.resolved_module);
-        }
         let symbol =
           self.link_output.symbol_db.canonical_ref_resolving_namespace(import.imported_as);
-        protected.extend(folded_owners(symbol).filter_map(chunk_of));
+        // An earlier fold can still require another owner after its declaration
+        // disappears. See internal-docs/inline-const/design.md.
+        if let Some(owners) = self.link_output.inlined_constant_folded_owners.get(&symbol) {
+          protected.extend(owners.iter().copied().filter_map(chunk_of));
+        }
         let Some(owner) = chunk_of(symbol.owner) else { continue };
         if ranks.contains_key(&owner) || !imports[chunk_idx].contains(&owner) {
           continue;
@@ -668,38 +660,11 @@ impl GenerateStage<'_> {
           .or_insert(barrel);
       }
     }
-    barrels.retain(|owner, _| !protected.contains(owner));
-    let Some(last_rank) = barrels.values().map(|barrel| ranks[barrel]).max() else {
-      return FxHashMap::default();
-    };
-    // Both `import * as ns` and `export *` can expose a binding without loading
-    // its owner. Look up the barrel's exports (e.g. K in ns.K), including their
-    // folded owners. Only an earlier path can invalidate the chosen barrel.
-    for target in star_targets {
-      let rank = chunk_of(target).and_then(|chunk| ranks.get(&chunk)).copied().unwrap_or(0);
-      if rank >= last_rank {
-        continue;
-      }
-      for export in self.link_output.metas[target].resolved_exports.values() {
-        let symbol =
-          self.link_output.symbol_db.canonical_ref_resolving_namespace(export.symbol_ref);
-        for owner in std::iter::once(symbol.owner).chain(folded_owners(symbol)).filter_map(chunk_of)
-        {
-          if barrels.get(&owner).is_some_and(|barrel| rank < ranks[barrel]) {
-            barrels.remove(&owner);
-            if barrels.is_empty() {
-              return FxHashMap::default();
-            }
-          }
-        }
-      }
-    }
-    self.remove_hidden_owners(chunk_graph, chunk_idx, &mut barrels);
-
     let runtime = self.link_output.runtime.id();
     let mut on_path = FxHashMap::default();
     barrels.retain(|&owner, &mut barrel| {
-      loads(barrel, owner)
+      !protected.contains(&owner)
+        && loads(barrel, owner)
         // A pure module may capture state before an earlier import mutates it.
         && (self.options.treeshake.is_none()
           || chunk_graph.chunk_table[owner].modules.iter().all(|&idx| {
@@ -707,43 +672,86 @@ impl GenerateStage<'_> {
           }))
         && !Self::reaches_static_cycle(chunk_graph, imports, owner, &mut on_path)
     });
+    self.remove_hidden_owners(chunk_graph, chunk_idx, imports, ranks, &mut barrels);
     barrels
   }
 
-  /// A removed forwarder can hide an earlier evaluation through an intermediate
-  /// re-export or a namespace read. Protect only owners reachable from these paths.
+  /// A retained chunk can lose the load of an owner behind a removed forwarder,
+  /// even for a side-effect import. Compare the source and emitted paths up to
+  /// each barrel. A path that still loads the owner needs no protection.
   fn remove_hidden_owners(
     &self,
     chunk_graph: &ChunkGraph,
     chunk_idx: ChunkIdx,
+    imports: &IndexCrossChunkImports,
+    ranks: &FxHashMap<ChunkIdx, u32>,
     barrels: &mut FxHashMap<ChunkIdx, ChunkIdx>,
   ) {
+    let Some(last_rank) = barrels.values().map(|barrel| ranks[barrel]).max() else { return };
     let modules = &self.link_output.module_table;
-    let mut pending = vec![];
+    let mut roots = vec![];
     for &idx in &chunk_graph.chunk_table[chunk_idx].modules {
       let Some(module) = modules[idx].as_normal() else { continue };
       let mut kept = self.kept_importee(idx);
       for record in &module.import_records {
-        if record.kind.is_static()
-          && let Some(target) = record.resolved_module
-          && (record.is_defer_phase() || !kept(target))
-        {
-          pending.push(target);
+        if !record.kind.is_static() {
+          continue;
+        }
+        let Some(target) = record.resolved_module else { continue };
+        let chunk = chunk_graph.module_to_chunk[target];
+        // Removed and deferred paths have no reliable rank. Check them first.
+        let rank = if record.is_defer_phase() || !kept(target) {
+          None
+        } else if chunk == Some(chunk_idx) {
+          continue;
+        } else {
+          chunk.and_then(|idx| ranks.get(&idx).copied())
+        };
+        if rank.is_none_or(|rank| rank < last_rank) {
+          roots.push((rank, target));
         }
       }
     }
+
+    // The first visit to a module or chunk is its earliest load. Share both
+    // walks across all owners and across roots with common dependencies.
+    roots.sort_unstable_by_key(|&(rank, _)| rank);
+    let mut loaded = FxHashSet::default();
+    let mut pending_chunks = vec![];
     let mut seen = FxHashSet::default();
-    while let Some(idx) = pending.pop() {
-      if !seen.insert(idx) {
-        continue;
+    let mut pending = vec![];
+    for (rank, target) in roots {
+      if rank.is_some()
+        && let Some(chunk) = chunk_graph.module_to_chunk[target]
+      {
+        pending_chunks.push(chunk);
       }
-      if let Some(owner) = chunk_graph.module_to_chunk[idx] {
-        barrels.remove(&owner);
-        if barrels.is_empty() {
-          return;
+      pending.push(target);
+      while let Some(idx) = pending.pop() {
+        if !seen.insert(idx) {
+          continue;
         }
+        if let Some(owner) = chunk_graph.module_to_chunk[idx]
+          && let Some(barrel) = barrels.get(&owner)
+          && rank.is_none_or(|rank| rank < ranks[barrel])
+        {
+          // Only walk emitted imports when a source path actually reaches an owner.
+          while let Some(chunk) = pending_chunks.pop() {
+            if loaded.insert(chunk) {
+              pending_chunks.extend(imports[chunk].iter().copied());
+              pending_chunks
+                .extend(chunk_graph.chunk_table[chunk].imports_from_other_chunks.keys().copied());
+            }
+          }
+          if !loaded.contains(&owner) {
+            barrels.remove(&owner);
+            if barrels.is_empty() {
+              return;
+            }
+          }
+        }
+        Self::push_static_import_targets(modules, idx, &mut pending);
       }
-      Self::push_static_import_targets(modules, idx, &mut pending);
     }
   }
 

@@ -647,10 +647,12 @@ fn reader_keeps_reading_an_open_segment_that_another_store_merged() {
   }
   // `writer` has merged and removed the segments that `store` loaded.
   assert!(segment_files(tmp.path()).len() <= 16);
-  // The open handle still reads the removed segment.
+  // The open handle still reads the removed segment, without a refresh.
   assert_eq!(reader.get(3, 3), Some(value(3)));
+  assert_eq!(store.read_index().segments.len(), 10);
   // The segment of key 4 was never opened, so the reader refreshes and reads the merged one.
   assert_eq!(reader.get(4, 4), Some(value(4)));
+  assert!(store.read_index().segments.len() < 10);
 }
 
 #[test]

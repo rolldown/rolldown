@@ -649,7 +649,7 @@ impl CacheReader {
           return Some(value);
         }
         // Another process may have merged the segment into a new one and removed it. Only
-        // opening a file gives `NotFound`, so no handle of that segment is cached.
+        // opening a file gives `NotFound`, so this read used no cached handle.
         Err(err) if err.kind() == io::ErrorKind::NotFound && attempt == 0 => self.store.refresh(),
         Ok(None) | Err(_) => {
           self.evict_segment(loc.segment);

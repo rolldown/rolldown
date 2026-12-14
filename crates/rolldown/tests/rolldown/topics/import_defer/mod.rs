@@ -1379,3 +1379,122 @@ async fn lazy_host_init_external_tla() {
   .await;
   assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js"]);
 }
+
+#[tokio::test]
+async fn unused_external_import_defer_esm() {
+  // Default (`dce-only`) and `minify: true`: unused `import defer` of a side-effectful external
+  // stays in `esm` output so its top-level `await` still runs, with no bare `import "ext"`.
+  for minify in [RawMinifyOptions::DeadCodeEliminationOnly, RawMinifyOptions::Bool(true)] {
+    let bundle = TempBundle::build(
+      "unused-ext-defer",
+      &[("main.js", "import defer * as ns from 'ext';\nexport const ok = 1;\n")],
+      &["main"],
+      BundlerOptions {
+        external: Some(IsExternal::from(vec!["ext".to_string()])),
+        minify: Some(minify),
+        ..Default::default()
+      },
+    )
+    .await;
+    let code = &bundle.assets["main.js"];
+    assert!(code.contains("import defer"), "expected import defer to stay: {code}");
+    assert!(code.contains("\"ext\""), "expected external specifier to stay: {code}");
+    assert!(!code.contains("import\"ext\"") && !code.contains("import \"ext\""), "{code}");
+  }
+
+  // Name deconfliction + `inlineConst: true`: unused `import defer` in a dependency keeps the
+  // dependency alive and deconflicts its namespace binding against same-chunk declarations.
+  let conflict_bundle = TempBundle::build(
+    "unused-ext-defer-conflict",
+    &[
+      ("dep.js", "import defer * as ns from 'ext';\nexport const value = 1;\n"),
+      ("main.js", "import { value } from './dep.js';\nconst ns = value;\nexport { ns };\n"),
+    ],
+    &["main"],
+    BundlerOptions {
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      optimization: Some(rolldown::OptimizationOption {
+        inline_const: Some(rolldown::InlineConstOption::Bool(true)),
+        ..Default::default()
+      }),
+      ..Default::default()
+    },
+  )
+  .await;
+  let conflict_code = &conflict_bundle.assets["main.js"];
+  assert!(
+    conflict_code.contains("import defer * as ns$1 from \"ext\";"),
+    "expected deconflicted unused import defer: {conflict_code}"
+  );
+  assert!(conflict_code.contains("const ns = 1;"), "{conflict_code}");
+
+  // `treeshake: false` keeps an unused external `import defer` even for a side-effect-free builtin
+  // and through default `dce-only`.
+  let no_treeshake_bundle = TempBundle::build(
+    "unused-ext-defer-no-treeshake",
+    &[("main.js", "import defer * as fs from 'node:fs';\nexport const ok = 1;\n")],
+    &["main"],
+    BundlerOptions {
+      external: Some(IsExternal::from(vec!["node:fs".to_string()])),
+      treeshake: TreeshakeOptions::Boolean(false),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert!(
+    no_treeshake_bundle.assets["main.js"].contains("import defer * as fs from \"node:fs\";"),
+    "{}",
+    no_treeshake_bundle.assets["main.js"]
+  );
+
+  // Control 1: a side-effect-free external leaves the output under tree shaking.
+  let pure_bundle = TempBundle::build(
+    "unused-ext-defer-pure",
+    &[("main.js", "import defer * as ns from 'ext';\nexport const ok = 1;\n")],
+    &["main"],
+    BundlerOptions {
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      treeshake: TreeshakeOptions::Option(rolldown::InnerOptions {
+        module_side_effects: ModuleSideEffects::Boolean(false),
+        ..Default::default()
+      }),
+      ..Default::default()
+    },
+  )
+  .await;
+  let pure_code = &pure_bundle.assets["main.js"];
+  assert!(!pure_code.contains("\"ext\"") && !pure_code.contains("import defer"), "{pure_code}");
+
+  // Control 2: `cjs` output does not pull in deferred namespace helpers or `require("ext")`.
+  let cjs_bundle = TempBundle::build(
+    "unused-ext-defer-cjs",
+    &[("main.js", "import defer * as ns from 'ext';\nexport const ok = 1;\n")],
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      ..Default::default()
+    },
+  )
+  .await;
+  let cjs_code = &cjs_bundle.assets["main.js"];
+  assert!(!cjs_code.contains("\"ext\"") && !cjs_code.contains("require("), "{cjs_code}");
+  assert!(!cjs_code.contains("__deferNsCached"), "{cjs_code}");
+
+  // Control 3: bundled modules with `treeshake: false` do not materialize `__deferNs`.
+  let bundled_bundle = TempBundle::build(
+    "unused-bundled-defer-no-treeshake",
+    &[
+      ("dep.js", "export const x = 1;\n"),
+      ("main.js", "import defer * as ns from './dep.js';\nexport const ok = 1;\n"),
+    ],
+    &["main"],
+    BundlerOptions { treeshake: TreeshakeOptions::Boolean(false), ..Default::default() },
+  )
+  .await;
+  assert!(
+    !bundled_bundle.assets["main.js"].contains("__deferNs"),
+    "{}",
+    bundled_bundle.assets["main.js"]
+  );
+}

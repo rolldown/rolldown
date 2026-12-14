@@ -10,6 +10,7 @@ pub struct HybridRegex(HybridRegexInner);
 struct LazyEcma {
   source: Box<str>,
   flags: Box<str>,
+  max_match_bytes: Option<usize>,
   regex: OnceLock<Option<regress::Regex>>,
 }
 
@@ -19,7 +20,12 @@ impl Clone for LazyEcma {
     if let Some(compiled) = self.regex.get() {
       let _ = regex.set(compiled.clone());
     }
-    Self { source: self.source.clone(), flags: self.flags.clone(), regex }
+    Self {
+      source: self.source.clone(),
+      flags: self.flags.clone(),
+      max_match_bytes: self.max_match_bytes,
+      regex,
+    }
   }
 }
 
@@ -225,6 +231,7 @@ impl HybridRegex {
         IuBoundaryKind::MixedNocase => IuBoundary::EcmaOnNonAscii(Box::new(LazyEcma {
           source: pattern.into(),
           flags: engine_flags.into(),
+          max_match_bytes: max_iu_match_bytes(pattern),
           regex: OnceLock::new(),
         })),
       };
@@ -248,7 +255,7 @@ impl HybridRegex {
         capture_first_raw(regex, text)
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::Bounded(max_bytes) } => {
-        Self::first_iu_boundary_bounded(regex, *max_bytes, text)
+        Self::first_iu_boundary_bounded(regex, *max_bytes, None, text)
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::Unbounded } => {
         if contains_iu_word_non_ascii(text) {
@@ -258,7 +265,9 @@ impl HybridRegex {
         }
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::EcmaOnNonAscii(lazy) } => {
-        if contains_iu_word_non_ascii(text)
+        if let Some(max_bytes) = lazy.max_match_bytes {
+          Self::first_iu_boundary_bounded(regex, max_bytes, Some(lazy), text)
+        } else if contains_iu_word_non_ascii(text)
           && let Some(ecma) = lazy.get()
         {
           Self::find_first_ecma(ecma, text)
@@ -321,15 +330,9 @@ impl HybridRegex {
     match &self.0 {
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::None } => regex.is_match(text),
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::EcmaOnNonAscii(lazy) } => {
-        if contains_iu_word_non_ascii(text)
-          && let Some(ecma) = lazy.get()
-        {
-          Self::matches_ecma(ecma, false, text)
-        } else {
-          regex.is_match(text)
-        }
+        Self::matches_iu_boundary(regex, Some(lazy), text)
       }
-      HybridRegexInner::Optimized { regex, .. } => Self::matches_iu_boundary(regex, text),
+      HybridRegexInner::Optimized { regex, .. } => Self::matches_iu_boundary(regex, None, text),
       HybridRegexInner::Ecma { regex, sticky, .. } => Self::matches_ecma(regex, *sticky, text),
     }
   }
@@ -340,7 +343,7 @@ impl HybridRegex {
         regex.replace(haystack, replacement)
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::Bounded(max_bytes) } => {
-        Self::replace_iu_boundary_bounded(regex, *max_bytes, haystack, replacement)
+        Self::replace_iu_boundary_bounded(regex, *max_bytes, None, haystack, replacement)
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::Unbounded } => {
         if contains_iu_word_non_ascii(haystack) {
@@ -350,7 +353,9 @@ impl HybridRegex {
         }
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::EcmaOnNonAscii(lazy) } => {
-        if contains_iu_word_non_ascii(haystack)
+        if let Some(max_bytes) = lazy.max_match_bytes {
+          Self::replace_iu_boundary_bounded(regex, max_bytes, Some(lazy), haystack, replacement)
+        } else if contains_iu_word_non_ascii(haystack)
           && let Some(ecma) = lazy.get()
         {
           Self::replace_ecma(ecma, haystack, replacement)
@@ -398,9 +403,31 @@ impl HybridRegex {
     }
   }
 
+  fn capture_first_fallback(
+    regex: &regex::Regex,
+    lazy_ecma: Option<&LazyEcma>,
+    text: &str,
+    max_bytes: Option<usize>,
+  ) -> Option<HybridMatch> {
+    let Some(lazy) = lazy_ecma else {
+      return capture_first_mapped(regex, text, max_bytes);
+    };
+    let m = match lazy.get() {
+      Some(ecma) => Self::find_first_ecma(ecma, text)?,
+      None => capture_first_raw(regex, text)?,
+    };
+    if let Some(max_bytes) = max_bytes
+      && m.range().start.saturating_add(max_bytes) >= text.len()
+    {
+      return None;
+    }
+    Some(m)
+  }
+
   fn first_iu_boundary_bounded(
     regex: &regex::Regex,
     max_bytes: usize,
+    lazy_ecma: Option<&LazyEcma>,
     text: &str,
   ) -> Option<HybridMatch> {
     let truncated = text.len() > EARLY_MATCH_PREFIX_BYTES;
@@ -420,27 +447,32 @@ impl HybridRegex {
       if !contains_iu_word_non_ascii(&text[..safe_end]) {
         return Some(m);
       }
-      if truncated && let Some(mapped) = capture_first_mapped(regex, prefix, Some(max_bytes)) {
-        return Some(mapped);
+      if truncated
+        && let Some(fallback) =
+          Self::capture_first_fallback(regex, lazy_ecma, prefix, Some(max_bytes))
+      {
+        return Some(fallback);
       }
-      return capture_first_mapped(regex, text, None);
+      return Self::capture_first_fallback(regex, lazy_ecma, text, None);
     }
 
     if !truncated {
       return contains_iu_word_non_ascii(text)
-        .then(|| capture_first_mapped(regex, text, None))
+        .then(|| Self::capture_first_fallback(regex, lazy_ecma, text, None))
         .flatten();
     }
 
     if contains_iu_word_non_ascii(prefix) {
-      if let Some(mapped) = capture_first_mapped(regex, prefix, Some(max_bytes)) {
-        return Some(mapped);
+      if let Some(fallback) =
+        Self::capture_first_fallback(regex, lazy_ecma, prefix, Some(max_bytes))
+      {
+        return Some(fallback);
       }
-      return capture_first_mapped(regex, text, None);
+      return Self::capture_first_fallback(regex, lazy_ecma, text, None);
     }
 
     if contains_iu_word_non_ascii(&text[prefix.len()..]) {
-      capture_first_mapped(regex, text, None)
+      Self::capture_first_fallback(regex, lazy_ecma, text, None)
     } else {
       capture_first_raw(regex, text)
     }
@@ -449,10 +481,11 @@ impl HybridRegex {
   fn replace_iu_boundary_bounded<'a>(
     regex: &regex::Regex,
     max_bytes: usize,
+    lazy_ecma: Option<&LazyEcma>,
     haystack: &'a str,
     replacement: &str,
   ) -> Cow<'a, str> {
-    let Some(m) = Self::first_iu_boundary_bounded(regex, max_bytes, haystack) else {
+    let Some(m) = Self::first_iu_boundary_bounded(regex, max_bytes, lazy_ecma, haystack) else {
       return Cow::Borrowed(haystack);
     };
     let range = m.range();
@@ -478,11 +511,11 @@ impl HybridRegex {
     Cow::Owned(out)
   }
 
-  fn matches_iu_boundary(regex: &regex::Regex, text: &str) -> bool {
+  fn matches_iu_boundary(regex: &regex::Regex, lazy_ecma: Option<&LazyEcma>, text: &str) -> bool {
     // Try an early match on a bounded prefix before scanning/normalizing the
     // full input. Because `regex` has no lookaround assertions, a match that
     // stays strictly before a prefix cut and has no `ſ`/`K` inside its span or
-    // immediate neighbors is guaranteed valid on the full normalized input.
+    // immediate neighbors is guaranteed valid on the full input.
     let truncated = text.len() > EARLY_MATCH_PREFIX_BYTES;
     let prefix =
       if truncated { &text[..text.floor_char_boundary(EARLY_MATCH_PREFIX_BYTES)] } else { text };
@@ -501,7 +534,19 @@ impl HybridRegex {
     if !contains_iu_word_non_ascii(text) {
       return if truncated { regex.is_match(text) } else { prefix_matched };
     }
-    Self::matches_mapped(regex, text)
+    match lazy_ecma {
+      Some(lazy) => match lazy.get() {
+        Some(ecma) => Self::matches_ecma(ecma, false, text),
+        None => {
+          if truncated {
+            regex.is_match(text)
+          } else {
+            prefix_matched
+          }
+        }
+      },
+      None => Self::matches_mapped(regex, text),
+    }
   }
 
   #[cold]
@@ -649,9 +694,22 @@ impl HybridRegex {
 
   #[cfg(test)]
   fn iu_max_match_bytes(&self) -> Option<usize> {
-    match self.0 {
-      HybridRegexInner::Optimized { iu_boundary: IuBoundary::Bounded(n), .. } => Some(n),
+    match &self.0 {
+      HybridRegexInner::Optimized { iu_boundary: IuBoundary::Bounded(n), .. } => Some(*n),
+      HybridRegexInner::Optimized { iu_boundary: IuBoundary::EcmaOnNonAscii(lazy), .. } => {
+        lazy.max_match_bytes
+      }
       _ => None,
+    }
+  }
+
+  #[cfg(test)]
+  fn lazy_ecma_compiled(&self) -> bool {
+    match &self.0 {
+      HybridRegexInner::Optimized { iu_boundary: IuBoundary::EcmaOnNonAscii(lazy), .. } => {
+        lazy.regex.get().is_some()
+      }
+      _ => false,
     }
   }
 }
@@ -2059,5 +2117,50 @@ mod test {
     assert_eq!(non_b.find_first(&lead_s_space).unwrap().range(), &(3..3));
     let word_b = HybridRegex::with_flags(r"\b", "iu").unwrap();
     assert_eq!(word_b.find_first(&lead_s_space).unwrap().range(), &(0..0));
+
+    // Bounded mixed-scope `EcmaOnNonAscii` patterns finish inside the early prefix without
+    // compiling `regress` when `ſ`/`K` is only in the suffix, and fall back when `ſ` affects
+    // the candidate window.
+    let mixed_kw = HybridRegex::with_flags(r"\b(?<kw>(?-i:const))\b", "iu").unwrap();
+    assert_eq!(mixed_kw.iu_max_match_bytes(), Some(20));
+    assert_eq!(mixed_kw.find_first(&trailing_s).unwrap().range(), &(0..5));
+    assert_eq!(
+      mixed_kw.replace(&trailing_s, "[$kw]"),
+      format!("[const] x = 1;{pad}// \u{017f}tyle")
+    );
+    assert!(mixed_kw.matches(&trailing_s));
+    assert!(!mixed_kw.lazy_ecma_compiled());
+
+    // `ſ` inside the prefix or touching the match triggers the lazy `regress` fallback cleanly.
+    let mixed_after_s = format!("/* \u{017f} */ const x = 1;{pad}");
+    assert_eq!(
+      &mixed_after_s[mixed_kw.find_first(&mixed_after_s).unwrap().range().clone()],
+      "const"
+    );
+    assert_eq!(mixed_kw.replace(&mixed_after_s, "let"), format!("/* \u{017f} */ let x = 1;{pad}"));
+    assert!(mixed_kw.lazy_ecma_compiled());
+
+    let mixed_false = format!("const\u{017f}{pad}");
+    assert!(mixed_kw.find_first(&mixed_false).is_none());
+    assert_eq!(mixed_kw.replace(&mixed_false, "let"), mixed_false);
+    assert!(!mixed_kw.matches(&mixed_false));
+
+    let mixed_at_cut =
+      format!("{}const\u{017f}{pad}", " ".repeat(super::EARLY_MATCH_PREFIX_BYTES - 5));
+    assert!(mixed_kw.find_first(&mixed_at_cut).is_none());
+    let mixed_after_cut = format!("{pad}\u{017f} const ");
+    assert_eq!(
+      &mixed_after_cut[mixed_kw.find_first(&mixed_after_cut).unwrap().range().clone()],
+      "const"
+    );
+
+    // Unbounded mixed-scope alternation stays conservative and preserves leftmost-first match.
+    let mixed_unbounded = HybridRegex::with_flags(r"\b(?-i:const.*x|const)\b", "iu").unwrap();
+    assert_eq!(mixed_unbounded.iu_max_match_bytes(), None);
+    let mixed_unbounded_input = format!("const {pad}x // \u{017f}");
+    assert_eq!(
+      mixed_unbounded.find_first(&mixed_unbounded_input).unwrap().range(),
+      &(0..6 + pad.len() + 1)
+    );
   }
 }

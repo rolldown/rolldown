@@ -169,6 +169,14 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
         .toString(),
     ).toBe(`let a = 1;${pad}// \u017ftyle`);
     expect(
+      new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
+        .replace(/\b(?-i:const)\b/iu, 'let')
+        .toString(),
+    ).toBe(`let a = 1;${pad}// \u017ftyle`);
+    expect(
+      new RolldownMagicString(`const\u017f ${pad}`).replace(/\b(?-i:const)\b/iu, 'let').toString(),
+    ).toBe(`const\u017f ${pad}`);
+    expect(
       new RolldownMagicString(`\u017ftyle style ${pad}`).replace(/\bstyle\b/iu, '[$&]').toString(),
     ).toBe(`[\u017ftyle] style ${pad}`);
     expect(

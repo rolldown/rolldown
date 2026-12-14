@@ -5,5 +5,6 @@
       { "name": "b", "import": "b.js" },
       { "name": "c", "import": "c.js" }
     ]
-  }
+  },
+  "configVariants": [{ "treeshake": false, "_snapshot": false }]
 }

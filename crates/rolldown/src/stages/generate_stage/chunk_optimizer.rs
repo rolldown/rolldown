@@ -1905,8 +1905,9 @@ impl GenerateStage<'_> {
         {
           importees.push(host);
         }
-        let ranks =
-          ranks.entry(chunk_idx).or_insert_with(|| self.chunk_import_ranks(chunk_graph, chunk_idx));
+        let ranks = ranks
+          .entry(chunk_idx)
+          .or_insert_with(|| self.chunk_import_ranks(chunk_graph, chunk_idx, import_edges));
         if hosted {
           sort_chunk_importees_by(
             &mut importees,

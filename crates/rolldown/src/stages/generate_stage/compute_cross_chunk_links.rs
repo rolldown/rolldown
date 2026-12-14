@@ -265,7 +265,8 @@ impl GenerateStage<'_> {
           + chunk.imports_from_other_chunks.len()
           + index_chunk_direct_imports_from_external_modules[chunk_idx].len()
           + chunk.entry_level_external_module_idx.len();
-        (import_count > 1).then(|| self.chunk_import_ranks(chunk_graph, chunk_idx))
+        (import_count > 1)
+          .then(|| self.chunk_import_ranks(chunk_graph, chunk_idx, &index_cross_chunk_imports))
       })
       .collect::<Vec<_>>();
     let index_importee_ranks = index_import_ranks
@@ -497,6 +498,7 @@ impl GenerateStage<'_> {
     &self,
     chunk_graph: &ChunkGraph,
     chunk_idx: ChunkIdx,
+    imports: &IndexCrossChunkImports,
   ) -> ChunkImportRanks {
     let chunk = &chunk_graph.chunk_table[chunk_idx];
     let module_table = &self.link_output.module_table;
@@ -585,7 +587,113 @@ impl GenerateStage<'_> {
         return ChunkImportRanks::default();
       }
     }
+    // Both this chunk and a kept barrel can import the chunk that declares a binding
+    // (#12162). Rank the redundant direct import last so the barrel controls when it runs.
+    // Only fill a single gap, since reusing its slot could otherwise move a ranked import
+    // past another unranked chunk. The standalone runtime always comes first.
+    if !self.options.is_strict_execution_order_enabled()
+      && ranks.len() + external_ranks.len() > 1
+      && chunk.imports_from_other_chunks.is_empty()
+      && let Ok(owner) = imports[chunk_idx]
+        .iter()
+        .copied()
+        .filter(|&idx| {
+          !ranks.contains_key(&idx) && chunk_graph.chunk_table[idx].modules != [runtime_idx]
+        })
+        .exactly_one()
+      && self.can_rank_reexport_owner_last(chunk_graph, chunk_idx, imports, &ranks, owner)
+    {
+      ranks.insert(owner, take_rank());
+    }
     ChunkImportRanks { chunks: ranks, externals: external_ranks }
+  }
+
+  fn can_rank_reexport_owner_last(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    imports: &IndexCrossChunkImports,
+    ranks: &FxHashMap<ChunkIdx, u32>,
+    owner: ChunkIdx,
+  ) -> bool {
+    let modules = &self.link_output.module_table;
+    let mut found_barrel = false;
+    for &idx in &chunk_graph.chunk_table[chunk_idx].modules {
+      let Some(module) = modules[idx].as_normal() else { continue };
+      // A namespace or a removed forwarder could already need the owner at an earlier
+      // position that the walk missed. Only handle direct named imports and the shortcut.
+      if module.has_star_export() {
+        return false;
+      }
+      for import in module.named_imports.values() {
+        let record = &module.import_records[import.record_idx];
+        let Some(source) = record.resolved_module else { return false };
+        let symbol =
+          self.link_output.symbol_db.canonical_ref_resolving_namespace(import.imported_as);
+        if record.is_defer_phase()
+          || import.imported.is_star()
+          || modules[symbol.owner].namespace_object_ref() == Some(symbol)
+        {
+          return false;
+        }
+        // A directly imported constant can load the owner through an earlier fold,
+        // even when its own declaration was removed. See internal-docs/inline-const/design.md.
+        if self.link_output.inlined_constant_folded_owners.get(&symbol).is_some_and(|owners| {
+          owners.iter().any(|&module| chunk_graph.module_to_chunk[module] == Some(owner))
+        }) {
+          return false;
+        }
+        if source == symbol.owner {
+          continue;
+        }
+        // There is no earlier import to protect if the barrel comes first. Check the
+        // emitted edges too, since a barrel can re-export a binding without loading it.
+        let Some(barrel) = chunk_graph.module_to_chunk[source] else { return false };
+        if chunk_graph.module_to_chunk[symbol.owner] != Some(owner)
+          || ranks.get(&barrel).is_none_or(|&rank| rank == 0)
+          || !imports[chunk_idx].contains(&barrel)
+          || !(imports[barrel].contains(&owner)
+            || chunk_graph.chunk_table[barrel].imports_from_other_chunks.contains_key(&owner))
+        {
+          return false;
+        }
+        found_barrel = true;
+      }
+    }
+    if !found_barrel {
+      return false;
+    }
+    if imports[owner].is_empty()
+      && chunk_graph.chunk_table[owner].imports_from_other_chunks.is_empty()
+    {
+      return true;
+    }
+
+    // An earlier import can enter any cycle reachable from the owner through a different
+    // chunk, even when the barrel and the owner are both outside that cycle.
+    // See internal-docs/code-splitting/design.md#conservative-decisions.
+    let dependencies = |chunk: ChunkIdx| {
+      imports[chunk].iter().chain(chunk_graph.chunk_table[chunk].imports_from_other_chunks.keys())
+    };
+    let mut stack = vec![(owner, dependencies(owner))];
+    let mut on_path = FxHashMap::default();
+    on_path.insert(owner, true);
+    while let Some((current, importees)) = stack.last_mut() {
+      let Some(&next) = importees.next() else {
+        on_path.insert(*current, false);
+        stack.pop();
+        continue;
+      };
+      match on_path.get(&next) {
+        Some(true) => return false,
+        Some(false) => {} // Already finished this shared dependency.
+        None => {
+          on_path.insert(next, true);
+          stack.push((next, dependencies(next)));
+        }
+      }
+    }
+    true
   }
 
   /// Whether the code of a chunk imports another chunk: a module of the chunk has a static import

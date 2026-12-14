@@ -208,15 +208,6 @@ impl CacheStore {
     }
   }
 
-  /// Dependency lists saved under key1, newest first. Includes entries put() in this process.
-  pub fn dependency_lists(&self, key1: Key) -> Vec<Arc<[String]>> {
-    let (out, found_on_disk) = self.dependency_lists_inner(key1);
-    if found_on_disk && self.max_age_ms.is_some() {
-      self.lock_pending().current.list_marks.insert(key1);
-    }
-    out
-  }
-
   fn dependency_lists_inner(&self, key1: Key) -> (Vec<Arc<[String]>>, bool) {
     let mut out = Vec::new();
     if self.has_pending_entries.load(Ordering::Acquire) {
@@ -234,35 +225,6 @@ impl CacheStore {
       })
     };
     (out, found_on_disk)
-  }
-
-  /// The value saved under (key1, key2). None if absent, damaged, or its file was removed.
-  /// Checks the checksum.
-  pub fn get(&self, key1: Key, key2: Key) -> Option<Vec<u8>> {
-    let key = (key1, key2);
-    if let Some(value) = self.get_pending(key) {
-      return Some(value);
-    }
-    for attempt in 0..2 {
-      let (loc, path) = self.lookup_location(key)?;
-      let read = File::open(&path)
-        .and_then(|file| file::read_value(&file, loc.offset, loc.len, loc.checksum));
-      match read {
-        Ok(Some(value)) => {
-          if self.max_age_ms.is_some() {
-            self.lock_pending().current.result_marks.insert(key);
-          }
-          return Some(value);
-        }
-        // Another process may have merged the segment into a new one and removed it.
-        Err(err) if err.kind() == io::ErrorKind::NotFound && attempt == 0 => self.refresh(),
-        Ok(None) | Err(_) => {
-          self.forget_damaged(key, loc);
-          return None;
-        }
-      }
-    }
-    None
   }
 
   fn get_pending(&self, key: (Key, Key)) -> Option<Vec<u8>> {
@@ -287,7 +249,7 @@ impl CacheStore {
     }
   }
 
-  /// Adds an entry. Visible to dependency_lists/get in this process at once. Written by the next
+  /// Adds an entry. Visible to the readers of this store at once. Written by the next
   /// flush. An identical dependency list under key1 is stored once; an existing (key1,key2) is
   /// not added again.
   pub fn put(&self, key1: Key, dependency_list: Arc<[String]>, key2: Key, value: Vec<u8>) {
@@ -676,11 +638,9 @@ impl CacheReader {
           }
           return Some(value);
         }
-        // Another process may have merged the segment into a new one and removed it.
-        Err(err) if err.kind() == io::ErrorKind::NotFound && attempt == 0 => {
-          self.evict_segment(loc.segment);
-          self.store.refresh();
-        }
+        // Another process may have merged the segment into a new one and removed it. Only
+        // opening a file gives `NotFound`, so no handle of that segment is cached.
+        Err(err) if err.kind() == io::ErrorKind::NotFound && attempt == 0 => self.store.refresh(),
         Ok(None) | Err(_) => {
           self.evict_segment(loc.segment);
           self.store.forget_damaged(key, loc);

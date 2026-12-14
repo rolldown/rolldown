@@ -65,12 +65,22 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
     ['\\w/iu includes long s', /"\w"/iu, 'const x = "\u017f";', true],
     ['\\b/iu treats long s as word char', /\b\u017f/iu, 'const x = "\u017fa";', true],
     ['\\b/i without u treats long s as non-word char', /\b\u017f/i, 'const x = "\u017fa";', false],
+    ['(?-i:\\w+)/iu skips long s', /"(?-i:\w+)"/iu, 'const x = "\u017f";', false],
+    ['(?i:\\w)/u includes long s', /"(?i:\w)"/u, 'const x = "\u017f";', true],
     ['\\s stays Unicode-aware', /\s/, 'const\u00a0x=1;', true],
   ];
 
   test.each(cases)('%s', async (_label, re, code, expected) => {
     expect(re.test(code)).toBe(expected);
     expect(await transformFilterCalled(re, code)).toBe(expected);
+  });
+
+  test('inline modifiers and non-u [\\u{...}] stay linear-time on regex crate', async () => {
+    const longA = 'a'.repeat(24);
+    expect(await transformFilterCalled(/\b(?:(?:a*){2})+(?-i:x)/i, longA)).toBe(false);
+    expect(
+      await transformFilterCalled(new RegExp(String.raw`\b(?:(?:a*){2})+[\u{41}]`), longA),
+    ).toBe(false);
   });
 
   test('string-valued codeSplitting group test preserves raw regex syntax', async () => {

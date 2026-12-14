@@ -248,9 +248,9 @@ fn build_regex_crate_pattern(pattern: &str, engine_flags: &str) -> Option<String
     return Some(concat_string!("(?R", engine_flags, ")", pattern));
   }
 
-  let has_i = engine_flags.contains('i');
   let has_u = engine_flags.contains('u');
-  let iu = has_i && has_u;
+  let mut cur_i = engine_flags.contains('i');
+  let mut i_stack: Vec<bool> = Vec::new();
 
   let mut out = String::with_capacity(4 + engine_flags.len() + pattern.len());
   out.push_str("(?R");
@@ -266,16 +266,17 @@ fn build_regex_crate_pattern(pattern: &str, engine_flags: &str) -> Option<String
         let Some(&next) = bytes.get(i + 1) else {
           break;
         };
+        let cur_iu = cur_i && has_u;
         let repl = match next {
-          b'b' | b'B' if iu || matches!(bytes.get(i + 2), Some(b'?' | b'*' | b'+' | b'{')) => {
+          b'b' | b'B' if cur_iu || matches!(bytes.get(i + 2), Some(b'?' | b'*' | b'+' | b'{')) => {
             return None;
           }
           b'b' => Some("(?-u:\\b)"),
           b'B' => Some("(?-u:\\B)"),
-          b'w' => Some(if has_i && !iu { "(?-i:[0-9A-Za-z_])" } else { "[0-9A-Za-z_]" }),
-          b'W' => Some(if has_i && !iu { "(?-i:[^0-9A-Za-z_])" } else { "[^0-9A-Za-z_]" }),
+          b'w' => Some(if cur_i && !cur_iu { "(?-i:[0-9A-Za-z_])" } else { "[0-9A-Za-z_]" }),
+          b'W' => Some(if cur_i && !cur_iu { "(?-i:[^0-9A-Za-z_])" } else { "[^0-9A-Za-z_]" }),
           b'd' => Some("[0-9]"),
-          b'D' => Some(if has_i { "(?-i:[^0-9])" } else { "[^0-9]" }),
+          b'D' => Some(if cur_i { "(?-i:[^0-9])" } else { "[^0-9]" }),
           _ => None,
         };
         if let Some(repl) = repl {
@@ -287,14 +288,30 @@ fn build_regex_crate_pattern(pattern: &str, engine_flags: &str) -> Option<String
           i = next_char_end(pattern, i + 1);
         }
       }
-      // Bail out on inline flag modifiers (e.g. `(?i:...)`, `(?-i:...)`) and lookaheads so
-      // `regress` handles them; keep `(?:...)` and `(?<name>...)` on the fast path.
-      b'(' if bytes.get(i + 1) == Some(&b'?') && !matches!(bytes.get(i + 2), Some(b':' | b'<')) => {
-        return None;
+      b'(' => {
+        i_stack.push(cur_i);
+        if bytes.get(i + 1) == Some(&b'?') {
+          match bytes.get(i + 2) {
+            Some(b':' | b'<') => i += 3,
+            _ => {
+              let (next_i, colon_end) = parse_inline_modifiers(bytes, i + 2, cur_i)?;
+              cur_i = next_i;
+              i = colon_end;
+            }
+          }
+        } else {
+          i += 1;
+        }
+      }
+      b')' => {
+        if let Some(prev_i) = i_stack.pop() {
+          cur_i = prev_i;
+        }
+        i += 1;
       }
       b'[' => {
         out.push_str(&pattern[last_copied..i]);
-        i = rewrite_char_class(pattern, i, has_i, has_u, &mut out)?;
+        i = rewrite_char_class(pattern, i, cur_i, has_u, &mut out)?;
         last_copied = i;
       }
       _ => i += 1,
@@ -303,6 +320,37 @@ fn build_regex_crate_pattern(pattern: &str, engine_flags: &str) -> Option<String
 
   out.push_str(&pattern[last_copied..]);
   Some(out)
+}
+
+/// Parses a JS inline modifier group header (`(?ims-ims:`), returning
+/// `(new_i, after_colon)`, or `None` for lookaheads, standalone flags, or
+/// invalid/duplicate modifiers.
+fn parse_inline_modifiers(bytes: &[u8], mut pos: usize, mut cur_i: bool) -> Option<(bool, usize)> {
+  let mut neg = false;
+  let mut seen = 0u8;
+  while pos < bytes.len() {
+    match bytes[pos] {
+      b':' => return (seen != 0).then_some((cur_i, pos + 1)),
+      b'-' if !neg => neg = true,
+      b'i' | b'm' | b's' => {
+        let bit = match bytes[pos] {
+          b'i' => 1,
+          b'm' => 2,
+          _ => 4,
+        };
+        if seen & bit != 0 {
+          return None;
+        }
+        seen |= bit;
+        if bit == 1 {
+          cur_i = !neg;
+        }
+      }
+      _ => return None,
+    }
+    pos += 1;
+  }
+  None
 }
 
 fn next_char_end(s: &str, pos: usize) -> usize {
@@ -376,8 +424,13 @@ fn scan_class_atom(pattern: &str, pos: usize, has_u: bool) -> Option<(ClassAtom,
         Some((if val.is_ascii() { ClassAtom::Ascii(val) } else { ClassAtom::NonAscii }, pos + 4))
       }
       b'u' => {
-        if has_u && let Some(end) = scan_braced(bytes, pos + 2, u8::is_ascii_hexdigit) {
-          return Some((ClassAtom::NonAscii, end));
+        if let Some(end) = scan_braced(bytes, pos + 2, u8::is_ascii_hexdigit) {
+          let val = u32::from_str_radix(&pattern[pos + 3..end - 1], 16).ok()?;
+          let atom = u8::try_from(val)
+            .ok()
+            .filter(u8::is_ascii)
+            .map_or(ClassAtom::NonAscii, ClassAtom::Ascii);
+          return Some((atom, end));
         }
         let hi = parse_hex_byte(bytes, pos + 2)?;
         let lo = parse_hex_byte(bytes, pos + 4)?;
@@ -813,12 +866,33 @@ mod test {
       (r"[\p{]}]", "", true, &["p}]", "{}]"], &["p]"]),
       // Quantified `\b` stays on `regress` instead of becoming `(?-u:\b)+`
       (r"\b+", "", true, &["a"], &[" "]),
-      // Named captures and non-capturing groups stay fast; inline modifiers fall back
+      // Named captures, non-capturing groups, JS inline modifiers, and `[\u{...}]` stay fast
       (r"(?<id>\b\w+\b)", "", false, &["éfoo!"], &["é!"]),
       (r"(?:a|\b\d+)", "", false, &["é12"], &["١٢"]),
-      (r"(?-i:\w+)", "iu", true, &["abc"], &["é", "\u{017f}"]),
-      (r"(?i:\w)", "u", true, &["\u{017f}", "\u{212a}"], &["é"]),
+      (r"(?-i:\w+)", "iu", false, &["abc", "ABC"], &["é", "\u{017f}", "\u{212a}"]),
+      (r"(?i:\w)", "u", false, &["a", "\u{017f}", "\u{212a}"], &["é"]),
+      (r"(?i:[\w])", "", false, &["a", "A"], &["\u{017f}", "\u{212a}", "é"]),
+      (r"(?i:[\W])", "", false, &["\u{017f}", "\u{212a}", "é"], &["a", "s", "k"]),
+      (r"(?-i:[\w])", "iu", false, &["a", "A"], &["\u{017f}", "\u{212a}", "é"]),
+      (r"(?-i:[\W])", "iu", false, &["\u{017f}", "\u{212a}", "é"], &["a", "s", "k"]),
+      ("(?-i:\\b\u{017f})", "iu", false, &["a\u{017f}"], &["\u{017f}a"]),
+      ("(?i:\\b\u{017f})", "u", true, &["\u{017f}a"], &["a\u{017f}"]),
+      (r"\b(?:(?:a*){2})+(?-i:x)", "i", false, &["ax"], &["a", "aX"]),
+      (r"\b(?:(?:a*){2})+[\u{41}]", "", false, &["aA"], &["a"]),
     ]);
+
+    // Invalid or duplicate inline modifiers still error via `regress`.
+    HybridRegex::with_flags(r"(?-:\w)", "").unwrap_err();
+    HybridRegex::with_flags(r"(?i-i:\w)", "").unwrap_err();
+    HybridRegex::with_flags(r"(?ii:\w)", "").unwrap_err();
+
+    // Pathological backtracking with inline modifiers or `[\u{...}]` stays linear-time on `regex`.
+    let long_a = "a".repeat(24);
+    for (pat, flags) in [(r"\b(?:(?:a*){2})+(?-i:x)", "i"), (r"\b(?:(?:a*){2})+[\u{41}]", "")] {
+      let reg = HybridRegex::with_flags(pat, flags).unwrap();
+      assert!(!reg.uses_ecma());
+      assert!(!reg.matches(&long_a));
+    }
 
     // Zero-width `\B` on multi-byte UTF-8 matches only at char boundaries.
     let non_b = HybridRegex::with_flags(r"\B", "").unwrap();

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const distDir = path.join(fileURLToPath(new URL('.', import.meta.url)), 'dist');
 const distPrefix = new URL('./dist/', import.meta.url).href;
 
-let responseConfig = { status: 200, contentType: 'application/wasm', body: null };
+let responseConfig = { status: 200, contentType: 'application/wasm', body: null, abort: false };
 
 const server = http.createServer((req, res) => {
   const relPath = decodeURIComponent((req.url ?? '/').replace(/^\//, ''));
@@ -15,6 +15,11 @@ const server = http.createServer((req, res) => {
   const body = responseConfig.body ?? fs.readFileSync(filePath);
   const headers = responseConfig.contentType ? { 'Content-Type': responseConfig.contentType } : {};
   res.writeHead(responseConfig.status, headers);
+  if (responseConfig.abort) {
+    res.write(body.subarray(0, 8));
+    setTimeout(() => res.destroy(), 10);
+    return;
+  }
   res.end(body);
 });
 
@@ -47,7 +52,13 @@ WebAssembly.compile = (...args) => {
 };
 
 async function runCase(name, config, { disableStreaming = false } = {}) {
-  responseConfig = { status: 200, contentType: 'application/wasm', body: null, ...config };
+  responseConfig = {
+    status: 200,
+    contentType: 'application/wasm',
+    body: null,
+    abort: false,
+    ...config,
+  };
   streamingCalls = 0;
   compileCalls = 0;
   const saved = WebAssembly.compileStreaming;
@@ -66,6 +77,18 @@ try {
   assert.equal(new WebAssembly.Instance(streaming.wasm).exports.add(1, 2), 3);
   assert.equal(streamingCalls, 1);
   assert.equal(compileCalls, 0);
+
+  // Mixed-case and uppercase Wasm MIME types try compileStreaming (for browsers that stream per
+  // spec) and fall back cleanly when the runtime rejects with TypeError before reading the body.
+  for (const [name, contentType] of [
+    ['mixed-case-wasm', 'Application/Wasm'],
+    ['uppercase-wasm', 'APPLICATION/WASM'],
+  ]) {
+    const mod = await runCase(name, { contentType });
+    assert.ok(mod.wasm instanceof WebAssembly.Module);
+    assert.equal(new WebAssembly.Instance(mod.wasm).exports.add(1, 2), 3);
+    assert.equal(streamingCalls, 1);
+  }
 
   // Target: application/octet-stream falls back to arrayBuffer() + WebAssembly.compile().
   const octetStream = await runCase('octet-stream', { contentType: 'application/octet-stream' });
@@ -113,6 +136,14 @@ try {
   await assert.rejects(
     runCase('invalid-wasm', { contentType: 'application/wasm', body: Buffer.from([1, 2, 3, 4]) }),
     (err) => err instanceof WebAssembly.CompileError,
+  );
+  assert.equal(streamingCalls, 1);
+  assert.equal(compileCalls, 0);
+
+  // Mid-stream read error rejects with TypeError without retrying on a disturbed body.
+  await assert.rejects(
+    runCase('stream-abort', { contentType: 'application/wasm', abort: true }),
+    (err) => err instanceof TypeError,
   );
   assert.equal(streamingCalls, 1);
   assert.equal(compileCalls, 0);

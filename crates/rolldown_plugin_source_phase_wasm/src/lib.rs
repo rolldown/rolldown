@@ -139,17 +139,24 @@ impl Plugin for SourcePhaseWasmPlugin {
       WasmSourcePhase::DefaultImport => {
         format!("import wasm from \"{PREFIX}{reference_id}\";\nexport default wasm;\n")
       }
-      // Stream when `WebAssembly.compileStreaming` is available and the response has the exact
-      // `application/wasm` MIME type; otherwise fall back to `response.arrayBuffer()` and
-      // `WebAssembly.compile()`. Check `response.ok` first so non-2xx responses reject with a
-      // `TypeError` instead of compiling an error body.
+      // Stream when `WebAssembly.compileStreaming` is available and the response has the
+      // unparameterized `application/wasm` MIME type (case-insensitive per the WebAssembly Web
+      // API). If `compileStreaming` rejects with a `TypeError` before reading or locking the body
+      // (for example, Node.js rejecting mixed-case `APPLICATION/WASM`), fall back to
+      // `response.arrayBuffer()` and `WebAssembly.compile()`. Check `response.ok` first so non-2xx
+      // responses reject with a `TypeError` instead of compiling an error body.
       // See internal-docs/source-phase-imports/design.md, principle 3.
       WasmSourcePhase::Fetch => format!(
         "export default await fetch(import.meta.ROLLDOWN_FILE_URL_{reference_id}).then((response) => {{\n\
         \tif (!response.ok) throw new TypeError(`WebAssembly response has status code ${{response.status}}`);\n\
-        \treturn typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\") === \"application/wasm\"\n\
-        \t\t? WebAssembly.compileStreaming(response)\n\
-        \t\t: response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes));\n\
+        \tconst compile = () => response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes));\n\
+        \tif (typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\")?.toLowerCase() === \"application/wasm\") {{\n\
+        \t\treturn WebAssembly.compileStreaming(response).catch((error) => {{\n\
+        \t\t\tif (error instanceof TypeError && !response.bodyUsed && !response.body?.locked) return compile();\n\
+        \t\t\tthrow error;\n\
+        \t\t}});\n\
+        \t}}\n\
+        \treturn compile();\n\
         }});\n"
       ),
       WasmSourcePhase::Fs => format!(

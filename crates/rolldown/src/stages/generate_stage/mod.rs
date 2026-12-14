@@ -516,7 +516,7 @@ impl<'a> GenerateStage<'a> {
         let module_ids = chunk_graph.chunk_table[record_idx]
           .modules
           .iter()
-          .map(|module_idx| modules[*module_idx].id().as_str().into())
+          .map(|module_idx| modules[*module_idx].id().clone())
           .collect();
         (record_idx, module_ids)
       })

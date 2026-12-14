@@ -30,15 +30,14 @@ pub fn generate_pre_rendered_chunk(
     is_dynamic_entry,
     facade_module_id: match &chunk.kind {
       ChunkKind::EntryPoint { module, .. } => {
-        Some(graph.module_table[*module].id().as_str().into())
+        // ModuleId is an ArcStr: clone shares the id instead of rebuilding it
+        // from its string and reclassifying it, and keeps the suffix metadata
+        // of source-phase and attributed ids.
+        Some(graph.module_table[*module].id().clone())
       }
       ChunkKind::Common => None,
     },
-    module_ids: chunk
-      .modules
-      .iter()
-      .map(|id| graph.module_table[*id].id().as_str().into())
-      .collect(),
+    module_ids: chunk.modules.iter().map(|id| graph.module_table[*id].id().clone()).collect(),
     exports: get_chunk_export_names(chunk, graph),
   }
 }

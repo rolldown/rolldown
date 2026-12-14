@@ -138,22 +138,22 @@ impl RestoredResolveMap {
 pub enum DependencyCache<'a> {
   Off,
   /// Runs the hooks and returns their results, so they can be saved.
-  Record(&'a SharedModuleCacheRecorder, Option<&'a ScanCacheSession>),
+  Record(&'a SharedModuleCacheRecorder, &'a ScanCacheSession),
   /// Takes the results from a saved result instead of running the hooks.
   Reuse(&'a RestoredResolveMap),
 }
 
 impl<'a> DependencyCache<'a> {
   /// Saved resolve results win over a recorder: a module that reuses its saved result records
-  /// nothing.
+  /// nothing. A recorder always comes with a session.
   pub fn new(
     saved: Option<&'a RestoredResolveMap>,
     recorder: Option<&'a SharedModuleCacheRecorder>,
     session: Option<&'a ScanCacheSession>,
   ) -> Self {
-    match (saved, recorder) {
+    match (saved, recorder.zip(session)) {
       (Some(saved), _) => Self::Reuse(saved),
-      (None, Some(recorder)) => Self::Record(recorder, session),
+      (None, Some((recorder, session))) => Self::Record(recorder, session),
       (None, None) => Self::Off,
     }
   }
@@ -245,9 +245,9 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
         None => {}
       }
     }
-    let (cache_recorder, cache_session) = match cache {
-      DependencyCache::Record(recorder, session) => (Some(*recorder), *session),
-      _ => (None, None),
+    let cache_recorder = match cache {
+      DependencyCache::Record(recorder, _) => Some(*recorder),
+      _ => None,
     };
     let resolved = resolve_id(
       options,
@@ -261,15 +261,12 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
     )
     .await?;
     // A module that cannot be cached any more saves nothing, so it needs no `is_file` check.
-    let saved = match (&resolved, cache_recorder) {
-      (Ok(resolved_id), Some(recorder))
+    let saved = match (&resolved, cache) {
+      (Ok(resolved_id), DependencyCache::Record(recorder, session))
         if recorder.is_cacheable() && specifier.as_str() != RUNTIME_MODULE_KEY =>
       {
         let fs = resolver.fs();
-        Some(SavedResolvedId::from_resolved_id(resolved_id, |path| match cache_session {
-          Some(session) => session.is_file(fs, path),
-          None => matches!(fs.metadata(path), Ok(m) if m.is_file()),
-        }))
+        Some(SavedResolvedId::from_resolved_id(resolved_id, |path| session.is_file(fs, path)))
       }
       _ => None,
     };

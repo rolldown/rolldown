@@ -42,7 +42,8 @@ function runName(group: BindingMatchGroup): void {
     throw new Error('Expected a code-splitting name callback');
   }
   const context: BindingChunkingContext = {
-    getModuleInfo: () => null,
+    getModuleInfoKey: () => null,
+    getModuleInfoField: () => undefined,
     getModuleSideEffects: () => null,
     setModuleSideEffects: () => false,
   };

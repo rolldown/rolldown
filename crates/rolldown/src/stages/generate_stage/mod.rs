@@ -293,6 +293,7 @@ impl<'a> GenerateStage<'a> {
         module_to_chunk,
         post_chunk_optimization_operations,
         finalized_cjs_ns_map_idx_vec,
+        direct_same_chunk_source_phase_defaults,
         ..
       } = &mut chunk_graph;
       let chunk_assignments =
@@ -312,6 +313,7 @@ impl<'a> GenerateStage<'a> {
             &index_chunk_id_to_name,
             chunk_assignments,
             finalized_cjs_ns_map_idx_vec,
+            direct_same_chunk_source_phase_defaults,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))

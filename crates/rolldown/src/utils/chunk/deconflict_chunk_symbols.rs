@@ -62,6 +62,7 @@ pub fn deconflict_chunk_symbols(
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
   chunk_assignments: ChunkAssignments<'_>,
   finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
+  direct_same_chunk_source_phase_defaults: &FxHashMap<ModuleIdx, SymbolRef>,
   inline: Option<&InlineNamingInput>,
 ) -> Option<FileInlineNames> {
   // The modules and chunks whose root-scope declarations land in this file.
@@ -123,6 +124,16 @@ pub fn deconflict_chunk_symbols(
       });
   }
 
+  let binding_kind = |canonical_ref: SymbolRef| {
+    if direct_same_chunk_source_phase_defaults.get(&canonical_ref.owner) == Some(&canonical_ref)
+      && modules.contains(&canonical_ref.owner)
+    {
+      RootBindingKind::Synthesized
+    } else {
+      root_binding_kind(link_output, canonical_ref)
+    }
+  };
+
   match chunk.kind {
     ChunkKind::EntryPoint { module, .. } => {
       let meta = &link_output.metas[module];
@@ -130,8 +141,7 @@ pub fn deconflict_chunk_symbols(
         |(symbol_ref, came_from_cjs)| {
           if !came_from_cjs {
             let canonical_ref = link_output.symbol_db.canonical_ref_for(*symbol_ref);
-            renamer
-              .add_symbol_in_root_scope(*symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(*symbol_ref, binding_kind(canonical_ref));
           }
         },
       );
@@ -221,8 +231,7 @@ pub fn deconflict_chunk_symbols(
             {
               continue;
             }
-            renamer
-              .add_symbol_in_root_scope(symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(symbol_ref, binding_kind(canonical_ref));
           }
         });
     });
@@ -458,19 +467,13 @@ fn root_binding_kind(link_output: &LinkStageOutput, canonical_ref: SymbolRef) ->
   let Some(module) = link_output.module_table[canonical_ref.owner].as_normal() else {
     return RootBindingKind::Authored;
   };
-  let is_source_phase_default = module.id.is_source_phase()
-    && !module.dynamic_importers.is_empty()
-    && link_output.metas[module.idx].resolved_exports.get("default").is_some_and(|export| {
-      link_output.symbol_db.canonical_ref_resolving_namespace(export.symbol_ref) == canonical_ref
-    });
-  let is_synthesized = is_source_phase_default
-    || (link_output.symbol_db.is_facade_symbol(canonical_ref)
-      && !module.named_imports.contains_key(&canonical_ref)
-      && module.default_export_ref != canonical_ref
-      && !link_output.metas[module.idx]
-        .shimmed_missing_exports
-        .values()
-        .any(|shim| *shim == canonical_ref));
+  let is_synthesized = link_output.symbol_db.is_facade_symbol(canonical_ref)
+    && !module.named_imports.contains_key(&canonical_ref)
+    && module.default_export_ref != canonical_ref
+    && !link_output.metas[module.idx]
+      .shimmed_missing_exports
+      .values()
+      .any(|shim| *shim == canonical_ref);
   if is_synthesized { RootBindingKind::Synthesized } else { RootBindingKind::Authored }
 }
 

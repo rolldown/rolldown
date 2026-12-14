@@ -6,5 +6,7 @@ export { b, early, wasm };
 export function loadShadowed(add_default) {
   return [add_default, import.source('./add.wasm')];
 }
-export const loadB = () => import.source('./b.wasm');
+export function loadB(b_default) {
+  return [b_default, import.source('./b.wasm')];
+}
 export const loadOther = () => import('./other.js');

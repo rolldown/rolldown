@@ -3,9 +3,7 @@
 use oxc::ast::ast::{self, Expression};
 use oxc::span::{GetSpan, SPAN};
 use oxc_str::Str;
-use rolldown_common::{
-  ExportsKind, ImportRecordMeta, Module, NormalModule, ResolvedImportRecord, is_lazy_proxy,
-};
+use rolldown_common::{ImportRecordMeta, Module, NormalModule, ResolvedImportRecord};
 use rolldown_ecmascript_utils::{ExpressionExt, ExpressionFactoryExt as _};
 use rolldown_utils::concat_string;
 
@@ -78,8 +76,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     }
   }
 
-  /// Rewrites `import.source('./mod')` to `Promise.resolve().then(() => source)` when `mod` is an
-  /// unwrapped ESM source module merged into this chunk with a local `default` export. Deferring
+  /// Rewrites `import.source('./mod')` to `Promise.resolve().then(() => source)` when the chunk
+  /// optimizer recorded `mod` in `ChunkGraph::direct_same_chunk_source_phase_defaults`. Deferring
   /// the read through `.then(...)` avoids creating a namespace object (`var x_exports =
   /// __exportAll(...)`) while preserving async fulfillment timing, deferred `source.then` lookup,
   /// and safe initialization order across cycles and earlier modules.
@@ -88,55 +86,29 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     rec: &ResolvedImportRecord,
     importee: &NormalModule,
   ) -> Option<Expression<'ast>> {
-    if rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
-      || self.ctx.options.code_splitting.is_disabled()
-      || (self.ctx.options.is_dev_mode_enabled() && is_lazy_proxy(&importee.id))
-      || !importee.id.is_source_phase()
-      || importee.exports_kind != ExportsKind::Esm
-    {
+    if rec.meta.contains(ImportRecordMeta::DeadDynamicImport) {
       return None;
     }
-    let importee_idx = importee.idx;
-    let importee_meta = &self.ctx.linking_infos[importee_idx];
-    if !importee_meta.wrap_kind().is_none()
-      || self.ctx.chunk_graph.dynamic_import_reads_defer_bindings(
-        importee_idx,
-        importee_meta,
-        false,
-      )
-      || self.ctx.order_wrap_state.consumer_local_namespace_targets(importee_idx).is_some()
-      || self.ctx.order_wrap_state.esm_init_target(importee_idx, importee_meta).is_some()
-    {
-      return None;
-    }
-    let &importee_chunk_idx =
-      self.ctx.chunk_graph.entry_module_to_entry_chunk.get(&importee_idx)?;
-    if importee_chunk_idx != self.ctx.chunk_idx
-      || !self
-        .ctx
-        .chunk_graph
-        .common_chunk_exported_facade_chunk_namespace
-        .get(&importee_chunk_idx)
-        .is_some_and(|set| set.contains(&importee_idx))
-      || self.ctx.chunk_graph.module_to_chunk[importee_idx] != Some(self.ctx.chunk_idx)
-    {
-      return None;
-    }
-    let default_export = importee_meta.resolved_exports.get("default")?;
-    if default_export.potentially_ambiguous_symbol_refs.is_some() {
-      return None;
-    }
-    let canonical_ref = self.ctx.symbol_db.canonical_ref_for(default_export.symbol_ref);
-    let resolved_ref =
-      self.ctx.symbol_db.canonical_ref_resolving_namespace(default_export.symbol_ref);
-    if resolved_ref.owner != importee_idx
-      || importee_meta.is_inlined_json_key(importee, self.ctx.symbol_db, canonical_ref)
-    {
-      return None;
-    }
+    let &default_ref =
+      self.ctx.chunk_graph.direct_same_chunk_source_phase_defaults.get(&importee.idx)?;
+    let importee_meta = &self.ctx.linking_infos[importee.idx];
+    debug_assert_eq!(self.ctx.chunk_graph.module_to_chunk[importee.idx], Some(self.ctx.chunk_idx));
+    debug_assert_eq!(
+      self.ctx.chunk_graph.entry_module_to_entry_chunk.get(&importee.idx),
+      Some(&self.ctx.chunk_idx)
+    );
+    debug_assert!(importee_meta.wrap_kind().is_none());
+    debug_assert!(
+      self.ctx.order_wrap_state.consumer_local_namespace_targets(importee.idx).is_none()
+    );
+    debug_assert!(self.ctx.order_wrap_state.esm_init_target(importee.idx, importee_meta).is_none());
+    debug_assert!(!self.ctx.chunk_graph.dynamic_import_reads_defer_bindings(
+      importee.idx,
+      importee_meta,
+      false,
+    ));
 
-    let (source_expr, _) =
-      self.finalized_expr_for_symbol_ref(default_export.symbol_ref, false, false);
+    let (source_expr, _) = self.finalized_expr_for_symbol_ref(default_ref, false, false);
     Some(Expression::new_promise_resolve_then(source_expr, self))
   }
 

@@ -42,7 +42,10 @@ import { readFileSync } from "node:fs";
 var add_exports = /* @__PURE__ */ __exportAll({ default: () => add_default });
 var add_default;
 var init_add = __esmMin((() => {
-	add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)));
+	add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)), {
+		builtins: ["js-string"],
+		importedStringConstants: "wasm:js/string-constants"
+	});
 }));
 // main.js
 const loadWasm = () => Promise.resolve().then(() => (init_add(), add_exports)).then((m) => m.default);

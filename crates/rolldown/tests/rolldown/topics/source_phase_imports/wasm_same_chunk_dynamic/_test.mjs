@@ -9,7 +9,9 @@ assert.equal(shadowed, 'shadowed');
 assert.equal(await loaded, wasm);
 
 assert.ok(b instanceof WebAssembly.Module);
-assert.equal(await loadB(), b);
+const [shadowedB, loadedB] = loadB('shadowed-b');
+assert.equal(shadowedB, 'shadowed-b');
+assert.equal(await loadedB, b);
 
 const other = await loadOther();
 assert.equal(await other.loadShared(), b);

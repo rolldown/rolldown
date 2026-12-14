@@ -1,7 +1,10 @@
 {
-  "_comment": "Covers same-chunk `import.source()` edge cases: early caller, parameter shadowing of the default binding, dead cross-chunk call (must not export namespace), and live cross-chunk caller (keeps namespace while same-chunk callers stay direct).",
+  "_comment": "Covers same-chunk `import.source()` edge cases: early caller, parameter shadowing of direct (`add_default`) vs fallback (`b_default`) default bindings, dead cross-chunk call (must not export namespace), and live cross-chunk caller (keeps namespace and fallback path).",
   "config": {
-    "platform": "node"
+    "platform": "node",
+    "checks": {
+      "ineffectiveDynamicImport": false
+    }
   },
   "configVariants": [
     {
@@ -10,6 +13,11 @@
     },
     {
       "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "strictExecutionOrder": true,
+      "onDemandWrapping": true,
       "_snapshot": false
     }
   ]

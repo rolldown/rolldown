@@ -189,6 +189,7 @@ pub struct LinkingMetadata {
   /// `ns.a += 1`, `ns.a++`, `[ns.a] = [1]`, `for (ns.a of xs)`, `delete ns.a`, `delete ns?.a`)
   /// that need a local strict-failure fallback in non-ESM output when `"use strict"` is not
   /// guaranteed. Keyed by the member expression `NodeId`.
+  /// See internal-docs/import-defer/implementation.md.
   pub deferred_namespace_writes: FxHashMap<NodeId, MemberExprWriteKind>,
   pub star_exports_from_external_modules: Vec<ImportRecordIdx>,
   pub is_tla_or_contains_tla_dependency: bool,

@@ -1,6 +1,8 @@
 import { log } from './log.js';
 import defer * as ns from './x.js';
 import defer * as nsDelete from './y.js';
+import * as eager from './barrel.js';
+import { cns } from './barrel.js';
 import { beforeLaterClassIsGlobalTypeError } from './before_error.js';
 import { TypeError as CustomTypeError } from './later_error.js';
 
@@ -51,6 +53,15 @@ export const forInError = errorName(() => {
     log.push('for-in-body');
   }
 });
+export const eagerSetError = errorName(() => {
+  eager.ns.value = 10;
+});
+export const eagerCjsSetError = errorName(() => {
+  eager.cns.foo = 10;
+});
+export const reexportCjsSetError = errorName(() => {
+  cns.foo = 10;
+});
 export const reflectSetResult = Reflect.set(ns, 'value', 6);
 export const reflectDeleteThenResult = Reflect.deleteProperty(nsDelete, 'then');
 export const deleteThenResult = delete nsDelete.then;
@@ -92,10 +103,24 @@ export const deleteError = errorName(() => {
 export const deleteOptionalError = errorName(() => {
   delete nsDelete?.value;
 });
+export const eagerDeleteError = errorName(() => {
+  delete eager.ns.value;
+});
+export const reexportCjsUpdateError = errorName(() => {
+  cns.foo += 1;
+});
+export const reexportCjsDeleteMissingResult = delete cns.missing;
+export const reexportCjsDeleteError = errorName(() => {
+  delete cns.foo;
+});
+export const eagerCjsDeleteError = errorName(() => {
+  delete eager.cns.foo;
+});
 
 // Mutations of objects exported through the namespace stay unchanged.
 ns.obj.count = 2;
 ns.obj.count += 1;
+eager.ns.obj.count += 1;
 ns.obj.extra = 1;
 export const deleteExportedPropResult = delete ns.obj.extra;
 export const objCount = ns.obj.count;
@@ -112,6 +137,7 @@ export const aliasedSetError = errorName(() => {
 
 export const value = ns.value;
 export const yValue = nsDelete.value;
+export const cnsFoo = cns.foo;
 export const finalLog = [...log];
 
 // Local parameter shadowing `TypeError` must not capture lowered throws.

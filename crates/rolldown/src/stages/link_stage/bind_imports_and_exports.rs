@@ -1088,6 +1088,7 @@ impl LinkStage<'_> {
                   // cannot assign `import_x` of the other module.
                   if meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == canonical_ref)
                   {
+                    // See internal-docs/import-defer/implementation.md.
                     if enforce_deferred_namespace_writes
                       && member_expr_ref.prop_and_span_list.len() == 1
                       && let Some(write_kind) = member_expr_ref.write_target
@@ -1113,6 +1114,7 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
+                    // See internal-docs/import-defer/implementation.md.
                     if enforce_deferred_namespace_writes
                       && member_expr_ref.prop_and_span_list.len() == 1
                       && let Some(write_kind) = member_expr_ref.write_target
@@ -1318,6 +1320,7 @@ impl LinkStage<'_> {
                   cursor += 1;
                   is_namespace_ref = canonical_ref_owner.namespace_object_ref == canonical_ref;
                 }
+                // See internal-docs/import-defer/implementation.md.
                 if enforce_deferred_namespace_writes
                   && cursor > 0
                   && cursor + 1 == member_expr_ref.prop_and_span_list.len()

@@ -1729,7 +1729,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// Builds `{ set _(_) { throw new TypeError("Cannot modify a module namespace object"); } }._`
   /// as a `SimpleAssignmentTarget` for destructuring and `for-in`/`for-of` deferred namespace
   /// writes, so `PutValue` throws at the exact assignment point without evaluating the deferred
-  /// module.
+  /// module. See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
   fn deferred_write_setter_target(&self) -> SimpleAssignmentTarget<'ast> {
@@ -1787,6 +1787,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// Enforces `TypeError` on a direct deferred namespace write or deletion in sloppy non-ESM
   /// output while preserving evaluation order, RHS side effects, logical-assignment
   /// short-circuiting, and successful deletion of absent properties.
+  /// See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
   fn wrap_deferred_write(&self, expr: &mut ast::Expression<'ast>, write: PreparedDeferredWrite) {

@@ -8,6 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // log.js
+var log_exports = /* @__PURE__ */ __exportAll({ log: () => log });
 var log;
 function init_log() {
 	return (init_log = __esmState((() => {
@@ -38,8 +39,16 @@ function init_y() {
 		log.push("y");
 	}), () => [init_log]))(arguments[0]);
 }
-// before_error.js
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
+	const { log } = (init_log(), __requireESM(log_exports));
+	log.push("cjs");
+	exports.foo = 1;
+}));
+// barrel.js
 init_log();
+var import_cjs, cjs_deferred = /* @__PURE__ */ __deferNs(() => import_cjs || (import_cjs = /* @__PURE__ */ __toESM(require_cjs())));
+// before_error.js
 let caught;
 try {
 	x_deferred.value = 0;
@@ -83,6 +92,15 @@ const emptyForInError = errorName(() => {
 const forInError = errorName(() => {
 	for (x_deferred.value in { k: 1 }) log.push("for-in-body");
 });
+const eagerSetError = errorName(() => {
+	x_deferred.value = 10;
+});
+const eagerCjsSetError = errorName(() => {
+	cjs_deferred.foo = 10;
+});
+const reexportCjsSetError = errorName(() => {
+	cjs_deferred.foo = 10;
+});
 const reflectSetResult = Reflect.set(x_deferred, "value", 6);
 const reflectDeleteThenResult = Reflect.deleteProperty(y_deferred, "then");
 const deleteThenResult = delete y_deferred.then;
@@ -118,7 +136,21 @@ const deleteError = errorName(() => {
 const deleteOptionalError = errorName(() => {
 	delete y_deferred?.value;
 });
+const eagerDeleteError = errorName(() => {
+	delete x_deferred.value;
+});
+const reexportCjsUpdateError = errorName(() => {
+	cjs_deferred.foo += 1;
+});
+const reexportCjsDeleteMissingResult = delete cjs_deferred.missing;
+const reexportCjsDeleteError = errorName(() => {
+	delete cjs_deferred.foo;
+});
+const eagerCjsDeleteError = errorName(() => {
+	delete cjs_deferred.foo;
+});
 x_deferred.obj.count = 2;
+x_deferred.obj.count += 1;
 x_deferred.obj.count += 1;
 x_deferred.obj.extra = 1;
 const deleteExportedPropResult = delete x_deferred.obj.extra;
@@ -133,6 +165,7 @@ const aliasedSetError = errorName(() => {
 });
 const value = (__esmDefer(init_x), 1);
 const yValue = (__esmDefer(init_y), 10);
+const cnsFoo = cjs_deferred.foo;
 const finalLog = [...log];
 const shadowedParamIsGlobalTypeError = ((TypeError) => {
 	try {
@@ -143,7 +176,7 @@ const shadowedParamIsGlobalTypeError = ((TypeError) => {
 	}
 })(class LocalTypeError extends Error {});
 const customTypeErrorIsDistinct = TypeError$1 !== globalThis.TypeError;
-export { afterDeleteMissing, afterSet, afterUpdate, aliasedSetError, andAssignError, andShortCircuit, beforeLaterClassIsGlobalTypeError, computedSetError, customTypeErrorIsDistinct, deleteError, deleteExportedPropResult, deleteMissingResult, deleteOptionalError, deleteOptionalMissingResult, deleteThenResult, destructureError, dynamicSetError, emptyForInError, emptyForOfError, finalLog, forInError, forOfError, incrementError, negatedDeleteMissingResult, nullishAssignError, nullishShortCircuit, objCount, objectDestructureError, orAssignError, orShortCircuit, reflectDeleteMissingResult, reflectDeleteThenResult, reflectDeleteValueResult, reflectSetResult, setError, shadowedParamIsGlobalTypeError, updateError, value, yValue };
+export { afterDeleteMissing, afterSet, afterUpdate, aliasedSetError, andAssignError, andShortCircuit, beforeLaterClassIsGlobalTypeError, cnsFoo, computedSetError, customTypeErrorIsDistinct, deleteError, deleteExportedPropResult, deleteMissingResult, deleteOptionalError, deleteOptionalMissingResult, deleteThenResult, destructureError, dynamicSetError, eagerCjsDeleteError, eagerCjsSetError, eagerDeleteError, eagerSetError, emptyForInError, emptyForOfError, finalLog, forInError, forOfError, incrementError, negatedDeleteMissingResult, nullishAssignError, nullishShortCircuit, objCount, objectDestructureError, orAssignError, orShortCircuit, reexportCjsDeleteError, reexportCjsDeleteMissingResult, reexportCjsSetError, reexportCjsUpdateError, reflectDeleteMissingResult, reflectDeleteThenResult, reflectDeleteValueResult, reflectSetResult, setError, shadowedParamIsGlobalTypeError, updateError, value, yValue };
 
 ```
 
@@ -157,6 +190,7 @@ export { afterDeleteMissing, afterSet, afterUpdate, aliasedSetError, andAssignEr
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 // log.js
+var log_exports = /* @__PURE__ */ __exportAll({ log: () => log });
 var log;
 function init_log() {
 	return (init_log = __esmState((() => {
@@ -187,8 +221,16 @@ function init_y() {
 		log.push("y");
 	}), () => [init_log]))(arguments[0]);
 }
-// before_error.js
+// cjs.cjs
+var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
+	const { log } = (init_log(), __requireESM(log_exports));
+	log.push("cjs");
+	exports.foo = 1;
+}));
+// barrel.js
 init_log();
+var import_cjs, cjs_deferred = /* @__PURE__ */ __deferNs(() => import_cjs || (import_cjs = /* @__PURE__ */ __toESM(require_cjs())));
+// before_error.js
 let caught;
 try {
 	x_deferred.value = 0, (() => {
@@ -249,6 +291,21 @@ const forInError = errorName(() => {
 	for ({ set _(_) {
 		throw new TypeError("Cannot modify a module namespace object");
 	} }._ in { k: 1 }) log.push("for-in-body");
+});
+const eagerSetError = errorName(() => {
+	x_deferred.value = 10, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const eagerCjsSetError = errorName(() => {
+	cjs_deferred.foo = 10, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const reexportCjsSetError = errorName(() => {
+	cjs_deferred.foo = 10, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
 });
 const reflectSetResult = Reflect.set(x_deferred, "value", 6);
 const reflectDeleteThenResult = Reflect.deleteProperty(y_deferred, "then");
@@ -313,7 +370,31 @@ const deleteOptionalError = errorName(() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})();
 });
+const eagerDeleteError = errorName(() => {
+	delete x_deferred.value || (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const reexportCjsUpdateError = errorName(() => {
+	cjs_deferred.foo += 1, (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const reexportCjsDeleteMissingResult = delete cjs_deferred.missing || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
+const reexportCjsDeleteError = errorName(() => {
+	delete cjs_deferred.foo || (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
+const eagerCjsDeleteError = errorName(() => {
+	delete cjs_deferred.foo || (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})();
+});
 x_deferred.obj.count = 2;
+x_deferred.obj.count += 1;
 x_deferred.obj.count += 1;
 x_deferred.obj.extra = 1;
 const deleteExportedPropResult = delete x_deferred.obj.extra;
@@ -328,6 +409,7 @@ const aliasedSetError = errorName(() => {
 });
 const value = (__esmDefer(init_x), 1);
 const yValue = (__esmDefer(init_y), 10);
+const cnsFoo = cjs_deferred.foo;
 const finalLog = [...log];
 const shadowedParamIsGlobalTypeError = ((TypeError$2) => {
 	try {
@@ -347,6 +429,7 @@ exports.aliasedSetError = aliasedSetError;
 exports.andAssignError = andAssignError;
 exports.andShortCircuit = andShortCircuit;
 exports.beforeLaterClassIsGlobalTypeError = beforeLaterClassIsGlobalTypeError;
+exports.cnsFoo = cnsFoo;
 exports.computedSetError = computedSetError;
 exports.customTypeErrorIsDistinct = customTypeErrorIsDistinct;
 exports.deleteError = deleteError;
@@ -357,6 +440,10 @@ exports.deleteOptionalMissingResult = deleteOptionalMissingResult;
 exports.deleteThenResult = deleteThenResult;
 exports.destructureError = destructureError;
 exports.dynamicSetError = dynamicSetError;
+exports.eagerCjsDeleteError = eagerCjsDeleteError;
+exports.eagerCjsSetError = eagerCjsSetError;
+exports.eagerDeleteError = eagerDeleteError;
+exports.eagerSetError = eagerSetError;
 exports.emptyForInError = emptyForInError;
 exports.emptyForOfError = emptyForOfError;
 exports.finalLog = finalLog;
@@ -370,6 +457,10 @@ exports.objCount = objCount;
 exports.objectDestructureError = objectDestructureError;
 exports.orAssignError = orAssignError;
 exports.orShortCircuit = orShortCircuit;
+exports.reexportCjsDeleteError = reexportCjsDeleteError;
+exports.reexportCjsDeleteMissingResult = reexportCjsDeleteMissingResult;
+exports.reexportCjsSetError = reexportCjsSetError;
+exports.reexportCjsUpdateError = reexportCjsUpdateError;
 exports.reflectDeleteMissingResult = reflectDeleteMissingResult;
 exports.reflectDeleteThenResult = reflectDeleteThenResult;
 exports.reflectDeleteValueResult = reflectDeleteValueResult;

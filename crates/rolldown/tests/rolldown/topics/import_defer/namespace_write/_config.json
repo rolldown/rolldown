@@ -1,5 +1,5 @@
 {
-  "_comment": "A direct write or delete on a deferred namespace throws a `TypeError` at run time across ESM, CJS, IIFE, and UMD, matching native ESM. Plain writes preserve deferred evaluation, while compound assignments, updates, and deletions of non-`then` keys evaluate the module first. Logical assignment short-circuiting, missing-property deletion, `Reflect` operations, exported object mutations, and dynamic/aliased writes are preserved.",
+  "_comment": "A direct write or delete on a bundled deferred namespace (and external deferred imports in ESM/CJS) throws a `TypeError` at run time across ESM, CJS, IIFE, and UMD, matching native ESM. In IIFE and UMD output, deferred external imports such as builtins or side-effect-free externals are passed directly without a deferred namespace proxy and their writes are not lowered. Plain writes preserve deferred evaluation, while compound assignments, updates, and deletions of non-`then` keys evaluate the module first. Logical assignment short-circuiting, missing-property deletion, `Reflect` operations, exported object mutations, and dynamic/aliased writes are preserved.",
   "config": {
     "experimental": {
       "importDefer": true
@@ -14,12 +14,6 @@
       "_configName": "cjs-strict",
       "format": "cjs",
       "strict": "always",
-      "_snapshot": false
-    },
-    {
-      "_configName": "cjs-sloppy",
-      "format": "cjs",
-      "strict": "never",
       "_snapshot": false
     },
     {

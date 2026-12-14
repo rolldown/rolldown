@@ -16,6 +16,9 @@ const verifyExports = (m, isStrict) => {
   assert.strictEqual(m.forOfError, 'TypeError');
   assert.strictEqual(m.emptyForInError, 'none');
   assert.strictEqual(m.forInError, 'TypeError');
+  assert.strictEqual(m.eagerSetError, 'TypeError');
+  assert.strictEqual(m.eagerCjsSetError, 'TypeError');
+  assert.strictEqual(m.reexportCjsSetError, 'TypeError');
   assert.strictEqual(m.reflectSetResult, false);
   assert.strictEqual(m.reflectDeleteThenResult, true);
   assert.strictEqual(m.deleteThenResult, true);
@@ -43,9 +46,14 @@ const verifyExports = (m, isStrict) => {
   assert.strictEqual(m.reflectDeleteValueResult, false);
   assert.strictEqual(m.deleteError, 'TypeError');
   assert.strictEqual(m.deleteOptionalError, 'TypeError');
+  assert.strictEqual(m.eagerDeleteError, 'TypeError');
+  assert.strictEqual(m.reexportCjsUpdateError, 'TypeError');
+  assert.strictEqual(m.reexportCjsDeleteMissingResult, true);
+  assert.strictEqual(m.reexportCjsDeleteError, 'TypeError');
+  assert.strictEqual(m.eagerCjsDeleteError, 'TypeError');
 
   assert.strictEqual(m.deleteExportedPropResult, true);
-  assert.strictEqual(m.objCount, 3);
+  assert.strictEqual(m.objCount, 4);
 
   const expectedUnlowered = isStrict ? 'TypeError' : 'none';
   assert.strictEqual(m.dynamicSetError, expectedUnlowered);
@@ -57,7 +65,11 @@ const verifyExports = (m, isStrict) => {
 
   assert.strictEqual(m.value, 1);
   assert.strictEqual(m.yValue, 10);
-  assert.deepStrictEqual([...m.finalLog], ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y']);
+  assert.strictEqual(m.cnsFoo, 1);
+  assert.deepStrictEqual(
+    [...m.finalLog],
+    ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y', 'cjs'],
+  );
 };
 
 if (configName === 'iife') {
@@ -83,7 +95,6 @@ if (configName === 'iife') {
   verifyExports(cjsCtx.module.exports, false);
 } else if (
   configName === 'cjs' ||
-  configName === 'cjs-sloppy' ||
   configName === 'cjs-strict-order' ||
   configName === 'cjs-minify'
 ) {

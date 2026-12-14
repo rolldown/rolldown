@@ -170,14 +170,6 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
         .toString(),
     ).toBe(`let a = 1;${pad}// \u017ftyle`);
     expect(
-      new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
-        .replace(/\b(?-i:const)\b/iu, 'let')
-        .toString(),
-    ).toBe(`let a = 1;${pad}// \u017ftyle`);
-    expect(
-      new RolldownMagicString(`const\u017f ${pad}`).replace(/\b(?-i:const)\b/iu, 'let').toString(),
-    ).toBe(`const\u017f ${pad}`);
-    expect(
       new RolldownMagicString(`\u017ftyle style ${pad}`).replace(/\bstyle\b/iu, '[$&]').toString(),
     ).toBe(`[\u017ftyle] style ${pad}`);
     expect(
@@ -185,17 +177,41 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
         .replace(/\b(?:const.*x|const)\b/iu, 'HIT')
         .toString(),
     ).toBe('HIT');
-    expect(await transformFilterCalled(/\b[^\W_]+(?-i:x)?\b/iu, 'desk')).toBe(true);
-    expect(await transformFilterCalled(/\b[^\W_]+(?-i:x)?\b/iu, 'de\u017f\u212ax')).toBe(true);
-    expect(await transformFilterCalled(/\b(?:(?:a*){2})+(?-i:x)\b/iu, longS)).toBe(false);
-    expect(await transformFilterCalled(/\b[^\W_]+(?-i:s)?\b/iu, 'desk')).toBe(true);
-    expect(await transformFilterCalled(/(?-i:s)\b/iu, 's\u017f')).toBe(false);
-    expect(
-      await transformFilterCalled(
-        /\b(?-i:const)\s+answer\b/iu,
-        `const answer = 42;\n${pad}// \u017f`,
-      ),
-    ).toBe(true);
+    if (supportsRegExpModifiers) {
+      const mixedConst = new RegExp(String.raw`\b(?-i:const)\b`, 'iu');
+      expect(
+        new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
+          .replace(mixedConst, 'let')
+          .toString(),
+      ).toBe(`let a = 1;${pad}// \u017ftyle`);
+      expect(
+        new RolldownMagicString(`const\u017f ${pad}`).replace(mixedConst, 'let').toString(),
+      ).toBe(`const\u017f ${pad}`);
+      expect(
+        await transformFilterCalled(new RegExp(String.raw`\b[^\W_]+(?-i:x)?\b`, 'iu'), 'desk'),
+      ).toBe(true);
+      expect(
+        await transformFilterCalled(
+          new RegExp(String.raw`\b[^\W_]+(?-i:x)?\b`, 'iu'),
+          'de\u017f\u212ax',
+        ),
+      ).toBe(true);
+      expect(
+        await transformFilterCalled(new RegExp(String.raw`\b(?:(?:a*){2})+(?-i:x)\b`, 'iu'), longS),
+      ).toBe(false);
+      expect(
+        await transformFilterCalled(new RegExp(String.raw`\b[^\W_]+(?-i:s)?\b`, 'iu'), 'desk'),
+      ).toBe(true);
+      expect(await transformFilterCalled(new RegExp(String.raw`(?-i:s)\b`, 'iu'), 's\u017f')).toBe(
+        false,
+      );
+      expect(
+        await transformFilterCalled(
+          new RegExp(String.raw`\b(?-i:const)\s+answer\b`, 'iu'),
+          `const answer = 42;\n${pad}// \u017f`,
+        ),
+      ).toBe(true);
+    }
   });
 
   test('viteAliasPlugin selects and rewrites from one match result', async () => {
@@ -218,19 +234,22 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
         if (id === 'fallback-keep.mjs') return 'console.log("wrong fallback ran");';
       },
     };
+    const entries = [
+      ...(supportsRegExpModifiers
+        ? [
+            {
+              find: new RegExp(String.raw`^\bde[^\W_]{2}(?-i:s)?\b`, 'iu'),
+              replacement: 'replacement',
+            },
+          ]
+        : []),
+      { find: 'desk-\u017f.mjs', replacement: 'replacement-\u017f.mjs' },
+      { find: /^keep\.mjs$/, replacement: 'keep.mjs' },
+      { find: 'keep.mjs', replacement: 'fallback-keep.mjs' },
+    ];
     const bundle = await rolldown({
       input: 'entry',
-      plugins: [
-        viteAliasPlugin({
-          entries: [
-            { find: /^\bde[^\W_]{2}(?-i:s)?\b/iu, replacement: 'replacement' },
-            { find: 'desk-\u017f.mjs', replacement: 'replacement-\u017f.mjs' },
-            { find: /^keep\.mjs$/, replacement: 'keep.mjs' },
-            { find: 'keep.mjs', replacement: 'fallback-keep.mjs' },
-          ],
-        }),
-        virtual,
-      ],
+      plugins: [viteAliasPlugin({ entries }), virtual],
     });
     try {
       const { output } = await bundle.generate({});

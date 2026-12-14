@@ -279,7 +279,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       .plugin_driver
       .mark_context_load_progress(module.id.clone(), ContextLoadProgress::Parsed);
 
-    let dependency_cache = DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref());
+    let dependency_cache =
+      DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref(), cache.as_deref());
     let (mut resolved_deps, resolves_to_save) = resolve_dependencies(
       &self.resolved_id,
       &self.ctx.options,
@@ -524,6 +525,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           std::mem::take(&mut saved.resolved),
           &self.ctx.resolver,
           &self.ctx.fs,
+          cache,
         )?;
         Some((saved, resolved))
       })

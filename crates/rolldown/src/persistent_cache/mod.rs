@@ -17,14 +17,14 @@ use std::{
 
 use arcstr::ArcStr;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
-use rolldown_cache_store::{CacheStore, Key, StoreOptions};
+use rolldown_cache_store::{CacheReader, CacheStore, Key, StoreOptions};
 use rolldown_common::{
   Log, LogLevel, ModuleId, NormalizedBundlerOptions, SharedNormalizedBundlerOptions,
 };
 use rolldown_fs::{FileStat, FileSystem};
 use rolldown_plugin::TransformDependencyObserver;
 use rolldown_utils::{
-  dashmap::FxDashMap,
+  dashmap::{FxDashMap, FxDashSet},
   pattern_filter::{StringOrRegex, StringOrRegexMatchKind, normalize_path},
 };
 use rustc_hash::FxHashMap;
@@ -122,11 +122,13 @@ impl PersistentScanCache {
       run_blocking(move || store.refresh()).await;
     }
     let session = ScanCacheSession {
+      reader: self.store.reader(),
       cache: Arc::clone(self),
       key1_base: 0,
       read,
       enabled: true,
       file_states: FxDashMap::default(),
+      verified_files: FxDashSet::default(),
       stats: FxDashMap::default(),
       registered: FxDashMap::default(),
       pending_saves: Mutex::default(),
@@ -261,10 +263,15 @@ impl FileState {
 #[derive(Debug)]
 pub struct ScanCacheSession {
   cache: SharedPersistentScanCache,
+  reader: CacheReader,
   key1_base: u128,
   read: bool,
   enabled: bool,
   file_states: FxDashMap<String, FileState>,
+  /// The paths that this scan found to be files: by `is_file`, and by `module_key` when it stats
+  /// or reads a module file. A path that is not a file is not kept, because a plugin can write
+  /// the file later in the same scan.
+  verified_files: FxDashSet<String>,
   /// The first stat (`mtime`, size, `ctime` and inode) of each transform dependency that a module
   /// task registered before the scan read the file. `None` when nothing was at the path.
   stats: FxDashMap<String, Option<FileStat>>,
@@ -339,6 +346,20 @@ impl ScanCacheSession {
     self.read && self.enabled
   }
 
+  /// Whether `path` is a file. Only a `true` is kept for the rest of the scan, in
+  /// `verified_files`.
+  pub fn is_file<Fs: FileSystem>(&self, fs: &Fs, path: &Path) -> bool {
+    let key = path.to_string_lossy();
+    if self.verified_files.contains(key.as_ref()) {
+      return true;
+    }
+    let is_file = matches!(fs.metadata(path), Ok(meta) if meta.is_file());
+    if is_file {
+      self.verified_files.insert(key.into_owned());
+    }
+    is_file
+  }
+
   /// The module key, or `None` when the module cannot get a saved result: its id is not the
   /// absolute path of a file that exists.
   pub async fn module_key<Fs: FileSystem + Clone + 'static>(
@@ -355,9 +376,18 @@ impl ScanCacheSession {
     hasher.update(&self.key1_base.to_le_bytes());
     hash_str(&mut hasher, id.as_str());
     if self.cache.assumed_unchanged(raw_id) {
-      let fs = fs.clone();
-      let path = path.to_path_buf();
-      if !run_blocking(move || matches!(fs.metadata(&path), Ok(m) if m.is_file())).await {
+      let is_file = if self.verified_files.contains(raw_id) {
+        true
+      } else {
+        let fs = fs.clone();
+        let path = path.to_path_buf();
+        let res = run_blocking(move || matches!(fs.metadata(&path), Ok(m) if m.is_file())).await;
+        if res {
+          self.verified_files.insert(raw_id.to_string());
+        }
+        res
+      };
+      if !is_file {
         return None;
       }
       hasher.update(&[0]);
@@ -368,6 +398,7 @@ impl ScanCacheSession {
     let contents = run_blocking(move || fs.read(&path)).await.ok()?;
     let hash = xxhash_rust::xxh3::xxh3_128(&contents);
     self.file_states.insert(raw_id.to_string(), FileState::Hash(hash));
+    self.verified_files.insert(raw_id.to_string());
     hasher.update(&[1]);
     hasher.update(&hash.to_le_bytes());
     Some(ModuleKey { key: hasher.digest128(), contents: Some(contents) })
@@ -379,12 +410,14 @@ impl ScanCacheSession {
     fs: &Fs,
     key1: Key,
   ) -> Option<SavedResult> {
-    let store = Arc::clone(&self.cache.store);
-    let lists = run_blocking(move || store.dependency_lists(key1)).await;
+    // Runs inline, not on the blocking pool: on a warm cache, one blocking task per lookup costs
+    // more than the work. `dependency_lists` reads only memory. `reader.get` is one positional
+    // read, usually on a segment file that the reader keeps open. Rarely, a segment that another
+    // process removed makes it refresh the index.
+    let lists = self.reader.dependency_lists(key1);
     for list in lists {
       let key2 = self.dependency_key(fs, &list, &[]).await;
-      let store = Arc::clone(&self.cache.store);
-      if let Some(bytes) = run_blocking(move || store.get(key1, key2)).await {
+      if let Some(bytes) = self.reader.get(key1, key2) {
         if let Some(result) = SavedResult::decode(&bytes) {
           return Some(result);
         }
@@ -471,6 +504,8 @@ impl ScanCacheSession {
         self.cache.store.put(save.key1, save.dependencies, key2, save.value);
       }
     }
+    // Release open segment handles and flush buffered usage marks before maintenance runs.
+    self.reader.finish();
     self.cache.start_flush();
   }
 
@@ -638,7 +673,7 @@ fn hash_rolldown_identity(
   }
 }
 
-/// Runs file system work off the async runtime, as `load_source` does.
+/// Runs blocking file system work off the async runtime.
 async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
   #[cfg(not(target_family = "wasm"))]
   {

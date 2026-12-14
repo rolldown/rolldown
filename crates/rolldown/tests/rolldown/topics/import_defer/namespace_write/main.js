@@ -1,13 +1,20 @@
 import { log } from './log.js';
 import defer * as ns from './x.js';
 import defer * as nsDelete from './y.js';
+import { beforeLaterClassIsGlobalTypeError } from './before_error.js';
+import { TypeError as CustomTypeError } from './later_error.js';
+
+export { beforeLaterClassIsGlobalTypeError };
 
 const errorName = (fn) => {
   try {
     fn();
     return 'none';
   } catch (error) {
-    return error.constructor.name;
+    if (error.constructor === globalThis.TypeError) {
+      return 'TypeError';
+    }
+    return `other:${error.constructor.name}`;
   }
 };
 
@@ -106,3 +113,19 @@ export const aliasedSetError = errorName(() => {
 export const value = ns.value;
 export const yValue = nsDelete.value;
 export const finalLog = [...log];
+
+// Local parameter shadowing `TypeError` must not capture lowered throws.
+export const shadowedParamIsGlobalTypeError = ((TypeError) => {
+  try {
+    ns.value = 9;
+    return false;
+  } catch (error) {
+    return (
+      error.constructor === globalThis.TypeError &&
+      !(error instanceof TypeError) &&
+      !(error instanceof CustomTypeError)
+    );
+  }
+})(class LocalTypeError extends Error {});
+
+export const customTypeErrorIsDistinct = CustomTypeError !== globalThis.TypeError;

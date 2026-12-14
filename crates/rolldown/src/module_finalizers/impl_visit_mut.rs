@@ -1687,6 +1687,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   /// Builds `throw new TypeError("Cannot modify a module namespace object");`.
+  /// `fixed_names_in_module_body` reserves `TypeError` at the chunk top level and keeps nested
+  /// bindings off it so user bindings cannot capture the constructor or cause TDZ errors.
   fn throw_assign_to_import_stmt(&self) -> Statement<'ast> {
     let error = Expression::new_new_expression(
       SPAN,

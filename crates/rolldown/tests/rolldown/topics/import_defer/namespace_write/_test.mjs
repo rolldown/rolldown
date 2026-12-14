@@ -51,6 +51,10 @@ const verifyExports = (m, isStrict) => {
   assert.strictEqual(m.dynamicSetError, expectedUnlowered);
   assert.strictEqual(m.aliasedSetError, expectedUnlowered);
 
+  assert.strictEqual(m.beforeLaterClassIsGlobalTypeError, true);
+  assert.strictEqual(m.shadowedParamIsGlobalTypeError, true);
+  assert.strictEqual(m.customTypeErrorIsDistinct, true);
+
   assert.strictEqual(m.value, 1);
   assert.strictEqual(m.yValue, 10);
   assert.deepStrictEqual([...m.finalLog], ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y']);

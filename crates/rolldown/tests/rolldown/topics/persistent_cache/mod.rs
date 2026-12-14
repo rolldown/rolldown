@@ -2065,3 +2065,178 @@ async fn outside_cwd_resolve_target_is_scoped_to_cwd() {
   assert!(out_b.files[0].1.contains("from-b"));
   assert!(!out_b.files[0].1.contains("from-a"));
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn build_dependency_symlink_parent_traversal_invalidates_cache() {
+  let project =
+    Project::new(&[("main.js", "console.log('hello');\n"), ("folder/setting.txt", "v1")]);
+  std::fs::create_dir_all(project.path("folder/sub")).unwrap();
+  std::os::unix::fs::symlink(project.path("folder/sub"), project.path("link")).unwrap();
+
+  let make_cache = || CacheOptions {
+    dir: ".cache".into(),
+    build_dependencies: Some(vec!["link/../setting.txt".into()]),
+    ..Default::default()
+  };
+
+  let (recorder, calls) = Recorder::new("rec", Some(true));
+  let first = build(project.options(Some(make_cache())), plugins(&[&recorder])).await;
+  assert_ne!(calls.take(), Vec::<String>::new());
+
+  // Warm build with unchanged `folder/setting.txt` reuses the cache.
+  let warm = build(project.options(Some(make_cache())), plugins(&[&recorder])).await;
+  assert_eq!(calls.take(), Vec::<String>::new());
+  assert_eq!(warm.files, first.files);
+
+  // Editing `folder/setting.txt` (resolved through `link/..`) must invalidate the cache.
+  project.write("folder/setting.txt", "v2");
+  let after_edit = build(project.options(Some(make_cache())), plugins(&[&recorder])).await;
+  assert_ne!(
+    calls.take(),
+    Vec::<String>::new(),
+    "editing folder/setting.txt reached via link/../setting.txt must invalidate the cache"
+  );
+  assert_eq!(after_edit.files, first.files);
+}
+
+#[cfg(unix)]
+#[derive(Debug)]
+struct LogicalVsPhysicalPlugin {
+  logical_prefix: String,
+  physical_dep: String,
+}
+
+#[cfg(unix)]
+impl Plugin for LogicalVsPhysicalPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "logical-vs-physical".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::ResolveId | HookUsage::Transform
+  }
+
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
+  async fn resolve_id(
+    &self,
+    _ctx: &PluginContext,
+    args: &HookResolveIdArgs<'_>,
+  ) -> HookResolveIdReturn {
+    if args.specifier == "physical-dep" {
+      return Ok(Some(HookResolveIdOutput {
+        id: self.physical_dep.as_str().into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+
+  async fn transform(
+    &self,
+    _ctx: SharedTransformPluginContext,
+    args: &HookTransformArgs<'_>,
+  ) -> HookTransformReturn {
+    if args.id.ends_with("dep.js") {
+      let tag =
+        if args.id.starts_with(&self.logical_prefix) { "from-logical" } else { "from-physical" };
+      return Ok(Some(HookTransformOutput {
+        code: Some(args.code.replace("PLACEHOLDER", tag)),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn symlinked_cwd_with_preserve_symlinks_keeps_logical_and_physical_ids_separate() {
+  let root = Project::new(&[]);
+  let real_dir = root.path("real");
+  let link_dir = root.path("link");
+  std::fs::create_dir_all(&real_dir).unwrap();
+  std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+  let write_old = |name: &str, content: &str| {
+    let path = real_dir.join(name);
+    std::fs::write(&path, content).unwrap();
+    set_old_mtime(&path);
+  };
+  write_old(
+    "main.js",
+    "import { v as a } from './dep.js';\nimport { v as b } from 'physical-dep';\nconsole.log(a, b);\n",
+  );
+  write_old("dep.js", "export const v = 'PLACEHOLDER';\n");
+
+  let physical_dep = std::fs::canonicalize(real_dir.join("dep.js")).unwrap();
+  let make_options = |cache: Option<CacheOptions>| BundlerOptions {
+    cwd: Some(link_dir.clone()),
+    input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
+    resolve: Some(rolldown::ResolveOptions { symlinks: Some(false), ..Default::default() }),
+    experimental: Some(ExperimentalOptions { cache, ..Default::default() }),
+    ..Default::default()
+  };
+  let make_plugin = || {
+    vec![LogicalVsPhysicalPlugin::new_shared(LogicalVsPhysicalPlugin {
+      logical_prefix: link_dir.to_string_lossy().into_owned(),
+      physical_dep: physical_dep.to_string_lossy().into_owned(),
+    })]
+  };
+  let cache_opts = || CacheOptions { dir: ".cache".into(), ..Default::default() };
+
+  let cold = build(make_options(Some(cache_opts())), make_plugin()).await;
+  assert!(cold.files[0].1.contains("from-logical"), "{:?}", cold.files);
+  assert!(cold.files[0].1.contains("from-physical"), "{:?}", cold.files);
+
+  let warm = build(make_options(Some(cache_opts())), make_plugin()).await;
+  let clean = build(make_options(None), make_plugin()).await;
+  assert!(warm.files[0].1.contains("from-logical"), "{:?}", warm.files);
+  assert!(warm.files[0].1.contains("from-physical"), "{:?}", warm.files);
+  assert_eq!(warm.files, clean.files);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn relative_external_outside_cwd_is_scoped_to_cwd() {
+  let root = Project::new(&[]);
+  let dir_a = root.path("alpha/nested/proj");
+  let dir_b = root.path("beta/proj");
+  std::fs::create_dir_all(&dir_a).unwrap();
+  std::fs::create_dir_all(&dir_b).unwrap();
+
+  for dir in [&dir_a, &dir_b] {
+    let main = dir.join("main.js");
+    std::fs::write(&main, "import ext from '../../outside.mjs';\nconsole.log(ext);\n").unwrap();
+    set_old_mtime(&main);
+  }
+
+  let make_options = |dir: &Path, cache: Option<CacheOptions>| BundlerOptions {
+    cwd: Some(dir.to_path_buf()),
+    input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
+    external: Some(vec!["../../outside.mjs".to_string()].into()),
+    dir: Some("dist".into()),
+    experimental: Some(ExperimentalOptions { cache, ..Default::default() }),
+    ..Default::default()
+  };
+  let cache_opts = || CacheOptions { dir: ".cache".into(), ..Default::default() };
+
+  let cold_a = build(make_options(&dir_a, Some(cache_opts())), vec![]).await;
+  assert!(cold_a.files[0].1.contains("outside.mjs"), "{:?}", cold_a.files);
+
+  copy_dir_recursive(&dir_a.join(".cache"), &dir_b.join(".cache"));
+
+  let warm_b = build(make_options(&dir_b, Some(cache_opts())), vec![]).await;
+  let clean_b = build(make_options(&dir_b, None), vec![]).await;
+  assert_eq!(
+    warm_b.files, clean_b.files,
+    "relative external outside cwd must not reuse the original directory's relative import"
+  );
+  assert!(!warm_b.files[0].1.contains("alpha"), "{:?}", warm_b.files);
+}

@@ -1758,7 +1758,8 @@ async fn moved_project_reuses_cache_and_relocates_paths() {
     Bundler::with_plugins(make_options(&project_b, Some(make_cache())), plugins(&[&plugin_b]))
       .unwrap();
   let warm_output = bundler_b.generate().await.unwrap();
-  let watch_files: Vec<String> = bundler_b.watch_files().iter().map(|p| p.to_string()).collect();
+  let watch_files: Vec<String> =
+    bundler_b.watch_files().files().into_iter().map(|p| p.to_string()).collect();
   bundler_b.close().await.unwrap();
   let mut warm_files: Vec<(String, String)> = warm_output
     .assets

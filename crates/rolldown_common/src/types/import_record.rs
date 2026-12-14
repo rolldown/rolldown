@@ -6,7 +6,7 @@ use std::{
 use oxc::{semantic::NodeId, span::Span};
 use oxc_str::CompactStr;
 
-use crate::{ImportAttributes, ImportKind, ModuleIdx, ModuleType, StmtInfoIdx, SymbolRef};
+use crate::{ImportAttributes, ImportKind, ModuleIdx, StmtInfoIdx, SymbolRef};
 
 oxc_index::define_index_type! {
   pub struct ImportRecordIdx = u32;
@@ -28,8 +28,6 @@ pub struct ImportRecordStateInit {
   pub span: Span,
   /// Span of the import site that created this record.
   pub importer_span: Span,
-  /// The importee of this import record is asserted to be this specific module type.
-  pub asserted_module_type: Option<ModuleType>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -72,12 +70,22 @@ bitflags::bitflags! {
     /// Whether the import is a top level import
     const IsTopLevel = 1 << 7;
     const JsonModule = 1 << 8;
-    /// If a record is a re-export-all from an external module, and that re-export-all chain continues uninterrupted to the entry point,
-    /// we can reuse the original re-export-all declaration instead of generating complex interoperability code.
-    const EntryLevelExternal = 1 << 9;
     /// The import record is solely for re-export purposes, created by
     /// `export { .. } from '..'` or `export * as ns from '..'`
     const IsReExportOnly = 1 << 10;
+    /// A direct CommonJS star export lowered to named re-exports for a dynamic entry.
+    const CjsStarNamedExports = 1 << 11;
+    /// The record is a deferred import: `import defer * as ns from 'mod'` or `import.defer('mod')`.
+    /// The scanner sets it only when `experimental.importDefer` is on. A build that does not
+    /// support the deferral clears it before the link stage.
+    const DeferPhase = 1 << 12;
+    /// Use the cached runtime conversion for this bundled ESM require.
+    const UseCachedEsmRequire = 1 << 13;
+    /// Binding redeclarations or direct eval can expose more namespace keys.
+    const DynamicImportNamespaceUncertain = 1 << 14;
+    /// The record is a source phase import: `import source x from 'mod'` or `import.source('mod')`.
+    /// See internal-docs/source-phase-imports/implementation.md.
+    const SourcePhase = 1 << 15;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }
@@ -106,6 +114,14 @@ pub struct ImportRecord<State: Debug + Clone> {
 impl<State: Debug + Clone> ImportRecord<State> {
   pub fn is_unspanned(&self) -> bool {
     self.meta.contains(ImportRecordMeta::IsUnspannedImport)
+  }
+
+  pub fn is_defer_phase(&self) -> bool {
+    self.meta.contains(ImportRecordMeta::DeferPhase)
+  }
+
+  pub fn is_source_phase(&self) -> bool {
+    self.meta.contains(ImportRecordMeta::SourcePhase)
   }
 }
 
@@ -139,7 +155,7 @@ impl RawImportRecord {
       kind,
       namespace_ref,
       meta: ImportRecordMeta::empty(),
-      state: ImportRecordStateInit { span, importer_span, asserted_module_type: None },
+      state: ImportRecordStateInit { span, importer_span },
       attributes: ImportAttributes::default(),
       dynamic_import_expr_info,
     }

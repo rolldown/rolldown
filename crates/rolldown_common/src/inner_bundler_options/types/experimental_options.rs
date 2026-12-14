@@ -4,9 +4,12 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::attach_debug_info::AttachDebugInfo;
+use super::cache_options::CacheOptions;
 use super::chunk_import_map::ChunkImportMap;
 use super::chunk_modules_order::ChunkModulesOrderBy;
 use super::dev_mode_options::DevModeOptions;
+use super::platform::Platform;
+use super::wasm_source_phase::WasmSourcePhase;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(
@@ -77,10 +80,12 @@ pub struct ExperimentalOptions {
   pub chunk_import_map: Option<ChunkImportMap>,
   pub chunk_modules_order: Option<ChunkModulesOrderBy>,
   pub on_demand_wrapping: Option<bool>,
-  pub native_magic_string: Option<bool>,
   pub chunk_optimization: Option<ChunkOptimizationOption>,
   pub lazy_barrel: Option<bool>,
   pub import_attributes: Option<bool>,
+  pub import_defer: Option<bool>,
+  pub cache: Option<CacheOptions>,
+  pub wasm_source_phase: Option<WasmSourcePhase>,
 }
 
 impl ExperimentalOptions {
@@ -99,10 +104,6 @@ impl ExperimentalOptions {
 
   pub fn is_attach_debug_info_full(&self) -> bool {
     self.attach_debug_info.is_some_and(|info| info.is_full())
-  }
-
-  pub fn is_native_magic_string_enabled(&self) -> bool {
-    self.native_magic_string.unwrap_or(false)
   }
 
   pub fn is_merge_common_chunks_enabled(&self) -> bool {
@@ -125,5 +126,13 @@ impl ExperimentalOptions {
 
   pub fn is_import_attributes_enabled(&self) -> bool {
     self.import_attributes.unwrap_or(false)
+  }
+
+  pub fn is_import_defer_enabled(&self) -> bool {
+    self.import_defer.unwrap_or(false)
+  }
+
+  pub fn wasm_source_phase(&self, platform: Platform) -> WasmSourcePhase {
+    self.wasm_source_phase.unwrap_or_else(|| WasmSourcePhase::default_for_platform(platform))
   }
 }

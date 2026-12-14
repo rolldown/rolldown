@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-globset = "0.4"
+globstar = { workspace = true }
 heck = { workspace = true }
 ignore = "0.4"
 rolldown_workspace = { workspace = true }

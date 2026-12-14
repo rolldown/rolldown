@@ -15,6 +15,10 @@ pub struct SourceJoiner<'source> {
 }
 
 impl<'source> SourceJoiner<'source> {
+  pub fn with_capacity(capacity: usize) -> Self {
+    Self { inner: Vec::with_capacity(capacity), ..Self::default() }
+  }
+
   pub fn append_source<T: Source + Send + 'source>(&mut self, source: T) {
     if let Some(sourcemap) = source.sourcemap() {
       self.accumulate_sourcemap_data_size(sourcemap);
@@ -80,14 +84,17 @@ impl<'source> SourceJoiner<'source> {
     } else {
       // Without a sourcemap there is no line offset to maintain. Avoid scanning
       // every source for newlines on this common path.
-      for (index, source) in self.prepend_source.iter().chain(self.inner.iter()).enumerate() {
+      for (index, source) in self.prepend_source.drain(..).chain(self.inner.drain(..)).enumerate() {
         ret_source.push_str(source.content());
         if index < sources_len - 1 {
           ret_source.push('\n');
         }
       }
     }
-    (ret_source, sourcemap_builder.map(|builder| builder.into_owned_sourcemap().into_inner()))
+    let out_map = sourcemap_builder.map(|builder| builder.into_owned_sourcemap().into_inner());
+    self.prepend_source = Vec::new();
+    self.inner = Vec::new();
+    (ret_source, out_map)
   }
 
   fn accumulate_sourcemap_data_size(&mut self, hint: &SourceMap) {

@@ -11,7 +11,6 @@ use crate::types::binding_plugin_timings::BindingPluginTimingsMeasurement;
 use crate::types::binding_string_or_regex::{
   BindingStringOrRegex, bindingify_string_or_regex_array,
 };
-use crate::types::defer_sync_scan_data::BindingDeferSyncScanData;
 use crate::{
   options::binding_inject_import::normalize_binding_inject_import,
   types::{
@@ -25,17 +24,17 @@ use crate::{
   types::{binding_rendered_chunk::BindingRenderedChunk, js_callback::MaybeAsyncJsCallbackExt},
 };
 use napi::bindgen_prelude::{Either, Either3, FnArgs};
-use oxc::transformer::EngineTargets;
+use oxc::{codegen::LegalComment, transformer::EngineTargets};
+use oxc_minify_napi::LegalCommentsMode;
 use rolldown::{
   AddonOutputOption, AssetFilenamesOutputOption, BundlerConfig, BundlerOptions,
-  ChunkFilenamesOutputOption, CodeSplittingMode, DeferSyncScanDataOption, EsModuleFlag,
-  HashCharacters, InlineCommonChunksOptions, IsExternal, ManglePropertiesPattern,
-  ManglePropertiesPatterns, ManualCodeSplittingOptions, MatchGroup, MatchGroupName, ModuleType,
-  OptimizationOption, OutputCharset, OutputExports, OutputFormat, Platform, PluginTimingsOption,
-  RawCompressOptions, RawMangleOptions, RawManglePropertiesOptions, RawMinifyOptions,
-  RawMinifyOptionsDetailed, SanitizeFilename, StrictMode, TsConfig,
+  ChunkFilenamesOutputOption, CodeSplittingMode, EsModuleFlag, HashCharacters,
+  InlineCommonChunksOptions, IsExternal, ManglePropertiesPattern, ManglePropertiesPatterns,
+  ManualCodeSplittingOptions, MatchGroup, MatchGroupName, ModuleType, OptimizationOption,
+  OutputCharset, OutputExports, OutputFormat, Platform, PluginTimingsOption, RawCompressOptions,
+  RawMangleOptions, RawManglePropertiesOptions, RawMinifyOptions, RawMinifyOptionsDetailed,
+  SanitizeFilename, StrictMode, TsConfig,
 };
-use rolldown_common::DeferSyncScanData;
 use rolldown_common::GeneratedCodeOptions;
 use rolldown_common::ModuleTag;
 use rolldown_plugin::__inner::SharedPluginable;
@@ -45,8 +44,6 @@ use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 use url::Url;
 
-#[cfg(not(target_family = "wasm"))]
-use crate::{options::plugin::ParallelJsPlugin, worker_manager::WorkerManager};
 use std::sync::Arc;
 
 fn normalize_generated_code_option(
@@ -210,26 +207,34 @@ fn normalize_paths_option(
 }
 
 fn napi_compress_options_to_raw_compress_options(
-  o: &oxc_minify_napi::CompressOptions,
+  options: oxc_minify_napi::CompressOptions,
 ) -> Result<RawCompressOptions, String> {
+  let oxc_minify_napi::CompressOptions {
+    target,
+    drop_console,
+    drop_debugger,
+    unused,
+    keep_names,
+    join_vars,
+    sequences,
+    drop_labels,
+    max_iterations,
+    treeshake,
+  } = options;
   Ok(RawCompressOptions {
-    target: o
-      .target
-      .as_ref()
+    target: target
       .map(|t| -> Result<EngineTargets, String> {
         match t {
-          Either::A(s) => Ok(EngineTargets::from_target(s)?),
-          Either::B(list) => Ok(EngineTargets::from_target_list(list)?),
+          Either::A(s) => Ok(EngineTargets::from_target(&s)?),
+          Either::B(list) => Ok(EngineTargets::from_target_list(&list)?),
         }
       })
       .transpose()?,
-    drop_console: o.drop_console,
-    drop_debugger: o.drop_debugger,
-    join_vars: o.join_vars,
-    sequences: o.sequences,
-    unused: o
-      .unused
-      .as_ref()
+    drop_console,
+    drop_debugger,
+    join_vars,
+    sequences,
+    unused: unused
       .map(|u| {
         Ok(match u {
           Either::A(true) => oxc::minifier::CompressOptionsUnused::Remove,
@@ -241,10 +246,10 @@ fn napi_compress_options_to_raw_compress_options(
         })
       })
       .transpose()?,
-    keep_names: o.keep_names.as_ref().map(Into::into),
-    treeshake: o.treeshake.as_ref().map(TryFrom::try_from).transpose()?,
-    drop_labels: o.drop_labels.as_ref().map(|labels| labels.iter().cloned().collect()),
-    max_iterations: o.max_iterations,
+    keep_names: keep_names.as_ref().map(Into::into),
+    treeshake: treeshake.as_ref().map(TryFrom::try_from).transpose()?,
+    drop_labels: drop_labels.map(|labels| labels.into_iter().collect()),
+    max_iterations,
   })
 }
 
@@ -291,28 +296,6 @@ fn normalize_plugin_timings_option(
           .await
           .context("pluginTimings option")
           .map(Into::into)
-          .map_err(anyhow::Error::from)
-      })
-    })
-  })
-}
-
-fn normalize_defer_sync_scan_data_option(
-  defer_sync_scan_data: Option<UntrackedJsCallback<(), Vec<BindingDeferSyncScanData>>>,
-  callbacks: &JsCallbackRelease,
-) -> Option<DeferSyncScanDataOption> {
-  defer_sync_scan_data.map(|ts_fn| {
-    let ts_fn = callbacks.track(ts_fn);
-    DeferSyncScanDataOption::new(move || {
-      let ts_fn = ts_fn.clone();
-      Box::pin(async move {
-        ts_fn
-          .invoke_async(())
-          .await
-          .context("deferSyncScanData option")
-          .and_then(|ret| {
-            ret.into_iter().map(TryInto::try_into).collect::<Result<Vec<DeferSyncScanData>, _>>()
-          })
           .map_err(anyhow::Error::from)
       })
     })
@@ -377,6 +360,46 @@ fn normalize_invalidate_js_side_cache_option(
       let ts_fn = ts_fn.clone();
       Box::pin(async move {
         ts_fn.invoke_async(()).await.context(error_context).map_err(anyhow::Error::from)
+      })
+    }))
+  })
+}
+
+fn normalize_reset_js_module_options_option(
+  reset_js_module_options: Option<UntrackedJsCallback<FnArgs<(Option<Vec<String>>,)>, ()>>,
+  callbacks: &JsCallbackRelease,
+) -> Option<rolldown::ResetJsModuleOptions> {
+  reset_js_module_options.map(|ts_fn| {
+    let ts_fn = callbacks.track(ts_fn);
+    rolldown::ResetJsModuleOptions::new(Arc::new(move |module_ids| {
+      let ts_fn = ts_fn.clone();
+      Box::pin(async move {
+        ts_fn
+          .invoke_async(FnArgs { data: (module_ids,) })
+          .await
+          .context("resetJsModuleOptions option")
+          .map_err(anyhow::Error::from)
+      })
+    }))
+  })
+}
+
+fn normalize_create_js_module_options_option(
+  create_js_module_options: Option<
+    UntrackedJsCallback<FnArgs<(String, Option<u32>, Option<String>, Option<String>)>, ()>,
+  >,
+  callbacks: &JsCallbackRelease,
+) -> Option<rolldown::CreateJsModuleOptions> {
+  create_js_module_options.map(|ts_fn| {
+    let ts_fn = callbacks.track(ts_fn);
+    rolldown::CreateJsModuleOptions::new(Arc::new(move |module_id, receipt, meta, own_meta| {
+      let ts_fn = ts_fn.clone();
+      Box::pin(async move {
+        ts_fn
+          .invoke_async(FnArgs { data: (module_id, receipt, meta, own_meta) })
+          .await
+          .context("createJsModuleOptions option")
+          .map_err(anyhow::Error::from)
       })
     }))
   })
@@ -505,6 +528,7 @@ fn normalize_code_splitting(
           .map(|inner| -> napi::Result<InlineCommonChunksOptions> {
             Ok(InlineCommonChunksOptions {
               max_size: inner.max_size,
+              max_duplicated_size: inner.max_duplicated_size,
               exclude: inner
                 .exclude
                 .map(|exclude| {
@@ -513,8 +537,8 @@ fn normalize_code_splitting(
                     .map(|test| {
                       normalize_match_group_test(
                         test,
-                        "`codeSplitting.experimentalInlineCommonChunks.exclude`",
-                        "codeSplitting.experimentalInlineCommonChunks.exclude option",
+                        "`codeSplitting.inlineChunks.exclude`",
+                        "codeSplitting.inlineChunks.exclude option",
                         callbacks,
                       )
                     })
@@ -550,18 +574,12 @@ pub struct NormalizedBindingOptions {
 pub fn normalize_binding_options(
   input_options: crate::options::BindingInputOptions,
   output_options: crate::options::BindingOutputOptions,
-  #[cfg(not(target_family = "wasm"))] mut parallel_plugins_map: Option<
-    crate::parallel_js_plugin_registry::PluginValues,
-  >,
-  #[cfg(not(target_family = "wasm"))] worker_manager: Option<WorkerManager>,
 ) -> napi::Result<NormalizedBindingOptions> {
   let cwd = PathBuf::from(input_options.cwd);
   // Each JS function of the options goes through `callbacks.track`.
   let callbacks = JsCallbackRelease::default();
 
   let external = normalize_external_option(input_options.external, &callbacks);
-  let get_defer_sync_scan_data =
-    normalize_defer_sync_scan_data_option(input_options.defer_sync_scan_data, &callbacks);
   let get_plugin_timings =
     normalize_plugin_timings_option(input_options.plugin_timings, &callbacks);
   let sourcemap_ignore_list =
@@ -573,6 +591,10 @@ pub fn normalize_binding_options(
     "invalidateJsSideCache option",
     &callbacks,
   );
+  let reset_js_module_options =
+    normalize_reset_js_module_options_option(input_options.reset_js_module_options, &callbacks);
+  let create_js_module_options =
+    normalize_create_js_module_options_option(input_options.create_js_module_options, &callbacks);
   let on_log = normalize_on_log_option(input_options.on_log, &callbacks);
 
   let mut module_types = None;
@@ -765,66 +787,87 @@ pub fn normalize_binding_options(
             Err(napi::Error::new(napi::Status::InvalidArg, "Invalid minify option"))
           }
         }
-        napi::bindgen_prelude::Either3::C(mut opts) => {
-          {
-            let mangle_properties = opts
-              .mangle_props
-              .take()
-              .map(|options| -> Result<RawManglePropertiesOptions, String> {
-                let compiled = oxc::minifier::ManglePropertiesOptions::try_from(&options)?;
-                let patterns = ManglePropertiesPatterns {
-                  include: ManglePropertiesPattern {
-                    source: options.include.source,
-                    flags: options.include.flags,
-                  },
-                  exclude: options.exclude.map(|exclude| ManglePropertiesPattern {
-                    source: exclude.source,
-                    flags: exclude.flags,
-                  }),
-                };
-                Ok(RawManglePropertiesOptions { options: compiled, patterns })
-              })
-              .transpose()
-              .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?;
-            let mangle = match &opts.mangle {
-              Some(Either::A(false)) => None,
-              None | Some(Either::A(true)) => Some(RawMangleOptions::default()),
-              Some(Either::B(o)) => Some(RawMangleOptions {
-                top_level: o.toplevel,
-                keep_names: o.keep_names.as_ref().map(|k| match k {
-                    Either::A(false) => oxc::mangler::MangleOptionsKeepNames::all_false(),
-                    Either::A(true) => oxc::mangler::MangleOptionsKeepNames::all_true(),
-                    Either::B(o) => oxc::mangler::MangleOptionsKeepNames {
-                      function: o.function,
-                      class: o.class,
-                    },
+        napi::bindgen_prelude::Either3::C(opts) => {
+          let oxc_minify_napi::MinifyOptions {
+            compress,
+            mangle,
+            mangle_props,
+            codegen,
+            // Derived from `output.format` and `output.sourcemap`.
+            module: _,
+            sourcemap: _,
+          } = opts;
+          let mangle_properties = mangle_props
+            .map(|options| -> Result<RawManglePropertiesOptions, String> {
+              let compiled = oxc::minifier::ManglePropertiesOptions::try_from(&options)?;
+              let patterns = ManglePropertiesPatterns {
+                include: ManglePropertiesPattern {
+                  source: options.include.source,
+                  flags: options.include.flags,
+                },
+                exclude: options.exclude.map(|exclude| ManglePropertiesPattern {
+                  source: exclude.source,
+                  flags: exclude.flags,
                 }),
-                reserved: o
-                  .reserved
-                  .as_ref()
-                  .map(|names| names.iter().map(|name| name.as_str().into()).collect()),
+              };
+              Ok(RawManglePropertiesOptions { options: compiled, patterns })
+            })
+            .transpose()
+            .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?;
+          let mangle = match mangle {
+            Some(Either::A(false)) => None,
+            None | Some(Either::A(true)) => Some(RawMangleOptions::default()),
+            Some(Either::B(oxc_minify_napi::MangleOptions {
+              toplevel,
+              keep_names,
+              reserved,
+              debug,
+            })) => Some(RawMangleOptions {
+              top_level: toplevel,
+              keep_names: keep_names.map(|keep_names| match keep_names {
+                Either::A(false) => oxc::mangler::MangleOptionsKeepNames::all_false(),
+                Either::A(true) => oxc::mangler::MangleOptionsKeepNames::all_true(),
+                Either::B(keep_names) => oxc::mangler::MangleOptionsKeepNames::from(&keep_names),
               }),
-            };
-            let compress = match &opts.compress {
-              Some(Either::A(false)) => None,
-              None | Some(Either::A(true)) => Some(RawCompressOptions::default()),
-              Some(Either::B(o)) => Some(napi_compress_options_to_raw_compress_options(o).map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?),
-            };
-            Ok(RawMinifyOptions::Object(RawMinifyOptionsDetailed {
-              mangle,
-              mangle_properties: mangle_properties.map(Box::new),
-              compress,
-              remove_whitespace: match &opts.codegen {
-                None => true,
-                Some(Either::A(bool)) => *bool,
-                Some(Either::B(codegen_opts)) => codegen_opts.remove_whitespace.unwrap_or(true),
-              },
-              ascii_only: match &opts.codegen {
-                Some(Either::B(codegen_opts)) => codegen_opts.ascii_only.unwrap_or(false),
-                None | Some(Either::A(_)) => false,
-              },
-            }))
-          }
+              reserved: reserved.map(|names| names.into_iter().map(Into::into).collect()),
+              debug,
+            }),
+          };
+          let compress = match compress {
+            Some(Either::A(false)) => None,
+            None | Some(Either::A(true)) => Some(RawCompressOptions::default()),
+            Some(Either::B(o)) => Some(
+              napi_compress_options_to_raw_compress_options(o)
+                .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?,
+            ),
+          };
+          let (remove_whitespace, ascii_only, legal_comments) = match codegen {
+            None => (true, false, None),
+            Some(Either::A(remove_whitespace)) => (remove_whitespace, false, None),
+            Some(Either::B(oxc_minify_napi::CodegenOptions {
+              remove_whitespace,
+              ascii_only,
+              legal_comments,
+            })) => (
+              remove_whitespace.unwrap_or(true),
+              ascii_only.unwrap_or(false),
+              legal_comments.map(|legal| match legal {
+                Either::A(LegalCommentsMode::None) => LegalComment::None,
+                Either::A(LegalCommentsMode::Inline) => LegalComment::Inline,
+                Either::A(LegalCommentsMode::Eof) => LegalComment::Eof,
+                Either::A(LegalCommentsMode::External) => LegalComment::External,
+                Either::B(linked) => LegalComment::Linked(linked.linked),
+              }),
+            ),
+          };
+          Ok(RawMinifyOptions::Object(Box::new(RawMinifyOptionsDetailed {
+            mangle,
+            mangle_properties: mangle_properties.map(Box::new),
+            compress,
+            remove_whitespace,
+            ascii_only,
+            legal_comments,
+          })))
         }
       })
       .transpose()?,
@@ -865,7 +908,6 @@ pub fn normalize_binding_options(
     drop_labels: input_options.drop_labels,
     keep_names: input_options.keep_names,
     polyfill_require: output_options.polyfill_require,
-    defer_sync_scan_data: get_defer_sync_scan_data,
     plugin_timings: get_plugin_timings,
     transform: transform_options,
     make_absolute_externals_relative: input_options
@@ -876,6 +918,8 @@ pub fn normalize_binding_options(
       mode: inner.mode,
     }),
     invalidate_js_side_cache,
+    reset_js_module_options,
+    create_js_module_options,
     log_level: Some(input_options.log_level.into()),
     on_log,
     preserve_modules: output_options.preserve_modules,
@@ -907,62 +951,22 @@ pub fn normalize_binding_options(
     })
   };
 
-  #[cfg(not(target_family = "wasm"))]
-  // Deal with plugins
-  let worker_manager = worker_manager.map(Arc::new);
-
-  #[cfg(not(target_family = "wasm"))]
   let plugins: Vec<SharedPluginable> = input_options
     .plugins
     .into_iter()
     .chain(output_options.plugins)
-    .enumerate()
-    .map(|(index, plugin)| {
-      plugin.map_or_else(
-        || {
-          let plugins = parallel_plugins_map
-            .as_mut()
-            .and_then(|plugin| plugin.remove(&index))
-            .unwrap_or_default();
-          let worker_manager = worker_manager.as_ref().unwrap();
-          ParallelJsPlugin::new_shared(plugins, Arc::clone(worker_manager))
-        },
-        |plugin| match plugin {
-          Either::A(plugin_options) => JsPlugin::new_shared(plugin_options),
-          Either::B(builtin) => {
-            // Needs to save the name, since `try_into` will consume the ownership
-            let name = format!("{:?}", builtin.__name);
-            builtin.try_into().map_err(|err| {
-              napi::Error::new(
-                napi::Status::InvalidArg,
-                format!("Failed to convert builtin plugin '{name}': {err}"),
-              )
-            })
-          }
-        },
-      )
-    })
-    .collect::<Result<Vec<_>, _>>()?;
-
-  #[cfg(target_family = "wasm")]
-  let plugins: Vec<SharedPluginable> = input_options
-    .plugins
-    .into_iter()
-    .chain(output_options.plugins)
-    .filter_map(|plugin| {
-      plugin.map(|plugin| match plugin {
-        Either::A(plugin_options) => JsPlugin::new_shared(plugin_options),
-        Either::B(builtin) => {
-          // Needs to save the name, since `try_into` will consume the ownership
-          let name = format!("{:?}", builtin.__name);
-          builtin.try_into().map_err(|err| {
-            napi::Error::new(
-              napi::Status::InvalidArg,
-              format!("Failed to convert builtin plugin '{name}': {err}"),
-            )
-          })
-        }
-      })
+    .map(|plugin| match plugin {
+      Either::A(plugin_options) => JsPlugin::new_shared(plugin_options),
+      Either::B(builtin) => {
+        // Needs to save the name, since `try_into` will consume the ownership
+        let name = format!("{:?}", builtin.__name);
+        builtin.try_into().map_err(|err| {
+          napi::Error::new(
+            napi::Status::InvalidArg,
+            format!("Failed to convert builtin plugin '{name}': {err}"),
+          )
+        })
+      }
     })
     .collect::<Result<Vec<_>, _>>()?;
 

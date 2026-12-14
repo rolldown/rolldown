@@ -3,7 +3,7 @@ use std::path::Path;
 use arcstr::ArcStr;
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::{diagnostics::LabeledSpan, span::Span};
-use oxc_resolver::ResolveError;
+use oxc_resolver::{ResolveError, TsConfig};
 
 use crate::EmptyImportMetaKind;
 use crate::types::event_kind::EventKind;
@@ -22,6 +22,7 @@ use super::events::cannot_call_namespace::CannotCallNamespace;
 use super::events::configuration_field_conflict::ConfigurationFieldConflict;
 use super::events::could_not_clean_directory::CouldNotCleanDirectory;
 use super::events::deprecated_import_assertion::DeprecatedImportAssertion;
+use super::events::dropped_import_attribute::DroppedImportAttribute;
 use super::events::duplicate_shebang::DuplicateShebang;
 use super::events::external_module_conflict::{
   ExternalModuleConflict, ExternalModuleConflictImporter,
@@ -46,6 +47,7 @@ use super::events::resolve_error::DiagnosableResolveError;
 use super::events::shimmed_export::ShimmedExport;
 use super::events::sourcemap_broken::SourcemapBroken;
 
+use super::events::source_phase_import::{SourcePhaseImport, SourcePhaseImportKind};
 use super::events::tsconfig_error::TsConfigError;
 use super::events::unhandleable_error::UnhandleableError;
 use super::events::unloadable_dependency::{UnloadableDependency, UnloadableDependencyContext};
@@ -56,7 +58,7 @@ use super::events::{
   ambiguous_external_namespace::{AmbiguousExternalNamespace, AmbiguousExternalNamespaceModule},
   circular_dependency::CircularDependency,
   circular_reexport::CircularReexport,
-  commonjs_variable_in_esm::{CjsExportSpan, CommonJsVariableInEsm},
+  commonjs_variable_in_esm::{CjsExportSpan, CommonJsVariableInEsm, EsmSyntaxSpan},
   eval::Eval,
   external_entry::ExternalEntry,
   file_not_found::FileNotFound,
@@ -92,6 +94,16 @@ impl BuildDiagnostic {
     kind: InvalidImportAttributeKind,
   ) -> Self {
     Self::new_inner(InvalidImportAttribute { module_id, source, span, kind })
+  }
+
+  pub fn dropped_import_attribute(
+    module_id: String,
+    source: ArcStr,
+    span: Span,
+    importee: String,
+    format: ArcStr,
+  ) -> Self {
+    Self::new_inner(DroppedImportAttribute { module_id, source, span, importee, format })
   }
 
   pub fn entry_cannot_be_external(unresolved_id: impl AsRef<Path>) -> Self {
@@ -297,13 +309,13 @@ impl BuildDiagnostic {
   pub fn commonjs_variable_in_esm(
     filename: String,
     source: ArcStr,
-    esm_export_span: Span,
+    esm_syntax_span: EsmSyntaxSpan,
     cjs_export_ident_span: CjsExportSpan,
   ) -> Self {
     Self::new_inner(CommonJsVariableInEsm {
       filename,
       source,
-      esm_export_span,
+      esm_syntax_span,
       cjs_export_ident_span,
     })
   }
@@ -329,6 +341,36 @@ impl BuildDiagnostic {
     error_message: String,
   ) -> Self {
     Self::new_inner(UnsupportedFeature { source, filename, span, error_message })
+  }
+
+  pub fn non_external_source_phase_import(
+    filename: ArcStr,
+    source: ArcStr,
+    span: Span,
+    message: String,
+  ) -> Self {
+    Self::new_inner(SourcePhaseImport {
+      kind: SourcePhaseImportKind::NonExternal,
+      source,
+      filename,
+      span,
+      message,
+    })
+  }
+
+  pub fn source_phase_format_unsupported(
+    filename: ArcStr,
+    source: ArcStr,
+    span: Span,
+    message: String,
+  ) -> Self {
+    Self::new_inner(SourcePhaseImport {
+      kind: SourcePhaseImportKind::FormatUnsupported,
+      source,
+      filename,
+      span,
+      message,
+    })
   }
 
   pub fn invalid_tla_format(filename: ArcStr, source: ArcStr, span: Span, format: ArcStr) -> Self {
@@ -529,6 +571,15 @@ impl BuildDiagnostic {
     Self::new_inner(TsConfigError { reason })
   }
 
+  /// Warnings for the `extends` and `references` targets the tsconfig skipped because they could
+  /// not be loaded.
+  pub fn tsconfig_warnings(tsconfig: &TsConfig) -> impl Iterator<Item = Self> + '_ {
+    tsconfig
+      .diagnostics()
+      .iter()
+      .map(|diagnostic| Self::tsconfig_error(diagnostic.error.clone()).with_severity_warning())
+  }
+
   pub fn unsupported_tsconfig_option(message: String) -> Self {
     Self::new_inner(UnsupportedTsconfigOption { message })
   }
@@ -540,6 +591,14 @@ impl BuildDiagnostic {
     Self::new_inner(super::events::runtime_module_symbol_not_found::RuntimeModuleSymbolNotFound {
       symbol_names,
       modified_by_plugins,
+    })
+  }
+
+  pub fn ineffective_chunk_optimization(
+    cycles: Vec<Vec<super::events::ineffective_chunk_optimization::ChunkCycleEdge>>,
+  ) -> Self {
+    Self::new_inner(super::events::ineffective_chunk_optimization::IneffectiveChunkOptimization {
+      cycles,
     })
   }
 

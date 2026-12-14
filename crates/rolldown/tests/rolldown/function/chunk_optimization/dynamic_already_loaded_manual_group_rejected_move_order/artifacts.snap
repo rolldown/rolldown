@@ -1,0 +1,87 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e1.js
+
+```js
+import { n as v$1 } from "./m3.js";
+// e1.js
+const v = "e1(" + [v$1].join(",") + ")";
+export { v };
+
+```
+
+## e2.js
+
+```js
+import { n as v$1 } from "./m3.js";
+// e2.js
+const v = "e2(" + [v$1].join(",") + ")";
+export { v };
+
+```
+
+## m3.js
+
+```js
+import { n as __exportAll } from "./rolldown-runtime.js";
+import { n as v$1 } from "./m5.js";
+import { t as v$2 } from "./vendor.js";
+// m3.js
+var m3_exports = /* @__PURE__ */ __exportAll({ v: () => v });
+globalThis.__loads["m3->m5"] = () => import("./m5.js").then((n) => n.t);
+globalThis.__loads["m3->m4"] = () => import("./m4.js");
+const v = "m3(" + [v$1, v$2].join(",") + ")";
+export { v as n, m3_exports as t };
+
+```
+
+## m4.js
+
+```js
+// m4.js
+globalThis.__loads["m4->m3"] = () => import("./m3.js").then((n) => n.t);
+const v = "m4(" + [].join(",") + ")";
+export { v };
+
+```
+
+## m5.js
+
+```js
+import { n as __exportAll, r as __toESM } from "./rolldown-runtime.js";
+// m5.js
+var m5_exports = /* @__PURE__ */ __exportAll({ v: () => v });
+globalThis.__loads["m5->c9"] = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.n()));
+globalThis.__log.push("m5");
+const v = "m5(" + [].join(",") + ")";
+export { v as n, m5_exports as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __toESM as r, __commonJSMin as t };
+
+```
+
+## vendor.js
+
+```js
+import { t as __commonJSMin } from "./rolldown-runtime.js";
+// m7.js
+const v$1 = "m7(" + [].join(",") + ")";
+// c9.cjs
+var require_c9 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.__log.push("c9");
+	exports.v = "c9()";
+}));
+require_c9();
+const v = "m6(" + [v$1, "c9()"].join(",") + ")";
+export { require_c9 as n, v as t };
+
+```

@@ -278,7 +278,7 @@ pub fn enhanced_transform(
     Some(TsconfigOption::Auto) | None => {
       let file_path = PathBuf::from(filename);
       let result = oxc_resolver::Resolver::new(oxc_resolver::ResolveOptions {
-        tsconfig: Some(oxc_resolver::TsconfigDiscovery::Auto),
+        tsconfig: Some(oxc_resolver::TsconfigDiscovery::AutoStrict),
         yarn_pnp,
         ..Default::default()
       })
@@ -327,6 +327,9 @@ pub fn enhanced_transform(
     }
     Some(TsconfigOption::Disabled) => None,
   };
+  if let Some(tsconfig) = &tsconfig {
+    warnings.extend(BuildDiagnostic::tsconfig_warnings(tsconfig));
+  }
   let enable_sourcemap = transform_options.sourcemap;
   let input_map = transform_options.input_map.clone();
   let define_options = transform_options.define.clone();

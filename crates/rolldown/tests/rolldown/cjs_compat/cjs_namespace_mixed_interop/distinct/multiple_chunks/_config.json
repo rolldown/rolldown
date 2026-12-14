@@ -1,0 +1,13 @@
+{
+  "config": {
+    "platform": "node",
+    "format": "esm",
+    "input": [
+      { "name": "shared-left", "import": "./shared-left.js" },
+      { "name": "shared-right", "import": "./shared-right.js" },
+      { "name": "separate-babel", "import": "./separate-babel.js" },
+      { "name": "separate-node", "import": "./separate-node.mjs" }
+    ]
+  },
+  "snapshot": false
+}

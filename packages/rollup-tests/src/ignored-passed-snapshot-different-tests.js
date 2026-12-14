@@ -10,6 +10,7 @@ module.exports = [
     "rollup@form@inline-with-reexport: handles inlining dynamic imports when the imported module contains reexports",
     "rollup@form@nested-inlined-dynamic-import: deconflicts variables when nested dynamic imports are inlined@generates es",
     "rollup@form@handles-empty-imports-iife: handles empty imports when generating IIFE output",
+    "rollup@form@source-phase-imports-external: preserves source phase import externals", // Rolldown keeps the local names of source phase imports
     "rollup@form@handles-empty-imports-umd: handles empty imports when generating IIFE output",
     "rollup@form@slash-in-function-parameters: handles slashes in function parameters and correctly inserts missing ids@generates es",
     "rollup@form@render-named-export-declarations: renders named export declarations@generates es",

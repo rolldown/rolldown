@@ -1,9 +1,10 @@
-use std::ffi::OsString;
+use std::{ffi::OsString, path::PathBuf};
 
 use arcstr::ArcStr;
 use cow_utils::CowUtils;
-use rolldown_common::{Output, OutputAsset, OutputChunk};
+use rolldown_common::{ModuleIdKind, OutputAsset, OutputChunk};
 use rolldown_utils::pattern_filter::normalize_path;
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 use super::ViteManifestPlugin;
@@ -32,7 +33,12 @@ impl ViteManifestPlugin {
   pub fn get_chunk_name(&self, chunk: &OutputChunk, is_legacy: bool) -> String {
     match &chunk.facade_module_id {
       Some(module_id) => {
-        let mut name = module_id.relative_path(&self.root);
+        // Relativizing a virtual id would resolve it against the process cwd.
+        let mut name = if self.keep_virtual_ids && module_id.kind() == ModuleIdKind::Virtual {
+          PathBuf::from(module_id.raw_id())
+        } else {
+          module_id.relative_path(&self.root)
+        };
         if is_legacy && !chunk.name.contains("-legacy") {
           let extension = OsString::from(name.extension().unwrap_or_default());
           if let Some(stem) = name.file_stem() {
@@ -67,11 +73,9 @@ impl ViteManifestPlugin {
   }
 
   pub fn create_chunk(
-    &self,
-    bundle: &Vec<Output>,
+    chunk_names: &FxHashMap<&str, String>,
     chunk: &OutputChunk,
     src: &str,
-    is_legacy: bool,
   ) -> ManifestChunk {
     ManifestChunk {
       file: chunk.filename.to_string(),
@@ -79,30 +83,18 @@ impl ViteManifestPlugin {
       src: chunk.facade_module_id.is_some().then(|| src.to_string()),
       is_entry: chunk.is_entry,
       is_dynamic_entry: chunk.is_dynamic_entry,
-      imports: self.get_internal_imports(bundle, &chunk.imports, is_legacy),
-      dynamic_imports: self.get_internal_imports(bundle, &chunk.dynamic_imports, is_legacy),
+      imports: Self::get_internal_imports(chunk_names, &chunk.imports),
+      dynamic_imports: Self::get_internal_imports(chunk_names, &chunk.dynamic_imports),
       ..Default::default()
     }
   }
 
+  /// Manifest names of the chunks in `imports`, skipping file names that are not chunks.
   fn get_internal_imports(
-    &self,
-    bundle: &Vec<Output>,
-    imports: &Vec<ArcStr>,
-    is_legacy: bool,
+    chunk_names: &FxHashMap<&str, String>,
+    imports: &[ArcStr],
   ) -> Vec<String> {
-    let mut filtered_imports = vec![];
-    for file in imports {
-      for output in bundle {
-        if let Output::Chunk(chunk) = output {
-          if chunk.filename == *file {
-            filtered_imports.push(self.get_chunk_name(chunk, is_legacy));
-            break;
-          }
-        }
-      }
-    }
-    filtered_imports
+    imports.iter().filter_map(|file| chunk_names.get(file.as_str()).cloned()).collect()
   }
 }
 

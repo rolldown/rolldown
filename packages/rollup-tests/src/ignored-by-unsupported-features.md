@@ -24,6 +24,7 @@
  - rollup@form@import-attributes@keep-dynamic-attributes-default: keep import attributes for dynamic imports@generates es
  - rollup@form@import-attributes@keep-dynamic-attributes-with: keep import attributes for dynamic imports with "with" key@generates es
  - rollup@form@import-attributes@plugin-attributes-resolvedynamicimport: allows plugins to read and write import attributes in resolveDynamicImport
+ - rollup@function@source-phase-dynamic-import-error-resolved: throws for non-external dynamic source phase imports with dynamic attributes
 
 ### The plugin `sequential` is not supported
  - rollup@function@enforce-sequential-plugin-order: allows to enforce sequential plugin hook order for parallel plugin hooks
@@ -52,10 +53,8 @@
  - rollup@hooks@opts-out transform hook cache for custom cache
 
 ### The `PluginContext.load` is not fully supported
- - rollup@function@preload-cyclic-module: handles pre-loading a cyclic module in the resolveId hook (load entry module at resolveId hook)
- - rollup@function@preload-module: allows pre-loading modules via this.load (load entry module at resolveId hook)
- - rollup@function@module-side-effects@writable: ModuleInfo.moduleSideEffects should be writable during build time(load entry module at resolveId hook)
- - rollup@function@modify-meta: allows to freely modify moduleInfo.meta and maintain object identity
+ - rollup@function@preload-module: allows pre-loading modules via this.load (`ModuleInfo.ast`)
+ - rollup@function@modify-meta: allows to freely modify moduleInfo.meta and maintain object identity (`this.load` in `buildStart`)
 
 ### The `maxParallelFileOps` is not supported
  - rollup@function@max-parallel-file-operations@default: maxParallelFileOps not set
@@ -319,6 +318,17 @@
  - rollup@chunking form@min-chunk-size@track-external-effects2: does not tracks external imports as side effects if they are marked as side effect free@generates es
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates cjs
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates es
+ - rollup@chunking form@min-chunk-size-await-cycle: does not merge shared modules into an awaiting entry@generates es
+ - rollup@chunking form@min-chunk-size-await-input: preserves awaited edges when the import target is an explicit input@generates es
+ - rollup@chunking form@min-chunk-size-isolated-awaited-target: does not merge helpers across an isolated awaited target@generates es
+ - rollup@chunking form@min-chunk-size-merged-awaited-target: preserves awaited edges when the awaited target merges before another merge@generates es
+ - rollup@chunking form@min-chunk-size-shared-await-cycle: does not merge helpers into a shared chunk containing top-level await@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates es
 
 
 ### The `format: amd` not supported
@@ -335,10 +345,6 @@
 
 ### The `output.treeshake.preset` is not supported 
  - rollup@function@unknown-treeshake-preset: throws for unknown presets for the treeshake option
-
-### The `output.treeshake.moduleSideEffect` is not compatible with rollup
- - rollup@function@module-side-effects@resolve-id-external: does not include modules without used exports if moduleSideEffect is false
- - rollup@function@module-side-effects@resolve-id: does not include modules without used exports if moduleSideEffect is false
 
 ### The `ModuleInfo` is not compatible with rollup
  - rollup@function@plugin-module-information-no-cache: handles accessing module information via plugins with cache disabled
@@ -371,6 +377,7 @@
 
 ### The `syntheticNamedExports` is not supported
  - rollup@form@synthetic-named-exports: synthetic named exports
+ - rollup@function@arbitrary-module-namespace-identifiers-star: executes reassigned and synthetic exports with names that start with "*"
  - rollup@function@synthetic-named-exports-fallback-es2015: adds a fallback in case synthetic named exports are falsy
  - rollup@function@synthetic-named-exports-fallback: adds a fallback in case synthetic named exports are falsy
  - rollup@function@synthetic-named-exports@circular-synthetic-exports2: handles circular synthetic exports
@@ -411,6 +418,9 @@
  - rollup@chunking form@synthetic-named-exports@multi-level: handles multiple levels of synthetic named exports@generates cjs
  - rollup@chunking form@synthetic-named-exports@multi-level: handles multiple levels of synthetic named exports@generates es
  - rollup@function@synthetic-named-exports@preserve-modules-static-namespace: includes synthetic named exports in static namespace imports in preserveModules mode
+ - rollup@function@circular-namespace-merged-synthetic-from-other-chunk: creates namespace objects early if they merge a synthetic namespace from another chunk
+ - rollup@function@circular-namespace-merged-synthetic-not-hoisted: does not create namespace objects early if they merge a synthetic namespace from a module that has not run yet
+ - rollup@function@circular-namespace-merged-synthetic-resolved-to-same-chunk: does not create namespace objects early if a synthetic namespace from another chunk resolves to a variable of this chunk
 
 ### The `output.externalImportAttributes` and `output.externalImportAssertions` options are not supported
  - rollup@form@deprecated@removes-dynamic-assertions: keep import assertions for dynamic imports
@@ -430,13 +440,6 @@
 ### Invalid attributes in the `import()` options of an external are kept instead of removed
  - rollup@form@import-attributes@attribute-shapes: handles special shapes of attributes
 
-### Source phase import is not supported
- - rollup@form@source-phase-imports-external: preserves source phase import externals
- - rollup@function@source-phase-dynamic-import-error-resolved: throws for non-external dynamic source phase imports with dynamic attributes
- - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports
- - rollup@function@source-phase-format-unsupported: throws for source phase imports in non-ES output formats
- - rollup@function@source-phase-import-error: throws for non-external source phase imports
-
 ### watch behavior is not compatible yet
  - rollup@hooks@allows to enforce plugin hook order in watch mode
 
@@ -445,6 +448,10 @@
 
 ### remove `use strict` from function body
  - rollup@function@function-use-strict-directive-removed: should delete use strict from function body
+
+### `originalMessage` on `RollupLog` is not supported
+ - rollup@function@logging@original-message: preserves original messages through prefixes and log forwarding
+ - rollup@function@logging@promote-log-to-error: allows turning logs into errors
 
 ### The namespace object is not compatible with rollup
  - rollup@function@dynamic-import-only-default: correctly imports dynamic namespaces with only a default export from entry- and non-entry-point chunks
@@ -490,6 +497,7 @@
  - rollup@function@close-bundle-error@compound: preserves the compound build and buildEnd error when closeBundle rejects (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@standalone: reports closeBundle errors when closing a successful build (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@successful-cleanup: preserves the build error after successful closeBundle cleanup (https://github.com/rollup/rollup/pull/6554 not ported)
+ - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports (Rolldown warns, and the `import.source()` call rejects with a `SyntaxError` at runtime, as in the spec)
 
 
 ### The error/warning not implement

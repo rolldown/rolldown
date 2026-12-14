@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use oxc_sourcemap::{LookupCursor, SourceMapParts, Token};
 
 pub use oxc_sourcemap::{JSONSourceMap, OwnedSourceMap, SourceMapBuilder, SourcemapVisualizer};
-pub use resolve_sources::resolve_sources_against_module;
+pub use resolve_sources::{resolve_sources_against_module, source_names_module};
 pub use source_joiner::SourceJoiner;
 
 /// Rolldown always stores and produces owned sourcemaps, so we alias the
@@ -19,7 +19,12 @@ pub type SourceMap = oxc_sourcemap::SourceMap<'static>;
 /// not `into_owned` it first.
 pub type SourceMapRef<'a> = oxc_sourcemap::SourceMap<'a>;
 
-pub use crate::source::{Source, SourceMapSource};
+/// Parses a sourcemap from its JSON form. `None` if the JSON is not a valid sourcemap.
+pub fn sourcemap_from_json(json: &str) -> Option<SourceMap> {
+  oxc_sourcemap::SourceMap::from_json_string(json).ok().map(oxc_sourcemap::SourceMap::into_owned)
+}
+
+pub use crate::source::{SharedSourceMapSource, Source, SourceMapSource};
 
 /// Strips the first `lines` destination lines from the sourcemap, decrementing all remaining
 /// destination line numbers accordingly. Used to re-anchor a sourcemap after removing a
@@ -78,6 +83,27 @@ pub fn collapse_sourcemaps(sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>]) ->
   let (sources, source_contents) = copy_sources(sourcemap_chain[0], None);
   let names = copy_names(sourcemap_chain, None);
   SourceMap::new(None, names, None, sources, source_contents, tokens, None)
+}
+
+/// Collapses `[origin_map, second_map]` while consuming `origin_map` by value so its `sources`,
+/// `source_contents`, and `names` allocations are moved directly without cloning.
+pub fn collapse_two_sourcemaps_owned(
+  origin_map: SourceMap,
+  second_map: &oxc_sourcemap::SourceMap<'_>,
+) -> SourceMap {
+  #[expect(clippy::cast_possible_truncation)]
+  let origin_name_count = origin_map.get_names().len() as u32;
+  let mut chain_with_offsets = [(origin_map.lookup_cursor(), 0u32)];
+  let tokens = if origin_name_count == 0 {
+    remap_tokens::<false, false>(second_map, &mut chain_with_offsets, 0, &mut [])
+  } else {
+    remap_tokens::<true, false>(second_map, &mut chain_with_offsets, origin_name_count, &mut [])
+  };
+  drop(chain_with_offsets);
+  let mut parts = origin_map.into_parts();
+  parts.names.reserve(second_map.get_names().len());
+  parts.names.extend(second_map.get_names().map(owned));
+  SourceMap::new(None, parts.names, None, parts.sources, parts.source_contents, tokens, None)
 }
 
 /// Like `collapse_sourcemaps`, but keeps only the sources and names that a traced token
@@ -161,6 +187,8 @@ fn trace_single_map(map: &oxc_sourcemap::SourceMap<'_>) -> SourceMap {
     token_chunks: None,
     ignore_list,
     debug_id: map.get_debug_id().map(owned),
+    scopes: None,
+    ranges: None,
   })
 }
 

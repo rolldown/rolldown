@@ -1,4 +1,4 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import * as path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { id, include } from 'rolldown/filter';

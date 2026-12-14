@@ -15,8 +15,11 @@ pub struct DynamicImportUsageInfo {
   /// ```
   /// record all these dynamic import binding reference id
   /// used for analyze how dynamic import binding is used (partially or fully used),
+  /// A reference is removed once it is visited.
   pub dynamic_import_binding_reference_id: FxHashSet<ReferenceId>,
   pub dynamic_import_binding_to_import_record_idx: FxHashMap<SymbolId, ImportRecordIdx>,
+  /// Object rest bindings of a dynamic import namespace, e.g. `rest` in `const { a, ...rest } = ns`.
+  pub rest_bindings: FxHashSet<SymbolId>,
   pub dynamic_import_exports_usage: FxHashMap<ImportRecordIdx, DynamicImportExportsUsage>,
 }
 

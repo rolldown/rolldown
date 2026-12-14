@@ -14,7 +14,7 @@ The order decision can only be made after provisional chunk placement. Reusing `
 - User module and statement liveness are fixed before order planning starts.
 - Order lowering may add only synthetic wrapper, init, runtime, facade, symbol, and topology state.
 - Finalization and cross-chunk linking consume interop wrappers and order wrappers through an explicit shared read interface.
-- Disabling `strictExecutionOrder` leaves order-wrapper state empty and disables execution-order facades.
+- Strict order analysis and entry-trigger facade creation require `strictExecutionOrder`. [Manual groups also use order wrappers to break cycles caused by awaited dynamic entry facades.](./implementation.md#pipeline)
 - The external differential fuzzer remains the semantic verifier. Rolldown does not add a test-only execution model or assertions that merely turn lowering bugs into build failures.
 
 ## Modes
@@ -81,8 +81,9 @@ Every site that can run a wrapped module, in one place:
 
 | Trigger                                                                           | Lives in                                                                                 | Owner                                                                                              |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `init_*()` for an order-wrapped importee of a live statement                      | importer body, statement position                                                        | finalizer via the shared init-target view                                                          |
-| `init_*()` / `require_*()` obligations of removed statements                      | importer body, removed statement's position                                              | `OrderImportOverlay` / transitive init targets                                                     |
+| `init_*()` for an order-wrapped importee of a live statement                      | statement position in the importer body or `__esmAsync` dependency callback              | finalizer via the shared init-target view                                                          |
+| `init_*()` / `require_*()` obligations of removed statements                      | removed statement's position in the importer body or `__esmAsync` dependency callback    | `OrderImportOverlay` / transitive init targets                                                     |
+| Dynamic-export `__reExport()` at a live `export *`                                | statement position in the importer body or `__esmAsync` dependency callback              | finalizer                                                                                          |
 | generated CJS re-export interop from a consumer-local barrel                      | importer body, routed statement position; declaration beside the CJS importee            | per-import-record `OrderCjsCarrier`                                                                |
 | user or dynamic entry activation, unless every live `import()` rewrite carries it | entry chunk prologue (a facade only when other chunks can load the implementation chunk) | `create_order_wrap_entry_facades` / `restore_order_wrap_entry_facades`                             |
 | collapsible dynamic entry activation                                              | importer body, the rewritten `import()` call site                                        | finalizer `rewrite_dynamic_import_for_merged_entry` via the shared module-or-namespace target view |
@@ -238,7 +239,9 @@ or binding dependency closure, apart from the inert runtime helpers. Side-effect
 insufficient: a pure initializer can snapshot an imported mutable value, and postponing that read changes the exported value. The
 closure includes excluded forwarding modules and conservatively includes unused static records.
 Interop wrappers, synchronous cycles, require targets, TLA, dynamic exports, missing-export shims,
-and no-treeshake contracts retain their current initialization. Namespace-valued
+and no-treeshake contracts retain their current initialization. So does an `import()` target when
+code splitting is disabled, because the call is inlined as `(init_x(), x_exports)` and runs only
+the target's own initializer. Namespace-valued
 re-exports and mixed modules with an opaque namespace consumer also retain the monolithic path;
 namespace getters have their own static loading dependencies. A statically resolved namespace member
 read can still select an ordinary forwarded binding.
@@ -275,6 +278,19 @@ routing otherwise continues to use the dynamic consumers' recorded paths. Treati
 namespace as opaque would discard those paths and can skip a required leaf initializer in a
 re-export cycle. `cross_chunk_dynamic_importer_uses_call_site_trigger` pins the narrowed simulated
 facade independently of the retained-star fixtures' routing topology.
+
+Modules of an `import defer` closure do not get this parity. The link stage wraps them before tree
+shaking (`wrap_import_defer_closures`), so tree shaking sees `WrapKind::Esm`, and late order
+lowering skips them. Two link-stage rules apply instead:
+
+- An `export *` statement of such a module follows the eager rule only in a build with one chunk
+  (see internal-docs/linking/reference-needed-symbols/implementation.md). Then an `export *` target
+  that no code uses leaves the output.
+- A barrel on the path of a used binding stays, and its init calls its retained leaves. Consumer
+  routing past such a barrel would need the independence proof above for every module whose init
+  the routing moves. On a measured app bundle (graphql, the AWS SDK and zod), the proof accepted 1
+  of the 36 barrels that stay, because their dependency graphs read imported bindings or call
+  functions at the top level. Thus this routing is not implemented.
 
 ## Audit decisions
 
@@ -357,11 +373,11 @@ never wrapped by this rule.
 - Changing CJS or require-of-ESM interop output when no order wrapper is selected.
 - Moving general tree-shaking state out of `LinkingMetadata`; this design isolates only post-planning synthetic state.
 
-### Contract boundaries: no ordering promise, but always valid output
+### Evaluation order with top-level await and external modules
 
-Two input classes are outside the ordering promise, yet the emitted code must stay valid and executable:
+`__esmAsync` orders the dependencies of selected bundled cycles. The host controls module loads that remain native.
 
-- **Top-level await.** Order wrapping makes no TLA promise beyond the default build. Mechanically it stays valid: a TLA-tainted module (or one that transitively depends on one) gets an `async` wrapper body, and every emitted `init_*()` call site awaits when the target is tainted (`EsmInitTarget::tla_tainted`), so the taint propagates with the wrappers and `await` never lands in a sync function.
+- **Top-level await.** An ESM wrapper uses `__esmAsync` when its module is connected to a cycle that contains or statically depends on a top-level `await` retained by tree shaking. The graph follows static imports and retained inlined dynamic imports. Ordinary execution order adds wrappers only in components with an inlined dynamic import. With `preserveModules`, ESM wrappers use `__esm` or `__esmMin`. The `__esmAsync` dependency callback runs calls in source order. The module body is `async` when the module has a top-level `await` of its own. Entry and unwrapped-module init calls await TLA-tainted targets at top level. Legacy ESM wrappers await those targets inside async bodies. Native `import()` loading time depends on the host.
 - **External modules.** A static ESM `import` of an external cannot be deferred without changing semantics (it hoists to the top of its chunk and evaluates at chunk load), so an external's side effects can run earlier than source order when its importer is wrapped — for static ESM output this is unfixable by wrapping and matches every other bundler. Emitted code stays valid: external import statements survive at chunk top and wrapped importers reference their bindings from inside closures.
 
 ## Rejected Alternatives
@@ -393,7 +409,7 @@ Rolldown could independently simulate final execution and reject output when the
 
 ### `OrderWrapState`
 
-Generate-stage finalization creates a side table that remains empty unless strict lowering records order-owned state:
+Generate-stage finalization stores order wrappers from strict execution-order planning and eligible manual-group imports in `OrderWrapState`.
 
 ```rust
 pub struct OrderWrapState {
@@ -635,7 +651,7 @@ link + tree shaking
 - Wrap-all and on-demand preserve the same link-stage statement and binding liveness; only their wrapper plans may differ.
 - Emit, Register, Project, and pre-chunk placement resolve consumer-local records through the same target model.
 - Every order-wrapped entry has an explicit entry trigger.
-- Execution-order wrappers and facades require `strictExecutionOrder`; signature facades obey `preserveEntrySignatures` independently.
+- Strict ordering can create entry-trigger facades. The grouped dynamic import path removes eligible empty facades. Signature facades obey `preserveEntrySignatures` independently.
 
 ## Verification
 

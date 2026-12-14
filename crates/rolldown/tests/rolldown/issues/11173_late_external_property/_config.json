@@ -1,0 +1,16 @@
+{
+  "configName": "umd",
+  "expectExecuted": false,
+  "config": {
+    "format": "umd",
+    "name": "Demo",
+    "external": ["vue"],
+    "globals": {
+      "vue": "Vue"
+    }
+  },
+  "configVariants": [
+    { "_configName": "iife", "format": "iife" },
+    { "_configName": "cjs", "format": "cjs" }
+  ]
+}

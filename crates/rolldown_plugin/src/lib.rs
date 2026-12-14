@@ -31,7 +31,7 @@ pub use crate::{
     LoadPluginContext, PluginContext, SharedLoadPluginContext, SharedNativePluginContext,
     SharedTransformPluginContext, TransformPluginContext,
   },
-  plugin_driver::{PluginDriver, PluginDriverFactory, SharedPluginDriver},
+  plugin_driver::{ContextLoadProgress, PluginDriver, PluginDriverFactory, SharedPluginDriver},
   pluginable::Pluginable,
   types::build_timings::BuildTimings,
   types::custom_field::CustomField,
@@ -56,6 +56,11 @@ pub use crate::{
   types::hook_transform_ast_args::HookTransformAstArgs,
   types::hook_transform_output::{HookTransformOutput, HookTransformOutputMap},
   types::hook_write_bundle_args::HookWriteBundleArgs,
+  types::module_cache_recorder::{
+    ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
+    TransformDependencyObserver,
+  },
+  types::module_meta_store::{ModuleMetaStore, SharedModuleMetaStore},
   types::plugin_context_resolve_options::PluginContextResolveOptions,
   types::plugin_hook_meta::{PluginHookMeta, PluginOrder},
 };

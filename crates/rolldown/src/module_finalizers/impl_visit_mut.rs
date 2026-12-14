@@ -11,17 +11,20 @@ use oxc::{
   span::{GetSpan, SPAN, Span},
 };
 use rolldown_common::{
-  EcmaModuleAstUsage, ExportsKind, StmtInfoIdx, SymbolRef, ThisExprReplaceKind, WrapKind,
+  ConcatenateWrappedModuleKind, EcmaModuleAstUsage, ExportsKind, StmtInfoIdx, SymbolRef,
+  ThisExprReplaceKind, WrapKind,
 };
+use rolldown_ecmascript::ToSourceString;
 use rolldown_ecmascript_utils::{
   BindingPatternExt as _, EsmWrapperBodyKind, EsmWrapperCallKind, EsmWrapperDeclKind,
-  EsmWrapperStmtOptions, ExpressionFactoryExt as _, JsxExt, JsxMemberExpressionObjectExt,
-  StatementFactoryExt as _,
+  EsmWrapperState, EsmWrapperStmtOptions, ExpressionFactoryExt as _, JsxExt,
+  JsxMemberExpressionObjectExt, StatementFactoryExt as _,
 };
 use rolldown_error::EmptyImportMetaKind;
 
 use crate::{
   module_finalizers::{FinalizedExprProcessHint, KeepNameId, ModuleWrapperMode, TraverseState},
+  types::linking_metadata::{DeferredAccess, SharedDeferredEagerInit},
   utils::renamer::cjs_wrapper_fixed_params,
 };
 
@@ -203,13 +206,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       ast::Expression::LogicalExpression(mut it) => {
         // A logical expression yields a value, not a reference. Preserve indirect calls,
         // including `eval` and member callees, when replacing it with its left operand.
-        expressions.push(ast::Expression::new_numeric_literal(
-          SPAN,
-          0.0,
-          None,
-          ast::NumberBase::Decimal,
-          self,
-        ));
+        expressions.push(ast::Expression::new_numeric_literal(SPAN, 0.0, None, self));
         let mut left = it.left.take_in(self);
         let pre = self.state;
         self.state.insert(TraverseState::SmartInlineConst);
@@ -303,6 +300,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           },
           body_kind: EsmWrapperBodyKind::Sync,
           decl_kind: EsmWrapperDeclKind::HoistedFunction,
+          state: None,
+          async_deps: allocator::Vec::new_in(&ast_builder),
         },
         &ast_builder,
       ));
@@ -373,19 +372,13 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    // Drop the hashbang since we already store them in ast_scan phase and
-    // we don't want oxc to generate hashbang statement and directives in module level since we already handle
-    // them in chunk level
-    program.hashbang.take();
-    program.directives.clear();
-    // init namespace_alias_symbol_id
-
     let last_import_stmt_idx = self.remove_unused_top_level_stmt(program);
 
     // Runs after `remove_unused_top_level_stmt` so statement-position init calls already sit in
     // the dedup set, and splices at the same after-imports index the HMR header uses (an HMR
     // header spliced below lands before these calls, which is fine — it is registration glue).
     let entry_init_prelude = self.entry_reexported_wrapper_init_prelude();
+    let mut user_body_start = last_import_stmt_idx + entry_init_prelude.len();
     if !entry_init_prelude.is_empty() {
       program.body.splice(last_import_stmt_idx..last_import_stmt_idx, entry_init_prelude);
     }
@@ -398,10 +391,12 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         // Let's skip it for now.
         self.generate_hmr_header()
       };
+      user_body_start += hmr_header.len();
       program.body.splice(last_import_stmt_idx..last_import_stmt_idx, hmr_header);
     }
 
     let wrapper_mode = self.ctx.wrapper_mode();
+    let mut group_body_start = None;
     self.needs_hosted_top_level_binding = matches!(
       wrapper_mode,
       ModuleWrapperMode::InteropEsm(_) | ModuleWrapperMode::ExecutionOrder(_)
@@ -412,7 +407,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     // 2. shimmed_exports
     // 3. hoisted_names
     // 4. wrapped module declaration
-    let declaration_of_module_namespace_object =
+    let mut declaration_of_module_namespace_object =
       self.generate_declaration_of_module_namespace_object();
 
     let mut shimmed_exports =
@@ -442,22 +437,24 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     walk_js_mut::walk_program(self, program);
     self.preserve_renamed_catch_vars(program);
 
-    // Insert keep_name statements for top-level declarations
+    // Insert the remaining anonymous default function name restorations at their declarations.
     self.insert_keep_name_statements(&mut program.body);
     self.keep_name_statement_to_insert.clear();
 
     match wrapper_mode {
       ModuleWrapperMode::InteropCjs(wrapper_ref) => {
         let wrap_ref_name = self.canonical_name_for(wrapper_ref);
-        let commonjs_ref = if self.ctx.options.profiler_names {
-          self.canonical_ref_for_runtime("__commonJS")
-        } else {
-          self.canonical_ref_for_runtime("__commonJSMin")
-        };
+        let commonjs_ref = self.canonical_ref_for_runtime(
+          self.ctx.linking_info.commonjs_wrapper_helper(self.ctx.options.profiler_names),
+        );
 
         let (commonjs_ref_expr, _) = self.finalized_expr_for_symbol_ref(commonjs_ref, false, false);
-
         let mut stmts_inside_closure = allocator::Vec::new_in(self);
+        // Keep UMD dependencies on their CommonJS path. See internal-docs/renaming/design.md,
+        // principle 7.
+        if self.scope.scoping().root_unresolved_references().contains_key("define") {
+          stmts_inside_closure.push(Statement::new_var_decl_no_init("define", self));
+        }
         // CJS exposes these as mutable wrapper-local bindings, not as aliases to import.meta.
         self.prepend_cjs_ambient_path_bindings(&mut stmts_inside_closure);
         stmts_inside_closure.append(&mut program.body);
@@ -467,6 +464,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           commonjs_ref_expr,
           stmts_inside_closure,
           &self.cjs_wrapper_params(),
+          self.ctx.linking_info.shared_deferred_cjs_target.then_some(self.ctx.module.exec_order),
           self.ctx.options.profiler_names,
           &self.ctx.module.stable_id,
           self.ctx.linking_info.is_tla_or_contains_tla_dependency,
@@ -474,13 +472,28 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         ));
       }
       ModuleWrapperMode::InteropEsm(target) | ModuleWrapperMode::ExecutionOrder(target) => {
+        let group_kind = self.ctx.linking_info.concatenated_wrapped_module_kind;
         let old_body = program.body.take_in(self);
 
         let mut fn_stmts = allocator::Vec::new_in(self);
         let mut stmts_inside_closure = allocator::Vec::new_in(self);
+        if self.ctx.final_esm_init_metadata.initializes_namespace(self.ctx.idx) {
+          let Statement::VariableDeclaration(mut decl) =
+            declaration_of_module_namespace_object.remove(0)
+          else {
+            unreachable!("the namespace initializer starts with a variable declaration");
+          };
+          let (expr, bindings) = self
+            .var_declaration_to_expr_seq_and_bindings(&mut decl, TraverseState::TopLevel)
+            .expect("the namespace variable must be hoistable");
+          self.top_level_var_bindings.extend(bindings);
+          stmts_inside_closure.push(Statement::new_expression_statement(SPAN, expr, self));
+        }
 
         // Hoist all top-level "var" and "function" declarations out of the closure
-        old_body.into_iter().for_each(|mut stmt| match &mut stmt {
+        let mut dependency_count = stmts_inside_closure.len();
+        for (i, mut stmt) in old_body.into_iter().enumerate() {
+          match &mut stmt {
             ast::Statement::FunctionDeclaration(_) => {
               fn_stmts.push(stmt);
             }
@@ -494,8 +507,12 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
             }
             _ => {
               stmts_inside_closure.push(stmt);
+              if i < user_body_start {
+                dependency_count = stmts_inside_closure.len();
+              }
             }
-          });
+          }
+        }
 
         // Safety net for the `init_is_noop` predictive classifier (see
         // `generate_stage::compute_wrapped_esm_init_metadata`): if a module was flagged as
@@ -534,42 +551,40 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           ));
         }
 
-        let esm_ref = if self.ctx.options.profiler_names {
-          self.canonical_ref_for_runtime("__esm")
-        } else {
-          self.canonical_ref_for_runtime("__esmMin")
-        };
-        let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
-        let wrap_ref_name = self.canonical_name_for(target.wrapper_ref);
-
-        program.body.push(Statement::new_esm_wrapper_stmt(
-          EsmWrapperStmtOptions {
-            binding_name: wrap_ref_name,
-            esm_fn_expr: esm_ref_expr,
-            statements: stmts_inside_closure,
-            profiler_name: self
-              .ctx
-              .options
-              .profiler_names
-              .then_some(self.ctx.module.stable_id.as_str()),
-            call_kind: if self.ctx.options.optimization.is_pife_for_module_wrappers_enabled() {
-              EsmWrapperCallKind::Pife
-            } else {
-              EsmWrapperCallKind::Plain
-            },
-            body_kind: if self.ctx.linking_info.is_tla_or_contains_tla_dependency {
-              EsmWrapperBodyKind::Async
-            } else {
-              EsmWrapperBodyKind::Sync
-            },
-            decl_kind: if matches!(wrapper_mode, ModuleWrapperMode::ExecutionOrder(_)) {
-              EsmWrapperDeclKind::HoistedFunction
-            } else {
-              EsmWrapperDeclKind::Var
-            },
-          },
-          self,
-        ));
+        // The body of a root or a member of a deferred group stays after the declarations, with
+        // no wrapper. `render_esm` puts the bodies of the group in the wrapper of the root.
+        // See internal-docs/import-defer/implementation.md ("Deferred groups").
+        match group_kind {
+          ConcatenateWrappedModuleKind::None => {
+            self.push_esm_wrapper_stmt(
+              program,
+              target.wrapper_ref,
+              stmts_inside_closure,
+              dependency_count,
+              wrapper_mode,
+            );
+            // The chunk runs this deferred module at its place, as the build without `import
+            // defer` does (`ChunkGraph::deferred_modules_run_at_load`). The anchor of a moved
+            // module runs the call (`ChunkGraph::run_at_load_anchors`). Such a module is not in
+            // a deferred group (`group_deferred_modules`).
+            // See internal-docs/import-defer/implementation.md ("Run at load").
+            if self.ctx.chunk_graph.deferred_modules_run_at_load.contains(&self.ctx.idx)
+              && !self.ctx.chunk_graph.run_at_load_anchors.contains_key(&self.ctx.idx)
+            {
+              let init_call = self.wrapped_esm_init_call_expr(self.ctx.idx, SPAN, false, true);
+              program.body.push(Statement::new_expression_statement(SPAN, init_call, self));
+            }
+          }
+          ConcatenateWrappedModuleKind::Root | ConcatenateWrappedModuleKind::Inner => {
+            if matches!(group_kind, ConcatenateWrappedModuleKind::Root) {
+              let root_wrapper =
+                self.group_root_wrapper_text(program, target.wrapper_ref, wrapper_mode);
+              self.rendered_concatenated_wrapped_module_parts.root_wrapper = Some(root_wrapper);
+            }
+            group_body_start = Some(program.body.len());
+            program.body.extend(stmts_inside_closure);
+          }
+        }
       }
       ModuleWrapperMode::None => {
         program.body.splice(0..0, declaration_of_module_namespace_object);
@@ -579,9 +594,29 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
 
     self.append_order_cjs_carriers(program);
 
+    // The run-at-load modules that `plan_defer_declarations` moves before this module run
+    // here, at their place in the order of execution (`ChunkGraph::run_at_load_anchors`).
+    let anchors = &self.ctx.chunk_graph.run_at_load_anchors;
+    if !anchors.is_empty() {
+      for &module_idx in &self.ctx.chunk.modules {
+        if anchors.get(&module_idx) == Some(&self.ctx.idx) {
+          let init_call = self.wrapped_esm_init_call_expr(module_idx, SPAN, false, true);
+          program.body.push(Statement::new_expression_statement(SPAN, init_call, self));
+        }
+      }
+    }
+
     if self.json_module_inlined_prop.is_some() {
+      if let Some(body_start) = group_body_start.as_mut() {
+        *body_start = program.body[..*body_start]
+          .iter()
+          .filter(|stmt| !matches!(stmt, ast::Statement::EmptyStatement(_)))
+          .count();
+      }
       program.body.drain_filter(|item| matches!(item, ast::Statement::EmptyStatement(_)));
     }
+    // After the last change to the statements of the program.
+    self.rendered_concatenated_wrapped_module_parts.body_start = group_body_start;
   }
 
   fn visit_binding_identifier(&mut self, ident: &mut ast::BindingIdentifier<'ast>) {
@@ -648,6 +683,640 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_expression(&mut self, expr: &mut ast::Expression<'ast>) {
+    // This runs for each expression. A module without an access to a deferred namespace pays
+    // only for the empty check.
+    let deferred_target = if self.ctx.linking_info.deferred_access_targets.is_empty() {
+      None
+    } else {
+      self.prepare_deferred_access(expr)
+    };
+    self.visit_expression_body(expr);
+    if let Some(target) = deferred_target {
+      self.wrap_deferred_access(expr, target);
+    }
+  }
+
+  fn visit_jsx_closing_element(&mut self, it: &mut ast::JSXClosingElement<'ast>) {
+    // The opening element already reports an element name that can't be rewritten.
+    let reported = self.unsupported_jsx_element_names.len();
+    walk_js_mut::walk_jsx_closing_element(self, it);
+    self.unsupported_jsx_element_names.truncate(reported);
+  }
+
+  fn visit_jsx_element_name(&mut self, it: &mut ast::JSXElementName<'ast>) {
+    match it {
+      ast::JSXElementName::Identifier(ident) => {
+        walk_js_mut::walk_jsx_identifier(self, ident);
+      }
+      ast::JSXElementName::IdentifierReference(identifier_reference) => {
+        if let Some(new_expr) =
+          self.try_rewrite_identifier_reference_expr(identifier_reference, false)
+        {
+          match new_expr {
+            Expression::Identifier(ident_ref) => {
+              *it = ast::JSXElementName::IdentifierReference(ident_ref);
+            }
+            Expression::StaticMemberExpression(member_expr) => {
+              *it = ast::JSXElementName::MemberExpression(oxc::allocator::Box::new_in(
+                JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
+                self,
+              ));
+            }
+            Expression::ThisExpression(this_expr) => {
+              *it = ast::JSXElementName::ThisExpression(this_expr);
+            }
+            Expression::ComputedMemberExpression(_) => {
+              self.unsupported_jsx_element_names.push(identifier_reference.span);
+            }
+            _ => {
+              unreachable!(
+                "Should always rewrite to Identifier, StaticMemberExpression, ComputedMemberExpression, or ThisExpression for JsxElementName::IdentifierReference"
+              )
+            }
+          }
+        }
+      }
+      ast::JSXElementName::NamespacedName(jsx_namespace_name) => {
+        walk_js_mut::walk_jsx_namespaced_name(self, jsx_namespace_name);
+      }
+      ast::JSXElementName::MemberExpression(jsx_member_expression) => {
+        if let Some(ident) = jsx_member_expression.get_identifier() {
+          if let Some(new_expr) = self.try_rewrite_identifier_reference_expr(ident, false) {
+            match new_expr {
+              Expression::Identifier(ident_ref) => {
+                jsx_member_expression.object.rewrite_ident_reference(
+                  ast::JSXMemberExpressionObject::IdentifierReference(ident_ref),
+                );
+              }
+              Expression::StaticMemberExpression(member_expr) => {
+                jsx_member_expression.object.rewrite_ident_reference(
+                  ast::JSXMemberExpressionObject::MemberExpression(oxc::allocator::Box::new_in(
+                    // TODO: Currently only support `StaticMemberExpression`, `ThisExpression` and `IdentifierReference`.
+                    // In most of scenarios, it should be enough. The ultimate solution is create
+                    // an extra binding for the cjs property access then *Uppercase* the binding.
+                    JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
+                    self,
+                  )),
+                );
+              }
+              Expression::ThisExpression(this_expr) => {
+                *it = ast::JSXElementName::ThisExpression(this_expr);
+              }
+              Expression::ComputedMemberExpression(_) => {
+                self.unsupported_jsx_element_names.push(ident.span);
+              }
+              _ => {
+                unreachable!(
+                  "Should always rewrite to Identifier for JsxMemberExpression::get_identifier()"
+                )
+              }
+            }
+          }
+        }
+      }
+      ast::JSXElementName::ThisExpression(this_expression) => {
+        walk_js_mut::walk_this_expression(self, this_expression);
+      }
+    }
+  }
+
+  // foo.js `export const bar = { a: 0 }`
+  // main.js `import * as foo_exports from './foo.js';\n foo_exports.bar.a = 1;`
+  // The `foo_exports.bar.a` ast is `StaticMemberExpression(StaticMemberExpression)`, The outer StaticMemberExpression span is `foo_exports.bar.a`, the `visit_expression(Expression::MemberExpression)` is called with `foo_exports.bar`, the span is inner StaticMemberExpression.
+  fn visit_member_expression(&mut self, expr: &mut ast::MemberExpression<'ast>) {
+    if let Some(new_expr) = self.try_rewrite_member_expr(expr) {
+      match new_expr {
+        match_member_expression!(Expression) => {
+          *expr = new_expr.into_member_expression();
+        }
+        _ => {
+          unreachable!("Always rewrite to MemberExpression for nested MemberExpression")
+        }
+      }
+    } else {
+      walk_js_mut::walk_member_expression(self, expr);
+    }
+  }
+
+  fn visit_object_property(&mut self, prop: &mut ast::ObjectProperty<'ast>) {
+    // Ensure `{ a }` would be rewritten to `{ a: a$1 }` instead of `{ a$1 }`
+    if prop.shorthand {
+      if let ast::Expression::Identifier(id_ref) = &mut prop.value {
+        match self.generate_finalized_expr_for_reference(id_ref, false) {
+          Some(expr) => {
+            prop.value = expr;
+            // Oxc codegen prints `__proto__: value`, which sets the prototype, unless this flag stays set.
+            prop.shorthand = prop.key.is_specific_id("__proto__");
+          }
+          None => {
+            id_ref.reference_id.get_mut().take();
+          }
+        }
+      }
+    }
+
+    walk_js_mut::walk_object_property(self, prop);
+  }
+
+  fn visit_object_pattern(&mut self, pat: &mut ast::ObjectPattern<'ast>) {
+    self.rewrite_object_pat_shorthand(pat);
+
+    walk_js_mut::walk_object_pattern(self, pat);
+  }
+
+  fn visit_assignment_target_property(
+    &mut self,
+    property: &mut ast::AssignmentTargetProperty<'ast>,
+  ) {
+    if let ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(prop) = property {
+      if let Some(target) =
+        self.generate_finalized_simple_assignment_target_for_reference(&prop.binding)
+      {
+        let binding = if let Some(init) = prop.init.take() {
+          ast::AssignmentTargetMaybeDefault::new_assignment_target_with_default(
+            Span::default(),
+            ast::AssignmentTarget::from(target),
+            init,
+            self,
+          )
+        } else {
+          ast::AssignmentTargetMaybeDefault::from(target)
+        };
+        *property = ast::AssignmentTargetProperty::new_assignment_target_property_property(
+          Span::default(),
+          ast::PropertyKey::new_static_identifier(prop.span, prop.binding.name, self),
+          binding,
+          self,
+        );
+      } else {
+        prop.binding.reference_id.get_mut().take();
+      }
+    }
+
+    walk_js_mut::walk_assignment_target_property(self, property);
+  }
+
+  fn visit_simple_assignment_target(&mut self, target: &mut SimpleAssignmentTarget<'ast>) {
+    self.rewrite_simple_assignment_target(target);
+
+    walk_js_mut::walk_simple_assignment_target(self, target);
+  }
+
+  fn visit_assignment_expression(&mut self, it: &mut ast::AssignmentExpression<'ast>) {
+    if let AssignmentTarget::AssignmentTargetIdentifier(id) = &mut it.left {
+      self.process_keep_name_for_expression(
+        id.reference_id.get().map(KeepNameId::ReferenceId),
+        &mut it.right,
+      );
+    }
+    walk_js_mut::walk_assignment_expression(self, it);
+  }
+
+  fn visit_for_statement_init(&mut self, it: &mut ast::ForStatementInit<'ast>) {
+    walk_js_mut::walk_for_statement_init(self, it);
+    if self.state.contains(TraverseState::TopLevel)
+      && self.needs_hosted_top_level_binding
+      && let ast::ForStatementInit::VariableDeclaration(decl) = it
+    {
+      if let Some((expr, bindings)) =
+        self.var_declaration_to_expr_seq_and_bindings(decl, self.state)
+      {
+        self.top_level_var_bindings.extend(bindings);
+        *it = ast::ForStatementInit::from(expr);
+      }
+    }
+  }
+
+  fn visit_for_statement_left(&mut self, it: &mut ast::ForStatementLeft<'ast>) {
+    walk_js_mut::walk_for_statement_left(self, it);
+    // transform top level `for (var x of xs)` to `for (x of xs)` and hoist `x`
+    if self.state.contains(TraverseState::TopLevel)
+      && self.needs_hosted_top_level_binding
+      && let ast::ForStatementLeft::VariableDeclaration(decl) = it
+      && decl.kind.is_var()
+      && let Some(declarator) = decl.declarations.pop()
+    {
+      self
+        .top_level_var_bindings
+        .extend(declarator.id.get_binding_identifiers().iter().map(|id| id.name));
+      *it = ast::ForStatementLeft::from(declarator.id.into_assignment_target(self));
+    }
+  }
+
+  fn visit_declaration(&mut self, it: &mut ast::Declaration<'ast>) {
+    // keep_name transformation
+    match it {
+      ast::Declaration::VariableDeclaration(decl) => {
+        for decl in &mut decl.declarations {
+          let (BindingPattern::BindingIdentifier(id), Some(init)) = (&decl.id, decl.init.as_mut())
+          else {
+            continue;
+          };
+          self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
+        }
+      }
+      ast::Declaration::FunctionDeclaration(decl) => {
+        let keep_name_id =
+          decl.id.as_ref().and_then(|id| id.symbol_id.get().map(KeepNameId::SymbolId));
+        if let Some((insert_position, original_name, new_name)) =
+          self.process_fn(keep_name_id, keep_name_id)
+        {
+          self.keep_name_statement_to_insert.push((
+            insert_position,
+            original_name,
+            new_name,
+            false,
+          ));
+        }
+      }
+      ast::Declaration::ClassDeclaration(decl) => {
+        // need to insert `keep_names` helper, because `get_transformed_class_decl`
+        // will remove id in `class.id`
+        let keep_name_id =
+          decl.id.as_ref().and_then(|id| id.symbol_id.get().map(KeepNameId::SymbolId));
+        if let Some(element) = self.keep_name_helper_for_class(keep_name_id, &decl.body) {
+          decl.body.body.insert(0, element);
+        } else if !self.can_keep_class_name_in_class_body()
+          && self.keep_name_for_class(keep_name_id, &decl.body).is_some()
+          && let Some((insert_position, original_name, new_name)) =
+            self.process_fn(keep_name_id, keep_name_id)
+        {
+          let only_default = Self::class_body_has_unknown_static_key(&decl.body);
+          self.keep_name_statement_to_insert.push((
+            insert_position,
+            original_name,
+            new_name,
+            only_default,
+          ));
+        }
+        it.replace_with(|old| {
+          let ast::Declaration::ClassDeclaration(class_box) = old else { unreachable!() };
+          match self.get_transformed_class_decl(class_box) {
+            Ok(new_decl) => new_decl,
+            Err(class_box) => ast::Declaration::ClassDeclaration(class_box),
+          }
+        });
+        // Clear symbol_id on class expression's id to prevent visit_expression
+        // from inserting a duplicate __name call during walk
+        // (`it` is only a `VariableDeclaration` when the class was transformed above).
+        if let ast::Declaration::VariableDeclaration(var_decl) = it {
+          if let Some(declarator) = var_decl.declarations.first_mut() {
+            if let Some(ast::Expression::ClassExpression(class_expr)) = &mut declarator.init {
+              if let Some(id) = &mut class_expr.id {
+                id.symbol_id.get_mut().take();
+              }
+            }
+          }
+        }
+      }
+      ast::Declaration::TSTypeAliasDeclaration(_)
+      | ast::Declaration::TSInterfaceDeclaration(_)
+      | ast::Declaration::TSEnumDeclaration(_)
+      | ast::Declaration::TSExternalModuleDeclaration(_)
+      | ast::Declaration::TSNamespaceDeclaration(_)
+      | ast::Declaration::TSImportEqualsDeclaration(_)
+      | ast::Declaration::TSGlobalDeclaration(_) => unreachable!(),
+    }
+
+    walk_js_mut::walk_declaration(self, it);
+  }
+}
+
+/// Check if an expression tree contains any optional member accesses (`?.`).
+fn has_optional_member_access(expr: &Expression) -> bool {
+  let mut cur = expr;
+  loop {
+    match cur {
+      Expression::StaticMemberExpression(e) => {
+        if e.optional {
+          return true;
+        }
+        cur = &e.object;
+      }
+      Expression::ComputedMemberExpression(e) => {
+        if e.optional {
+          return true;
+        }
+        cur = &e.object;
+      }
+      _ => return false,
+    }
+  }
+}
+
+impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
+  /// `function init_foo() { return (init_foo = __esmMin(() => { <statements> }))(); }` or the
+  /// `var` form, at the end of `program`.
+  fn push_esm_wrapper_stmt(
+    &mut self,
+    program: &mut ast::Program<'ast>,
+    wrapper_ref: SymbolRef,
+    statements: allocator::Vec<'ast, Statement<'ast>>,
+    dependency_count: usize,
+    wrapper_mode: ModuleWrapperMode,
+  ) {
+    let async_deps = self.async_dep_inits.take();
+    let use_esm_async = async_deps.is_some();
+    let esm_ref = if use_esm_async {
+      self.canonical_ref_for_runtime("__esmAsync")
+    } else {
+      self.esm_wrapper_runtime_ref()
+    };
+    let async_body = if use_esm_async {
+      self.ctx.linking_info.has_own_tla
+    } else {
+      self.ctx.linking_info.is_tla_or_contains_tla_dependency
+    };
+    let (esm_ref_expr, _) = self.finalized_expr_for_symbol_ref(esm_ref, false, false);
+    let wrap_ref_name = self.canonical_name_for(wrapper_ref);
+    program.body.push(Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: wrap_ref_name,
+        esm_fn_expr: esm_ref_expr,
+        statements,
+        profiler_name: self
+          .ctx
+          .options
+          .profiler_names
+          .then_some(self.ctx.module.stable_id.as_str()),
+        call_kind: if self.ctx.options.optimization.is_pife_for_module_wrappers_enabled()
+          || (self.ctx.linking_info.wrapped_by_import_defer
+            && self.ctx.options.optimization.is_pife_for_deferred_module_wrappers_enabled())
+        {
+          EsmWrapperCallKind::Pife
+        } else {
+          EsmWrapperCallKind::Plain
+        },
+        body_kind: if async_body { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
+        decl_kind: self.esm_wrapper_decl_kind(wrapper_mode),
+        state: self.esm_wrapper_state(dependency_count),
+        async_deps: async_deps.unwrap_or_else(|| allocator::Vec::new_in(self)),
+      },
+      self,
+    ));
+  }
+
+  /// The text of the init wrapper of the root of a deferred group, before and after its closure
+  /// body. The renderer writes the code of the group between the two parts. The wrapper is
+  /// printed with an empty closure, so the text has no code of the module, and its only `{}` is
+  /// the closure body.
+  fn group_root_wrapper_text(
+    &mut self,
+    program: &mut ast::Program<'ast>,
+    wrapper_ref: SymbolRef,
+    wrapper_mode: ModuleWrapperMode,
+  ) -> (String, String) {
+    debug_assert!(
+      !self.ctx.linking_info.is_tla_or_contains_tla_dependency,
+      "the root of a deferred group has a synchronous wrapper"
+    );
+    self.push_esm_wrapper_stmt(program, wrapper_ref, allocator::Vec::new_in(self), 0, wrapper_mode);
+    let wrapper = program.body.pop().expect("`push_esm_wrapper_stmt` pushes one statement");
+    let text = wrapper.to_output_source_string(self.ctx.options.charset.is_ascii());
+    let text = text.trim_end();
+    debug_assert_eq!(text.matches("{}").count(), 1, "one empty body in the wrapper: {text}");
+    let body_start = text.find("{}").expect("the wrapper has an empty closure body") + 1;
+    (text[..body_start].to_string(), text[body_start..].to_string())
+  }
+
+  /// Returns the hoisted form `function init_x()` for each module with
+  /// `ModuleWrapperMode::ExecutionOrder` and for each module of a deferred closure. A call of
+  /// `init_x` can run before the declaration of the module, for example from a member of a module
+  /// cycle that the order puts first. A hoisted function is callable at such a call.
+  /// `var init_x = ...` is not. A deferred access calls `init_x` at the position of the access, so
+  /// the hoisted form does not depend on the position of the declaration. The cost: the module
+  /// code sees the `arguments` of `init_x`, and direct `eval` code sees its function context.
+  fn esm_wrapper_decl_kind(&self, wrapper_mode: ModuleWrapperMode) -> EsmWrapperDeclKind {
+    if matches!(wrapper_mode, ModuleWrapperMode::ExecutionOrder(_))
+      || (self.ctx.linking_info.wrapped_by_import_defer
+        && !self.ctx.linking_info.needs_lexical_esm_wrapper)
+    {
+      EsmWrapperDeclKind::HoistedFunction
+    } else {
+      EsmWrapperDeclKind::Var
+    }
+  }
+
+  /// Choose the readiness check for a deferred observation. Other wrappers use the ordinary
+  /// helper for the configured profiler mode.
+  fn esm_wrapper_runtime_ref(&self) -> SymbolRef {
+    if self.ctx.linking_info.deferred_self_check {
+      self.canonical_ref_for_runtime("__esmSync")
+    } else if self.ctx.linking_info.import_defer_tracked_deps.is_some() {
+      self.canonical_ref_for_runtime("__esmState")
+    } else if self.ctx.options.profiler_names {
+      self.canonical_ref_for_runtime("__esm")
+    } else {
+      self.canonical_ref_for_runtime("__esmMin")
+    }
+  }
+
+  /// The `__esmState` wrapper of a tracked module (`import defer`): its dependency list
+  /// `() => [init_y, ...]` (the init functions of the tracked modules that it requests, for the
+  /// ready check of a deferred access), its own top-level await, and, for an async body,
+  /// `__esmEnd` and `__esmFail`.
+  fn esm_wrapper_state(&self, dependency_count: usize) -> Option<EsmWrapperState<'ast>> {
+    let deps = self.ctx.linking_info.import_defer_tracked_deps.as_ref()?;
+    Some(EsmWrapperState {
+      deps: self.deferred_deps_callback(deps),
+      dependency_count,
+      own_tla: self.ctx.module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
+      end_and_fail: self.ctx.linking_info.is_tla_or_contains_tla_dependency.then(|| {
+        (
+          self.finalized_expr_for_runtime_symbol("__esmEnd"),
+          self.finalized_expr_for_runtime_symbol("__esmFail"),
+        )
+      }),
+    })
+  }
+
+  /// The readiness walk asks this hoisted function for its record. Eager initialization uses
+  /// only real module wrappers or separate `eager_*` helpers, so this record stays unevaluated
+  /// and always leads to its dependencies. When the barrel also owns an async `eager_*` helper,
+  /// prepend it so `__esmPrepare` and `__esmDefer` observe state `4` (`evaluating-async`) while
+  /// the helper is still settling after its TLA leaves complete.
+  pub(super) fn shared_deferred_deps_stmt(&self, symbol: SymbolRef) -> Statement<'ast> {
+    let async_eager_init = self
+      .ctx
+      .linking_info
+      .is_tla_or_contains_tla_dependency
+      .then(|| self.ctx.linking_info.shared_deferred_eager_init.as_ref().map(|eager| eager.symbol))
+      .flatten();
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements: allocator::Vec::new_in(self),
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: EsmWrapperBodyKind::Sync,
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback_with_leading(
+            async_eager_init,
+            self.ctx.linking_info.import_defer_tracked_deps.as_ref().unwrap(),
+          ),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: None,
+        }),
+        async_deps: allocator::Vec::new_in(self),
+      },
+      self,
+    )
+  }
+
+  /// Hoisted eager initializer shared by importers of a removed tracked barrel. Kept separate from
+  /// `shared_deferred_deps_stmt` so eager calls never complete the readiness lookup.
+  pub(super) fn shared_deferred_eager_init_stmt(
+    &self,
+    eager_init: &SharedDeferredEagerInit,
+  ) -> Statement<'ast> {
+    let is_tla = self.ctx.linking_info.is_tla_or_contains_tla_dependency;
+    let mut statements = allocator::Vec::with_capacity_in(eager_init.targets.len(), self);
+    for &target_idx in &eager_init.targets {
+      let target_meta = &self.ctx.linking_infos[target_idx];
+      let (init_ref, is_tracked, tla_tainted, mark_pure) =
+        if let Some(nested) = &target_meta.shared_deferred_eager_init {
+          (nested.symbol, true, target_meta.is_tla_or_contains_tla_dependency, false)
+        } else {
+          let target = self
+            .ctx
+            .order_wrap_state
+            .esm_init_target(target_idx, target_meta)
+            .expect("shared deferred eager init target should have a wrapper");
+          (
+            target.wrapper_ref,
+            target_meta.import_defer_tracked_deps.is_some(),
+            target.tla_tainted,
+            self.ctx.final_esm_init_metadata.init_is_noop(target_idx),
+          )
+        };
+      let call = self.tracked_init_call_expr(
+        init_ref,
+        is_tracked,
+        tla_tainted,
+        Some(eager_init.symbol),
+        mark_pure,
+        SPAN,
+      );
+      statements.push(Statement::new_expression_statement(SPAN, call, self));
+    }
+    Statement::new_esm_wrapper_stmt(
+      EsmWrapperStmtOptions {
+        binding_name: self.canonical_name_for(eager_init.symbol),
+        esm_fn_expr: self.finalized_expr_for_runtime_symbol("__esmState"),
+        statements,
+        profiler_name: None,
+        call_kind: EsmWrapperCallKind::Plain,
+        body_kind: if is_tla { EsmWrapperBodyKind::Async } else { EsmWrapperBodyKind::Sync },
+        decl_kind: EsmWrapperDeclKind::HoistedFunction,
+        state: Some(EsmWrapperState {
+          deps: self.deferred_deps_callback(&[]),
+          dependency_count: 0,
+          own_tla: false,
+          end_and_fail: is_tla.then(|| {
+            (
+              self.finalized_expr_for_runtime_symbol("__esmEnd"),
+              self.finalized_expr_for_runtime_symbol("__esmFail"),
+            )
+          }),
+        }),
+        async_deps: allocator::Vec::new_in(self),
+      },
+      self,
+    )
+  }
+
+  fn deferred_deps_callback(&self, deps: &[rolldown_common::ModuleIdx]) -> Expression<'ast> {
+    self.deferred_deps_callback_with_leading(None, deps)
+  }
+
+  fn deferred_deps_callback_with_leading(
+    &self,
+    leading: Option<SymbolRef>,
+    deps: &[rolldown_common::ModuleIdx],
+  ) -> Expression<'ast> {
+    let elements = leading
+      .into_iter()
+      .chain(deps.iter().filter_map(|&dep| self.ctx.linking_infos[dep].deferred_readiness_ref()))
+      .map(|wrapper_ref| self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0.into());
+    let array =
+      Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self);
+    Expression::new_arrow_returning(array, self)
+  }
+
+  /// The deferred access of `expr`, if any, together with the number of source member accesses
+  /// that survive rewriting. For `'foo' in ns` with a CommonJS module, it also makes the right
+  /// side read `import_x`.
+  #[cold]
+  #[inline(never)]
+  fn prepare_deferred_access(
+    &self,
+    expr: &mut ast::Expression<'ast>,
+  ) -> Option<PreparedDeferredAccess> {
+    let (node_id, access) = self.deferred_access_target(expr)?;
+    if let DeferredAccess::Cjs(rec_idx) = access
+      && let ast::Expression::BinaryExpression(binary_expr) = expr
+    {
+      // `'foo' in ns` reads `import_x`. `ns` links to the deferred namespace object.
+      let namespace_ref = self.ctx.module.import_records[rec_idx].namespace_ref;
+      binary_expr.right =
+        Expression::new_id_ref_expr(SPAN, self.canonical_name_for(namespace_ref), self);
+    }
+    let surviving_props = self.deferred_access_surviving_props(expr, node_id);
+    Some(PreparedDeferredAccess { access, surviving_props })
+  }
+
+  /// The deferred module that an access to a deferred namespace (`ns.foo`, `'foo' in ns`)
+  /// evaluates first, along with the AST node ID used for member-expression resolution.
+  fn deferred_access_target(
+    &self,
+    expr: &ast::Expression<'ast>,
+  ) -> Option<(oxc::syntax::node::NodeId, DeferredAccess)> {
+    let node_id = match expr {
+      ast::Expression::BinaryExpression(binary_expr) => binary_expr.node_id(),
+      ast::Expression::ChainExpression(chain_expr) => {
+        chain_expr.expression.as_member_expression()?.node_id()
+      }
+      _ => expr.as_member_expression()?.node_id(),
+    };
+    let access = self.ctx.linking_info.deferred_access_targets.get(&node_id).copied()?;
+    Some((node_id, access))
+  }
+
+  /// Number of source member accesses that survive rewriting of `expr`, excluding any member
+  /// accesses introduced by finalizing the resolved binding itself (such as `require_dep.read` in
+  /// CJS cross-chunk output or `import_source.read` for a re-exported CommonJS binding).
+  fn deferred_access_surviving_props(
+    &self,
+    expr: &ast::Expression<'ast>,
+    node_id: oxc::syntax::node::NodeId,
+  ) -> usize {
+    if matches!(expr, ast::Expression::BinaryExpression(_)) {
+      return 0;
+    }
+    match self.ctx.linking_info.resolved_member_expr_refs.get(&node_id) {
+      Some(resolution) => {
+        if resolution.resolved.is_none()
+          || resolution
+            .target_commonjs_exported_symbol
+            .is_some_and(|(sym, _)| self.ctx.constant_value_map.contains_key(&sym))
+        {
+          resolution.prop_and_related_span_list.len().saturating_sub(1)
+        } else {
+          resolution.prop_and_related_span_list.len()
+        }
+      }
+      None => member_chain_depth(expr),
+    }
+  }
+
+  /// The body of `visit_expression`. It has one call site. `inline(always)` keeps it in
+  /// `visit_expression`, so that an expression does not cost a second call.
+  #[expect(clippy::inline_always, reason = "the finalizer calls this for each expression")]
+  #[inline(always)]
+  fn visit_expression_body(&mut self, expr: &mut ast::Expression<'ast>) {
     if self.try_finalize_constant_expression(expr) {
       return;
     }
@@ -703,6 +1372,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
                     fn_expr,
                     finalized_callee,
                     true,
+                    false,
                     self,
                   )
                 });
@@ -729,8 +1399,22 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           tagged.tag = new_tag;
         }
       }
+      // `import.source()`, see internal-docs/source-phase-imports/implementation.md
+      ast::Expression::ImportExpression(import_expr)
+        if matches!(import_expr.phase, Some(ast::ImportPhase::Source)) =>
+      {
+        if self.try_rewrite_source_phase_import_expression(expr) {
+          return;
+        }
+      }
       // inline dynamic import
       ast::Expression::ImportExpression(import_expr) => {
+        // The rewrites of `import.defer()` read the phase from the import record. A path that
+        // keeps the `import()` expression (a non-literal specifier, or a build that lowers the
+        // deferred imports) evaluates the module like `import()`.
+        if matches!(import_expr.phase, Some(ast::ImportPhase::Defer)) {
+          import_expr.phase = None;
+        }
         if let Some(new_expr) = self.try_rewrite_inline_dynamic_import_expr(import_expr) {
           *expr = new_expr;
         }
@@ -866,298 +1550,143 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     walk_js_mut::walk_expression(self, expr);
   }
 
-  fn visit_jsx_closing_element(&mut self, it: &mut ast::JSXClosingElement<'ast>) {
-    // The opening element already reports an element name that can't be rewritten.
-    let reported = self.unsupported_jsx_element_names.len();
-    walk_js_mut::walk_jsx_closing_element(self, it);
-    self.unsupported_jsx_element_names.truncate(reported);
-  }
-
-  fn visit_jsx_element_name(&mut self, it: &mut ast::JSXElementName<'ast>) {
-    match it {
-      ast::JSXElementName::Identifier(ident) => {
-        walk_js_mut::walk_jsx_identifier(self, ident);
-      }
-      ast::JSXElementName::IdentifierReference(identifier_reference) => {
-        if let Some(new_expr) =
-          self.try_rewrite_identifier_reference_expr(identifier_reference, false)
-        {
-          match new_expr {
-            Expression::Identifier(ident_ref) => {
-              *it = ast::JSXElementName::IdentifierReference(ident_ref);
-            }
-            Expression::StaticMemberExpression(member_expr) => {
-              *it = ast::JSXElementName::MemberExpression(oxc::allocator::Box::new_in(
-                JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
-                self,
-              ));
-            }
-            Expression::ThisExpression(this_expr) => {
-              *it = ast::JSXElementName::ThisExpression(this_expr);
-            }
-            Expression::ComputedMemberExpression(_) => {
-              self.unsupported_jsx_element_names.push(identifier_reference.span);
-            }
-            _ => {
-              unreachable!(
-                "Should always rewrite to Identifier, StaticMemberExpression, ComputedMemberExpression, or ThisExpression for JsxElementName::IdentifierReference"
-              )
-            }
-          }
-        }
-      }
-      ast::JSXElementName::NamespacedName(jsx_namespace_name) => {
-        walk_js_mut::walk_jsx_namespaced_name(self, jsx_namespace_name);
-      }
-      ast::JSXElementName::MemberExpression(jsx_member_expression) => {
-        if let Some(ident) = jsx_member_expression.get_identifier() {
-          if let Some(new_expr) = self.try_rewrite_identifier_reference_expr(ident, false) {
-            match new_expr {
-              Expression::Identifier(ident_ref) => {
-                jsx_member_expression.object.rewrite_ident_reference(
-                  ast::JSXMemberExpressionObject::IdentifierReference(ident_ref),
-                );
-              }
-              Expression::StaticMemberExpression(member_expr) => {
-                jsx_member_expression.object.rewrite_ident_reference(
-                  ast::JSXMemberExpressionObject::MemberExpression(oxc::allocator::Box::new_in(
-                    // TODO: Currently only support `StaticMemberExpression`, `ThisExpression` and `IdentifierReference`.
-                    // In most of scenarios, it should be enough. The ultimate solution is create
-                    // an extra binding for the cjs property access then *Uppercase* the binding.
-                    JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
-                    self,
-                  )),
-                );
-              }
-              Expression::ThisExpression(this_expr) => {
-                *it = ast::JSXElementName::ThisExpression(this_expr);
-              }
-              Expression::ComputedMemberExpression(_) => {
-                self.unsupported_jsx_element_names.push(ident.span);
-              }
-              _ => {
-                unreachable!(
-                  "Should always rewrite to Identifier for JsxMemberExpression::get_identifier()"
-                )
-              }
-            }
-          }
-        }
-      }
-      ast::JSXElementName::ThisExpression(this_expression) => {
-        walk_js_mut::walk_this_expression(self, this_expression);
-      }
-    }
-  }
-
-  // foo.js `export const bar = { a: 0 }`
-  // main.js `import * as foo_exports from './foo.js';\n foo_exports.bar.a = 1;`
-  // The `foo_exports.bar.a` ast is `StaticMemberExpression(StaticMemberExpression)`, The outer StaticMemberExpression span is `foo_exports.bar.a`, the `visit_expression(Expression::MemberExpression)` is called with `foo_exports.bar`, the span is inner StaticMemberExpression.
-  fn visit_member_expression(&mut self, expr: &mut ast::MemberExpression<'ast>) {
-    if let Some(new_expr) = self.try_rewrite_member_expr(expr) {
-      match new_expr {
-        match_member_expression!(Expression) => {
-          *expr = new_expr.into_member_expression();
-        }
-        _ => {
-          unreachable!("Always rewrite to MemberExpression for nested MemberExpression")
-        }
-      }
-    } else {
-      walk_js_mut::walk_member_expression(self, expr);
-    }
-  }
-
-  fn visit_object_property(&mut self, prop: &mut ast::ObjectProperty<'ast>) {
-    // Ensure `{ a }` would be rewritten to `{ a: a$1 }` instead of `{ a$1 }`
-    if prop.shorthand {
-      if let ast::Expression::Identifier(id_ref) = &mut prop.value {
-        match self.generate_finalized_expr_for_reference(id_ref, false) {
-          Some(expr) => {
-            prop.value = expr;
-            prop.shorthand = false;
-          }
-          None => {
-            id_ref.reference_id.get_mut().take();
-          }
-        }
-      }
-    }
-
-    walk_js_mut::walk_object_property(self, prop);
-  }
-
-  fn visit_object_pattern(&mut self, pat: &mut ast::ObjectPattern<'ast>) {
-    self.rewrite_object_pat_shorthand(pat);
-
-    walk_js_mut::walk_object_pattern(self, pat);
-  }
-
-  fn visit_assignment_target_property(
-    &mut self,
-    property: &mut ast::AssignmentTargetProperty<'ast>,
+  /// The access evaluates the deferred module `x` first. When source member accesses survive
+  /// rewriting (`obj.method`, `obj?.method`, `(void 0)?.method`, `null?.method`), the evaluation
+  /// attaches below those surviving accesses so member calls keep `this` and optional chains keep
+  /// short-circuiting, without walking into generated binding reads (`require_dep.read`,
+  /// `import_source.read`) that would turn a chunk or CommonJS exports object into a call receiver.
+  /// - ESM `x`: `(init_x(), obj).method` / `(init_x(), require_x.obj).method` when source member
+  ///   accesses survive, or `(init_x(), <access>)` when resolution consumed the whole source chain.
+  /// - CommonJS `x`: `(import_x || (import_x = __toESM(require_x()))).foo`. The import statement
+  ///   declares `import_x` with no value. The first access assigns it, so that all accesses read
+  ///   one namespace object. When the chain starts at `import_x`, the evaluation replaces that root;
+  ///   when an inlined constant replaced `import_x`, the evaluation wraps the chain root as
+  ///   `(<evaluate>, <root>).foo`. An access with no chain (`'foo' in ns`, a bare inlined export)
+  ///   uses `(import_x || (import_x = __toESM(require_x())), <access>)`. For a shared bundled
+  ///   module `import_x` holds the reader, so an `in` check needs its return value as the RHS.
+  fn wrap_deferred_access(
+    &self,
+    expr: &mut ast::Expression<'ast>,
+    prepared: PreparedDeferredAccess,
   ) {
-    if let ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(prop) = property {
-      if let Some(target) =
-        self.generate_finalized_simple_assignment_target_for_reference(&prop.binding)
-      {
-        let binding = if let Some(init) = prop.init.take() {
-          ast::AssignmentTargetMaybeDefault::new_assignment_target_with_default(
-            Span::default(),
-            ast::AssignmentTarget::from(target),
-            init,
-            self,
-          )
+    let (evaluate, cjs_namespace_name) = match prepared.access {
+      DeferredAccess::Cjs(rec_idx) => {
+        let Some((binding, shared)) = self.cjs_deferred_namespace_binding(rec_idx) else { return };
+        let evaluate = if shared {
+          let read = Expression::new_call_expression(SPAN, binding, None, [], false, self);
+          if let ast::Expression::BinaryExpression(binary) = expr
+            && binary.operator == ast::BinaryOperator::In
+          {
+            binary.right = read;
+            return;
+          }
+          read
         } else {
-          ast::AssignmentTargetMaybeDefault::from(target)
+          binding
         };
-        *property = ast::AssignmentTargetProperty::new_assignment_target_property_property(
-          Span::default(),
-          ast::PropertyKey::new_static_identifier(prop.span, prop.binding.name, self),
-          binding,
-          false,
-          self,
-        );
-      } else {
-        prop.binding.reference_id.get_mut().take();
+        let namespace_name =
+          self.canonical_name_for(self.ctx.module.import_records[rec_idx].namespace_ref);
+        (evaluate, Some(namespace_name))
       }
-    }
-
-    walk_js_mut::walk_assignment_target_property(self, property);
-  }
-
-  fn visit_simple_assignment_target(&mut self, target: &mut SimpleAssignmentTarget<'ast>) {
-    self.rewrite_simple_assignment_target(target);
-
-    walk_js_mut::walk_simple_assignment_target(self, target);
-  }
-
-  fn visit_assignment_expression(&mut self, it: &mut ast::AssignmentExpression<'ast>) {
-    if let AssignmentTarget::AssignmentTargetIdentifier(id) = &mut it.left {
-      self.process_keep_name_for_expression(
-        id.reference_id.get().map(KeepNameId::ReferenceId),
-        &mut it.right,
-      );
-    }
-    walk_js_mut::walk_assignment_expression(self, it);
-  }
-
-  fn visit_for_statement_init(&mut self, it: &mut ast::ForStatementInit<'ast>) {
-    walk_js_mut::walk_for_statement_init(self, it);
-    if self.state.contains(TraverseState::TopLevel)
-      && self.needs_hosted_top_level_binding
-      && let ast::ForStatementInit::VariableDeclaration(decl) = it
-    {
-      if let Some((expr, bindings)) =
-        self.var_declaration_to_expr_seq_and_bindings(decl, self.state)
-      {
-        self.top_level_var_bindings.extend(bindings);
-        *it = ast::ForStatementInit::from(expr);
-      }
-    }
-  }
-
-  fn visit_for_statement_left(&mut self, it: &mut ast::ForStatementLeft<'ast>) {
-    walk_js_mut::walk_for_statement_left(self, it);
-    // transform top level `for (var x of xs)` to `for (x of xs)` and hoist `x`
-    if self.state.contains(TraverseState::TopLevel)
-      && self.needs_hosted_top_level_binding
-      && let ast::ForStatementLeft::VariableDeclaration(decl) = it
-      && decl.kind.is_var()
-      && let Some(declarator) = decl.declarations.pop()
-    {
-      self
-        .top_level_var_bindings
-        .extend(declarator.id.get_binding_identifiers().iter().map(|id| id.name));
-      *it = ast::ForStatementLeft::from(declarator.id.into_assignment_target(self));
-    }
-  }
-
-  fn visit_declaration(&mut self, it: &mut ast::Declaration<'ast>) {
-    // keep_name transformation
-    match it {
-      ast::Declaration::VariableDeclaration(decl) => {
-        for decl in &mut decl.declarations {
-          let (BindingPattern::BindingIdentifier(id), Some(init)) = (&decl.id, decl.init.as_mut())
-          else {
-            continue;
-          };
-          self.process_keep_name_for_expression(id.symbol_id.get().map(KeepNameId::SymbolId), init);
-        }
-      }
-      ast::Declaration::FunctionDeclaration(decl) => {
-        let keep_name_id =
-          decl.id.as_ref().and_then(|id| id.symbol_id.get().map(KeepNameId::SymbolId));
-        if let Some((insert_position, original_name, new_name)) =
-          self.process_fn(keep_name_id, keep_name_id)
+      DeferredAccess::Esm(target) => {
+        // A module without a wrapper has no visible evaluation, for example a JSON module.
+        if self
+          .ctx
+          .order_wrap_state
+          .esm_init_target(target, &self.ctx.linking_infos[target])
+          .is_none()
         {
-          self.keep_name_statement_to_insert.push((insert_position, original_name, new_name));
+          return;
         }
+        (self.deferred_init_call_expr(target), None)
       }
-      ast::Declaration::ClassDeclaration(decl) => {
-        // need to insert `keep_names` helper, because `get_transformed_class_decl`
-        // will remove id in `class.id`
-        let keep_name_id =
-          decl.id.as_ref().and_then(|id| id.symbol_id.get().map(KeepNameId::SymbolId));
-        if let Some(element) = self.keep_name_helper_for_class(keep_name_id, &decl.body) {
-          decl.body.body.insert(0, element);
-        } else if !self.can_keep_class_name_in_class_body()
-          && self.keep_name_for_class(keep_name_id, &decl.body).is_some()
-          && let Some(insert) = self.process_fn(keep_name_id, keep_name_id)
+    };
+    let target = match member_chain_target(expr, prepared.surviving_props) {
+      Some(root) => {
+        if let Some(namespace_name) = cjs_namespace_name
+          && matches!(root, ast::Expression::Identifier(ident) if ident.name == namespace_name)
         {
-          self.keep_name_statement_to_insert.push(insert);
+          *root = ast::Expression::new_parenthesized_expression(SPAN, evaluate, self);
+          return;
         }
-        it.replace_with(|old| {
-          let ast::Declaration::ClassDeclaration(class_box) = old else { unreachable!() };
-          match self.get_transformed_class_decl(class_box) {
-            Ok(new_decl) => new_decl,
-            Err(class_box) => ast::Declaration::ClassDeclaration(class_box),
-          }
-        });
-        // Clear symbol_id on class expression's id to prevent visit_expression
-        // from inserting a duplicate __name call during walk
-        // (`it` is only a `VariableDeclaration` when the class was transformed above).
-        if let ast::Declaration::VariableDeclaration(var_decl) = it {
-          if let Some(declarator) = var_decl.declarations.first_mut() {
-            if let Some(ast::Expression::ClassExpression(class_expr)) = &mut declarator.init {
-              if let Some(id) = &mut class_expr.id {
-                id.symbol_id.get_mut().take();
-              }
-            }
-          }
-        }
+        root
       }
-      ast::Declaration::TSTypeAliasDeclaration(_)
-      | ast::Declaration::TSInterfaceDeclaration(_)
-      | ast::Declaration::TSEnumDeclaration(_)
-      | ast::Declaration::TSExternalModuleDeclaration(_)
-      | ast::Declaration::TSNamespaceDeclaration(_)
-      | ast::Declaration::TSImportEqualsDeclaration(_)
-      | ast::Declaration::TSGlobalDeclaration(_) => unreachable!(),
-    }
-
-    walk_js_mut::walk_declaration(self, it);
+      None => expr,
+    };
+    let access = target.take_in(self);
+    *target = ast::Expression::new_parenthesized_expression(
+      SPAN,
+      ast::Expression::new_sequence_expression(
+        SPAN,
+        allocator::Vec::from_array_in([evaluate, access], self),
+        self,
+      ),
+      self,
+    );
   }
 }
 
-/// Check if an expression tree contains any optional member accesses (`?.`).
-fn has_optional_member_access(expr: &Expression) -> bool {
-  let mut cur = expr;
-  loop {
-    match cur {
-      Expression::StaticMemberExpression(e) => {
-        if e.optional {
-          return true;
-        }
-        cur = &e.object;
-      }
-      Expression::ComputedMemberExpression(e) => {
-        if e.optional {
-          return true;
-        }
-        cur = &e.object;
-      }
-      _ => return false,
+#[derive(Clone, Copy)]
+struct PreparedDeferredAccess {
+  access: DeferredAccess,
+  surviving_props: usize,
+}
+
+fn has_member_object(expr: &ast::Expression<'_>) -> bool {
+  match expr {
+    ast::Expression::StaticMemberExpression(_) | ast::Expression::ComputedMemberExpression(_) => {
+      true
     }
+    ast::Expression::ChainExpression(chain) => matches!(
+      chain.expression,
+      ast::ChainElement::StaticMemberExpression(_) | ast::ChainElement::ComputedMemberExpression(_)
+    ),
+    _ => false,
   }
+}
+
+fn member_chain_depth(mut cur: &ast::Expression<'_>) -> usize {
+  let mut depth = 0;
+  loop {
+    cur = match cur {
+      ast::Expression::StaticMemberExpression(member) => &member.object,
+      ast::Expression::ComputedMemberExpression(member) => &member.object,
+      ast::Expression::ChainExpression(chain) => match &chain.expression {
+        ast::ChainElement::StaticMemberExpression(member) => &member.object,
+        ast::ChainElement::ComputedMemberExpression(member) => &member.object,
+        _ => return depth,
+      },
+      _ => return depth,
+    };
+    depth += 1;
+  }
+}
+
+/// Walks at most `surviving_props` surviving source member accesses down `expr` and returns the
+/// object expression where the deferred evaluation should attach. Returns `None` when
+/// `surviving_props == 0` (resolution consumed the whole source chain, so any remaining member
+/// access is a generated binding read) or when `expr` is not a member chain.
+fn member_chain_target<'a, 'ast>(
+  mut cur: &'a mut ast::Expression<'ast>,
+  surviving_props: usize,
+) -> Option<&'a mut ast::Expression<'ast>> {
+  if surviving_props == 0 || !has_member_object(cur) {
+    return None;
+  }
+  for _ in 0..surviving_props {
+    if !has_member_object(cur) {
+      break;
+    }
+    cur = match cur {
+      ast::Expression::StaticMemberExpression(member) => &mut member.object,
+      ast::Expression::ComputedMemberExpression(member) => &mut member.object,
+      ast::Expression::ChainExpression(chain) => match &mut chain.expression {
+        ast::ChainElement::StaticMemberExpression(member) => &mut member.object,
+        ast::ChainElement::ComputedMemberExpression(member) => &mut member.object,
+        _ => unreachable!(),
+      },
+      _ => unreachable!(),
+    };
+  }
+  Some(cur)
 }

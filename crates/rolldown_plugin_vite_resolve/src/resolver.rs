@@ -185,7 +185,7 @@ fn get_resolve_options(
 
   oxc_resolver::ResolveOptions {
     tsconfig: base_options.tsconfig_paths.then(|| {
-      base_options.tsconfig.as_ref().map_or(TsconfigDiscovery::Auto, |config_file| {
+      base_options.tsconfig.as_ref().map_or(TsconfigDiscovery::AutoStrict, |config_file| {
         TsconfigDiscovery::Manual(TsconfigOptions {
           config_file: config_file.clone(),
           references: TsconfigReferences::Auto,

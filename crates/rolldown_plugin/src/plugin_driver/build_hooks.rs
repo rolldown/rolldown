@@ -3,12 +3,14 @@ use std::sync::Arc;
 use super::skipped_by_hook_filter;
 use crate::{
   HookBuildEndArgs, HookFilterArgs, HookLoadArgs, HookLoadReturn, HookNoopReturn,
-  HookResolveIdArgs, HookResolveIdReturn, HookTransformArgs, LoadPluginContext, PluginContext,
-  PluginDriver, TransformPluginContext,
+  HookResolveIdArgs, HookResolveIdReturn, HookTransformArgs, LoadPluginContext, PluginDriver,
+  TransformPluginContext,
   pluginable::HookTransformAstReturn,
   types::{
     hook_resolve_id_skipped::HookResolveIdSkipped, hook_transform_ast_args::HookTransformAstArgs,
+    module_cache_recorder::SharedModuleCacheRecorder,
   },
+  utils::normalize_transform_sourcemap::normalize_transform_sourcemap,
 };
 use anyhow::{Context, Result};
 use arcstr::ArcStr;
@@ -18,7 +20,6 @@ use rolldown_common::{
 };
 use rolldown_devtools::{action, trace_action};
 use rolldown_error::CausedPlugin;
-use rolldown_sourcemap::SourceMap;
 use rolldown_utils::{IndexBitSet, unique_arc::UniqueArc};
 use tracing::{Instrument, debug_span};
 
@@ -36,6 +37,26 @@ fn should_skip_plugin_for_lazy_proxy(
 }
 
 impl PluginDriver {
+  /// A module gets a saved result only when every hook it called has the cache on. A call that
+  /// the hook filter skips does not count, and it never gets here.
+  #[inline]
+  fn check_cacheable_call(
+    &self,
+    recorder: &SharedModuleCacheRecorder,
+    cacheable_plugins: &IndexBitSet<PluginIdx>,
+    plugin_idx: PluginIdx,
+    hook_name: &'static str,
+  ) {
+    if recorder.is_cacheable() && !cacheable_plugins.has_bit(plugin_idx) {
+      recorder.mark_not_cacheable(|| {
+        format!(
+          "hook `{hook_name}` of plugin `{}` does not have `cache: true`",
+          self.plugins[plugin_idx].call_name()
+        )
+      });
+    }
+  }
+
   #[tracing::instrument(
     level = "trace",
     target = "rolldown_plugin::plugin_driver::build_hooks::total::build_start",
@@ -80,6 +101,7 @@ impl PluginDriver {
     &self,
     args: &HookResolveIdArgs<'_>,
     skipped_resolve_calls: Option<&Vec<Arc<HookResolveIdSkipped>>>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
   ) -> HookResolveIdReturn {
     let skipped_plugins = Self::get_resolve_call_skipped_plugins(
       args.specifier,
@@ -102,6 +124,14 @@ impl PluginDriver {
       {
         continue;
       }
+      if let Some(recorder) = cache_recorder {
+        self.check_cacheable_call(
+          recorder,
+          &self.cacheable_hooks.resolve_id,
+          plugin_idx,
+          "resolveId",
+        );
+      }
       let ret = async {
         trace_action!(action::HookResolveIdCallStart {
           action: "HookResolveIdCallStart",
@@ -114,15 +144,7 @@ impl PluginDriver {
           call_id: "${call_id}",
         });
         let result = plugin
-          .call_resolve_id(
-            &skipped_resolve_calls.map_or_else(
-              || ctx.clone(),
-              |skipped_resolve_calls| {
-                PluginContext::fork_with_skipped_resolve_calls(ctx, skipped_resolve_calls.clone())
-              },
-            ),
-            args,
-          )
+          .call_resolve_id(&ctx.fork_for_call(skipped_resolve_calls, cache_recorder), args)
           .await;
         if let Some(r) = result? {
           trace_action!(action::HookResolveIdCallEnd {
@@ -172,6 +194,7 @@ impl PluginDriver {
     &self,
     args: &HookResolveIdArgs<'_>,
     skipped_resolve_calls: Option<&Vec<Arc<HookResolveIdSkipped>>>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
   ) -> HookResolveIdReturn {
     let skipped_plugins = Self::get_resolve_call_skipped_plugins(
       args.specifier,
@@ -185,14 +208,17 @@ impl PluginDriver {
       if skipped_plugins.has_bit(plugin_idx) {
         continue;
       }
+      if let Some(recorder) = cache_recorder {
+        self.check_cacheable_call(
+          recorder,
+          &self.cacheable_hooks.resolve_dynamic_import,
+          plugin_idx,
+          "resolveDynamicImport",
+        );
+      }
       let result = plugin
         .call_resolve_dynamic_import(
-          &skipped_resolve_calls.map_or_else(
-            || ctx.clone(),
-            |skipped_resolve_calls| {
-              PluginContext::fork_with_skipped_resolve_calls(ctx, skipped_resolve_calls.clone())
-            },
-          ),
+          &ctx.fork_for_call(skipped_resolve_calls, cache_recorder),
           args,
         )
         .await;
@@ -208,7 +234,11 @@ impl PluginDriver {
     target = "rolldown_plugin::plugin_driver::build_hooks::total::load",
     skip_all
   )]
-  pub async fn load(&self, args: &HookLoadArgs<'_>) -> HookLoadReturn {
+  pub async fn load(
+    &self,
+    args: &HookLoadArgs<'_>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
+  ) -> HookLoadReturn {
     for (plugin_idx, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_load_meta)
     {
@@ -221,6 +251,9 @@ impl PluginDriver {
       {
         continue;
       }
+      if let Some(recorder) = cache_recorder {
+        self.check_cacheable_call(recorder, &self.cacheable_hooks.load, plugin_idx, "load");
+      }
       let ret = async {
         trace_action!(action::HookLoadCallStart {
           action: "HookLoadCallStart",
@@ -229,7 +262,10 @@ impl PluginDriver {
           plugin_id: plugin_idx.raw(),
           call_id: "${call_id}",
         });
-        let load_ctx = Arc::new(LoadPluginContext::new(ctx.clone(), args.module_idx));
+        let load_ctx = Arc::new(LoadPluginContext::new(
+          ctx.fork_for_call(None, cache_recorder),
+          args.module_idx,
+        ));
         let result = plugin.call_load(load_ctx, args).await;
         if let Some(r) = result? {
           trace_action!(action::HookLoadCallEnd {
@@ -259,7 +295,10 @@ impl PluginDriver {
       ))
       .await
       .with_context(|| CausedPlugin::new(plugin.call_name()))?;
-      if ret.is_some() {
+      if let Some(output) = &ret {
+        if let (Some(recorder), Some(value)) = (cache_recorder, output.side_effects) {
+          recorder.record_hook_side_effects(value);
+        }
         return Ok(ret);
       }
     }
@@ -280,9 +319,11 @@ impl PluginDriver {
     original_code: String,
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
     side_effects: &mut Option<HookSideEffects>,
+    declared_module_size: &mut Option<usize>,
     module_type: &mut ModuleType,
     magic_string_tx: Option<std::sync::mpsc::Sender<rolldown_common::SourceMapGenMsg>>,
     code_changed_by_plugins: &mut Option<Vec<String>>,
+    cache_recorder: Option<&SharedModuleCacheRecorder>,
   ) -> Result<String> {
     let id = module_id.as_str();
     let mut code = original_code;
@@ -297,6 +338,7 @@ impl PluginDriver {
         id,
         raw_id: module_id.raw_id(),
         attributes,
+        source_phase: module_id.is_source_phase(),
         code: code_arc_ref,
         module_type: &*module_type,
       };
@@ -309,6 +351,14 @@ impl PluginDriver {
       {
         continue;
       }
+      if let Some(recorder) = cache_recorder {
+        self.check_cacheable_call(
+          recorder,
+          &self.cacheable_hooks.transform,
+          plugin_idx,
+          "transform",
+        );
+      }
 
       let call_id = tracing::enabled!(tracing::Level::TRACE).then(rolldown_utils::uuid::uuid_v4);
       trace_action!(action::HookTransformCallStart {
@@ -319,25 +369,32 @@ impl PluginDriver {
         plugin_id: plugin_idx.raw(),
         call_id: call_id.clone().unwrap_or_default(),
       });
-      let result = plugin
-        .call_transform(
-          Arc::new(TransformPluginContext::new(
-            ctx.clone(),
-            plugin_sourcemap_chain.weak_ref(),
-            code_arc_ref.clone(),
-            id.into(),
-            module_idx,
-            plugin_idx,
-            magic_string_tx.clone(),
-          )),
-          &args,
-        )
-        .await;
+      let transform_ctx = Arc::new(TransformPluginContext::new(
+        ctx.fork_for_call(None, cache_recorder),
+        plugin_sourcemap_chain.weak_ref(),
+        code_arc_ref.clone(),
+        id.into(),
+        module_idx,
+        magic_string_tx.is_some(),
+      ));
+      let result = plugin.call_transform(Arc::clone(&transform_ctx), &args).await;
+      // Close the slot right after the hook and before `?`, so that a result, `null` and
+      // an error all release the map. From here, the context keeps no reference to it, and
+      // a later `sendMagicString` through a context that a plugin keeps fails.
+      let pending_sourcemap = transform_ctx.take_pending_sourcemap();
       if let Some(r) = result.with_context(|| CausedPlugin::new(plugin.call_name()))? {
         original_sourcemap_chain = plugin_sourcemap_chain.into_inner();
         let map_was_omitted = matches!(r.map, crate::HookTransformOutputMap::Omitted);
         let map_was_null = matches!(r.map, crate::HookTransformOutputMap::Null);
-        if let Some(map) = Self::normalize_transform_sourcemap(r.map.into_sourcemap(), id, &code) {
+        // The hook returned a native MagicString and no `map` (`bindingifyTransformResult`
+        // sends the MagicString only then). Push its map here, in plugin order, so a later
+        // hook's `getCombinedSourcemap` sees it. If a plugin calls `sendMagicString` itself,
+        // the sent map takes precedence over `r.map`.
+        if let Some(pending) = pending_sourcemap.filter(|_| r.code.is_some()) {
+          original_sourcemap_chain.push(SourcemapChainElement::MagicString((plugin_idx, pending)));
+        } else if let Some(map) =
+          r.map.into_sourcemap().map(|map| normalize_transform_sourcemap(map, id, &code))
+        {
           original_sourcemap_chain.push(SourcemapChainElement::Transform((plugin_idx, map)));
         } else if map_was_omitted && r.code.is_some() {
           original_sourcemap_chain.push(SourcemapChainElement::Omitted {
@@ -354,7 +411,14 @@ impl PluginDriver {
         }
         plugin_sourcemap_chain = UniqueArc::new(original_sourcemap_chain);
         if let Some(v) = r.side_effects {
+          self.set_hook_side_effects(module_id, *side_effects, v);
           *side_effects = Some(v);
+          if let Some(recorder) = cache_recorder {
+            recorder.record_hook_side_effects(v);
+          }
+        }
+        if let Some(v) = r.declared_module_size {
+          *declared_module_size = Some(v);
         }
         if let Some(v) = r.code {
           if let Some(changed_by) = code_changed_by_plugins {
@@ -380,30 +444,20 @@ impl PluginDriver {
       });
     }
     *sourcemap_chain = plugin_sourcemap_chain.into_inner();
+    if let Some(tx) = &magic_string_tx {
+      // Only now can no hook generate these maps on the JS thread anymore, so
+      // the worker can take them without either thread waiting for the other.
+      // See `PendingSourcemap`.
+      for element in sourcemap_chain.iter() {
+        if let SourcemapChainElement::MagicString((_, pending)) = element {
+          if !pending.is_generated() {
+            // Sending only fails if the worker panicked, which joining it reports.
+            let _ = tx.send(rolldown_common::SourceMapGenMsg::MagicString(Arc::clone(pending)));
+          }
+        }
+      }
+    }
     Ok(code)
-  }
-
-  #[inline]
-  fn normalize_transform_sourcemap(
-    map: Option<SourceMap>,
-    id: &str,
-    original_code: &str,
-  ) -> Option<SourceMap> {
-    let mut map = map?;
-    // Single-source transforms may omit the input name; multi-source maps retain null slots.
-    let source_count = map.get_sources().len();
-    let source = map.get_source(0);
-    if source_count == 0
-      || source.is_some_and(str::is_empty)
-      || (source_count == 1 && source.is_none_or(|source| source != id))
-    {
-      map.set_sources(vec![Some(id)]);
-    }
-    // If sourcemap hasn't `sourcesContent`, using original code to fill it.
-    if map.get_source(0).is_some() && map.get_source_content(0).is_none_or(str::is_empty) {
-      map.set_source_contents(vec![Some(original_code)]);
-    }
-    Some(map)
   }
 
   #[tracing::instrument(
@@ -462,7 +516,9 @@ impl PluginDriver {
       ) {
         continue;
       }
-      let result = plugin.call_module_parsed(ctx, Arc::clone(&module_info), normal_module).await;
+      // An earlier `moduleParsed` hook may have written `moduleSideEffects`.
+      let module_info = self.module_side_effects_overrides.apply_to_info(Arc::clone(&module_info));
+      let result = plugin.call_module_parsed(ctx, module_info, normal_module).await;
       result.with_context(|| CausedPlugin::new(plugin.call_name()))?;
     }
     Ok(())
@@ -479,38 +535,5 @@ impl PluginDriver {
       result.with_context(|| CausedPlugin::new(plugin.call_name()))?;
     }
     Ok(())
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::{PluginDriver, SourceMap};
-
-  #[test]
-  fn normalize_transform_sourcemap_preserves_null_sources() {
-    for json in [
-      r#"{"version":3,"sources":[null,"other.js"],"sourcesContent":[null,"other code"],"names":[],"mappings":"ACAA"}"#,
-      r#"{"version":3,"sources":[null,null],"sourcesContent":[null,null],"names":[],"mappings":"AAAA"}"#,
-    ] {
-      let map = SourceMap::from_json_string(json).unwrap();
-      let expected = map.to_json_string();
-      let map =
-        PluginDriver::normalize_transform_sourcemap(Some(map), "id.js", "original code").unwrap();
-      assert_eq!(map.to_json_string(), expected);
-    }
-  }
-
-  #[test]
-  fn normalize_transform_sourcemap_fills_missing_sources() {
-    for json in [
-      r#"{"version":3,"sources":[],"sourcesContent":[],"names":[],"mappings":""}"#,
-      r#"{"version":3,"sources":[null],"sourcesContent":[null],"names":[],"mappings":"AAAA"}"#,
-    ] {
-      let map = SourceMap::from_json_string(json).unwrap();
-      let map =
-        PluginDriver::normalize_transform_sourcemap(Some(map), "id.js", "original code").unwrap();
-      assert_eq!(map.get_source(0), Some("id.js"));
-      assert_eq!(map.get_source_content(0), Some("original code"));
-    }
   }
 }

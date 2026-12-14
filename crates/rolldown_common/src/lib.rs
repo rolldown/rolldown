@@ -17,20 +17,25 @@ mod utils;
 pub mod bundler_options {
   pub use crate::generated::{
     checks_options::ChecksOptions,
-    runtime_helper::{DependedRuntimeHelperMap, RUNTIME_HELPER_NAMES, RuntimeHelper},
+    runtime_helper::{
+      DependedRuntimeHelperMap, RUNTIME_HELPER_NAMES, RUNTIME_IMPORT_DEFER_HELPER_NAMES,
+      RuntimeHelper,
+    },
   };
 
+  pub use crate::inner_bundler_options::cache_hash::options_cache_hash;
   #[cfg(feature = "deserialize_bundler_options")]
   pub use crate::inner_bundler_options::types::optimization::deserialize_inline_const;
   pub use crate::inner_bundler_options::{
     BundlerOptions,
     types::{
       attach_debug_info::AttachDebugInfo,
+      cache_options::{AssumeCacheableHooks, CacheOptions},
       chunk_import_map::ChunkImportMap,
       chunk_modules_order::ChunkModulesOrderBy,
       code_splitting_mode::CodeSplittingMode,
       comments::CommentsOptions,
-      defer_sync_scan_data_option::DeferSyncScanDataOption,
+      create_js_module_options::CreateJsModuleOptions,
       dev_mode_options::DevModeOptions,
       devtools_options::DevtoolsOptions,
       es_module_flag::EsModuleFlag,
@@ -74,6 +79,7 @@ pub mod bundler_options {
       },
       platform::Platform,
       plugin_timings_option::PluginTimingsOption,
+      reset_js_module_options::ResetJsModuleOptions,
       resolve_options::ResolveOptions,
       sanitize_filename::SanitizeFilename,
       source_map_type::SourceMapType,
@@ -90,11 +96,13 @@ pub mod bundler_options {
         merge_transform_options_with_tsconfig,
       },
       treeshake::{
-        InnerOptions, ModuleSideEffects, ModuleSideEffectsRule, PropertyReadSideEffects,
-        PropertyWriteSideEffects, TreeshakeOptions,
+        InnerOptions, ModuleSideEffects, ModuleSideEffectsRule, ModuleSideEffectsVerdict,
+        PropertyReadSideEffects, PropertyWriteSideEffects, TreeshakeOptions,
+        module_side_effects_decision, reported_module_side_effects,
       },
       tsconfig::TsConfig,
       tsconfig_merge::merge_transform_options_with_tsconfig as merge_tsconfig,
+      wasm_source_phase::{InvalidWasmModule, UnsupportedWasmSourcePhase, WasmSourcePhase},
       watch_option::{OnInvalidate, WatchOption, WatcherFileWatcherOptions},
     },
   };
@@ -114,6 +122,7 @@ pub use crate::{
       chunk_debug_info::{ChunkDebugInfo, FacadeChunkEliminationReason},
       chunk_reason_type::ChunkReasonType,
       cross_chunk_import_item::CrossChunkImportItem,
+      module_group::ModuleGroup,
       preliminary_filename::PreliminaryFilename,
       static_import::StaticImport,
     },
@@ -123,8 +132,9 @@ pub use crate::{
     dynamic_import_usage,
     ecma_asset_meta::EcmaAssetMeta,
     ecma_view::{
-      EcmaModuleAstUsage, EcmaView, EcmaViewMeta, ExportOrigin, RolldownFileUrlReference,
-      ThisExprReplaceKind, generate_replace_this_expr_map,
+      DeferredNamespaceWrite, EcmaModuleAstUsage, EcmaView, EcmaViewMeta, ExportOrigin,
+      ImportDeferScan, NewUrlReference, RolldownFileUrlReference, ThisExprReplaceKind,
+      generate_replace_this_expr_map,
     },
     json_to_program::{json_value_to_ecma_ast, json_value_to_expression, parse_json_to_ecma_ast},
     module_idx::ModuleIdx,
@@ -134,12 +144,10 @@ pub use crate::{
     SharedFileEmitter,
   },
   hmr::{
-    client_hmr_input::ClientHmrInput,
-    client_hmr_update::ClientHmrUpdate,
-    hmr_patch::HmrPatch,
-    hmr_stamp_table::HmrStampTable,
+    client_have::{ClientHave, ClientHaveError, HmrNumSet},
+    hmr_patch::{HmrPatch, HmrPullResponse},
+    hmr_session::{HMR_CATCH_UP_RING_SIZE, HmrCatchUp, HmrRingEntry, HmrSession, SharedHmrSession},
     hmr_update::HmrUpdate,
-    lazy_chunk_output::HmrLazyChunkOutput,
     lazy_proxy_id::{LAZY_PROXY_QUERY, is_lazy_proxy, lazy_proxy_target, write_lazy_proxy_id},
   },
   module::{Module, external_module::ExternalModule, normal_module::NormalModule},
@@ -157,8 +165,10 @@ pub use crate::{
   types::bundle_mode::BundleMode,
   types::chunk_idx::ChunkIdx,
   types::chunk_kind::ChunkKind,
+  types::concatenate_wrapped_module::{
+    ConcatenateWrappedModuleKind, ConcatenatedGroupEvent, RenderedConcatenatedModuleParts,
+  },
   types::constant_value::{ConstExportMeta, ConstantValue, DeferredWriteConstant},
-  types::defer_sync_scan_data::DeferSyncScanData,
   types::entry_point::{EntryPoint, EntryPointKind},
   types::exports_kind::ExportsKind,
   types::flat_options::FlatOptions,
@@ -174,6 +184,7 @@ pub use crate::{
   types::ins_chunk_idx::InsChunkIdx,
   types::instantiated_chunk::InstantiatedChunk,
   types::interop::Interop,
+  types::js_module_meta::{JsModuleMeta, JsModuleMetaEntry},
   types::lazy_barrel::{
     BarrelInfo, BarrelState, ExportSource, ImportedExports, LazyBarrelInfo,
     try_extract_lazy_barrel_info,
@@ -183,10 +194,16 @@ pub use crate::{
   },
   types::member_expr_ref_resolution::MemberExprRefResolution,
   types::module_def_format::ModuleDefFormat,
-  types::module_id::{ModuleId, ModuleIdKind},
-  types::module_info::ModuleInfo,
+  types::module_id::{ModuleId, ModuleIdKind, ModuleIdParts, split_module_id},
+  types::module_info::{
+    ModuleIdList, ModuleInfo, ModuleInfoMap, ModuleInfoSideEffects, SideEffectsWithoutHook,
+  },
   types::module_namespace_included_reason::ModuleNamespaceIncludedReason,
   types::module_render_output::ModuleRenderOutput,
+  types::module_side_effects_overrides::{
+    ModuleSideEffectsOverrides, OptionFnResult, SharedModuleSideEffectsOverrides,
+    WrittenSideEffects, log_module_side_effects_write_after_build_end,
+  },
   types::module_table::{IndexModules, ModuleTable},
   types::module_tag::{ModuleTag, ModuleTagBitSet, ModuleTagRegistry},
   types::named_export::LocalExport,
@@ -196,7 +213,7 @@ pub use crate::{
   types::output_chunk::{Modules, OutputChunk},
   types::package_json::PackageJson,
   types::plugin_idx::PluginIdx,
-  types::rendered_module::RenderedModule,
+  types::rendered_module::{RenderedModule, RenderedModuleCode},
   types::resolved_export::ResolvedExport,
   types::resolved_id::{ResolvedExternal, ResolvedId},
   types::retained_export_symbols::RetainedExportSymbols,
@@ -205,7 +222,7 @@ pub use crate::{
   types::rollup_rendered_chunk::RollupRenderedChunk,
   types::scan_mode::ScanMode,
   types::side_effects,
-  types::sourcemap_chain_element::SourcemapChainElement,
+  types::sourcemap_chain_element::{PendingSourcemap, SourcemapChainElement},
   types::stable_module_id::StableModuleId,
   types::stmt_eval_flags::StmtEvalFlags,
   types::stmt_info::{DeclaredSymbols, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos},

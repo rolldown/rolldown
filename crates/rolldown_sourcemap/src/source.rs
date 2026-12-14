@@ -37,6 +37,16 @@ impl Source for String {
   }
 }
 
+impl Source for std::sync::Arc<String> {
+  fn sourcemap(&self) -> Option<&SourceMap> {
+    None
+  }
+
+  fn content(&self) -> &str {
+    self.as_str()
+  }
+}
+
 #[derive(Debug)]
 pub struct SourceMapSource {
   content: String,
@@ -59,6 +69,50 @@ impl SourceMapSource {
 }
 
 impl Source for SourceMapSource {
+  fn sourcemap(&self) -> Option<&SourceMap> {
+    self.sourcemap.as_ref()
+  }
+
+  fn content(&self) -> &str {
+    &self.content
+  }
+
+  fn lines_count(&self) -> u32 {
+    self.pre_computed_lines_count.unwrap_or_else(|| lines_count(&self.content))
+  }
+
+  fn take_sourcemap(&mut self) -> Option<SourceMap> {
+    self.sourcemap.take()
+  }
+}
+
+/// Like [`SourceMapSource`], but shares its `String` content via `Arc<String>` (e.g. with
+/// `RenderedModule`) while retaining exclusive ownership of `sourcemap` so `SourceJoiner` can
+/// move the map via `take_sourcemap()` without cloning `sources` or `source_contents`.
+#[derive(Debug)]
+pub struct SharedSourceMapSource {
+  #[expect(clippy::rc_buffer)]
+  content: std::sync::Arc<String>,
+  sourcemap: Option<SourceMap>,
+  pre_computed_lines_count: Option<u32>,
+}
+
+impl SharedSourceMapSource {
+  #[expect(clippy::rc_buffer)]
+  pub fn new(content: std::sync::Arc<String>, sourcemap: SourceMap) -> Self {
+    Self { content, sourcemap: Some(sourcemap), pre_computed_lines_count: None }
+  }
+
+  #[must_use]
+  pub fn with_pre_compute_sourcemap_data(mut self, pre_compute: bool) -> Self {
+    if pre_compute {
+      self.pre_computed_lines_count = Some(lines_count(&self.content));
+    }
+    self
+  }
+}
+
+impl Source for SharedSourceMapSource {
   fn sourcemap(&self) -> Option<&SourceMap> {
     self.sourcemap.as_ref()
   }

@@ -134,16 +134,12 @@ mod test {
   /// One bool per top-level statement: does it read an imported binding at module-eval time?
   fn detect(code: &str) -> Vec<bool> {
     let source_type = SourceType::tsx();
-    let ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
-    let semantic = EcmaAst::make_semantic(ast.program());
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
     let scoping = semantic.into_scoping();
     let ast_scopes = AstScopes::new(scoping);
-    ast
-      .program()
-      .body
-      .iter()
-      .map(|stmt| TopLevelImportReadDetector::detect(&ast_scopes, stmt))
-      .collect()
+    program.body.iter().map(|stmt| TopLevelImportReadDetector::detect(&ast_scopes, stmt)).collect()
   }
 
   #[test]

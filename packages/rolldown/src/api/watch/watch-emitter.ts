@@ -125,6 +125,6 @@ export class WatcherEmitter implements RolldownWatcher {
   }
 
   async close(): Promise<void> {
-    // Overridden by Watcher to also close the native watcher
+    // Overridden by `createWatcher`, then by `Watcher`
   }
 }

@@ -35,6 +35,8 @@ impl GenerateStage<'_> {
   /// - All known uses of the namespace read exports of the module
   ///   (`dynamic_entry_partial_usage_allows_plain_merge`).
   /// - The importers already read an extracted namespace of the module from `chunk_idx`.
+  /// - Each `import()` and `import.defer()` of the module reads a binding that the chunk exports
+  ///   for `import defer` (`dynamic_entry_reads_defer_bindings`).
   pub(super) fn dynamic_entry_namespace_is_observable(
     &self,
     chunk_graph: &ChunkGraph,
@@ -49,6 +51,25 @@ impl GenerateStage<'_> {
         .common_chunk_exported_facade_chunk_namespace
         .get(&chunk_idx)
         .is_some_and(|modules| modules.contains(&module))
+      && !self.dynamic_entry_reads_defer_bindings(chunk_graph, chunk_idx, module)
+  }
+
+  /// Whether each `import()` and `import.defer()` of the dynamic entry `module` reads a binding
+  /// that the chunk `chunk_idx` exports for `import defer`, not the namespace of the chunk
+  /// (`rewrite_dynamic_import_of_defer_target`). The chunk must hold the module. The module must
+  /// be an `import.defer()` target, or the chunk must be its lazy host
+  /// (`ChunkGraph::lazy_dynamic_defer_host`). `import()` reads `init_x` and `x_exports`, or only
+  /// `x_exports` for a module with no wrapper (a JSON module, when `strictExecutionOrder` does not
+  /// wrap it). `import.defer()` reads `x_deferred`.
+  fn dynamic_entry_reads_defer_bindings(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    module: ModuleIdx,
+  ) -> bool {
+    let meta = &self.link_output.metas[module];
+    chunk_graph.module_to_chunk[module] == Some(chunk_idx)
+      && (meta.dynamic_defer_target || chunk_graph.lazy_dynamic_defer_host(module, meta).is_some())
   }
 
   /// Why the importers of the dynamic entry `module` in the chunk `chunk_idx` cannot read an
@@ -93,18 +114,36 @@ impl GenerateStage<'_> {
   }
 
   /// Finds the pure dynamic entry chunks that export bindings that their entry module does not
-  /// export. `candidates` are the chunks that a merge gave modules of other entries. The check
-  /// runs the link pass once, read-only, on the current layout. Its symbol ownership stays in the
-  /// pass-local table, so the symbol database does not change.
+  /// export. `candidates` holds the chunks that a merge gave modules of other entries. The function
+  /// adds the chunks that own a binding that a live pure dynamic entry re-exports, since such a
+  /// chunk exports the binding to the entry's chunk. The check runs the link pass once, read-only,
+  /// on the current layout. Its symbol ownership stays in the pass-local table, so the symbol
+  /// database does not change.
   ///
   /// The caller extracts the namespace of each returned entry on its own chunk. The chunk stays an
   /// entry chunk, so the order decisions of later steps do not change.
   pub(super) fn find_leaking_dynamic_entry_namespaces(
     &mut self,
     chunk_graph: &ChunkGraph,
-    candidates: &FxHashSet<ChunkIdx>,
+    candidates: &mut FxHashSet<ChunkIdx>,
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
   ) -> Vec<(ChunkIdx, ModuleIdx)> {
+    let symbol_db = &self.link_output.symbol_db;
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      let ChunkKind::EntryPoint { meta, module, .. } = chunk.kind else { continue };
+      if meta != ChunkMeta::DynamicImported || !chunk_graph.chunk_is_live(chunk_idx) {
+        continue;
+      }
+      for export in self.link_output.metas[module].resolved_exports.values() {
+        let owner = symbol_db.canonical_ref_resolving_namespace(export.symbol_ref).owner;
+        if !export.came_from_commonjs
+          && let Some(owner_chunk) = chunk_graph.module_to_chunk[owner]
+          && owner_chunk != chunk_idx
+        {
+          candidates.insert(owner_chunk);
+        }
+      }
+    }
     if candidates.is_empty()
       || self.options.preserve_modules
       || self.options.code_splitting.is_disabled()
@@ -129,10 +168,6 @@ impl GenerateStage<'_> {
       return leaks;
     }
     leaks.sort_unstable();
-    // Do not assign the chunk orders here. The check needs only the sets of exported symbols, and
-    // `rebuild_sorted_chunk_idx_vec` also sorts the chunks that facade elimination removes later.
-    // Such a chunk would keep an order from this call and take a chunk name before a live chunk.
-    //
     // The link pass keeps a namespace object only when its module has `namespace_included`, and
     // `finalize_chunk_plan` makes that decision later. Without it, the check cannot see a chunk
     // that exports a namespace object to another chunk (`import * as route from './route.mjs'`).
@@ -164,6 +199,43 @@ impl GenerateStage<'_> {
     leaks
   }
 
+  /// Retained dynamic facades can forward a namespace object already used by static code.
+  /// Keep the facade's evaluation boundary, but have `import()` read that same object.
+  pub(super) fn extract_retained_dynamic_entry_namespaces(&self, chunk_graph: &mut ChunkGraph) {
+    if !self.options.format.is_esm() {
+      return;
+    }
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      let ChunkKind::EntryPoint { module, .. } = chunk.kind else { continue };
+      if !is_pure_dynamic_entry_chunk(chunk)
+        || !chunk_graph.chunk_is_live(chunk_idx)
+        || !chunk.modules.is_empty()
+        || chunk_graph.entry_module_to_entry_chunk.get(&module) != Some(&chunk_idx)
+      {
+        continue;
+      }
+      let meta = &self.link_output.metas[module];
+      if !meta.namespace_included
+        || !chunk_graph.module_is_in_live_chunk(module)
+        || !self.dynamic_entry_namespace_is_observable(chunk_graph, chunk_idx, module)
+        || !self.link_output.module_table[module]
+          .as_normal()
+          .is_some_and(|module| module.exports_kind.is_esm())
+        || meta.wrapped_by_import_defer
+        || meta.dynamic_defer_target
+        || chunk_graph.lazy_dynamic_defer_host(module, meta).is_some()
+        || self.dynamic_entry_extraction_skip_reason(chunk_graph, chunk_idx, module).is_some()
+      {
+        continue;
+      }
+      chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
+        .entry(chunk_idx)
+        .or_default()
+        .insert(module);
+    }
+  }
+
   /// Whether the runtime can go into `target_chunk_idx` when that chunk is a pure dynamic entry
   /// chunk. When a consumer other than the host uses helpers, the host exports them, and the
   /// namespace of `import()` gets the helper keys. This is harmless only when no code can see the
@@ -191,7 +263,7 @@ impl GenerateStage<'_> {
 
   /// Asserts the rule of `find_leaking_dynamic_entry_namespaces` on the final links: a pure dynamic
   /// entry chunk whose namespace code can see exports only public exports of its entry module. The
-  /// check runs before facade elimination, runtime placement and order lowering, so a gap in it
+  /// check runs before runtime placement and order lowering, so a gap in it
   /// shows up here in the test suite. A release build keeps the extra keys in such a case.
   #[cfg(debug_assertions)]
   pub(super) fn debug_assert_dynamic_entry_namespaces(
@@ -264,7 +336,7 @@ impl GenerateStage<'_> {
         }
         _ => None,
       })
-      // The same filters as `register_entry_export_depended_symbols`.
+      // Service imports for dropped signatures only come from entries without a CJS wrapper.
       .filter(|&module| !matches!(self.link_output.metas[module].wrap_kind(), WrapKind::Cjs))
       .flat_map(|module| self.link_output.metas[module].resolved_exports.values())
       .filter(|export| !export.came_from_commonjs)

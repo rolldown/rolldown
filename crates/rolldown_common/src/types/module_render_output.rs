@@ -9,4 +9,6 @@ pub struct ModuleRenderOutput {
   /// Empty when the chain was collapsed without omissions, or when the map
   /// was produced without going through that collapse.
   pub warnings: Vec<BuildDiagnostic>,
+  /// The body of a root or a member of a deferred group. `code` has its declarations.
+  pub group_body: Option<Box<ModuleRenderOutput>>,
 }

@@ -1,6 +1,6 @@
 import type { Program } from '@oxc-project/types';
 import type { InputOptions, OutputOptions } from '..';
-import type { BindingHookResolveIdExtraArgs, BindingTransformHookExtraArgs } from '../binding.cjs';
+import type { BindingHookResolveIdExtraArgs } from '../binding.cjs';
 import type { RolldownMagicString } from '../binding-magic-string';
 import type { BuiltinPlugin } from '../builtin-plugin/utils';
 import type { DefinedHookNames } from '../constants/plugin';
@@ -18,7 +18,6 @@ import type { SourceMapInput } from '../types/sourcemap';
 import type { MakeAsync, MaybePromise, NullValue, PartialNull } from '../types/utils';
 import type { GeneralHookFilter, HookFilter } from './hook-filter';
 import type { MinimalPluginContext } from './minimal-plugin-context';
-import type { ParallelPlugin } from './parallel-plugin';
 import type { PluginContext } from './plugin-context';
 import type { TransformPluginContext } from './transform-plugin-context';
 import type { TopLevelFilterExpression } from '@rolldown/pluginutils';
@@ -62,6 +61,7 @@ export type ImportKind = BindingHookResolveIdExtraArgs['kind'];
  * Set it via the {@linkcode Plugin.meta | meta} property of the plugin object.
  *
  * @category Plugin APIs
+ * @since 1.1.5
  */
 export interface PluginMeta {
   /**
@@ -112,11 +112,10 @@ export interface ModuleOptions {
    *   };
    * }
    * ```
+   *
+   * @since 1.1.5
    */
   description?: string;
-  // flag used to check if user directly modified the `ModuleInfo`
-  // this is used to sync state between Rust and JavaScript
-  invalidate?: boolean;
   packageJsonPath?: string;
 }
 
@@ -141,17 +140,28 @@ interface SpecifiedModuleOptions {
   /**
    * Indicates whether the module has side effects to Rolldown.
    *
-   * - If `false` is set and no other module imports anything from this module, then this module will not be included in the bundle even if the module would have side effects.
-   * - If `true` is set, Rolldown will use its default algorithm to include all statements in the module that has side effects.
+   * - If `false` is set, Rolldown treats the module as [side-effect-free](https://rolldown.rs/in-depth/dead-code-elimination#marking-entire-modules-as-side-effect-free). It may drop a bare import or resolve a re-export directly to its defining module.
+   * - If `true` is set, Rolldown analyzes bundled modules for side effects, bypassing the `treeshake.moduleSideEffects` option and package `sideEffects` metadata. External modules use Rolldown's default side-effect assumptions.
    * - If `"no-treeshake"` is set, treeshaking will be disabled for this module, and this module will be included in one of the chunks even if it is empty.
    *
    * The precedence of this option is as follows (highest to lowest):
    * 1. {@linkcode Plugin.transform | transform} hook's returned `moduleSideEffects` option
    * 2. {@linkcode Plugin.load | load} hook's returned `moduleSideEffects` option
    * 3. {@linkcode Plugin.resolveId | resolveId} hook's returned `moduleSideEffects` option
-   * 4. {@linkcode TreeshakingOptions.moduleSideEffects | treeshake.moduleSideEffects} option
-   * 5. `sideEffects` field in the `package.json` file
-   * 6. `true` (default)
+   * 4. {@linkcode TreeshakingOptions.moduleSideEffects | treeshake.moduleSideEffects}, when the option supplies a verdict for the module
+   * 5. `sideEffects` field in `package.json` for bundled modules. Rolldown uses this field only when
+   *    its own resolver resolved the module. This is also the case when a `resolveId` hook returned
+   *    a `this.resolve` result that Rolldown's resolver gave. When a hook returned its own id, such
+   *    as a virtual module, Rolldown does not use the field.
+   * 6. Static analysis for bundled modules and Rolldown's default side-effect assumptions for external modules
+   *
+   * `this.getModuleInfo(id).moduleSideEffects` and `this.resolve(id).moduleSideEffects` report
+   * the effective setting. They report `true` when Rolldown falls back to statement analysis,
+   * regardless of the analysis result. An external module that falls back to the default
+   * assumption of side effects also reports `true` when no hook supplies a value.
+   *
+   * With `treeshake: false`, a hook's `true` keeps tree-shaking disabled. The APIs report
+   * `true` unless a hook returns `false` or `"no-treeshake"`.
    */
   moduleSideEffects?: ModuleSideEffects | null;
 }
@@ -170,6 +180,7 @@ export interface PartialResolvedId
    *
    * - If `true`, absolute ids will be converted to relative ids based on the user's choice for the {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} option.
    * - If `'relative'`, absolute ids will always be converted to relative ids.
+   *   As with {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} set to `true`, the path is relative to the common parent directory of all entry points, adjusted for the chunk's subdirectory; `output.dir` and `output.file` are not taken into account.
    * - If `'absolute'`, absolute ids will always be kept as absolute ids.
    */
   external?: boolean | 'absolute' | 'relative';
@@ -198,12 +209,34 @@ export interface SourceDescription
    */
   map?: SourceMapInput;
   moduleType?: ModuleType;
+  /**
+   * The module's size in bytes. Size-based code splitting uses it instead of the size of the
+   * module's code.
+   *
+   * This is useful when a plugin emits output for each chunk from the modules in it, and that
+   * output is not in the modules' code. For example, with `build.cssCodeSplit: true`, Vite emits a
+   * stylesheet for each JS chunk from the CSS of the style modules the chunk contains, while the
+   * code of a style module is empty or only a class-name map.
+   *
+   * @example
+   * ```js
+   * transform(code, id) {
+   *   if (isCss(id)) {
+   *     return { code, declaredModuleSize: Buffer.byteLength(code) + Buffer.byteLength(css) }
+   *   }
+   * }
+   * ```
+   *
+   * @since 1.3.4
+   */
+  declaredModuleSize?: number;
 }
 
 /**
  * Argument passed to the {@linkcode FunctionPluginHooks.resolveFileUrl | resolveFileUrl} hook.
  *
  * @category Plugin APIs
+ * @since 1.2.1
  */
 export interface ResolveFileUrlArgs {
   /**
@@ -236,6 +269,7 @@ export interface ResolveFileUrlArgs {
    * `import.meta.ROLLUP_FILE_URL_<referenceId>` form never carries a `urlId`.
    *
    * @experimental This API may change in minor versions.
+   * @since 1.2.1
    */
   urlId?: string | undefined;
 }
@@ -273,7 +307,8 @@ export interface ResolveIdExtraOptions {
    */
   attributes: Record<string, string>;
   /**
-   * The `importer` without its import attributes. Use it to read or compare the importing file.
+   * The `importer` without its source phase marker and import attributes. Use it to read or
+   * compare the importing file.
    *
    * `undefined` when `importer` is `undefined`.
    */
@@ -285,13 +320,24 @@ export interface ResolveIdExtraOptions {
    * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`.
    */
   importerAttributes: Record<string, string>;
+  /**
+   * `'source'` when the importer is the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), for example the
+   * module that a `.wasm` file gives to `import source`, and `'evaluation'` for other importers.
+   *
+   * The phase of the import being resolved is not given: the phase does not change which module a
+   * specifier resolves to.
+   */
+  importerPhase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.3.0
+ */
 export interface LoadExtraOptions {
   /**
-   * The module id without import attributes. Read the file from it. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes. Read the file from it.
    */
   rawId: string;
   /**
@@ -300,6 +346,45 @@ export interface LoadExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules. The source module gives the source of the file at `rawId`, for example the
+   * `WebAssembly.Module` of a `.wasm` file.
+   */
+  phase: 'evaluation' | 'source';
+}
+
+/**
+ * @inline
+ * @since 1.4.0
+ */
+export interface TransformExtraOptions {
+  moduleType: ModuleType;
+  /**
+   * The module id without the source phase marker and import attributes.
+   */
+  rawId: string;
+  /**
+   * The import attributes the module was imported with. `{}` means none. Without
+   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`,
+   * even when the import has attributes.
+   */
+  attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules.
+   */
+  phase: 'evaluation' | 'source';
+  /**
+   * @experimental
+   */
+  magicString?: RolldownMagicString;
+  /**
+   * @experimental
+   */
+  ast?: Program;
 }
 
 /** @inline @category Plugin APIs */
@@ -323,7 +408,6 @@ export type RenderedChunkMeta = {
   /**
    * A lazily-created MagicString instance for the chunk's code.
    * Use this to perform string transformations with automatic source map support.
-   * This is only available when `experimental.nativeMagicString` is enabled.
    */
   magicString?: RolldownMagicString;
 };
@@ -411,11 +495,22 @@ export interface FunctionPluginHooks {
    * Returning `false` signals that `source` should be treated as an external module and not included in the bundle. If this happens for a relative import, the id will be renormalized the same way as when the {@linkcode InputOptions.external} option is used.
    * If you return an object, then it is possible to resolve an import to a different id while excluding it from the bundle at the same time.
    *
-   * Note that while `resolveId` will be called for each import of a module and can therefore
-   * resolve to the same `id` many times, values for `external`, `meta` or `moduleSideEffects`
-   * can only be set once before the module is loaded. The reason is that after this call,
-   * Rolldown will continue with the {@linkcode load} and {@linkcode transform} hooks for that
-   * module that may override these values and should take precedence if they do so.
+   * `resolveId` can be called many times for the same `id`: once for each import of the module,
+   * and once for each {@linkcode PluginContext.resolve | this.resolve} call. Only the resolution
+   * that creates the module sets its `external`, `meta` and `moduleSideEffects` values:
+   *
+   * - The module is created by one of the imports, entries or emitted chunks that resolve to its
+   *   `id`, or by a {@linkcode PluginContext.load | this.load} call. Which import creates it
+   *   depends on which importing module finishes first, so return the same values for the same
+   *   `id`.
+   * - A `this.resolve` call does not create the module, so the values that it returns are not
+   *   kept.
+   * - Other imports of the same `id` do not change `meta` or `moduleSideEffects`. If one import,
+   *   entry or emitted chunk resolves the `id` as external and another one does not, the build
+   *   fails, as in Rollup.
+   *
+   * After the module is created, its {@linkcode load} and {@linkcode transform} hooks can return
+   * other `meta` and `moduleSideEffects` values, and these take precedence.
    *
    * @kind async first
    * @group Build Hooks
@@ -477,7 +572,7 @@ export interface FunctionPluginHooks {
     importer: string | undefined,
     extraOptions: Pick<
       ResolveIdExtraOptions,
-      'attributes' | 'importerRawId' | 'importerAttributes'
+      'attributes' | 'importerRawId' | 'importerAttributes' | 'importerPhase'
     >,
   ) => ResolveIdResult;
 
@@ -494,9 +589,9 @@ export interface FunctionPluginHooks {
   [DEFINED_HOOK_NAMES.load]: (
     this: PluginContext,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from
      * {@linkcode LoadExtraOptions.rawId | options.rawId}.
      */
     id: string,
@@ -519,27 +614,12 @@ export interface FunctionPluginHooks {
     this: TransformPluginContext,
     code: string,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from `meta.rawId`.
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from `meta.rawId`.
      */
     id: string,
-    meta: BindingTransformHookExtraArgs & {
-      moduleType: ModuleType;
-      magicString?: RolldownMagicString;
-      ast?: Program;
-      /**
-       * The module id without import attributes. Without
-       * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
-       */
-      rawId: string;
-      /**
-       * The import attributes the module was imported with. `{}` means none. Without
-       * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`,
-       * even when the import has attributes.
-       */
-      attributes: Record<string, string>;
-    },
+    meta: TransformExtraOptions,
   ) => TransformResult;
 
   /**
@@ -560,6 +640,8 @@ export interface FunctionPluginHooks {
   /**
    * Called when Rolldown has finished bundling, but before Output Generation Hooks.
    * If an error occurred during the build, it is passed on to this hook.
+   *
+   * {@include ./docs/plugin-hooks-buildend.md}
    *
    * @kind async parallel
    * @group Build Hooks
@@ -642,6 +724,7 @@ export interface FunctionPluginHooks {
    * {@include ./docs/plugin-hooks-resolvefileurl.md}
    *
    * @group Output Generation Hooks
+   * @since 1.2.1
    */
   [DEFINED_HOOK_NAMES.resolveFileUrl]: (
     this: PluginContext,
@@ -655,6 +738,8 @@ export interface FunctionPluginHooks {
    *
    * To get notified when generation completes successfully, use the
    * {@linkcode generateBundle} hook.
+   *
+   * {@include ./docs/plugin-hooks-rendererror.md}
    *
    * @kind async parallel
    * @group Output Generation Hooks
@@ -843,6 +928,12 @@ type OutputPluginHooks = DefinedHookNames[
   // | 'resolveImportMeta'
   | 'writeBundle'];
 
+type CacheablePluginHooks = DefinedHookNames[
+  | 'load'
+  | 'resolveDynamicImport'
+  | 'resolveId'
+  | 'transform'];
+
 /** @internal */
 export type ParallelPluginHooks = Exclude<
   keyof FunctionPluginHooks | keyof AddonHooks,
@@ -885,6 +976,17 @@ export type PluginHooks = {
              */
             sequential?: boolean;
           }
+        : {}) &
+      (K extends CacheablePluginHooks
+        ? {
+            /**
+             * `true` lets Rolldown skip this hook and reuse its saved result. It has an effect
+             * only when {@linkcode InputOptions.experimental | experimental.cache} is set.
+             *
+             * @experimental
+             */
+            cache?: boolean;
+          }
         : {})
   >;
 };
@@ -913,6 +1015,7 @@ interface OutputPlugin
    * surfaced by tooling that inspects a build. See {@linkcode PluginMeta}.
    *
    * @experimental
+   * @since 1.1.5
    */
   meta?: PluginMeta;
 }
@@ -933,7 +1036,7 @@ export interface Plugin<A = any> extends OutputPlugin, Partial<PluginHooks> {
   api?: A;
 }
 
-export type RolldownPlugin<A = any> = Plugin<A> | BuiltinPlugin | ParallelPlugin;
+export type RolldownPlugin<A = any> = Plugin<A> | BuiltinPlugin;
 export type RolldownPluginOption<A = any> = MaybePromise<
   | NullValue<RolldownPlugin<A>>
   | { name: string } // for rollup plugin compatibility

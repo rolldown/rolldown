@@ -10,7 +10,9 @@ use oxc::transformer::Transformer;
 use rolldown_common::{BundlerTransformOptions, LogWithoutPlugin, ModuleType};
 use rolldown_ecmascript::semantic_builder_for_transform;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, EventKind, Severity};
-use rolldown_plugin::{HookTransformOutputMap, HookUsage, Plugin, SharedTransformPluginContext};
+use rolldown_plugin::{
+  HookTransformOutputMap, HookUsage, Plugin, PluginHookMeta, SharedTransformPluginContext,
+};
 use rolldown_utils::{concat_string, pattern_filter::StringOrRegex, url::clean_url};
 
 #[derive(Debug, Default)]
@@ -30,7 +32,7 @@ pub struct ViteTransformPlugin {
 impl ViteTransformPlugin {
   pub fn new_resolver(yarn_pnp: bool, tsconfig: Option<PathBuf>) -> oxc_resolver::Resolver {
     oxc_resolver::Resolver::new(oxc_resolver::ResolveOptions {
-      tsconfig: Some(tsconfig.map_or(oxc_resolver::TsconfigDiscovery::Auto, |config_file| {
+      tsconfig: Some(tsconfig.map_or(oxc_resolver::TsconfigDiscovery::AutoStrict, |config_file| {
         oxc_resolver::TsconfigDiscovery::Manual(oxc_resolver::TsconfigOptions {
           config_file,
           references: oxc_resolver::TsconfigReferences::Auto,
@@ -132,5 +134,11 @@ impl Plugin for ViteTransformPlugin {
 
   fn register_hook_usage(&self) -> HookUsage {
     HookUsage::Transform
+  }
+
+  // The result depends on the code, the options and the tsconfig. `get_modified_transform_options`
+  // makes the tsconfig a transform dependency with `add_watch_file`.
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
   }
 }

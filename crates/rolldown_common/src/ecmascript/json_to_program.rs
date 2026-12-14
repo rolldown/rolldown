@@ -1,6 +1,6 @@
 use arcstr::ArcStr;
 use oxc::{
-  allocator::Allocator,
+  allocator::{Allocator, ReplaceWith},
   ast::{ast, builder::AstBuilder},
   ast_visit::{VisitJsMut, walk_js_mut},
   span::{SPAN, SourceType, Span},
@@ -50,7 +50,8 @@ fn parse_json_with_surrogates(
   let Ok(mut ast) = EcmaCompiler::parse_expr_as_program("", source, SourceType::default()) else {
     return Err(error);
   };
-  ast.program.with_mut(|fields| {
+  // SAFETY: The normalizer rebuilds properties with the program allocator.
+  unsafe { ast.program_cell_mut() }.with_mut(|fields| {
     JsonNormalizer { allocator: fields.allocator }.visit_program(fields.program);
   });
   Ok(ast)
@@ -74,12 +75,17 @@ impl<'a> VisitJsMut<'a> for JsonNormalizer<'a> {
       let ast::ObjectPropertyKind::ObjectProperty(object_property) = &mut property else {
         unreachable!("JSON objects only contain properties");
       };
-      let ast::PropertyKey::StringLiteral(key) = &object_property.key else {
+      let ast::PropertyKey::StaticStringLiteral(key) = &object_property.key else {
         unreachable!("JSON property names are strings");
       };
       let name = key.value;
       // JSON.parse creates an own data property, including for escaped __proto__ spellings.
-      object_property.computed = name == "__proto__";
+      if name == "__proto__" {
+        object_property.key.replace_with(|key| {
+          let ast::PropertyKey::StaticStringLiteral(key) = key else { unreachable!() };
+          ast::PropertyKey::StringLiteral(key)
+        });
+      }
       if let Some(&index) = indices.get(&name) {
         // Duplicate keys retain their first insertion position and their last value.
         object.properties[index] = property;
@@ -114,22 +120,25 @@ pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
   let source = ArcStr::from("");
   let allocator = Allocator::default();
 
-  EcmaAst::from_allocator_and_source(source, allocator, |allocator| {
-    let builder = AstBuilder::new(allocator);
-    let expr = json_value_to_expression(value, &builder);
-    let stmt = oxc::ast::ast::Statement::new_expression_statement(SPAN, expr, &builder);
+  // SAFETY: Every JSON node is constructed with the supplied allocator.
+  unsafe {
+    EcmaAst::from_allocator_and_source(source, allocator, |allocator| {
+      let builder = AstBuilder::new(allocator);
+      let expr = json_value_to_expression(value, &builder);
+      let stmt = oxc::ast::ast::Statement::new_expression_statement(SPAN, expr, &builder);
 
-    oxc::ast::ast::Program::new(
-      SPAN,
-      SourceType::default().with_module(true),
-      "",
-      [],
-      None,
-      [],
-      [stmt],
-      &builder,
-    )
-  })
+      oxc::ast::ast::Program::new(
+        SPAN,
+        SourceType::default().with_module(true),
+        "",
+        [],
+        None,
+        [],
+        [stmt],
+        &builder,
+      )
+    })
+  }
 }
 
 /// Converts a `serde_json::Value` to an oxc `Expression`.
@@ -158,13 +167,7 @@ pub fn json_value_to_expression<'a>(
       // signed `±Infinity`. `as_f64` can't be used here because it filters out those
       // non-finite results and returns `None`, which is what used to panic.
       let f = n.as_str().parse::<f64>().expect("a JSON number is always a valid f64 literal");
-      oxc::ast::ast::Expression::new_numeric_literal(
-        SPAN,
-        f,
-        None,
-        oxc::ast::ast::NumberBase::Decimal,
-        builder,
-      )
+      oxc::ast::ast::Expression::new_numeric_literal(SPAN, f, None, builder)
     }
 
     Value::String(s) => oxc::ast::ast::Expression::new_string_literal(
@@ -188,23 +191,22 @@ pub fn json_value_to_expression<'a>(
     Value::Object(obj) => {
       let properties = oxc::allocator::Vec::from_iter_in(
         obj.iter().map(|(key, val)| {
-          let key_expr = oxc::ast::ast::PropertyKey::new_string_literal(
+          let literal = ast::StringLiteral::boxed(
             SPAN,
             oxc::ast::ast::Str::from_str_in(key, builder),
             None,
             builder,
           );
+          // A computed key preserves JSON's own __proto__ data property.
+          let key_expr = if key == "__proto__" {
+            ast::PropertyKey::StringLiteral(literal)
+          } else {
+            ast::PropertyKey::StaticStringLiteral(literal)
+          };
           let value_expr = json_value_to_expression(val, builder);
 
           oxc::ast::ast::ObjectPropertyKind::new_object_property(
-            SPAN,
-            oxc::ast::ast::PropertyKind::Init,
-            key_expr,
-            value_expr,
-            false, // method
-            false, // shorthand
-            // JSON treats this as an own data property, not an object literal's prototype setter.
-            key == "__proto__", // computed
+            SPAN, key_expr, value_expr, false, // shorthand
             builder,
           )
         }),
@@ -233,7 +235,7 @@ mod tests {
       (r#""\ud83d\ude00""#, vec![0xd83d, 0xde00]),
       (r#""\\ud800""#, "\\ud800".encode_utf16().collect()),
     ] {
-      let ast = parse_json_to_ecma_ast(json).unwrap();
+      let mut ast = parse_json_to_ecma_ast(json).unwrap();
       let oxc::ast::ast::Statement::ExpressionStatement(statement) = &ast.program().body[0] else {
         panic!("JSON must produce an expression statement");
       };
@@ -246,7 +248,7 @@ mod tests {
 
   #[test]
   fn test_json_surrogate_keys_and_duplicate_properties() {
-    let ast = parse_json_to_ecma_ast(
+    let mut ast = parse_json_to_ecma_ast(
       r#"{"\ud800":1,"kept":true,"\uD800":2,"\u005f_proto__":0,"__proto__":{"text":"\udfff"}}"#,
     )
     .unwrap();
@@ -259,24 +261,25 @@ mod tests {
     let properties =
       object.properties.iter().map(|property| property.as_property().unwrap()).collect::<Vec<_>>();
     assert_eq!(properties.len(), 3);
-    let ast::PropertyKey::StringLiteral(first_key) = &properties[0].key else {
+    let ast::PropertyKey::StaticStringLiteral(first_key) = &properties[0].key else {
       panic!("JSON property names must remain strings");
     };
     assert_eq!(first_key.value.encode_utf16().collect::<Vec<_>>(), [0xd800]);
     let ast::Expression::NumericLiteral(number) = &properties[0].value else {
       panic!("the last duplicate value must survive");
     };
-    assert_eq!(number.value, 2.0);
-    assert!(properties[1].key.is_specific_static_name("kept"));
-    assert!(properties[2].key.is_specific_static_name("__proto__"));
-    assert!(properties[2].computed);
+    assert_eq!(number.value.to_bits(), 2.0_f64.to_bits());
+    assert!(properties[1].key.is_specific_literal_name("kept"));
+    assert!(
+      matches!(&properties[2].key, ast::PropertyKey::StringLiteral(key) if key.value == "__proto__")
+    );
   }
 
   #[test]
   fn test_json_overwritten_surrogate_values() {
     for json in [r#"{"value":"\ud800","value":1}"#, r#"{"value":{"nested":["\udfff"]},"value":1}"#]
     {
-      let ast = parse_json_to_ecma_ast(json).unwrap();
+      let mut ast = parse_json_to_ecma_ast(json).unwrap();
       assert_eq!(Codegen::new().build(ast.program()).code, "({ \"value\": 1 });\n");
     }
   }
@@ -319,7 +322,7 @@ mod tests {
   }
 
   fn to_code(value: &Value) -> String {
-    let ast = json_value_to_ecma_ast(value);
+    let mut ast = json_value_to_ecma_ast(value);
     Codegen::new().build(ast.program()).code
   }
 

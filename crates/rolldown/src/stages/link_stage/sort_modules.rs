@@ -1,6 +1,6 @@
 use std::iter;
 
-use rolldown_common::{Module, ModuleIdx};
+use rolldown_common::{Module, ModuleIdx, ResolvedImportRecord};
 use rolldown_error::{BuildDiagnostic, EventKindSwitcher};
 use rolldown_utils::rustc_hash::FxHashSetExt;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -78,14 +78,18 @@ impl LinkStage<'_> {
             );
             stack_indexes_of_executing_id.insert(id, execution_stack.len() - 1);
 
+            let records = self.module_table[id].import_records();
+            let is_executed = |rec: &&ResolvedImportRecord| {
+              rec.kind.is_static()
+                || (self.options.code_splitting.is_disabled() && rec.kind.is_dynamic())
+            };
+            // Preserve request order for placement. The eager import walk separately determines
+            // where to call the wrapper of a deferred target.
+            // See internal-docs/import-defer/implementation.md.
             execution_stack.extend(
-              self.module_table[id]
-                .import_records()
+              records
                 .iter()
-                .filter(|rec| {
-                  rec.kind.is_static()
-                    || (self.options.code_splitting.is_disabled() && rec.kind.is_dynamic())
-                })
+                .filter(is_executed)
                 .filter_map(|rec| rec.resolved_module)
                 .rev()
                 .map(Status::ToBeExecuted),

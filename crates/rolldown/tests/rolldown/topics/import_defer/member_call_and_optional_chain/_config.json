@@ -1,0 +1,23 @@
+{
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "snapshot": false,
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs"
+    },
+    {
+      "_configName": "preserve_modules_cjs",
+      "format": "cjs",
+      "preserveModules": true
+    },
+    {
+      "_configName": "minify",
+      "minify": true
+    }
+  ]
+}

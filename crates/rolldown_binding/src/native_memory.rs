@@ -18,12 +18,7 @@ pub struct BindingNativeMemoryStats {
 /// Whether `TrackingAllocator` is installed as the global allocator. Must
 /// match the `#[global_allocator]` cfg in `lib.rs` exactly — otherwise the
 /// functions below would report zeros instead of `None`.
-const TRACKING_ALLOCATOR_INSTALLED: bool = cfg!(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos"),
-  feature = "tracking_allocator"
-));
+const TRACKING_ALLOCATOR_INSTALLED: bool = cfg!(all(use_mimalloc, feature = "tracking_allocator"));
 
 /// Returns the Rust-side allocator counters, or `None` when this binding was
 /// built without the `tracking_allocator` cargo feature (the default —
@@ -38,22 +33,12 @@ pub fn get_native_memory_stats() -> Option<BindingNativeMemoryStats> {
 /// without the `tracking_allocator` cargo feature.
 #[napi]
 pub fn reset_native_memory_stats() {
-  #[cfg(all(
-    not(target_family = "wasm"),
-    not(feature = "default_global_allocator"),
-    not(target_env = "ohos"),
-    feature = "tracking_allocator"
-  ))]
+  #[cfg(all(use_mimalloc, feature = "tracking_allocator"))]
   rolldown_tracking_allocator::reset();
 }
 
 fn collect_stats() -> BindingNativeMemoryStats {
-  #[cfg(all(
-    not(target_family = "wasm"),
-    not(feature = "default_global_allocator"),
-    not(target_env = "ohos"),
-    feature = "tracking_allocator"
-  ))]
+  #[cfg(all(use_mimalloc, feature = "tracking_allocator"))]
   {
     let stats = rolldown_tracking_allocator::stats();
     #[expect(
@@ -68,12 +53,7 @@ fn collect_stats() -> BindingNativeMemoryStats {
     }
   }
   // Unreachable: the only caller gates on `TRACKING_ALLOCATOR_INSTALLED`.
-  #[cfg(not(all(
-    not(target_family = "wasm"),
-    not(feature = "default_global_allocator"),
-    not(target_env = "ohos"),
-    feature = "tracking_allocator"
-  )))]
+  #[cfg(not(all(use_mimalloc, feature = "tracking_allocator")))]
   BindingNativeMemoryStats {
     live_bytes: 0.0,
     peak_bytes: 0.0,

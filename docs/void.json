@@ -90,7 +90,11 @@
       "/in-depth/code-splitting": { "to": "/in-depth/automatic-code-splitting", "status": 301 },
       "/in-depth/code-splitting/": { "to": "/in-depth/automatic-code-splitting", "status": 301 },
       "/options/output-clean-dir": { "to": "/reference/OutputOptions.cleanDir", "status": 301 },
-      "/options/output-clean-dir/": { "to": "/reference/OutputOptions.cleanDir", "status": 301 }
+      "/options/output-clean-dir/": { "to": "/reference/OutputOptions.cleanDir", "status": 301 },
+      "/in-depth/inline-common-chunks": { "to": "/in-depth/inline-chunks", "status": 301 },
+      "/in-depth/inline-common-chunks/": { "to": "/in-depth/inline-chunks", "status": 301 },
+      "/in-depth/inline-common-chunks.html": { "to": "/in-depth/inline-chunks", "status": 301 },
+      "/in-depth/inline-common-chunks.md": { "to": "/in-depth/inline-chunks.md", "status": 301 }
     }
   },
   "inference": {

@@ -35,7 +35,7 @@ In the default `full` mode, rolldown writes JSON-lines files to:
   logs.json    # All other actions, one JSON object per line
 ```
 
-The formatter emits paths relative to `node_modules/`, and the writer thread joins them onto the session `cwd` it received from `DebugTracer::init` — `InputOptions#cwd`, which defaults to the working directory the build ran from. The process working directory is not a usable fallback: the wasm binding runs on `wasm32-wasip1-threads`, where there is no process `cwd` and a relative path resolves against the `/` preopen instead of the project.
+The formatter emits paths relative to `node_modules/`, and the writer thread joins them onto the session `cwd` it received from `DebugTracer::init` — `InputOptions#cwd`, which defaults to the working directory the build ran from. The process working directory is not a usable fallback: the wasm bindings run on `wasm32-wasip1-threads` and `wasm32-wasip1`, where there is no process `cwd` and a relative path resolves against the `/` preopen instead of the project.
 
 Events with no session span in scope fall back to the `unknown-session` id (`DEFAULT_SESSION_ID` in `crates/rolldown_devtools/src/static_data.rs`), which never receives a `cwd`. Their paths stay relative, so they follow the process working directory natively and the writer warns instead of writing them on wasm. This is the same process-global activation caveat that [design.md](./design.md) tracks under per-build scoping: once any build turns devtools on, later builds in that process keep emitting under `unknown-session`.
 
@@ -71,6 +71,29 @@ app get two folders. `report_dir_is_one_folder_per_output` in
 `crates/rolldown_devtools_metrics/src/tests.rs` pins the mapping. The two modes are
 exclusive today: a report build writes no event log.
 
+`metrics.json` → `noopHooks` ranks JavaScript plugin hooks before Rust plugin hooks, and
+each group by no-op calls, not by no-op share. Only a JavaScript call pays the Rust→JavaScript
+crossing, and the wasted calls are what a hook filter saves. Ranked by share, 100% no-op
+builtin hooks filled the top-N list and pushed a 99.8% no-op JavaScript `resolveId` on a hot
+path off it. For the same reason the `entry.md` headline reads
+`plugins.js_noop_hook_count` (JavaScript hooks with at least 9 in 10 no-op calls, the timing
+view's "most"), while `plugins.noop_hook_count` (every call a no-op, builtin included) stays
+for existing readers. The two groups come from `SessionMeta`'s per-plugin `is_js`, looked up
+by the `plugin_id` on each hook start event, never from the name: a JavaScript plugin may be
+called `rolldown:my-loader`. A plugin without the flag counts as JavaScript, since ranking a
+Rust hook too high costs a look while hiding a JavaScript hook loses the finding. Two plugins
+with one name share a row, which is JavaScript if either is. `noopHooks` rows carry the flag
+as `isJs`.
+
+In `module-graph.json`, `entryModuleIndices`, import targets, and `idom` refer to
+positions in the `modules` array. `entryModules` and each module's `id` are display
+labels. A project file and a dependency file can have the same label after path
+normalization. For older reports, perf-kit uses the entry labels and prefers
+statically reachable matches without an immediate dominator. When a shared module
+also has no immediate dominator, perf-kit prefers candidates whose static importers
+all lie in their own dominator subtree. Those importers can only reach the candidate
+after it has already been reached. Ties that remain use the last matching rows.
+
 With `devtools: { mode: 'report' }`, the metrics sink also writes
 `chunk-graph.json` beside `metrics.json`. The graph contains every emitted chunk,
 including its final filename, size, facade module, static imports, and dynamic
@@ -103,7 +126,7 @@ and LCP against the pinned baseline.
 
 ### Read-after-close contract
 
-`meta.json` and `logs.json` are only guaranteed to be complete and readable **after `await bundle.close()` resolves**. Internally, events flow through a channel to a background writer thread and are buffered via `BufWriter`, so reading the files immediately after `generate()`/`write()` may return empty or truncated content. `bundle.close()` sends a `CloseSession` command with an ack channel and awaits the writer thread's signal, establishing the happens-before edge consumers depend on.
+`meta.json` and `logs.json` are only guaranteed to be complete and readable **after `await bundle.close()` resolves**. Internally, events flow through a channel to a background writer thread and are buffered via `BufWriter`, so reading the files immediately after `generate()`/`write()` may return empty or truncated content. `bundle.close()` sends a `CloseSession` command with an ack channel and awaits the writer thread's signal, establishing the happens-before edge consumers depend on. The threadless `wasm32-wasip1` build cannot create OS threads, so its writer handles each command inline under a mutex and sends the ack before `flush_session` returns.
 
 ### Large String Deduplication
 
@@ -128,7 +151,7 @@ Top-level string fields larger than 10 KB are additionally replaced with a `$ref
 
 ### Key Types
 
-- **`DebugTracer`** — Initializes a `tracing_subscriber` registry with the devtools-specific layer and formatter. Singleton init via `AtomicBool`, but the session `cwd` it takes is registered with the writer thread on every call, once per session. On drop, sends a best-effort (no-ack) `CloseSession` to the writer thread as a cleanup fallback; the authoritative flush path is `ClassicBundler::close()`, which uses `rolldown_devtools::flush_session(session_id)` and awaits an ack before resolving.
+- **`DebugTracer`** — Turns on the devtools layer and formatter in the global subscriber of `rolldown_tracing`, which also carries the `RD_LOG` output. Singleton init via `AtomicBool`, but the session `cwd` it takes is registered with the writer thread on every call, once per session. On drop, sends a best-effort (no-ack) `CloseSession` to the writer thread as a cleanup fallback; the authoritative flush path is `ClassicBundler::close()`, which uses `rolldown_devtools::flush_session(session_id)` and awaits an ack before resolving.
 - **`Session`** — Holds a session `id` (e.g. `sid_0_1710000000000`) and a parent `tracing::Span`. All build spans are children of the session span. A `Session::dummy()` is used when devtools is disabled (no-op span).
 - **`DevtoolsLayer`** — A `tracing_subscriber::Layer` that extracts `CONTEXT_*` prefixed fields from spans and stores them as `ContextData` in span extensions.
 - **`DevtoolsFormatter`** — A `FormatEvent` impl that serializes `devtoolsAction`-tagged events to JSON lines, injects context variables, and writes to the appropriate file.
@@ -196,9 +219,7 @@ The system is built on the `tracing` crate. The core idea: **spans carry context
 
 Each hook call pair gets a unique `call_id` (UUID v4) via its enclosing span.
 
-A call that the plugin's own hook filter skips logs no events. In devtools mode the driver asks `Pluginable::call_hook_filter_matches` and skips the call, so the log and the report hold only calls whose handler ran. Every `transform` call emits a `HookTransformCallEnd`; a result without `code` ends with the unchanged code.
-
-A parallel plugin has one plugin per worker, and each worker can build a different filter from `threadNumber`. The driver asks before `run_single` selects a worker, so `ParallelJsPlugin::hook_filter_matches` passes when the filter of any worker accepts the call. A check of one worker only could skip a call that another worker runs, and the build output would then change in devtools mode. The selected worker checks its own filter again, so a call that it rejects can still appear as a no-op.
+A call that the plugin's own hook filter skips logs no events. Before every call the driver asks `Pluginable::call_hook_filter_matches` and skips the call, so the log and the report hold only calls whose handler ran. Every `transform` call emits a `HookTransformCallEnd`; a result without `code` ends with the unchanged code.
 
 ## Action Catalog
 
@@ -223,6 +244,8 @@ All actions except `StringRef` carry injected `session_id`, `build_id`, and `tim
 
 `PackageGraphReady.packages` contains packages discovered from resolved module `package.json` files. `is_used` is true when at least one module for that package appears in a generated chunk, and false when all resolved modules for that package are tree-shaken. `dependency_type` is `direct` when any module in the package is imported by a source module under the build `cwd` and outside `node_modules`; otherwise it is `transitive`. This uses the importer graph and does not inspect `package.json` dependency fields. `size` is the sum of the package's rendered module code bytes after tree-shaking/codegen and before chunk-level `renderChunk`, minification, banners, and final asset emission. `modules` contains the package's generated chunk module IDs, and `chunk_ids` contains the matching `ChunkGraphReady` chunk IDs; both arrays are empty for unused packages. The packages are sorted by package name, version, package root, and package id. Rolldown does not emit a duplicate flag; consumers can identify duplicate packages by grouping non-null package names and checking whether a group contains multiple versions or package roots.
 
+`SessionMeta.plugins` lists each plugin's `name`, `plugin_id` (its index in the plugin driver, the same ID the hook events carry), and `is_js`: whether its hooks run in JavaScript (`Plugin::is_js`, true only for the binding's `JsPlugin`). Plugin names are free-form, so consumers look up `is_js` by `plugin_id` instead of guessing from a `builtin:` or `rolldown:` prefix.
+
 ## TypeScript Codegen
 
 Action types are defined as Rust structs with `#[derive(ts_rs::TS, serde::Serialize)]`. The codegen pipeline:
@@ -235,7 +258,7 @@ Run: `pnpm --filter @rolldown/debug run gen-action-types`
 
 ## Static Data Management
 
-File handles, session directories, and hash caches live in `WriterState`, owned by the background writer thread, so no locking is needed:
+File handles, session directories, and hash caches live in `WriterState`, owned by the background writer thread, so no locking is needed (on threadless `wasm32-wasip1` the same state sits behind a mutex and is used inline):
 
 - `files` — one buffered file handle per output file path, preventing duplicate writes
 - `files_by_session` — tracks which files belong to which session (for cleanup)

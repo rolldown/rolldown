@@ -33,7 +33,7 @@ impl StableModuleId {
       // attributes stay part of the identity.
       ModuleIdKind::Path => {
         let relative = relative_path_to_slash(id.raw_id(), cwd);
-        match id.attributes_suffix() {
+        match id.raw_id_suffix() {
           "" => relative.into(),
           suffix => rolldown_utils::concat_string!(relative, suffix).into(),
         }

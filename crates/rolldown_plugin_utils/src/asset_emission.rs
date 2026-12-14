@@ -1,4 +1,7 @@
-use std::{path::Path, sync::Arc};
+use std::{
+  path::{Path, PathBuf},
+  sync::Arc,
+};
 
 use arcstr::ArcStr;
 use memchr::memmem;
@@ -7,15 +10,39 @@ use rolldown_plugin::{
   HookRenderChunkArgs, HookRenderChunkOutput, HookTransformOutputMap, PluginContext,
 };
 use rolldown_std_utils::relative_path_as_js_specifier;
+use rolldown_utils::futures::spawn_blocking;
 use string_wizard::{MagicString, SourceMapOptions};
 
+/// Reads the file at `clean_id` and emits it as an asset.
 pub async fn emit_asset(
   ctx: &PluginContext,
   clean_id: &str,
   read_error: impl FnOnce(std::io::Error) -> anyhow::Error,
 ) -> anyhow::Result<ArcStr> {
+  let bytes = read_asset(clean_id, read_error).await?;
+  emit_asset_bytes(ctx, clean_id, bytes).await
+}
+
+/// Reads the file at `clean_id`, for a plugin that checks the content before
+/// [`emit_asset_bytes`].
+pub async fn read_asset(
+  clean_id: &str,
+  read_error: impl FnOnce(std::io::Error) -> anyhow::Error,
+) -> anyhow::Result<Vec<u8>> {
+  let read_path = PathBuf::from(clean_id);
+  spawn_blocking(move || std::fs::read(read_path))
+    .await
+    .map_err(|e| anyhow::anyhow!("Failed to join asset read for {clean_id}: {e}"))?
+    .map_err(read_error)
+}
+
+/// Emits `bytes`, the content of the file at `clean_id`, as an asset.
+pub async fn emit_asset_bytes(
+  ctx: &PluginContext,
+  clean_id: &str,
+  bytes: Vec<u8>,
+) -> anyhow::Result<ArcStr> {
   let path = Path::new(clean_id);
-  let bytes = tokio::fs::read(clean_id).await.map_err(read_error)?;
   let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("asset").to_string();
   let original_file_name =
     path.strip_prefix(ctx.cwd()).unwrap_or(path).to_string_lossy().into_owned();

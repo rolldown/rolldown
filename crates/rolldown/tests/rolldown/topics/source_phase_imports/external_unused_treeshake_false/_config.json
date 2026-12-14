@@ -1,0 +1,8 @@
+{
+  "_comment": "Without tree shaking, an unused source phase import of an external stays, also through the default `dce-only` pass. `ext` does not exist, so the output does not run.",
+  "config": {
+    "external": ["ext"],
+    "treeshake": false
+  },
+  "expectExecuted": false
+}

@@ -29,6 +29,9 @@ pub struct ExternalModule {
   pub identifier_name: ArcStr,
   pub import_records: IndexVec<ImportRecordIdx, ResolvedImportRecord>,
   pub side_effects: DeterminedSideEffects,
+  /// What tree shaking uses when neither a hook nor `treeshake.moduleSideEffects` decides. A
+  /// `null` write to `moduleSideEffects` needs it.
+  pub side_effects_without_option: DeterminedSideEffects,
   pub need_renormalize_render_path: bool,
 }
 
@@ -40,6 +43,7 @@ impl ExternalModule {
     name: ArcStr,
     identifier_name: ArcStr,
     side_effects: DeterminedSideEffects,
+    side_effects_without_option: DeterminedSideEffects,
     namespace_ref: SymbolRef,
     need_renormalize_render_path: bool,
     attributes: ImportAttributes,
@@ -56,6 +60,7 @@ impl ExternalModule {
       identifier_name,
       import_records: IndexVec::default(),
       side_effects,
+      side_effects_without_option,
       need_renormalize_render_path,
     }
   }
@@ -71,10 +76,15 @@ impl ExternalModule {
   }
 
   pub fn get_import_path(&self, chunk: &Chunk, paths: Option<&PathsOutputOption>) -> ArcStr {
+    self.import_path_from_file_name(chunk, self.get_file_name(paths))
+  }
+
+  /// The import path of the external module in `chunk`, from its file name (`get_file_name`).
+  /// The file name is the same in all chunks, and the import path is not.
+  pub fn import_path_from_file_name(&self, chunk: &Chunk, file_name: ArcStr) -> ArcStr {
     if !self.need_renormalize_render_path {
-      return self.get_file_name(paths);
+      return file_name;
     }
-    let file_name = self.get_file_name(paths);
     let mut target = file_name.as_str();
     let mut importer = chunk
       .preliminary_filename
@@ -83,13 +93,15 @@ impl ExternalModule {
       .to_string();
     while target.starts_with("../") {
       target = &target[3..];
-      importer = concat_string!("_/", importer);
+      // A NUL segment cannot match a real directory name.
+      importer = concat_string!("\0/", importer);
     }
     relative_path_as_js_specifier(
       target,
       Path::new(&importer)
         .parent()
-        .expect("the importer chunk preliminary filename should have a parent directory"),
+        // Output validation rejects a filename without a parent, such as an empty one.
+        .unwrap_or(Path::new("")),
     )
     .into()
   }

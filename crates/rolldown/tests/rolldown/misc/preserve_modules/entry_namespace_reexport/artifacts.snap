@@ -1,0 +1,50 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## counter.js
+
+```js
+// counter.js
+let count = 0;
+function increment() {
+	++count;
+}
+const make = (value) => ({ value });
+export { count, increment, make };
+
+```
+
+## main.js
+
+```js
+import * as counter_exports from "./counter.js";
+export { counter_exports as counter };
+
+```
+
+# Variant: no-treeshake: [treeshake: Boolean(false)]
+
+## Assets
+
+### counter.js
+
+```js
+// counter.js
+let count = 0;
+function increment() {
+	++count;
+}
+const make = (value) => ({ value });
+export { count, increment, make };
+
+```
+
+### main.js
+
+```js
+import * as counter_exports from "./counter.js";
+export { counter_exports as counter };
+
+```

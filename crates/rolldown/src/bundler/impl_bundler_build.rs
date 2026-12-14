@@ -52,13 +52,18 @@ impl Bundler {
     Ok(())
   }
 
-  /// Close the bundler, calling the `closeBundle` plugin hook.
+  /// Close the bundler and its last bundle handle, if present.
   #[tracing::instrument(level = "debug", skip_all)]
   pub async fn close(&mut self) -> BuildResult<()> {
     if self.closed {
       return Ok(());
     }
     self.closed = true;
+    // Incremental builds and the dev engine do not wait for the cache write of their last
+    // build. Waiting here reports a failed write before the process can exit.
+    if let Some(persistent_cache) = &self.bundle_factory.persistent_cache {
+      persistent_cache.wait_for_flush(&self.bundle_factory.options).await;
+    }
     if let Some(handle) = &self.last_bundle_handle {
       handle.close().await?;
     }

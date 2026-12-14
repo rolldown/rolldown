@@ -25,12 +25,14 @@
     "zx": "catalog:"
   },
   "devDependencies": {
+    "@napi-rs/cli": "catalog:",
     "@oxc-node/cli": "catalog:",
     "acorn": "catalog:",
     "astring": "catalog:",
     "diff": "catalog:",
     "estree-toolkit": "catalog:",
     "micromatch": "catalog:",
+    "oxc-parser": "catalog:",
     "web-tree-sitter": "catalog:"
   }
 }

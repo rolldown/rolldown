@@ -69,12 +69,6 @@ impl Deref for JsPlugin {
 }
 
 impl JsPlugin {
-  #[cfg_attr(target_family = "wasm", allow(unused))]
-  pub(super) fn new(inner: BindingPluginOptions) -> napi::Result<Self> {
-    let filter_expr_cache = inner.pre_compile_filter_expr()?;
-    Ok(Self { inner, filter_expr_cache })
-  }
-
   pub(crate) fn new_shared(inner: BindingPluginOptions) -> napi::Result<SharedPluginable> {
     let filter_expr_cache = inner.pre_compile_filter_expr()?;
     Ok(Plugin::new_shared(Self { inner, filter_expr_cache }))
@@ -84,6 +78,10 @@ impl JsPlugin {
 impl Plugin for JsPlugin {
   fn name(&self) -> Cow<'static, str> {
     Cow::Owned(self.name.clone())
+  }
+
+  fn is_js(&self) -> bool {
+    true
   }
 
   // --- Build hooks ---
@@ -114,14 +112,12 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookResolveIdArgs<'_>,
   ) -> rolldown_plugin::HookResolveIdReturn {
     let Some(cb) = &self.resolve_id else { return Ok(None) };
-    if !self.hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)) {
-      return Ok(None);
-    }
 
     let BindingHookResolveDynamicImportExtraArgs {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     } = args.into();
     let extra_args = BindingHookResolveIdExtraArgs {
       is_entry: args.is_entry,
@@ -133,6 +129,7 @@ impl Plugin for JsPlugin {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     };
 
     let span =
@@ -213,15 +210,15 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookLoadReturn {
     let Some(cb) = &self.load else { return Ok(None) };
 
-    if !self.hook_filter_matches(&ctx, HookFilterArgs::Load(args)) {
-      return Ok(None);
-    }
-
     let binding_ctx = BindingLoadPluginContext::new(Arc::clone(&ctx));
     let span =
       debug_span!("load_hook", plugin_name = self.name, result_kind = tracing::field::Empty);
-    let extra_args = to_binding_import_attributes(args.attributes)
-      .map(|attributes| BindingHookLoadExtraArgs { raw_id: args.raw_id.to_string(), attributes });
+    let extra_args =
+      (!args.attributes.is_empty() || args.source_phase).then(|| BindingHookLoadExtraArgs {
+        raw_id: args.raw_id.to_string(),
+        attributes: to_binding_import_attributes(args.attributes).unwrap_or_default(),
+        source_phase: args.source_phase,
+      });
     let result = cb
       .await_call((binding_ctx, args.id.to_string(), extra_args).into())
       .instrument(span.clone())
@@ -243,15 +240,12 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookTransformArgs<'_>,
   ) -> rolldown_plugin::HookTransformReturn {
     let Some(cb) = &self.transform else { return Ok(None) };
-    // Custom field have higher priority, it will override the default filter
-    if !self.hook_filter_matches(&ctx, HookFilterArgs::Transform(args)) {
-      return Ok(None);
-    }
 
     let extra_args = BindingTransformHookExtraArgs {
       module_type: args.module_type.to_string(),
-      raw_id: (!args.attributes.is_empty()).then(|| args.raw_id.to_string()),
+      raw_id: (!args.attributes.is_empty() || args.source_phase).then(|| args.raw_id.to_string()),
       attributes: to_binding_import_attributes(args.attributes),
+      source_phase: args.source_phase.then_some(true),
     };
 
     let span =
@@ -454,10 +448,6 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookRenderChunkArgs<'_>,
   ) -> rolldown_plugin::HookRenderChunkReturn {
     let Some(cb) = &self.render_chunk else { return Ok(None) };
-
-    if !self.hook_filter_matches(ctx, HookFilterArgs::RenderChunk(args)) {
-      return Ok(None);
-    }
 
     let span = debug_span!(
       "render_chunk_hook",

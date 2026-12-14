@@ -204,9 +204,9 @@ impl From<CompilerOptions> for BindingCompilerOptions {
     Self {
       base_url: options.base_url.map(|p| p.to_string_lossy().to_string()),
       paths: options.paths.map(|p| {
-        p.into_iter()
+        p.iter()
           .map(|(k, v)| {
-            (k, v.into_iter().map(|path_buf| path_buf.to_string_lossy().to_string()).collect())
+            (k.clone(), v.iter().map(|path_buf| path_buf.to_string_lossy().to_string()).collect())
           })
           .collect()
       }),

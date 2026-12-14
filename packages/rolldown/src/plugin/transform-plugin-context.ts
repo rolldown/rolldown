@@ -1,18 +1,12 @@
 import type { BindingPluginContext, BindingTransformPluginContext } from '../binding.cjs';
 import type { RolldownMagicString } from '../binding-magic-string';
-import {
-  type LoggingFunctionWithPosition,
-  type LogHandler,
-  normalizeLog,
-} from '../log/log-handler';
-import type { LogLevelOption, RolldownError } from '../log/logging';
+import { type LoggingFunctionWithPosition, normalizeLog } from '../log/log-handler';
+import type { RolldownError } from '../log/logging';
 import { augmentCodeLocation, error, logPluginError } from '../log/logs';
-import type { OutputOptions } from '../options/output-options';
 import type { Extends, TypeAssert } from '../types/assert';
 import type { SourceMap } from '../types/rolldown-output';
-import type { Plugin } from './index';
 import { type PluginContext, PluginContextImpl } from './plugin-context';
-import type { PluginContextData } from './plugin-context-data';
+import type { BindingifyPluginArgs } from './bindingify-plugin';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { RolldownLog } from '../log/logging';
 
@@ -60,31 +54,20 @@ export interface TransformPluginContext extends PluginContext {
 
 export class TransformPluginContextImpl extends PluginContextImpl {
   constructor(
-    outputOptions: OutputOptions,
-    context: BindingPluginContext,
-    plugin: Plugin,
-    data: PluginContextData,
+    args: BindingifyPluginArgs,
     private inner: BindingTransformPluginContext,
     private moduleId: string,
     private moduleSource: string,
-    onLog: LogHandler,
-    LogLevelOption: LogLevelOption,
-    watchMode: boolean,
   ) {
-    super(outputOptions, context, plugin, data, onLog, LogLevelOption, watchMode, moduleId);
-    const getLogHandler =
-      (handler: LoggingFunctionWithPosition): LoggingFunctionWithPosition =>
-      (log, pos) => {
-        log = normalizeLog(log);
-        if (pos != null) augmentCodeLocation(log, pos, moduleSource, moduleId);
-        log.id = moduleId;
-        log.hook = 'transform';
-        handler(log);
-      };
+    super(args, args.pluginContextData.persistentCache ? inner.inner() : undefined, moduleId);
+    this.debug = withModule(this.debug, moduleSource, moduleId);
+    this.warn = withModule(this.warn, moduleSource, moduleId);
+    this.info = withModule(this.info, moduleSource, moduleId);
+  }
 
-    this.debug = getLogHandler(this.debug);
-    this.warn = getLogHandler(this.warn);
-    this.info = getLogHandler(this.info);
+  /** Created when a method first needs it, as most hook calls never do. */
+  get nativeContext(): BindingPluginContext {
+    return (this.context ??= this.inner.inner());
   }
 
   error(e: RolldownError | string, pos?: number | { column: number; line: number }): never {
@@ -103,9 +86,24 @@ export class TransformPluginContextImpl extends PluginContextImpl {
     this.inner.addWatchFile(id);
   }
 
-  public sendMagicString(s: RolldownMagicString): void {
-    this.inner.sendMagicString(s);
+  public sendMagicString(s: RolldownMagicString): string | null {
+    return this.inner.sendMagicString(s);
   }
+}
+
+/** A log function of a transform hook call, which adds the module and the position. */
+function withModule(
+  handler: LoggingFunctionWithPosition,
+  moduleSource: string,
+  moduleId: string,
+): LoggingFunctionWithPosition {
+  return (log, pos) => {
+    log = normalizeLog(log);
+    if (pos != null) augmentCodeLocation(log, pos, moduleSource, moduleId);
+    log.id = moduleId;
+    log.hook = 'transform';
+    handler(log);
+  };
 }
 
 function _assert() {

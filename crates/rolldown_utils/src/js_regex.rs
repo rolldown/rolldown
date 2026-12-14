@@ -330,9 +330,20 @@ impl HybridRegex {
     match &self.0 {
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::None } => regex.is_match(text),
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::EcmaOnNonAscii(lazy) } => {
-        Self::matches_iu_boundary(regex, Some(lazy), text)
+        // Use the exact same bounded/fallback decision as `find_first` and `replace`
+        // so callers like `vite-alias` that guard `replace` with `matches` never
+        // observe a `regex`/`regress` disagreement on the same input.
+        if let Some(max_bytes) = lazy.max_match_bytes {
+          Self::first_iu_boundary_bounded(regex, max_bytes, Some(lazy), text).is_some()
+        } else if contains_iu_word_non_ascii(text)
+          && let Some(ecma) = lazy.get()
+        {
+          Self::matches_ecma(ecma, false, text)
+        } else {
+          regex.is_match(text)
+        }
       }
-      HybridRegexInner::Optimized { regex, .. } => Self::matches_iu_boundary(regex, None, text),
+      HybridRegexInner::Optimized { regex, .. } => Self::matches_iu_boundary(regex, text),
       HybridRegexInner::Ecma { regex, sticky, .. } => Self::matches_ecma(regex, *sticky, text),
     }
   }
@@ -511,11 +522,11 @@ impl HybridRegex {
     Cow::Owned(out)
   }
 
-  fn matches_iu_boundary(regex: &regex::Regex, lazy_ecma: Option<&LazyEcma>, text: &str) -> bool {
+  fn matches_iu_boundary(regex: &regex::Regex, text: &str) -> bool {
     // Try an early match on a bounded prefix before scanning/normalizing the
     // full input. Because `regex` has no lookaround assertions, a match that
     // stays strictly before a prefix cut and has no `ſ`/`K` inside its span or
-    // immediate neighbors is guaranteed valid on the full input.
+    // immediate neighbors is guaranteed valid on the full normalized input.
     let truncated = text.len() > EARLY_MATCH_PREFIX_BYTES;
     let prefix =
       if truncated { &text[..text.floor_char_boundary(EARLY_MATCH_PREFIX_BYTES)] } else { text };
@@ -534,19 +545,7 @@ impl HybridRegex {
     if !contains_iu_word_non_ascii(text) {
       return if truncated { regex.is_match(text) } else { prefix_matched };
     }
-    match lazy_ecma {
-      Some(lazy) => match lazy.get() {
-        Some(ecma) => Self::matches_ecma(ecma, false, text),
-        None => {
-          if truncated {
-            regex.is_match(text)
-          } else {
-            prefix_matched
-          }
-        }
-      },
-      None => Self::matches_mapped(regex, text),
-    }
+    Self::matches_mapped(regex, text)
   }
 
   #[cold]
@@ -2162,5 +2161,19 @@ mod test {
       mixed_unbounded.find_first(&mixed_unbounded_input).unwrap().range(),
       &(0..6 + pad.len() + 1)
     );
+
+    // `matches`, `find_first`, and `replace` must agree on mixed-scope `EcmaOnNonAscii` inputs
+    // where `ſ` lies inside the bounded capture window (e.g. `vite-alias` selecting an entry).
+    let alias_re = HybridRegex::with_flags(r"^\bde[^\W_]{2}(?-i:s)?\b", "iu").unwrap();
+    assert_eq!(
+      alias_re.matches("desk-\u{017f}.mjs"),
+      alias_re.find_first("desk-\u{017f}.mjs").is_some()
+    );
+    assert_eq!(
+      alias_re.matches("desk-\u{017f}.mjs"),
+      alias_re.replace("desk-\u{017f}.mjs", "X") != "desk-\u{017f}.mjs"
+    );
+    assert!(alias_re.matches("desk.mjs"));
+    assert_eq!(alias_re.replace("desk.mjs", "X"), "X.mjs");
   }
 }

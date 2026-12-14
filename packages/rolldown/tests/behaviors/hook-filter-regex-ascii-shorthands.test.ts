@@ -1,5 +1,6 @@
 import type { Plugin } from 'rolldown';
 import { rolldown, RolldownMagicString } from 'rolldown';
+import { viteAliasPlugin } from 'rolldown/experimental';
 import { describe, expect, test } from 'vitest';
 
 const supportsRegExpModifiers = (() => {
@@ -189,5 +190,36 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
     expect(await transformFilterCalled(/\b(?:(?:a*){2})+(?-i:x)\b/iu, longS)).toBe(false);
     expect(await transformFilterCalled(/\b[^\W_]+(?-i:s)?\b/iu, 'desk')).toBe(true);
     expect(await transformFilterCalled(/(?-i:s)\b/iu, 's\u017f')).toBe(false);
+  });
+
+  test('viteAliasPlugin regex match and replace agree on mixed-scope iu patterns with ſ', async () => {
+    const virtual: Plugin = {
+      name: 'virtual',
+      resolveId(id) {
+        if (id === 'entry' || id === 'replacement-\u017f.mjs') return id;
+      },
+      load(id) {
+        if (id === 'entry') return 'import "desk-\u017f.mjs";';
+        if (id === 'replacement-\u017f.mjs') return 'console.log("replacement module ran");';
+      },
+    };
+    const bundle = await rolldown({
+      input: 'entry',
+      plugins: [
+        viteAliasPlugin({
+          entries: [
+            { find: /^\bde[^\W_]{2}(?-i:s)?\b/iu, replacement: 'replacement' },
+            { find: 'desk-\u017f.mjs', replacement: 'replacement-\u017f.mjs' },
+          ],
+        }),
+        virtual,
+      ],
+    });
+    try {
+      const { output } = await bundle.generate({});
+      expect(output[0].code).toContain('replacement module ran');
+    } finally {
+      await bundle.close();
+    }
   });
 });

@@ -1225,6 +1225,29 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     true
   }
 
+  /// The star export whose synthesized exports are declared at `rec_idx`, when `rec_idx` is the first included, non-deferred `import` of the same CommonJS module.
+  fn cjs_star_record_read_at(&self, rec_idx: ImportRecordIdx) -> Option<ImportRecordIdx> {
+    if !self.ctx.module.has_star_export() {
+      return None;
+    }
+    let records = &self.ctx.module.import_records;
+    let target = records[rec_idx].resolved_module;
+    let star_rec_idx = records.iter_enumerated().find_map(|(idx, rec)| {
+      (rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) && rec.resolved_module == target)
+        .then_some(idx)
+    })?;
+    let first = self.ctx.stmt_infos.iter_enumerated().find_map(|(stmt_idx, stmt_info)| {
+      if !self.ctx.linking_info.stmt_info_included.has_bit(stmt_idx) {
+        return None;
+      }
+      stmt_info.import_records.iter().copied().find(|&idx| {
+        let rec = &records[idx];
+        rec.kind == ImportKind::Import && rec.resolved_module == target && !rec.is_defer_phase()
+      })
+    })?;
+    (first == rec_idx).then_some(star_rec_idx)
+  }
+
   /// Node reads the named exports of a CommonJS module when an `import` first loads the module, so
   /// the exports synthesized for a star export of it read their values right after `require`:
   /// `var import_foo = require_foo(), a = __hasOwnProp.call(import_foo, "a") ? import_foo.a : void 0;`
@@ -1833,8 +1856,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             let declarator = ast::VariableDeclarator::new(SPAN, id, None, Some(init), false, self);
             decl.declarations.push(declarator);
           }
-          if rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) {
-            self.declare_cjs_star_named_exports(stmt, rec_idx, binding_name_for_wrapper_call_ret);
+          if let Some(star_rec_idx) = self.cjs_star_record_read_at(rec_idx) {
+            self.declare_cjs_star_named_exports(
+              stmt,
+              star_rec_idx,
+              binding_name_for_wrapper_call_ret,
+            );
           }
         }
 

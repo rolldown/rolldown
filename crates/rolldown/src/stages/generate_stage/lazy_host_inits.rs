@@ -3,7 +3,8 @@ use oxc_index::IndexVec;
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, CrossChunkImportItem, ImportKind,
   ImportRecordIdx, ModuleIdx, NormalModule, NormalizedBundlerOptions, OutputExports, OutputFormat,
-  PreliminaryFilename, RuntimeHelper, StaticImport, StmtInfoIdx, UsedSymbolRefs, WrapKind,
+  PreliminaryFilename, ResolvedImportRecord, RuntimeHelper, StaticImport, StmtInfoIdx,
+  UsedSymbolRefs, WrapKind,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
 use rolldown_utils::{concat_string, dashmap::FxDashMap, make_unique_name::make_unique_name};
@@ -72,6 +73,17 @@ struct DeclinedInit {
   moved_call: Option<(ModuleIdx, ModuleIdx)>,
 }
 
+impl DeclinedInit {
+  fn as_stayed(&self) -> StayedInBody {
+    StayedInBody {
+      importer: self.importer,
+      stmt_idx: self.stmt_idx,
+      chunk_pos: self.chunk_pos,
+      effective_pos: self.position,
+    }
+  }
+}
+
 /// An import in another chunk whose evaluation stays in the body of its importer only because of
 /// `import defer`: either a deferred module that got no init, or a deferred import with top-level
 /// await preparation (`__esmGather`).
@@ -84,23 +96,168 @@ struct StayedInBody {
   effective_pos: usize,
 }
 
-/// How far a native ESM depth-first walk from a chunk root progressed through a module before
-/// reaching a declined-init candidate statement.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ReachedStmtLimit {
-  /// Statements `<= stmt_idx` may have started before the candidate; statements `> stmt_idx` have
-  /// not started yet.
-  UpTo(StmtInfoIdx),
-  /// All statements of the module completed before the candidate (or on a root walk that did not
-  /// reach the candidate).
-  All,
+/// Tracks the minimum `chunk_pos` seen across distinct importers so any query can exclude its own
+/// importer in O(1).
+struct OtherImporterMinPos {
+  first: Option<(usize, ModuleIdx)>,
+  second: usize,
 }
 
-impl ReachedStmtLimit {
-  fn includes(self, stmt_idx: StmtInfoIdx) -> bool {
-    match self {
-      Self::UpTo(max_stmt) => stmt_idx <= max_stmt,
-      Self::All => true,
+impl OtherImporterMinPos {
+  fn new() -> Self {
+    Self { first: None, second: usize::MAX }
+  }
+
+  fn record(&mut self, importer: ModuleIdx, pos: usize) {
+    match self.first {
+      Some((first_pos, first_imp)) if first_imp == importer => {
+        if pos < first_pos {
+          self.first = Some((pos, importer));
+        }
+      }
+      Some((first_pos, _)) if pos < first_pos => {
+        self.second = first_pos;
+        self.first = Some((pos, importer));
+      }
+      None => self.first = Some((pos, importer)),
+      Some(_) => self.second = self.second.min(pos),
+    }
+  }
+
+  fn min_all(&self) -> usize {
+    self.first.map_or(usize::MAX, |(pos, _)| pos)
+  }
+
+  fn min_excluding(&self, importer: ModuleIdx) -> usize {
+    match self.first {
+      Some((first_pos, first_imp)) if first_imp != importer => first_pos,
+      Some(_) => self.second,
+      None => usize::MAX,
+    }
+  }
+}
+
+/// Mutable state for a single online native-ESM depth-first walk from a non-leaf chunk root.
+struct RootOrderWalk<'a, 'b> {
+  planner: &'a LazyHostInitPlanner<'b>,
+  chunk_idx: ChunkIdx,
+  declined: &'a [DeclinedInit],
+  other_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
+  cands_by_stmt: &'a FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>>,
+  tracked_by_module: &'a FxHashMap<ModuleIdx, Vec<StmtInfoIdx>>,
+  tracked_ancestors: &'a FxHashSet<ModuleIdx>,
+  visited: &'a mut FxHashSet<ModuleIdx>,
+  active: &'a mut [bool],
+  seen_stamp: &'a mut [usize],
+  stamp: usize,
+  remaining_cands: usize,
+  min_pos: OtherImporterMinPos,
+  newly_blocked: bool,
+}
+
+impl RootOrderWalk<'_, '_> {
+  /// Preorder DFS matching ESM evaluation order from `cur`, crossing `chunk_idx` modules and
+  /// tree-shaken barrel modules (`module_to_chunk == None`). Records stayed statements before each
+  /// statement's intra-chunk imports and checks candidate statements after them so unfinished
+  /// ancestors constrain descendants only for statements `<=` the active import statement. Skips
+  /// subgraphs outside `tracked_ancestors` and stops once `remaining_cands` reaches zero.
+  fn visit(&mut self, cur: ModuleIdx) {
+    if self.remaining_cands == 0
+      || !self.tracked_ancestors.contains(&cur)
+      || !self.visited.insert(cur)
+    {
+      return;
+    }
+    let Some(module) = self.planner.link_output.module_table[cur].as_normal() else {
+      return;
+    };
+    let has_tracked_child = module.import_records.iter().any(|rec| {
+      self
+        .planner
+        .intra_chunk_import_target(self.chunk_idx, rec)
+        .is_some_and(|t| t != cur && self.tracked_ancestors.contains(&t))
+    });
+    if !has_tracked_child {
+      if let Some(tracked_stmts) = self.tracked_by_module.get(&cur) {
+        for &s_idx in tracked_stmts {
+          self.record_stmt_start(cur, s_idx);
+          self.record_stmt_end(cur, s_idx);
+          if self.remaining_cands == 0 {
+            return;
+          }
+        }
+      }
+      return;
+    }
+    let mut in_stmt = vec![false; module.import_records.len()];
+    for stmt_info in self.planner.link_output.stmt_infos[cur].iter() {
+      for &rec_idx in &stmt_info.import_records {
+        in_stmt[rec_idx.index()] = true;
+      }
+    }
+    for (rec_idx, rec) in module.import_records.iter_enumerated() {
+      if !in_stmt[rec_idx.index()]
+        && let Some(target) = self.planner.intra_chunk_import_target(self.chunk_idx, rec)
+      {
+        self.visit(target);
+        if self.remaining_cands == 0 {
+          return;
+        }
+      }
+    }
+    let tracked_stmts = self.tracked_by_module.get(&cur).map(Vec::as_slice).unwrap_or(&[]);
+    let mut tracked_pos = 0;
+    for (s_idx, s_info) in self.planner.link_output.stmt_infos[cur].iter_enumerated() {
+      let is_tracked = tracked_stmts.get(tracked_pos) == Some(&s_idx);
+      if is_tracked {
+        tracked_pos += 1;
+        self.record_stmt_start(cur, s_idx);
+      }
+      for &rec_idx in &s_info.import_records {
+        if let Some(target) =
+          self.planner.intra_chunk_import_target(self.chunk_idx, &module.import_records[rec_idx])
+        {
+          self.visit(target);
+          if self.remaining_cands == 0 {
+            return;
+          }
+        }
+      }
+      if is_tracked {
+        self.record_stmt_end(cur, s_idx);
+        if self.remaining_cands == 0 {
+          return;
+        }
+      }
+    }
+    debug_assert_eq!(tracked_pos, tracked_stmts.len());
+  }
+
+  fn record_stmt_start(&mut self, cur: ModuleIdx, s_idx: StmtInfoIdx) {
+    if let Some(&chunk_pos) = self.other_by_stmt.get(&(cur, s_idx)) {
+      self.min_pos.record(cur, chunk_pos);
+    }
+  }
+
+  fn record_stmt_end(&mut self, cur: ModuleIdx, s_idx: StmtInfoIdx) {
+    let Some(cand_indices) = self.cands_by_stmt.get(&(cur, s_idx)) else {
+      return;
+    };
+    for &cand_idx in cand_indices {
+      if !self.active[cand_idx] {
+        continue;
+      }
+      self.seen_stamp[cand_idx] = self.stamp;
+      self.remaining_cands -= 1;
+      let cand = &self.declined[cand_idx];
+      if cand.position >= self.min_pos.min_excluding(cand.importer) {
+        self.active[cand_idx] = false;
+        self.newly_blocked = true;
+        // Every later distinct-importer candidate on this walk (and every unvisited candidate if
+        // the walk runs to completion) executes after `cand` starts, so propagating `cand`
+        // collapses same-root fixed-point chains into one pass.
+        self.min_pos.record(cand.importer, cand.chunk_pos);
+      }
     }
   }
 }
@@ -1609,7 +1766,7 @@ impl LazyHostInitPlanner<'_> {
   /// Within the same importer, a stayed-in-body module constrains candidates at or after its
   /// effective position. Across distinct importers, a stayed-in-body statement constrains a
   /// candidate at or after its raw `static_imports` position whenever that statement can execute
-  /// before the candidate's import statement (`stayed_stmt_may_precede_candidate`). Tentative
+  /// before the candidate's import statement (`mark_non_leaf_blocked_candidates`). Tentative
   /// candidates never suppress constraints from earlier reachable statements; dropped candidates
   /// join `stayed` on the next pass until no more candidates are blocked.
   fn filter_declined_inits(
@@ -1618,99 +1775,89 @@ impl LazyHostInitPlanner<'_> {
     declined: &[DeclinedInit],
     mut stayed: Vec<StayedInBody>,
   ) -> Vec<bool> {
-    let mut active = vec![true; declined.len()];
     if stayed.is_empty() {
-      return active;
+      return vec![true; declined.len()];
     }
-    let mut root_partition: Option<(FxHashSet<ModuleIdx>, Vec<ModuleIdx>)> = None;
-    let mut reachable_before_cache: FxHashMap<
-      (ModuleIdx, StmtInfoIdx),
-      FxHashMap<ModuleIdx, ReachedStmtLimit>,
-    > = FxHashMap::default();
+    let first_imp = stayed[0].importer;
+    if stayed.iter().all(|s| s.importer == first_imp)
+      && declined.iter().all(|c| c.importer == first_imp)
+    {
+      let limit = stayed.iter().map(|s| s.effective_pos).min().unwrap_or(usize::MAX);
+      return declined.iter().map(|c| c.position < limit).collect();
+    }
+
+    let (leaf_roots, non_leaf_roots) = self.partition_declined_init_chunk_roots(chunk_idx);
+    let mut active = vec![true; declined.len()];
+    let mut own_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+    let mut other_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> = FxHashMap::default();
+    let mut leaf_root_limits = OtherImporterMinPos::new();
+    let mut pending_non_leaf: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> = FxHashMap::default();
+    let mut pending_non_leaf_limits = OtherImporterMinPos::new();
+    let mut stayed_cursor = 0;
     loop {
-      let mut own_limits: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
-      let mut other_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), usize> = FxHashMap::default();
-      for entry in &stayed {
+      for entry in &stayed[stayed_cursor..] {
         own_limits
           .entry(entry.importer)
           .and_modify(|limit| *limit = (*limit).min(entry.effective_pos))
           .or_insert(entry.effective_pos);
-        other_by_stmt
-          .entry((entry.importer, entry.stmt_idx))
-          .and_modify(|limit| *limit = (*limit).min(entry.chunk_pos))
-          .or_insert(entry.chunk_pos);
-      }
-      let mut leaf_root_limit_first: Option<(usize, ModuleIdx)> = None;
-      let mut leaf_root_limit_second = usize::MAX;
-      let mut checked_others: Vec<(ModuleIdx, StmtInfoIdx, usize)> = vec![];
-      let has_cross_importer_stayed = own_limits.len() > 1
-        || own_limits
-          .keys()
-          .next()
-          .is_some_and(|imp| declined.iter().zip(&active).any(|(c, &a)| a && c.importer != *imp));
-      if has_cross_importer_stayed {
-        let (leaf_roots, _) =
-          root_partition.get_or_insert_with(|| self.partition_declined_init_chunk_roots(chunk_idx));
-        let mut leaf_min_by_importer: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
-        for (&(importer, stmt_idx), &chunk_pos) in &other_by_stmt {
-          if leaf_roots.contains(&importer) {
-            leaf_min_by_importer
-              .entry(importer)
-              .and_modify(|limit| *limit = (*limit).min(chunk_pos))
-              .or_insert(chunk_pos);
+        let key = (entry.importer, entry.stmt_idx);
+        let prev = other_by_stmt.entry(key).or_insert(usize::MAX);
+        if entry.chunk_pos < *prev {
+          *prev = entry.chunk_pos;
+          if leaf_roots.contains(&entry.importer) {
+            leaf_root_limits.record(entry.importer, entry.chunk_pos);
           } else {
-            checked_others.push((importer, stmt_idx, chunk_pos));
-          }
-        }
-        for (importer, chunk_pos) in leaf_min_by_importer {
-          match leaf_root_limit_first {
-            None => leaf_root_limit_first = Some((chunk_pos, importer)),
-            Some((first_pos, _)) if chunk_pos < first_pos => {
-              leaf_root_limit_second = first_pos;
-              leaf_root_limit_first = Some((chunk_pos, importer));
-            }
-            Some(_) => {
-              leaf_root_limit_second = leaf_root_limit_second.min(chunk_pos);
-            }
+            pending_non_leaf.insert(key, entry.chunk_pos);
+            pending_non_leaf_limits.record(entry.importer, entry.chunk_pos);
           }
         }
       }
-      let mut changed = false;
+      stayed_cursor = stayed.len();
+
+      // Close same-importer and leaf-root constraints before walking non-leaf roots.
+      let mut blocked_fast = false;
       for (idx, cand) in declined.iter().enumerate() {
         if !active[idx] {
           continue;
         }
         let own_limit = own_limits.get(&cand.importer).copied().unwrap_or(usize::MAX);
-        let leaf_root_other_limit = match leaf_root_limit_first {
-          Some((first_pos, first_importer)) if first_importer != cand.importer => first_pos,
-          Some(_) => leaf_root_limit_second,
-          None => usize::MAX,
-        };
-        let blocked = cand.position >= own_limit.min(leaf_root_other_limit)
-          || checked_others.iter().any(|&(other_importer, other_stmt_idx, chunk_pos)| {
-            other_importer != cand.importer
-              && cand.position >= chunk_pos
-              && self.stayed_stmt_may_precede_candidate(
-                chunk_idx,
-                other_importer,
-                other_stmt_idx,
-                cand.importer,
-                cand.stmt_idx,
-                &root_partition
-                  .as_ref()
-                  .expect("root_partition is populated whenever checked_others is non-empty")
-                  .1,
-                &mut reachable_before_cache,
-              )
-          });
-        if blocked {
+        if cand.position >= own_limit.min(leaf_root_limits.min_excluding(cand.importer)) {
           active[idx] = false;
-          stayed.push(StayedInBody {
-            importer: cand.importer,
-            stmt_idx: cand.stmt_idx,
-            chunk_pos: cand.chunk_pos,
-            effective_pos: cand.position,
-          });
+          stayed.push(cand.as_stayed());
+          blocked_fast = true;
+        }
+      }
+      if blocked_fast {
+        continue;
+      }
+
+      let needed_cands: Vec<usize> = declined
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, cand)| {
+          (active[idx] && cand.position >= pending_non_leaf_limits.min_excluding(cand.importer))
+            .then_some(idx)
+        })
+        .collect();
+      if needed_cands.is_empty() {
+        break;
+      }
+
+      self.mark_non_leaf_blocked_candidates(
+        chunk_idx,
+        &non_leaf_roots,
+        declined,
+        &needed_cands,
+        &pending_non_leaf,
+        &mut active,
+      );
+      pending_non_leaf.clear();
+      pending_non_leaf_limits = OtherImporterMinPos::new();
+
+      let mut changed = false;
+      for &idx in &needed_cands {
+        if !active[idx] {
+          stayed.push(declined[idx].as_stayed());
           changed = true;
         }
       }
@@ -1721,37 +1868,13 @@ impl LazyHostInitPlanner<'_> {
     active
   }
 
-  /// Whether `(other_importer, other_stmt_idx)` (with `other_importer != cand_importer`) can
-  /// execute before `(cand_importer, cand_stmt_idx)` in a native ESM depth-first walk from any
-  /// non-leaf root of `chunk_idx`.
-  #[expect(clippy::too_many_arguments)]
-  fn stayed_stmt_may_precede_candidate(
-    &self,
-    chunk_idx: ChunkIdx,
-    other_importer: ModuleIdx,
-    other_stmt_idx: StmtInfoIdx,
-    cand_importer: ModuleIdx,
-    cand_stmt_idx: StmtInfoIdx,
-    non_leaf_roots: &[ModuleIdx],
-    reachable_before_cache: &mut FxHashMap<
-      (ModuleIdx, StmtInfoIdx),
-      FxHashMap<ModuleIdx, ReachedStmtLimit>,
-    >,
-  ) -> bool {
-    let reached =
-      reachable_before_cache.entry((cand_importer, cand_stmt_idx)).or_insert_with(|| {
-        self.intra_chunk_reachable_before(chunk_idx, non_leaf_roots, cand_importer, cand_stmt_idx)
-      });
-    reached.get(&other_importer).is_some_and(|limit| limit.includes(other_stmt_idx))
-  }
-
   /// Partitions the roots of `chunk_idx` (entry modules, dynamically imported modules, or modules
   /// reachable from outside `chunk_idx` across tree-shaken barrels) into:
   /// - `leaf_roots`: roots with no intra-chunk or tree-shaken-barrel imports, which can never reach
   ///   any other module of `chunk_idx` and therefore always complete all statements before any
   ///   other importer;
   /// - `non_leaf_roots`: roots whose intra-chunk subtrees are walked by
-  ///   `intra_chunk_reachable_before`.
+  ///   `mark_non_leaf_blocked_candidates`.
   fn partition_declined_init_chunk_roots(
     &self,
     chunk_idx: ChunkIdx,
@@ -1775,19 +1898,26 @@ impl LazyHostInitPlanner<'_> {
     (leaf_roots, non_leaf_roots)
   }
 
+  fn intra_chunk_import_target(
+    &self,
+    chunk_idx: ChunkIdx,
+    rec: &ResolvedImportRecord,
+  ) -> Option<ModuleIdx> {
+    if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+      return None;
+    }
+    let target = rec.resolved_module?;
+    (self.link_output.module_table[target].as_normal().is_some()
+      && self.chunk_graph.module_to_chunk[target].is_none_or(|c| c == chunk_idx))
+    .then_some(target)
+  }
+
   fn is_leaf_root(&self, chunk_idx: ChunkIdx, module_idx: ModuleIdx) -> bool {
-    let chunk_graph = self.chunk_graph;
-    let link_output = self.link_output;
-    let Some(module) = link_output.module_table[module_idx].as_normal() else {
+    let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
       return true;
     };
     !module.import_records.iter().any(|rec| {
-      matches!(rec.kind, ImportKind::Import | ImportKind::Require)
-        && rec.resolved_module.is_some_and(|target| {
-          target != module_idx
-            && link_output.module_table[target].as_normal().is_some()
-            && chunk_graph.module_to_chunk[target].is_none_or(|c| c == chunk_idx)
-        })
+      self.intra_chunk_import_target(chunk_idx, rec).is_some_and(|target| target != module_idx)
     })
   }
 
@@ -1826,116 +1956,120 @@ impl LazyHostInitPlanner<'_> {
     false
   }
 
-  /// For each module in `chunk_idx`, the furthest statement that native ESM evaluation can start
-  /// before `(cand_importer, cand_stmt_idx)` when loading `chunk_idx` from any root in
-  /// `non_leaf_roots`.
-  fn intra_chunk_reachable_before(
+  fn extend_intra_chunk_ancestors(
+    &self,
+    chunk_idx: ChunkIdx,
+    seeds: impl IntoIterator<Item = ModuleIdx>,
+    ancestors: &mut FxHashSet<ModuleIdx>,
+  ) {
+    let mut stack: Vec<ModuleIdx> = seeds.into_iter().filter(|&m| ancestors.insert(m)).collect();
+    while let Some(cur) = stack.pop() {
+      let Some(module) = self.link_output.module_table[cur].as_normal() else {
+        continue;
+      };
+      for &imp in &module.importers_idx {
+        if self.link_output.module_table[imp].as_normal().is_some()
+          && self.chunk_graph.module_to_chunk[imp].is_none_or(|c| c == chunk_idx)
+          && ancestors.insert(imp)
+        {
+          stack.push(imp);
+        }
+      }
+    }
+  }
+
+  /// Streams each active root in `non_leaf_roots` once in native ESM depth-first order for the
+  /// candidates in `needed_cands`, immediately folding stayed-statement constraints into `active`
+  /// without retaining per-root maps across roots. Newly blocked candidates also propagate their
+  /// `chunk_pos` within the sweep so same-root fixed-point chains collapse in one pass.
+  fn mark_non_leaf_blocked_candidates(
     &self,
     chunk_idx: ChunkIdx,
     non_leaf_roots: &[ModuleIdx],
-    cand_importer: ModuleIdx,
-    cand_stmt_idx: StmtInfoIdx,
-  ) -> FxHashMap<ModuleIdx, ReachedStmtLimit> {
-    let mut all_reached: FxHashMap<ModuleIdx, ReachedStmtLimit> = FxHashMap::default();
-    for &root in non_leaf_roots {
-      let mut visited = FxHashSet::default();
-      let mut reached = FxHashMap::default();
-      self.dfs_intra_chunk_before(
-        chunk_idx,
-        root,
-        cand_importer,
-        cand_stmt_idx,
-        &mut visited,
-        &mut reached,
-      );
-      for (module, limit) in reached {
-        all_reached
-          .entry(module)
-          .and_modify(|existing| *existing = (*existing).max(limit))
-          .or_insert(limit);
-      }
+    declined: &[DeclinedInit],
+    needed_cands: &[usize],
+    other_by_stmt: &FxHashMap<(ModuleIdx, StmtInfoIdx), usize>,
+    active: &mut [bool],
+  ) {
+    // Only roots that can reach a stayed statement in this pass can block any candidate.
+    let mut tracked_ancestors = FxHashSet::default();
+    self.extend_intra_chunk_ancestors(
+      chunk_idx,
+      other_by_stmt.keys().map(|&(importer, _)| importer),
+      &mut tracked_ancestors,
+    );
+    let active_roots: Vec<ModuleIdx> =
+      non_leaf_roots.iter().copied().filter(|r| tracked_ancestors.contains(r)).collect();
+    if active_roots.is_empty() {
+      return;
     }
-    all_reached
-  }
+    self.extend_intra_chunk_ancestors(
+      chunk_idx,
+      needed_cands.iter().map(|&idx| declined[idx].importer),
+      &mut tracked_ancestors,
+    );
 
-  /// Preorder DFS matching ESM evaluation order from `cur`, crossing `chunk_idx` modules and
-  /// tree-shaken barrel modules (`module_to_chunk == None`). Returns `true` once `(cand_importer,
-  /// cand_stmt_idx)` is reached, recording `UpTo(s_idx)` on each unfinished ancestor so statements
-  /// after `s_idx` do not constrain the candidate while earlier statements still do.
-  fn dfs_intra_chunk_before(
-    &self,
-    chunk_idx: ChunkIdx,
-    cur: ModuleIdx,
-    cand_importer: ModuleIdx,
-    cand_stmt_idx: StmtInfoIdx,
-    visited: &mut FxHashSet<ModuleIdx>,
-    reached: &mut FxHashMap<ModuleIdx, ReachedStmtLimit>,
-  ) -> bool {
-    if !visited.insert(cur) {
-      return false;
+    let mut tracked_by_module: FxHashMap<ModuleIdx, Vec<StmtInfoIdx>> = FxHashMap::default();
+    let mut cands_by_stmt: FxHashMap<(ModuleIdx, StmtInfoIdx), Vec<usize>> = FxHashMap::default();
+    for &(importer, stmt_idx) in other_by_stmt.keys() {
+      tracked_by_module.entry(importer).or_default().push(stmt_idx);
     }
-    let chunk_graph = self.chunk_graph;
-    let link_output = self.link_output;
-    let Some(module) = link_output.module_table[cur].as_normal() else {
-      return false;
-    };
-    let mut stmt_records = FxHashSet::default();
-    for stmt_info in link_output.stmt_infos[cur].iter() {
-      stmt_records.extend(stmt_info.import_records.iter().copied());
+    for &cand_idx in needed_cands {
+      let cand = &declined[cand_idx];
+      tracked_by_module.entry(cand.importer).or_default().push(cand.stmt_idx);
+      cands_by_stmt.entry((cand.importer, cand.stmt_idx)).or_default().push(cand_idx);
     }
-    for (rec_idx, rec) in module.import_records.iter_enumerated() {
-      if stmt_records.contains(&rec_idx)
-        || !matches!(rec.kind, ImportKind::Import | ImportKind::Require)
-      {
-        continue;
+    for stmts in tracked_by_module.values_mut() {
+      stmts.sort_unstable();
+      stmts.dedup();
+    }
+
+    // Sort descending by `position` so the unvisited-candidate pass breaks once `position < min`.
+    let mut remaining_needed = needed_cands.to_vec();
+    remaining_needed.sort_unstable_by(|&a, &b| declined[b].position.cmp(&declined[a].position));
+
+    let mut visited = FxHashSet::default();
+    let mut seen_stamp = vec![0usize; declined.len()];
+    for (step, &root) in active_roots.iter().enumerate() {
+      if remaining_needed.is_empty() {
+        break;
       }
-      if let Some(target) = rec.resolved_module
-        && link_output.module_table[target].as_normal().is_some()
-        && chunk_graph.module_to_chunk[target].is_none_or(|c| c == chunk_idx)
-        && self.dfs_intra_chunk_before(
-          chunk_idx,
-          target,
-          cand_importer,
-          cand_stmt_idx,
-          visited,
-          reached,
-        )
-      {
-        return true;
-      }
-    }
-    for (s_idx, s_info) in link_output.stmt_infos[cur].iter_enumerated() {
-      for &rec_idx in &s_info.import_records {
-        let rec = &module.import_records[rec_idx];
-        if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
-          continue;
-        }
-        if let Some(target) = rec.resolved_module
-          && link_output.module_table[target].as_normal().is_some()
-          && chunk_graph.module_to_chunk[target].is_none_or(|c| c == chunk_idx)
-          && self.dfs_intra_chunk_before(
-            chunk_idx,
-            target,
-            cand_importer,
-            cand_stmt_idx,
-            visited,
-            reached,
-          )
-        {
-          if chunk_graph.module_to_chunk[cur] == Some(chunk_idx) {
-            reached.insert(cur, ReachedStmtLimit::UpTo(s_idx));
+      visited.clear();
+      let stamp = step + 1;
+      let mut walk = RootOrderWalk {
+        planner: self,
+        chunk_idx,
+        declined,
+        other_by_stmt,
+        cands_by_stmt: &cands_by_stmt,
+        tracked_by_module: &tracked_by_module,
+        tracked_ancestors: &tracked_ancestors,
+        visited: &mut visited,
+        active,
+        seen_stamp: &mut seen_stamp,
+        stamp,
+        remaining_cands: remaining_needed.len(),
+        min_pos: OtherImporterMinPos::new(),
+        newly_blocked: false,
+      };
+      walk.visit(root);
+      let mut newly_blocked = walk.newly_blocked;
+      let min_all_stayed = walk.min_pos.min_all();
+      if walk.remaining_cands > 0 && min_all_stayed < usize::MAX {
+        for &cand_idx in &remaining_needed {
+          if declined[cand_idx].position < min_all_stayed {
+            break;
           }
-          return true;
+          if active[cand_idx] && seen_stamp[cand_idx] != stamp {
+            active[cand_idx] = false;
+            newly_blocked = true;
+          }
         }
       }
-      if cur == cand_importer && s_idx == cand_stmt_idx {
-        return true;
+      if newly_blocked {
+        remaining_needed.retain(|&cand_idx| active[cand_idx]);
       }
     }
-    if chunk_graph.module_to_chunk[cur] == Some(chunk_idx) {
-      reached.insert(cur, ReachedStmtLimit::All);
-    }
-    false
   }
 
   /// The host of a deferred module (`ChunkGraph::deferred_init_host`). With

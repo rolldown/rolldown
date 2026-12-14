@@ -7,8 +7,25 @@ use std::{
 
 use crate::{CacheStore, Key, StoreOptions, format};
 
-fn open(dir: &Path) -> CacheStore {
-  CacheStore::open(StoreOptions { dir: dir.to_path_buf(), max_age: None })
+fn open(dir: &Path) -> Arc<CacheStore> {
+  Arc::new(CacheStore::open(StoreOptions { dir: dir.to_path_buf(), max_age: None }))
+}
+
+/// Reads through a new `CacheReader` per call. Dropping it moves its usage marks into the store
+/// right away.
+trait ReadOnce {
+  fn get(&self, key1: Key, key2: Key) -> Option<Vec<u8>>;
+  fn dependency_lists(&self, key1: Key) -> Vec<Arc<[String]>>;
+}
+
+impl ReadOnce for Arc<CacheStore> {
+  fn get(&self, key1: Key, key2: Key) -> Option<Vec<u8>> {
+    self.reader().get(key1, key2)
+  }
+
+  fn dependency_lists(&self, key1: Key) -> Vec<Arc<[String]>> {
+    self.reader().dependency_lists(key1)
+  }
 }
 
 fn list(paths: &[&str]) -> Arc<[String]> {
@@ -38,11 +55,11 @@ fn file_identity(path: &Path) -> (SystemTime, u64) {
   (meta.modified().unwrap(), inode)
 }
 
-fn open_with_max_age(dir: &Path, max_age_ms: u64) -> CacheStore {
-  CacheStore::open(StoreOptions {
+fn open_with_max_age(dir: &Path, max_age_ms: u64) -> Arc<CacheStore> {
+  Arc::new(CacheStore::open(StoreOptions {
     dir: dir.to_path_buf(),
     max_age: Some(Duration::from_millis(max_age_ms)),
-  })
+  }))
 }
 
 fn value(n: u128) -> Vec<u8> {
@@ -560,4 +577,118 @@ fn damaged_bytes_never_panic_or_give_wrong_values() {
       }
     }
   }
+}
+
+#[test]
+fn reader_reads_concurrently_and_flushes_usage_marks() {
+  let tmp = tempfile::tempdir().unwrap();
+  let first = open_with_max_age(tmp.path(), 1000);
+  first.set_now_ms(10_000);
+  for n in 0..64u128 {
+    first.put(n, list(&[&format!("/dep-{n}")]), n * 10, value(n));
+  }
+  first.flush().unwrap();
+
+  let reopened = open_with_max_age(tmp.path(), 1000);
+  reopened.set_now_ms(10_600);
+  {
+    let reader = reopened.reader();
+    // Pending entries added before flush are visible through the reader as well.
+    reopened.put(1000, list(&["/pending"]), 1000, value(1000));
+    std::thread::scope(|scope| {
+      for t in 0..4u128 {
+        let reader = &reader;
+        scope.spawn(move || {
+          for i in 0..16u128 {
+            let n = t * 16 + i;
+            assert_eq!(reader.dependency_lists(n), vec![list(&[&format!("/dep-{n}")])]);
+            assert_eq!(reader.get(n, n * 10), Some(value(n)));
+          }
+          assert_eq!(reader.get(1000, 1000), Some(value(1000)));
+        });
+      }
+    });
+    // Marks stay in the reader until `finish` or drop.
+    assert!(reopened.lock_pending().current.result_marks.is_empty());
+    reader.finish();
+    assert_eq!(reopened.lock_pending().current.result_marks.len(), 64);
+  }
+  reopened.flush().unwrap();
+
+  // At 11_200, entries marked at 10_600 remain live past the 1000ms max_age window.
+  let third = open_with_max_age(tmp.path(), 1000);
+  third.set_now_ms(11_200);
+  third.put(2000, list(&["/keep"]), 2000, value(2000));
+  third.flush().unwrap();
+
+  let final_store = open_with_max_age(tmp.path(), 1000);
+  let reader = final_store.reader();
+  for n in 0..64u128 {
+    assert_eq!(reader.get(n, n * 10), Some(value(n)));
+  }
+}
+
+#[test]
+fn reader_keeps_reading_an_open_segment_that_another_store_merged() {
+  let tmp = tempfile::tempdir().unwrap();
+  let writer = open(tmp.path());
+  for n in 0..10u128 {
+    writer.put(n, list(&["/a"]), n, value(n));
+    writer.flush().unwrap();
+  }
+  let store = open(tmp.path());
+  let reader = store.reader();
+  assert_eq!(reader.get(3, 3), Some(value(3)));
+  #[cfg(any(unix, windows))]
+  assert_eq!(reader.files.read().unwrap().len(), 1);
+  for n in 10..20u128 {
+    writer.put(n, list(&["/a"]), n, value(n));
+    writer.flush().unwrap();
+  }
+  // `writer` has merged and removed the segments that `store` loaded.
+  assert!(segment_files(tmp.path()).len() <= 16);
+  // The open handle still reads the removed segment, without a refresh.
+  assert_eq!(reader.get(3, 3), Some(value(3)));
+  assert_eq!(store.read_index().segments.len(), 10);
+  // The segment of key 4 was never opened, so the reader refreshes and reads the merged one.
+  assert_eq!(reader.get(4, 4), Some(value(4)));
+  assert!(store.read_index().segments.len() < 10);
+}
+
+#[test]
+fn dropping_a_reader_moves_its_usage_marks_into_the_store() {
+  let tmp = tempfile::tempdir().unwrap();
+  let first = open_with_max_age(tmp.path(), 1000);
+  first.put(1, list(&["/a"]), 10, value(1));
+  first.flush().unwrap();
+
+  let store = open_with_max_age(tmp.path(), 1000);
+  let reader = store.reader();
+  assert_eq!(reader.dependency_lists(1), vec![list(&["/a"])]);
+  assert_eq!(reader.get(1, 10), Some(value(1)));
+  assert!(!store.has_pending());
+  drop(reader);
+  let pending = store.lock_pending();
+  assert!(pending.current.list_marks.contains(&1));
+  assert!(pending.current.result_marks.contains(&(1, 10)));
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn reader_keeps_a_limited_number_of_segment_files_open() {
+  let tmp = tempfile::tempdir().unwrap();
+  let store = open(tmp.path());
+  for n in 0..4u128 {
+    store.put(n, list(&["/a"]), n, value(n));
+    store.flush().unwrap();
+  }
+  assert_eq!(segment_files(tmp.path()).len(), 4);
+  let mut reader = store.reader();
+  reader.max_open_segments = 2;
+  for _ in 0..2 {
+    for n in 0..4u128 {
+      assert_eq!(reader.get(n, n), Some(value(n)));
+    }
+  }
+  assert_eq!(reader.files.read().unwrap().len(), 2);
 }

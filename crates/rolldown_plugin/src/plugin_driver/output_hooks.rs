@@ -162,6 +162,7 @@ impl PluginDriver {
         if trace_action_enabled!() {
           trace_action!(action::HookRenderChunkStart {
             action: "HookRenderChunkStart",
+            chunk_id: args.chunk_idx.raw(),
             plugin_name: plugin.call_name().to_string(),
             plugin_id: plugin_idx.raw(),
             call_id: "${call_id}",
@@ -184,6 +185,7 @@ impl PluginDriver {
           if trace_action_enabled!() {
             trace_action!(action::HookRenderChunkEnd {
               action: "HookRenderChunkEnd",
+              chunk_id: args.chunk_idx.raw(),
               plugin_name: plugin.call_name().to_string(),
               plugin_id: plugin_idx.raw(),
               call_id: "${call_id}",
@@ -193,6 +195,7 @@ impl PluginDriver {
         } else if trace_action_enabled!() {
           trace_action!(action::HookRenderChunkEnd {
             action: "HookRenderChunkEnd",
+            chunk_id: args.chunk_idx.raw(),
             plugin_name: plugin.call_name().to_string(),
             plugin_id: plugin_idx.raw(),
             call_id: "${call_id}",

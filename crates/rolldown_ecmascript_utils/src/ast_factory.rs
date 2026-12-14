@@ -420,7 +420,8 @@ impl<'ast> MemberExpressionFactoryExt<'ast> for MemberExpression<'ast> {}
 
 /// rolldown's recurring `ObjectPropertyKind` constructions.
 pub trait ObjectPropertyKindFactoryExt<'ast> {
-  /// `<key>: () => <expr>` — a lazy-export object property.
+  /// `<key>: () => <expr>` — a lazy-export object property. The key `__proto__` is always
+  /// computed: a plain `__proto__:` sets the object's prototype instead of adding a property.
   fn new_lazy_export_property<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     key: &str,
     expr: Expression<'ast>,
@@ -429,7 +430,7 @@ pub trait ObjectPropertyKindFactoryExt<'ast> {
   ) -> ObjectPropertyKind<'ast> {
     ObjectPropertyKind::new_object_property(
       SPAN,
-      if computed {
+      if computed || key == "__proto__" {
         PropertyKey::new_string_literal(
           SPAN,
           oxc::ast::ast::Str::from_str_in(key, builder),

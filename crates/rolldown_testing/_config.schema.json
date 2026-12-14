@@ -1300,7 +1300,7 @@
           "const": "default-import"
         },
         {
-          "description": "`await WebAssembly.compileStreaming(fetch(url))`. Uses top-level await, so it needs the\n`esm` format.",
+          "description": "Fetches the asset and compiles it with `WebAssembly.compileStreaming` when supported and the\nresponse has the `application/wasm` MIME type, falling back to `response.arrayBuffer()` and\n`WebAssembly.compile`. Uses top-level await, so it needs the `esm` format.",
           "type": "string",
           "const": "fetch"
         },

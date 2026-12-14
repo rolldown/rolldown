@@ -139,8 +139,18 @@ impl Plugin for SourcePhaseWasmPlugin {
       WasmSourcePhase::DefaultImport => {
         format!("import wasm from \"{PREFIX}{reference_id}\";\nexport default wasm;\n")
       }
+      // Stream when `WebAssembly.compileStreaming` is available and the response has the exact
+      // `application/wasm` MIME type; otherwise fall back to `response.arrayBuffer()` and
+      // `WebAssembly.compile()`. Check `response.ok` first so non-2xx responses reject with a
+      // `TypeError` instead of compiling an error body.
+      // See internal-docs/source-phase-imports/design.md, principle 3.
       WasmSourcePhase::Fetch => format!(
-        "export default await WebAssembly.compileStreaming(fetch(import.meta.ROLLDOWN_FILE_URL_{reference_id}));\n"
+        "export default await fetch(import.meta.ROLLDOWN_FILE_URL_{reference_id}).then((response) => {{\n\
+        \tif (!response.ok) throw new TypeError(`WebAssembly response has status code ${{response.status}}`);\n\
+        \treturn typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\") === \"application/wasm\"\n\
+        \t\t? WebAssembly.compileStreaming(response)\n\
+        \t\t: response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes));\n\
+        }});\n"
       ),
       WasmSourcePhase::Fs => format!(
         "import {{ readFileSync }} from \"node:fs\";\nexport default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_{reference_id})));\n"

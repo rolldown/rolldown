@@ -161,7 +161,7 @@ impl Plugin for EsmExternalRequirePlugin {
       );
       HookLoadOutput {
         code: code.into(),
-        description: Some(format!("Exposes the external module {module_id} to require() in ESM output.").into()),
+        description: Some(format!("Exposes the external module {module_id} to require().").into()),
         ..Default::default()
       }
     }))

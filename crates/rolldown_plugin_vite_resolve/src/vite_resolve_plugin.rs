@@ -612,9 +612,7 @@ impl Plugin for ViteResolvePlugin {
       };
       return Ok(Some(HookLoadOutput {
         code: format!("import * as m from {module_id_literal};module.exports = {value};").into(),
-        description: Some(
-          format!("Exposes the external module {module_id} to require() in ESM output.").into(),
-        ),
+        description: Some(format!("Exposes the external module {module_id} to require().").into()),
         ..Default::default()
       }));
     }

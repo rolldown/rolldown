@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use arcstr::ArcStr;
 use rolldown_common::{OutputFormat, side_effects::HookSideEffects};
 use rolldown_plugin::{
   HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
@@ -36,16 +35,12 @@ impl Plugin for ViteModulePreloadPolyfillPlugin {
 
   async fn load(&self, ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == RESOLVED_MODULE_PRELOAD_POLYFILL_ID).then(|| {
-      let (code, side_effects) = if self.is_server
-        || !matches!(ctx.options().format, OutputFormat::Esm)
-      {
-        (ArcStr::new(), None)
-      } else {
-        (arcstr::literal!(include_str!("module-preload-polyfill.js")), Some(HookSideEffects::True))
-      };
+      if self.is_server || !matches!(ctx.options().format, OutputFormat::Esm) {
+        return HookLoadOutput::default();
+      }
       HookLoadOutput {
-        code,
-        side_effects,
+        code: arcstr::literal!(include_str!("module-preload-polyfill.js")),
+        side_effects: Some(HookSideEffects::True),
         description: Some(arcstr::literal!("Polyfills <link rel=\"modulepreload\"> in browsers.")),
         ..Default::default()
       }

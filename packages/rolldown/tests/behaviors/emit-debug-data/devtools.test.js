@@ -251,6 +251,11 @@ test(`emit data for devtool`, async () => {
     version: VERSION,
     description: expect.stringMatching(/data URL/i),
   });
+  expect(pluginsByName.get('builtin:source-phase-wasm')).toMatchObject({
+    package_name: 'rolldown',
+    version: VERSION,
+    description: expect.stringMatching(/WebAssembly/),
+  });
   expect(pluginsByName.get('test')).toMatchObject({
     package_name: 'example-plugin',
     version: '1.0.0',
@@ -341,3 +346,28 @@ test(`emit data for devtool`, async () => {
     return renderedModuleSizes;
   }
 });
+
+test.each([
+  { isServer: true, format: 'esm' },
+  { isServer: false, format: 'cjs' },
+])(
+  'omits the description of an empty polyfill ($isServer, $format)',
+  async ({ isServer, format }) => {
+    const bundle = await rolldown({
+      input: 'vite/modulepreload-polyfill',
+      plugins: [
+        viteModulePreloadPolyfillPlugin({ isServer }),
+        {
+          name: 'check-empty-polyfill',
+          buildEnd() {
+            const info = this.getModuleInfo(polyfillId);
+            expect(info.code).toBe('');
+            expect(info.description).toBeUndefined();
+          },
+        },
+      ],
+    });
+    await bundle.generate({ format });
+    await bundle.close();
+  },
+);

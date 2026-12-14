@@ -1,10 +1,9 @@
 import defer * as ns from './x.js';
 
-let caught;
+export let beforeError = 'none';
 try {
   ns.value = 0;
-} catch (error) {
-  caught = error;
+} catch (e) {
+  beforeError =
+    e.constructor === globalThis.TypeError ? 'TypeError' : `other:${e.constructor.name}`;
 }
-export const beforeLaterClassIsGlobalTypeError =
-  caught !== undefined && caught.constructor === globalThis.TypeError;

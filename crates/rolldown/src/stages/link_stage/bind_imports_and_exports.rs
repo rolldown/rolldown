@@ -1059,10 +1059,14 @@ impl LinkStage<'_> {
           let enforce_deferred_namespace_writes = import_defer
             && !self.options.format.is_esm()
             && !matches!(self.options.strict, StrictMode::Always);
-          let is_deferred_namespace_symbol = |sym: SymbolRef| {
-            let meta = &self.metas[sym.owner];
-            meta.deferred_namespace_ref == Some(sym)
-              || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+          // See internal-docs/import-defer/implementation.md.
+          let mut record_deferred_write = |member_expr_ref: &MemberExprRef, prop_idx: usize| {
+            if enforce_deferred_namespace_writes
+              && prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
+              && let Some(write_kind) = member_expr_ref.write_target
+            {
+              deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+            }
           };
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
             stmt_info.referenced_symbols.iter().for_each(|symbol_ref| {
@@ -1088,13 +1092,7 @@ impl LinkStage<'_> {
                   // cannot assign `import_x` of the other module.
                   if meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == canonical_ref)
                   {
-                    // See internal-docs/import-defer/implementation.md.
-                    if enforce_deferred_namespace_writes
-                      && member_expr_ref.prop_and_span_list.len() == 1
-                      && let Some(write_kind) = member_expr_ref.write_target
-                    {
-                      deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
-                    }
+                    record_deferred_write(member_expr_ref, 0);
                     return;
                   }
                   (meta.deferred_namespace_ref == Some(canonical_ref))
@@ -1114,13 +1112,7 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
-                    // See internal-docs/import-defer/implementation.md.
-                    if enforce_deferred_namespace_writes
-                      && member_expr_ref.prop_and_span_list.len() == 1
-                      && let Some(write_kind) = member_expr_ref.write_target
-                    {
-                      deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
-                    }
+                    record_deferred_write(member_expr_ref, 0);
                     return;
                   }
                   // The key `then` of a deferred namespace is always absent, and reading it
@@ -1320,14 +1312,16 @@ impl LinkStage<'_> {
                   cursor += 1;
                   is_namespace_ref = canonical_ref_owner.namespace_object_ref == canonical_ref;
                 }
-                // See internal-docs/import-defer/implementation.md.
-                if enforce_deferred_namespace_writes
-                  && cursor > 0
-                  && cursor + 1 == member_expr_ref.prop_and_span_list.len()
-                  && let Some(write_kind) = member_expr_ref.write_target
-                  && is_deferred_namespace_symbol(canonical_ref)
-                {
-                  deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+                if cursor > 0 {
+                  let meta = &self.metas[canonical_ref.owner];
+                  if meta.deferred_namespace_ref == Some(canonical_ref)
+                    || meta
+                      .deferred_cjs_namespaces
+                      .values()
+                      .any(|ns| ns.symbol_ref == canonical_ref)
+                  {
+                    record_deferred_write(member_expr_ref, cursor);
+                  }
                 }
                 let mut target_commonjs_exported_symbol = None;
                 // Although the last one may not be a namespace ref, but it may reference a cjs

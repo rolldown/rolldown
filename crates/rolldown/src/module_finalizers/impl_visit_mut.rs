@@ -695,9 +695,12 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     } else {
       self.prepare_deferred_write(expr)
     };
-    let prev_skip = deferred_write
-      .and_then(PreparedDeferredWrite::skipped_assignment_target)
-      .map(|node_id| self.skip_deferred_write_target.replace(node_id));
+    let prev_skip = match deferred_write {
+      Some(
+        PreparedDeferredWrite::AssignOrUpdate(id) | PreparedDeferredWrite::LogicalAssign(id),
+      ) => Some(self.skip_deferred_write_target.replace(id)),
+      _ => None,
+    };
     self.visit_expression_body(expr);
     if let Some(prev) = prev_skip {
       self.skip_deferred_write_target = prev;
@@ -872,7 +875,8 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
 
   fn visit_simple_assignment_target(&mut self, target: &mut SimpleAssignmentTarget<'ast>) {
     if !self.ctx.linking_info.deferred_namespace_writes.is_empty()
-      && let Some(node_id) = simple_assignment_target_member_node_id(target)
+      && let Some(member) = target.as_member_expression()
+      && let node_id = member.node_id()
       && self.skip_deferred_write_target != Some(node_id)
       && self.ctx.linking_info.deferred_namespace_writes.get(&node_id)
         == Some(&MemberExprWriteKind::Assign)
@@ -1648,15 +1652,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     );
   }
 
-  /// Checks whether `expr` is a direct deferred namespace write or deletion that needs a local
-  /// strict-failure fallback in sloppy non-ESM output.
+  /// Checks if `expr` is a recorded deferred namespace write or delete.
   #[cold]
   #[inline(never)]
   fn prepare_deferred_write(&self, expr: &ast::Expression<'ast>) -> Option<PreparedDeferredWrite> {
     let writes = &self.ctx.linking_info.deferred_namespace_writes;
     match expr {
       ast::Expression::AssignmentExpression(assign_expr) => {
-        let node_id = assignment_target_member_node_id(&assign_expr.left)?;
+        let node_id = assign_expr.left.as_member_expression()?.node_id();
         (writes.get(&node_id) == Some(&MemberExprWriteKind::Assign)).then_some(
           if assign_expr.operator.is_logical() {
             PreparedDeferredWrite::LogicalAssign(node_id)
@@ -1666,7 +1669,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         )
       }
       ast::Expression::UpdateExpression(update_expr) => {
-        let node_id = simple_assignment_target_member_node_id(&update_expr.argument)?;
+        let node_id = update_expr.argument.as_member_expression()?.node_id();
         (writes.get(&node_id) == Some(&MemberExprWriteKind::Assign))
           .then_some(PreparedDeferredWrite::AssignOrUpdate(node_id))
       }
@@ -1686,9 +1689,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     }
   }
 
-  /// Builds `throw new TypeError("Cannot modify a module namespace object");`.
-  /// `fixed_names_in_module_body` reserves `TypeError` at the chunk top level and keeps nested
-  /// bindings off it so user bindings cannot capture the constructor or cause TDZ errors.
+  /// `throw new TypeError("Cannot modify a module namespace object");` (reserved in `renamer.rs`).
   fn throw_assign_to_import_stmt(&self) -> Statement<'ast> {
     let error = Expression::new_new_expression(
       SPAN,
@@ -1705,7 +1706,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     Statement::new_throw_statement(SPAN, error, self)
   }
 
-  /// Builds `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
+  /// `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
   fn throw_assign_to_import_expr(&self) -> Expression<'ast> {
     let body = ast::FunctionBody::boxed(SPAN, [], [self.throw_assign_to_import_stmt()], self);
     let arrow = Expression::new_arrow_function_expression(
@@ -1726,10 +1727,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     Expression::new_call_expression(SPAN, arrow, None, [], false, self)
   }
 
-  /// Builds `{ set _(_) { throw new TypeError("Cannot modify a module namespace object"); } }._`
-  /// as a `SimpleAssignmentTarget` for destructuring and `for-in`/`for-of` deferred namespace
-  /// writes, so `PutValue` throws at the exact assignment point without evaluating the deferred
-  /// module. See internal-docs/import-defer/implementation.md.
+  /// `{ set _(_) { throw new TypeError(...); } }._` for destructuring and `for-in`/`for-of`
+  /// targets. See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
   fn deferred_write_setter_target(&self) -> SimpleAssignmentTarget<'ast> {
@@ -1784,10 +1783,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     )
   }
 
-  /// Enforces `TypeError` on a direct deferred namespace write or deletion in sloppy non-ESM
-  /// output while preserving evaluation order, RHS side effects, logical-assignment
-  /// short-circuiting, and successful deletion of absent properties.
-  /// See internal-docs/import-defer/implementation.md.
+  /// Wraps a recorded deferred namespace write/delete to throw `TypeError` in sloppy non-ESM
+  /// output. See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
   fn wrap_deferred_write(&self, expr: &mut ast::Expression<'ast>, write: PreparedDeferredWrite) {
@@ -1795,26 +1792,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     match write {
       PreparedDeferredWrite::AssignOrUpdate(_) => {
         let inner = expr.take_in(self);
-        *expr = Expression::new_parenthesized_expression(
-          SPAN,
-          Expression::new_sequence_expression(
-            SPAN,
-            allocator::Vec::from_array_in([inner, throw_expr], self),
-            self,
-          ),
-          self,
-        );
+        *expr = Expression::new_seq_in_parens(inner, throw_expr, self);
       }
       PreparedDeferredWrite::LogicalAssign(_) => {
         let ast::Expression::AssignmentExpression(assign_expr) = expr else {
           unreachable!("LogicalAssign must wrap an AssignmentExpression");
         };
         let rhs = assign_expr.right.take_in(self);
-        assign_expr.right = Expression::new_sequence_expression(
-          SPAN,
-          allocator::Vec::from_array_in([rhs, throw_expr], self),
-          self,
-        );
+        assign_expr.right = Expression::new_seq_in_parens(rhs, throw_expr, self);
       }
       PreparedDeferredWrite::Delete => {
         let inner = expr.take_in(self);
@@ -1832,41 +1817,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
 
 #[derive(Clone, Copy)]
 enum PreparedDeferredWrite {
-  /// Non-logical assignment (`ns.a = rhs`, `ns.a += rhs`) or update (`ns.a++`, `++ns.a`).
   AssignOrUpdate(oxc::syntax::node::NodeId),
-  /// Logical assignment (`ns.a &&= rhs`, `ns.a ||= rhs`, `ns.a ??= rhs`).
   LogicalAssign(oxc::syntax::node::NodeId),
-  /// Deletion (`delete ns.a`, `delete ns?.a`).
   Delete,
-}
-
-impl PreparedDeferredWrite {
-  fn skipped_assignment_target(self) -> Option<oxc::syntax::node::NodeId> {
-    match self {
-      Self::AssignOrUpdate(node_id) | Self::LogicalAssign(node_id) => Some(node_id),
-      Self::Delete => None,
-    }
-  }
-}
-
-fn assignment_target_member_node_id(
-  target: &AssignmentTarget<'_>,
-) -> Option<oxc::syntax::node::NodeId> {
-  match target {
-    AssignmentTarget::StaticMemberExpression(member) => Some(member.node_id()),
-    AssignmentTarget::ComputedMemberExpression(member) => Some(member.node_id()),
-    _ => None,
-  }
-}
-
-fn simple_assignment_target_member_node_id(
-  target: &SimpleAssignmentTarget<'_>,
-) -> Option<oxc::syntax::node::NodeId> {
-  match target {
-    SimpleAssignmentTarget::StaticMemberExpression(member) => Some(member.node_id()),
-    SimpleAssignmentTarget::ComputedMemberExpression(member) => Some(member.node_id()),
-    _ => None,
-  }
 }
 
 #[derive(Clone, Copy)]

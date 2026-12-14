@@ -185,11 +185,8 @@ pub struct LinkingMetadata {
   /// module first. The keys are the node ids of `resolved_member_expr_refs` and
   /// `folded_namespace_in_checks`.
   pub deferred_access_targets: FxHashMap<NodeId, DeferredAccess>,
-  /// Direct, statically identifiable writes and deletes on a deferred namespace (`ns.a = 2`,
-  /// `ns.a += 1`, `ns.a++`, `[ns.a] = [1]`, `for (ns.a of xs)`, `delete ns.a`, `delete ns?.a`)
-  /// that need a local strict-failure fallback in non-ESM output when `"use strict"` is not
-  /// guaranteed. Keyed by the member expression `NodeId`.
-  /// See internal-docs/import-defer/implementation.md.
+  /// Direct deferred namespace writes/deletes needing a local `TypeError` fallback in non-ESM
+  /// output when `strict` is not `Always`. See internal-docs/import-defer/implementation.md.
   pub deferred_namespace_writes: FxHashMap<NodeId, MemberExprWriteKind>,
   pub star_exports_from_external_modules: Vec<ImportRecordIdx>,
   pub is_tla_or_contains_tla_dependency: bool,

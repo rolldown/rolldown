@@ -412,8 +412,8 @@ pub fn fixed_names_in_module_body(
   {
     names.push("SyntaxError");
   }
-  // Lowered direct writes/deletes on a deferred namespace in sloppy non-ESM output:
-  // `throw new TypeError(...)`. See internal-docs/import-defer/implementation.md.
+  // Lowered deferred namespace writes: `throw new TypeError(...)`.
+  // See internal-docs/import-defer/implementation.md.
   if !link_output.metas[module.idx].deferred_namespace_writes.is_empty() {
     names.push("TypeError");
   }

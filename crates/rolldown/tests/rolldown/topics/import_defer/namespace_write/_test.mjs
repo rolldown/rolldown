@@ -3,111 +3,81 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 
-const distUrl = new URL('./dist/main.js', import.meta.url);
-const code = readFileSync(distUrl, 'utf8');
+const code = readFileSync(new URL('./dist/main.js', import.meta.url), 'utf8');
 const configName = globalThis.__configName ?? 'esm';
 
-const verifyExports = (m, isStrict) => {
-  assert.strictEqual(m.setError, 'TypeError');
-  assert.strictEqual(m.computedSetError, 'TypeError');
-  assert.strictEqual(m.destructureError, 'TypeError');
-  assert.strictEqual(m.objectDestructureError, 'TypeError');
-  assert.strictEqual(m.emptyForOfError, 'none');
-  assert.strictEqual(m.forOfError, 'TypeError');
-  assert.strictEqual(m.emptyForInError, 'none');
-  assert.strictEqual(m.forInError, 'TypeError');
-  assert.strictEqual(m.eagerSetError, 'TypeError');
-  assert.strictEqual(m.eagerCjsSetError, 'TypeError');
-  assert.strictEqual(m.reexportCjsSetError, 'TypeError');
-  assert.strictEqual(m.reflectSetResult, false);
-  assert.strictEqual(m.reflectDeleteThenResult, true);
-  assert.strictEqual(m.deleteThenResult, true);
-  assert.deepStrictEqual([...m.afterSet], ['rhs']);
-
-  assert.strictEqual(m.updateError, 'TypeError');
-  assert.deepStrictEqual([...m.afterUpdate], ['rhs', 'x']);
-  assert.strictEqual(m.incrementError, 'TypeError');
-
-  assert.strictEqual(m.andShortCircuit, 0);
-  assert.strictEqual(m.andAssignError, 'TypeError');
-  assert.strictEqual(m.orShortCircuit, 1);
-  assert.strictEqual(m.orAssignError, 'TypeError');
-  assert.strictEqual(m.nullishShortCircuit, 0);
-  assert.strictEqual(m.nullishAssignError, 'TypeError');
-
-  assert.strictEqual(m.deleteMissingResult, true);
-  assert.deepStrictEqual(
-    [...m.afterDeleteMissing],
-    ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y'],
-  );
-  assert.strictEqual(m.negatedDeleteMissingResult, false);
-  assert.strictEqual(m.deleteOptionalMissingResult, true);
-  assert.strictEqual(m.reflectDeleteMissingResult, true);
-  assert.strictEqual(m.reflectDeleteValueResult, false);
-  assert.strictEqual(m.deleteError, 'TypeError');
-  assert.strictEqual(m.deleteOptionalError, 'TypeError');
-  assert.strictEqual(m.eagerDeleteError, 'TypeError');
-  assert.strictEqual(m.reexportCjsUpdateError, 'TypeError');
-  assert.strictEqual(m.reexportCjsDeleteMissingResult, true);
-  assert.strictEqual(m.reexportCjsDeleteError, 'TypeError');
-  assert.strictEqual(m.eagerCjsDeleteError, 'TypeError');
-
-  assert.strictEqual(m.deleteExportedPropResult, true);
-  assert.strictEqual(m.objCount, 4);
-
-  const expectedUnlowered = isStrict ? 'TypeError' : 'none';
-  assert.strictEqual(m.dynamicSetError, expectedUnlowered);
-  assert.strictEqual(m.aliasedSetError, expectedUnlowered);
-
-  assert.strictEqual(m.beforeLaterClassIsGlobalTypeError, true);
-  assert.strictEqual(m.shadowedParamIsGlobalTypeError, true);
-  assert.strictEqual(m.customTypeErrorIsDistinct, true);
-
-  assert.strictEqual(m.value, 1);
-  assert.strictEqual(m.yValue, 10);
-  assert.strictEqual(m.cnsFoo, 1);
-  assert.deepStrictEqual(
-    [...m.finalLog],
-    ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y', 'cjs'],
-  );
+const verify = (m, isStrict) => {
+  const unlowered = isStrict ? 'TypeError' : 'none';
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(m.results)), {
+    beforeError: 'TypeError',
+    set: 'TypeError',
+    computedSet: 'TypeError',
+    destructure: 'TypeError',
+    objectDestructure: 'TypeError',
+    emptyForOf: 'none',
+    forOf: 'TypeError',
+    emptyForIn: 'none',
+    forIn: 'TypeError',
+    eagerSet: 'TypeError',
+    eagerCjsSet: 'TypeError',
+    reexportCjsSet: 'TypeError',
+    reflectSet: false,
+    reflectDeleteThen: true,
+    deleteThen: true,
+    afterSet: ['rhs'],
+    update: 'TypeError',
+    afterUpdate: ['rhs', 'x'],
+    increment: 'TypeError',
+    andShort: 0,
+    andAssign: 'TypeError',
+    orShort: 1,
+    orAssign: 'TypeError',
+    nullishShort: 0,
+    nullishAssign: 'TypeError',
+    deleteMissing: true,
+    afterDeleteMissing: ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y'],
+    negatedDeleteMissing: false,
+    deleteOptionalMissing: true,
+    reflectDeleteMissing: true,
+    reflectDeleteValue: false,
+    deleteExport: 'TypeError',
+    deleteOptional: 'TypeError',
+    eagerDelete: 'TypeError',
+    reexportCjsUpdate: 'TypeError',
+    reexportCjsDeleteMissing: true,
+    reexportCjsDelete: 'TypeError',
+    eagerCjsDelete: 'TypeError',
+    deleteExportedProp: true,
+    objCount: 4,
+    dynamicSet: unlowered,
+    aliasedSet: unlowered,
+    value: 1,
+    yValue: 10,
+    cnsFoo: 1,
+    finalLog: ['rhs', 'x', 'and-run', 'or-run', 'nullish-run', 'y', 'cjs'],
+    shadowedParam: true,
+    customTypeError: true,
+  });
 };
+
+const runVm = (ctx = {}) => ((ctx.globalThis = ctx), runInNewContext(code, ctx), ctx);
 
 if (configName === 'iife') {
   assert.ok(!code.includes('"use strict"'));
-  const ctx = {};
-  ctx.globalThis = ctx;
-  runInNewContext(code, ctx);
-  verifyExports(ctx.bundle, false);
+  verify(runVm().bundle, false);
 } else if (configName === 'umd') {
   assert.ok(!code.includes('"use strict"'));
-
-  // Global sloppy script branch
-  const globalCtx = {};
-  globalCtx.globalThis = globalCtx;
-  runInNewContext(code, globalCtx);
-  verifyExports(globalCtx.bundle, false);
-
-  // CommonJS branch
+  verify(runVm().bundle, false);
   const cjsExports = {};
-  const cjsCtx = { exports: cjsExports, module: { exports: cjsExports } };
-  cjsCtx.globalThis = cjsCtx;
-  runInNewContext(code, cjsCtx);
-  verifyExports(cjsCtx.module.exports, false);
-} else if (
-  configName === 'cjs' ||
-  configName === 'cjs-strict-order' ||
-  configName === 'cjs-minify'
-) {
-  assert.ok(!code.includes('"use strict"'));
-  const require = createRequire(import.meta.url);
-  verifyExports(require('./dist/main.js'), false);
+  verify(runVm({ exports: cjsExports, module: { exports: cjsExports } }).module.exports, false);
 } else if (configName === 'cjs-strict') {
   assert.ok(code.includes('"use strict"'));
   assert.ok(!code.includes('Cannot modify a module namespace object'));
-  const require = createRequire(import.meta.url);
-  verifyExports(require('./dist/main.js'), true);
+  verify(createRequire(import.meta.url)('./dist/main.js'), true);
+} else if (configName.startsWith('cjs')) {
+  assert.ok(!code.includes('"use strict"'));
+  verify(createRequire(import.meta.url)('./dist/main.js'), false);
 } else {
   assert.ok(!code.includes('Cannot modify a module namespace object'));
-  const m = await import('./dist/main.js');
-  verifyExports(m, true);
+  verify(await import('./dist/main.js'), true);
 }

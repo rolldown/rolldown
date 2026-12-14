@@ -1,0 +1,5 @@
+{
+  "config": { "format": "cjs", "platform": "node" },
+  "configVariants": [{ "format": "iife" }],
+  "snapshot": false
+}

@@ -431,7 +431,7 @@ impl GenerateStage<'_> {
       let (js_import_order, start_records) = if keeps_deferral {
         self.eager_import_order(&roots, &chunk_module_to_exec_order)
       } else {
-        (self.js_import_order(&roots, &chunk_module_to_exec_order), FxHashMap::default())
+        (self.js_import_order(&roots, &chunk_module_to_exec_order), FxIndexMap::default())
       };
       for idx in js_import_order {
         match self.link_output.metas[idx].wrap_kind() {
@@ -537,6 +537,23 @@ impl GenerateStage<'_> {
           }
         }
       }
+      if keeps_deferral {
+        // Placement order includes deferred requests, so multiple calls moved to the same
+        // recipient can arrive out of eager order. Sort them by each target's first visit in
+        // `eager_import_order` (its index in `start_records`).
+        for calls in insert_map.values_mut() {
+          if calls.len() > 1 {
+            calls.sort_by_key(|&(importer_idx, rec_idx)| {
+              let rank = self.link_output.module_table[importer_idx]
+                .as_normal()
+                .and_then(|module| module.import_records[rec_idx].resolved_module)
+                .and_then(|target| start_records.get_index_of(&target));
+              debug_assert!(rank.is_some());
+              rank.unwrap_or(usize::MAX)
+            });
+          }
+        }
+      }
       chunk.insert_map = insert_map;
       chunk.remove_map = remove_map;
     });
@@ -556,12 +573,12 @@ impl GenerateStage<'_> {
     &self,
     roots: &[ModuleIdx],
     chunk_modules_map: &FxHashMap<ModuleIdx, u32>,
-  ) -> (Vec<ModuleIdx>, FxHashMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
+  ) -> (Vec<ModuleIdx>, FxIndexMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
     let mut stack: Vec<(ModuleIdx, Option<(ModuleIdx, ImportRecordIdx)>)> =
       roots.iter().rev().map(|&idx| (idx, None)).collect();
     let mut visited = FxHashSet::default();
     let mut order = vec![];
-    let mut start_records = FxHashMap::default();
+    let mut start_records = FxIndexMap::default();
     while let Some((module_idx, start_record)) = stack.pop() {
       if !visited.insert(module_idx) {
         continue;

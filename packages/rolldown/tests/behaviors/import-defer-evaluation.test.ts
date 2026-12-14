@@ -111,6 +111,26 @@ test.each([
   }
 });
 
+test.each([{}, { format: 'cjs' }] satisfies OutputOptions[])(
+  'moved initializers follow eager import order, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `import defer * as a from './a.mjs';
+          import defer * as b from './b.mjs';
+          import './b.mjs';
+          import './a.mjs';
+          import './c.mjs';`,
+        'a.mjs': "console.log('a');",
+        'b.mjs': "console.log('b');",
+        'c.mjs': "console.log('c');",
+      },
+      output,
+    );
+    expect(run()).toEqual(['b', 'a', 'c']);
+  },
+);
+
 test.each([false, true])('grouped eager order, transitive import %s', async (transitive) => {
   const run = await bundle(
     {

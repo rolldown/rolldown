@@ -30,6 +30,14 @@ const PREFIX: &str = "__ROLLDOWN_SOURCE_PHASE_WASM__#";
 /// The magic number `\0asm` and the version 1, the first 8 bytes of a WebAssembly module.
 const WASM_HEADER: &[u8; 8] = b"\0asm\x01\0\0\0";
 
+/// Compile options required by the WebAssembly ESM Integration specification
+/// (`parse a WebAssembly module`): enable the `js-string` builtins and the
+/// `wasm:js/string-constants` imported string constants namespace. Engines that do not support
+/// `WebAssemblyCompileOptions` ignore the extra argument per WebIDL rules.
+/// See internal-docs/source-phase-imports/design.md, principle 3.
+const WASM_COMPILE_OPTIONS: &str =
+  r#"{ builtins: ["js-string"], importedStringConstants: "wasm:js/string-constants" }"#;
+
 /// The specification compiles the file of a source phase import at link time, also when no code
 /// reads the source, so an invalid file stops the program. Tree shaking can remove an unused
 /// import, so check the header at build time. The rest of the file is not validated.
@@ -151,9 +159,12 @@ impl Plugin for SourcePhaseWasmPlugin {
         reference_id,
         ").then((response) => {\n\
         \tif (!response.ok) throw new TypeError(`WebAssembly response has status code ${response.status}`);\n\
-        \tconst compile = () => response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes));\n\
+        \tconst compileOptions = ",
+        WASM_COMPILE_OPTIONS,
+        ";\n\
+        \tconst compile = () => response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes, compileOptions));\n\
         \tif (typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\")?.toLowerCase() === \"application/wasm\") {\n\
-        \t\treturn WebAssembly.compileStreaming(response).catch((error) => {\n\
+        \t\treturn WebAssembly.compileStreaming(response, compileOptions).catch((error) => {\n\
         \t\t\tif (error instanceof TypeError && !response.bodyUsed && !response.body?.locked) return compile();\n\
         \t\t\tthrow error;\n\
         \t\t});\n\
@@ -162,7 +173,7 @@ impl Plugin for SourcePhaseWasmPlugin {
         });\n"
       ),
       WasmSourcePhase::Fs => format!(
-        "import {{ readFileSync }} from \"node:fs\";\nexport default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_{reference_id})));\n"
+        "import {{ readFileSync }} from \"node:fs\";\nexport default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_{reference_id})), {WASM_COMPILE_OPTIONS});\n"
       ),
     };
 

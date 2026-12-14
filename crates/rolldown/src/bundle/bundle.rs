@@ -331,6 +331,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       plugin_driver: Arc::clone(&self.plugin_driver),
       closed: Arc::default(),
       close_hooks_completed: Arc::clone(&self.close_hooks_completed),
+      superseded: Arc::default(),
     }
   }
 

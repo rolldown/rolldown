@@ -670,3 +670,23 @@ fn dropping_a_reader_moves_its_usage_marks_into_the_store() {
   assert!(pending.current.list_marks.contains(&1));
   assert!(pending.current.result_marks.contains(&(1, 10)));
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn reader_keeps_a_limited_number_of_segment_files_open() {
+  let tmp = tempfile::tempdir().unwrap();
+  let store = open(tmp.path());
+  for n in 0..4u128 {
+    store.put(n, list(&["/a"]), n, value(n));
+    store.flush().unwrap();
+  }
+  assert_eq!(segment_files(tmp.path()).len(), 4);
+  let mut reader = store.reader();
+  reader.max_open_segments = 2;
+  for _ in 0..2 {
+    for n in 0..4u128 {
+      assert_eq!(reader.get(n, n), Some(value(n)));
+    }
+  }
+  assert_eq!(reader.files.read().unwrap().len(), 2);
+}

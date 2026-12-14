@@ -45,6 +45,11 @@ const TEMP_FILE_MAX_AGE_MS: u64 = 60 * 60 * 1000;
 
 /// Number of shards used by `CacheReader` to buffer `max_age` usage marks concurrently.
 const MARK_SHARDS: usize = 16;
+/// A reader keeps at most this many segment files open, so that a cache with many segments does
+/// not use up the open file limit of the process (256 by default on macOS). An open that fails
+/// for that reason makes valid entries count as damaged.
+#[cfg(any(unix, windows))]
+const MAX_OPEN_SEGMENTS: usize = 64;
 
 pub struct StoreOptions {
   pub dir: PathBuf,
@@ -132,6 +137,8 @@ impl CacheStore {
       store: Arc::clone(self),
       #[cfg(any(unix, windows))]
       files: RwLock::default(),
+      #[cfg(any(unix, windows))]
+      max_open_segments: MAX_OPEN_SEGMENTS,
       marks: std::array::from_fn(|_| Mutex::default()),
     }
   }
@@ -602,6 +609,9 @@ pub struct CacheReader {
   /// back to opening per read.
   #[cfg(any(unix, windows))]
   files: RwLock<FxHashMap<SegmentId, Arc<File>>>,
+  /// `MAX_OPEN_SEGMENTS`, lower in tests.
+  #[cfg(any(unix, windows))]
+  max_open_segments: usize,
   marks: [Mutex<PendingMarks>; MARK_SHARDS],
 }
 
@@ -711,12 +721,26 @@ impl CacheReader {
 
   #[cfg(any(unix, windows))]
   fn open_segment(&self, segment: SegmentId, path: &Path) -> io::Result<Arc<File>> {
-    if let Some(file) = self.files.read().unwrap_or_else(PoisonError::into_inner).get(&segment) {
-      return Ok(Arc::clone(file));
-    }
+    // Past the limit, the file is closed after this read.
+    let full = {
+      let files = self.files.read().unwrap_or_else(PoisonError::into_inner);
+      if let Some(file) = files.get(&segment) {
+        return Ok(Arc::clone(file));
+      }
+      files.len() >= self.max_open_segments
+    };
     let file = Arc::new(File::open(path)?);
+    if full {
+      return Ok(file);
+    }
     let mut files = self.files.write().unwrap_or_else(PoisonError::into_inner);
-    Ok(Arc::clone(files.entry(segment).or_insert(file)))
+    if let Some(cached) = files.get(&segment) {
+      return Ok(Arc::clone(cached));
+    }
+    if files.len() < self.max_open_segments {
+      files.insert(segment, Arc::clone(&file));
+    }
+    Ok(file)
   }
 
   fn evict_segment(&self, segment: SegmentId) {

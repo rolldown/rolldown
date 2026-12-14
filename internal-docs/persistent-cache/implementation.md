@@ -59,7 +59,7 @@ flowchart TD
 - `ScanCacheSession` lives for one scan. `ScanStage::scan` and the two HMR
   loaders in `hmr_stage.rs` create it with `start_scan`. It holds the module key without
   the module part, the start time of the scan, a short-lived `CacheReader` that
-  caches open segment file handles and buffers `maxAge` usage marks for the scan,
+  keeps up to 64 segment files open and buffers `maxAge` usage marks for the scan,
   the paths that the scan has found to be files, and the state of each
   file that the scan has read, so each file is read once per scan. A module file
   is the one exception: `module_key` reads it again, so that the module key and

@@ -412,8 +412,8 @@ impl ScanCacheSession {
   ) -> Option<SavedResult> {
     // Runs inline, not on the blocking pool: on a warm cache, one blocking task per lookup costs
     // more than the work. `dependency_lists` reads only memory. `reader.get` is one positional
-    // read, on a handle that the reader keeps after the first read of each segment. Rarely, a
-    // segment that another process removed makes it refresh the index.
+    // read, usually on a segment file that the reader keeps open. Rarely, a segment that another
+    // process removed makes it refresh the index.
     let lists = self.reader.dependency_lists(key1);
     for list in lists {
       let key2 = self.dependency_key(fs, &list, &[]).await;

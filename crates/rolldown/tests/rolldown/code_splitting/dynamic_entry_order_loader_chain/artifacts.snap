@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## a.js
 
 ```js
-export { n as wrap } from "./z.js";
+export { r as wrap } from "./z.js";
 
 ```
 
@@ -14,8 +14,11 @@ export { n as wrap } from "./z.js";
 
 ```js
 // main.js
-const value = (await import("./z2.js")).value;
-export { value };
+const z = await import("./z2.js");
+const a = await (await z.later()).later();
+const value = z.value;
+const wrapped = a.wrap();
+export { value, wrapped };
 
 ```
 
@@ -35,13 +38,14 @@ export { later };
 var wrap = () => value || "ok";
 // z.js
 var value = wrap();
-export { wrap as n, value as t };
+const later = () => import("./y.js");
+export { value as n, wrap as r, later as t };
 
 ```
 
 ## z2.js
 
 ```js
-export { t as value } from "./z.js";
+export { t as later, n as value } from "./z.js";
 
 ```

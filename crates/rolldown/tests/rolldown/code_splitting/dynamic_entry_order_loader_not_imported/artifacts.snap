@@ -3,54 +3,51 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
+## a.js
+
+```js
+// a.js
+const A = 1;
+export { A };
+
+```
+
+## m-w.js
+
+```js
+import { t as P } from "./p.js";
+// m-w.js
+const W = P;
+export { W };
+
+```
+
 ## main.js
 
 ```js
 // main.js
-const lazy = () => import("./y.js");
-const { load } = await import("./zz-e.js");
-const value = await load();
-export { lazy, value };
+const { W } = await import("./m-w.js");
+const { load } = await import("./z.js");
+const { A } = await load();
+if (!(W === "Pq" && A === 1)) throw new Error("bad " + W);
 
 ```
 
 ## p.js
 
 ```js
-// q.js
-const qv = globalThis.QV ?? "q";
-const Q = () => P;
 // p.js
-const P = "P" + qv;
-export { Q as n, P as t };
+const P = "P" + (globalThis.QV ?? "q");
+export { P as t };
 
 ```
 
-## x.js
+## z.js
 
 ```js
-import { t as P } from "./p.js";
-// x.js
-const X = P;
-export { X };
-
-```
-
-## y.js
-
-```js
-import { n as Q } from "./p.js";
-// y.js
-const Y = Q;
-export { Y };
-
-```
-
-## zz-e.js
-
-```js
-// zz-e.js
-const load = () => import("./x.js").then((m) => m.X);
+import "./p.js";
+// z.js
+const load = () => import("./a.js");
 export { load };
 
 ```

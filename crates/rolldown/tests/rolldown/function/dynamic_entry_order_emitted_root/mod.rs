@@ -31,6 +31,8 @@ impl Plugin for EmitEntryPlugin {
   }
 }
 
+/// `z.js` is an emitted entry. `z-b.js` can only be loaded through it and imports it through `a.js`,
+/// so `z.js` is walked before `z-b.js` and the `z.js`/`a.js` cycle runs `a.js` first, as at runtime.
 #[tokio::test(flavor = "multi_thread")]
 async fn dynamic_entry_order_emitted_root() {
   manual_integration_test!()

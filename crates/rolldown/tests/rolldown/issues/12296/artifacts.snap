@@ -32,6 +32,8 @@ assert.equal(import__12296.jsxs("div"), "div");
 assert.equal(import__12296.useState(42)[0], 42);
 assert.equal((0, import__12296.receiver)()(), void 0);
 assert.equal((0, import__12296.receiver)?.()(), void 0);
+const bound = (0, import__12296.receiver)?.();
+assert.equal(bound(), void 0);
 assert.equal((0, import__12296.receiver)`tag`(), void 0);
 
 ```

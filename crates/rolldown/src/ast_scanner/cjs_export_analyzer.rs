@@ -59,6 +59,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       self.result.ast_usage.insert(EcmaModuleAstUsage::DirectCjsReexport);
     }
 
+    // A hoisted root declaration can follow the block that overwrites it.
+    for id in &self.annex_b_writes {
+      if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
+        flags.remove(SymbolRefFlags::NeverReadsThis);
+      }
+    }
+
     if self.cjs_function_exports.is_empty() {
       return;
     }
@@ -73,12 +80,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         != self.result.commonjs_exports.values().map(Vec::len).sum::<usize>()
     {
       return;
-    }
-    // A hoisted root declaration can follow the block that overwrites it.
-    for id in &self.annex_b_writes {
-      if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
-        flags.remove(SymbolRefFlags::NeverReadsThis);
-      }
     }
     for &(export, local) in &self.cjs_function_exports {
       if local.is_none_or(|id| {

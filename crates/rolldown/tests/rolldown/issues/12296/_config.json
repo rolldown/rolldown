@@ -1,7 +1,3 @@
 {
-  "config": {},
-  "configVariants": [
-    { "minify": true, "_snapshot": false },
-    { "format": "cjs", "strictExecutionOrder": true, "_snapshot": false }
-  ]
+  "config": {}
 }

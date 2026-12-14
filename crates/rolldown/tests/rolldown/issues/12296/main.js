@@ -6,4 +6,6 @@ assert.equal(jsxs('div'), 'div');
 assert.equal(useState(42)[0], 42);
 assert.equal(receiver()(), undefined);
 assert.equal(receiver?.()(), undefined);
+const bound = receiver?.();
+assert.equal(bound(), undefined);
 assert.equal(receiver`tag`(), undefined);

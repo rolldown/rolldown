@@ -1,5 +1,4 @@
 {
   "config": {},
-  "configVariants": [{ "minify": true }, { "strictExecutionOrder": true }],
   "snapshot": false
 }

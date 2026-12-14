@@ -1912,10 +1912,10 @@ impl GenerateStage<'_> {
           sort_chunk_importees_by(
             &mut importees,
             |chunk_idx| (!host_moves_first || chunk_idx != host, exec_order(chunk_idx)),
-            Some(&ranks.chunks),
+            Some(ranks),
           );
         } else {
-          sort_chunk_importees_by(&mut importees, exec_order, Some(&ranks.chunks));
+          sort_chunk_importees_by(&mut importees, exec_order, Some(ranks));
         }
         let externals = ranks.externals.iter().sorted_by_key(|(_, rank)| **rank).map(|(m, _)| *m);
         interleave_static_imports(&importees, &externals.collect::<Vec<_>>(), Some(ranks))
@@ -2197,7 +2197,7 @@ impl GenerateStage<'_> {
 
   /// Pushes the target of every static import record of a module, also a record that tree shaking
   /// drops.
-  fn push_static_import_targets(
+  pub(super) fn push_static_import_targets(
     module_table: &ModuleTable,
     module_idx: ModuleIdx,
     targets: &mut Vec<ModuleIdx>,

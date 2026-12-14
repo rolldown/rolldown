@@ -1657,7 +1657,7 @@ async fn a_file_written_later_in_a_scan_is_still_checked_on_reuse() {
     ("main.js", "import './trigger';\n"),
     ("consumer.js", "import { v } from './gen';\nconsole.log(v);\n"),
   ]);
-  let gen_js = project.path("gen.js");
+  let gen_js = PathBuf::from(project.id("gen.js"));
 
   // Build 1: `main.js` resolves `./trigger` -> `gen.js` before `gen.js` exists (`is_file` is
   // false). `load` of `gen.js` then writes `gen.js` to disk and imports `consumer.js`, which
@@ -1685,7 +1685,7 @@ async fn a_file_written_later_in_a_scan_is_still_checked_on_reuse() {
   let clean = build(
     project.options(None),
     vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin {
-      target: project.path("gen.js"),
+      target: PathBuf::from(project.id("gen.js")),
       write_file: false,
     })],
   )

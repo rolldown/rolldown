@@ -24,7 +24,7 @@ use rolldown_common::{
 use rolldown_fs::{FileStat, FileSystem};
 use rolldown_plugin::TransformDependencyObserver;
 use rolldown_utils::{
-  dashmap::FxDashMap,
+  dashmap::{FxDashMap, FxDashSet},
   pattern_filter::{StringOrRegex, StringOrRegexMatchKind, normalize_path},
 };
 use rustc_hash::FxHashMap;
@@ -128,7 +128,7 @@ impl PersistentScanCache {
       read,
       enabled: true,
       file_states: FxDashMap::default(),
-      is_file_cache: FxDashMap::default(),
+      verified_files: FxDashSet::default(),
       stats: FxDashMap::default(),
       registered: FxDashMap::default(),
       pending_saves: Mutex::default(),
@@ -268,9 +268,10 @@ pub struct ScanCacheSession {
   read: bool,
   enabled: bool,
   file_states: FxDashMap<String, FileState>,
-  /// Per-scan cache of `fs.metadata(path).is_file()` checks for resolved targets and
-  /// `assumeUnchanged` modules.
-  is_file_cache: FxDashMap<String, bool>,
+  /// Positive per-scan cache of `fs.metadata(path).is_file()` checks for resolved targets and
+  /// `assumeUnchanged` modules. Negative (`false`) results are intentionally not cached because a
+  /// plugin may write a previously absent file later in the same scan.
+  verified_files: FxDashSet<String>,
   /// The first stat (`mtime`, size, `ctime` and inode) of each transform dependency that a module
   /// task registered before the scan read the file. `None` when nothing was at the path.
   stats: FxDashMap<String, Option<FileStat>>,
@@ -345,14 +346,18 @@ impl ScanCacheSession {
     self.read && self.enabled
   }
 
-  /// Cached `fs.metadata(path).is_file()` check for the duration of this scan.
+  /// Checks `fs.metadata(path).is_file()`, caching positive (`true`) results for the duration of
+  /// this scan. Negative results are not cached so files created later in the scan are observed.
   pub fn is_file<Fs: FileSystem>(&self, fs: &Fs, path: &Path) -> bool {
     let key = path.to_string_lossy();
-    if let Some(cached) = self.is_file_cache.get(key.as_ref()) {
-      return *cached;
+    if self.verified_files.contains(key.as_ref()) {
+      return true;
     }
     let is_file = matches!(fs.metadata(path), Ok(meta) if meta.is_file());
-    *self.is_file_cache.entry(key.into_owned()).or_insert(is_file)
+    if is_file {
+      self.verified_files.insert(key.into_owned());
+    }
+    is_file
   }
 
   /// The module key, or `None` when the module cannot get a saved result: its id is not the
@@ -371,13 +376,16 @@ impl ScanCacheSession {
     hasher.update(&self.key1_base.to_le_bytes());
     hash_str(&mut hasher, id.as_str());
     if self.cache.assumed_unchanged(raw_id) {
-      let is_file = if let Some(cached) = self.is_file_cache.get(raw_id) {
-        *cached
+      let is_file = if self.verified_files.contains(raw_id) {
+        true
       } else {
         let fs = fs.clone();
         let path = path.to_path_buf();
         let res = run_blocking(move || matches!(fs.metadata(&path), Ok(m) if m.is_file())).await;
-        *self.is_file_cache.entry(raw_id.to_string()).or_insert(res)
+        if res {
+          self.verified_files.insert(raw_id.to_string());
+        }
+        res
       };
       if !is_file {
         return None;
@@ -390,7 +398,7 @@ impl ScanCacheSession {
     let contents = run_blocking(move || fs.read(&path)).await.ok()?;
     let hash = xxhash_rust::xxh3::xxh3_128(&contents);
     self.file_states.insert(raw_id.to_string(), FileState::Hash(hash));
-    self.is_file_cache.insert(raw_id.to_string(), true);
+    self.verified_files.insert(raw_id.to_string());
     hasher.update(&[1]);
     hasher.update(&hash.to_le_bytes());
     Some(ModuleKey { key: hasher.digest128(), contents: Some(contents) })

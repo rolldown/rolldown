@@ -1,7 +1,8 @@
 // End-to-end suite for `@rolldown/workerd` inside real workerd (Miniflare):
 // output equal to native Rolldown, with and without `nodejs_compat`, an
-// instance made at module scope or in a request, overlapping builds,
-// `transform()` / `minify()`, and recovery from a memory cap.
+// instance made at module scope or in a request, a result read after its
+// instance is disposed, overlapping builds, `transform()` / `minify()`, and
+// recovery from a memory cap.
 //
 // Runs against `packages/workerd/dist`; build it first with
 // `pnpm --filter rolldown build-workerd-pkg:release`.
@@ -123,6 +124,17 @@ test('module-scope instance without compatibility flags: output equals native', 
   const worker = startWorker({ eager: true });
   try {
     const result = await worker.call('build', buildOptions);
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.result.output, await nativeOutput(buildOptions));
+  } finally {
+    await worker.dispose();
+  }
+});
+
+test('a result stays readable after its instance is disposed', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const result = await worker.call('build-then-dispose', buildOptions);
     assert.equal(result.ok, true, result.error);
     assert.deepEqual(result.result.output, await nativeOutput(buildOptions));
   } finally {

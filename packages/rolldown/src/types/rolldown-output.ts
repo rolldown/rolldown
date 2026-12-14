@@ -86,14 +86,7 @@ export interface RenderedModule {
  *
  * @category Plugin APIs
  */
-export interface RenderedChunk extends Omit<
-  BindingRenderedChunk,
-  | 'modules'
-  | 'getModuleKeys'
-  | 'getModuleCode'
-  | 'getModuleRenderedLength'
-  | 'getModuleRenderedExports'
-> {
+export interface RenderedChunk extends Omit<BindingRenderedChunk, 'modules'> {
   type: 'chunk';
   /** Information about the modules included in this chunk. */
   modules: {

@@ -384,14 +384,15 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
   private data: PluginContextData;
   constructor(
     args: BindingifyPluginArgs,
-    private context: BindingPluginContext,
+    /** `undefined` until needed in subclasses that create it lazily. See `nativeContext`. */
+    protected context: BindingPluginContext | undefined,
     private currentLoadingModule?: string,
   ) {
     let onLog = args.onLog;
     let shared = args.contextSharedParts;
     if (args.pluginContextData.persistentCache) {
       // Logs are recorded through the context of this hook call.
-      onLog = recordLogs(onLog, context);
+      onLog = recordLogs(onLog, context!);
       shared = createPluginContextSharedParts(
         onLog,
         args.logLevel,
@@ -411,7 +412,7 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
 
   /** @internal The native context of this hook call. */
   get nativeContext(): BindingPluginContext {
-    return this.context;
+    return this.context!;
   }
 
   public async load(
@@ -456,20 +457,13 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
           // avoid reusing the promise if it's an error
           // because the error may happen only in non-supported hooks (e.g. `buildStart` hook)
           loadPromiseMap.delete(id);
-          return null;
         });
       loadPromiseMap.set(id, loadPromise);
     }
 
-    // The key comes with the load, while the build runs: a call that nobody awaits must not read
-    // from the build after it, as the build may have finished then.
-    const key = await loadPromise;
-    return (
-      key == null
-        ? null
-        : this.data.moduleInfoByKey(key, id, this.nativeContext, (moduleId) =>
-            this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
-          )
+    await loadPromise;
+    return this.data.getModuleInfo(id, this.nativeContext, (moduleId) =>
+      this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
     )!;
   }
 
@@ -644,40 +638,11 @@ function recordLogs(onLog: LogHandler, context: BindingPluginContext): LogHandle
   };
 }
 
-/**
- * The `this` of a hook call. `ctx` is `null` when the plugin's context of this build is the one
- * that `args` keeps: each plugin has one context per build, as in Rollup. A new context object
- * comes for the first call of a build, and for each call that has its own state, such as a
- * `resolveId` call that skips plugins. See
- * internal-docs/bundler-data-lifecycle/implementation.md ("One context per plugin per build").
- */
 export function createPluginContext(
   args: BindingifyPluginArgs,
-  ctx: BindingPluginContext | null,
+  ctx: BindingPluginContext,
 ): PluginContextImpl {
-  if (ctx === null) {
-    return args.sharedContext ?? unreachable('The plugin context of this build is missing');
-  }
-  const context = new PluginContextImpl(args, ctx);
-  if (ctx.ack()) {
-    args.sharedContext = context;
-  }
-  return context;
-}
-
-/** The native context of a hook call whose `this` is a subclass. See `createPluginContext`. */
-export function nativePluginContext(
-  args: BindingifyPluginArgs,
-  ctx: BindingPluginContext | null,
-): BindingPluginContext {
-  if (ctx === null) {
-    return (args.sharedContext ?? unreachable('The plugin context of this build is missing'))
-      .nativeContext;
-  }
-  if (ctx.ack()) {
-    args.sharedContext = new PluginContextImpl(args, ctx);
-  }
-  return ctx;
+  return new PluginContextImpl(args, ctx);
 }
 
 function _assert() {

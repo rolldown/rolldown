@@ -86,8 +86,8 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    caller sets it. There is no file system to find one in, and each failed
    lookup in Emscripten's in-memory file system throws in JS: tsconfig
    discovery was half of the about 3,500 file lookups of a 1,500-module build.
-6. **Plain results.** On wasm, Rolldown's own `build()` (`src/api/build.ts`)
-   moves the outputs to plain data with `takeData()`, so a kept result never
+6. **Plain results.** The workerd `build()` reads every output field into plain
+   data while the instance is entered (`toPlainOutput`), so a kept result never
    calls into an instance that is disposed by then.
 7. **Released hooks.** emnapi releases a threadsafe function's references (the
    plugin hooks, and through them the build's plugin context data) in a later
@@ -131,20 +131,23 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
 
 ## Memory across builds
 
-The build data that hooks get is released when the build ends, and `build()`
-frees the Wasm memory of its outputs before it returns (see
-[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)). Without
-that, Wasm memory grew with each build on one instance: two copies of three.js
-with `minify` and source maps went 172, 210, 212, 249 MiB over four builds; now
-171 to 173 MiB over eight (local workerd, 2026-12-10).
+The native objects that JS gets during a build (plugin contexts, module infos,
+rendered chunks, outputs) keep the build's data until the GC collects them, as
+in the other bindings (see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)). The GC
+does not see Wasm memory, so Wasm memory grows over the first builds on one
+instance until a GC runs: 1,000 React modules went from 69 to 131 MiB over 15
+builds, esbuild-wasm 0.28.2 from 79 to 139 MiB (local workerd, 2026-12-14).
+rolldown/rolldown#12300 makes each build own that data and drop it when the build
+ends, which keeps the same builds at 70 MiB.
 
 ## Tests
 
 `packages/workerd-tests/suite.mjs` runs `packages/workerd/dist` in workerd
 (Miniflare): output equal to native Rolldown with and without `nodejs_compat`,
-an instance made at module scope and in a request, overlapping builds,
-`transform()` and `minify()`, and a 10 MiB cap that breaks the instance, after
-which a new instance builds again. The `Emscripten` CI job
+an instance made at module scope and in a request, a result read after its
+instance is disposed, overlapping builds, `transform()` and `minify()`, and a
+10 MiB cap that breaks the instance, after which a new instance builds again. The `Emscripten` CI job
 (`.github/workflows/reusable-emscripten.yml`) builds the package and runs this
 suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision `Cargo.toml`
 pins until that CLI is released.

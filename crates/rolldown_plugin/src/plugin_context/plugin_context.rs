@@ -117,7 +117,7 @@ impl PluginContext {
     module_def_format: ModuleDefFormat,
     resolve_dependencies: bool,
     module_options_receipt: Option<u32>,
-  ) -> anyhow::Result<ArcStr> {
+  ) -> anyhow::Result<()> {
     call_native_only!(self, "load", ctx => ctx.load(raw_id, attributes, source_phase, side_effects, module_def_format, resolve_dependencies, module_options_receipt).await)
   }
 

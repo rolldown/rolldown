@@ -20,7 +20,7 @@ pub struct OutputChunk {
   pub exports: Vec<CompactStr>,
   // RenderedChunk
   pub filename: ArcStr,
-  pub modules: Arc<Modules>,
+  pub modules: Modules,
   pub imports: Vec<ArcStr>,
   pub dynamic_imports: Vec<ArcStr>,
   // OutputChunk
@@ -34,7 +34,7 @@ pub struct OutputChunk {
   pub preliminary_filename: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Modules {
   pub keys: Vec<ModuleId>,
   pub values: Vec<Arc<RenderedModule>>,

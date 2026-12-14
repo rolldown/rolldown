@@ -10,7 +10,6 @@ use super::{
 };
 use napi::Either;
 use napi_derive::napi;
-use rolldown_common::BuildScope;
 use rolldown_error::{BuildDiagnostic, DiagnosticOptions};
 use rustc_hash::FxBuildHasher;
 
@@ -47,23 +46,6 @@ impl BindingOutputs {
         .collect()
     });
     Self { chunks, assets, mangle_cache }
-  }
-
-  /// The bundle that a `generateBundle` or `writeBundle` hook gets.
-  pub fn for_hook(outputs: &[rolldown_common::Output], scope: &BuildScope) -> Self {
-    let mut chunks = vec![];
-    let mut assets = vec![];
-    for output in outputs {
-      match output {
-        rolldown_common::Output::Chunk(chunk) => {
-          chunks.push(BindingOutputChunk::for_hook(scope, chunk));
-        }
-        rolldown_common::Output::Asset(asset) => {
-          assets.push(BindingOutputAsset::for_hook(scope, asset));
-        }
-      }
-    }
-    Self { chunks, assets, mangle_cache: None }
   }
 }
 

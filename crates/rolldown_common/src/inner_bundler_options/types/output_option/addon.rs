@@ -1,14 +1,12 @@
 use derive_more::Debug;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
-use crate::{BuildScope, RollupRenderedChunk};
+use crate::RollupRenderedChunk;
 
-/// Gets the chunk and the scope of the build that renders it.
 pub type AddonFunction = dyn Fn(
     Arc<RollupRenderedChunk>,
-    Weak<BuildScope>,
   ) -> Pin<Box<dyn Future<Output = anyhow::Result<Option<String>>> + Send + 'static>>
   + Send
   + Sync;
@@ -22,14 +20,10 @@ pub enum AddonOutputOption {
 }
 
 impl AddonOutputOption {
-  pub async fn call(
-    &self,
-    chunk: Arc<RollupRenderedChunk>,
-    build: Weak<BuildScope>,
-  ) -> anyhow::Result<Option<String>> {
+  pub async fn call(&self, chunk: Arc<RollupRenderedChunk>) -> anyhow::Result<Option<String>> {
     match self {
       Self::String(value) => Ok(value.clone()),
-      Self::Fn(value) => value(chunk, build).await,
+      Self::Fn(value) => value(chunk).await,
     }
   }
 }

@@ -4,9 +4,10 @@
 import { build as rolldownBuild } from './api/build';
 import type { InputOptions } from './options/input-options';
 import type { OutputOptions } from './options/output-options';
+import { getLazyFields } from './types/plain-object-like';
+import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
 import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minify';
 import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
-import type { RolldownOutput } from './types/rolldown-output';
 import { runOperation, type WorkerdRolldownInstance } from './workerd-managed-instance';
 
 /** Where a workerd call runs. */
@@ -47,12 +48,36 @@ export async function build(options: WorkerdBuildOptions): Promise<RolldownOutpu
   }: Partial<WorkerdBuildOptions> = options ?? {};
   return runOperation(instance, async () => {
     try {
-      // On wasm, the outputs are plain data, so they stay readable after the instance is gone.
-      return await rolldownBuild({ ...inputOptions, tsconfig, output, write: false });
+      return toPlainOutput(
+        await rolldownBuild({ ...inputOptions, tsconfig, output, write: false }),
+      );
     } finally {
       await afterPendingFinalizers();
     }
   });
+}
+
+/**
+ * Reads every lazy output field into plain data while the instance is entered, so the result never
+ * calls into an instance that is disposed by the time it is read.
+ */
+function toPlainOutput(output: RolldownOutput): RolldownOutput {
+  const plain = { output: output.output.map(toPlainOutputItem) } as RolldownOutput;
+  if (output.mangleCache !== undefined) plain.mangleCache = output.mangleCache;
+  return plain;
+}
+
+function toPlainOutputItem(item: OutputChunk | OutputAsset): OutputChunk | OutputAsset {
+  const plain: Record<string, unknown> = { type: item.type };
+  for (const field of getLazyFields(item)) {
+    plain[field] = item[field as keyof typeof item];
+  }
+  if (item.type === 'chunk') {
+    plain.modules = Object.fromEntries(
+      Object.entries(item.modules).map(([id, module]) => [id, { ...module }]),
+    );
+  }
+  return plain as unknown as OutputChunk | OutputAsset;
 }
 
 // emnapi releases the references of the plugin hooks, and through them the build's plugin context

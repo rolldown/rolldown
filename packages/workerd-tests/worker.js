@@ -21,6 +21,12 @@ async function run(op, options) {
       const { output } = await build({ instance, plugins, ...options });
       return { output: plainOutput(output) };
     }
+    case 'build-then-dispose': {
+      const { output } = await build({ instance, plugins, ...options });
+      await instance.dispose();
+      instance = undefined;
+      return { output: plainOutput(output) };
+    }
     case 'concurrent': {
       const results = await Promise.all(
         [0, 1, 2].map(() => build({ instance, plugins, ...options })),

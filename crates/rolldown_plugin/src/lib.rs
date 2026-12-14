@@ -28,10 +28,8 @@ pub use crate::{
     HookTransformAstReturn, HookTransformReturn, Plugin,
   },
   plugin_context::{
-    COMBINED_SOURCEMAP_AFTER_RELEASE_ERROR, LoadPluginContext, NativePluginContextImpl,
-    PluginContext, PluginContextMeta, SEND_AFTER_HOOK_ERROR, SharedLoadPluginContext,
-    SharedNativePluginContext, SharedTransformPluginContext, TransformPluginContext,
-    WeakPluginContext,
+    LoadPluginContext, PluginContext, SharedLoadPluginContext, SharedNativePluginContext,
+    SharedTransformPluginContext, TransformPluginContext,
   },
   plugin_driver::{ContextLoadProgress, PluginDriver, PluginDriverFactory, SharedPluginDriver},
   pluginable::Pluginable,

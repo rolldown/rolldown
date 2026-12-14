@@ -128,7 +128,7 @@ impl GenerateStage<'_> {
                 rc.is_entry,
                 rc.is_dynamic_entry,
                 rc.facade_module_id.clone(),
-                Arc::clone(&rc.modules),
+                rc.modules.clone(),
                 rc.exports.clone(),
                 rc.module_ids.clone(),
               ),

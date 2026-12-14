@@ -2,7 +2,7 @@ import type { BindingRenderedChunk } from '../binding.cjs';
 import { lazyProp } from '../decorators/lazy';
 import { PlainObjectLike } from '../types/plain-object-like';
 import type { RenderedChunk, RenderedModule } from '../types/rolldown-output';
-import { type ChunkModulesAccess, transformToRenderedModule } from './transform-rendered-module';
+import { transformToRenderedModule } from './transform-rendered-module';
 
 class RenderedChunkImpl extends PlainObjectLike implements RenderedChunk {
   readonly type = 'chunk' as const;
@@ -60,7 +60,7 @@ class RenderedChunkImpl extends PlainObjectLike implements RenderedChunk {
 
   @lazyProp
   get modules(): { [id: string]: RenderedModule } {
-    return transformChunkModules(this.#chunk);
+    return transformChunkModules(this.#chunk.modules);
   }
 }
 
@@ -68,11 +68,14 @@ export function transformRenderedChunk(chunk: BindingRenderedChunk): RenderedChu
   return new RenderedChunkImpl(chunk);
 }
 
-export function transformChunkModules(chunk: ChunkModulesAccess): RenderedChunk['modules'] {
-  const keys = chunk.getModuleKeys();
+export function transformChunkModules(
+  modules: BindingRenderedChunk['modules'],
+): RenderedChunk['modules'] {
   const result: RenderedChunk['modules'] = {};
-  for (let i = 0; i < keys.length; i++) {
-    result[keys[i]] = transformToRenderedModule(chunk, i);
+  for (let i = 0; i < modules.values.length; i++) {
+    let key = modules.keys[i];
+    const mod = modules.values[i];
+    result[key] = transformToRenderedModule(mod);
   }
   return result;
 }

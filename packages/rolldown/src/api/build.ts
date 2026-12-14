@@ -1,8 +1,6 @@
-import { __napiBindingTarget } from '../binding.cjs';
 import type { InputOptions } from '../options/input-options';
 import type { OutputOptions } from '../options/output-options';
 import type { RolldownOutput } from '../types/rolldown-output';
-import { RolldownOutputImpl } from '../types/rolldown-output-impl';
 import { rolldown } from './rolldown';
 
 /**
@@ -68,18 +66,15 @@ async function build(
     }
     const build = await rolldown(inputOptions);
     try {
-      const result = write ? await build.write(output) : await build.generate(output);
-      return isWasm && result instanceof RolldownOutputImpl
-        ? RolldownOutputImpl.take(result)
-        : result;
+      if (write) {
+        return await build.write(output);
+      } else {
+        return await build.generate(output);
+      }
     } finally {
       await build.close();
     }
   }
 }
-
-// The GC does not see Wasm memory, so on wasm `build()` moves the outputs to plain data: their
-// Wasm memory is free when it returns, not when the GC collects the binding objects.
-const isWasm = __napiBindingTarget !== 'native';
 
 export { build };

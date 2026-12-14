@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 use derive_more::derive::Debug;
 use oxc_str::CompactStr;
@@ -42,11 +42,10 @@ impl RenderedModule {
     Self { inner_code, rendered_exports, exec_order }
   }
 
-  /// Borrowed when the module rendered one piece; several pieces are joined.
-  pub fn code(&self) -> Option<Cow<'_, str>> {
+  pub fn code(&self) -> Option<String> {
     match &self.inner_code {
       RenderedModuleCode::Empty => None,
-      RenderedModuleCode::One(code) => Some(Cow::Borrowed(code.as_str())),
+      RenderedModuleCode::One(code) => Some((**code).clone()),
       RenderedModuleCode::Many(sources) => {
         let mut code = String::with_capacity(self.rendered_byte_length());
         for (index, source) in sources.iter().enumerate() {
@@ -55,13 +54,9 @@ impl RenderedModule {
           }
           code.push_str(source);
         }
-        Some(Cow::Owned(code))
+        Some(code)
       }
     }
-  }
-
-  pub fn has_code(&self) -> bool {
-    !matches!(self.inner_code, RenderedModuleCode::Empty)
   }
 
   /// Length of the rendered code in UTF-8 bytes, the unit of the package size report.

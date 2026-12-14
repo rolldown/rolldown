@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use arcstr::ArcStr;
 use oxc_str::CompactStr;
 
@@ -20,8 +18,7 @@ pub struct RollupRenderedChunk {
   pub exports: Vec<CompactStr>,
   // RenderedChunk
   pub filename: ArcStr,
-  /// Shared with the output chunk, which can outlive the build.
-  pub modules: Arc<Modules>,
+  pub modules: Modules,
   pub imports: Vec<ArcStr>,
   pub dynamic_imports: Vec<ArcStr>,
 }

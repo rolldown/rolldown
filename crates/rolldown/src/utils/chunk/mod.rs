@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use self::render_chunk_exports::get_chunk_export_names;
 use arcstr::ArcStr;
 use rolldown_common::{
@@ -66,7 +64,7 @@ pub fn generate_rendered_chunk(
       .as_deref()
       .expect("should have preliminary_filename")
       .clone(),
-    modules: Arc::new(render_modules.into()),
+    modules: render_modules.into(),
     imports: static_imports
       .iter()
       .map(|static_import| match *static_import {

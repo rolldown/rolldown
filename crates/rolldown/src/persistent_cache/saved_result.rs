@@ -510,7 +510,7 @@ fn write_saved_resolved_id(
   relocator: &CachePathRelocator,
   references_outside_cwd: &mut bool,
 ) {
-  if !value.external.is_external() && relocator.is_outside_cwd_abs(value.id.raw_id()) {
+  if relocator.is_outside_cwd_abs(value.id.raw_id()) {
     *references_outside_cwd = true;
   }
   if value.package_json_path.as_deref().is_some_and(|p| relocator.is_outside_cwd_abs(p)) {

@@ -29,7 +29,6 @@ use rolldown_utils::{
   pattern_filter::{StringOrRegex, StringOrRegexMatchKind, normalize_path},
 };
 use rustc_hash::FxHashMap;
-use sugar_path::SugarPath as _;
 use xxhash_rust::xxh3::Xxh3Default;
 
 use self::saved_result::SavedResult;
@@ -145,7 +144,7 @@ impl PersistentScanCache {
         .build_dependencies
         .iter()
         .flatten()
-        .map(|path| cwd.join(path).normalize().into_owned())
+        .map(|path| cwd.join(path))
         .collect(),
       assume_unchanged: if resolve_symlinks {
         cache_options.assume_unchanged.clone().unwrap_or_default()

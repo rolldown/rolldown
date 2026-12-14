@@ -56,24 +56,38 @@ impl CachePathRelocator {
 
   /// Splits `value` into a portable representation relative to `cwd`.
   pub fn split<'a>(&self, value: &'a str) -> PortablePath<'a> {
-    if let Some(real) = self.real_native.as_deref() {
-      if let Some(rest) = strip_prefix_with_boundary(value, real) {
-        return PortablePath::CwdNative(rest);
-      }
-      if let Some(real_slash) = self.real_slash.as_deref()
-        && let Some(rest) = strip_prefix_with_boundary(value, real_slash)
-      {
-        return PortablePath::CwdSlash(rest);
-      }
-      if let Some(logical) = self.logical_native.as_deref()
-        && let Some(rest) = strip_prefix_with_boundary(value, logical)
-      {
-        return PortablePath::LogicalNative(rest);
-      }
-      if let Some(logical_slash) = self.logical_slash.as_deref()
-        && let Some(rest) = strip_prefix_with_boundary(value, logical_slash)
-      {
-        return PortablePath::LogicalSlash(rest);
+    if let (Some(real), Some(logical)) =
+      (self.real_native.as_deref(), self.logical_native.as_deref())
+    {
+      let match_real = || {
+        if let Some(rest) = strip_prefix_with_boundary(value, real) {
+          return Some(PortablePath::CwdNative(rest));
+        }
+        if let Some(real_slash) = self.real_slash.as_deref()
+          && let Some(rest) = strip_prefix_with_boundary(value, real_slash)
+        {
+          return Some(PortablePath::CwdSlash(rest));
+        }
+        None
+      };
+      let match_logical = || {
+        if let Some(rest) = strip_prefix_with_boundary(value, logical) {
+          return Some(PortablePath::LogicalNative(rest));
+        }
+        if let Some(logical_slash) = self.logical_slash.as_deref()
+          && let Some(rest) = strip_prefix_with_boundary(value, logical_slash)
+        {
+          return Some(PortablePath::LogicalSlash(rest));
+        }
+        None
+      };
+      // Check the longer prefix first when one is a prefix of the other (e.g. symlink inside real).
+      if logical.len() > real.len() {
+        if let Some(p) = match_logical().or_else(match_real) {
+          return p;
+        }
+      } else if let Some(p) = match_real().or_else(match_logical) {
+        return p;
       }
       return PortablePath::Raw(value);
     }
@@ -158,20 +172,28 @@ impl CachePathRelocator {
   }
 
   /// Feeds `value` in its portable form into `update` so equivalent paths across different `cwd`s
-  /// (including symlinked vs canonicalized `cwd`s) produce identical digests without colliding
-  /// with raw paths outside `cwd`.
+  /// produce identical digests without colliding with raw paths outside `cwd` or collapsing
+  /// distinct logical and physical paths under a symlinked `cwd`.
   pub fn hash_path_str(&self, value: &str, mut update: impl FnMut(&[u8])) {
     match self.split(value) {
       PortablePath::Raw(raw) => {
         update(&[0]);
         hash_len_prefixed(&mut update, raw.as_bytes());
       }
-      PortablePath::CwdNative(suffix) | PortablePath::LogicalNative(suffix) => {
+      PortablePath::CwdNative(suffix) => {
         update(&[1]);
         hash_len_prefixed(&mut update, suffix.as_bytes());
       }
-      PortablePath::CwdSlash(suffix) | PortablePath::LogicalSlash(suffix) => {
+      PortablePath::CwdSlash(suffix) => {
         update(&[2]);
+        hash_len_prefixed(&mut update, suffix.as_bytes());
+      }
+      PortablePath::LogicalNative(suffix) => {
+        update(&[3]);
+        hash_len_prefixed(&mut update, suffix.as_bytes());
+      }
+      PortablePath::LogicalSlash(suffix) => {
+        update(&[4]);
         hash_len_prefixed(&mut update, suffix.as_bytes());
       }
     }
@@ -304,5 +326,31 @@ mod tests {
     );
     // Cwd-relative path never collides with a raw string of the same suffix.
     assert_ne!(digest(&a, "/tmp/worktree-a/src/main.js"), digest(&a, "/src/main.js"));
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn symlinked_cwd_hashes_logical_and_physical_paths_distinctly() {
+    let tmp =
+      std::env::temp_dir().join(format!("rolldown-relocator-symlink-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let real = tmp.join("real");
+    let link = tmp.join("link");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let relocator = CachePathRelocator::new(&link);
+    let real_canon = std::fs::canonicalize(&real).unwrap();
+    let logical_file = format!("{}/a.js", link.display());
+    let physical_file = format!("{}/a.js", real_canon.display());
+
+    let digest = |s: &str| {
+      let mut h = Xxh3::new();
+      relocator.hash_path_str(s, |bytes| h.update(bytes));
+      h.digest128()
+    };
+
+    assert_ne!(digest(&logical_file), digest(&physical_file));
+    let _ = std::fs::remove_dir_all(&tmp);
   }
 }

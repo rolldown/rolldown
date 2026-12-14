@@ -679,6 +679,7 @@ impl GenerateStage<'_> {
   /// A retained chunk can lose the load of an owner behind a removed forwarder,
   /// even for a side-effect import. Compare the source and emitted paths up to
   /// each barrel. A path that still loads the owner needs no protection.
+  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
   fn remove_hidden_owners(
     &self,
     chunk_graph: &ChunkGraph,
@@ -757,6 +758,7 @@ impl GenerateStage<'_> {
 
   // Delaying a direct import can change the entry into any static cycle it reaches.
   // Share completed paths across owners, including imports added by chunk merging.
+  // See internal-docs/code-splitting/implementation.md#chunk-import-order.
   fn reaches_static_cycle(
     chunk_graph: &ChunkGraph,
     imports: &IndexCrossChunkImports,
@@ -3962,6 +3964,7 @@ pub(super) fn sort_chunk_importees_by<K: Ord>(
 /// Move each redundant import towards its barrel without crossing a stationary
 /// unranked chunk. Even a side-effect-free leaf can throw before the owner runs.
 /// A backward scan finds both the barrel and the nearest barrier in one pass.
+/// See internal-docs/code-splitting/implementation.md#chunk-import-order.
 fn move_barrel_owners(importees: &mut [ChunkIdx], ranks: &ChunkImportRanks) {
   let mut positions = FxHashMap::default();
   let mut barrier = importees.len();

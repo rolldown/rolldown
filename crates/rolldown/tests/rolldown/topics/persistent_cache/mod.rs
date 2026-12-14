@@ -1966,17 +1966,20 @@ async fn cwd_embedded_in_output_is_scoped_to_cwd_and_coexists_in_shared_cache() 
     )
   };
 
+  let expected_a = project_a.id("b.js").replace('\\', "\\\\");
+  let expected_b = project_b.id("b.js").replace('\\', "\\\\");
+
   let calls = Arc::new(Calls::default());
   let out_a1 = run(&project_a, &calls).await;
   let _ = calls.take();
-  assert!(out_a1.files[0].1.contains(&project_a.id("b.js")));
+  assert!(out_a1.files[0].1.contains(&expected_a), "{:?}", out_a1.files);
 
   // In project B: portable modules (`main.js`, `a.js`) hit the shared cache, while `b.js` misses
   // and recomputes with project B's path.
   let out_b1 = run(&project_b, &calls).await;
   assert_eq!(calls.take(), vec!["transform b.js"]);
-  assert!(out_b1.files[0].1.contains(&project_b.id("b.js")));
-  assert!(!out_b1.files[0].1.contains(&project_a.id("b.js")));
+  assert!(out_b1.files[0].1.contains(&expected_b), "{:?}", out_b1.files);
+  assert!(!out_b1.files[0].1.contains(&expected_a), "{:?}", out_b1.files);
 
   // Both worktrees now hit 100% in the shared cache without clobbering each other.
   let out_a2 = run(&project_a, &calls).await;

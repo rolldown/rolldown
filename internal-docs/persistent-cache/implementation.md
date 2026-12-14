@@ -60,7 +60,7 @@ flowchart TD
   loaders in `hmr_stage.rs` create it with `start_scan`. It holds the module key without
   the module part, the start time of the scan, a short-lived `CacheReader` that
   caches open segment file handles and buffers `maxAge` usage marks for the scan,
-  a per-scan `is_file` metadata cache for resolved targets, and the state of each
+  the paths that the scan has found to be files, and the state of each
   file that the scan has read, so each file is read once per scan. A module file
   is the one exception: `module_key` reads it again, so that the module key and
   the code come from one read. `finish` releases the reader's handles and flushes
@@ -222,8 +222,13 @@ Tests that write a file just before a build must give it an old `mtime`
 modules that depend on it save nothing.
 
 **A resolved file.** `resolve_dependencies` fills `SavedResolvedId::is_file`
-right after each resolution, through `Resolver::fs`. A reuse checks that the
-file is still there.
+right after each resolution. A reuse checks that the file is still there. Both
+checks go through `ScanCacheSession::is_file`. It keeps each path that it found
+to be a file for the rest of the scan, and `module_key` adds each module file
+that it stats or reads. A path that is not a file is checked again each time,
+because a plugin can write the file later in the same scan. So a file that is
+removed during a scan, after its first check, still counts as there for the
+rest of that scan.
 
 ## Replaying
 
@@ -479,8 +484,8 @@ only when at least half of its data is expired.
   `CacheStore` are the only removals.
 - A saved result is reused as a whole or not at all: if a `package.json` that
   its resolve results name cannot be read, or a resolved file that existed
-  when the import was resolved is gone (`SavedResolvedId::is_file`), the
-  module runs its hooks.
+  when the import was resolved is gone at its first check in the scan
+  (`SavedResolvedId::is_file`), the module runs its hooks.
 - A saved result holds the state of each transform dependency at the time it
   was registered: the scan read it before the registration, or the stat in
   `finish` gives the same `mtime`, size, `ctime` and inode as the stat of the

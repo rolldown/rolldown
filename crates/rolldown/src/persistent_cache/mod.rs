@@ -268,9 +268,9 @@ pub struct ScanCacheSession {
   read: bool,
   enabled: bool,
   file_states: FxDashMap<String, FileState>,
-  /// Positive per-scan cache of `fs.metadata(path).is_file()` checks for resolved targets and
-  /// `assumeUnchanged` modules. Negative (`false`) results are intentionally not cached because a
-  /// plugin may write a previously absent file later in the same scan.
+  /// The paths that this scan found to be files: by `is_file`, and by `module_key` when it stats
+  /// or reads a module file. A path that is not a file is not kept, because a plugin can write
+  /// the file later in the same scan.
   verified_files: FxDashSet<String>,
   /// The first stat (`mtime`, size, `ctime` and inode) of each transform dependency that a module
   /// task registered before the scan read the file. `None` when nothing was at the path.
@@ -346,8 +346,8 @@ impl ScanCacheSession {
     self.read && self.enabled
   }
 
-  /// Checks `fs.metadata(path).is_file()`, caching positive (`true`) results for the duration of
-  /// this scan. Negative results are not cached so files created later in the scan are observed.
+  /// Whether `path` is a file. Only a `true` is kept for the rest of the scan, in
+  /// `verified_files`.
   pub fn is_file<Fs: FileSystem>(&self, fs: &Fs, path: &Path) -> bool {
     let key = path.to_string_lossy();
     if self.verified_files.contains(key.as_ref()) {
@@ -410,8 +410,10 @@ impl ScanCacheSession {
     fs: &Fs,
     key1: Key,
   ) -> Option<SavedResult> {
-    // `dependency_lists` is pure in-memory and `reader.get` performs a positional read on an
-    // already-open segment handle, so running inline avoids blocking-pool dispatch overhead.
+    // Runs inline, not on the blocking pool: on a warm cache, one blocking task per lookup costs
+    // more than the work. `dependency_lists` reads only memory. `reader.get` is one positional
+    // read, on a handle that the reader keeps after the first read of each segment. Rarely, a
+    // segment that another process removed makes it refresh the index.
     let lists = self.reader.dependency_lists(key1);
     for list in lists {
       let key2 = self.dependency_key(fs, &list, &[]).await;

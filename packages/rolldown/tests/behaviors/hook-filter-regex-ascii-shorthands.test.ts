@@ -190,17 +190,32 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
     expect(await transformFilterCalled(/\b(?:(?:a*){2})+(?-i:x)\b/iu, longS)).toBe(false);
     expect(await transformFilterCalled(/\b[^\W_]+(?-i:s)?\b/iu, 'desk')).toBe(true);
     expect(await transformFilterCalled(/(?-i:s)\b/iu, 's\u017f')).toBe(false);
+    expect(
+      await transformFilterCalled(
+        /\b(?-i:const)\s+answer\b/iu,
+        `const answer = 42;\n${pad}// \u017f`,
+      ),
+    ).toBe(true);
   });
 
-  test('viteAliasPlugin regex match and replace agree on mixed-scope iu patterns with ſ', async () => {
+  test('viteAliasPlugin selects and rewrites from one match result', async () => {
     const virtual: Plugin = {
       name: 'virtual',
       resolveId(id) {
-        if (id === 'entry' || id === 'replacement-\u017f.mjs') return id;
+        if (
+          id === 'entry' ||
+          id === 'replacement-\u017f.mjs' ||
+          id === 'keep.mjs' ||
+          id === 'fallback-keep.mjs'
+        ) {
+          return id;
+        }
       },
       load(id) {
-        if (id === 'entry') return 'import "desk-\u017f.mjs";';
+        if (id === 'entry') return 'import "desk-\u017f.mjs"; import "keep.mjs";';
         if (id === 'replacement-\u017f.mjs') return 'console.log("replacement module ran");';
+        if (id === 'keep.mjs') return 'console.log("no-op alias preserved precedence");';
+        if (id === 'fallback-keep.mjs') return 'console.log("wrong fallback ran");';
       },
     };
     const bundle = await rolldown({
@@ -210,6 +225,8 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
           entries: [
             { find: /^\bde[^\W_]{2}(?-i:s)?\b/iu, replacement: 'replacement' },
             { find: 'desk-\u017f.mjs', replacement: 'replacement-\u017f.mjs' },
+            { find: /^keep\.mjs$/, replacement: 'keep.mjs' },
+            { find: 'keep.mjs', replacement: 'fallback-keep.mjs' },
           ],
         }),
         virtual,
@@ -218,6 +235,8 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
     try {
       const { output } = await bundle.generate({});
       expect(output[0].code).toContain('replacement module ran');
+      expect(output[0].code).toContain('no-op alias preserved precedence');
+      expect(output[0].code).not.toContain('wrong fallback ran');
     } finally {
       await bundle.close();
     }

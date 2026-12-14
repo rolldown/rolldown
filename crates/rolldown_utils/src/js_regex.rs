@@ -63,7 +63,8 @@ enum HybridRegexInner {
     /// linear-time on `regex`.
     iu_boundary: IuBoundary,
   },
-  /// `sticky` holds the `y` flag, which `regress` ignores. Only `matches` honors it.
+  /// `sticky` holds the `y` flag, which `regress` ignores. Honored by `matches`,
+  /// `try_replace`, and `replace`.
   /// `regress::Regex` cannot give back its pattern, so `source` and `flags` keep it.
   Ecma { regex: regress::Regex, sticky: bool, source: Box<str>, flags: Box<str> },
 }
@@ -330,61 +331,60 @@ impl HybridRegex {
     match &self.0 {
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::None } => regex.is_match(text),
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::EcmaOnNonAscii(lazy) } => {
-        // Use the exact same bounded/fallback decision as `find_first` and `replace`
-        // so callers like `vite-alias` that guard `replace` with `matches` never
-        // observe a `regex`/`regress` disagreement on the same input.
-        if let Some(max_bytes) = lazy.max_match_bytes {
-          Self::first_iu_boundary_bounded(regex, max_bytes, Some(lazy), text).is_some()
-        } else if contains_iu_word_non_ascii(text)
-          && let Some(ecma) = lazy.get()
-        {
-          Self::matches_ecma(ecma, false, text)
-        } else {
-          regex.is_match(text)
-        }
+        Self::matches_iu_boundary(regex, Some(lazy), text)
       }
-      HybridRegexInner::Optimized { regex, .. } => Self::matches_iu_boundary(regex, text),
+      HybridRegexInner::Optimized { regex, .. } => Self::matches_iu_boundary(regex, None, text),
       HybridRegexInner::Ecma { regex, sticky, .. } => Self::matches_ecma(regex, *sticky, text),
     }
   }
 
-  pub fn replace<'a>(&self, haystack: &'a str, replacement: &str) -> Cow<'a, str> {
+  /// Replaces the first match of `self` in `haystack` with `replacement`,
+  /// returning `Some` when the pattern matched (even if the rewritten string
+  /// equals `haystack`) and `None` when it did not match.
+  pub fn try_replace<'a>(&self, haystack: &'a str, replacement: &str) -> Option<Cow<'a, str>> {
     match &self.0 {
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::None } => {
-        regex.replace(haystack, replacement)
+        Self::try_replace_regex(regex, haystack, replacement)
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::Bounded(max_bytes) } => {
-        Self::replace_iu_boundary_bounded(regex, *max_bytes, None, haystack, replacement)
+        Self::try_replace_iu_boundary_bounded(regex, *max_bytes, None, haystack, replacement)
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::Unbounded } => {
         if contains_iu_word_non_ascii(haystack) {
-          Self::replace_mapped(regex, haystack, replacement, false)
+          Self::try_replace_mapped(regex, haystack, replacement, false)
         } else {
-          regex.replace(haystack, replacement)
+          Self::try_replace_regex(regex, haystack, replacement)
         }
       }
       HybridRegexInner::Optimized { regex, iu_boundary: IuBoundary::EcmaOnNonAscii(lazy) } => {
         if let Some(max_bytes) = lazy.max_match_bytes {
-          Self::replace_iu_boundary_bounded(regex, max_bytes, Some(lazy), haystack, replacement)
+          Self::try_replace_iu_boundary_bounded(regex, max_bytes, Some(lazy), haystack, replacement)
         } else if contains_iu_word_non_ascii(haystack)
           && let Some(ecma) = lazy.get()
         {
-          Self::replace_ecma(ecma, haystack, replacement)
+          Self::try_replace_ecma(ecma, false, haystack, replacement)
         } else {
-          regex.replace(haystack, replacement)
+          Self::try_replace_regex(regex, haystack, replacement)
         }
       }
       // `regress` uses regex-crate-style replacement tokens, not full
       // `String.prototype.replace` semantics. Numbered captures match JS and
       // are what Vite aliases rely on.
-      HybridRegexInner::Ecma { regex, .. } => Self::replace_ecma(regex, haystack, replacement),
+      HybridRegexInner::Ecma { regex, sticky, .. } => {
+        Self::try_replace_ecma(regex, *sticky, haystack, replacement)
+      }
     }
+  }
+
+  pub fn replace<'a>(&self, haystack: &'a str, replacement: &str) -> Cow<'a, str> {
+    self.try_replace(haystack, replacement).unwrap_or(Cow::Borrowed(haystack))
   }
 
   pub fn replace_all<'a>(&self, haystack: &'a str, replacement: &str) -> Cow<'a, str> {
     match self.engine_for(haystack) {
       TextEngine::Optimized(regex) => regex.replace_all(haystack, replacement),
-      TextEngine::Mapped(regex) => Self::replace_mapped(regex, haystack, replacement, true),
+      TextEngine::Mapped(regex) => Self::try_replace_mapped(regex, haystack, replacement, true)
+        .unwrap_or(Cow::Borrowed(haystack)),
       TextEngine::Ecma(regex) => Self::replace_all_ecma(regex, haystack, replacement),
     }
   }
@@ -489,16 +489,37 @@ impl HybridRegex {
     }
   }
 
-  fn replace_iu_boundary_bounded<'a>(
+  fn try_replace_regex<'a>(
+    regex: &regex::Regex,
+    haystack: &'a str,
+    replacement: &str,
+  ) -> Option<Cow<'a, str>> {
+    if replacement.contains('$') {
+      let caps = regex.captures(haystack)?;
+      let m = caps.get(0).unwrap();
+      let mut out = String::with_capacity(haystack.len());
+      out.push_str(&haystack[..m.start()]);
+      caps.expand(replacement, &mut out);
+      out.push_str(&haystack[m.end()..]);
+      Some(Cow::Owned(out))
+    } else {
+      let m = regex.find(haystack)?;
+      let mut out = String::with_capacity(haystack.len() - m.len() + replacement.len());
+      out.push_str(&haystack[..m.start()]);
+      out.push_str(replacement);
+      out.push_str(&haystack[m.end()..]);
+      Some(Cow::Owned(out))
+    }
+  }
+
+  fn try_replace_iu_boundary_bounded<'a>(
     regex: &regex::Regex,
     max_bytes: usize,
     lazy_ecma: Option<&LazyEcma>,
     haystack: &'a str,
     replacement: &str,
-  ) -> Cow<'a, str> {
-    let Some(m) = Self::first_iu_boundary_bounded(regex, max_bytes, lazy_ecma, haystack) else {
-      return Cow::Borrowed(haystack);
-    };
+  ) -> Option<Cow<'a, str>> {
+    let m = Self::first_iu_boundary_bounded(regex, max_bytes, lazy_ecma, haystack)?;
     let range = m.range();
     let mut out = String::with_capacity(haystack.len());
     out.push_str(&haystack[..range.start]);
@@ -519,14 +540,14 @@ impl HybridRegex {
       out.push_str(replacement);
     }
     out.push_str(&haystack[range.end..]);
-    Cow::Owned(out)
+    Some(Cow::Owned(out))
   }
 
-  fn matches_iu_boundary(regex: &regex::Regex, text: &str) -> bool {
+  fn matches_iu_boundary(regex: &regex::Regex, lazy_ecma: Option<&LazyEcma>, text: &str) -> bool {
     // Try an early match on a bounded prefix before scanning/normalizing the
     // full input. Because `regex` has no lookaround assertions, a match that
     // stays strictly before a prefix cut and has no `ſ`/`K` inside its span or
-    // immediate neighbors is guaranteed valid on the full normalized input.
+    // immediate neighbors is guaranteed valid on the full input.
     let truncated = text.len() > EARLY_MATCH_PREFIX_BYTES;
     let prefix =
       if truncated { &text[..text.floor_char_boundary(EARLY_MATCH_PREFIX_BYTES)] } else { text };
@@ -545,7 +566,13 @@ impl HybridRegex {
     if !contains_iu_word_non_ascii(text) {
       return if truncated { regex.is_match(text) } else { prefix_matched };
     }
-    Self::matches_mapped(regex, text)
+    match lazy_ecma {
+      Some(lazy) => match lazy.get() {
+        Some(ecma) => Self::matches_ecma(ecma, false, text),
+        None => regex.is_match(text),
+      },
+      None => Self::matches_mapped(regex, text),
+    }
   }
 
   #[cold]
@@ -583,12 +610,12 @@ impl HybridRegex {
 
   #[cold]
   #[inline(never)]
-  fn replace_mapped<'a>(
+  fn try_replace_mapped<'a>(
     regex: &regex::Regex,
     haystack: &'a str,
     replacement: &str,
     all: bool,
-  ) -> Cow<'a, str> {
+  ) -> Option<Cow<'a, str>> {
     let mut offsets = Vec::new();
     let mapped = normalize_iu_word_chars(haystack, Some(&mut offsets));
     let mut out: Option<String> = None;
@@ -634,13 +661,10 @@ impl HybridRegex {
       }
     }
 
-    match out {
-      Some(mut buf) => {
-        buf.push_str(&haystack[last_orig..]);
-        Cow::Owned(buf)
-      }
-      None => Cow::Borrowed(haystack),
-    }
+    out.map(|mut buf| {
+      buf.push_str(&haystack[last_orig..]);
+      Cow::Owned(buf)
+    })
   }
 
   #[inline(never)]
@@ -654,15 +678,17 @@ impl HybridRegex {
   }
 
   #[inline(never)]
-  fn replace_ecma<'a>(
+  fn try_replace_ecma<'a>(
     regex: &regress::Regex,
+    sticky: bool,
     haystack: &'a str,
     replacement: &str,
-  ) -> Cow<'a, str> {
-    if regex.find_from(haystack, 0).next().is_none() {
-      return Cow::Borrowed(haystack);
+  ) -> Option<Cow<'a, str>> {
+    let m = regex.find_from(haystack, 0).next()?;
+    if sticky && m.range.start != 0 {
+      return None;
     }
-    Cow::Owned(regex.replace(haystack, replacement))
+    Some(Cow::Owned(regex.replace(haystack, replacement)))
   }
 
   #[inline(never)]
@@ -1566,6 +1592,8 @@ mod test {
     assert!(reg.uses_ecma());
     assert!(reg.matches("external-first"));
     assert!(!reg.matches("prefix-external-fourth"));
+    assert_eq!(reg.try_replace("external-first", "ok").as_deref(), Some("okfirst"));
+    assert_eq!(reg.try_replace("prefix-external-fourth", "ok"), None);
   }
 
   #[test]
@@ -2162,18 +2190,27 @@ mod test {
       &(0..6 + pad.len() + 1)
     );
 
-    // `matches`, `find_first`, and `replace` must agree on mixed-scope `EcmaOnNonAscii` inputs
-    // where `ſ` lies inside the bounded capture window (e.g. `vite-alias` selecting an entry).
+    // Unbounded mixed-scope `matches` still takes the early-prefix exit without compiling
+    // `regress` when a match finishes inside the prefix without neighboring `ſ`/`K`.
+    let mixed_filter = HybridRegex::with_flags(r"\b(?-i:const)\s+answer\b", "iu").unwrap();
+    assert_eq!(mixed_filter.iu_max_match_bytes(), None);
+    let mixed_filter_input = format!("const answer = 42;\n{pad}// \u{017f}");
+    assert!(mixed_filter.matches(&mixed_filter_input));
+    assert!(!mixed_filter.lazy_ecma_compiled());
+
+    // `try_replace` reports whether a replacement matched from the single capture result:
+    // a missing capture returns `None`, while a valid no-op match still returns `Some`.
     let alias_re = HybridRegex::with_flags(r"^\bde[^\W_]{2}(?-i:s)?\b", "iu").unwrap();
     assert_eq!(
-      alias_re.matches("desk-\u{017f}.mjs"),
+      alias_re.try_replace("desk-\u{017f}.mjs", "X").is_some(),
       alias_re.find_first("desk-\u{017f}.mjs").is_some()
     );
-    assert_eq!(
-      alias_re.matches("desk-\u{017f}.mjs"),
-      alias_re.replace("desk-\u{017f}.mjs", "X") != "desk-\u{017f}.mjs"
-    );
-    assert!(alias_re.matches("desk.mjs"));
-    assert_eq!(alias_re.replace("desk.mjs", "X"), "X.mjs");
+    assert_eq!(alias_re.try_replace("desk.mjs", "X").as_deref(), Some("X.mjs"));
+    assert_eq!(alias_re.try_replace("desk.mjs", "desk").as_deref(), Some("desk.mjs"));
+
+    let plain_noop = HybridRegex::with_flags(r"^(foo)$", "").unwrap();
+    assert_eq!(plain_noop.try_replace("foo", "foo").as_deref(), Some("foo"));
+    assert_eq!(plain_noop.try_replace("foo", "$1").as_deref(), Some("foo"));
+    assert_eq!(plain_noop.try_replace("bar", "foo"), None);
   }
 }

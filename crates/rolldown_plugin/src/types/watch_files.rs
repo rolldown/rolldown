@@ -5,7 +5,10 @@ use std::{
 
 use arcstr::ArcStr;
 use rolldown_fs::{OsFileSystem, OxcResolverFileSystem as _};
-use rolldown_utils::dashmap::FxDashSet;
+use rolldown_utils::{
+  dashmap::FxDashSet,
+  rayon::{IntoParallelIterator, ParallelIterator},
+};
 
 /// The files a build watches, which `watch()`, the dev engine and `bundle.watchFiles` read.
 ///
@@ -41,6 +44,8 @@ impl WatchFiles {
     self.unchecked.lock().unwrap_or_else(PoisonError::into_inner).push(path);
   }
 
+  /// Whether the path is watched. A path that `insert_if_file` added counts only after `files`
+  /// checked it.
   pub fn contains(&self, path: &str) -> bool {
     self.files.contains(path)
   }
@@ -59,13 +64,15 @@ impl WatchFiles {
   pub fn files(&self) -> Vec<ArcStr> {
     // Held until the files are collected, so a concurrent read waits for the check.
     let mut unchecked = self.unchecked.lock().unwrap_or_else(PoisonError::into_inner);
-    for path in unchecked.drain(..) {
+    // In parallel, as the module tasks did when they checked during the scan: one thread checking
+    // thousands of paths made a watch rebuild slower.
+    std::mem::take(&mut *unchecked).into_par_iter().for_each(|path| {
       if !self.files.contains(&path)
         && matches!(self.fs.metadata(Path::new(path.as_str())), Ok(m) if m.is_file())
       {
         self.files.insert(path);
       }
-    }
+    });
     self.files.iter().map(|file| file.clone()).collect()
   }
 }

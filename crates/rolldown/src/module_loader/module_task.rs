@@ -279,7 +279,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       .plugin_driver
       .mark_context_load_progress(module.id.clone(), ContextLoadProgress::Parsed);
 
-    let dependency_cache = DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref());
+    let dependency_cache =
+      DependencyCache::new(saved_resolves.as_ref(), cache_recorder.as_ref(), cache.as_deref());
     let (mut resolved_deps, resolves_to_save) = resolve_dependencies(
       &self.resolved_id,
       &self.ctx.options,
@@ -457,23 +458,19 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   /// when the persistent cache made a module key, which it does only for a file.
   /// See internal-docs/watch-mode/implementation.md.
   fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
-    let raw_id = self.resolved_id.id.raw_id();
-    let watch_id = || -> ArcStr {
-      if raw_id.len() == self.resolved_id.id.as_str().len() {
+    if is_read_from_disk || self.is_file_path_id() {
+      let raw_id = self.resolved_id.id.raw_id();
+      let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
         self.resolved_id.id.as_arc_str().clone()
       } else {
         raw_id.into()
-      }
-    };
-    let watch_files = &self.ctx.plugin_driver.watch_files;
-    if is_read_from_disk {
-      watch_files.insert(watch_id());
-    } else if self.is_file_path_id() {
-      if has_module_key {
-        watch_files.insert(watch_id());
+      };
+      let watch_files = &self.ctx.plugin_driver.watch_files;
+      if is_read_from_disk || has_module_key {
+        watch_files.insert(watch_id);
       } else {
         // Checked when the watch files are read, so a build that nothing watches makes no stat.
-        watch_files.insert_if_file(watch_id());
+        watch_files.insert_if_file(watch_id);
       }
     }
     if let Some(tsconfig_path) = self.governing_tsconfig() {
@@ -512,6 +509,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           std::mem::take(&mut saved.resolved),
           &self.ctx.resolver,
           &self.ctx.fs,
+          cache,
         )?;
         Some((saved, resolved))
       })

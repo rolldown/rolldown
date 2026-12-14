@@ -176,5 +176,10 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
         .replace(/\b(?:const.*x|const)\b/iu, 'HIT')
         .toString(),
     ).toBe('HIT');
+    expect(await transformFilterCalled(/\b[^\W_]+(?-i:x)?\b/iu, 'desk')).toBe(true);
+    expect(await transformFilterCalled(/\b[^\W_]+(?-i:x)?\b/iu, 'de\u017f\u212ax')).toBe(true);
+    expect(await transformFilterCalled(/\b(?:(?:a*){2})+(?-i:x)\b/iu, longS)).toBe(false);
+    expect(await transformFilterCalled(/\b[^\W_]+(?-i:s)?\b/iu, 'desk')).toBe(true);
+    expect(await transformFilterCalled(/(?-i:s)\b/iu, 's\u017f')).toBe(false);
   });
 });

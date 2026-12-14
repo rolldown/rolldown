@@ -44,9 +44,9 @@ type IndexImportsFromOtherChunks =
 /// The ranks that the source order walk of a chunk gives the chunks and the external modules that
 /// it imports, in one sequence (`GenerateStage::chunk_import_ranks`).
 #[derive(Default)]
-struct ChunkImportRanks {
-  chunks: FxHashMap<ChunkIdx, u32>,
-  externals: FxHashMap<ModuleIdx, u32>,
+pub(super) struct ChunkImportRanks {
+  pub(super) chunks: FxHashMap<ChunkIdx, u32>,
+  pub(super) externals: FxHashMap<ModuleIdx, u32>,
 }
 
 /// A chunk is loaded through `import('./chunk.js')`, whose promise resolves with the chunk's
@@ -488,20 +488,16 @@ impl GenerateStage<'_> {
   /// `exec_order` has the order in which the entries first reached those imports
   /// (`code_splitting/chunk_import_order_common_chunk_interleaving`). Rollup sorts the lead modules
   /// by execution order instead, which loses that order.
+  ///
+  /// The walk also ranks the external modules that it reaches. The chunks and the external modules
+  /// take their ranks from one sequence, so that `interleave_static_imports` can write the chunk
+  /// imports and the external imports in one order.
   /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-  pub(super) fn chunk_importee_ranks(
+  pub(super) fn chunk_import_ranks(
     &self,
     chunk_graph: &ChunkGraph,
     chunk_idx: ChunkIdx,
-  ) -> FxHashMap<ChunkIdx, u32> {
-    self.chunk_import_ranks(chunk_graph, chunk_idx).chunks
-  }
-
-  /// The ranks of `chunk_importee_ranks`, plus ranks for the external modules that the walk
-  /// reaches. The chunks and the external modules take their ranks from one sequence, so that
-  /// `interleave_static_imports` can write the chunk imports and the external imports in one order.
-  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-  fn chunk_import_ranks(&self, chunk_graph: &ChunkGraph, chunk_idx: ChunkIdx) -> ChunkImportRanks {
+  ) -> ChunkImportRanks {
     let chunk = &chunk_graph.chunk_table[chunk_idx];
     let module_table = &self.link_output.module_table;
     let runtime_idx = self.link_output.runtime.id();
@@ -3726,7 +3722,7 @@ pub(super) fn sort_chunk_importees_by<T: Copy + Eq + Hash, K: Ord>(
 /// without a rank, stays first. An importee that a list has twice is written once, at its first
 /// place.
 /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-fn interleave_static_imports(
+pub(super) fn interleave_static_imports(
   chunk_imports: &[ChunkIdx],
   external_imports: &[ModuleIdx],
   ranks: Option<&ChunkImportRanks>,
@@ -3765,11 +3761,11 @@ fn interleave_static_imports(
 /// depth-first walk that follows the importees of each chunk in the order that `importees` gives
 /// and lists a chunk after its importees. A chunk that the walk reaches again, also through a
 /// cycle, keeps its first position. The runtime host check compares this order with the runtime
-/// in its own chunk and in the host.
-pub(super) fn chunk_evaluation_order(
-  root: ChunkIdx,
-  mut importees: impl FnMut(ChunkIdx) -> Vec<ChunkIdx>,
-) -> Vec<ChunkIdx> {
+/// in its own chunk and in the host, with the external modules in the walk.
+pub(super) fn chunk_evaluation_order<T: Copy + Eq + Hash>(
+  root: T,
+  mut importees: impl FnMut(T) -> Vec<T>,
+) -> Vec<T> {
   let mut order = vec![];
   let mut visited = FxHashSet::default();
   visited.insert(root);

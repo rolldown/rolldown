@@ -88,8 +88,9 @@ export class PluginContextData {
   resolveOptionsMap: Map<number, PluginContextResolveOptions> = new Map();
   /** The next `this.resolve` receipt. See `saveResolveOptions`. */
   private nextResolveOptionsReceipt = 0;
-  loadModulePromiseMap: Map<string, Promise<void>> = new Map();
-  loadModuleWithDependenciesPromiseMap: Map<string, Promise<void>> = new Map();
+  /** The module info key that each `this.load` gets, or `null` when it failed. */
+  loadModulePromiseMap: Map<string, Promise<number | null>> = new Map();
+  loadModuleWithDependenciesPromiseMap: Map<string, Promise<number | null>> = new Map();
   renderedChunkMeta: RenderedChunkMeta | null = null;
   normalizedInputOptions: NormalizedInputOptions | null = null;
   normalizedOutputOptions: NormalizedOutputOptions | null = null;
@@ -277,9 +278,19 @@ export class PluginContextData {
     warnWriteAfterBuildEnd: (moduleId: string) => void,
   ): ModuleInfo | null {
     const key = context.getModuleInfoKey(id);
-    if (key == null) {
-      return null;
-    }
+    return key == null ? null : this.moduleInfoByKey(key, id, context, warnWriteAfterBuildEnd);
+  }
+
+  /**
+   * The module info of `id`, whose `key` the build gave. It reads from the build only when a field
+   * is read, so it can be made after the build has finished.
+   */
+  moduleInfoByKey(
+    key: number,
+    id: string,
+    context: BindingPluginContext,
+    warnWriteAfterBuildEnd: (moduleId: string) => void,
+  ): ModuleInfo {
     const option = this.getModuleOption(id);
     const info = transformModuleInfo(
       context,

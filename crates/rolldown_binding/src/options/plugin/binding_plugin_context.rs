@@ -96,6 +96,12 @@ impl ToNapiValue for JsHookContext {
   }
 }
 
+/// The key of the module info of `module_id`, or `None` when there is no such module.
+fn module_info_key(ctx: &NativePluginContextImpl, module_id: &str) -> napi::Result<Option<u32>> {
+  let Some(info) = ctx.get_module_info(module_id) else { return Ok(None) };
+  Ok(Some(build_scope(ctx.meta())?.module_key(info.id.as_arc_str())))
+}
+
 #[napi]
 impl BindingPluginContext {
   /// @internal JS keeps this context for the later hook calls of its plugin in this build, which
@@ -151,7 +157,7 @@ impl BindingPluginContext {
 
   #[napi(
     ts_args_type = "rawId: string, attributes: Record<string, string>, sideEffects: boolean | 'no-treeshake' | undefined, resolveDependencies: boolean, options?: BindingPluginContextLoadOptions",
-    ts_return_type = "Promise<void>"
+    ts_return_type = "Promise<number | null>"
   )]
   pub fn load<'env>(
     &self,
@@ -161,7 +167,7 @@ impl BindingPluginContext {
     side_effects: Option<BindingHookSideEffects>,
     resolve_dependencies: bool,
     options: Option<BindingPluginContextLoadOptions>,
-  ) -> napi::Result<PromiseRaw<'env, ()>> {
+  ) -> napi::Result<PromiseRaw<'env, Option<u32>>> {
     let BindingPluginContextLoadOptions { package_json_path, module_options_receipt, source_phase } =
       options.unwrap_or_default();
     let inner = self.ctx()?;
@@ -171,7 +177,7 @@ impl BindingPluginContext {
         .map(|p| inner.try_get_package_json_or_create(p.as_path()))
         .transpose()?;
       let module_def_format = infer_module_def_format(&raw_id, package_json.as_ref());
-      inner
+      let id = inner
         .load(
           &raw_id,
           from_binding_import_attributes(attributes),
@@ -182,7 +188,10 @@ impl BindingPluginContext {
           module_options_receipt,
         )
         .await
-        .map_err(|program_err| napi_error::load_error(&raw_id, program_err))
+        .map_err(|program_err| napi_error::load_error(&raw_id, program_err))?;
+      // The key of the loaded module, taken while the build runs. `this.load` builds its module
+      // info from it, so a call that nobody awaits reads nothing from a build that has finished.
+      module_info_key(&inner, &id)
     })
   }
 
@@ -286,9 +295,7 @@ impl BindingPluginContext {
   /// such module.
   #[napi]
   pub fn get_module_info_key(&self, module_id: String) -> napi::Result<Option<u32>> {
-    let ctx = self.ctx()?;
-    let Some(info) = ctx.get_module_info(&module_id) else { return Ok(None) };
-    Ok(Some(build_scope(ctx.meta())?.module_key(info.id.as_arc_str())))
+    module_info_key(&*self.ctx()?, &module_id)
   }
 
   /// One field of a module info, read when JS reads it. `key` is from `getModuleInfoKey` or the

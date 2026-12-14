@@ -140,6 +140,7 @@ impl NativePluginContextImpl {
     }
   }
 
+  /// Loads the module and returns its id once it is loaded.
   #[expect(clippy::too_many_arguments)]
   pub async fn load(
     &self,
@@ -150,7 +151,7 @@ impl NativePluginContextImpl {
     module_def_format: ModuleDefFormat,
     resolve_dependencies: bool,
     module_options_receipt: Option<u32>,
-  ) -> anyhow::Result<()> {
+  ) -> anyhow::Result<ArcStr> {
     // The loaded module is an input that the persistent cache does not track.
     self.mark_not_cacheable(|| format!("plugin `{}` called `this.load`", self.plugin_name));
     // Clone out the sender under the lock, then drop the lock before awaiting.
@@ -180,7 +181,7 @@ impl NativePluginContextImpl {
       .upgrade()
       .ok_or_else(|| anyhow::anyhow!("Plugin driver is already dropped."))?;
     plugin_driver.wait_for_module_load_completion(&id, resolve_dependencies).await;
-    Ok(())
+    Ok(id)
   }
 
   pub fn try_get_package_json_or_create(&self, path: &Path) -> anyhow::Result<Arc<PackageJson>> {

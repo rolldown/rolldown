@@ -456,13 +456,20 @@ export class PluginContextImpl extends MinimalPluginContextImpl {
           // avoid reusing the promise if it's an error
           // because the error may happen only in non-supported hooks (e.g. `buildStart` hook)
           loadPromiseMap.delete(id);
+          return null;
         });
       loadPromiseMap.set(id, loadPromise);
     }
 
-    await loadPromise;
-    return this.data.getModuleInfo(id, this.nativeContext, (moduleId) =>
-      this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
+    // The key comes with the load, while the build runs: a call that nobody awaits must not read
+    // from the build after it, as the build may have finished then.
+    const key = await loadPromise;
+    return (
+      key == null
+        ? null
+        : this.data.moduleInfoByKey(key, id, this.nativeContext, (moduleId) =>
+            this.data.warnWriteAfterBuildEnd(moduleId, this.pluginName),
+          )
     )!;
   }
 

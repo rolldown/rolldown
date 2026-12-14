@@ -57,7 +57,7 @@ A source phase import is an import record with the `ImportRecordMeta::SourcePhas
 
 ## Diagnostics
 
-`NON_EXTERNAL_SOURCE_PHASE_IMPORT` and `SOURCE_PHASE_FORMAT_UNSUPPORTED` have the codes of Rollup. Both use `SourcePhaseImport` in `crates/rolldown_error/src/build_diagnostic/events/source_phase_import.rs`. The `EventKind` names end with `Error`, so the `checks` generator does not make them options. Unlike Rollup, the logs have an `id`. `SOURCE_PHASE_FORMAT_UNSUPPORTED` also reports a `.wasm` strategy that cannot work in the output format (step 5).
+`NON_EXTERNAL_SOURCE_PHASE_IMPORT` and `SOURCE_PHASE_FORMAT_UNSUPPORTED` have the codes of Rollup. Both use `SourcePhaseImport` in `crates/rolldown_error/src/build_diagnostic/events/source_phase_import.rs`. The `EventKind` names end with `Error`, so the `checks` generator does not make them options. Unlike Rollup, the logs have an `id`. `SOURCE_PHASE_FORMAT_UNSUPPORTED` also reports a `.wasm` strategy that cannot work in the output format (step 5). `detect_ineffective_dynamic_imports` strips the derived `?phase=source` marker (`ModuleId::without_source_phase`), so `INEFFECTIVE_DYNAMIC_IMPORT` names the raw id (and keeps any import attributes).
 
 ## Tests
 

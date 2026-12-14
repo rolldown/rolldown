@@ -297,6 +297,14 @@ runs the normal close hooks, closes every bundler, and emits `close`; only after
 original `watcher.close()` promise resolve. This breaks the self-wait cycle without weakening the
 meaning of a resolved close promise.
 
+### Result close during a rebuild
+
+`result.close()` runs the `closeBundle` hooks, then clears the plugin driver. The driver shares the
+file emitter and the module infos with the next build. Vite calls `result.close()` in `BUNDLE_END`
+and does not await it, so a close can end during the next build. As in Rollup, the rebuild does not
+wait for it. The watch task clears the previous driver when the next build starts
+(`BundleHandle::clear_for_next_build`), and a close that ends after that does not clear it again.
+
 ### Error Recovery
 
 Build errors do **not** stop the watcher. On error, `event('ERROR')` is emitted with the error details and a `result` handle. The watcher continues watching — when the user fixes the error and saves, a rebuild triggers.

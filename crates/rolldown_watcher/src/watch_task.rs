@@ -101,7 +101,7 @@ impl WatchTask {
 
       // Clear stale plugin driver state from previous build.
       if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
-        last_bundle_handle.plugin_driver().clear();
+        last_bundle_handle.clear_for_next_build();
       }
 
       // Always clear the resolver and tsconfig caches before each rebuild in

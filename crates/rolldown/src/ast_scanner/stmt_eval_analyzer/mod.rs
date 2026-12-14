@@ -616,7 +616,8 @@ impl<'a> StmtEvalAnalyzer<'a> {
         let mut facts = StmtEvalFacts::default();
         for declarator in &var_decl.declarations {
           facts |= match &declarator.id {
-            BindingPattern::ObjectPattern(_) if self.flat_options.property_read_side_effects() => {
+            // Default values and computed keys run code even when property reads don't.
+            BindingPattern::ObjectPattern(_) if declarator.id.may_have_side_effects(self) => {
               StmtEvalFacts::from_unknown_side_effect()
             }
             BindingPattern::ArrayPattern(pat)

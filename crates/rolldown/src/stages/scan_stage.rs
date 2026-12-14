@@ -6,9 +6,9 @@ use oxc_index::IndexVec;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rolldown_common::SourceMapGenMsg;
 use rolldown_common::{
-  EntryPoint, FlatOptions, HybridIndexVec, Module, ModuleId, ModuleIdx, ModuleTable,
-  PreserveEntrySignatures, ResolvedId, RuntimeModuleBrief, ScanMode, StmtInfos, SymbolRefDb,
-  side_effects::HookSideEffects,
+  EntryPoint, FileEmitter, FlatOptions, HybridIndexVec, Module, ModuleId, ModuleIdx,
+  ModuleLoaderMsg, ModuleTable, PreserveEntrySignatures, ResolvedId, RuntimeModuleBrief, ScanMode,
+  StmtInfos, SymbolRefDb, side_effects::HookSideEffects,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_error::{BuildDiagnostic, BuildResult};
@@ -30,6 +30,27 @@ use crate::{
 
 type SourcemapChannel =
   (Option<std::sync::mpsc::Sender<SourceMapGenMsg>>, Option<thread::JoinHandle<()>>);
+
+/// Gives `FileEmitter::emit_chunk` the sender of a scan's loader while the scan runs. Dropping it
+/// clears the sender, also when `buildStart` or the fetch fails, panics or is cancelled.
+struct FileEmitterSender<'a>(&'a FileEmitter);
+
+impl<'a> FileEmitterSender<'a> {
+  fn set(
+    file_emitter: &'a FileEmitter,
+    tx: futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>,
+  ) -> anyhow::Result<Self> {
+    file_emitter.set_context_load_modules_tx(Some(tx))?;
+    Ok(Self(file_emitter))
+  }
+}
+
+impl Drop for FileEmitterSender<'_> {
+  fn drop(&mut self) {
+    // It fails only when a panic poisoned the lock, and then `emit_chunk` cannot read it either.
+    let _ = self.0.set_context_load_modules_tx(None);
+  }
+}
 
 pub struct ScanStage<Fs: FileSystem + Clone + 'static> {
   options: SharedOptions,
@@ -204,10 +225,10 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     module_loader.set_scan_warnings_mode(scan_warnings_mode);
 
     // For `pluginContext.emitFile` with `type: chunk`, support it at buildStart hook.
-    self
-      .plugin_driver
-      .file_emitter
-      .set_context_load_modules_tx(Some(module_loader.shared_context.tx.clone()))?;
+    let _file_emitter_sender = FileEmitterSender::set(
+      &self.plugin_driver.file_emitter,
+      module_loader.shared_context.tx.clone(),
+    )?;
 
     self.plugin_driver.build_start(&self.options).await?;
 
@@ -223,8 +244,6 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
       // order. Joining only makes sure they are all generated.
       handler.join().expect("SourceMapGen: sourcemap worker thread panicked");
     }
-
-    self.plugin_driver.file_emitter.set_context_load_modules_tx(None)?;
 
     Ok(module_loader_output.into())
   }
@@ -376,5 +395,105 @@ impl From<ModuleLoaderOutput> for ScanStageOutput {
       tla_module_count,
       tla_keyword_span_map,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::{borrow::Cow, sync::Arc};
+
+  use rolldown_common::{BundleMode, BundlerOptions, EmittedChunk, InputItem, ScanMode};
+  use rolldown_plugin::{HookBuildStartArgs, HookNoopReturn, HookUsage, Plugin, PluginContext};
+
+  use crate::{BundleFactory, BundleFactoryOptions, ScanWarningsMode};
+
+  use super::ScanStage;
+
+  #[derive(Debug)]
+  struct FailingBuildStartPlugin;
+
+  impl Plugin for FailingBuildStartPlugin {
+    fn name(&self) -> Cow<'static, str> {
+      Cow::Borrowed("failing-build-start")
+    }
+
+    async fn build_start(
+      &self,
+      _ctx: &PluginContext,
+      _args: &HookBuildStartArgs<'_>,
+    ) -> HookNoopReturn {
+      Err(anyhow::anyhow!("build_start failed"))
+    }
+
+    fn register_hook_usage(&self) -> HookUsage {
+      HookUsage::BuildStart
+    }
+  }
+
+  fn assert_file_emitter_sender_cleared(file_emitter: &rolldown_common::FileEmitter) {
+    let err = file_emitter
+      .emit_chunk(Arc::new(EmittedChunk { id: "worker.js".to_string(), ..Default::default() }))
+      .expect_err("emit_chunk must fail after scan exits");
+    let message = format!("{err:#}");
+    assert!(message.contains("only work at"), "expected cleared sender error, got: {message}");
+    assert!(
+      !message.contains("module loader shut down"),
+      "stale sender leaked after failed scan: {message}"
+    );
+  }
+
+  #[tokio::test]
+  async fn clears_file_emitter_sender_when_fetch_fails() {
+    let mut factory = BundleFactory::new(BundleFactoryOptions {
+      bundler_options: BundlerOptions {
+        input: Some(vec![InputItem {
+          import: "./non-existent-scan-stage-entry.js".to_string(),
+          ..Default::default()
+        }]),
+        ..Default::default()
+      },
+      disable_tracing_setup: true,
+      ..Default::default()
+    })
+    .expect("create bundle factory");
+    let mut bundle = factory.create_bundle(BundleMode::FullBuild, None).expect("create bundle");
+
+    let result = ScanStage::new(
+      Arc::clone(&bundle.options),
+      Arc::clone(&bundle.plugin_driver),
+      bundle.fs.clone(),
+      Arc::clone(&bundle.resolver),
+      bundle.persistent_cache.clone(),
+    )
+    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep)
+    .await;
+    assert!(result.is_err(), "scan must fail for missing entry");
+
+    assert_file_emitter_sender_cleared(&bundle.file_emitter);
+  }
+
+  #[tokio::test]
+  async fn clears_file_emitter_sender_when_build_start_fails() {
+    let mut factory = BundleFactory::new(BundleFactoryOptions {
+      bundler_options: BundlerOptions::default(),
+      plugins: vec![FailingBuildStartPlugin::new_shared(FailingBuildStartPlugin)],
+      disable_tracing_setup: true,
+      ..Default::default()
+    })
+    .expect("create bundle factory");
+    let mut bundle = factory.create_bundle(BundleMode::FullBuild, None).expect("create bundle");
+
+    let result = ScanStage::new(
+      Arc::clone(&bundle.options),
+      Arc::clone(&bundle.plugin_driver),
+      bundle.fs.clone(),
+      Arc::clone(&bundle.resolver),
+      bundle.persistent_cache.clone(),
+    )
+    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep)
+    .await;
+    assert!(result.is_err(), "scan must fail when buildStart errors");
+
+    assert_file_emitter_sender_cleared(&bundle.file_emitter);
   }
 }

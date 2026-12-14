@@ -1,12 +1,12 @@
 use std::{
+  future::Future,
   panic::AssertUnwindSafe,
   sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, AtomicU8, Ordering},
   },
 };
 
-use event_listener::Event;
 use futures::FutureExt;
 use rolldown_common::SharedNormalizedBundlerOptions;
 use rolldown_plugin::SharedPluginDriver;
@@ -59,8 +59,8 @@ pub struct BundleHandle {
 pub struct CloseState {
   /// [`CLOSED`], [`CLOSING`] and [`FINISH_AFTER_CLOSE`].
   bits: AtomicU8,
-  /// Notified when a close ends.
-  ended: Event,
+  /// Whether the next build of the bundler started. See [`BundleHandle::clear_for_next_build`].
+  superseded: Mutex<bool>,
 }
 
 /// `close` has started.
@@ -113,46 +113,43 @@ impl BundleHandle {
   }
 
   /// Run the `closeBundle` hooks, then clear the driver, also when a hook fails. Only the first
-  /// call does this. A later call waits until that close ends, so the clear of a slow close cannot
-  /// come after the next build started.
+  /// call does this. A later call returns at once, also while the first one runs: a `closeBundle`
+  /// hook may await the close of its own result. The driver is not cleared when the next build
+  /// started meanwhile: see [`Self::clear_for_next_build`].
   pub async fn close(&self) -> anyhow::Result<()> {
-    if self.start_close() {
-      return self.run_close().await;
+    match self.begin_close() {
+      Some(closing) => closing.await,
+      None => Ok(()),
     }
-    // Listen before the check: `Event` keeps no permit. `CLOSING` is set only once.
-    let ended = self.close_state.ended.listen();
-    if self.close_state.bits.load(Ordering::SeqCst) & CLOSING != 0 {
-      ended.await;
-    }
-    Ok(())
   }
 
-  /// Like [`Self::close`], but a call during a running close returns at once, for a close that a
-  /// running `closeBundle` hook may wait for.
-  pub async fn close_unless_closing(&self) -> anyhow::Result<()> {
-    if self.start_close() { self.run_close().await } else { Ok(()) }
-  }
-
-  /// Sets `CLOSED` and `CLOSING` in one step, so a `finish` cannot come between the start of the
-  /// close and its hooks. False when a close started before.
-  fn start_close(&self) -> bool {
-    self
+  /// Starts [`Self::close`] unless a close started before, and returns the close to await. Starting
+  /// it sets `CLOSED` and `CLOSING` in one step, so a [`Self::finish`] right after it waits for the
+  /// `closeBundle` hooks, also when the caller runs the close on another task.
+  pub fn begin_close(&self) -> Option<impl Future<Output = anyhow::Result<()>> + Send + 'static> {
+    let started = self
       .close_state
       .bits
       .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |state| {
         (state & CLOSED == 0).then_some(state | CLOSED | CLOSING)
       })
-      .is_ok()
+      .is_ok();
+    let handle = self.clone();
+    started.then_some(async move { handle.run_close().await })
   }
 
   async fn run_close(&self) -> anyhow::Result<()> {
     let result = self.run_close_bundle_hooks().await;
-    self.plugin_driver.clear();
+    // Held while clearing, so the next build cannot start between the check and the clear.
+    let superseded = self.close_state.superseded.lock().unwrap_or_else(PoisonError::into_inner);
+    if !*superseded {
+      self.plugin_driver.clear();
+    }
+    drop(superseded);
     let state = self.close_state.bits.fetch_and(!(CLOSING | FINISH_AFTER_CLOSE), Ordering::SeqCst);
     if state & FINISH_AFTER_CLOSE != 0 {
       self.plugin_driver.finish();
     }
-    self.close_state.ended.notify(usize::MAX);
     crate::utils::build_activity::notify_memory_released();
     result
   }
@@ -175,6 +172,15 @@ impl BundleHandle {
     if deferred.is_err() {
       self.plugin_driver.finish();
     }
+  }
+
+  /// Clear the driver before the next build of the bundler starts. The driver shares the file
+  /// emitter and the module infos with the next build, so a close of this build that ends later,
+  /// such as one that Vite starts in `BUNDLE_END` and does not await, must not clear them again.
+  pub fn clear_for_next_build(&self) {
+    let mut superseded = self.close_state.superseded.lock().unwrap_or_else(PoisonError::into_inner);
+    *superseded = true;
+    self.plugin_driver.clear();
   }
 }
 
@@ -259,7 +265,7 @@ mod tests {
   }
 
   #[tokio::test(flavor = "multi_thread")]
-  async fn close_during_close_waits_for_the_close_bundle_hooks() {
+  async fn close_during_close_returns_at_once() {
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let live_in_hook = Arc::new(AtomicUsize::new(0));
@@ -281,15 +287,9 @@ mod tests {
       async move { handle.close().await }
     });
     entered.notified().await;
-    handle.close_unless_closing().await.expect("returns at once");
-    let second = tokio::spawn({
-      let handle = handle.clone();
-      async move { handle.close().await }
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(!second.is_finished(), "a second close waits for the running hooks");
+    handle.close().await.expect("returns at once");
+    assert!(!first.is_finished(), "the first close still runs its hooks");
     release.notify_one();
-    second.await.expect("join second close").expect("second close");
     first.await.expect("join first close").expect("first close");
     assert_eq!(live_in_hook.load(Ordering::SeqCst), 1);
   }
@@ -353,6 +353,23 @@ mod tests {
       self.calls.fetch_add(1, Ordering::SeqCst);
       panic!("native close panic");
     }
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn close_after_the_next_build_started_does_not_clear_the_driver() {
+    let mut factory = BundleFactory::new(BundleFactoryOptions {
+      disable_tracing_setup: true,
+      ..Default::default()
+    })
+    .expect("create bundle factory");
+    let bundle = factory.create_bundle(BundleMode::FullBuild, None).expect("create bundle");
+    let handle = bundle.context();
+
+    handle.clear_for_next_build();
+    // Stands for the state that the driver shares with the next build.
+    handle.watch_files().insert("next-build.js".into());
+    handle.close().await.expect("close");
+    assert!(handle.watch_files().contains("next-build.js"), "the close must not clear it");
   }
 
   #[tokio::test(flavor = "multi_thread")]

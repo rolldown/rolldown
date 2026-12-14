@@ -103,6 +103,12 @@ impl WatchTask {
     let (result, new_watch_files, bundle_handle) = {
       let mut bundler = self.bundler.lock().await;
 
+      // Clear stale plugin driver state from previous build.
+      if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
+        last_bundle_handle.clear_for_next_build();
+        Self::close_in_background(last_bundle_handle);
+      }
+
       // Always clear the resolver and tsconfig caches before each rebuild in
       // watch mode to avoid stale resolution and transform results from
       // modified package.json/tsconfig/export maps.
@@ -190,25 +196,18 @@ impl WatchTask {
     }
   }
 
-  /// The previous build ends before the next one starts, after its `closeBundle`: run the hooks
-  /// now when its result was not closed, as `Bundler` does before each build, or wait for a close
-  /// that runs. A later `result.close()` then does nothing. The close runs on its own task, so the
-  /// coordinator can stop waiting for a hook that awaits `watcher.close()`, and the close still
-  /// ends the build when the hooks end. See internal-docs/bundler-data-lifecycle/implementation.md
-  /// ("When a build finishes").
-  pub(crate) async fn close_last_build(&self) {
-    let Some(handle) = self.bundler.lock().await.last_bundle_handle.clone() else {
-      return;
-    };
-    let close = rolldown_utils::futures::spawn(async move {
-      if let Err(err) = handle.close().await {
-        warn_close_error(&err, handle.options()).await;
-      }
-      handle.plugin_driver().clear();
-      handle.finish();
-    });
-    if let Err(err) = close.await {
-      tracing::error!("closing the previous build failed: {err}");
+  /// Close the result of the previous build when the user has not, so its `closeBundle` hooks run
+  /// once and the build ends after them (`Bundler` finishes it when the next build starts). As in
+  /// Rollup, the next build does not wait for the hooks. See
+  /// internal-docs/bundler-data-lifecycle/implementation.md ("When a build finishes").
+  fn close_in_background(handle: &rolldown::BundleHandle) {
+    if let Some(closing) = handle.begin_close() {
+      let options = Arc::clone(handle.options());
+      rolldown_utils::futures::spawn_detached(async move {
+        if let Err(err) = closing.await {
+          warn_close_error(&err, &options).await;
+        }
+      });
     }
   }
 
@@ -295,7 +294,7 @@ impl WatchTask {
     // Close the last result here when the user has not, so that an error of its `closeBundle`
     // reaches `onLog`. Do not wait for a close that runs: its hook may wait for this close.
     if let Some(handle) = &bundler.last_bundle_handle
-      && let Err(err) = handle.close_unless_closing().await
+      && let Err(err) = handle.close().await
     {
       warn_close_error(&err, handle.options()).await;
     }

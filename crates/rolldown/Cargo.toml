@@ -22,7 +22,6 @@ append-only-vec = { workspace = true }
 arcstr = { workspace = true }
 dashmap = { workspace = true }
 bitflags = { workspace = true }
-event-listener = { workspace = true }
 futures = { workspace = true }
 indexmap = { workspace = true }
 itertools = { workspace = true }

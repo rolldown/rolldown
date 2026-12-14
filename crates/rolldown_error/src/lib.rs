@@ -14,7 +14,7 @@ pub use crate::{
   build_diagnostic::events::DiagnosableArcstr,
   build_diagnostic::events::ambiguous_external_namespace::AmbiguousExternalNamespaceModule,
   build_diagnostic::events::bundler_initialize_error::BundlerInitializeError,
-  build_diagnostic::events::commonjs_variable_in_esm::CjsExportSpan,
+  build_diagnostic::events::commonjs_variable_in_esm::{CjsExportSpan, EsmSyntaxSpan},
   build_diagnostic::events::empty_import_meta::EmptyImportMetaKind,
   build_diagnostic::events::external_module_conflict::ExternalModuleConflictImporter,
   build_diagnostic::events::ineffective_chunk_optimization::{ChunkCycleEdge, ChunkCycleEdgeKind},

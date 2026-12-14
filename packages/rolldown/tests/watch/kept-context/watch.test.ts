@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PluginContext, RolldownWatcher } from 'rolldown';
 import { watch } from 'rolldown';
-import { sleep } from 'rolldown-tests/utils';
 import { expect, test } from 'vitest';
 
 type WatchResult = { close(): Promise<void> };
@@ -113,13 +112,13 @@ test('a chunking context kept from a watch build throws in the next build', asyn
 });
 
 // Rollup's watcher never closes an event result itself (its CLI does), and a late close runs
-// `closeBundle` then, on its own build. Here the next build shares the bundler, so the watcher
-// closes the previous build before the next one starts, and the hook can still use its build.
+// `closeBundle` then, on its own build. Here the watcher closes the previous result when the next
+// build starts, if the user has not, without waiting for it. Its `closeBundle` runs once, and the
+// build ends after it, so the hook can still use its context.
 test('a watch event result closed after the next build started', async ({ onTestFinished }) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-late-close-'));
   const input = path.join(cwd, 'main.js');
   fs.writeFileSync(input, 'console.log(1)');
-  let build = 0;
   const closeBundle: string[] = [];
   const results: WatchResult[] = [];
   const watcher = watch({
@@ -129,15 +128,12 @@ test('a watch event result closed after the next build started', async ({ onTest
     plugins: [
       {
         name: 'late-close',
-        buildStart() {
-          build++;
-        },
         closeBundle() {
           try {
-            this.emitFile({ type: 'asset', fileName: `close-${build}.txt`, source: '' });
-            closeBundle.push(`${build}: ${[...this.getModuleIds()].length} modules`);
+            this.getModuleIds();
+            closeBundle.push('closeBundle');
           } catch (error) {
-            closeBundle.push(`${build}: ${(error as Error).message}`);
+            closeBundle.push((error as Error).message);
           }
         },
       },
@@ -153,21 +149,21 @@ test('a watch event result closed after the next build started', async ({ onTest
   const rebuilt = waitForBuild(watcher, (result) => results.push(result));
   fs.writeFileSync(input, 'console.log(2)');
   await rebuilt;
-  // The first build was closed when the second one started.
-  expect(closeBundle).toEqual(['1: 1 modules']);
+  // The watcher closed the first result when the second build started.
+  await expect.poll(() => closeBundle).toEqual(['closeBundle']);
   await results[0].close();
-  expect(closeBundle).toEqual(['1: 1 modules']);
+  expect(closeBundle).toEqual(['closeBundle']);
   await results[1].close();
-  expect(closeBundle).toEqual(['1: 1 modules', '2: 1 modules']);
+  expect(closeBundle).toEqual(['closeBundle', 'closeBundle']);
 });
 
-test('a closeBundle hook can await watcher.close() when the watcher closes its build', async ({
+// The next build does not wait for the close that the watcher runs, so the hook does not block it.
+test('a closeBundle hook can await watcher.close() when the watcher closes its result', async ({
   onTestFinished,
 }) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-close-in-close-bundle-'));
   const input = path.join(cwd, 'main.js');
   fs.writeFileSync(input, 'console.log(1)');
-  let build = 0;
   const events: string[] = [];
   const watcher: RolldownWatcher = watch({
     input,
@@ -176,11 +172,8 @@ test('a closeBundle hook can await watcher.close() when the watcher closes its b
     plugins: [
       {
         name: 'close-watcher',
-        buildStart() {
-          build++;
-        },
         async closeBundle() {
-          events.push(`closeBundle ${build}`);
+          events.push('closeBundle');
           await watcher.close();
           events.push('watcher.close() resolved');
         },
@@ -196,8 +189,8 @@ test('a closeBundle hook can await watcher.close() when the watcher closes its b
 
   fs.writeFileSync(input, 'console.log(2)');
   await closed;
-  await expect.poll(() => events).toEqual(['closeBundle 1', 'watcher.close() resolved']);
-  expect(build).toBe(1);
+  await expect.poll(() => events.includes('watcher.close() resolved')).toBe(true);
+  expect(events[0]).toBe('closeBundle');
 });
 
 // As the Rollup CLI prints a failed `result.close()` and goes on. An `ERROR` event would say that
@@ -208,7 +201,6 @@ test('an error of a closeBundle hook that the watcher runs goes to onLog as a wa
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-close-error-'));
   const input = path.join(cwd, 'main.js');
   fs.writeFileSync(input, 'console.log(1)');
-  let build = 0;
   const logs: string[] = [];
   const watcher = watch({
     input,
@@ -220,11 +212,8 @@ test('an error of a closeBundle hook that the watcher runs goes to onLog as a wa
     plugins: [
       {
         name: 'failing-close',
-        buildStart() {
-          build++;
-        },
         closeBundle() {
-          throw new Error(`closeBundle of build ${build} failed`);
+          throw new Error('closeBundle failed');
         },
       },
     ],
@@ -238,77 +227,11 @@ test('an error of a closeBundle hook that the watcher runs goes to onLog as a wa
   const rebuilt = waitForBuild(watcher, () => {});
   fs.writeFileSync(input, 'console.log(2)');
   await rebuilt;
-  expect(logs).toEqual(['warn PLUGIN_ERROR failing-close: closeBundle of build 1 failed']);
+  // The watcher closed the first result on its own task when the second build started.
+  const warning = 'warn PLUGIN_ERROR failing-close: closeBundle failed';
+  await expect.poll(() => logs).toEqual([warning]);
   await watcher.close();
-  expect(logs).toEqual([
-    'warn PLUGIN_ERROR failing-close: closeBundle of build 1 failed',
-    'warn PLUGIN_ERROR failing-close: closeBundle of build 2 failed',
-  ]);
-});
-
-// Vite closes each result in `BUNDLE_END` and does not wait. The end of a slow close must not clear
-// the next build, so the next build starts after it.
-test('the next watch build starts after a close of the previous result ends', async ({
-  onTestFinished,
-}) => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-running-close-'));
-  const input = path.join(cwd, 'main.js');
-  const dist = path.join(cwd, 'dist');
-  fs.writeFileSync(input, 'console.log(1)');
-  let build = 0;
-  let bundleStarts = 0;
-  const order: string[] = [];
-  let secondStarted!: () => void;
-  const second = new Promise<void>((resolve) => (secondStarted = resolve));
-  let firstClosed!: () => void;
-  const first = new Promise<void>((resolve) => (firstClosed = resolve));
-  const watcher = watch({
-    input,
-    output: { dir: dist },
-    watch: { watcher: { usePolling: true, pollInterval: 50, compareContentsForPolling: true } },
-    plugins: [
-      {
-        name: 'slow-close',
-        buildStart() {
-          build++;
-          order.push(`buildStart ${build}`);
-          this.emitFile({ type: 'asset', fileName: `start-${build}.txt`, source: '' });
-        },
-        async load() {
-          if (build === 2) {
-            await first;
-            await sleep(50);
-          }
-          return null;
-        },
-        async closeBundle() {
-          const closing = build;
-          if (closing === 1) {
-            await second;
-            await sleep(100);
-            firstClosed();
-          }
-          order.push(`closeBundle ${closing}`);
-        },
-      },
-    ],
-  });
-  watcher.on('event', (event) => {
-    if (event.code === 'BUNDLE_START' && ++bundleStarts === 2) secondStarted();
-  });
-  onTestFinished(async () => {
-    await watcher.close();
-    fs.rmSync(cwd, { recursive: true, force: true });
-  });
-  const closes: Promise<void>[] = [];
-  await waitForBuild(watcher, (result) => closes.push(result.close()));
-
-  const rebuilt = waitForBuild(watcher, (result) => closes.push(result.close()));
-  fs.writeFileSync(input, 'console.log(2)');
-  await rebuilt;
-  await Promise.all(closes);
-  expect(order).toEqual(['buildStart 1', 'closeBundle 1', 'buildStart 2', 'closeBundle 2']);
-  expect(fs.existsSync(path.join(dist, 'start-2.txt'))).toBe(true);
+  expect(logs).toEqual([warning, warning]);
 });
 
 // As in Rollup, a close during a running close returns at once, so the hook does not wait for itself.

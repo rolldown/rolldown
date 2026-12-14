@@ -1003,15 +1003,6 @@ checksum = "7655c9839580ee829dfacba1d1278c2b7883e50a277ff7541299489d6bdfdc45"
 
 [[package]]
 name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
@@ -1499,8 +1490,9 @@ checksum = "87951d615e539b79093477ecd12fd25e8870d41a7f842dfb76bbda747f971117"
 
 [[package]]
 name = "oxc"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83634cd79103cc43afcb2345b6fa8ae7d8956dec1015e9205176a862a9715368"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1537,8 +1529,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_allocator"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3fbb8265e7955868b2535456ad5b35069a902135a87036fc079c4ae44df1318"
 dependencies = [
  "allocator-api2",
  "hashbrown 0.17.1",
@@ -1553,8 +1546,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_ast"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b86e101ab4484b7b46f8cb427a44f0771bc1718db6c1cc90581c64fe80164e2"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1570,8 +1564,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_ast_macros"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63d79e5c84c03c6539683927c33ea58d470877e791d3fb4c520ad51a0062003e"
 dependencies = [
  "phf",
  "proc-macro2",
@@ -1581,8 +1576,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_ast_visit"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a6f91e8e1b8806dddb48cd87c935e867d2f03db8edd700a135b0a0fbe2bec70"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1592,8 +1588,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_codegen"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c33a4f549749f583d10a86f87f95b132b2daf574bd4cce53b6c9537ecd672624"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1613,8 +1610,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_compat"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9a04821c1c29a68655cf7aff921577f98986dcbc6e2b62dc72c924b648bf948"
 dependencies = [
  "cow-utils",
  "oxc-browserslist",
@@ -1625,13 +1623,15 @@ dependencies = [
 
 [[package]]
 name = "oxc_data_structures"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c18667bf56f05a000aec23f0b12b8a29bf85ac52e44924cfddc0f65de63e49dc"
 
 [[package]]
 name = "oxc_diagnostics"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49b74a0ac4a66c4c5062e9a4b7ab35e369ef85c9c948f547d50e026fb34cb3c4"
 dependencies = [
  "bytecount",
  "cow-utils",
@@ -1647,8 +1647,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_ecmascript"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4471e53eac543abcc5f0b712f3589bf886bc4b15a90f3911b7f13b583663e914"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -1670,8 +1671,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_estree"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4285e6192eefffcb6d2109e4f9bb4289ec4b2f7b7063c06045c6e725fb61d5ca"
 dependencies = [
  "itoa",
  "oxc_data_structures",
@@ -1691,8 +1693,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_isolated_declarations"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1edaea9cc9ec70188268d6264350904b945957b070bfa0b43ddcfe4c59ae8903"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1708,10 +1711,11 @@ dependencies = [
 
 [[package]]
 name = "oxc_mangler"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b04a9c1c65a1fb7ade6ffc8014236aa85875c51f2a3286c2cc158bed69915d0"
 dependencies = [
- "itertools 0.15.0",
+ "itertools",
  "oxc_allocator",
  "oxc_ast",
  "oxc_data_structures",
@@ -1726,8 +1730,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_minifier"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "753b831d15193e396b9ee7860fc4e832aab32e0e5a1012228042ca47d14fca5b"
 dependencies = [
  "itoa",
  "lazy-regex",
@@ -1748,8 +1753,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_minify_napi"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13cbce0e6c0f0d0322085cc5f84d5fab5cb37c8d84e1f0f7df7be4a3a1120dff"
 dependencies = [
  "lazy-regex",
  "napi",
@@ -1767,8 +1773,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_napi"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb62e1421b3debb9e659816785d334c9f6170c48f3ba8f4b829434839b4e4fc3"
 dependencies = [
  "napi",
  "napi-build",
@@ -1785,8 +1792,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_parser"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e478df93a5eb05a946c3c96de24fe183e95ab87e5c277fb4cb2d39483cc4c79b"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1809,8 +1817,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_parser_napi"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47eea19751b17dd98ea2b568dd41765504b035d12ce72ce64f58c1de64941c55"
 dependencies = [
  "napi",
  "napi-build",
@@ -1826,8 +1835,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_regular_expression"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64f81673201738767a1625dced8bb6827388a631319dc82b91bf8e4b7835d36a"
 dependencies = [
  "bitflags",
  "oxc_allocator",
@@ -1884,10 +1894,11 @@ dependencies = [
 
 [[package]]
 name = "oxc_semantic"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff9e0460b49e84c385547575dd08677444842d2e3e93e25abb487b6618bb19f1"
 dependencies = [
- "itertools 0.15.0",
+ "itertools",
  "memchr",
  "oxc_allocator",
  "oxc_ast",
@@ -1923,8 +1934,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_span"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdd378386fd44aeea07ac2802047c4bcb2e0eb4a8010d92d8a1ddfeae0690dfb"
 dependencies = [
  "oxc_allocator",
  "oxc_ast_macros",
@@ -1934,8 +1946,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_str"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "274cf397273edfa40055749e7da08af5a0e12cdef2fadb81e89d2a4d67ebe245"
 dependencies = [
  "compact_str",
  "hashbrown 0.17.1",
@@ -1948,8 +1961,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_syntax"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54f484af91ee393726e8f47a83bbead6d13d9162810a68f73c4cbcc0f518bfeb"
 dependencies = [
  "bitflags",
  "cow-utils",
@@ -1968,8 +1982,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_transform_napi"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d704e7856081035e0dcb0b4cbb1337db87aed4f01702a6b7bdee0c6a0c33093"
 dependencies = [
  "napi",
  "napi-build",
@@ -1982,8 +1997,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_transformer"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "927029a13ce9ed8bebccf2ad667592a1077592e7b0f7cf08c784387ca86b6d77"
 dependencies = [
  "base64",
  "compact_str",
@@ -2012,8 +2028,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_transformer_plugins"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "484dc6896fbc4b7abb420a0ad0e57a08c1d3c913b410424494c586524141555e"
 dependencies = [
  "cow-utils",
  "itoa",
@@ -2034,8 +2051,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_traverse"
-version = "0.162.0"
-source = "git+https://github.com/oxc-project/oxc.git?rev=27887f278adc03cb2fe1addf36463ca6285fa750#27887f278adc03cb2fe1addf36463ca6285fa750"
+version = "0.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9e840f5969cb75b7e248c0b76d8f25334090a8b683edcaf63e14f3c7ad36ef4"
 dependencies = [
  "itoa",
  "oxc_allocator",
@@ -2393,7 +2411,7 @@ dependencies = [
  "futures",
  "indexmap",
  "insta",
- "itertools 0.16.0",
+ "itertools",
  "itoa",
  "json-escape-simd",
  "libc",
@@ -2535,7 +2553,7 @@ dependencies = [
  "derive_more",
  "futures",
  "indexmap",
- "itertools 0.16.0",
+ "itertools",
  "mimalloc-safe",
  "napi",
  "napi-build",
@@ -2612,7 +2630,7 @@ dependencies = [
  "fast-glob",
  "futures",
  "insta",
- "itertools 0.16.0",
+ "itertools",
  "json-escape-simd",
  "num-bigint 0.5.1",
  "oxc",
@@ -3166,7 +3184,7 @@ name = "rolldown_plugin_vite_transform"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "itertools 0.16.0",
+ "itertools",
  "memchr",
  "oxc",
  "oxc_resolver",
@@ -3193,7 +3211,7 @@ dependencies = [
  "anyhow",
  "arcstr",
  "dashmap",
- "itertools 0.16.0",
+ "itertools",
  "oxc_resolver",
  "rolldown_common",
  "rolldown_fs",

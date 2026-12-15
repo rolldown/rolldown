@@ -3233,6 +3233,7 @@ export interface BindingPluginOptions {
   renderChunkFilter?: BindingHookFilter
   renderBundle?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions, chunks: BindingRenderBundleChunk[]) => MaybePromise<VoidNullable<BindingRenderBundleEdit[]>>
   renderBundleMeta?: BindingPluginHookMeta
+  renderBundleFilter?: BindingHookFilter
   augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>
   augmentChunkHashMeta?: BindingPluginHookMeta
   resolveFileUrl?: (ctx: BindingPluginContext, args: BindingHookResolveFileUrlArgs) => MaybePromise<void | string | null>

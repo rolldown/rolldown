@@ -114,7 +114,11 @@ export function bindingifyPlugin(
     filter: renderChunkFilter,
   } = bindingifyRenderChunk(args);
 
-  const { plugin: renderBundle, meta: renderBundleMeta } = bindingifyRenderBundle(args);
+  const {
+    plugin: renderBundle,
+    meta: renderBundleMeta,
+    filter: renderBundleFilter,
+  } = bindingifyRenderBundle(args);
 
   const { plugin: augmentChunkHash, meta: augmentChunkHashMeta } = bindingifyAugmentChunkHash(args);
 
@@ -170,6 +174,7 @@ export function bindingifyPlugin(
     renderChunkFilter,
     renderBundle,
     renderBundleMeta,
+    renderBundleFilter,
     augmentChunkHash,
     augmentChunkHashMeta,
     resolveFileUrl,

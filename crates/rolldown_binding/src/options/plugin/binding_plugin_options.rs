@@ -150,6 +150,7 @@ pub struct BindingPluginOptions {
     >,
   >,
   pub render_bundle_meta: Option<BindingPluginHookMeta>,
+  pub render_bundle_filter: Option<BindingHookFilter>,
 
   #[napi(
     ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>"
@@ -263,6 +264,7 @@ pub struct FilterExprCache {
   pub load: Option<Vec<FilterExprKind>>,
   pub transform: Option<Vec<FilterExprKind>>,
   pub render_chunk: Option<Vec<FilterExprKind>>,
+  pub render_bundle: Option<Vec<FilterExprKind>>,
 }
 impl BindingPluginOptions {
   pub fn pre_compile_filter_expr(&self) -> napi::Result<FilterExprCache> {
@@ -299,6 +301,10 @@ impl BindingPluginOptions {
 
     if let Some(filter) = self.render_chunk_filter.as_ref().and_then(|item| item.value.as_ref()) {
       cache.render_chunk = Some(compile(filter)?);
+    }
+
+    if let Some(filter) = self.render_bundle_filter.as_ref().and_then(|item| item.value.as_ref()) {
+      cache.render_bundle = Some(compile(filter)?);
     }
 
     Ok(cache)

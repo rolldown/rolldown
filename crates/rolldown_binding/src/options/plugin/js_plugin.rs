@@ -493,6 +493,17 @@ impl Plugin for JsPlugin {
       .iter_enumerated()
       .map(|(index, chunk)| (chunk.chunk.filename.as_str(), index))
       .collect();
+    if let Some(exprs) = &self.filter_expr_cache.render_bundle
+      && !exprs.is_empty()
+    {
+      let cwd = ctx.cwd().to_string_lossy();
+      if !chunk_indexes.values().any(|&index| {
+        let code = args.chunks()[index].code.as_str();
+        filter_exprs_interpreter(exprs, None, Some(code), None, None, &cwd)
+      }) {
+        return Ok(None);
+      }
+    }
     let chunks = args
       .chunks()
       .iter_enumerated()

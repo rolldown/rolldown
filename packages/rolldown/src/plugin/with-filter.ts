@@ -7,6 +7,7 @@ type OverrideFilterObject = {
   resolveId?: HookFilterExtension<'resolveId'>['filter'];
   load?: HookFilterExtension<'load'>['filter'];
   renderChunk?: HookFilterExtension<'renderChunk'>['filter'];
+  renderBundle?: HookFilterExtension<'renderBundle'>['filter'];
   pluginNamePattern?: StringOrRegExp[];
 };
 
@@ -36,6 +37,7 @@ function withFilterImpl<A, T extends RolldownPluginOption<A>>(
       case 'resolveId':
       case 'load':
       case 'renderChunk':
+      case 'renderBundle':
         if (!plugin[key]) {
           return;
         }

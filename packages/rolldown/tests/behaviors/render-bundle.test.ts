@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { rolldown, RolldownMagicString } from 'rolldown';
+import { code, include, withFilter } from 'rolldown/filter';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { virtualPlugin } from '../src/inline-common-chunks/harness';
 import { getOutputChunk } from '../src/utils';
@@ -91,6 +92,50 @@ test('renderBundle sees all rendered chunks, and composes edits before minificat
   });
 });
 
+test('renderBundle filters current chunk code and passes the full bundle', async () => {
+  const skipped = vi.fn();
+  const matched = vi.fn();
+  const build = await rolldown({
+    input: './main.js',
+    plugins: [
+      virtualPlugin({
+        './main.js': 'console.log("entry marker"); import("./dep.js");',
+        './dep.js': 'console.log("dependency");',
+      }),
+      {
+        name: 'add-marker',
+        renderChunk(source, chunk) {
+          if (chunk.isDynamicEntry) return `${source}\n// dependency marker`;
+        },
+        renderBundle: {
+          filter: { code: { include: /marker/, exclude: 'entry marker' } },
+          handler(_options, bundle) {
+            expect(Object.keys(bundle)).toHaveLength(2);
+            const entry = Object.values(bundle).find((chunk) => chunk.isEntry)!;
+            return new Map([[entry.fileName, { code: `${entry.code}\n// edited marker` }]]);
+          },
+        },
+      },
+      withFilter(
+        { name: 'match-edit', renderBundle: matched },
+        { renderBundle: [include(code('edited marker'))] },
+      ),
+      {
+        name: 'skip-call',
+        renderBundle: {
+          filter: { code: { include: 'entry marker', exclude: /marker/ } },
+          handler: skipped,
+        },
+      },
+    ],
+  });
+  onTestFinished(() => build.close());
+
+  await build.generate();
+  expect(matched).toHaveBeenCalledTimes(1);
+  expect(skipped).not.toHaveBeenCalled();
+});
+
 test.each([
   { minify: false, secondEdit: false },
   { minify: true, secondEdit: false },
@@ -99,7 +144,7 @@ test.each([
   'renderBundle supplies the first sourcemap for a banner-only chunk with %j',
   async ({ minify, secondEdit }) => {
     // An absolute source avoids resolving relative to the WASI guest's working directory.
-    const source = resolve('rendered-input.js');
+    const source = resolve(import.meta.dirname, 'rendered-input.js');
     const build = await rolldown({
       input: './empty.js',
       plugins: [
@@ -129,7 +174,7 @@ test.each([
 
     const banner = 'console.log("banner");';
     const [chunk] = getOutputChunk(
-      await build.generate({ dir: '.', minify, banner, sourcemap: true }),
+      await build.generate({ dir: import.meta.dirname, minify, banner, sourcemap: true }),
     );
     const lines = chunk.code.split('\n');
     const logLine = lines.findIndex((line) => line.includes('console.log'));

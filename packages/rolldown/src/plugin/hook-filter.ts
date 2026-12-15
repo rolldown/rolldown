@@ -77,8 +77,8 @@ export interface HookFilter {
   /**
    * A filter based on the code passed to the hook.
    *
-   * Only available for {@linkcode Plugin.transform | transform} and
-   * {@linkcode Plugin.renderChunk | renderChunk} hooks.
+   * Available for {@linkcode Plugin.transform | transform},
+   * {@linkcode Plugin.renderChunk | renderChunk}, and {@linkcode Plugin.renderBundle | renderBundle}.
    */
   code?: GeneralHookFilter;
 }

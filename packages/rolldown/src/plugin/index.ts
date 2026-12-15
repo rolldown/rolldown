@@ -993,7 +993,7 @@ export type HookFilterExtension<K extends keyof FunctionPluginHooks> = K extends
               }
             | TopLevelFilterExpression[];
         }
-      : K extends 'renderChunk'
+      : K extends 'renderChunk' | 'renderBundle'
         ? {
             filter?: Pick<HookFilter, 'code'> | TopLevelFilterExpression[];
           }

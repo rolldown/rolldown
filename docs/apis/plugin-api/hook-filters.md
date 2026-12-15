@@ -73,6 +73,7 @@ The following properties are supported by each hook:
 - `load` hook: `id`
 - `transform` hook: `id`, `moduleType`, `code`
 - `renderChunk` hook: `code`
+- `renderBundle` hook: `code`
 
 See [`HookFilter`](/reference/Interface.HookFilter) as well.
 

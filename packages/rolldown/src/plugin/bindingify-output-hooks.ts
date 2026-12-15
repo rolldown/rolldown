@@ -19,7 +19,7 @@ import {
   collectChangedBundle,
   transformToOutputBundle,
 } from '../utils/transform-to-rollup-output';
-import { bindingifyRenderChunkFilter } from './bindingify-hook-filter';
+import { bindingifyRenderedCodeFilter } from './bindingify-hook-filter';
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { bindingifyHook, type PluginHookWithBindingExt } from './bindingify-plugin-hook-meta';
 import type { FunctionPluginHooks, RenderedChunkMeta } from './index';
@@ -111,7 +111,7 @@ export function bindingifyRenderChunk(
       }
       return bindingifyRenderChunkResult(ret, outputOptions);
     },
-    filter: bindingifyRenderChunkFilter(options.filter),
+    filter: bindingifyRenderedCodeFilter('renderChunk', options.filter),
   }));
 }
 
@@ -165,8 +165,8 @@ function bindingifyRenderedCode(
 
 export function bindingifyRenderBundle(
   args: BindingifyPluginArgs,
-): PluginHookWithBindingExt<BindingPluginOptions['renderBundle']> {
-  return bindingifyHook(args.plugin.renderBundle, ({ handler }) => ({
+): PluginHookWithBindingExt<BindingPluginOptions['renderBundle'], BindingHookFilter | undefined> {
+  return bindingifyHook(args.plugin.renderBundle, ({ handler, options }) => ({
     plugin: (ctx, opts, chunks) => {
       const outputOptions = args.pluginContextData.getOutputOptions(opts);
       const bundle = Object.fromEntries(
@@ -187,6 +187,7 @@ export function bindingifyRenderBundle(
             }));
       return isPromiseLike(ret) ? Promise.resolve(ret).then(bindingifyEdits) : bindingifyEdits(ret);
     },
+    filter: bindingifyRenderedCodeFilter('renderBundle', options.filter),
   }));
 }
 

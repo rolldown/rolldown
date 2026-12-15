@@ -297,14 +297,15 @@ export function bindingifyTransformFilter(
   };
 }
 
-export function bindingifyRenderChunkFilter(
-  filterOption?: HookFilterExtension<'renderChunk'>['filter'],
+export function bindingifyRenderedCodeFilter(
+  hookName: 'renderChunk' | 'renderBundle',
+  filterOption: HookFilterExtension<'renderChunk' | 'renderBundle'>['filter'],
 ): BindingHookFilter | undefined {
   if (!filterOption) {
     return undefined;
   }
   if (Array.isArray(filterOption)) {
-    assertNoImporterId(filterOption, 'renderChunk');
+    assertNoImporterId(filterOption, hookName);
     return {
       value: filterOption.map(bindingifyFilterExpr),
     };

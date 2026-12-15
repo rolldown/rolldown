@@ -1,5 +1,5 @@
 {
-  "_comment": "Direct writes and deletes on bundled deferred namespaces (and external deferred imports in ESM/CJS) throw `TypeError` across ESM, CJS, IIFE, and UMD while preserving deferred evaluation, short-circuiting, missing-key deletion, `Reflect`, and exported object mutations. In IIFE/UMD, deferred external imports have no deferred namespace proxy and are not lowered.",
+  "_comment": "Direct writes and deletes on bundled deferred namespaces throw `TypeError` across ESM, CJS, IIFE, and UMD while preserving deferred evaluation, short-circuiting, missing-key deletion, `Reflect`, and exported object mutations.",
   "config": {
     "experimental": {
       "importDefer": true

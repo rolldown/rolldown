@@ -7,7 +7,9 @@ const code = readFileSync(new URL('./dist/main.js', import.meta.url), 'utf8');
 const configName = globalThis.__configName ?? 'esm';
 
 const verify = (m, isStrict) => {
-  const unlowered = isStrict ? 'TypeError' : 'none';
+  // Known gap in sloppy non-ESM output: dynamic-key and aliased writes are not lowered,
+  // whereas native `import defer` throws `TypeError`.
+  const sloppyGap = isStrict ? 'TypeError' : 'none';
   assert.deepStrictEqual(JSON.parse(JSON.stringify(m.results)), {
     beforeError: 'TypeError',
     set: 'TypeError',
@@ -49,8 +51,8 @@ const verify = (m, isStrict) => {
     eagerCjsDelete: 'TypeError',
     deleteExportedProp: true,
     objCount: 4,
-    dynamicSet: unlowered,
-    aliasedSet: unlowered,
+    dynamicSet: sloppyGap,
+    aliasedSet: sloppyGap,
     value: 1,
     yValue: 10,
     cnsFoo: 1,

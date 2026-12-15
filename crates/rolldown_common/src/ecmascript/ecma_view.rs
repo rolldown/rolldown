@@ -292,6 +292,8 @@ bitflags! {
         const TopLevelReturn = 1 << 8;
         /// `import.meta.hot.acceptExports(...)` is called somewhere in the module
         const HmrAcceptExports = 1 << 9;
+        /// The entire module is `module.exports = require(...)`.
+        const DirectCjsReexport = 1 << 10;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

@@ -38,7 +38,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
 
     // See https://github.com/oxc-project/oxc/issues/4606
 
-    // A namespace member used as a callee is wrapped as `(0, namespace.member)` to avoid
+    // A namespace member used as a callee may be wrapped as `(0, namespace.member)` to avoid
     // binding `this`. Apply the original identifier's span to the member expression inside
     // that wrapper so codegen can map the generated callee back to the import reference.
     match finalized_reference_expr_mut(&mut expr) {

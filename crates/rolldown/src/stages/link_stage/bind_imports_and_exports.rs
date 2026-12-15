@@ -8,11 +8,11 @@ use oxc_str::CompactStr;
 // TODO: The current implementation for matching imports is enough so far but incomplete. It needs to be refactored
 // if we want more enhancements related to exports.
 use rolldown_common::{
-  EcmaModuleAstUsage, ExportsKind, ImportRecordIdx, ImportRecordMeta, IndexModules, LocalExport,
-  MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution, MemberExprWriteKind,
-  Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule, OutputFormat,
-  ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef,
-  SymbolRef, SymbolRefDb, SymbolRefFlags,
+  EcmaModuleAstUsage, ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
+  LocalExport, MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution,
+  MemberExprWriteKind, Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule,
+  OutputFormat, ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_error::{
   AmbiguousExternalNamespaceModule, BuildDiagnostic, Diagnostics, EventKindSwitcher,
@@ -21,6 +21,7 @@ use rolldown_error::{
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
+  IndexBitSet,
   ecmascript::{
     is_validate_identifier_name, legitimize_identifier_name,
     none_preserved_keyword_or_global_object_ext,
@@ -38,6 +39,7 @@ use crate::{
     linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
     member_read_star_reexport_path::MemberReadStarReexportPath,
   },
+  utils::external_import_interop::specifier_needs_interop,
 };
 
 use super::{LinkStage, refine_stmt_side_effects::ImportCycles};
@@ -707,13 +709,93 @@ impl LinkStage<'_> {
         (!named_import_to_cjs_module.is_empty() || !import_record_ns_to_cjs_module.is_empty()).then_some((idx, (named_import_to_cjs_module, import_record_ns_to_cjs_module)))
       })
       .collect::<FxHashMap<ModuleIdx, (FxHashMap<SymbolRef, ModuleIdx>, FxHashMap<SymbolRef, ModuleIdx>)>>();
+    // Preserved files expose the exports object to consumers outside the graph. HMR
+    // can replace the function without rebuilding its callers.
+    let exposed = (!self.options.preserve_modules
+      && !self.options.is_dev_mode_enabled()
+      && !idx_to_symbol_ref_to_module_idx_map.is_empty())
+    .then(|| self.exposed_cjs_exports(idx_to_symbol_ref_to_module_idx_map.keys().copied()));
     for (k, (named_import_to_cjs_module, import_record_ns_to_cjs_module)) in
       idx_to_symbol_ref_to_module_idx_map
     {
       let meta = &mut self.metas[k];
       meta.named_import_to_cjs_module = named_import_to_cjs_module;
       meta.import_record_ns_to_cjs_module = import_record_ns_to_cjs_module;
+
+      if let Some(exposed) = &exposed {
+        self.mark_cjs_functions_never_reading_this(k, exposed);
+      }
     }
+  }
+
+  /// Check once per binding, even if a JSX transform emits thousands of calls to it.
+  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
+  fn mark_cjs_functions_never_reading_this(
+    &mut self,
+    importer: ModuleIdx,
+    exposed: &IndexBitSet<ModuleIdx>,
+  ) {
+    let meta = &self.metas[importer];
+    for (&binding, &target) in &meta.named_import_to_cjs_module {
+      if let Some(alias) = &self.symbols.get(binding).namespace_alias
+        && meta.import_record_ns_to_cjs_module.get(&alias.namespace_ref) == Some(&target)
+        && let Some(export) = self.metas[target].resolved_exports.get(&alias.property_name)
+        && export.came_from_commonjs
+        && export.cjs_conflicting_symbol_refs.is_none()
+        && !exposed.has_bit(export.symbol_ref.owner)
+        && export
+          .symbol_ref
+          .flags(&self.symbols)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsFunctionNeverReadsThis))
+      {
+        binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
+      }
+    }
+  }
+
+  /// Named imports only read properties. Other consumers can replace a function on the
+  /// exports object, even through an alias of a module that forwards the same object.
+  fn exposed_cjs_exports(
+    &self,
+    importers: impl Iterator<Item = ModuleIdx>,
+  ) -> IndexBitSet<ModuleIdx> {
+    let mut exposed = IndexBitSet::new(self.module_table.modules.len());
+    let mut expose = |mut idx: ModuleIdx| {
+      while exposed.set_bit(idx) {
+        let Some(module) = self.module_table[idx].as_normal() else { break };
+        if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+          break;
+        }
+        let [record] = module.cjs_reexport_import_record_ids.as_slice() else { break };
+        let Some(target) = module.import_records[*record].resolved_module else { break };
+        idx = target;
+      }
+    };
+    for &idx in self.entries.keys() {
+      expose(idx);
+    }
+    for idx in importers {
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        continue;
+      }
+      for record in &module.import_records {
+        if (record.kind != ImportKind::Import
+          || record.meta.contains(ImportRecordMeta::IsExportStar))
+          && let Some(target) = record.resolved_module
+        {
+          expose(target);
+        }
+      }
+      for import in module.named_imports.values() {
+        if specifier_needs_interop(&import.imported)
+          && let Some(target) = module.import_records[import.record_idx].resolved_module
+        {
+          expose(target);
+        }
+      }
+    }
+    exposed
   }
 
   fn add_exports_for_export_star(

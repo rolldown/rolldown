@@ -5,7 +5,27 @@ import path from 'node:path';
 
 import { rolldown } from 'rolldown';
 import { expect, test } from 'vitest';
-import { buildCase, runRoots } from '../src/inline-common-chunks/harness';
+import { buildCase, runRoot, runRoots } from '../src/inline-common-chunks/harness';
+
+// Loading read for __exportAll would capture the global before setup assigns it,
+// even though evaluating read has no side effects.
+test('keeps a side-effect-free runtime host from reading state before setup', async () => {
+  const built = await buildCase('runtime-host-early-read', 'off', {
+    input: { a: 'a', b: 'b' },
+    inputOptions: { preserveEntrySignatures: 'exports-only' },
+    output: { strictExecutionOrder: false },
+    modules: {
+      a: "import * as ns from 'barrel'; globalThis.__chain = import('read').then(m => __log(m.value));",
+      b: "export { value } from 'barrel';",
+      barrel: "export * from 'mid'; export { value } from 'read';",
+      mid: "import 'setup';",
+      setup: "import * as tools from 'tools'; globalThis.ready = tools;",
+      tools: 'export const tool = 1;',
+      read: "export const value = typeof ready === 'object' ? 'ready' : 'unset';",
+    },
+  });
+  expect(runRoot(built, 'a.js')).toMatchObject({ error: null, logs: ['ready:string'] });
+});
 
 // Facade elimination makes log a runtime consumer. Both dynamic entries start
 // from c, after ns has run, so log can get its helpers from ns.

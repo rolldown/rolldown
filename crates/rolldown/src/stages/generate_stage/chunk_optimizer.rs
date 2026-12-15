@@ -11,8 +11,9 @@ use rolldown_common::StmtInfoMeta;
 use rolldown_common::{
   Chunk, ChunkDebugInfo, ChunkIdx, ChunkKind, ChunkMeta, ChunkReasonType,
   FacadeChunkEliminationReason, ImportKind, Module, ModuleIdx, ModuleTable, NormalModule,
-  PostChunkOptimizationOperation, PreserveEntrySignatures, RuntimeHelper, Specifier, SymbolRef,
-  UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind, side_effects::DeterminedSideEffects,
+  PostChunkOptimizationOperation, PreserveEntrySignatures, RuntimeHelper, Specifier, StaticImport,
+  SymbolRef, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::{BitSet, IndexBitSet, indexmap::FxIndexMap};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -25,6 +26,7 @@ use crate::{
 use super::{
   GenerateStage, chunk_ext::ChunkCreationReason, chunk_ext::ChunkDebugExt,
   code_splitting::IndexSplittingInfo, compute_cross_chunk_links::chunk_evaluation_order,
+  compute_cross_chunk_links::interleave_static_imports,
   compute_cross_chunk_links::sort_chunk_importees_by,
   dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
   simulated_facade_inclusion::include_simulated_facade_namespace,
@@ -1847,6 +1849,17 @@ impl GenerateStage<'_> {
   /// chunk that it imports itself still evaluates after that chunk. The importers come from the
   /// predicted static import edges, which also have the imports that the walk does not reach.
   ///
+  /// A chunk that imports the runtime chunk for helpers imports the host instead, also an entry
+  /// chunk host, and the walk does not rank that import either. When such a chunk already loads the
+  /// host through its other imports, the helper import can run the host earlier
+  /// (`code_splitting/runtime_host_dominator_consumer_order`,
+  /// `code_splitting/runtime_host_entry_consumer_order`). So the check also walks these chunks, with
+  /// the host as an importee in the hosted sort. The walks include the external imports in the order
+  /// of `interleave_static_imports`, which writes a chunk import without a rank before them
+  /// (`code_splitting/runtime_host_external_consumer_order`). A chunk that only dynamic entries load
+  /// after the host has run cannot run the host earlier, so the check skips it
+  /// (`code_splitting/runtime_host_dynamic_consumer_order`).
+  ///
   /// An entry chunk skips the runtime module in its key, so it does not move while it stays an
   /// entry chunk. But `preserve_strict_entry_signatures` can later turn an entry chunk host into a
   /// common chunk behind an entry facade, and nothing checks that host again. The debug assertion
@@ -1861,54 +1874,81 @@ impl GenerateStage<'_> {
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
     import_edges: &mut Option<IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>>,
   ) -> bool {
-    if self.options.is_strict_execution_order_enabled()
-      || !matches!(chunk_graph.chunk_table[host].kind, ChunkKind::Common)
-    {
+    if self.options.is_strict_execution_order_enabled() {
       return true;
     }
+    let host_moves_first = matches!(chunk_graph.chunk_table[host].kind, ChunkKind::Common);
     let import_edges = &*import_edges.get_or_insert_with(|| {
       self.predicted_static_import_edges(chunk_graph, used_symbol_refs_builder)
     });
     let exec_order = |chunk_idx: ChunkIdx| chunk_graph.chunk_table[chunk_idx].exec_order;
-    // `chunk_importee_ranks` walks the modules of a chunk, so each chunk gets its ranks only once.
+    // The static imports of a chunk in the order that `interleave_static_imports` writes them, with
+    // the runtime in its own chunk or in the host. A chunk that imports the runtime chunk for
+    // helpers imports the host instead when the runtime moves into the host. The walks from the
+    // importers visit the same chunks, so each chunk gets its ranks and each list only once.
     let mut ranks = FxHashMap::default();
-    // The imports of a chunk in the order that `sort_chunk_importees` gives, with the runtime in its
-    // own chunk or in the host. The runtime chunk is not in the output when the runtime moves into
-    // the host, so neither order has it.
-    let mut sorted_importees = |chunk_idx: ChunkIdx, hosted: bool| {
-      let mut importees = import_edges[chunk_idx]
-        .iter()
-        .copied()
-        .filter(|&importee| importee != runtime_chunk_idx)
-        .collect::<Vec<_>>();
-      if importees.len() > 1 {
-        let ranks = ranks
-          .entry(chunk_idx)
-          .or_insert_with(|| self.chunk_importee_ranks(chunk_graph, chunk_idx));
+    let mut lists = FxHashMap::default();
+    let mut static_imports = |import: StaticImport, hosted: bool| {
+      let StaticImport::Chunk(chunk_idx) = import else {
+        return vec![];
+      };
+      let list = lists.entry((chunk_idx, hosted)).or_insert_with(|| {
+        let mut importees = import_edges[chunk_idx]
+          .iter()
+          .copied()
+          .filter(|&importee| importee != runtime_chunk_idx)
+          .collect::<Vec<_>>();
+        if hosted
+          && chunk_idx != host
+          && import_edges[chunk_idx].contains(&runtime_chunk_idx)
+          && !import_edges[chunk_idx].contains(&host)
+        {
+          importees.push(host);
+        }
+        let ranks =
+          ranks.entry(chunk_idx).or_insert_with(|| self.chunk_import_ranks(chunk_graph, chunk_idx));
         if hosted {
           sort_chunk_importees_by(
             &mut importees,
-            |chunk_idx| (chunk_idx != host, exec_order(chunk_idx)),
-            Some(ranks),
+            |chunk_idx| (!host_moves_first || chunk_idx != host, exec_order(chunk_idx)),
+            Some(&ranks.chunks),
           );
         } else {
-          sort_chunk_importees_by(&mut importees, exec_order, Some(ranks));
+          sort_chunk_importees_by(&mut importees, exec_order, Some(&ranks.chunks));
         }
-      }
-      importees
+        let externals = ranks.externals.iter().sorted_by_key(|(_, rank)| **rank).map(|(m, _)| *m);
+        interleave_static_imports(&importees, &externals.collect::<Vec<_>>(), Some(ranks))
+      });
+      list.clone()
     };
     import_edges.iter_enumerated().all(|(importer, importees)| {
-      if importer == host || !importees.contains(&host) || !chunk_graph.chunk_is_live(importer) {
+      let imports_host = importees.contains(&host);
+      if importer == host
+        || !(imports_host || importees.contains(&runtime_chunk_idx))
+        || !chunk_graph.chunk_is_live(importer)
+      {
         return true;
       }
-      let standalone = sorted_importees(importer, false);
-      if standalone.len() < 2 || standalone == sorted_importees(importer, true) {
+      let root = StaticImport::Chunk(importer);
+      if static_imports(root, false) == static_imports(root, true) {
         return true;
       }
-      let standalone =
-        chunk_evaluation_order(importer, |chunk_idx| sorted_importees(chunk_idx, false));
-      let hosted = chunk_evaluation_order(importer, |chunk_idx| sorted_importees(chunk_idx, true));
-      standalone == hosted
+      let standalone = chunk_evaluation_order(root, |import| static_imports(import, false));
+      // A chunk that does not load the host yet starts to load it for the helpers. The bitset and
+      // dominator checks decide whether that load is safe, so this check skips such a chunk.
+      if !imports_host && !standalone.contains(&StaticImport::Chunk(host)) {
+        return true;
+      }
+      if standalone == chunk_evaluation_order(root, |import| static_imports(import, true)) {
+        return true;
+      }
+      // A chunk that only dynamic entries load after the host has run cannot run it earlier.
+      !imports_host && {
+        let bits = &chunk_graph.chunk_table[importer].bits;
+        let mut earlier = chunk_graph.chunk_table[host].bits.clone();
+        earlier.subtract(bits);
+        bits.is_subset(&self.entries_loaded_after(chunk_graph, &earlier))
+      }
     })
   }
 
@@ -2180,8 +2220,9 @@ impl GenerateStage<'_> {
   ///
   /// Every consumer imports the dominator for helpers. The search has two steps:
   /// 1. Follow only the imports that the output keeps (`push_kept_static_importees`, the rule of
-  ///    `chunk_importee_ranks`). Every consumer already loads such a dominator, so the helper
-  ///    import adds no chunk load.
+  ///    `chunk_import_ranks`). Every consumer already loads such a dominator, so the helper
+  ///    import adds no chunk load. `runtime_host_keeps_evaluation_order` checks that the helper
+  ///    import does not load it earlier.
   /// 2. Follow every static import record, also a record that tree shaking drops, and accept the
   ///    dominator only when its load is harmless (`runtime_host_load_is_harmless`). A consumer that
   ///    reaches the dominator only through a dropped import does not load it yet, and the helper

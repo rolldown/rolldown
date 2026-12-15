@@ -11,7 +11,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_commonjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 1;
 }));
-export { __toESM as i, __exportAll as n, __reExport as r, require_commonjs as t };
+export { require_commonjs as t, __exportAll as n, __reExport as r, __toESM as i };
 
 ```
 

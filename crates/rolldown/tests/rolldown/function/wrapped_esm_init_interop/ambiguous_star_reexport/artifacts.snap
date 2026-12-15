@@ -47,7 +47,7 @@ var barrel_exports = /* @__PURE__ */ __exportAll({}, 2);
 init_mod_a();
 init_mod_b();
 __reExport(barrel_exports, /* @__PURE__ */ __toESM(require_dynamic()));
-export { mod_a_exports as a, init_mod_a as i, init_mod_b as n, __exportAll as o, mod_b_exports as r, __reExport as s, barrel_exports as t };
+export { barrel_exports as t, init_mod_b as n, mod_b_exports as r, init_mod_a as i, mod_a_exports as a, __exportAll as o, __reExport as s };
 
 ```
 

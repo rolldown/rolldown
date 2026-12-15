@@ -41,7 +41,7 @@ function init_m1() {
 		globalThis.logs.push("m1");
 	})))();
 }
-export { init_m2 as n, init_m1 as t };
+export { init_m1 as t, init_m2 as n };
 
 ```
 
@@ -133,7 +133,7 @@ function init_m1() {
 		globalThis.logs.push("m1");
 	})))();
 }
-export { init_m2 as n, init_m1 as t };
+export { init_m1 as t, init_m2 as n };
 
 ```
 

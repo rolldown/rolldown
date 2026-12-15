@@ -18,7 +18,7 @@ function make(name) {
 const plain = (name) => iterable(name);
 const imported = iterable("imported");
 
-export { make as n, plain as r, imported as t };
+export { imported as t, make as n, plain as r };
 ```
 
 ## main.js

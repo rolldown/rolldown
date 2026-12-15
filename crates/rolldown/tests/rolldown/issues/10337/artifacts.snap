@@ -31,6 +31,6 @@ var MeshBVH = class {
 };
 // three-mesh-bvh/index.js
 var three_mesh_bvh_exports = /* @__PURE__ */ __exportAll({ MeshBVH: () => MeshBVH });
-export { extra_exports as n, three_mesh_bvh_exports as t };
+export { three_mesh_bvh_exports as t, extra_exports as n };
 
 ```

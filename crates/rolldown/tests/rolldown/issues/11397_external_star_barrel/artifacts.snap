@@ -32,6 +32,6 @@ export * from "node:path";
 const value = 7;
 // route.js
 var route_exports = /* @__PURE__ */ __exportAll({ value: () => 7 });
-export { route_exports as t, value };
+export { value, route_exports as t };
 
 ```

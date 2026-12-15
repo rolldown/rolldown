@@ -25,7 +25,7 @@ var init_node5 = __esmMin((() => {
 	node_5.value = 5;
 }));
 export default require_node3();
-export { node5_exports as n, init_node5 as t };
+export { init_node5 as t, node5_exports as n };
 
 ```
 
@@ -33,7 +33,7 @@ export { node5_exports as n, init_node5 as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```
 
@@ -53,6 +53,6 @@ var require_node3 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	init_node5();
 	exports.node_3 = 3;
 }));
-export { require_node4 as n, require_node3 as t };
+export { require_node3 as t, require_node4 as n };
 
 ```

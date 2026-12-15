@@ -67,6 +67,6 @@ reassigned = (value) => {
 	console.log(value);
 	return [];
 };
-export { listed as n, reassigned as t };
+export { reassigned as t, listed as n };
 
 ```

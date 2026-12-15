@@ -91,7 +91,7 @@ function x() {
 function init_bridge() {
 	return (init_bridge = __esmMin((() => {})))();
 }
-export { x as n, init_bridge as t };
+export { init_bridge as t, x as n };
 
 ```
 

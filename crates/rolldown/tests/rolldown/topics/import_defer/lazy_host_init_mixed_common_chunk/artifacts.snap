@@ -33,7 +33,7 @@ function init_a2() {
 		globalThis.__initLog.push("a2");
 	})))();
 }
-export { init_a as n, init_a2 as t };
+export { init_a2 as t, init_a as n };
 
 ```
 
@@ -114,16 +114,16 @@ function init_a2() {
 		globalThis.__initLog.push("a2");
 	})))();
 }
-Object.defineProperty(exports, "init_a", {
-	enumerable: true,
-	get: function() {
-		return init_a;
-	}
-});
 Object.defineProperty(exports, "init_a2", {
 	enumerable: true,
 	get: function() {
 		return init_a2;
+	}
+});
+Object.defineProperty(exports, "init_a", {
+	enumerable: true,
+	get: function() {
+		return init_a;
 	}
 });
 

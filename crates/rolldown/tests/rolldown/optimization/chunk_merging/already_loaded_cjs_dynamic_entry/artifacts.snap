@@ -20,7 +20,7 @@ var require_app = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.done = import("./lazy.js").then((m) => m.lazyValue);
 }));
 export default require_app();
-export { compute as n, init_shared as r, require_app as t };
+export { require_app as t, compute as n, init_shared as r };
 
 ```
 
@@ -52,6 +52,6 @@ export { app };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as a, __requireESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __requireESM as i, __toESM as a };
 
 ```

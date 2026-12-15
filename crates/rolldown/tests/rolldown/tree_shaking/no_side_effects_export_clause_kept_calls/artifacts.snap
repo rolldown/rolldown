@@ -86,7 +86,7 @@ function coercible() {
 }
 function noop() {}
 
-export { iterable as n, noop as r, coercible as t };
+export { coercible as t, iterable as n, noop as r };
 ```
 
 ## loops.js
@@ -125,5 +125,5 @@ var redeclared = () => globalThis.calls.push("redeclared");
 // rest-default.js
 function restDefault(...[value = globalThis.calls.push("rest default")]) {}
 
-export { redeclared as n, replaced as r, restDefault as t };
+export { restDefault as t, redeclared as n, replaced as r };
 ```

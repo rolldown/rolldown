@@ -20,7 +20,7 @@ console.log("dynamic", value1, "all");
 const value2 = "all";
 // from-main-1-and-2.js
 const value3 = "main1 and main2";
-export { value2 as n, value3 as t };
+export { value3 as t, value2 as n };
 
 ```
 

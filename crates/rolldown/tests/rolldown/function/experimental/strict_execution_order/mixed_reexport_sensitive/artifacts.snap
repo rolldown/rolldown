@@ -88,7 +88,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { bump as a, init_value as i, init_shared as n, init_state as o, SNAPSHOT as r, LOCAL as t };
+export { LOCAL as t, init_shared as n, SNAPSHOT as r, init_value as i, bump as a, init_state as o };
 
 ```
 
@@ -181,7 +181,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { bump as a, init_value as i, init_shared as n, init_state as o, SNAPSHOT as r, LOCAL as t };
+export { LOCAL as t, init_shared as n, SNAPSHOT as r, init_value as i, bump as a, init_state as o };
 
 ```
 
@@ -227,7 +227,7 @@ function bump() {
 const SNAPSHOT = state;
 // shared.js
 const LOCAL = "local";
-export { SNAPSHOT as n, bump as r, LOCAL as t };
+export { LOCAL as t, SNAPSHOT as n, bump as r };
 
 ```
 
@@ -321,7 +321,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { state as a, init_state as i, init_shared as n, bump as r, LOCAL as t };
+export { LOCAL as t, init_shared as n, bump as r, init_state as i, state as a };
 
 ```
 
@@ -338,6 +338,6 @@ function init_value() {
 		SNAPSHOT = state;
 	})))();
 }
-export { init_value as n, SNAPSHOT as t };
+export { SNAPSHOT as t, init_value as n };
 
 ```

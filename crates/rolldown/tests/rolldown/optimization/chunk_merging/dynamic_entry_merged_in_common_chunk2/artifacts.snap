@@ -14,7 +14,7 @@ var init_imp2 = __esmMin((() => {}));
 var require_imp = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.imp = 1;
 }));
-export { imp2_exports as n, init_imp2 as r, require_imp as t };
+export { require_imp as t, imp2_exports as n, init_imp2 as r };
 
 ```
 
@@ -33,7 +33,7 @@ const load = async () => {
 	});
 };
 load();
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```
 
@@ -52,6 +52,12 @@ var init_imp2 = require_main.__esmMin((() => {}));
 var require_imp = /* @__PURE__ */ require_main.__commonJSMin(((exports) => {
 	exports.imp = 1;
 }));
+Object.defineProperty(exports, "require_imp", {
+	enumerable: true,
+	get: function() {
+		return require_imp;
+	}
+});
 Object.defineProperty(exports, "imp2_exports", {
 	enumerable: true,
 	get: function() {
@@ -62,12 +68,6 @@ Object.defineProperty(exports, "init_imp2", {
 	enumerable: true,
 	get: function() {
 		return init_imp2;
-	}
-});
-Object.defineProperty(exports, "require_imp", {
-	enumerable: true,
-	get: function() {
-		return require_imp;
 	}
 });
 

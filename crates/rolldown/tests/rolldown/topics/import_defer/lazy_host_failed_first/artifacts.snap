@@ -17,7 +17,7 @@ function init_d() {
 		throw new Error("d failed");
 	}), () => [init_log]))(arguments[0]);
 }
-export { d_exports as n, init_d as r, d_deferred as t };
+export { d_deferred as t, d_exports as n, init_d as r };
 
 ```
 
@@ -39,7 +39,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-export { __esmState as a, __esmDefer as i, log as n, __exportAll as o, __deferNs as r, init_log as t };
+export { init_log as t, log as n, __deferNs as r, __esmDefer as i, __esmState as a, __exportAll as o };
 
 ```
 

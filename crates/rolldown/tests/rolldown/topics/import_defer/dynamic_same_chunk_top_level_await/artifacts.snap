@@ -37,7 +37,7 @@ function init_d() {
 // c.js
 const value = await (async () => d_deferred)();
 init_log();
-export { log as a, init_log as i, init_d as n, value as o, x as r, d_deferred as t };
+export { d_deferred as t, init_d as n, x as r, init_log as i, log as a, value as o };
 
 ```
 

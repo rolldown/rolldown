@@ -12,7 +12,7 @@ const shared = "shared";
 console.log(shared);
 import("./dynamic.js");
 const unused = 42;
-export { shared as t, unused };
+export { unused, shared as t };
 
 ```
 

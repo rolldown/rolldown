@@ -61,7 +61,7 @@ const keys = Object.keys(nsB_exports);
 function runBackend() {
 	return backend();
 }
-export { runBackend as n, keys as t };
+export { keys as t, runBackend as n };
 
 ```
 
@@ -83,7 +83,7 @@ var logger_exports = /* @__PURE__ */ __exportAll({ log: () => log });
 function log(message) {
 	return `log: ${message}`;
 }
-export { logger_exports as n, log as t };
+export { log as t, logger_exports as n };
 
 ```
 

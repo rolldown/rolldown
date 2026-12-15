@@ -16,16 +16,16 @@ var require_effect = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 var require_silent = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { name: "silent" };
 }));
-Object.defineProperty(exports, "require_effect", {
-	enumerable: true,
-	get: function() {
-		return require_effect;
-	}
-});
 Object.defineProperty(exports, "require_silent", {
 	enumerable: true,
 	get: function() {
 		return require_silent;
+	}
+});
+Object.defineProperty(exports, "require_effect", {
+	enumerable: true,
+	get: function() {
+		return require_effect;
 	}
 });
 
@@ -64,16 +64,16 @@ var require_effect = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 var require_silent = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { name: "silent" };
 }));
-Object.defineProperty(exports, "require_effect", {
-	enumerable: true,
-	get: function() {
-		return require_effect;
-	}
-});
 Object.defineProperty(exports, "require_silent", {
 	enumerable: true,
 	get: function() {
 		return require_silent;
+	}
+});
+Object.defineProperty(exports, "require_effect", {
+	enumerable: true,
+	get: function() {
+		return require_effect;
 	}
 });
 

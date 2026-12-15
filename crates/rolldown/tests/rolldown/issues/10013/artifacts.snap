@@ -77,7 +77,7 @@ function init_helper() {
 		other = "other";
 	})))();
 }
-export { other as n, init_helper as t };
+export { init_helper as t, other as n };
 
 ```
 

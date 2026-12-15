@@ -55,7 +55,7 @@ pj.then((ns) => early.push(["data", ns.a]));
 // pause.js
 await new Promise((resolve) => setTimeout(resolve, 10));
 const seenAfterPause = early.length;
-export { init_d as a, early as c, d_deferred as i, p as l, data_default as n, keys as o, data_deferred as r, seenAfterPause as s, a as t, pj as u };
+export { a as t, data_default as n, data_deferred as r, d_deferred as i, init_d as a, keys as o, seenAfterPause as s, early as c, p as l, pj as u };
 
 ```
 

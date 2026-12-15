@@ -38,7 +38,7 @@ var namespace_exports = /* @__PURE__ */ __exportAll({
 });
 // react.js
 const motion = {};
-export { namespace_exports as n, motion as t };
+export { motion as t, namespace_exports as n };
 
 ```
 
@@ -136,7 +136,7 @@ function init_react() {
 		motion = motion$1;
 	})))();
 }
-export { namespace_exports as i, motion as n, init_namespace as r, init_react as t };
+export { init_react as t, motion as n, init_namespace as r, namespace_exports as i };
 
 ```
 
@@ -144,7 +144,7 @@ export { namespace_exports as i, motion as n, init_namespace as r, init_react as
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 

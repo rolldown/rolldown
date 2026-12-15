@@ -36,9 +36,9 @@ __share("d-XGHdFQ5-", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => d,
 		n: () => d_exports,
-		r: () => init_d,
-		t: () => d
+		r: () => init_d
 	});
 }));
 var share_d = __share_require("d-XGHdFQ5-");
@@ -58,6 +58,6 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as a, __share_export as i, __exportAll as n, __share as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __share as r, __share_export as i, __share_require as a };
 
 ```

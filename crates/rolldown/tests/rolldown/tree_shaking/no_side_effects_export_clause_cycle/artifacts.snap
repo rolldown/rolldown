@@ -48,7 +48,7 @@ function init_a() {
 		}
 	})))();
 }
-export { init_b as a, local as i, hoisted as n, reexported as o, init_main as r, init_a as t };
+export { init_a as t, hoisted as n, init_main as r, local as i, init_b as a, reexported as o };
 
 ```
 

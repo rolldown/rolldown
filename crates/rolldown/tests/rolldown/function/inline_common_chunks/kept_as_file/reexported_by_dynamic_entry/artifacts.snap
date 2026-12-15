@@ -72,6 +72,6 @@ function init_shared() {
 		s = "S";
 	})))();
 }
-export { s as n, init_shared as t };
+export { init_shared as t, s as n };
 
 ```

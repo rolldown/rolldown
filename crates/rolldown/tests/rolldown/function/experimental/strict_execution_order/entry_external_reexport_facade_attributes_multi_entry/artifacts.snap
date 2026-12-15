@@ -81,6 +81,6 @@ function init_b() {
 		init_reader();
 	})))();
 }
-export { init_setup as i, init_a as n, init_reader as r, init_b as t };
+export { init_b as t, init_a as n, init_reader as r, init_setup as i };
 
 ```

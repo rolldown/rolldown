@@ -14,7 +14,7 @@ var dyn_exports = /* @__PURE__ */ __exportAll({ own: () => own }, 2);
 import * as import_ext from "ext";
 __reExport(dyn_exports, import_ext);
 const own = 1;
-export { s as n, dyn_exports as t };
+export { dyn_exports as t, s as n };
 
 ```
 

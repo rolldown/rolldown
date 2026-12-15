@@ -76,6 +76,6 @@ const c1 = { name: "c1" };
 const c2 = { name: "c2" };
 // core/c3.js
 const c3 = { name: "c3" };
-export { c0 as i, c2 as n, c1 as r, c3 as t };
+export { c3 as t, c2 as n, c1 as r, c0 as i };
 
 ```

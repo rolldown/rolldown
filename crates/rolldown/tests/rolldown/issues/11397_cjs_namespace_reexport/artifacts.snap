@@ -49,7 +49,6 @@ function increment() {
 	(0, import_a.bump)();
 	return ++count;
 }
-exports.__toESM = __toESM;
 Object.defineProperty(exports, "count", {
 	enumerable: true,
 	get: function() {
@@ -63,17 +62,18 @@ Object.defineProperty(exports, "ns", {
 		return import_a;
 	}
 });
-Object.defineProperty(exports, "require_a", {
-	enumerable: true,
-	get: function() {
-		return require_a;
-	}
-});
 Object.defineProperty(exports, "target_exports", {
 	enumerable: true,
 	get: function() {
 		return target_exports;
 	}
 });
+Object.defineProperty(exports, "require_a", {
+	enumerable: true,
+	get: function() {
+		return require_a;
+	}
+});
+exports.__toESM = __toESM;
 
 ```

@@ -44,6 +44,6 @@ const done = import("./lazy.js").then((m) => m.lazyValue);
 function get() {
 	return Object.keys(this).sort().join(",");
 }
-export { done, get, compute as n, own, target_exports as t };
+export { done, get, own, target_exports as t, compute as n };
 
 ```

@@ -200,7 +200,7 @@ let value = "expected";
 function read() {
 	return this.value;
 }
-export { value as n, read as t };
+export { read as t, value as n };
 
 ```
 

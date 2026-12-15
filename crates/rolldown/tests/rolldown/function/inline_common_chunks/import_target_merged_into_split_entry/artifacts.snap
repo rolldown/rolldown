@@ -38,7 +38,7 @@ function init_main() {
 		globalThis.loadQ = () => import("./q.js");
 	})))();
 }
-export { init_a as a, a as i, d_exports as n, init_d as r, init_main as t };
+export { init_main as t, d_exports as n, init_d as r, a as i, init_a as a };
 
 ```
 
@@ -65,6 +65,6 @@ export { q };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

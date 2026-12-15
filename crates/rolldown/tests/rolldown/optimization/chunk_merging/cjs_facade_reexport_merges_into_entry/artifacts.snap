@@ -40,7 +40,7 @@ var import_a = /* @__PURE__ */ __toESM(require_a());
 var import_b = require_b();
 console.log("entry", import_a.default, import_b.b());
 import("./route.js");
-export { require_a as n, __toESM as r, require_b as t };
+export { require_b as t, require_a as n, __toESM as r };
 
 ```
 
@@ -60,5 +60,5 @@ import("./child.js");
 # Output Stats
 
 - child.js, is_entry false, is_dynamic_entry true, exports []
-- entry.js, is_entry true, is_dynamic_entry false, exports ["n", "r", "t"]
+- entry.js, is_entry true, is_dynamic_entry false, exports ["t", "n", "r"]
 - route.js, is_entry false, is_dynamic_entry true, exports []

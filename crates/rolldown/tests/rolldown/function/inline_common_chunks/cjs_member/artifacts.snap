@@ -77,7 +77,7 @@ init_b();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as a, __share_export as i, __esmMin as n, __toESM as o, __share as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __share as r, __share_export as i, __share_require as a, __toESM as o };
 
 ```
 
@@ -147,6 +147,6 @@ export { require_cjs as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```

@@ -489,6 +489,10 @@ Runtime used to be placed by normal bitset grouping and later peeled out when a 
 
 These fixtures assert structural invariants in `_test.mjs`, so runtime-placement regressions fail immediately rather than only showing up as snapshot drift.
 
+## Internal Export Order
+
+`deconflict_exported_names` records aliases in `exports_to_other_chunks` in assignment order. All formats and chunk metadata use that order, grouping aliases of each symbol together. ESM imports use the first alias. The renderer needs neither a second map nor an alphabetical sort, which would scatter nearby mangled names that often compress well together. When merged emitted modules contribute preserved names, visit them by stable module ID rather than hash-set order.
+
 ## Chunk Import Order
 
 A chunk loads its importee chunks with `import` statements (ESM) or `require()` calls (CJS) at the top of the chunk. These run before the body of the chunk, in the order in which they appear. `commit_cross_chunk_links` sets this order in `imports_from_other_chunks` and `cross_chunk_imports`. Both lists get the same order, because `inline_common_chunks` builds its import order from `cross_chunk_imports`.

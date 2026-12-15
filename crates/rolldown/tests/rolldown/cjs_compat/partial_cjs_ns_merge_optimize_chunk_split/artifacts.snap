@@ -16,7 +16,7 @@ var import_cjs = /* @__PURE__ */ __toESM(require_cjs());
 function test() {
 	return import_cjs.default;
 }
-export { require_cjs as n, __toESM as r, test as t };
+export { test as t, require_cjs as n, __toESM as r };
 
 ```
 

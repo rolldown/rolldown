@@ -46,7 +46,7 @@ function init_target() {
 		globalThis.ready = true;
 	})))();
 }
-export { target_exports as n, init_observer as r, init_target as t };
+export { init_target as t, target_exports as n, init_observer as r };
 
 ```
 
@@ -54,6 +54,6 @@ export { target_exports as n, init_observer as r, init_target as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

@@ -53,7 +53,7 @@ eval(`
   replacedEmpty = () => globalThis.calls.push('empty function');
 `);
 
-export { replacedVar as i, replacedFunction as n, replacedLet as r, replacedEmpty as t };
+export { replacedEmpty as t, replacedFunction as n, replacedLet as r, replacedVar as i };
 ```
 
 ## main.js

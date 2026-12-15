@@ -11,7 +11,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 const NAME = "layers";
 // barrel.js
 var barrel_exports = /* @__PURE__ */ __exportAll({ NAME: () => NAME });
-export { NAME as n, barrel_exports as t };
+export { barrel_exports as t, NAME as n };
 
 ```
 

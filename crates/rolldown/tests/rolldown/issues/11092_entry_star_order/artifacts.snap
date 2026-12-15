@@ -140,7 +140,7 @@ function init_m2() {
 		v2 = "val-2";
 	})))();
 }
-export { v2 as n, init_m2 as t };
+export { init_m2 as t, v2 as n };
 
 ```
 
@@ -148,6 +148,6 @@ export { v2 as n, init_m2 as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __reExport as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __reExport as r };
 
 ```

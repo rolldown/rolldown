@@ -30,6 +30,6 @@ let foo;
 function setFoo(value) {
 	foo = value;
 }
-export { setFoo as n, foo as t };
+export { foo as t, setFoo as n };
 
 ```

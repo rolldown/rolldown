@@ -56,7 +56,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { pure_barrel_exports as a, init_pure_barrel as i, loadRoute as n, import_clone_deep as r, init_main as t };
+export { init_main as t, loadRoute as n, import_clone_deep as r, init_pure_barrel as i, pure_barrel_exports as a };
 
 ```
 
@@ -64,7 +64,7 @@ export { pure_barrel_exports as a, init_pure_barrel as i, loadRoute as n, import
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as a, __reExport as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __reExport as i, __toESM as a };
 
 ```
 
@@ -133,7 +133,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { pure_barrel_exports as i, loadRoute as n, import_clone_deep as r, init_main as t };
+export { init_main as t, loadRoute as n, import_clone_deep as r, pure_barrel_exports as i };
 
 ```
 

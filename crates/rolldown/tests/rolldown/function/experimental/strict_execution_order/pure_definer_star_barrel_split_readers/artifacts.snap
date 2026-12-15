@@ -36,7 +36,7 @@ const vDef = /* @__PURE__ */ build();
 // sibling.js
 (globalThis.__events ??= []).push("sibling");
 const vSib = { value: 3 };
-export { vDef as n, vSib as t };
+export { vSib as t, vDef as n };
 
 ```
 
@@ -111,7 +111,7 @@ function init_barrel() {
 		init_sibling();
 	})))();
 }
-export { vDef as a, init_definer as i, init_sibling as n, vSib as r, init_barrel as t };
+export { init_barrel as t, init_sibling as n, vSib as r, init_definer as i, vDef as a };
 
 ```
 

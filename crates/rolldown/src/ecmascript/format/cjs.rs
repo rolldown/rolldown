@@ -1,6 +1,6 @@
 use crate::utils::chunk::namespace_marker::render_namespace_markers;
 use crate::utils::chunk::render_chunk_exports::{
-  get_chunk_export_names_with_ctx, render_wrapped_entry_chunk,
+  get_chunk_export_names, render_wrapped_entry_chunk,
 };
 use crate::{
   chunk_graph::LazyHostInits,
@@ -57,7 +57,7 @@ pub fn render_cjs<'code>(
   if let (Some(entry_module), OutputExports::Named) =
     (ctx.chunk.user_defined_entry_module(&ctx.link_output.module_table), export_mode)
   {
-    let export_names = get_chunk_export_names_with_ctx(ctx);
+    let export_names = get_chunk_export_names(ctx.chunk, ctx.link_output);
     let has_default_export = export_names.iter().any(|name| name.as_str() == "default");
 
     // Only `named` export can we render the namespace markers.

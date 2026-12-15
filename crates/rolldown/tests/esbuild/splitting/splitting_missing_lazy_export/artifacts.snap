@@ -62,6 +62,6 @@ function foo() {
 function bar() {
 	return [void 0];
 }
-export { foo as n, bar as t };
+export { bar as t, foo as n };
 
 ```

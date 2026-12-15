@@ -34,7 +34,7 @@ export { t as default } from "./b2.js";
 // b.js
 var b_exports = /* @__PURE__ */ __exportAll({ default: () => b_default });
 function b_default() {}
-export { b_exports as n, b_default as t };
+export { b_default as t, b_exports as n };
 
 ```
 

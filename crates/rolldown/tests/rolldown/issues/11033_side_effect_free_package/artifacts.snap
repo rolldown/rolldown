@@ -75,7 +75,7 @@ function init_react() {
 		motion = motion$1;
 	})))();
 }
-export { Group as a, init_item as i, motion as n, init_group as o, Item as r, init_react as t };
+export { init_react as t, motion as n, Item as r, init_item as i, Group as a, init_group as o };
 
 ```
 
@@ -140,7 +140,7 @@ const make = (name) => ({ name });
 const Item = make("Item");
 // react.js
 const motion = {};
-export { Item as n, Group as r, motion as t };
+export { motion as t, Item as n, Group as r };
 
 ```
 

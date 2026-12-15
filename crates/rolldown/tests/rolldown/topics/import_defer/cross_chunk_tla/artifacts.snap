@@ -46,7 +46,7 @@ function init_d() {
 		__esmEnd(init_d);
 	}), () => [init_log, init_t], 1))(arguments[0]);
 }
-export { log as i, value as n, init_log as r, init_d as t };
+export { init_d as t, value as n, init_log as r, log as i };
 
 ```
 
@@ -68,6 +68,6 @@ export { log, value };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmGather as a, __esmFail as i, __esmDepDone as n, __esmState as o, __esmEnd as r, __esmDefer as t };
+export { __esmDefer as t, __esmDepDone as n, __esmEnd as r, __esmFail as i, __esmGather as a, __esmState as o };
 
 ```

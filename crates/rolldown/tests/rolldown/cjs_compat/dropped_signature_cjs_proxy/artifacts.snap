@@ -44,6 +44,6 @@ var init_leaf = __esmMin((() => {
 var require_proxy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = (init_leaf(), __requireESM(leaf_exports));
 }));
-export { __commonJSMin as n, require_proxy as t };
+export { require_proxy as t, __commonJSMin as n };
 
 ```

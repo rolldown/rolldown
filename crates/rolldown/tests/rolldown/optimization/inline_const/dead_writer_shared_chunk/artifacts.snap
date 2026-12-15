@@ -96,5 +96,5 @@ function enable_entry_export() {
 	entry_export = true;
 }
 
-export { entry_export as n, enable_entry_export as t };
+export { enable_entry_export as t, entry_export as n };
 ```

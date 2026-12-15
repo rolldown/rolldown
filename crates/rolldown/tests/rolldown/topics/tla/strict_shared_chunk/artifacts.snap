@@ -91,7 +91,7 @@ function init_shared() {
 		shared = await Promise.resolve("shared");
 	})))();
 }
-export { shared as n, init_shared as t };
+export { init_shared as t, shared as n };
 
 ```
 

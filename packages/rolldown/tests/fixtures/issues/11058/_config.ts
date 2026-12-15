@@ -18,7 +18,7 @@ export default defineTest({
   },
   afterTest: (outputs) => {
     for (const output of outputs) {
-      expect(output.output[0].exports).toStrictEqual(['InjectionToken', 'Injector']);
+      expect(output.output[0].exports.toSorted()).toStrictEqual(['InjectionToken', 'Injector']);
     }
     expect(logs).toStrictEqual([]);
   },

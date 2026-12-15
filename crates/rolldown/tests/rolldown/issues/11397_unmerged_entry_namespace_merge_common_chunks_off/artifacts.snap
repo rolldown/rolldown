@@ -38,6 +38,6 @@ const shout = (s) => s.toUpperCase();
 // page.js
 var page_exports = /* @__PURE__ */ __exportAll({ TITLE: () => TITLE });
 const TITLE = shout(NAME);
-export { TITLE, shout as n, page_exports as t };
+export { TITLE, page_exports as t, shout as n };
 
 ```

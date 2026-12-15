@@ -59,7 +59,7 @@ var main_exports = /* @__PURE__ */ __exportAll({});
 __rolldown_runtime__.createModuleHotContext("main.js");
 __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
 console.log(shared, typeof load);
-export { __exportAll as n, shared as t };
+export { shared as t, __exportAll as n };
 
 ```
 

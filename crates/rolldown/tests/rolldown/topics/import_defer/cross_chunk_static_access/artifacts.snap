@@ -23,7 +23,7 @@ function init_d() {
 		value = "d:" + log.length;
 	}), () => [init_log]))(arguments[0]);
 }
-export { log as i, value as n, init_log as r, init_d as t };
+export { init_d as t, value as n, init_log as r, log as i };
 
 ```
 
@@ -44,6 +44,6 @@ export { log, value };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmState as n, __esmDefer as t };
+export { __esmDefer as t, __esmState as n };
 
 ```

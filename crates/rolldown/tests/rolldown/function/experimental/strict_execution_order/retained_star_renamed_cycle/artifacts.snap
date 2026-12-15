@@ -56,7 +56,7 @@ function init_page_b() {
 		if (globalThis.value !== void 0) throw new Error(`page-b observed ${globalThis.value}`);
 	})))();
 }
-export { page_b_exports as n, x as r, init_page_b as t };
+export { init_page_b as t, page_b_exports as n, x as r };
 
 ```
 
@@ -64,7 +64,7 @@ export { page_b_exports as n, x as r, init_page_b as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 
@@ -135,7 +135,7 @@ function init_page_b() {
 		if (globalThis.value !== void 0) throw new Error(`page-b observed ${globalThis.value}`);
 	})))();
 }
-export { x as i, page_b_exports as n, init_bridge as r, init_page_b as t };
+export { init_page_b as t, page_b_exports as n, init_bridge as r, x as i };
 
 ```
 
@@ -143,6 +143,6 @@ export { x as i, page_b_exports as n, init_bridge as r, init_page_b as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

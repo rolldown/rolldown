@@ -149,7 +149,7 @@ export { early };
 ### barrel.js
 
 ```js
-export { __proto__, default, v as forwarded } from "./main.js";
+export { __proto__, v as forwarded, default } from "./main.js";
 
 ```
 

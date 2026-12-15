@@ -56,6 +56,6 @@ const leaf = () => "leaf";
 const middle = () => `middle ${leaf()}`;
 // shared.js
 const shared = () => `shared ${middle()}`;
-export { middle as n, leaf as r, shared as t };
+export { shared as t, middle as n, leaf as r };
 
 ```

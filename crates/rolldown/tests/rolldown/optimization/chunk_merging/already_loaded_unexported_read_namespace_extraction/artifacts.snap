@@ -15,7 +15,7 @@ function compute(x) {
 var app_exports = /* @__PURE__ */ __exportAll({ done: () => done });
 compute(21) + 1;
 const done = import("./lazy.js").then((m) => m.lazyValue);
-export { done, compute as n, app_exports as t };
+export { done, app_exports as t, compute as n };
 
 ```
 

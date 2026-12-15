@@ -13,7 +13,7 @@ var empty_deferred = /* @__PURE__ */ __deferNs(() => (init_empty(true), empty_ex
 function init_empty() {
 	return (init_empty = __esmSync((() => {})))();
 }
-export { empty_exports as n, init_empty as r, empty_deferred as t };
+export { empty_deferred as t, empty_exports as n, init_empty as r };
 
 ```
 

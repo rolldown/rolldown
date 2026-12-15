@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## MIXED_EXPORTS
 
 ```text
-[MIXED_EXPORTS] Entry module "entry.js" is using named (including "C", "Class", "Fn", "abc", "b", "c", "default", "l", "v") and default exports together. Consumers of your bundle will have to use `globalName.default` to access the default export, which may not be what you want. Use `output.exports: "named"` to disable this warning.
+[MIXED_EXPORTS] Entry module "entry.js" is using named (including "C", "Class", "Fn", "b", "c", "default", "l", "v", "abc") and default exports together. Consumers of your bundle will have to use `globalName.default` to access the default export, which may not be what you want. Use `output.exports: "named"` to disable this warning.
 
 ```
 
@@ -35,7 +35,6 @@ var globalName = (function(exports) {
 	exports.C = Class;
 	exports.Class = Class;
 	exports.Fn = Fn;
-	exports.abc = abc;
 	Object.defineProperty(exports, "b", {
 		enumerable: true,
 		get: () => b_exports
@@ -44,6 +43,7 @@ var globalName = (function(exports) {
 	exports.default = entry_default;
 	exports.l = l;
 	exports.v = v;
+	exports.abc = abc;
 	return exports;
 })({});
 

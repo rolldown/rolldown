@@ -11,7 +11,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 var foo_exports$1 = /* @__PURE__ */ __exportAll({ default: () => 1 });
 // b/foo.js
 var foo_exports = /* @__PURE__ */ __exportAll({});
-export { foo_exports$1 as n, foo_exports as t };
+export { foo_exports as t, foo_exports$1 as n };
 
 ```
 

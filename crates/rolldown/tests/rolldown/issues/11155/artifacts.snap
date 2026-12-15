@@ -55,6 +55,6 @@ function Menu() {
 function B() {
 	return helper("b") + Menu();
 }
-export { a_exports as n, B as t };
+export { B as t, a_exports as n };
 
 ```

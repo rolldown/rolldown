@@ -36,6 +36,6 @@ async function main() {
 	const { load } = await import("./adapter.js");
 	return lib() + await load();
 }
-export { lib_exports as n, main as t };
+export { main as t, lib_exports as n };
 
 ```

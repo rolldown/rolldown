@@ -22,7 +22,7 @@ var import_c = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.test = 1e3;
 })))();
 var test = import_c.test;
-export { import_c as t, test };
+export { test, import_c as t };
 
 ```
 

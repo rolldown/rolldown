@@ -213,14 +213,7 @@ pub fn render_chunk_exports(
 ) -> Option<String> {
   let GenerateContext { chunk, link_output, options, .. } = ctx;
   let ascii_only = options.charset.is_ascii();
-  let mut export_items: Vec<(CompactStr, SymbolRef)> = ctx.render_export_items_index_vec
-    [ctx.chunk_idx]
-    .iter()
-    .flat_map(|(symbol_ref, names)| {
-      let symbol_ref = *symbol_ref;
-      names.iter().map(move |name| (name.clone(), symbol_ref))
-    })
-    .collect();
+  let mut export_items = get_export_items(chunk);
 
   match options.format {
     OutputFormat::Esm => {
@@ -283,13 +276,13 @@ pub fn render_chunk_exports(
             s.push_str(";\n");
           }
 
-          if canonical_name == exported_name {
+          if canonical_name == exported_name.as_str() {
             rendered_canonical_name
           } else {
             Cow::Owned(concat_string!(
               rendered_canonical_name,
               " as ",
-              to_module_import_export_name_with_ascii(&exported_name, ascii_only)
+              to_module_import_export_name_with_ascii(exported_name, ascii_only)
             ))
           }
         })
@@ -371,7 +364,7 @@ pub fn render_chunk_exports(
                     );
                     if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
                       render_object_define_property(
-                        &exported_name,
+                        exported_name,
                         &exported_value,
                         ascii_only,
                         options.format,
@@ -381,7 +374,7 @@ pub fn render_chunk_exports(
                       // instead of creating a property. We must use Object.defineProperty to
                       // set an actual property named "__proto__".
                       render_object_define_property_value(
-                        &exported_name,
+                        exported_name,
                         &exported_value,
                         ascii_only,
                       )
@@ -514,7 +507,7 @@ pub fn render_chunk_exports(
                 &chunk.canonical_names,
               );
               render_object_define_property(
-                &exported_name,
+                exported_name,
                 &escape_non_ascii(&exported_value, ascii_only),
                 ascii_only,
                 options.format,
@@ -576,18 +569,12 @@ pub fn render_object_define_property_value(key: &str, value: &str, ascii_only: b
   )
 }
 
-pub fn get_export_items(chunk: &Chunk) -> Vec<(CompactStr, SymbolRef)> {
-  let mut export_items = chunk
+pub fn get_export_items(chunk: &Chunk) -> Vec<(&CompactStr, SymbolRef)> {
+  chunk
     .exports_to_other_chunks
     .iter()
-    .flat_map(|(export_ref, alias_list)| {
-      alias_list.iter().map(|alias| (alias.clone(), *export_ref))
-    })
-    .collect::<Vec<_>>();
-
-  export_items.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
-
-  export_items
+    .flat_map(|(&symbol, aliases)| aliases.iter().map(move |alias| (alias, symbol)))
+    .collect()
 }
 
 pub fn get_chunk_export_names(chunk: &Chunk, graph: &LinkStageOutput) -> Vec<CompactStr> {
@@ -598,18 +585,7 @@ pub fn get_chunk_export_names(chunk: &Chunk, graph: &LinkStageOutput) -> Vec<Com
     }
   }
 
-  get_export_items(chunk).into_iter().map(|(exported_name, _)| exported_name).collect::<Vec<_>>()
-}
-
-pub fn get_chunk_export_names_with_ctx(ctx: &GenerateContext<'_>) -> Vec<CompactStr> {
-  let GenerateContext { chunk, link_output, render_export_items_index_vec, .. } = ctx;
-  if let ChunkKind::EntryPoint { module: entry_id, .. } = &chunk.kind {
-    let entry_meta = &link_output.metas[*entry_id];
-    if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
-      return vec![CompactStr::new("default")];
-    }
-  }
-  render_export_items_index_vec[ctx.chunk_idx].values().flatten().cloned().collect::<Vec<_>>()
+  chunk.exports_to_other_chunks.values().flatten().cloned().collect()
 }
 
 fn must_keep_live_binding(

@@ -53,6 +53,6 @@ const value = ["configured"];
 function message() {
 	return eval("value")[0];
 }
-export { value as n, message as t };
+export { message as t, value as n };
 
 ```

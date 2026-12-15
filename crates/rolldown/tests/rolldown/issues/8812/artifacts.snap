@@ -59,6 +59,6 @@ require_fake_plugin();
 function useCore() {
 	return import_fake_core.default.registry;
 }
-export { import_fake_core as n, useCore as t };
+export { useCore as t, import_fake_core as n };
 
 ```

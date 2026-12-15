@@ -139,6 +139,12 @@ function init_h() {
 		globalThis.trace.push("h");
 	})))();
 }
+Object.defineProperty(exports, "init_h", {
+	enumerable: true,
+	get: function() {
+		return init_h;
+	}
+});
 Object.defineProperty(exports, "g", {
 	enumerable: true,
 	get: function() {
@@ -149,12 +155,6 @@ Object.defineProperty(exports, "init_g", {
 	enumerable: true,
 	get: function() {
 		return init_g;
-	}
-});
-Object.defineProperty(exports, "init_h", {
-	enumerable: true,
-	get: function() {
-		return init_h;
 	}
 });
 

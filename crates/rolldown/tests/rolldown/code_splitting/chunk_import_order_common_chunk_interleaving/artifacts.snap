@@ -34,7 +34,7 @@ function m1() {
 function m2() {
 	return "m2";
 }
-export { m1 as n, m2 as t };
+export { m2 as t, m1 as n };
 
 ```
 

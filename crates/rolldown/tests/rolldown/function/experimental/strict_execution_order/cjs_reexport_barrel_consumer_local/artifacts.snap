@@ -42,7 +42,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
-export { init_stack as i, init_pure_barrel_cjs_0 as n, Stack as r, import_clone_deep as t };
+export { import_clone_deep as t, init_pure_barrel_cjs_0 as n, Stack as r, init_stack as i };
 
 ```
 
@@ -91,7 +91,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as t };
+export { init_main as t, loadNamespace as n, loadRoute as r, init_pure_barrel as i };
 
 ```
 
@@ -99,7 +99,7 @@ export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __toESM as i };
 
 ```
 
@@ -168,7 +168,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
-export { init_stack as i, init_pure_barrel_cjs_0 as n, Stack as r, import_clone_deep as t };
+export { import_clone_deep as t, init_pure_barrel_cjs_0 as n, Stack as r, init_stack as i };
 
 ```
 
@@ -212,7 +212,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as t };
+export { init_main as t, loadNamespace as n, loadRoute as r, init_pure_barrel as i };
 
 ```
 
@@ -220,7 +220,7 @@ export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __toESM as i };
 
 ```
 
@@ -274,7 +274,7 @@ var pure_barrel_exports = /* @__PURE__ */ __exportAll({
 function init_pure_barrel() {
 	return (init_pure_barrel = __esmMin((() => {})))();
 }
-export { init_pure_barrel, init_pure_barrel_cjs_0, init_stack, pure_barrel_exports };
+export { init_pure_barrel, init_pure_barrel_cjs_0, pure_barrel_exports, init_stack };
 
 ```
 
@@ -422,12 +422,6 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_clone_deep(), 1);
 	})))();
 }
-Object.defineProperty(exports, "Stack", {
-	enumerable: true,
-	get: function() {
-		return Stack;
-	}
-});
 Object.defineProperty(exports, "import_clone_deep", {
 	enumerable: true,
 	get: function() {
@@ -438,6 +432,12 @@ Object.defineProperty(exports, "init_pure_barrel_cjs_0", {
 	enumerable: true,
 	get: function() {
 		return init_pure_barrel_cjs_0;
+	}
+});
+Object.defineProperty(exports, "Stack", {
+	enumerable: true,
+	get: function() {
+		return Stack;
 	}
 });
 Object.defineProperty(exports, "init_stack", {
@@ -502,12 +502,6 @@ Object.defineProperty(exports, "init_main", {
 		return init_main;
 	}
 });
-Object.defineProperty(exports, "init_pure_barrel", {
-	enumerable: true,
-	get: function() {
-		return init_pure_barrel;
-	}
-});
 Object.defineProperty(exports, "loadNamespace", {
 	enumerable: true,
 	get: function() {
@@ -518,6 +512,12 @@ Object.defineProperty(exports, "loadRoute", {
 	enumerable: true,
 	get: function() {
 		return loadRoute;
+	}
+});
+Object.defineProperty(exports, "init_pure_barrel", {
+	enumerable: true,
+	get: function() {
+		return init_pure_barrel;
 	}
 });
 
@@ -658,7 +658,7 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { init_pure_barrel as a, import_clone_deep as i, loadNamespace as n, Stack as o, loadRoute as r, init_stack as s, init_main as t };
+export { init_main as t, loadNamespace as n, loadRoute as r, import_clone_deep as i, init_pure_barrel as a, Stack as o, init_stack as s };
 
 ```
 
@@ -666,7 +666,7 @@ export { init_pure_barrel as a, import_clone_deep as i, loadNamespace as n, Stac
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __toESM as i };
 
 ```
 

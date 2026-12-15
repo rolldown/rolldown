@@ -29,10 +29,10 @@ __share("x-lTEx-q-M", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => y,
+		t: () => init_x,
 		n: () => x,
 		r: () => init_y,
-		t: () => init_x
+		i: () => y
 	});
 }));
 var share_x = __share_require("x-lTEx-q-M");
@@ -73,10 +73,10 @@ __share("x-lTEx-q-M", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => y,
+		t: () => init_x,
 		n: () => x,
 		r: () => init_y,
-		t: () => init_x
+		i: () => y
 	});
 }));
 var share_x = __share_require("x-lTEx-q-M");
@@ -95,6 +95,6 @@ init_b();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```

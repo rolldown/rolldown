@@ -53,7 +53,7 @@ function init_g() {
 		g = String(globalThis.__g ?? "g");
 	})))();
 }
-export { init_g as n, readR as r, g as t };
+export { g as t, init_g as n, readR as r };
 
 ```
 
@@ -70,7 +70,7 @@ function init_r() {
 		r = "r" + g;
 	})))();
 }
-export { r as n, init_r as t };
+export { init_r as t, r as n };
 
 ```
 

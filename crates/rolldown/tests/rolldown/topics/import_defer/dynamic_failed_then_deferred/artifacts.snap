@@ -42,7 +42,7 @@ function init_throws() {
 		throw { someError: "the error from throws" };
 	})))();
 }
-export { throws_deferred as n, init_throws as t };
+export { init_throws as t, throws_deferred as n };
 
 ```
 

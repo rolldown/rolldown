@@ -42,7 +42,7 @@ export {};
 ## entry.js
 
 ```js
-export { a_b as "a-b", _default as default, load, unused, value } from "./entry2.js";
+export { _default as default, a_b as "a-b", load, unused, value } from "./entry2.js";
 
 ```
 
@@ -63,7 +63,7 @@ async function load() {
 var a_b = void 0;
 var _default = void 0;
 var unused = void 0;
-export { __commonJSMin, _default, a_b, load, require_shared, unused, value };
+export { _default, a_b, load, unused, value, require_shared, __commonJSMin };
 
 ```
 

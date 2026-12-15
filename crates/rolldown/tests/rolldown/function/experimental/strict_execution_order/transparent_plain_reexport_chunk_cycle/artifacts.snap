@@ -68,7 +68,7 @@ function hasExpectedValue(actual) {
 function init_utilities() {
 	return (init_utilities = __esmMin((() => {})))();
 }
-export { init_utilities as n, hasExpectedValue as t };
+export { hasExpectedValue as t, init_utilities as n };
 
 ```
 
@@ -104,8 +104,8 @@ __share("utilities-I-4Ibty4", ((exports) => {
 		return (init_utilities = __esmMin((() => {})))();
 	}
 	__share_export(exports, {
-		n: () => init_utilities,
-		t: () => hasExpectedValue
+		t: () => hasExpectedValue,
+		n: () => init_utilities
 	});
 }));
 var share_utilities = __share_require("utilities-I-4Ibty4");
@@ -154,7 +154,7 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 
@@ -171,8 +171,8 @@ __share("utilities-I-4Ibty4", ((exports) => {
 		return (init_utilities = __esmMin((() => {})))();
 	}
 	__share_export(exports, {
-		n: () => init_utilities,
-		t: () => hasExpectedValue
+		t: () => hasExpectedValue,
+		n: () => init_utilities
 	});
 }));
 var share_utilities = __share_require("utilities-I-4Ibty4");

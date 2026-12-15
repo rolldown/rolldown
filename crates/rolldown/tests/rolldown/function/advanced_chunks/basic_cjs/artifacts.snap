@@ -31,7 +31,7 @@ var require_a = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_b = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.b = "b";
 }));
-export { require_a as n, require_b as t };
+export { require_b as t, require_a as n };
 
 ```
 
@@ -67,6 +67,6 @@ var require_a = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_b = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.b = "b";
 }));
-export { require_a as n, require_b as t };
+export { require_b as t, require_a as n };
 
 ```

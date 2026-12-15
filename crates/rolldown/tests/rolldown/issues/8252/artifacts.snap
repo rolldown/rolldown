@@ -45,7 +45,7 @@ function createSorter() {
 		resolveJsFrom
 	};
 }
-export { resolveJsFrom as n, createSorter as t };
+export { createSorter as t, resolveJsFrom as n };
 
 ```
 

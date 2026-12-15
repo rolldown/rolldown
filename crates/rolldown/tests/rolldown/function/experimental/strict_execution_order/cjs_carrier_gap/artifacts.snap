@@ -52,7 +52,7 @@ var __esmMin = (fn, res, err) => () => {
 	}
 };
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
-export { __esmMin as n, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n };
 
 ```
 
@@ -129,7 +129,7 @@ var __esmMin = (fn, res, err) => () => {
 	}
 };
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
-export { __esmMin as n, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n };
 
 ```
 

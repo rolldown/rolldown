@@ -878,9 +878,12 @@ export interface InputOptions {
      *   supported and the response has the `application/wasm` MIME type, falling back to
      *   `response.arrayBuffer()` and `WebAssembly.compile` otherwise. Uses top-level await, so it
      *   needs the `esm` format.
-     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
-     *   default file URL needs `import.meta.url`, so outside the `esm` format and the `cjs` format
-     *   with the `node` platform, a `resolveFileUrl` hook must give the URL.
+     * - `fs`: `new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs`. Works in
+     *   every format. The default file URL needs `import.meta.url`, so outside the `esm` format and
+     *   the `cjs` format with the `node` platform, a `resolveFileUrl` hook must give the URL.
+     *
+     * Both `fetch` and `fs` pass `{ builtins: ['js-string'], importedStringConstants: 'wasm:js/string-constants' }`
+     * as compile options to match native `import source`.
      *
      * Source phase imports of external modules always stay as they are.
      *

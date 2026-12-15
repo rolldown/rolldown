@@ -26,11 +26,14 @@ pub enum WasmSourcePhase {
   DefaultImport,
   /// Fetches the asset and compiles it with `WebAssembly.compileStreaming` when supported and the
   /// response has the `application/wasm` MIME type, falling back to `response.arrayBuffer()` and
-  /// `WebAssembly.compile`. Uses top-level await, so it needs the `esm` format.
+  /// `WebAssembly.compile`. Passes `{ builtins: ["js-string"], importedStringConstants:
+  /// "wasm:js/string-constants" }` as compile options. Uses top-level await, so it needs the `esm`
+  /// format.
   Fetch,
-  /// `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
-  /// default file URL needs `import.meta.url`, so in a format without it, a `resolveFileUrl` hook
-  /// must give the URL.
+  /// `new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs` and
+  /// `{ builtins: ["js-string"], importedStringConstants: "wasm:js/string-constants" }`. Works in
+  /// every format. The default file URL needs `import.meta.url`, so in a format without it, a
+  /// `resolveFileUrl` hook must give the URL.
   Fs,
 }
 

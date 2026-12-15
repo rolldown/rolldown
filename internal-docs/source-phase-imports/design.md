@@ -17,7 +17,7 @@
    | `preserve`       | `import source x from './assets/a-[hash].wasm'`                                     | runtimes with native support: Node.js 24.12 and 26 (tested), Cloudflare Workers |
    | `default-import` | `import x from './assets/a-[hash].wasm'`                                            | runtimes and tools that support only a default import of a `.wasm` file         |
    | `fetch`          | `fetch(url)` with `WebAssembly.compileStreaming` and `WebAssembly.compile` fallback | browsers                                                                        |
-   | `fs`             | `new WebAssembly.Module(readFileSync(url))`                                         | Node.js versions without native support                                         |
+   | `fs`             | `new WebAssembly.Module(readFileSync(url), compileOptions)`                         | Node.js versions without native support                                         |
 
    The default comes from `platform`: `browser` → `fetch`, `node` → `fs`, `neutral` → `preserve`. Not all supported Node.js versions have source phase imports (`engines` allows Node.js 20), so `node` does not default to `preserve`. Outside the `esm` format, `fetch` does not work, because it needs top-level await, and the other two need an `import` declaration. `fs` works in every format. Its default file URL needs `import.meta.url`, which Rolldown polyfills only in `cjs` with `platform: 'node'`, but a `resolveFileUrl` hook can give the URL in the other formats. Without such a hook, Rolldown warns with `EMPTY_IMPORT_META`, as for other file URLs. These limits apply to the builtin loader only (see principle 7).
 

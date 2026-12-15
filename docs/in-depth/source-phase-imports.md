@@ -28,7 +28,9 @@ When you import a `.wasm` file in the source phase, Rolldown emits the file as a
 | `preserve`       | `import source addModule from './assets/add-[hash].wasm'`                           | Runtimes that support source phase imports natively, such as recent Node.js versions and Cloudflare Workers |
 | `default-import` | `import addModule from './assets/add-[hash].wasm'`                                  | Runtimes and tools that support only a default import of a `.wasm` file                                     |
 | `fetch`          | `fetch(url)` with `WebAssembly.compileStreaming` and `WebAssembly.compile` fallback | Browsers                                                                                                    |
-| `fs`             | `new WebAssembly.Module(readFileSync(url))` with `node:fs`                          | Node.js versions without native support                                                                     |
+| `fs`             | `new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs`          | Node.js versions without native support                                                                     |
+
+Both `fetch` and `fs` pass `{ builtins: ['js-string'], importedStringConstants: 'wasm:js/string-constants' }` as compile options to enable [JS string builtins](https://github.com/WebAssembly/js-string-builtins) and imported string constants, matching native `import source`. Runtimes that do not support compile options ignore the extra argument.
 
 The default depends on [`platform`](/reference/InputOptions.platform): `fetch` for `browser`, `fs` for `node`, and `preserve` for `neutral`.
 

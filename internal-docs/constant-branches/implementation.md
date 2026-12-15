@@ -45,18 +45,30 @@ references. Namespace helper references in dead branches are pruned by their sem
 IDs. Direct-symbol references stay if any reachable use needs the binding. Dependencies without
 a corresponding AST reference are preserved.
 
-In a multi-entry build, or a `preserveModules` build when the constant module has more than one
-importer, smart inlining can replace `VALUE` in `x && VALUE` (or `if`/`?:` conditions and logical
-expressions) while another importer still reads the binding in `console.log(VALUE)`. The latter
-keeps the declaration live. The first read must stop contributing a dependency before chunk
-placement or the first importer will import the shared chunk just to evaluate it (#12002).
+### Smart-inlined imports
 
-The pass recognizes direct named imports and direct namespace member reads in the same
-`SmartInlineConst` expression contexts as the finalizer (`&&`/`||`/`??`, `if` tests, and ternary
-tests). It only drops the reference for a shared, unwrapped leaf ESM module (`importers_idx.len() >
-1`, no imports, no side effects, not `ExecutionOrderSensitive`). Under `preserveModules: true`, a
-constant module with only one importer still does not satisfy `importers_idx.len() > 1` and keeps
-its empty import.
+Smart inlining can replace `VALUE` in `x && VALUE` while another importer still reads the
+binding in `console.log(VALUE)` (#12002). Both reads participate in statement inclusion and
+chunk placement. Removing the first read early can move the constant into a chunk with unrelated
+side effects. An earlier import of the constant would then run those effects too soon (#12276).
+
+In multi-entry and `preserveModules` builds the linker records eligible reads in
+`LinkingMetadata::smart_inlined_reads`. It recognizes direct named imports and namespace
+members in the same `SmartInlineConst` expression contexts as the finalizer (`&&`/`||`/`??`,
+`if` tests, and ternary tests). The target must be a shared, unwrapped ESM leaf with no imports, side effects or
+`ExecutionOrderSensitive` flag. Any ordinary read of a named binding in the same statement
+keeps that binding live. Member reads are tracked individually by reference ID.
+
+`GenerateStage::collect_depended_symbols` can skip a recorded read only when the module still
+occupies a chunk by itself, with no other load dependencies or order wrapper. Other reads
+and entry exports independently request their bindings, including the second `VALUE` in
+`[x && VALUE, VALUE]`.
+
+Once the chunk imports are committed, `remove_unreferenced_constant_chunks` checks only
+those standalone chunks whose reads were skipped. A placement dependency on another constant
+such as `TINY = 7` can also disappear during inlining. The chunk stays if a static or dynamic
+import survives or if the module is itself an entry. Under `preserveModules`, ordinary modules
+also have entry-shaped chunks, so the check uses the actual entry list.
 
 A plugin setting `moduleSideEffects: false` keeps the original dependency because plugins such as
 Vite's CSS Modules plugin use the modules reachable through the chunk graph to collect CSS
@@ -70,6 +82,8 @@ also leaves it unset when `this.resolve()` reports `moduleSideEffects: true`. Ho
 reported `moduleSideEffects` is `false` (from `treeshake.moduleSideEffects: false` or
 `package.json#sideEffects: false`), the flag is set and the module stays on the conservative
 fallback path.
+
+### Hoisting and dynamic imports
 
 An `if` whose dead branch contains `var` or function declarations is not simplified: hoisted
 declarations must survive even when their initializers never execute. Supporting these cases

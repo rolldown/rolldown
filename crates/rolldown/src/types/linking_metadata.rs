@@ -1,5 +1,5 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, ReferenceId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
@@ -59,6 +59,15 @@ pub struct InlinedDynamicNamespace {
   /// This link-time alias resolves to the ordinary namespace binding in the output.
   pub alias: SymbolRef,
   pub referenced_symbols: Vec<SymbolOrMemberExprRef>,
+}
+
+/// Reads replaced by literals that must still participate in chunk placement.
+/// Named references are shared by all reads of a binding in a statement. A member
+/// expression has its own reference ID, even when several reads share a namespace.
+#[derive(Debug, Default)]
+pub struct SmartInlinedReads {
+  pub symbols: FxHashSet<(StmtInfoIdx, SymbolRef)>,
+  pub members: FxHashSet<ReferenceId>,
 }
 
 /// Module metadata about linking
@@ -221,6 +230,7 @@ pub struct LinkingMetadata {
   /// Known branch decisions shared by dependency pruning and AST finalization.
   /// `if`/ternary: whether the consequent executes; logical expression: whether the RHS executes.
   pub constant_branches: FxHashMap<NodeId, bool>,
+  pub smart_inlined_reads: Option<Box<SmartInlinedReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
 }

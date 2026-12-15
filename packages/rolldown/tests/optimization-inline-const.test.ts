@@ -34,7 +34,10 @@ const fixturePlugin: Plugin = {
       return `import { X } from 'virtual:foo';\nconsole.log(X);\nconsole.log(X);\nconsole.log(X);`;
     }
     if (id === '\0virtual:foo') {
-      return `export const X = 'shared-constant';`;
+      return `export const X = 'shared-constant'; export const TINY = 7;`;
+    }
+    if (id === '\0virtual:tiny') {
+      return "import { TINY } from 'virtual:foo'; export const read = () => TINY;";
     }
     if (id === '\0virtual:effectful') {
       return `globalThis.__inlineConstEffect = true;\nexport const X = 'shared-constant';`;
@@ -69,7 +72,6 @@ describe('optimization.inlineConst', () => {
           'virtual:branch',
           'virtual:namespace',
           'virtual:prop',
-          'virtual:main',
           'virtual:mixed',
           'virtual:ns-mixed',
         ],
@@ -85,8 +87,26 @@ describe('optimization.inlineConst', () => {
         expect(entry(name).imports).toEqual([]);
         expect(entry(name).code).toContain('shared-constant');
       }
-      for (const name of ['main', 'mixed', 'ns-mixed']) {
+      for (const name of ['mixed', 'ns-mixed']) {
         expect(entry(name).imports).toEqual([shared.fileName]);
+      }
+    },
+  );
+
+  test.each([false, true])(
+    'omits a constant chunk with only inlined reads, preserveModules=%s (#12002)',
+    async (preserveModules) => {
+      const build = await rolldown({
+        input: ['virtual:logical', 'virtual:namespace', 'virtual:tiny'],
+        plugins: [fixturePlugin],
+      });
+      const chunks = getOutputChunk(await build.generate({ preserveModules, minify: true }));
+      await build.close();
+
+      expect(chunks).toHaveLength(3);
+      for (const chunk of chunks) {
+        expect(chunk.isEntry).toBe(true);
+        expect(chunk.imports).toEqual([]);
       }
     },
   );

@@ -28,7 +28,13 @@ use rolldown_utils::rayon::{
   IntoParallelRefMutIterator, ParallelBridge, ParallelIterator, ParallelSlice,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::hash::Hash;
+use std::{
+  hash::Hash,
+  sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+  },
+};
 
 type IndexChunkDependedSymbols = IndexVec<ChunkIdx, FxIndexSet<SymbolRef>>;
 type IndexChunkImportsFromExternalModules =
@@ -74,6 +80,7 @@ pub(super) struct CrossChunkLinkState {
     IndexChunkDynamicImportsFromExternalModules,
   pub(super) order_live_symbols: FxHashSet<SymbolRef>,
   symbol_chunk_table: SymbolChunkTable,
+  inlined_constant_chunks: FxHashSet<ChunkIdx>,
 }
 
 impl CrossChunkLinkState {
@@ -221,6 +228,7 @@ impl GenerateStage<'_> {
       index_chunk_dynamic_imports_from_external_modules,
       order_live_symbols,
       symbol_chunk_table,
+      inlined_constant_chunks,
     } = state;
     // The single flush of symbol->chunk ownership into the shared symbol database. Everything
     // downstream that reads `chunk_idx` — the module finalizer and the chunk-export generator
@@ -418,6 +426,47 @@ impl GenerateStage<'_> {
     );
     #[cfg(debug_assertions)]
     self.debug_assert_committed_cross_chunk_links(chunk_graph, predicted_static_import_edges);
+    self.remove_unreferenced_constant_chunks(chunk_graph, inlined_constant_chunks);
+  }
+
+  /// Only the committed imports tell us whether another reader still needs a binding.
+  /// A placement dependency can itself be an inlined constant (#12002).
+  /// See internal-docs/constant-branches/implementation.md.
+  fn remove_unreferenced_constant_chunks(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    mut candidates: FxHashSet<ChunkIdx>,
+  ) {
+    if candidates.is_empty() {
+      return;
+    }
+    for &idx in &chunk_graph.sorted_chunk_idx_vec {
+      let chunk = &chunk_graph.chunk_table[idx];
+      for target in chunk.cross_chunk_imports.iter().chain(&chunk.cross_chunk_dynamic_imports) {
+        candidates.remove(target);
+      }
+      if candidates.is_empty() {
+        return;
+      }
+    }
+    // preserveModules also represents ordinary source modules as entry chunks.
+    candidates.retain(|&idx| {
+      let chunk = &chunk_graph.chunk_table[idx];
+      (chunk.entry_module_idx().is_none() || self.options.preserve_modules)
+        && !self.link_output.entries.contains_key(&chunk.modules[0])
+        && !chunk_graph.chunk_idx_to_reference_ids.contains_key(&idx)
+    });
+    chunk_graph.sorted_chunk_idx_vec.retain(|idx| !candidates.contains(idx));
+    for idx in candidates {
+      let chunk = &mut chunk_graph.chunk_table[idx];
+      let owner = chunk.modules[0];
+      chunk.modules.clear();
+      chunk_graph.module_to_chunk[owner] = None;
+      chunk_graph.entry_module_to_entry_chunk.remove(&owner);
+      chunk_graph
+        .post_chunk_optimization_operations
+        .insert(idx, PostChunkOptimizationOperation::Removed);
+    }
   }
 
   #[cfg(debug_assertions)]
@@ -1349,7 +1398,7 @@ impl GenerateStage<'_> {
       },
     );
 
-    let symbol_chunk_table = self.collect_depended_symbols(
+    let (symbol_chunk_table, inlined_constant_chunks) = self.collect_depended_symbols(
       chunk_graph,
       &mut index_chunk_depended_symbols,
       &mut index_chunk_direct_imports_from_external_modules,
@@ -1384,6 +1433,7 @@ impl GenerateStage<'_> {
       index_chunk_dynamic_imports_from_external_modules,
       order_live_symbols,
       symbol_chunk_table,
+      inlined_constant_chunks,
     }
   }
 
@@ -1512,8 +1562,21 @@ impl GenerateStage<'_> {
     used_symbol_refs_view: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
     final_esm_init_metadata: FinalEsmInitMetadataAvailability<'_>,
-  ) -> SymbolChunkTable {
+  ) -> (SymbolChunkTable, FxHashSet<ChunkIdx>) {
     let symbols = &self.link_output.symbol_db;
+
+    // A pure leaf can share a chunk with unrelated effects after placement (#12276).
+    // Skip a marked read only when the chunk itself is still a standalone leaf.
+    let standalone_constant_chunk = |owner: ModuleIdx| {
+      let idx = chunk_graph.module_to_chunk[owner]?;
+      let chunk = &chunk_graph.chunk_table[idx];
+      (chunk.modules.as_slice() == [owner]
+        && chunk.imports_from_other_chunks.is_empty()
+        && chunk.depended_runtime_helper.is_empty()
+        && !order_state.has_order_wrapper(owner)
+        && self.link_output.metas[owner].load_dependencies.iter().all(|&dep| dep == owner))
+      .then_some(idx)
+    };
 
     // Identify any module whose symbols are declared by a synthetic statement in another chunk.
     // Other same-chunk references can skip the dependency set. Debug builds check the skipped
@@ -1538,6 +1601,9 @@ impl GenerateStage<'_> {
     #[cfg(debug_assertions)]
     let skipped_by_slice = std::sync::Mutex::new(Vec::new());
 
+    // Parallel slices can skip the same target. Allocate one flag per chunk on the first
+    // such read and consume the flags only after the parallel walk has joined.
+    let inlined = OnceLock::<IndexVec<ChunkIdx, AtomicBool>>::new();
     let process_module_slice =
       |chunk_id: ChunkIdx,
        modules_slice: &[ModuleIdx],
@@ -1670,6 +1736,24 @@ impl GenerateStage<'_> {
                       raw_sym,
                     ),
                   ));
+                  return;
+                }
+                // Other reads and entry exports independently request their bindings (#12002).
+                if let Some(reads) = &self.link_output.metas[module.idx].smart_inlined_reads
+                  && match reference_ref {
+                    SymbolOrMemberExprRef::Symbol(s) => {
+                      reads.symbols.contains(&(stmt_info_idx, *s))
+                    }
+                    SymbolOrMemberExprRef::MemberExpr(m) => {
+                      m.reference_id.is_some_and(|id| reads.members.contains(&id))
+                    }
+                  }
+                  && let Some(target) = standalone_constant_chunk(sym.owner)
+                {
+                  let flags = inlined.get_or_init(|| {
+                    chunk_graph.chunk_table.indices().map(|_| AtomicBool::new(false)).collect()
+                  });
+                  flags[target].store(true, Ordering::Relaxed);
                   return;
                 }
                 let init_sym = canonical_ref_resolving_namespace_before_external_merge(
@@ -1904,7 +1988,13 @@ impl GenerateStage<'_> {
         );
       }
     }
-    table
+    let inlined_chunks = inlined
+      .into_inner()
+      .unwrap_or_default()
+      .into_iter_enumerated()
+      .filter_map(|(idx, flag)| flag.into_inner().then_some(idx))
+      .collect();
+    (table, inlined_chunks)
   }
 
   /// Record which chunk owns each declared symbol, so [`Self::compute_chunk_imports`] can resolve a

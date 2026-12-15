@@ -36,8 +36,8 @@ This position matters for three reasons:
 
 `prune_constant_branches` runs after this pass but skips statements containing import records,
 so import-lowering dependencies stay intact. It removes references confined to dead subtrees
-or to `SmartInlineConst` expression reads of shared pure leaf constants that finalization replaces
-with literals. See
+and records smart-inlined reads for cross-chunk linking. The latter still participate in
+statement inclusion and chunk placement. See
 [constant branches](../../constant-branches/implementation.md).
 
 `determine_side_effects` propagates side effects from dependencies to their importers through a worklist. User-defined verdicts do not change. Re-exports that need wrapper initialization or a `__reExport` call also start propagation. Each module enters the worklist at most once, so each propagation takes O(modules + imports).

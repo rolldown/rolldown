@@ -9,14 +9,15 @@ use rolldown_common::{EcmaViewMeta, GetLocalDb, ModuleIdx, SymbolOrMemberExprRef
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::rayon::{IntoParallelRefMutIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::ast_scanner::const_eval::{ConstEvalCtx, contains_object_literal};
 
 use super::LinkStage;
 
 impl LinkStage<'_> {
-  /// Remove references that finalization deletes or replaces with a literal, even without
-  /// minification. See internal-docs/constant-branches/implementation.md.
+  /// Remove dead branch references and record smart-inlined reads for cross-chunk linking.
+  /// See internal-docs/constant-branches/implementation.md.
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn prune_constant_branches(&mut self) {
     if self.options.treeshake.is_none() || self.global_constant_symbol_map.is_empty() {
@@ -82,7 +83,9 @@ impl LinkStage<'_> {
             constant_map: &constants,
             overrode_get_constant_value_from_reference_id: Some(&get_constant),
           };
-          for (stmt, info) in dep.program.body.iter().zip(stmt_infos.infos.iter_mut().skip(1)) {
+          for (stmt, (stmt_idx, info)) in
+            dep.program.body.iter().zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
+          {
             // Import lowering adds synthetic references to these statements. Until those
             // references and import records can be pruned together, leave them untouched.
             if !info.import_records.is_empty()
@@ -112,11 +115,27 @@ impl LinkStage<'_> {
               live_references: FxHashSet::default(),
               dead_symbols: FxHashSet::default(),
               dead_references: FxHashSet::default(),
+              inlined_reads: SmallVec::new(),
               in_dead_branch: false,
               in_smart_inline_context: false,
               changed: false,
             };
             visitor.visit_statement(stmt);
+            // A smart-inlined read still determines which entries load the constant module.
+            // Removing it here can move an unrelated side effect into an earlier chunk (#12276).
+            if !visitor.inlined_reads.is_empty() {
+              let reads = meta.smart_inlined_reads.get_or_insert_with(Default::default);
+              for (id, symbol) in visitor.inlined_reads {
+                // A named import may also be the root of a member read like `X.length`.
+                reads.members.insert(id);
+                if let Some(symbol) = symbol {
+                  visitor.dead_symbols.remove(&symbol);
+                  if !visitor.live_symbols.contains(&symbol) {
+                    reads.symbols.insert((stmt_idx, (module_idx, symbol).into()));
+                  }
+                }
+              }
+            }
             if visitor.changed {
               // Keep a binding if even one read still needs it. Synthetic dependencies
               // without a corresponding IdentifierReference also stay live.
@@ -178,6 +197,7 @@ struct BranchVisitor<'a, 'b, 'ast> {
   live_references: FxHashSet<ReferenceId>,
   dead_symbols: FxHashSet<SymbolId>,
   dead_references: FxHashSet<ReferenceId>,
+  inlined_reads: SmallVec<[(ReferenceId, Option<SymbolId>); 2]>,
   in_dead_branch: bool,
   in_smart_inline_context: bool,
   changed: bool,
@@ -202,9 +222,7 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
         && let Some(symbol) = self.eval_ctx.scope.get_reference(id).symbol_id()
         && can_inline(symbol)
       {
-        self.dead_references.insert(id);
-        self.dead_symbols.insert(symbol);
-        self.changed = true;
+        self.inlined_reads.push((id, Some(symbol)));
         return;
       }
       if let Some(can_inline) = self.can_inline_member
@@ -214,8 +232,7 @@ impl<'ast> VisitJs<'ast> for BranchVisitor<'_, '_, 'ast> {
         && let Some(symbol) = self.eval_ctx.scope.get_reference(id).symbol_id()
         && can_inline(member.node_id(), symbol)
       {
-        self.dead_references.insert(id);
-        self.changed = true;
+        self.inlined_reads.push((id, None));
         return;
       }
     }

@@ -152,6 +152,7 @@ impl PluginDriver {
   ) -> Result<(String, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
     let mut sourcemap_chain = vec![];
     let mut warnings = vec![];
+    let sourcemap_enabled = args.options.is_sourcemap_enabled();
     for (plugin_idx, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_render_chunk_meta)
     {
@@ -171,15 +172,14 @@ impl PluginDriver {
         }
         let result = plugin.call_render_chunk(ctx, &args).await;
         if let Some(r) = result.with_context(|| CausedPlugin::new(plugin.call_name()))? {
-          if matches!(r.map, HookTransformOutputMap::Omitted) && args.options.is_sourcemap_enabled()
-          {
+          if matches!(r.map, HookTransformOutputMap::Omitted) && sourcemap_enabled {
             warnings.push(
               BuildDiagnostic::sourcemap_broken(plugin.call_name().to_string(), None)
                 .with_severity_warning(),
             );
           }
           args.code = Arc::new(r.code);
-          if let Some(map) = r.map.into_sourcemap() {
+          if sourcemap_enabled && let Some(map) = r.map.into_sourcemap() {
             sourcemap_chain.push(map);
           }
           if trace_action_enabled!() {

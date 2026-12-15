@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use rolldown_common::{
@@ -7,7 +7,6 @@ use rolldown_common::{
   PackageJson, PluginIdx, PreserveEntrySignatures, ResolvedExternal, ResolvedId,
   SourcemapChainElement, StrOrBytes, side_effects::HookSideEffects,
 };
-use rolldown_fs::FileSystem;
 use rolldown_plugin::{__inner::infer_module_def_format, RecordedAction};
 use rolldown_sourcemap::SourceMap;
 use rolldown_utils::url::clean_url;
@@ -105,7 +104,7 @@ impl DefFormatFrom {
 
 impl SavedResolvedId {
   /// Call it right after the resolution, so that `is_file` says whether the file existed then.
-  pub fn from_resolved_id<Fs: FileSystem>(resolved_id: &ResolvedId, fs: &Fs) -> Self {
+  pub fn from_resolved_id(resolved_id: &ResolvedId, is_file: impl FnOnce(&Path) -> bool) -> Self {
     let mut saved = Self {
       module_def_format: DefFormatFrom::of(resolved_id),
       id: resolved_id.id.clone(),
@@ -121,15 +120,14 @@ impl SavedResolvedId {
       js_meta: resolved_id.js_meta.clone(),
       is_file: false,
     };
-    saved.is_file = saved.target_is_file(fs);
+    saved.is_file = saved.target_is_file(is_file);
     saved
   }
 
   /// Whether the module of this resolution is loaded from a file that exists now. An external
   /// module is not loaded, so it never counts.
-  pub fn target_is_file<Fs: FileSystem>(&self, fs: &Fs) -> bool {
-    !self.external.is_external()
-      && self.id.as_path().is_some_and(|path| matches!(fs.metadata(path), Ok(m) if m.is_file()))
+  pub fn target_is_file(&self, is_file: impl FnOnce(&Path) -> bool) -> bool {
+    !self.external.is_external() && self.id.as_path().is_some_and(is_file)
   }
 }
 

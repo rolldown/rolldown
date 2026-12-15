@@ -19,9 +19,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-import source wasm from "./assets/add-DkMAU0Nf.wasm";
+import source wasm$1 from "./assets/add-DkMAU0Nf.wasm";
 // main.js
-const loadWasm = () => Promise.resolve().then(() => wasm);
-export { loadWasm, wasm, wasm as wasmFromDep };
+const loadWasm = () => Promise.resolve().then(() => wasm$1);
+function loadShadowed(wasm) {
+	return [wasm, Promise.resolve().then(() => wasm$1)];
+}
+export { wasm$1 as first, wasm$1 as wasm, wasm$1 as wasmFromDep, loadShadowed, loadWasm };
 
 ```

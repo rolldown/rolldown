@@ -1,0 +1,16 @@
+{
+  "config": {
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "initial",
+          "test": "node_modules",
+          "tags": ["$initial"],
+          "includeDependenciesRecursively": false
+        }
+      ]
+    }
+  },
+  "extendedTests": false,
+  "snapshot": false
+}

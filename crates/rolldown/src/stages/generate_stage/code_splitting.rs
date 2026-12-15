@@ -1443,6 +1443,7 @@ impl GenerateStage<'_> {
       index_splitting_info,
       pre_chunk_order_state,
     );
+    self.propagate_initial_tags_through_static_imports(index_splitting_info);
 
     let mut module_is_assigned: IndexBitSet<ModuleIdx> =
       IndexBitSet::new(self.link_output.module_table.modules.len());
@@ -1882,6 +1883,49 @@ impl GenerateStage<'_> {
       });
       if let Some(dependencies) = init_dependencies {
         q.extend(dependencies[module_idx].iter().copied());
+      }
+    }
+  }
+
+  // See internal-docs/module-tags/implementation.md.
+  fn propagate_initial_tags_through_static_imports(
+    &self,
+    index_splitting_info: &mut IndexSplittingInfo,
+  ) {
+    let uses_initial_tag = self
+      .options
+      .manual_code_splitting
+      .as_ref()
+      .and_then(|options| options.groups.as_ref())
+      .is_some_and(|groups| {
+        groups
+          .iter()
+          .any(|group| group.tags.as_ref().is_some_and(|tags| tags.contains(&ModuleTag::Initial)))
+      });
+    if !uses_initial_tag {
+      return;
+    }
+
+    let modules = &self.link_output.module_table;
+    let mut pending = index_splitting_info
+      .iter_enumerated()
+      .filter_map(|(idx, info)| info.tags_bit_set.has_bit(ModuleTag::INITIAL_BIT).then_some(idx))
+      .collect::<Vec<_>>();
+    while let Some(idx) = pending.pop() {
+      let Some(module) = modules[idx].as_normal() else { continue };
+      for record in &module.import_records {
+        if record.kind == ImportKind::Import
+          && !record.is_defer_phase()
+          && !record.is_source_phase()
+          && let Some(importee_idx) = record.resolved_module
+          && modules[importee_idx].is_normal()
+        {
+          let tags = &mut index_splitting_info[importee_idx].tags_bit_set;
+          if !tags.has_bit(ModuleTag::INITIAL_BIT) {
+            tags.set_bit(ModuleTag::INITIAL_BIT);
+            pending.push(importee_idx);
+          }
+        }
       }
     }
   }

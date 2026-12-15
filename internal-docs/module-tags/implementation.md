@@ -22,7 +22,7 @@ All three are solved by tagging modules with metadata about their loading contex
 
 Built-in tags use a `$` prefix to distinguish them from user-defined tags. Names starting with `$` are reserved — user-defined tags must not use the `$` prefix.
 
-- **`$initial`** — the module is statically imported by at least one user-defined entry point, or is part of its static dependency chain. These modules are render-blocking: the browser must fetch and execute them all before the entry can run. A module that is both statically and dynamically imported still gets `$initial`, since it's already a dependency of an initial entry regardless of the dynamic `import()`.
+- **`$initial`** — the module is statically imported by at least one user-defined entry point, or is part of its static dependency chain. A module that is both statically and dynamically imported still gets `$initial` when tree shaking resolves the static binding through a re-export.
 - **`$lazy`** — the module is reachable only via `import()` and is NOT in any entry's static import chain. `$initial` and `$lazy` are mutually exclusive.
 
 ### Using tags in manual code splitting
@@ -52,7 +52,7 @@ Tag names are mapped to bit indices at build time via a registry (`$initial` →
 
 ### Incremental build
 
-Built-in tags like `$initial` are computed from the module graph structure (which modules are statically reachable from which entries). When a file changes during incremental/watch rebuilds, the module graph may change — an `import` statement added or removed can shift a module between `$initial` and `$lazy`. Tags must be recomputed from scratch on each rebuild during the code splitting stage. This is acceptable because tag computation piggybacks on the existing entry reachability BFS (no separate pass), and the bitset operations are negligible compared to the rest of code splitting.
+The code splitting stage recomputes tags on each build. Entry reachability marks modules that the linked entry loads. When a group requests `$initial`, the splitter also follows the original eager ESM import records from those modules. The walk can pass through a tree-shaken re-export to reach a module that still appears in the output. It only updates tag bits. Chunk placement uses its own entry reachability bits and share counts.
 
 ### Implementation priority
 
